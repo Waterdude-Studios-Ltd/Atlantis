@@ -199,7 +199,7 @@ public class Occasion extends EventHandler<Occasion> {
     }
 
     /**
-     * Inserts the moment at the index.
+     * Inserts the moment at the index. The moments after it move up by one, and their ordinals change to match.
      *
      * @param index the position of the moment in the sequence
      * @param moment the moment to add
@@ -207,7 +207,10 @@ public class Occasion extends EventHandler<Occasion> {
      */
     public Moment addMoment(int index, Moment moment) {
         this.moments.add(index, moment);
-        this.momentMap.put(moment.uuid(), Pair.of(index, moment));
+        for (var i = index; i < this.moments.size(); i++) {
+            var later = this.moments.get(i);
+            this.momentMap.put(later.uuid(), Pair.of(i, later));
+        }
         return moment;
     }
 

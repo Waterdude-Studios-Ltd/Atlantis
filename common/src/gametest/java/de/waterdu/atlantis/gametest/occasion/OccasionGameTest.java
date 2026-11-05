@@ -56,6 +56,28 @@ public final class OccasionGameTest {
     }
 
     /**
+     * Checks that inserting a moment before other moments changes the ordinals of the later moments to match their
+     * positions.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void insertingAMomentUpdatesTheOrdinalsOfLaterMoments(GameTestHelper helper) {
+        var occasion = Occasion.builder()
+                .newMoment().build()
+                .newMoment().build()
+                .newMoment().build(1)
+                .build();
+
+        for (var i = 0; i < occasion.momentCount(); i++) {
+            var moment = occasion.moment(i);
+            helper.assertValueEqual(occasion.momentOrdinal(moment), i, "ordinal of the moment at " + i);
+        }
+        occasion.complete();
+        helper.succeed();
+    }
+
+    /**
      * Checks that the manager tracks added members, that a player is added only once, and that a removed member moves
      * to the recovery position.
      *
