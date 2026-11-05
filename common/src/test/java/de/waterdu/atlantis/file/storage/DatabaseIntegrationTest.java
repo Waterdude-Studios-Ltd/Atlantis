@@ -4,6 +4,7 @@ import com.google.gson.GsonBuilder;
 import de.waterdu.atlantis.file.Config;
 import de.waterdu.atlantis.file.StorageTestConfigs;
 import de.waterdu.atlantis.file.storage.DatabaseFixtures.KeywordRecord;
+import de.waterdu.atlantis.file.storage.DatabaseFixtures.NullableRecord;
 import de.waterdu.atlantis.file.storage.DatabaseFixtures.Record;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
@@ -16,8 +17,10 @@ import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static de.waterdu.atlantis.file.StorageTestConfigs.await;
@@ -90,6 +93,69 @@ class DatabaseIntegrationTest {
         assertThat(read.order).isEqualTo(3);
         assertThat(read.key).isEqualTo("k");
         assertThat(read.rank).isEqualTo(9);
+    }
+
+    /**
+     * Checks that SQL {@code NULL} reads as {@code null} in a boxed or text field, and keeps the default value of a
+     * primitive field.
+     *
+     * @throws Exception if a storage operation fails
+     */
+    @Test
+    void nullsReadAsNullOrAsTheDefault() throws Exception {
+        var table = "nullable_" + TABLES.incrementAndGet();
+        var config = StorageTestConfigs.register(NullableRecord.class, table, explicit().storage("atlantis_test_" + table));
+        assertThat(config).as("config registered (see the log for the database error)").isNotNull();
+        this.configs.add(config);
+        var record = new NullableRecord();
+        record.setName("Nullable");
+        record.boxed = null;
+        record.text = null;
+        assertThat(await(config.storage().writeSpecific(config, record))).isTrue();
+        execute(config, "UPDATE %s SET `primitive` = NULL WHERE `uuid` = '" + record.uuid() + "'");
+        config.clearAll();
+
+        var read = (NullableRecord) await(config.storage().readFromUUID(config, record.uuid()));
+
+        assertThat(read.boxed).isNull();
+        assertThat(read.text).isNull();
+        assertThat(read.primitive).isEqualTo(7);
+    }
+
+    /**
+     * Checks that a column that fails to decode does not stop a full read. The other rows and columns still load.
+     *
+     * @throws Exception if a storage operation fails
+     */
+    @Test
+    void aColumnThatFailsToDecodeDoesNotStopTheRead() throws Exception {
+        var config = this.register(explicit());
+        var bad = record("Bad");
+        var good = record("Good");
+        await(config.storage().writeSpecific(config, bad));
+        await(config.storage().writeSpecific(config, good));
+        execute(config, "UPDATE %s SET `tags` = '{\"not\": \"a list\"}' WHERE `uuid` = '" + bad.uuid() + "'");
+        config.clearAll();
+
+        assertThat(await(config.storage().readAll(config, null, null))).isTrue();
+
+        assertThat(config.uuidDataMap()).containsKeys(bad.uuid(), good.uuid());
+        assertThat(((Record) config.uuidDataMap().get(bad.uuid())).name()).isEqualTo("Bad");
+    }
+
+    /**
+     * Runs a statement directly on the database of the config. {@code %s} is replaced with the table of the config.
+     *
+     * @param config the config whose table the statement changes
+     * @param sql the statement
+     * @throws SQLException if the statement fails
+     */
+    private static void execute(Config<?> config, String sql) throws SQLException {
+        var database = (Database) config.storage();
+        var table = Objects.requireNonNull(database.queries()).selectAll.substring("SELECT * FROM ".length());
+        try (var connection = database.connection(); var statement = connection.createStatement()) {
+            statement.execute(sql.formatted(table));
+        }
     }
 
     /**
