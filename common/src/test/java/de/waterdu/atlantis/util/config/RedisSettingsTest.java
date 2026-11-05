@@ -5,6 +5,7 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -53,6 +54,36 @@ class RedisSettingsTest {
         assertThat(settings).isInstanceOf(RedisSettings.Explicit.class);
         assertThat(settings.properties).isEmpty();
         assertThat(JsonParser.parseString(this.gson.toJson(settings, RedisSettings.class))).isEqualTo(JsonParser.parseString(json));
+    }
+
+    /**
+     * Checks that the known properties change the connection, and that the mod ID is the client name when no
+     * property sets one.
+     */
+    @Test
+    void propertiesChangeTheConnection() {
+        var json = "{\"url\":\"redis://host:6379/\",\"properties\":{\"database\":\"3\",\"timeout\":\"1500\",\"ssl\":\"true\"}}";
+
+        var uri = this.gson.fromJson(json, RedisSettings.class).uri("mymod");
+
+        assertThat(uri.getDatabase()).isEqualTo(3);
+        assertThat(uri.getTimeout()).isEqualTo(Duration.ofMillis(1500));
+        assertThat(uri.isSsl()).isTrue();
+        assertThat(uri.getClientName()).isEqualTo("mymod");
+    }
+
+    /**
+     * Checks that the {@code clientName} property replaces the mod ID as the client name of explicit settings.
+     */
+    @Test
+    void theClientNamePropertyReplacesTheModId() {
+        var settings = new RedisSettings.Explicit("10.0.0.1", 6380, "", "", Map.of("clientName", "custom"));
+
+        var uri = settings.uri("mymod");
+
+        assertThat(uri.getHost()).isEqualTo("10.0.0.1");
+        assertThat(uri.getPort()).isEqualTo(6380);
+        assertThat(uri.getClientName()).isEqualTo("custom");
     }
 
     /**
