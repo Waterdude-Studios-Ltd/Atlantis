@@ -21,7 +21,6 @@ public class AtlantisThreadPool {
     private static final Set<AtlantisThreadPool> ALL_POOLS = new HashSet<>();
 
     private final ScheduledThreadPoolExecutor pool;
-    private final Factory factory;
     private boolean keepAlive = true;
     private boolean catchErrors = true;
 
@@ -34,8 +33,7 @@ public class AtlantisThreadPool {
      * @param daemon if {@code true}, the threads are daemon threads
      */
     private AtlantisThreadPool(String modId, int size, boolean daemon) {
-        this.factory = new Factory(modId, daemon);
-        this.pool = (ScheduledThreadPoolExecutor) Executors.newScheduledThreadPool(size, this.factory);
+        this.pool = (ScheduledThreadPoolExecutor) Executors.newScheduledThreadPool(size, new Factory(modId, daemon));
     }
 
     /**
@@ -132,16 +130,6 @@ public class AtlantisThreadPool {
         } else {
             return callable;
         }
-    }
-
-    /**
-     * Checks if the current thread belongs to this pool. A task on a pool thread that waits for another task of the
-     * same pool can wait forever when every thread waits, so such a task can run the other work directly instead.
-     *
-     * @return {@code true} if the current thread is a thread of this pool
-     */
-    public boolean isPoolThread() {
-        return Thread.currentThread().getThreadGroup() == this.factory.group;
     }
 
     /**
