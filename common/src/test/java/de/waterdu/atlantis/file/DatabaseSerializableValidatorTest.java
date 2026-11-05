@@ -52,7 +52,8 @@ class DatabaseSerializableValidatorTest {
             "@DatabaseSerializable(type = DatabaseEncoders.Defaults.BIGINT) java.math.BigInteger value;",
             "@DatabaseSerializable(type = DatabaseEncoders.Defaults.JSON) java.util.List<String> value;",
             "@DatabaseSerializable java.util.Map<String, Integer> value;",
-            "@DatabaseSerializable(type = DatabaseEncoders.Defaults.LONGTEXT) Object value;",
+            "@DatabaseSerializable(type = DatabaseEncoders.Defaults.LONGTEXT) String value;",
+            "@DatabaseSerializable(type = DatabaseEncoders.Defaults.LONGBLOB) String value;",
             "@DatabaseSerializable(type = DatabaseEncoders.Defaults.VARCHAR) Object value;",
             "@DatabaseSerializable(type = \"custom_type\") Object value;",
             "@DatabaseSerializable(type = DatabaseEncoders.Defaults.STRING) @org.jspecify.annotations.Nullable String value;",
@@ -75,6 +76,8 @@ class DatabaseSerializableValidatorTest {
             "@DatabaseSerializable(type = \"INT\") String value; | INT | java.lang.String",
             "@DatabaseSerializable(type = DatabaseEncoders.Defaults.VARCHAR_UUID) int value; | varchar(36) | int",
             "@DatabaseSerializable(type = DatabaseEncoders.Defaults.UUID) String value; | uuid | java.lang.String",
+            "@DatabaseSerializable(type = DatabaseEncoders.Defaults.LONGTEXT) Object value; | longtext | java.lang.Object",
+            "@DatabaseSerializable(type = DatabaseEncoders.Defaults.LONGBLOB) int value; | longblob | int",
             "@Deprecated @DatabaseSerializable(type = DatabaseEncoders.Defaults.INT) String value; | int | java.lang.String",
     })
     void rejectsOtherTypes(String field, String sqlType, String javaType) {

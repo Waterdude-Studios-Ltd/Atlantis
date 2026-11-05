@@ -73,7 +73,7 @@ public final class DatabaseEncoders {
         @AllowedTypes(String.class)
         public static final String MEDIUMTEXT = "mediumtext";
 
-        @AllowedTypes({})
+        @AllowedTypes(String.class)
         public static final String LONGTEXT = "longtext";
 
         @AllowedTypes(String.class)
@@ -85,7 +85,7 @@ public final class DatabaseEncoders {
         @AllowedTypes(String.class)
         public static final String MEDIUMBLOB = "mediumblob";
 
-        @AllowedTypes({})
+        @AllowedTypes(String.class)
         public static final String LONGBLOB = "longblob";
 
         public static final String VARCHAR = "varchar";
