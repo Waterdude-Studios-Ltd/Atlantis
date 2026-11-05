@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.file.storage;
 
+import de.waterdu.atlantis.Settings;
 import de.waterdu.atlantis.file.Config;
 import de.waterdu.atlantis.file.StorageTestConfigs;
 import de.waterdu.atlantis.file.storage.DatabaseFixtures.RedisRecord;
@@ -8,6 +9,7 @@ import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import de.waterdu.atlantis.util.config.RedisSettings;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -39,13 +41,25 @@ class RedisIntegrationTest {
     private static final GenericContainer<?> REDIS = new GenericContainer<>("redis:7-alpine").withExposedPorts(6379);
 
     private final List<Config<?>> configs = new ArrayList<>();
+    private boolean previousSsl;
 
     /**
-     * Destructs the storage of every config that the test registered, which disconnects it from Redis.
+     * Turns off SSL, because the test container serves plain connections only.
+     */
+    @BeforeEach
+    void disableSsl() {
+        this.previousSsl = Settings.get().isRedisSSL();
+        Settings.get().setRedisSSL(false);
+    }
+
+    /**
+     * Destructs the storage of every config that the test registered, which disconnects it from Redis. Then it
+     * restores the SSL setting.
      */
     @AfterEach
     void disconnect() {
         this.configs.forEach(config -> config.storage().destruct(config));
+        Settings.get().setRedisSSL(this.previousSsl);
     }
 
     /**

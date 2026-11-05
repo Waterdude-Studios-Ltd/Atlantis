@@ -107,7 +107,6 @@ dependencies {
         compileOnly("org.spigotmc:spigot-api:${commonMod.mc}-R0.1-SNAPSHOT")
 
         listOf(
-            "io.netty:netty-all:4.1.86.Final",
             "com.zaxxer:HikariCP:4.0.3",
             "mysql:mysql-connector-java:8.0.29",
             "io.lettuce:lettuce-core:6.2.3.RELEASE",
