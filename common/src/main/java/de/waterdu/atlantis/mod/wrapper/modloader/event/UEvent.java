@@ -102,6 +102,9 @@ public abstract class UEvent<Payload extends EventPayload> extends ModWrapper<Pa
     public static final Key<UEvent<ChatEventPayload>> CHAT = Key.of(Atlantis.ID, "event/chat");
     public static final Key<UEvent<CommandEventPayload>> COMMAND = Key.of(Atlantis.ID, "event/command");
 
+    /**
+     * Fires on the Netty I/O thread of the connection, not on the server thread. See {@link PacketInterceptEventPayload}.
+     */
     public static final Key<UEvent<PacketInterceptEventPayload>> INTERCEPT_PACKET = Key.of(Atlantis.ID, "event/intercept_packet");
 
     public static final Key<UEvent<ServerLifecycleEventPayload.Starting>> SERVER_STARTING = Key.of(Atlantis.ID, "event/server/starting");

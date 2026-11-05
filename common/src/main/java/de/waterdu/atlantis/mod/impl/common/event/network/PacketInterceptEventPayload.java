@@ -17,6 +17,10 @@ import java.util.function.Consumer;
 
 /**
  * Holds a packet that the server sends to or receives from a player. Listeners can replace the packet or cancel it.
+ * <p>
+ * The event fires on the Netty I/O thread of the connection, for packets in both directions, not on the server
+ * thread. Listeners must not change the game directly. Use {@link de.waterdu.atlantis.util.concurrency.Concurrency#sync}
+ * for work on the server thread, and keep the listener short, because it delays the connection.
  */
 public class PacketInterceptEventPayload implements EventPayload, Cancellable {
 
