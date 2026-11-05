@@ -742,30 +742,53 @@ public class Config<T extends Configuration> {
 
     /**
      * Writes the player data that {@link #write(Configuration, boolean)} queued.
-     * Each write starts {@link Settings#getDataSaveDelay()} milliseconds after the previous one.
+     * Each write starts {@link Settings#getDataSaveDelay()} milliseconds after the previous one, except while the
+     * server stops. Data whose write fails is queued again.
+     *
+     * @return a future that completes after every write ends, with {@code true} if every write was successful
      */
     @SuppressWarnings("unchecked")
-    public void asyncSave() {
+    public CompletableFuture<Boolean> asyncSave() {
         var uuids = new HashSet<>(this.filesToSave);
-        this.filesToSave.clear();
+        this.filesToSave.removeAll(uuids);
         var pdc = this.classes().playerDataClass();
-        if (pdc != null) {
-            var delay = Settings.get().getDataSaveDelay() * 2;
-            for (var uuid : uuids) {
-                Atlantis.THREAD_POOL.schedule(() -> {
+        if (pdc == null || uuids.isEmpty()) {
+            return CompletableFuture.completedFuture(true);
+        }
+        var spacing = Storage.SHUTTING_DOWN.get() ? 0 : Settings.get().getDataSaveDelay();
+        var delay = spacing * 2;
+        var writes = new ArrayList<CompletableFuture<Boolean>>();
+        for (var uuid : uuids) {
+            var write = new CompletableFuture<Boolean>();
+            writes.add(write);
+            write.thenAccept(success -> {
+                if (!success) {
+                    this.filesToSave.add(uuid);
+                }
+            });
+            Atlantis.THREAD_POOL.schedule(() -> {
+                try {
                     var future = (CompletableFuture<T>) AtlantisConfig.getFor(this.owner(), pdc, uuid);
                     future.whenComplete((data, err) -> {
-                        if (data != null) {
-                            try {
-                                this.storage.writeSpecific(this, data);
-                            } catch (InterruptedException e) {
-                                AtlantisLogger.error("Failed to save instance of {} called {} with UUID {}", this.name(), data.identifier(), data.uuid());
-                            }
+                        if (data == null) {
+                            write.complete(err == null);
+                            return;
+                        }
+                        try {
+                            this.storage.writeSpecific(this, data).whenComplete((result, err2) -> write.complete(Boolean.TRUE.equals(result)));
+                        } catch (InterruptedException e) {
+                            AtlantisLogger.error("Failed to save instance of {} called {} with UUID {}", this.name(), data.identifier(), data.uuid());
+                            write.complete(false);
                         }
                     });
-                }, delay);
-                delay += Settings.get().getDataSaveDelay();
-            }
+                } catch (Throwable e) {
+                    AtlantisLogger.error("Failed to save instance of {} with UUID {}: {}", this.name(), uuid, e.toString());
+                    write.complete(false);
+                }
+            }, delay);
+            delay += spacing;
         }
+        return CompletableFuture.allOf(writes.toArray(CompletableFuture[]::new))
+                .thenApply(done -> writes.stream().allMatch(write -> write.join()));
     }
 }

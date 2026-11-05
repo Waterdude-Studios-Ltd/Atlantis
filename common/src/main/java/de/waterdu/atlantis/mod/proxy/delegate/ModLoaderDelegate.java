@@ -2,9 +2,11 @@ package de.waterdu.atlantis.mod.proxy.delegate;
 
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.AtlantisLogger;
+import de.waterdu.atlantis.Settings;
 import de.waterdu.atlantis.file.AtlantisConfig;
 import de.waterdu.atlantis.file.AtlantisConfigFinder;
 import de.waterdu.atlantis.file.AtlantisData;
+import de.waterdu.atlantis.file.storage.Storage;
 import de.waterdu.atlantis.level.chunk.AtlantisChunkLoader;
 import de.waterdu.atlantis.level.schematic.Schematics;
 import de.waterdu.atlantis.mod.impl.common.event.EventPayload;
@@ -44,6 +46,10 @@ import java.nio.file.Path;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 
@@ -121,20 +127,36 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     }
 
     /**
-     * Fires {@link UEvent#SERVER_STOPPING}, then starts an asynchronous save of every config.
+     * Fires {@link UEvent#SERVER_STOPPING}, then saves the queued data of every config. It waits for the saves up to
+     * {@link Settings#getShutdownSaveTimeout()} seconds. The storages accept the writes, although the server no
+     * longer runs.
      */
     default void onServerStopping() {
         this.event(UEvent.SERVER_STOPPING).emit(new ServerLifecycleEventPayload.Stopping(this.server()));
-        for (var config : AtlantisConfig.allInstances()) {
-            config.asyncSaveInner();
+        Storage.SHUTTING_DOWN.set(true);
+        var saves = AtlantisConfig.allInstances().stream().map(AtlantisConfig::asyncSaveInner).toList();
+        var timeout = Settings.get().getShutdownSaveTimeout();
+        try {
+            CompletableFuture.allOf(saves.toArray(CompletableFuture[]::new)).get(timeout, TimeUnit.SECONDS);
+            if (!saves.stream().allMatch(CompletableFuture::join)) {
+                AtlantisLogger.error("Some data failed to save while the server stopped");
+            }
+        } catch (TimeoutException e) {
+            AtlantisLogger.error("Stopped waiting for data to save after {} seconds. Some data may not be saved.", timeout);
+        } catch (ExecutionException e) {
+            AtlantisLogger.error("Some data failed to save while the server stopped: {}", e.getMessage());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 
     /**
-     * Fires {@link UEvent#SERVER_STOPPED}.
+     * Fires {@link UEvent#SERVER_STOPPED}, then resets the server state of the storages for the next server start.
      */
     default void onServerStopped() {
         this.event(UEvent.SERVER_STOPPED).emit(new ServerLifecycleEventPayload.Stopped(this.server()));
+        Storage.SHUTTING_DOWN.set(false);
+        Storage.SERVER_STARTED.set(false);
     }
 
     /**

@@ -774,11 +774,13 @@ public final class AtlantisConfig {
 
     /**
      * Writes the queued player data of each config of the mod with {@link Config#asyncSave()}.
+     *
+     * @return a future that completes after every write ends, with {@code true} if every write was successful
      */
-    public void asyncSaveInner() {
-        for (var config : this.configs.values()) {
-            config.asyncSave();
-        }
+    public CompletableFuture<Boolean> asyncSaveInner() {
+        var saves = this.configs.values().stream().map(Config::asyncSave).toList();
+        return CompletableFuture.allOf(saves.toArray(CompletableFuture[]::new))
+                .thenApply(done -> saves.stream().allMatch(CompletableFuture::join));
     }
 
     /**
