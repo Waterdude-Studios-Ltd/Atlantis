@@ -57,7 +57,7 @@ public class AtlantisPlayer implements PlayerData {
     public AtlantisPlayer(UUID uuid, String name) {
         this.uuid = uuid;
         this.name = name;
-        SkinQuery.from(uuid).to(this).query();
+        this.fetchSkin(System.currentTimeMillis());
     }
 
     /**
@@ -74,7 +74,7 @@ public class AtlantisPlayer implements PlayerData {
     public AtlantisPlayer(UUID uuid) {
         this.uuid = uuid;
         UsernameQuery.from(uuid).to(this).query();
-        SkinQuery.from(uuid).to(this).query();
+        this.fetchSkin(System.currentTimeMillis());
     }
 
     /**
@@ -88,7 +88,7 @@ public class AtlantisPlayer implements PlayerData {
         this.uuid = player.getUUID();
         this.name = player.getName().getString();
         if (this.setLastLogin() > 10800000L) {
-            SkinQuery.from(this.uuid).to(this).query();
+            this.fetchSkin(System.currentTimeMillis());
         }
         this.save();
     }
@@ -193,20 +193,55 @@ public class AtlantisPlayer implements PlayerData {
     }
 
     /**
-     * Starts a new skin lookup in the background when there is no skin or the skin is old.
+     * Starts a new skin lookup in the background when {@link #shouldFetchSkin(long)} allows it.
      *
      * @return the current skin. It does not wait for the lookup.
      */
     public Skin skin() {
         var time = System.currentTimeMillis();
-        if (this.lastSkinFetch == -1) {
-            this.lastSkinFetch = time;
-        }
-        if ((!this.skinObject.hasSkin() || time - this.lastSkinFetch >= TimeUnit.SECONDS.toMillis(Settings.get().getSkinRefetchGapSeconds())) && this.uuid() != null) {
-            this.lastSkinFetch = time;
-            SkinQuery.from(this.uuid).to(this).query();
+        if (this.shouldFetchSkin(time)) {
+            this.fetchSkin(time);
         }
         return this.skinObject;
+    }
+
+    /**
+     * Checks if a new skin lookup can start. A skin that was never looked up is looked up now. After a lookup, a
+     * missing skin waits {@link Settings#getMissingSkinRetrySeconds()}, and a skin that exists waits
+     * {@link Settings#getSkinRefetchGapSeconds()}, so that a lookup that keeps failing does not send a request for
+     * each call.
+     *
+     * @param now the current time in milliseconds
+     * @return {@code true} if a lookup can start
+     */
+    boolean shouldFetchSkin(long now) {
+        if (this.uuid() == null) {
+            return false;
+        }
+        if (this.lastSkinFetch == -1) {
+            return true;
+        }
+        var gap = this.skinObject.hasSkin() ? Settings.get().getSkinRefetchGapSeconds() : Settings.get().getMissingSkinRetrySeconds();
+        return now - this.lastSkinFetch >= TimeUnit.SECONDS.toMillis(gap);
+    }
+
+    /**
+     * Records the time of a skin lookup.
+     *
+     * @param now the time of the lookup in milliseconds
+     */
+    void markSkinFetched(long now) {
+        this.lastSkinFetch = now;
+    }
+
+    /**
+     * Records the time, then starts a skin lookup in the background.
+     *
+     * @param now the current time in milliseconds
+     */
+    private void fetchSkin(long now) {
+        this.markSkinFetched(now);
+        SkinQuery.from(this.uuid).to(this).query();
     }
 
     /**
