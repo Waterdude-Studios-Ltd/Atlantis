@@ -10,11 +10,16 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.storage.loot.LootParams;
+import net.minecraft.world.level.storage.loot.LootPool;
+import net.minecraft.world.level.storage.loot.LootTable;
+import net.minecraft.world.level.storage.loot.entries.NestedLootTable;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 /**
@@ -131,6 +136,52 @@ public final class LootTableGameTest {
     }
 
     /**
+     * Checks that a roll through the consumer overload, which mob drops use, fires both events once.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void theConsumerOverloadFiresBothEvents(GameTestHelper helper) {
+        var origin = origin(helper);
+        var pre = new AtomicInteger();
+        var post = new AtomicInteger();
+        listenPre(origin, payload -> pre.incrementAndGet());
+        listenPost(origin, payload -> post.incrementAndGet());
+        var drops = new ArrayList<ItemStack>();
+
+        table(helper).getRandomItems(params(helper, origin), 0L, drops::add);
+
+        assertDrops(helper, drops, Items.DIRT);
+        helper.assertValueEqual(pre.get(), 1, "pre count");
+        helper.assertValueEqual(post.get(), 1, "post count");
+        helper.succeed();
+    }
+
+    /**
+     * Checks that a table that rolls another table fires the events once, for the outer table.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void aNestedTableFiresTheEventsOnce(GameTestHelper helper) {
+        var origin = origin(helper);
+        var pre = new AtomicInteger();
+        var post = new AtomicInteger();
+        listenPre(origin, payload -> pre.incrementAndGet());
+        listenPost(origin, payload -> post.incrementAndGet());
+        var outer = LootTable.lootTable()
+                .withPool(LootPool.lootPool().add(NestedLootTable.lootTableReference(Blocks.DIRT.getLootTable())))
+                .build();
+
+        var drops = outer.getRandomItems(params(helper, origin));
+
+        assertDrops(helper, drops, Items.DIRT);
+        helper.assertValueEqual(pre.get(), 1, "pre count");
+        helper.assertValueEqual(post.get(), 1, "post count");
+        helper.succeed();
+    }
+
+    /**
      * Gets the loot origin of the test. Each test has its own structure, so the listeners see only their own rolls.
      *
      * @param helper the helper of the running test
@@ -148,14 +199,30 @@ public final class LootTableGameTest {
      * @return the drops
      */
     private static List<ItemStack> roll(GameTestHelper helper, Vec3 origin) {
-        var level = helper.getLevel();
-        var table = level.getServer().reloadableRegistries().getLootTable(Blocks.DIRT.getLootTable());
-        var params = new LootParams.Builder(level)
+        return table(helper).getRandomItems(params(helper, origin));
+    }
+
+    /**
+     * @param helper the helper of the running test
+     * @return the dirt block loot table
+     */
+    private static LootTable table(GameTestHelper helper) {
+        return helper.getLevel().getServer().reloadableRegistries().getLootTable(Blocks.DIRT.getLootTable());
+    }
+
+    /**
+     * Creates the block loot parameters at the origin, with an empty tool.
+     *
+     * @param helper the helper of the running test
+     * @param origin the origin of the loot
+     * @return the parameters
+     */
+    private static LootParams params(GameTestHelper helper, Vec3 origin) {
+        return new LootParams.Builder(helper.getLevel())
                 .withParameter(LootContextParams.ORIGIN, origin)
                 .withParameter(LootContextParams.TOOL, ItemStack.EMPTY)
                 .withParameter(LootContextParams.BLOCK_STATE, Blocks.DIRT.defaultBlockState())
                 .create(LootContextParamSets.BLOCK);
-        return table.getRandomItems(params);
     }
 
     /**
