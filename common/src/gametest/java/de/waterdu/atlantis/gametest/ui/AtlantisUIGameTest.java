@@ -274,6 +274,37 @@ public final class AtlantisUIGameTest {
     }
 
     /**
+     * Checks that a decoration that a {@link UEvent#DECORATE_PAGE} listener adds stays on that open only.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void anAddedDecorationStaysOnThatOpenOnly(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        Atlantis.CONFIG.put(new Decorations(DecoratedPage.class.getName(), Map.of(5, ConfigurableItemStack.of(Items.GOLD_BLOCK))));
+        AtlantisData.mapDecorations();
+        var added = new AtomicBoolean();
+        listen(UEvent.DECORATE_PAGE, player, payload -> {
+            if (added.compareAndSet(false, true)) {
+                payload.addDecoration(Button.builder().index(7).item(ConfigurableItemStack.of(Items.DIAMOND), 1).build());
+            }
+        });
+        var first = new AtomicReference<AbstractContainerMenu>();
+
+        AtlantisUI.open(player, new DecoratedPage());
+
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(container(helper, player).atlantisInventory().getItem(7).is(Items.DIAMOND), "added decoration missing"))
+                .thenExecute(() -> {
+                    first.set(player.containerMenu);
+                    AtlantisUI.open(player, new DecoratedPage());
+                })
+                .thenWaitUntil(() -> helper.assertTrue(player.containerMenu != first.get(), "the page did not open again"))
+                .thenExecute(() -> helper.assertFalse(container(helper, player).atlantisInventory().getItem(7).is(Items.DIAMOND), "the decoration stayed for the next open"))
+                .thenSucceed();
+    }
+
+    /**
      * Checks that a click on a button fires {@link UEvent#PRESS_PAGE} for that button and runs its left click action
      * once.
      *
