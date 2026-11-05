@@ -3,6 +3,7 @@ package de.waterdu.atlantis.file.storage;
 import de.waterdu.atlantis.Settings;
 import de.waterdu.atlantis.file.Config;
 import de.waterdu.atlantis.file.StorageTestConfigs;
+import de.waterdu.atlantis.file.storage.DatabaseFixtures.RedisLateJoiner;
 import de.waterdu.atlantis.file.storage.DatabaseFixtures.RedisRecord;
 import de.waterdu.atlantis.file.storage.DatabaseFixtures.RedisReplica;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
@@ -10,6 +11,8 @@ import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import de.waterdu.atlantis.test.MockServers;
 import de.waterdu.atlantis.test.TestModLoader;
 import de.waterdu.atlantis.util.config.RedisSettings;
+import io.lettuce.core.RedisClient;
+import io.lettuce.core.pubsub.RedisPubSubAdapter;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -158,6 +161,45 @@ class RedisIntegrationTest {
 
         awaitUntil("the second server receives the record", () -> second.uuidDataMap().containsKey(record.uuid()));
         verify(server, atLeastOnce()).execute(any());
+    }
+
+    /**
+     * Checks that a server that joins gets one dump of the records, from one server, even when several servers know
+     * the records.
+     *
+     * @throws Exception if a storage operation fails
+     */
+    @Test
+    void aJoiningServerGetsOneDump() throws Exception {
+        var channel = channel();
+        var first = this.register(RedisRecord.class, channel);
+        var second = this.register(RedisReplica.class, channel);
+        var record = new RedisRecord();
+        first.put(record);
+        await(first.storage().writeSpecific(first, record));
+        awaitUntil("the second server receives the record", () -> second.uuidDataMap().containsKey(record.uuid()));
+        Thread.sleep(Settings.get().getRedisAckMilliseconds() + 1000);
+        var dumps = new AtomicInteger();
+        var client = RedisClient.create("redis://" + REDIS.getHost() + ":" + REDIS.getMappedPort(6379) + "/");
+        try (var counter = client.connectPubSub()) {
+            counter.addListener(new RedisPubSubAdapter<>() {
+                @Override
+                public void message(String received, String message) {
+                    if (message.startsWith("2 JSON ") && message.contains(record.uuid().toString())) {
+                        dumps.incrementAndGet();
+                    }
+                }
+            });
+            counter.sync().subscribe(StorageTestConfigs.MOD + ":" + channel);
+
+            var joining = this.register(RedisLateJoiner.class, channel);
+            awaitUntil("the joining server receives the record", () -> joining.uuidDataMap().containsKey(record.uuid()));
+            Thread.sleep(1500);
+        } finally {
+            client.shutdown();
+        }
+
+        assertThat(dumps.get()).isEqualTo(1);
     }
 
     /**
