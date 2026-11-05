@@ -43,6 +43,7 @@ public class Redis implements Storage {
     private final Set<UUID> connections = Sets.newConcurrentHashSet();
 
     private final AtomicBoolean ack = new AtomicBoolean(false);
+    private final AtomicBoolean warnedAboutProtocol = new AtomicBoolean(false);
 
     private final RedisURI uri;
     private final RedisClient client;
@@ -416,13 +417,14 @@ public class Redis implements Storage {
     }
 
     /**
-     * Publishes a {@code JSON} message with the stored timestamp of the UUID, or {@code 0} if it has none.
+     * Publishes a {@code JSON} message with the UUID of this storage and the stored timestamp of the instance, or
+     * {@code 0} if it has none.
      *
      * @param uuid the UUID of the instance
      * @param json the serialized instance
      */
     private void publishJson(UUID uuid, String json) {
-        this.publish(Message.JSON + " " + this.timestamps.getOrDefault(uuid, 0L) + " " + json);
+        this.publish(Message.JSON.prepare(this) + " " + this.timestamps.getOrDefault(uuid, 0L) + " " + json);
     }
 
     /**
@@ -595,8 +597,9 @@ public class Redis implements Storage {
     }
 
     /**
-     * Lists the message types that the servers send on a channel. Each message starts with the type and the UUID of
-     * the sender. Some types also hold a target UUID.
+     * Lists the message types that the servers send on a channel. Each message starts with the protocol version, the
+     * type and the UUID of the sender. Some types also hold a target UUID. A {@code JSON} message holds a timestamp
+     * and the serialized instance instead.
      */
     private enum Message {
 
@@ -649,6 +652,7 @@ public class Redis implements Storage {
         JSON((redis, uuid, ack, msg) -> {})
         ;
 
+        private static final String PROTOCOL = "2";
         private static final Map<String, Message> MESSAGES = new ConcurrentHashMap<>();
 
         static {
@@ -669,21 +673,29 @@ public class Redis implements Storage {
         }
 
         /**
-         * Parses the message and handles it. A {@code JSON} message puts its instance in memory.
+         * Parses the message and handles it. A {@code JSON} message from another server puts its instance in memory.
+         * A message from a different protocol version is ignored, and the first one is logged.
          *
          * @param redis the storage that received the message
          * @param string the raw message
          * @return the type of the message, or an empty optional if the message is not valid
          */
         private static Optional<Message> process(Redis redis, String string) {
-            if (string.isEmpty()) {
+            if (!string.startsWith(PROTOCOL + " ")) {
+                if (!string.isEmpty() && redis.warnedAboutProtocol.compareAndSet(false, true)) {
+                    AtlantisLogger.warn("Ignoring Redis messages from a different Atlantis version on channel {}", redis.channel);
+                }
                 return Optional.empty();
             }
-            if (string.startsWith(Message.JSON.name())) {
-                string = string.substring(5);
-                var timestamp = Long.parseLong(string.substring(0, string.indexOf(" ")));
-                string = string.substring(string.indexOf(" ") + 1);
-                redis.put(timestamp, string);
+            string = string.substring(PROTOCOL.length() + 1);
+            if (string.startsWith(Message.JSON.name() + " ")) {
+                var parts = string.split(" ", 4);
+                if (parts.length < 4) {
+                    return Optional.empty();
+                }
+                if (!UUID.fromString(parts[1]).equals(redis.uuid)) {
+                    redis.put(Long.parseLong(parts[2]), parts[3]);
+                }
                 return Optional.of(Message.JSON);
             }
             var args = string.split(" ");
@@ -706,10 +718,10 @@ public class Redis implements Storage {
          * Creates a message of this type from the storage.
          *
          * @param redis the storage that sends the message
-         * @return the type and the UUID of the storage, separated by a space
+         * @return the protocol version, the type and the UUID of the storage, separated by spaces
          */
         private String prepare(Redis redis) {
-            return this.name() + " " + redis.uuid;
+            return PROTOCOL + " " + this.name() + " " + redis.uuid;
         }
 
         /**
@@ -717,7 +729,7 @@ public class Redis implements Storage {
          *
          * @param redis the storage that sends the message
          * @param ack the target UUID
-         * @return the type, the UUID of the storage and the target UUID, separated by spaces
+         * @return the protocol version, the type, the UUID of the storage and the target UUID, separated by spaces
          */
         private String prepare(Redis redis, UUID ack) {
             return this.prepare(redis) + " " + ack.toString();
