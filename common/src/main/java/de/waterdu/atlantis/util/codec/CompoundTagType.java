@@ -6,10 +6,13 @@ import de.waterdu.atlantis.util.java.interfaces.TriConsumer;
 import net.minecraft.nbt.CompoundTag;
 
 import java.lang.reflect.Type;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.BiFunction;
+import java.util.stream.IntStream;
+import java.util.stream.LongStream;
 
 /**
  * Maps a Java type name to the {@link CompoundTag} methods that read and write values of that type.
@@ -36,9 +39,9 @@ public enum CompoundTagType {
     INT_ARRAY(int[].class.getTypeName(), CompoundTag::getIntArray, (tag, key, value) -> tag.putIntArray(key, (int[]) value)),
     LONG_ARRAY(long[].class.getTypeName(), CompoundTag::getLongArray, (tag, key, value) -> tag.putLongArray(key, (long[]) value)),
     BYTE_ARRAY(byte[].class.getTypeName(), CompoundTag::getByteArray, (tag, key, value) -> tag.putByteArray(key, (byte[]) value)),
-    INTEGER_LIST(TypeToken.getParameterized(List.class, Integer.class).getType().getTypeName(), CompoundTag::getIntArray, (tag, key, value) -> tag.putIntArray(key, (List<Integer>) value)),
-    LONG_LIST(TypeToken.getParameterized(List.class, Long.class).getType().getTypeName(), CompoundTag::getLongArray, (tag, key, value) -> tag.putLongArray(key, (List<Long>) value)),
-    BYTE_LIST(TypeToken.getParameterized(List.class, Byte.class).getType().getTypeName(), CompoundTag::getByteArray, (tag, key, value) -> tag.putByteArray(key, (List<Byte>) value)),
+    INTEGER_LIST(TypeToken.getParameterized(List.class, Integer.class).getType().getTypeName(), (tag, key) -> IntStream.of(tag.getIntArray(key)).boxed().toList(), (tag, key, value) -> tag.putIntArray(key, (List<Integer>) value)),
+    LONG_LIST(TypeToken.getParameterized(List.class, Long.class).getType().getTypeName(), (tag, key) -> LongStream.of(tag.getLongArray(key)).boxed().toList(), (tag, key, value) -> tag.putLongArray(key, (List<Long>) value)),
+    BYTE_LIST(TypeToken.getParameterized(List.class, Byte.class).getType().getTypeName(), (tag, key) -> CompoundTagType.boxBytes(tag.getByteArray(key)), (tag, key, value) -> tag.putByteArray(key, (List<Byte>) value)),
     ;
 
     private static final Map<String, Optional<CompoundTagType>> MAPPED_TYPES = Maps.newHashMap();
@@ -51,6 +54,20 @@ public enum CompoundTagType {
     private final String typeName;
     private final BiFunction<CompoundTag, String, Object> read;
     private final TriConsumer<CompoundTag, String, Object> write;
+
+    /**
+     * Boxes the bytes into a list.
+     *
+     * @param bytes the bytes
+     * @return a list with the same bytes
+     */
+    private static List<Byte> boxBytes(byte[] bytes) {
+        var list = new ArrayList<Byte>(bytes.length);
+        for (var b : bytes) {
+            list.add(b);
+        }
+        return list;
+    }
 
     /**
      * Creates a tag type.
