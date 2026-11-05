@@ -126,6 +126,40 @@ public final class SchematicGameTest {
     }
 
     /**
+     * Checks that placing the schematic at negative decimal coordinates rounds each coordinate down. The placement is
+     * high above the spawn, outside the test structures, and is removed after the check.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void placeAtNegativeCoordinatesRoundsDown(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var origin = new BlockPos(-9, 300, -9);
+
+        helper.startSequence()
+                .thenWaitUntil(() -> loaded(helper))
+                .thenExecute(() -> {
+                    try {
+                        helper.assertTrue(Schematics.place(NAME, level, -8.5, 300.0, -8.5, 1, true), "place");
+                        helper.assertTrue(level.getBlockState(origin).is(Blocks.STONE), "no stone at " + origin);
+                        helper.assertTrue(level.getBlockState(origin.offset(1, 0, 0)).is(Blocks.CHEST), "no chest at " + origin.offset(1, 0, 0));
+                        helper.assertFalse(level.getBlockState(new BlockPos(-8, 300, -8)).is(Blocks.STONE), "the placement was truncated");
+                    } finally {
+                        for (var x = -9; x <= -7; x++) {
+                            for (var y = 300; y <= 301; y++) {
+                                var pos = new BlockPos(x, y, -9);
+                                if (level.getBlockEntity(pos) instanceof Container container) {
+                                    container.clearContent();
+                                }
+                                level.setBlock(pos, Blocks.AIR.defaultBlockState(), 3);
+                            }
+                        }
+                    }
+                })
+                .thenSucceed();
+    }
+
+    /**
      * Checks that placing a schematic that is not loaded returns {@code false}.
      *
      * @param helper the helper of the running test
