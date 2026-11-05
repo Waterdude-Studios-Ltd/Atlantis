@@ -74,8 +74,8 @@ public final class AtlantisLevel {
     }
 
     /**
-     * Registers the dimension type of this level into the dimension type registry, and its level stem into the level
-     * stem registry. Other registries are ignored.
+     * Registers the dimension type of this level into the dimension type registry, unless an entry with its key
+     * exists, and its level stem into the level stem registry. Other registries are ignored.
      *
      * @param event the registry injection event
      * @return always {@link InteractionResult#PASS}
@@ -86,7 +86,7 @@ public final class AtlantisLevel {
             if (event.isForRegistry(Registries.DIMENSION_TYPE)) {
                 var dimensionType = this.makeDimensionType();
                 if (dimensionType != null) {
-                    this.dimensionTypeHolder = event.register(dimensionType.getA(), dimensionType.getB());
+                    this.dimensionTypeHolder = event.registerIfAbsent(dimensionType.getA(), dimensionType.getB());
                 }
             } else if (event.isForRegistry(Registries.LEVEL_STEM)) {
                 var location = this.level.key().location();

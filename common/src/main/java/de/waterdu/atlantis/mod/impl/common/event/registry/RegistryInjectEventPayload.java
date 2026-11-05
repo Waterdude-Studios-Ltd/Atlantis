@@ -14,6 +14,7 @@ import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.repository.KnownPack;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Optional;
 
@@ -143,5 +144,28 @@ public class RegistryInjectEventPayload implements EventPayload {
     public <E> Holder<E> register(ResourceKey<E> key, E value, RegistrationInfo info) {
         var registry = (WritableRegistry<E>) this.registry;
         return registry.register(key, value, info);
+    }
+
+    /**
+     * Gets the entry of the registry of this event if it exists. Otherwise it registers the value with the
+     * registration info of Atlantis.
+     *
+     * @param key the key of the entry
+     * @param value the value to register if the entry does not exist, or {@code null} to only use an existing entry
+     * @param <E> the type of the registry entries
+     * @return the holder of the existing or the new entry
+     * @throws IllegalStateException if the entry does not exist and the value is {@code null}
+     */
+    @SuppressWarnings("unchecked")
+    public <E> Holder<E> registerIfAbsent(ResourceKey<E> key, @Nullable E value) {
+        var registry = (WritableRegistry<E>) this.registry;
+        var existing = registry.getHolder(key);
+        if (existing.isPresent()) {
+            return existing.get();
+        }
+        if (value == null) {
+            throw new IllegalStateException("Registry " + registry.key().location() + " has no entry " + key.location());
+        }
+        return this.register(key, value);
     }
 }
