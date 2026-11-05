@@ -74,6 +74,20 @@ public final class StorageTestConfigs {
     }
 
     /**
+     * Registers any configuration class under the given mod, at the given path.
+     *
+     * @param mod the mod ID
+     * @param clazz the configuration class
+     * @param path the path of the config
+     * @param storage the storage of the config
+     * @param <T> the configuration type
+     * @return the registered config
+     */
+    public static <T extends Configuration> Config<T> registerFor(String mod, Class<T> clazz, String path, Storage storage) {
+        return ConfigTestSupport.registerFor(mod, clazz, path, storage);
+    }
+
+    /**
      * Registers any configuration class under the test mod as AON, at the given path.
      *
      * @param clazz the configuration class
