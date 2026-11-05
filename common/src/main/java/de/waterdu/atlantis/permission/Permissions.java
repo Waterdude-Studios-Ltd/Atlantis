@@ -13,6 +13,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.BaseCommandBlock;
+import org.jspecify.annotations.Nullable;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -80,10 +81,16 @@ public final class Permissions {
     }
 
     /**
+     * Checks if the player is an operator.
+     *
+     * @param player the player to check, or {@code null} for a check without an online player
      * @return {@code true} if the player is on the operator list, or is in creative mode in singleplayer. {@code false}
-     *     when no server runs.
+     *     when no server runs or the player is {@code null}.
      */
-    public static boolean isOperator(Player player) {
+    public static boolean isOperator(@Nullable Player player) {
+        if (player == null) {
+            return false;
+        }
         var server = ServerUtils.server();
         var list = ServerUtils.playerList();
         if (list == null) {
