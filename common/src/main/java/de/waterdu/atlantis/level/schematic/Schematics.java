@@ -79,7 +79,8 @@ public final class Schematics {
     }
 
     /**
-     * {@link #place(String, ServerLevel, BlockPos)} at the coordinates, cast to integers.
+     * {@link #place(String, ServerLevel, BlockPos)} at the block that contains the coordinates. Each coordinate is
+     * rounded down, so {@code -0.5} is in block {@code -1}.
      *
      * @param id the id of the schematic
      * @param world the level to place the schematic in
@@ -89,11 +90,12 @@ public final class Schematics {
      * @return {@code false} when no schematic with this id is loaded
      */
     public static boolean place(String id, ServerLevel world, double x, double y, double z) {
-        return Schematics.place(id, world, new BlockPos((int) x, (int) y, (int) z));
+        return Schematics.place(id, world, BlockPos.containing(x, y, z));
     }
 
     /**
-     * {@link #place(String, ServerLevel, BlockPos, int, boolean)} at the coordinates, cast to integers.
+     * {@link #place(String, ServerLevel, BlockPos, int, boolean)} at the block that contains the coordinates. Each
+     * coordinate is rounded down, so {@code -0.5} is in block {@code -1}.
      *
      * @param id the id of the schematic
      * @param world the level to place the schematic in
@@ -105,7 +107,7 @@ public final class Schematics {
      * @return {@code false} when no schematic with this id is loaded
      */
     public static boolean place(String id, ServerLevel world, double x, double y, double z, int passes, boolean ignoreAir) {
-        return Schematics.place(id, world, new BlockPos((int) x, (int) y, (int) z), passes, ignoreAir);
+        return Schematics.place(id, world, BlockPos.containing(x, y, z), passes, ignoreAir);
     }
 
     /**
