@@ -2,6 +2,7 @@ package de.waterdu.atlantis.ui.api;
 
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
+import de.waterdu.atlantis.util.config.Key;
 import de.waterdu.atlantis.util.item.ConfigurableItemStack;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -25,5 +26,25 @@ class LayoutTest {
 
         assertThat(data.action(Layout.ActionKey.NEXT_PAGE).action()).isEqualTo(Layout.ActionKey.NEXT_PAGE);
         assertThat(data.item(item).item()).isSameAs(item);
+    }
+
+    /**
+     * Checks that each caller of {@link LayoutGroup#get} gets its own actions, and that a custom action replaces the
+     * default action with the same key.
+     */
+    @Test
+    void eachCallerGetsItsOwnActions() {
+        var group = new LayoutGroup();
+        var key = Key.<Page>of("atlantis_test:layout");
+        group.add(key, Layout.of(3, "title"));
+        Layout.Action<Page> first = new Layout.Action<>(Layout.ActionKey.NEXT_PAGE, false, (page, click) -> {});
+        Layout.Action<Page> second = new Layout.Action<>(Layout.ActionKey.NEXT_PAGE, false, (page, click) -> {});
+
+        var firstLayout = group.get(key, first);
+        var secondLayout = group.get(key, second);
+
+        assertThat(firstLayout.action(Layout.ActionKey.NEXT_PAGE)).isSameAs(first);
+        assertThat(secondLayout.action(Layout.ActionKey.NEXT_PAGE)).isSameAs(second);
+        assertThat(secondLayout.action(Layout.ActionKey.CLOSE_PAGE)).as("default action").isNotNull();
     }
 }
