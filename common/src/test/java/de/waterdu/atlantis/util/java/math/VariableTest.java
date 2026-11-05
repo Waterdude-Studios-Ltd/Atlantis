@@ -62,4 +62,15 @@ class VariableTest {
         assertThat(number.calculate(4, Map.of())).isEqualTo(10);
         assertThat(variable.calculate(1, Map.of("x", 2.0))).isEqualTo(3);
     }
+
+    /**
+     * Checks that the operations start at the starting value.
+     */
+    @Test
+    void calculateStartsAtTheStartingValue() {
+        var variable = new Variable("x+2");
+        variable.setStartingValue(5);
+
+        assertThat(variable.calculate(Map.of("x", 1.0))).isEqualTo(8.0);
+    }
 }
