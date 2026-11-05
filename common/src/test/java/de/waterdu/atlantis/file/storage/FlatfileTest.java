@@ -123,6 +123,29 @@ class FlatfileTest {
         }
 
         /**
+         * Checks that concurrent writes of the configuration all succeed and leave a complete file and no temporary
+         * files.
+         *
+         * @throws IOException if the directory cannot be listed
+         */
+        @Test
+        void concurrentWritesAllSucceedAndLeaveNoTemporaryFiles() throws IOException {
+            var config = StorageTestConfigs.single(new Flatfile());
+            var writes = new ArrayList<CompletableFuture<Boolean>>();
+            for (var i = 0; i < 20; i++) {
+                writes.add(config.write());
+            }
+
+            for (var write : writes) {
+                assertThat(await(write)).isTrue();
+            }
+            assertThat(read(file())).contains("\"number\": 1", "\"text\": \"default\"");
+            try (var files = Files.list(modDir())) {
+                assertThat(files.map(path -> path.getFileName().toString())).noneMatch(name -> name.endsWith(".temp"));
+            }
+        }
+
+        /**
          * Checks that a read loads values that were changed in the file.
          *
          * @throws IOException if the file cannot be written
