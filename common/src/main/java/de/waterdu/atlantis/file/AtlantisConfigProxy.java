@@ -10,6 +10,7 @@ import de.waterdu.atlantis.playerdata.UUIDNameCache;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.text.Text;
+import net.minecraft.Util;
 import net.minecraft.server.level.ServerPlayer;
 import org.jetbrains.annotations.ApiStatus;
 
@@ -405,13 +406,15 @@ public final class AtlantisConfigProxy {
         }
 
         /**
-         * For player data, gets the UUID from {@link UUIDNameCache} and loads the data from storage if necessary.
-         * For other data, checks only the instances in memory.
+         * For player data, gets the UUID from {@link UUIDNameCache} and loads the data from storage if necessary. An
+         * unknown name gives {@code null} without a storage lookup. For other data, checks only the instances in
+         * memory.
          */
         public <T extends Configuration> CompletableFuture<T> get(Class<T> clazz, String name) {
             var config = this.config(clazz);
             if (config.isPlayerData()) {
-                return config.get(UUIDNameCache.get(name));
+                var uuid = UUIDNameCache.get(name);
+                return uuid.equals(Util.NIL_UUID) ? CompletableFuture.completedFuture(null) : config.get(uuid);
             } else {
                 return CompletableFuture.completedFuture(config.nameDataMap().get(name));
             }
@@ -423,7 +426,8 @@ public final class AtlantisConfigProxy {
         public <T extends Configuration> T now(Class<T> clazz, String name) {
             var config = this.config(clazz);
             if (config.isPlayerData()) {
-                return config.now(UUIDNameCache.get(name));
+                var uuid = UUIDNameCache.get(name);
+                return uuid.equals(Util.NIL_UUID) ? null : config.now(uuid);
             } else {
                 return config.nameDataMap().get(name);
             }

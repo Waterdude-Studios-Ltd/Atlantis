@@ -1,14 +1,18 @@
 package de.waterdu.atlantis.file;
 
+import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.file.ConfigFixtures.SampleConfiguration;
 import de.waterdu.atlantis.file.ConfigFixtures.SampleData;
 import de.waterdu.atlantis.file.ConfigFixtures.SampleLang;
 import de.waterdu.atlantis.file.ConfigFixtures.SampleNamedData;
 import de.waterdu.atlantis.file.ConfigFixtures.SamplePlayerData;
+import de.waterdu.atlantis.file.auto.LoadOrder;
+import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.file.storage.Flatfile;
 import de.waterdu.atlantis.file.storage.Volatile;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
+import de.waterdu.atlantis.playerdata.UUIDNameCache;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import net.minecraft.world.InteractionResult;
@@ -22,6 +26,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 import static de.waterdu.atlantis.file.ConfigTestSupport.await;
 import static de.waterdu.atlantis.file.ConfigTestSupport.awaitUntil;
@@ -362,5 +367,43 @@ class AtlantisConfigProxyTest {
     private static InteractionResult add(List<String> names, Config<?> config) {
         names.add(config.classes().simpleName());
         return InteractionResult.PASS;
+    }
+
+    /**
+     * Checks that a lookup of player data by an unknown name gives {@code null} without a storage lookup of the nil
+     * UUID.
+     */
+    @Test
+    void unknownPlayerNamesDoNotReachStorage() {
+        AtlantisConfig.register(Atlantis.ID, "uuids.json", UUIDNameCache.class, new UUIDNameCache(), new Volatile(), false, false, false, LoadOrder.NORMAL);
+        var storage = new CountingReads();
+        register(SamplePlayerData.class, "players", storage, false, false);
+
+        assertThat(await(proxy().get(SamplePlayerData.class, "nobody"))).isNull();
+        assertThat(proxy().now(SamplePlayerData.class, "nobody")).isNull();
+
+        assertThat(storage.reads).isZero();
+    }
+
+    /**
+     * Keeps data in memory, and counts the reads by UUID.
+     */
+    static class CountingReads extends Volatile {
+
+        private int reads;
+
+        /**
+         * Counts the read, then reads as {@link Volatile} does.
+         *
+         * @param config the config of the data
+         * @param uuid the UUID of the instance
+         * @param <T> the configuration type
+         * @return a future of the instance, or of {@code null} if there is none
+         */
+        @Override
+        public <T extends Configuration> CompletableFuture<T> readFromUUID(Config<T> config, UUID uuid) {
+            this.reads++;
+            return super.readFromUUID(config, uuid);
+        }
     }
 }
