@@ -32,8 +32,9 @@ public record RegisterModExtensionsEventPayload(Set<ModExtension> extensions) im
     }
 
     /**
-     * Adds an extension. It replaces a registered extension with the same mod ID and priority. Extensions with
-     * {@link ModExtension.Priority#HIGHEST} do not activate, because the event fires after that priority activates.
+     * Adds an extension. It replaces a registered extension with the same mod ID and priority. The event fires after
+     * only the mod loader activates, so an extension of any priority activates. Listeners must subscribe before
+     * {@code Mods} bootstraps, for example in the constructor of the mod.
      */
     public void register(ModExtension extension) {
         this.extensions.add(extension);

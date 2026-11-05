@@ -229,13 +229,13 @@ class ModsTest {
     }
 
     /**
-     * Checks that {@link UEvent#REGISTER_MOD_EXTENSIONS} fires after the setups of the highest priority and before the
-     * others.
+     * Checks that {@link UEvent#REGISTER_MOD_EXTENSIONS} fires before the setup of every extension that is not a mod
+     * loader, including the extensions of the highest priority.
      *
      * @param loader the test mod loader
      */
     @Test
-    void registerModExtensionsFiresAfterTheHighestTier(TestModLoader loader) {
+    void registerModExtensionsFiresBeforeEverySetup(TestModLoader loader) {
         extension("highest", ModExtension.Priority.HIGHEST, recording("highest")).build();
         extension("high", ModExtension.Priority.HIGH, recording("high")).build();
         loader.loadMod("highest").loadMod("high");
@@ -246,7 +246,27 @@ class ModsTest {
 
         bootstrap(loader);
 
-        assertThat(SETUPS).containsExactly("highest", "event", "high");
+        assertThat(SETUPS).containsExactly("event", "highest", "high");
+    }
+
+    /**
+     * Checks that an extension of the highest priority that a listener registers during
+     * {@link UEvent#REGISTER_MOD_EXTENSIONS} activates.
+     *
+     * @param loader the test mod loader
+     */
+    @Test
+    void aHighestPriorityExtensionRegisteredDuringTheEventIsActivated(TestModLoader loader) {
+        loader.loadMod("late-highest");
+        Mods.modLoader().event(UEvent.REGISTER_MOD_EXTENSIONS).listen(payload -> {
+            payload.register(extension("late-highest", ModExtension.Priority.HIGHEST, recording("late-highest")).build());
+            return InteractionResult.PASS;
+        });
+
+        bootstrap(loader);
+
+        assertThat(Mods.isPresent("late-highest")).isTrue();
+        assertThat(SETUPS).containsExactly("late-highest");
     }
 
     /**
