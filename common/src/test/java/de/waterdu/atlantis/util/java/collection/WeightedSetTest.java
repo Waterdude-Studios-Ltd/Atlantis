@@ -148,6 +148,30 @@ class WeightedSetTest {
     }
 
     /**
+     * Checks that removal through the iterator, also through {@code removeIf}, updates the weights.
+     */
+    @Test
+    void iteratorRemovalUpdatesTheWeights() {
+        var set = new WeightedSet<String>();
+        set.add(1, "a");
+        set.add(2, "b");
+        set.add(3, "c");
+
+        var iterator = set.iterator();
+        while (iterator.hasNext()) {
+            if (iterator.next().equals("b")) {
+                iterator.remove();
+            }
+        }
+        set.removeIf("c"::equals);
+
+        assertThat(set).containsExactly("a");
+        assertThat(set.contains("b")).isFalse();
+        assertThat(set.weight()).isEqualTo(1);
+        assertThat(set.add(2, "b")).isTrue();
+    }
+
+    /**
      * Checks the bulk operations, the array and stream views, and that {@link WeightedSet#clear()} sets the weight
      * to zero.
      */
