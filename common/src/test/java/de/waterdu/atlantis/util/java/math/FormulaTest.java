@@ -10,7 +10,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatNullPointerException;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.within;
 
 /**
@@ -202,11 +202,13 @@ class FormulaTest {
     }
 
     /**
-     * Checks that a formula that uses an unknown variable throws a {@link NullPointerException}.
+     * Checks that a formula that uses an unknown variable throws an {@link IllegalArgumentException} that names the
+     * variable, also in a comparison.
      */
     @Test
     void unknownVariableFails() {
-        assertThatNullPointerException().isThrownBy(() -> evaluate("x=missing+1"));
+        assertThatIllegalArgumentException().isThrownBy(() -> evaluate("x=missing+1")).withMessageContaining("missing");
+        assertThatIllegalArgumentException().isThrownBy(() -> evaluate("x=absent>1?1:0")).withMessageContaining("absent");
     }
 
     /**
