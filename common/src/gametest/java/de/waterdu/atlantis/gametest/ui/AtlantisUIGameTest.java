@@ -29,6 +29,8 @@ import net.minecraft.network.protocol.game.ClientboundOpenScreenPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.inventory.MenuType;
@@ -39,6 +41,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 /**
@@ -387,6 +390,33 @@ public final class AtlantisUIGameTest {
                     helper.assertValueEqual(AtlantisUI.currentPage(player, 0), 0, "group 0 page after paging group 1");
                     helper.assertTrue(inventory.getItem(9).is(PagedPage.ITEMS[1]), "group 1 page 1 shown");
                 })
+                .thenSucceed();
+    }
+
+    /**
+     * Checks that {@link AtlantisUI#update(PlayerReference, Page)} keeps the current page, as the {@link Player}
+     * overload does.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void updateWithAReferenceKeepsTheCurrentPage(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var page = new PagedPage();
+
+        var before = new AtomicReference<AbstractContainerMenu>();
+
+        AtlantisUI.open(player, page);
+
+        helper.startSequence()
+                .thenWaitUntil(() -> container(helper, player))
+                .thenExecute(() -> {
+                    helper.assertTrue(AtlantisUI.nextPage(player), "nextPage");
+                    before.set(player.containerMenu);
+                    AtlantisUI.update(PlayerReference.get(player), page);
+                })
+                .thenWaitUntil(() -> helper.assertTrue(player.containerMenu != before.get(), "the page did not open again"))
+                .thenExecute(() -> helper.assertValueEqual(AtlantisUI.currentPage(player, 0), 1, "page after update"))
                 .thenSucceed();
     }
 

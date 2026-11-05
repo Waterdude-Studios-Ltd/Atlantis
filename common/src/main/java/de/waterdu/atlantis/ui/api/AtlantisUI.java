@@ -89,7 +89,7 @@ public final class AtlantisUI {
      * @return whether this action was successful
      */
     public static boolean update(PlayerReference player, @Nullable Page page) {
-        return AtlantisUI.open(player, page);
+        return AtlantisUI.open(player.entityDirect(), page, null, false, true);
     }
 
     /**
