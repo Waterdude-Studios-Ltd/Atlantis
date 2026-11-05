@@ -200,7 +200,8 @@ public interface Storage {
 
     /**
      * Runs the logout callback of the config for the data of the leaving player. It writes the data if it waits for
-     * an asynchronous save. The eviction setting can then remove the data from memory.
+     * an asynchronous save. After a successful write, the eviction setting can remove the data from memory. After a
+     * failed write, the data stays in memory and waits for the next asynchronous save.
      *
      * @param config the config of the player data
      * @param player the player that leaves
@@ -218,8 +219,13 @@ public interface Storage {
                 if (config.markSaved(data.uuid())) {
                     try {
                         this.writeSpecific(config, data).whenComplete((result, err2) -> {
-                            if (Settings.get().getPlayerDataEvictionAlgorithm().passes(config)) {
-                                config.evict(data);
+                            if (Boolean.TRUE.equals(result) && err2 == null) {
+                                if (Settings.get().getPlayerDataEvictionAlgorithm().passes(config)) {
+                                    config.evict(data);
+                                }
+                            } else {
+                                AtlantisLogger.error("Failed to save instance of {} called {} with UUID {} at logout. It stays in memory and waits for the next save.", config.name(), data.identifier(), data.uuid());
+                                config.write(data);
                             }
                         });
                     } catch (InterruptedException e) {
