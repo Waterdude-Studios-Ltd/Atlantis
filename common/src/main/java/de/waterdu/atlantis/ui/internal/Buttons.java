@@ -39,17 +39,17 @@ public class Buttons {
     private final Button[] emptyButtons;
 
     /**
-     * Creates the buttons with at most one group at the start. More groups are made when a button needs them.
+     * Creates the buttons with at least one group at the start. More groups are made when a button needs them.
      *
      * @param options the options of the page
      * @param size the number of container slots
-     * @param groups the number of groups to make at the start, limited to 1
+     * @param groups the number of groups to make at the start, at least 1
      * @param player the player that sees the page
      */
     public Buttons(PageOptions options, int size, int groups, ServerPlayer player) {
         this.options = options;
         this.initialSize = size;
-        this.initialGroupCount = Math.min(1, groups);
+        this.initialGroupCount = Math.max(1, groups);
         this.player = PlayerReference.get(player);
         this.groups = new Int2ObjectOpenHashMap<>(this.initialGroupCount);
         for (var group = 0; group < this.initialGroupCount; group++) {
