@@ -73,12 +73,17 @@ public class Comparator {
      * @param variables the values of the variables, by name
      * @param index the index in {@link #values()}
      * @return the value of the variable, or the parsed number
+     * @throws IllegalArgumentException if the value is neither a known variable nor a number
      */
     private double value(Map<String, Double> variables, int index) {
         var value = variables.get(this.values[index]);
-        if (value == null) {
-            return Double.parseDouble(this.values[index]);
+        if (value != null) {
+            return value;
         }
-        return value;
+        try {
+            return Double.parseDouble(this.values[index]);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Unknown variable: " + this.values[index], e);
+        }
     }
 }

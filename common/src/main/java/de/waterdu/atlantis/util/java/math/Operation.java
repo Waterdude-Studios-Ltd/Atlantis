@@ -77,6 +77,7 @@ public class Operation {
      * @param input the current value
      * @param variables the known variables, by name
      * @return the result
+     * @throws IllegalArgumentException if the operation uses a variable that is not known
      */
     public double calculate(double input, Map<String, Double> variables) {
         return this.operator.calculate(input, this.input(variables));
@@ -87,11 +88,16 @@ public class Operation {
      *
      * @param variables the known variables, by name
      * @return the second value
+     * @throws IllegalArgumentException if the variable is not known
      */
     private double input(Map<String, Double> variables) {
         if (this.variable.isEmpty()) {
             return this.value;
         }
-        return variables.get(this.variable);
+        var value = variables.get(this.variable);
+        if (value == null) {
+            throw new IllegalArgumentException("Unknown variable: " + this.variable);
+        }
+        return value;
     }
 }
