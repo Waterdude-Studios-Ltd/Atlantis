@@ -174,6 +174,20 @@ class FlatfileTest {
         }
 
         /**
+         * Checks that reading a missing file keeps the defaults even when nulls are not skipped, because the new
+         * file is empty.
+         */
+        @Test
+        void readingAMissingFileWithoutSkippingNullsKeepsTheDefaults() {
+            var config = StorageTestConfigs.single(new Flatfile());
+
+            assertThat(await(config.read(false))).as("nothing was read").isFalse();
+
+            assertThat(config.get()).isNotNull();
+            assertThat(StorageTestConfigs.number(config.get())).isEqualTo(1);
+        }
+
+        /**
          * Checks that a corrupt file is renamed to {@code .invalid} and that the default values stay.
          *
          * @throws IOException if the file cannot be written
