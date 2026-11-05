@@ -3,6 +3,7 @@ package de.waterdu.atlantis.file.storage;
 import com.google.gson.GsonBuilder;
 import de.waterdu.atlantis.file.Config;
 import de.waterdu.atlantis.file.StorageTestConfigs;
+import de.waterdu.atlantis.file.storage.DatabaseFixtures.BadTypeRecord;
 import de.waterdu.atlantis.file.storage.DatabaseFixtures.KeywordRecord;
 import de.waterdu.atlantis.file.storage.DatabaseFixtures.NullableRecord;
 import de.waterdu.atlantis.file.storage.DatabaseFixtures.Record;
@@ -25,6 +26,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static de.waterdu.atlantis.file.StorageTestConfigs.await;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Database storage against a real MySQL server. Requires Docker. The tests are skipped if Docker is not available.
@@ -199,6 +201,18 @@ class DatabaseIntegrationTest {
         assertThat(again).as("config registered again (see the log for the database error)").isNotNull();
         this.configs.add(again);
         assertThat(await(again.storage().writeSpecific(again, record("Again")))).isTrue();
+    }
+
+    /**
+     * Checks that a table that cannot be created stops the config from registering, instead of every write failing
+     * later.
+     */
+    @Test
+    void aTableThatCannotBeCreatedStopsTheRegistration() {
+        var table = "bad_" + TABLES.incrementAndGet();
+        var storage = explicit().storage("atlantis_test_" + table);
+
+        assertThatThrownBy(() -> StorageTestConfigs.register(BadTypeRecord.class, table, storage)).isInstanceOf(NullPointerException.class);
     }
 
     /**
