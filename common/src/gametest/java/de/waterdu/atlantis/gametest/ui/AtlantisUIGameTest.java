@@ -524,6 +524,30 @@ public final class AtlantisUIGameTest {
     }
 
     /**
+     * Checks that the click tasks of a {@link Button#sync()} button run on the server thread.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void syncButtonsRunOnTheServerThread(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var onServerThread = new AtomicReference<Boolean>();
+        var page = AtlantisUI.createPage(
+                PageOptions.builder().build(),
+                Button.builder().item(Items.STONE).index(2).sync().onLeftClick(__ -> onServerThread.set(helper.getLevel().getServer().isSameThread())).build()
+        );
+
+        AtlantisUI.open(player, page);
+
+        helper.startSequence()
+                .thenWaitUntil(() -> unlocked(helper, player))
+                .thenExecute(() -> container(helper, player).clicked(2, 0, ClickType.PICKUP, player))
+                .thenWaitUntil(() -> helper.assertTrue(onServerThread.get() != null, "the click task did not run"))
+                .thenExecute(() -> helper.assertTrue(onServerThread.get(), "the click task did not run on the server thread"))
+                .thenSucceed();
+    }
+
+    /**
      * Checks that a button from a {@link Layout} is on the page of its data.
      *
      * @param helper the GameTest helper
