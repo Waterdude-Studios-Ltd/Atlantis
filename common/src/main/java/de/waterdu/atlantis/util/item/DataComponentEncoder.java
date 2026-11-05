@@ -73,12 +73,13 @@ public record DataComponentEncoder<S, V>(
     }
 
     /**
-     * Skips keys that are not registered components and values that fail to decode.
+     * Skips keys that are not valid IDs or not registered components, and values that fail to decode.
      */
     public DataComponentMap decode(S data) {
         var builder = DataComponentMap.builder();
         for (var key : this.keys.apply(data)) {
-            var type = BuiltInRegistries.DATA_COMPONENT_TYPE.get(ResourceLocation.parse(key));
+            var location = ResourceLocation.tryParse(key);
+            var type = location == null ? null : BuiltInRegistries.DATA_COMPONENT_TYPE.get(location);
             if (type == null) {
                 continue;
             }
