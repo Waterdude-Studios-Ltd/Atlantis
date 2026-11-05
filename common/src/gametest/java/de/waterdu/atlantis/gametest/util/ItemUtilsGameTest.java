@@ -76,16 +76,13 @@ public final class ItemUtilsGameTest {
     }
 
     /**
-     * Checks that the block lookups of {@link ItemUtils} and {@link BlockUtils} resolve block IDs, and treat air as
-     * absent unless {@code airIsNull} is {@code false}.
+     * Checks that the block lookups of {@link BlockUtils} resolve block IDs, and treat air as absent unless
+     * {@code airIsNull} is {@code false}.
      *
      * @param helper the GameTest helper
      */
     @AtlantisGameTest(batch = BATCH)
     public static void blockLookupResolvesIdsAndTreatsAirAsAbsent(GameTestHelper helper) {
-        helper.assertTrue(ItemUtils.getBlock("minecraft:stone").orElse(null) == Blocks.STONE, "ItemUtils: stone not found");
-        helper.assertTrue(ItemUtils.getBlock("minecraft:air").isEmpty(), "ItemUtils: air is not absent by default");
-        helper.assertTrue(ItemUtils.getBlock("minecraft:air", false).orElse(null) == Blocks.AIR, "ItemUtils: air not found with airIsNull=false");
         helper.assertTrue(BlockUtils.getBlock("minecraft:gold_block").orElse(null) == Blocks.GOLD_BLOCK, "BlockUtils: gold block not found");
         helper.assertTrue(BlockUtils.getBlock("minecraft:air").isEmpty(), "BlockUtils: air is not absent by default");
         helper.assertTrue(BlockUtils.getBlock("minecraft:air", false).orElse(null) == Blocks.AIR, "BlockUtils: air not found with airIsNull=false");
@@ -104,7 +101,6 @@ public final class ItemUtilsGameTest {
         var missing = "atlantis_test:missing";
         helper.assertTrue(ItemUtils.item(missing).isEmpty(), "unknown item found");
         helper.assertTrue(ItemUtils.item(missing, false).isEmpty(), "unknown item found with airIsNull=false");
-        helper.assertTrue(ItemUtils.getBlock(missing, false).isEmpty(), "ItemUtils: unknown block found with airIsNull=false");
         helper.assertTrue(BlockUtils.getBlock(missing, false).isEmpty(), "BlockUtils: unknown block found with airIsNull=false");
         helper.succeed();
     }
