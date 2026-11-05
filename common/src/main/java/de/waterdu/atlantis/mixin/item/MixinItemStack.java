@@ -192,7 +192,9 @@ public abstract class MixinItemStack implements ItemStackExt, DataComponentHolde
     }
 
     /**
-     * Removes the {@code null} component type from the component map of this stack.
+     * Removes an entry with a {@code null} component type from the patch of this stack. Such an entry can come from
+     * code that changes the patch directly, and it makes the encoding of the stack fail, for example when the stack is
+     * sent to a client. Atlantis calls this before it shows a button stack.
      */
     @Override
     public void sanitizeComponents() {
