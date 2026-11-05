@@ -1,6 +1,7 @@
 package de.waterdu.atlantis.permission;
 
 import net.minecraft.server.level.ServerPlayer;
+import org.jspecify.annotations.Nullable;
 
 import java.util.function.Predicate;
 
@@ -14,22 +15,23 @@ public enum DefaultPermissionUser {
     NONE(player -> false),
     ;
 
-    private final Predicate<ServerPlayer> test;
+    private final Predicate<@Nullable ServerPlayer> test;
 
     /**
      * @param test checks if a player has the node by default
      */
-    DefaultPermissionUser(Predicate<ServerPlayer> test) {
+    DefaultPermissionUser(Predicate<@Nullable ServerPlayer> test) {
         this.test = test;
     }
 
     /**
      * Checks if the player has the node by default.
      *
-     * @param player the player to check
+     * @param player the player to check, or {@code null} for an offline check. Only {@link #ALL} gives
+     *     {@code true} for {@code null}.
      * @return {@code true} if the player has the node
      */
-    public boolean test(ServerPlayer player) {
+    public boolean test(@Nullable ServerPlayer player) {
         return this.test.test(player);
     }
 }

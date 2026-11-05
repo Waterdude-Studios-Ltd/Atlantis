@@ -64,7 +64,7 @@ public final class PermissionsGameTest {
 
     /**
      * Checks that {@link DefaultPermissionUser#ALL}, {@link DefaultPermissionUser#NONE} and
-     * {@link DefaultPermissionUser#OP} match the correct players.
+     * {@link DefaultPermissionUser#OP} match the correct players, also for an offline check without a player.
      *
      * @param helper the GameTest helper
      */
@@ -78,6 +78,8 @@ public final class PermissionsGameTest {
             helper.assertFalse(DefaultPermissionUser.NONE.test(operator), "NONE");
             helper.assertFalse(DefaultPermissionUser.OP.test(player), "OP for a player");
             helper.assertTrue(DefaultPermissionUser.OP.test(operator), "OP for an operator");
+            helper.assertFalse(DefaultPermissionUser.OP.test(null), "OP for an offline check");
+            helper.assertTrue(DefaultPermissionUser.ALL.test(null), "ALL for an offline check");
         } finally {
             op(helper, operator, false);
         }
