@@ -8,7 +8,7 @@ import net.fabricmc.api.ModInitializer;
  */
 public class AtlantisFabric implements ModInitializer {
 
-    public static AtlantisFabric INSTANCE;
+    private static AtlantisFabric instance;
 
     private FabricProxy proxy;
 
@@ -17,7 +17,7 @@ public class AtlantisFabric implements ModInitializer {
      */
     @Override
     public void onInitialize() {
-        INSTANCE = this;
+        instance = this;
         this.proxy = new FabricProxy();
         this.proxy.setup();
         Atlantis.listeners();
@@ -27,7 +27,7 @@ public class AtlantisFabric implements ModInitializer {
      * @return the instance of the mod, or {@code null} before Fabric initializes it
      */
     public static AtlantisFabric instance() {
-        return INSTANCE;
+        return instance;
     }
 
     /**
