@@ -123,7 +123,9 @@ public class Occasion extends EventHandler<Occasion> {
     }
 
     /**
-     * Removes all members. If the occasion repeats, also resets the ticks and all moments.
+     * Removes all members. If the occasion repeats, also resets the ticks and all moments. It does not start the
+     * first moment. {@link #incrementMoment()} and {@link #complete()} start it after they reset a repeating
+     * occasion.
      */
     public void reset() {
         this.removeAllMembers();
@@ -311,7 +313,8 @@ public class Occasion extends EventHandler<Occasion> {
     /**
      * Ends the current moment and starts the next one.
      *
-     * @return {@code true} if there is no next moment. Then the occasion runs its completion callback and resets.
+     * @return {@code true} if there is no next moment. Then the occasion runs its completion callback and resets. A
+     *     repeating occasion then starts its first moment again.
      */
     public boolean incrementMoment() {
         var prevMoment = this.currentMoment();
@@ -331,7 +334,7 @@ public class Occasion extends EventHandler<Occasion> {
         var complete = this.completed();
         if (complete) {
             this.onComplete.get().accept(this);
-            this.reset();
+            this.resetAndRestart();
         }
 
         return complete;
@@ -366,6 +369,7 @@ public class Occasion extends EventHandler<Occasion> {
 
     /**
      * Ends the current moment, runs the completion callback and resets the occasion. The reset removes all members.
+     * A repeating occasion then starts its first moment again.
      */
     public void complete() {
         var moment = this.currentMoment();
@@ -376,7 +380,17 @@ public class Occasion extends EventHandler<Occasion> {
         }
         this.currentMoment.set(this.momentCount());
         this.onComplete.get().accept(this);
+        this.resetAndRestart();
+    }
+
+    /**
+     * Resets the occasion. If it repeats, starts its first moment again.
+     */
+    private void resetAndRestart() {
         this.reset();
+        if (this.repeats()) {
+            this.init();
+        }
     }
 
     /**

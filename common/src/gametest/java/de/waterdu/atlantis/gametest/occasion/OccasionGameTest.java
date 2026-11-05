@@ -191,6 +191,29 @@ public final class OccasionGameTest {
     }
 
     /**
+     * Checks that a repeating occasion starts its first moment again after it completes, both through
+     * {@code incrementMoment} and through {@code complete}.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void aRepeatingOccasionStartsItsFirstMomentAgain(GameTestHelper helper) {
+        var starts = new AtomicInteger();
+        var occasion = Occasion.builder()
+                .repeats()
+                .newMoment().onStart(__ -> starts.incrementAndGet()).build()
+                .build();
+
+        helper.assertValueEqual(starts.get(), 1, "starts after building");
+        helper.assertTrue(occasion.incrementMoment(), "incrementMoment did not complete the occasion");
+        helper.assertValueEqual(starts.get(), 2, "starts after incrementMoment completed the occasion");
+        occasion.complete();
+        helper.assertValueEqual(starts.get(), 3, "starts after complete");
+        helper.assertValueEqual(occasion.currentMomentOrdinal(), 0, "moment after the restart");
+        helper.succeed();
+    }
+
+    /**
      * Checks that members see the shared and individual boss bars of a moment, and that removed members do not.
      *
      * @param helper the GameTest helper
