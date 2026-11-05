@@ -340,8 +340,9 @@ public class Flatfile implements Storage {
 
     /**
      * Clears the data in memory and reads every file of the directory again, or reads the configuration from its
-     * file. While the old JSON file of an AON config exists, it reads that file instead. A configuration file that
-     * fails to read is marked as invalid. The read runs on {@link Atlantis#THREAD_POOL}.
+     * file. While the old JSON file of an AON config exists, it reads that file instead. A missing or empty file
+     * sets nothing. A configuration file that fails to read is marked as invalid. The read runs on
+     * {@link Atlantis#THREAD_POOL}.
      *
      * @param config the config to read
      * @param skipNulls keeps the current configuration if the file holds {@code null}
@@ -382,11 +383,14 @@ public class Flatfile implements Storage {
                          var ir = new InputStreamReader(fs, StandardCharsets.UTF_8);
                          var br = new BufferedReader(ir)
                     ) {
-                        var json = AonCommenter.uncomment(config, IOUtils.toString(br), config.classes().getConfigurationClass());
-                        var configuration = config.gson().fromJson(json, config.classes().getConfigurationClass());
-                        if (configuration != null || !skipNulls) {
-                            config.container().set(config, configuration);
-                            written = true;
+                        var content = IOUtils.toString(br);
+                        if (!content.isBlank()) {
+                            var json = AonCommenter.uncomment(config, content, config.classes().getConfigurationClass());
+                            var configuration = config.gson().fromJson(json, config.classes().getConfigurationClass());
+                            if (configuration != null || !skipNulls) {
+                                config.container().set(config, configuration);
+                                written = true;
+                            }
                         }
                     }
                     if (fromJson) {
