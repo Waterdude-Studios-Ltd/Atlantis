@@ -9,6 +9,7 @@ import de.waterdu.atlantis.level.schematic.Schematics;
 import de.waterdu.atlantis.mod.Mods;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
@@ -16,8 +17,10 @@ import net.minecraft.nbt.IntArrayTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.world.Container;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.ChestBlock;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -191,6 +194,41 @@ public final class SchematicGameTest {
                     history.restore();
                     assertFilled(helper, origin, Blocks.DIRT);
                     helper.assertTrue(helper.getLevel().getBlockEntity(helper.absolutePos(origin.offset(1, 0, 0))) == null, "the chest's block entity was kept");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Checks that restoring the history of a placement puts back a chest with its contents from before the
+     * placement, and that neither the placement nor the restore drops items.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void undoRestoresTheContentsOfAReplacedChest(GameTestHelper helper) {
+        var origin = new BlockPos(1, 2, 1);
+        var chestPos = origin.offset(1, 0, 0);
+        helper.setBlock(chestPos, Blocks.CHEST.defaultBlockState().setValue(ChestBlock.FACING, Direction.EAST));
+        if (!(helper.getBlockEntity(chestPos) instanceof Container before)) {
+            throw new GameTestAssertException("the chest has no block entity");
+        }
+        before.setItem(0, new ItemStack(Items.EMERALD, 3));
+
+        helper.startSequence()
+                .thenWaitUntil(() -> loaded(helper))
+                .thenExecute(() -> {
+                    schematic().place(helper.getLevel(), helper.absolutePos(origin), 1, false);
+                    assertPlaced(helper, origin);
+                    var history = Schematics.pollHistory();
+                    helper.assertTrue(history != null, "no history");
+                    history.restore();
+                    helper.assertBlockProperty(chestPos, ChestBlock.FACING, Direction.EAST);
+                    if (!(helper.getBlockEntity(chestPos) instanceof Container after)) {
+                        throw new GameTestAssertException("the restored chest has no block entity");
+                    }
+                    helper.assertTrue(after.getItem(0).is(Items.EMERALD) && after.getItem(0).getCount() == 3, "the restored chest has " + after.getItem(0));
+                    helper.assertItemEntityNotPresent(Items.EMERALD);
+                    helper.assertItemEntityNotPresent(Items.DIAMOND);
                 })
                 .thenSucceed();
     }
