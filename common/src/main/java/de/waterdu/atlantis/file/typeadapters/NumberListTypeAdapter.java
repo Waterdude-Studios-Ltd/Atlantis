@@ -21,6 +21,7 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 
 /**
  * Serializes a list of numbers. A {@link CompactJsonArrayList} is written as one string such as {@code "1-3,5"},
@@ -41,6 +42,8 @@ public class NumberListTypeAdapter<T extends Number> implements JsonSerializer<L
     public static final NumberListTypeAdapter<BigInteger> BIG_INTEGER = new NumberListTypeAdapter<>(BigInteger.class, s -> BigInteger.valueOf(Long.parseLong(s)), BigInteger::valueOf, String::valueOf);
     public static final NumberListTypeAdapter<AtomicInteger> ATOMIC_INTEGER = new NumberListTypeAdapter<>(AtomicInteger.class, s -> new AtomicInteger(Integer.parseInt(s)), l -> new AtomicInteger(l.intValue()), a -> String.valueOf(a.get()));
     public static final NumberListTypeAdapter<AtomicLong> ATOMIC_LONG = new NumberListTypeAdapter<>(AtomicLong.class, s -> new AtomicLong(Long.parseLong(s)), AtomicLong::new, a -> String.valueOf(a.get()));
+
+    private static final Pattern RANGE = Pattern.compile("(-?\\d+)\\s*-\\s*(-?\\d+)");
 
     public static final List<NumberListTypeAdapter<?>> ADAPTERS = List.of(INTEGER, LONG, SHORT, BYTE, BIG_INTEGER, ATOMIC_INTEGER, ATOMIC_LONG);
 
@@ -86,8 +89,9 @@ public class NumberListTypeAdapter<T extends Number> implements JsonSerializer<L
     }
 
     /**
-     * Reads a JSON array, or a comma-separated string with ranges such as {@code 1-3} for whole-number types. Values
-     * that fail to parse are skipped.
+     * Reads a JSON array, or a comma-separated string with ranges such as {@code 1-3} or {@code -5--3} for
+     * whole-number types. A value with a minus sign in front, such as {@code -5}, is one number. Values that fail to
+     * parse are skipped.
      *
      * @param json the JSON array or string
      * @param typeOfT the type to read
@@ -103,14 +107,16 @@ public class NumberListTypeAdapter<T extends Number> implements JsonSerializer<L
             var array = value.split(",");
             var values = new CompactJsonArrayList<T>(array.length);
             for (var s : array) {
+                var token = s.trim();
                 try {
-                    if (this.cardinal && s.contains("-")) {
-                        var r = s.split("-");
-                        for (var i = this.decoder.apply(r[0]).longValue(); i <= this.decoder.apply(r[1]).longValue(); i++) {
+                    var range = this.cardinal ? RANGE.matcher(token) : null;
+                    if (range != null && range.matches()) {
+                        var end = this.decoder.apply(range.group(2)).longValue();
+                        for (var i = this.decoder.apply(range.group(1)).longValue(); i <= end; i++) {
                             values.add(this.converter.apply(i));
                         }
                     } else {
-                        values.add(this.decoder.apply(s));
+                        values.add(this.decoder.apply(token));
                     }
                 } catch (Exception ignored) {}
             }
