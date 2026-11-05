@@ -159,6 +159,49 @@ class DatabaseIntegrationTest {
     }
 
     /**
+     * Checks that two storages with the same connection settings share one pool, and that the pool stays open while
+     * one of them still uses it.
+     *
+     * @throws Exception if a storage operation fails
+     */
+    @Test
+    void storagesWithTheSameSettingsShareOnePool() throws Exception {
+        var first = this.register(explicit());
+        var table = "keywords_" + TABLES.incrementAndGet();
+        var second = StorageTestConfigs.register(KeywordRecord.class, table, explicit().storage("atlantis_test_" + table));
+        this.configs.add(second);
+        var firstStorage = (Database) first.storage();
+        var secondStorage = (Database) second.storage();
+
+        assertThat(firstStorage.dataSource()).isNotNull().isSameAs(secondStorage.dataSource());
+
+        firstStorage.destruct(first);
+
+        assertThat(secondStorage.dataSource()).isNotNull();
+        assertThat(secondStorage.dataSource().isClosed()).isFalse();
+        assertThat(await(second.storage().writeSpecific(second, new KeywordRecord()))).isTrue();
+    }
+
+    /**
+     * Checks that a storage initializes again after it is destructed.
+     *
+     * @throws Exception if a storage operation fails
+     */
+    @Test
+    void aStorageInitializesAgainAfterADestruct() throws Exception {
+        var table = "again_" + TABLES.incrementAndGet();
+        var storage = explicit().storage("atlantis_test_" + table);
+        var config = StorageTestConfigs.register(Record.class, table, storage);
+        storage.destruct(config);
+
+        var again = StorageTestConfigs.register(Record.class, table, storage);
+
+        assertThat(again).as("config registered again (see the log for the database error)").isNotNull();
+        this.configs.add(again);
+        assertThat(await(again.storage().writeSpecific(again, record("Again")))).isTrue();
+    }
+
+    /**
      * Checks that a table whose name has characters that are not valid in a plain SQL name still works.
      *
      * @throws Exception if a storage operation fails

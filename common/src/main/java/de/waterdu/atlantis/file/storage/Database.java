@@ -152,8 +152,9 @@ public class Database implements Storage {
     }
 
     /**
-     * Opens the connection pool, builds the {@link Schema} and the {@link Queries}, and creates the database and the
-     * table if they do not exist.
+     * Opens the connection pool, or shares the pool of another storage with the same connection settings. Then it
+     * builds the {@link Schema} and the {@link Queries}, and creates the database and the table if they do not exist.
+     * It can run again after {@link #destruct}.
      *
      * @param config the config that uses this storage
      * @param modId the ID of the mod that owns the config. The settings can map it to a different database name.
@@ -194,10 +195,13 @@ public class Database implements Storage {
         }
 
         this.config.addDataSourceProperty("databaseName", modId);
-        this.hikari = new HikariDataSource(this.config);
+        if (this.hikari != null) {
+            DatabasePools.release(this.hikari);
+        }
+        this.hikari = DatabasePools.acquire(this.config);
         try (var connection = this.connection()) {
             try (var stmt = this.createStatement(connection)) {
-                stmt.execute(this.hikari.getConnectionTestQuery());
+                stmt.execute(this.config.getConnectionTestQuery());
             }
         }
         this.schema = Schema.of(originalModId, path.toLowerCase(), clazz);
@@ -219,15 +223,17 @@ public class Database implements Storage {
     }
 
     /**
-     * Closes the connection pool, if it is open.
+     * Releases the connection pool. The pool closes when no other storage with the same connection settings uses
+     * it.
      *
      * @param config the config that uses this storage
      * @param <T> the configuration type
      */
     @Override
     public <T extends Configuration> void destruct(Config<T> config) {
-        if (this.hikari != null && !this.hikari.isClosed()) {
-            this.hikari.close();
+        if (this.hikari != null) {
+            DatabasePools.release(this.hikari);
+            this.hikari = null;
         }
     }
 
@@ -545,6 +551,13 @@ public class Database implements Storage {
             return CompletableFuture.completedFuture(null);
         }
         return this.delete(config, data);
+    }
+
+    /**
+     * @return the connection pool, or {@code null} before {@link #init} and after {@link #destruct}
+     */
+    @Nullable HikariDataSource dataSource() {
+        return this.hikari;
     }
 
     /**
