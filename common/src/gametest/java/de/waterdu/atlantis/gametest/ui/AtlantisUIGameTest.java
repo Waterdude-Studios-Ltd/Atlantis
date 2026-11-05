@@ -16,6 +16,7 @@ import de.waterdu.atlantis.ui.api.AtlantisUI;
 import de.waterdu.atlantis.ui.api.Button;
 import de.waterdu.atlantis.ui.api.ButtonCollector;
 import de.waterdu.atlantis.ui.api.Decorations;
+import de.waterdu.atlantis.ui.api.Layout;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.ui.api.PageOptions;
 import de.waterdu.atlantis.ui.internal.AtlantisContainerMenuInternal;
@@ -460,6 +461,19 @@ public final class AtlantisUIGameTest {
                 .thenWaitUntil(() -> helper.assertTrue(player.containerMenu != before.get(), "the page did not open again"))
                 .thenExecute(() -> helper.assertValueEqual(AtlantisUI.currentPage(player, 0), 1, "page after update"))
                 .thenSucceed();
+    }
+
+    /**
+     * Checks that a button from a {@link Layout} is on the page of its data.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void layoutButtonsAreOnThePageOfTheirData(GameTestHelper helper) {
+        var layout = Layout.of(3, "title", Layout.Data.of(4, 2, Layout.ActionKey.NONE, "minecraft:stone", "name"));
+
+        helper.assertValueEqual(layout.buttonAt(0).build().page(), 2, "button page");
+        helper.succeed();
     }
 
     /**

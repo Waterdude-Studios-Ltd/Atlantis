@@ -263,6 +263,7 @@ public class Layout<P extends Page> {
         var data = this.dataForOrdinal(ordinal);
         var builder = Button.builder()
                 .index(data.index)
+                .page(data.page)
                 .item(data.item, 1)
                 .name(data.name.format(args));
 
@@ -638,23 +639,23 @@ public class Layout<P extends Page> {
         }
 
         /**
-         * Copies this data. The copy keeps the current action, because the parameter is not used.
+         * Copies this data with a different action.
          *
-         * @param action the action key, which is ignored
+         * @param action the action key of the button
          * @return the new data
          */
         public Data action(ActionKey action) {
-            return new Data(this.index, this.page, this.action, this.item, this.name, this.lore);
+            return new Data(this.index, this.page, action, this.item, this.name, this.lore);
         }
 
         /**
-         * Copies this data. The copy keeps the current item, because the parameter is not used.
+         * Copies this data with a different item.
          *
-         * @param item the item, which is ignored
+         * @param item the item of the button
          * @return the new data
          */
         public Data item(ConfigurableItemStack item) {
-            return new Data(this.index, this.page, this.action, this.item, this.name, this.lore);
+            return new Data(this.index, this.page, this.action, item, this.name, this.lore);
         }
 
         /**
