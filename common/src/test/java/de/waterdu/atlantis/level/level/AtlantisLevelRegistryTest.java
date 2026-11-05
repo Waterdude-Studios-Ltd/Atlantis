@@ -5,6 +5,7 @@ import de.waterdu.atlantis.util.java.collection.Pair;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.dimension.DimensionType;
 import org.junit.jupiter.api.Test;
 
@@ -151,5 +152,17 @@ class AtlantisLevelRegistryTest {
         assertThatThrownBy(() -> AtlantisLevelRegistry.getChunkGenerator(generatorKey, level(), null))
                 .isInstanceOf(InvalidAtlantisLevelException.class)
                 .hasMessageContaining("ChunkGenerator").hasMessageContaining("bang");
+    }
+
+    /**
+     * Checks that the superflat chunk generator uses stone for a block id that is missing, not valid or not known,
+     * and the block for a known id.
+     */
+    @Test
+    void superflatFallsBackToStone() {
+        assertThat(AtlantisLevelRegistry.superflatBlock()).isSameAs(Blocks.STONE);
+        assertThat(AtlantisLevelRegistry.superflatBlock("Not A Block")).isSameAs(Blocks.STONE);
+        assertThat(AtlantisLevelRegistry.superflatBlock("minecraft:not_a_block")).isSameAs(Blocks.STONE);
+        assertThat(AtlantisLevelRegistry.superflatBlock("minecraft:dirt")).isSameAs(Blocks.DIRT);
     }
 }

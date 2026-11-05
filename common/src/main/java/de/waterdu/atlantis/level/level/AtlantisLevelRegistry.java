@@ -11,6 +11,7 @@ import de.waterdu.atlantis.util.java.collection.Pair;
 import de.waterdu.atlantis.util.level.ChunkGeneratorFunction;
 import de.waterdu.atlantis.util.level.LevelElementFunction;
 import de.waterdu.atlantis.util.server.ServerUtils;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceKey;
@@ -71,15 +72,7 @@ public final class AtlantisLevelRegistry {
 
     static {
         SUPERFLAT_CHUNK_GENERATOR = AtlantisLevelRegistry.registerChunkGenerator(Atlantis.ID, "superflat", (level, biomes, args) -> {
-            Block block;
-            try {
-                block = Registries.BLOCK.registryFromRegistryKey().get(ResourceLocation.parse(args[0]));
-            } catch (Exception e) {
-                block = Blocks.STONE;
-            }
-            if (block == null) {
-                block = Blocks.STONE;
-            }
+            var block = AtlantisLevelRegistry.superflatBlock(args);
             var biome = biomes.getter().getOrThrow(Biomes.THE_VOID);
             return new AtlantisChunkGenerator(new FlatLevelGeneratorSettings(Optional.empty(), biome, List.of()).withBiomeAndLayers(Lists.newArrayList(new FlatLayerInfo(5, block)), Optional.empty(), biome));
         });
@@ -90,6 +83,23 @@ public final class AtlantisLevelRegistry {
 
     private AtlantisLevelRegistry() {
         ExceptionUtils.throwCannotInstantiateClassException();
+    }
+
+    /**
+     * Gets the block of the superflat chunk generator from its arguments.
+     *
+     * @param args the arguments of the chunk generator. The first is the block id.
+     * @return the block, or stone if there is no argument or the block id is not valid or not known
+     */
+    static Block superflatBlock(String... args) {
+        if (args.length == 0) {
+            return Blocks.STONE;
+        }
+        var id = ResourceLocation.tryParse(args[0]);
+        if (id == null) {
+            return Blocks.STONE;
+        }
+        return BuiltInRegistries.BLOCK.getOptional(id).orElse(Blocks.STONE);
     }
 
     /**
