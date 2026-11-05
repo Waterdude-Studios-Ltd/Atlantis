@@ -10,10 +10,16 @@ public final class NumberUtils {
     }
 
     /**
-     * Replaces an infinite value with the largest finite value of the same sign. NaN becomes {@code -Double.MAX_VALUE}.
+     * Replaces an infinite value with the largest finite value of the same sign. NaN becomes {@code 0}.
+     *
+     * @param d the value to bound
+     * @return the bounded value
      */
     public static double boundDouble(double d) {
-        return isFinite(d) ? d : (d > 0 ? 1.7976931348623157E308D : -1.7976931348623157E308D);
+        if (Double.isNaN(d)) {
+            return 0.0D;
+        }
+        return isFinite(d) ? d : (d > 0 ? Double.MAX_VALUE : -Double.MAX_VALUE);
     }
 
     /**
@@ -27,10 +33,16 @@ public final class NumberUtils {
     }
 
     /**
-     * Replaces an infinite value with the largest finite value of the same sign. NaN becomes {@code -Float.MAX_VALUE}.
+     * Replaces an infinite value with the largest finite value of the same sign. NaN becomes {@code 0}.
+     *
+     * @param f the value to bound
+     * @return the bounded value
      */
     public static float boundFloat(float f) {
-        return isFinite(f) ? f : (f > 0 ? 3.4028235E38F : -3.4028235E38F);
+        if (Float.isNaN(f)) {
+            return 0.0F;
+        }
+        return isFinite(f) ? f : (f > 0 ? Float.MAX_VALUE : -Float.MAX_VALUE);
     }
 
     /**

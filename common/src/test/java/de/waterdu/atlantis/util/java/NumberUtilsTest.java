@@ -25,13 +25,15 @@ class NumberUtilsTest {
     }
 
     /**
-     * Checks that NaN is not finite and that it is bound to the negative largest double.
+     * Checks that NaN is not finite and that it is bound to zero.
      */
     @Test
-    void nanIsNotFiniteAndBoundsToNegativeMax() {
+    void nanIsNotFiniteAndBoundsToZero() {
         assertThat(NumberUtils.isFinite(Double.NaN)).isFalse();
         assertThat(NumberUtils.isFinite(Float.NaN)).isFalse();
-        assertThat(NumberUtils.boundDouble(Double.NaN)).isEqualTo(-Double.MAX_VALUE);
+        assertThat(NumberUtils.boundDouble(Double.NaN)).isZero();
+        assertThat(NumberUtils.boundFloat(Float.NaN)).isZero();
+        assertThat(NumberUtils.boundFloat(Double.NaN)).isZero();
     }
 
     /**
