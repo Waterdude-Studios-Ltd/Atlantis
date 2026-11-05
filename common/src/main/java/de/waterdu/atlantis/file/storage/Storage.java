@@ -195,7 +195,9 @@ public interface Storage {
                         var kept = (PlayerData) config.putIfAbsent(created);
                         config.classes().invokeLoginCallback(config, kept, player);
                         kept.save();
-                    } catch (InstantiationException | IllegalAccessException | InvocationTargetException e) {
+                    } catch (InvocationTargetException e) {
+                        AtlantisLogger.error("The ServerPlayer constructor of data " + config.name() + " failed", e.getCause());
+                    } catch (InstantiationException | IllegalAccessException e) {
                         AtlantisLogger.warn("No valid ServerPlayer constructor for data {}", config.name());
                     }
                 }

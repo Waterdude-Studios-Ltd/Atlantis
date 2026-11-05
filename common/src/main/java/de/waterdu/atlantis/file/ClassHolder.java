@@ -160,8 +160,9 @@ public class ClassHolder<T extends Configuration> {
     }
 
     /**
-     * Calls the {@code onLogin} method of the data, if the class has one. Logs a message at the
-     * {@link Settings#getMissingCallbacksSeverity()} level if the call fails.
+     * Calls the {@code onLogin} method of the data, if the class has one. If the method throws, it logs the error
+     * with its cause. If the method cannot be called, it logs a message at the
+     * {@link Settings#getMissingCallbacksSeverity()} level.
      *
      * @param config the config of the data
      * @param data the player data
@@ -172,7 +173,9 @@ public class ClassHolder<T extends Configuration> {
         if (this.playerDataOnLoginCallback != null) {
             try {
                 this.playerDataOnLoginCallback.invoke(data, player);
-            } catch (IllegalAccessException | InvocationTargetException e) {
+            } catch (InvocationTargetException e) {
+                AtlantisLogger.error("The onLogin(ServerPlayer) callback of data " + config.name() + " failed", e.getCause());
+            } catch (IllegalAccessException e) {
                 AtlantisLogger.log(
                         Settings.get().getMissingCallbacksSeverity(),
                         "No valid void onLogin(ServerPlayer) callback in data " + config.name()
@@ -182,8 +185,9 @@ public class ClassHolder<T extends Configuration> {
     }
 
     /**
-     * Calls the {@code onLogout} method of the data, if the class has one. Logs a message at the
-     * {@link Settings#getMissingCallbacksSeverity()} level if the call fails.
+     * Calls the {@code onLogout} method of the data, if the class has one. If the method throws, it logs the error
+     * with its cause. If the method cannot be called, it logs a message at the
+     * {@link Settings#getMissingCallbacksSeverity()} level.
      *
      * @param config the config of the data
      * @param data the player data
@@ -194,7 +198,9 @@ public class ClassHolder<T extends Configuration> {
         if (this.playerDataOnLogoutCallback != null) {
             try {
                 this.playerDataOnLogoutCallback.invoke(data, player);
-            } catch (IllegalAccessException | InvocationTargetException e) {
+            } catch (InvocationTargetException e) {
+                AtlantisLogger.error("The onLogout(ServerPlayer) callback of data " + config.name() + " failed", e.getCause());
+            } catch (IllegalAccessException e) {
                 AtlantisLogger.log(
                         Settings.get().getMissingCallbacksSeverity(),
                         "No valid void onLogout(ServerPlayer) callback in data " + config.name()
