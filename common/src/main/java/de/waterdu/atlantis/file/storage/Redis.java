@@ -100,7 +100,7 @@ public class Redis implements Storage {
      * @param ssl {@code true} to connect with SSL
      * @return the builder
      */
-    static RedisURI.Builder uriBuilder(String host, int port, String username, char[] password, boolean ssl) {
+    public static RedisURI.Builder uriBuilder(String host, int port, String username, char[] password, boolean ssl) {
         var builder = RedisURI.builder().withHost(host).withPort(port).withSsl(ssl);
         if (!username.isEmpty()) {
             builder.withAuthentication(username, password);
@@ -523,8 +523,7 @@ public class Redis implements Storage {
      * @return the address, the credentials and the options of the connection
      * @throws InvalidRedisUrlException if the URL is not in the expected format
      */
-    @VisibleForTesting
-    static RedisURI parseUri(String url) throws InvalidRedisUrlException {
+    public static RedisURI parseUri(String url) throws InvalidRedisUrlException {
         boolean ssl;
         String rest;
         if (url.startsWith("rediss://")) {

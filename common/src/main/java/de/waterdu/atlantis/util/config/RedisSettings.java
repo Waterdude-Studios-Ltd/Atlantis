@@ -8,10 +8,14 @@ import com.google.gson.JsonParseException;
 import com.google.gson.JsonSerializationContext;
 import com.google.gson.JsonSerializer;
 import com.google.gson.reflect.TypeToken;
+import de.waterdu.atlantis.AtlantisLogger;
+import de.waterdu.atlantis.Settings;
 import de.waterdu.atlantis.file.storage.Redis;
 import de.waterdu.atlantis.util.java.JsonUtils;
+import io.lettuce.core.RedisURI;
 
 import java.lang.reflect.Type;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -35,10 +39,43 @@ public abstract class RedisSettings {
     /**
      * Creates a Redis storage that connects with these settings.
      *
-     * @param modId the ID of the mod that uses the storage
+     * @param modId the ID of the mod that uses the storage. It is the client name of the connection, unless the
+     *     {@code clientName} property sets one.
      * @return the Redis storage, which connects immediately
      */
-    public abstract Redis storage(String modId);
+    public Redis storage(String modId) {
+        return new Redis(this.uri(modId));
+    }
+
+    /**
+     * Creates the address, the credentials and the options of the connection. The properties {@code database},
+     * {@code timeout} (in milliseconds), {@code ssl} and {@code clientName} change the connection. Other properties
+     * are logged and ignored.
+     *
+     * @param modId the ID of the mod that uses the connection. It is the client name, unless the {@code clientName}
+     *     property sets one.
+     * @return the URI of the connection
+     * @throws IllegalArgumentException if a property has a value that is not valid
+     */
+    public RedisURI uri(String modId) {
+        var builder = RedisURI.builder(this.baseUri()).withClientName(modId);
+        for (var property : this.properties.entrySet()) {
+            var value = property.getValue();
+            switch (property.getKey()) {
+                case "database" -> builder.withDatabase(Integer.parseInt(value));
+                case "timeout" -> builder.withTimeout(Duration.ofMillis(Long.parseLong(value)));
+                case "ssl" -> builder.withSsl(Boolean.parseBoolean(value));
+                case "clientName" -> builder.withClientName(value);
+                default -> AtlantisLogger.warn("Unknown Redis property {} for {}, ignoring it", property.getKey(), modId);
+            }
+        }
+        return builder.build();
+    }
+
+    /**
+     * @return the address and the credentials of the connection, before the properties are applied
+     */
+    protected abstract RedisURI baseUri();
 
     /**
      * Holds the connection settings of a Redis server as a URL.
@@ -73,14 +110,14 @@ public abstract class RedisSettings {
         }
 
         /**
-         * Creates a Redis storage that connects to the URL.
+         * Parses the URL with {@link Redis#parseUri}.
          *
-         * @param modId the ID of the mod that uses the storage. It is not used.
-         * @return the Redis storage
+         * @return the address and the credentials of the connection
+         * @throws Redis.InvalidRedisUrlException if the URL is not valid
          */
         @Override
-        public Redis storage(String modId) {
-            return new Redis(this.url);
+        protected RedisURI baseUri() {
+            return Redis.parseUri(this.url);
         }
     }
 
@@ -136,14 +173,13 @@ public abstract class RedisSettings {
         }
 
         /**
-         * Creates a Redis storage that connects to the IP address and port with the credentials.
+         * Creates the URI from the IP address, the port and the credentials.
          *
-         * @param modId the ID of the mod that uses the storage. It is not used.
-         * @return the Redis storage
+         * @return the address and the credentials of the connection
          */
         @Override
-        public Redis storage(String modId) {
-            return new Redis(this.ip, this.port, this.username, this.password.toCharArray());
+        protected RedisURI baseUri() {
+            return Redis.uriBuilder(this.ip, this.port, this.username, this.password.toCharArray(), Settings.get().isRedisSSL()).build();
         }
     }
 
