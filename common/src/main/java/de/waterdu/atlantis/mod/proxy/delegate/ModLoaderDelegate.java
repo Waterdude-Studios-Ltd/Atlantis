@@ -81,6 +81,8 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
 
         OccasionManager.register();
 
+        Runtime.getRuntime().addShutdownHook(new Thread(AtlantisConfig::destructAll, "Atlantis Storage Shutdown"));
+
         enqueue.accept(() -> {
             PageOptions.FormFactor.createDefaults(ServerUtils.registryAccess());
             Atlantis.CONFIG.config(Decorations.class).addAfterLoadTask(AtlantisData::mapDecorations);
@@ -151,12 +153,17 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     }
 
     /**
-     * Fires {@link UEvent#SERVER_STOPPED}, then resets the server state of the storages for the next server start.
+     * Fires {@link UEvent#SERVER_STOPPED}, then resets the server state of the storages for the next server start. On
+     * a dedicated server, the game ends after the stop, so the storages also release their resources. On a client,
+     * they release them when the game closes.
      */
     default void onServerStopped() {
         this.event(UEvent.SERVER_STOPPED).emit(new ServerLifecycleEventPayload.Stopped(this.server()));
         Storage.SHUTTING_DOWN.set(false);
         Storage.SERVER_STARTED.set(false);
+        if (this.isDedicatedServer()) {
+            AtlantisConfig.destructAll();
+        }
     }
 
     /**

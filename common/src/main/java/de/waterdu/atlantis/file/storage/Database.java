@@ -16,7 +16,6 @@ import de.waterdu.atlantis.file.FieldHolder;
 import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.file.datatypes.Data;
 import de.waterdu.atlantis.file.datatypes.NamedData;
-import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.text.IncompleteString;
 import de.waterdu.atlantis.util.text.TextUtils;
@@ -235,14 +234,14 @@ public class Database implements Storage {
     }
 
     /**
-     * Closes the connection pool, but only on a dedicated server.
+     * Closes the connection pool, if it is open.
      *
      * @param config the config that uses this storage
      * @param <T> the configuration type
      */
     @Override
     public <T extends Configuration> void destruct(Config<T> config) {
-        if (Mods.modLoader().isDedicatedServer()) {
+        if (this.hikari != null && !this.hikari.isClosed()) {
             this.hikari.close();
         }
     }

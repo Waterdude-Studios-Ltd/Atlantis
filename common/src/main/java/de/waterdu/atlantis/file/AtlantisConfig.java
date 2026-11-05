@@ -53,8 +53,10 @@ import java.io.File;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -77,6 +79,7 @@ import java.util.function.Supplier;
 public final class AtlantisConfig {
 
     private static final Map<String, AtlantisConfig> INSTANCES = new ConcurrentHashMap<>();
+    private static final AtomicBoolean STORAGES_DESTRUCTED = new AtomicBoolean(false);
     private static final Map<Class<?>, String> CLASS_TO_MOD = new ConcurrentHashMap<>();
     private static final List<Config<? extends PlayerData>> PLAYER_CONFIGS = new ArrayList<>();
     private static final Map<Type, Object> TYPE_ADAPTERS = new HashMap<>();
@@ -274,6 +277,7 @@ public final class AtlantisConfig {
         }
         CLASS_TO_MOD.clear();
         PLAYER_CONFIGS.clear();
+        STORAGES_DESTRUCTED.set(false);
     }
 
     /**
@@ -723,6 +727,30 @@ public final class AtlantisConfig {
     public void destruct() {
         for (var config : this.configs.values()) {
             config.destruct();
+        }
+    }
+
+    /**
+     * Lets the storage of every config of every mod release its resources, such as connection pools. A storage that
+     * several configs share is destructed once. This runs only once, when the game ends, because the configs and
+     * their storages stay registered for every server that starts in the same game.
+     */
+    @ApiStatus.Internal
+    public static void destructAll() {
+        if (!STORAGES_DESTRUCTED.compareAndSet(false, true)) {
+            return;
+        }
+        var destructed = Collections.newSetFromMap(new IdentityHashMap<Storage, Boolean>());
+        for (var instance : INSTANCES.values()) {
+            for (var config : instance.configs.values()) {
+                if (destructed.add(config.storage())) {
+                    try {
+                        config.destruct();
+                    } catch (Exception e) {
+                        AtlantisLogger.error("Failed to release the storage of {}: {}", config.name(), e.getMessage());
+                    }
+                }
+            }
         }
     }
 
