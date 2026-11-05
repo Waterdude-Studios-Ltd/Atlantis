@@ -25,9 +25,7 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.VersionChecker;
-import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
-import net.neoforged.fml.event.lifecycle.FMLDedicatedServerSetupEvent;
 import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.common.NeoForge;
@@ -37,6 +35,7 @@ import net.neoforged.neoforge.event.EventHooks;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
+import net.neoforged.neoforge.event.server.ServerAboutToStartEvent;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
@@ -90,23 +89,22 @@ public class NeoForgeProxy implements ModLoaderDelegate {
     }
 
     /**
-     * Calls {@link #init} at {@link FMLCommonSetupEvent} and {@link #onServerStarting} at the dedicated server or
-     * client setup event, then runs the bootstrap.
+     * Calls {@link #init} at {@link FMLCommonSetupEvent}, then runs the bootstrap.
      */
     @Override
     public void setup() {
         var bus = this.modEventBus.dereference();
 
         bus.addListener(FMLCommonSetupEvent.class, it -> this.init(it, it::enqueueWork));
-        bus.addListener(FMLDedicatedServerSetupEvent.class, __ -> this.onServerStarting());
-        bus.addListener(FMLClientSetupEvent.class, __ -> this.onServerStarting());
 
         ModLoaderDelegate.super.setup();
     }
 
     /**
      * Adds the listeners for commands, player events, server lifecycle, server ticks and permissions to
-     * {@link NeoForge#EVENT_BUS}, then runs the common init.
+     * {@link NeoForge#EVENT_BUS}, then runs the common init. {@link #onServerStarting} runs at
+     * {@link ServerAboutToStartEvent}, when the server exists and before the permission nodes are gathered. On a
+     * client, it runs each time a world starts.
      *
      * @param event the {@link FMLCommonSetupEvent}
      * @param enqueue runs a task on the main thread after parallel mod setup
@@ -118,6 +116,7 @@ public class NeoForgeProxy implements ModLoaderDelegate {
         NeoForge.EVENT_BUS.addListener(PlayerEvent.PlayerRespawnEvent.class, this.playerEventHandler(this::onPlayerRespawn));
         NeoForge.EVENT_BUS.addListener(PlayerEvent.PlayerChangedDimensionEvent.class, this.playerEventHandler(this::onPlayerChangeDimension));
         NeoForge.EVENT_BUS.addListener(PlayerEvent.PlayerLoggedOutEvent.class, this.playerEventHandler(this::onPlayerLogout));
+        NeoForge.EVENT_BUS.addListener(ServerAboutToStartEvent.class, __ -> this.onServerStarting());
         NeoForge.EVENT_BUS.addListener(ServerStartedEvent.class, __ -> this.onServerStarted());
         NeoForge.EVENT_BUS.addListener(ServerStoppingEvent.class, __ -> this.onServerStopping());
         NeoForge.EVENT_BUS.addListener(ServerStoppedEvent.class, __ -> this.onServerStopped());
