@@ -132,7 +132,7 @@ public class Database implements Storage {
             this.config.addDataSourceProperty(property.getKey(), property.getValue());
         }
         for (var property : properties) {
-            var kv = property.split("=");
+            var kv = property.split("=", 2);
             if (kv.length == 2) {
                 this.config.addDataSourceProperty(kv[0], kv[1]);
             }
