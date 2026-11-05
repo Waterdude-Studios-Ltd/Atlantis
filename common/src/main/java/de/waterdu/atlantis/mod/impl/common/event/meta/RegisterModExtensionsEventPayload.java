@@ -5,7 +5,7 @@ import de.waterdu.atlantis.mod.impl.common.event.EventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.util.config.Key;
 
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 
@@ -20,7 +20,7 @@ public record RegisterModExtensionsEventPayload(Set<ModExtension> extensions) im
      * Creates a payload with an empty set of extensions.
      */
     public RegisterModExtensionsEventPayload() {
-        this(new HashSet<>());
+        this(new LinkedHashSet<>());
     }
 
     /**

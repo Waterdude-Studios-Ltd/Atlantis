@@ -6,9 +6,11 @@ import de.waterdu.atlantis.mod.proxy.delegate.PokemonDelegate;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.TestModLoader;
+import de.waterdu.atlantis.test.LogCapture;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapped;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
 import net.minecraft.world.InteractionResult;
+import org.apache.logging.log4j.Level;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -202,6 +204,28 @@ class ModsTest {
         assertThat(Mods.<PokemonDelegate>pokemon()).isSameAs(preferred);
         assertThat(Mods.isPresent("other")).isTrue();
         assertThat(Mods.isDelegatePresent(PokemonDelegate.class)).isTrue();
+    }
+
+    /**
+     * Checks that, within one priority, the extension that registered first supplies a shared delegate, whatever the
+     * hash order of the mod IDs, and that two Pokémon delegates are logged as an error.
+     *
+     * @param loader the test mod loader
+     */
+    @Test
+    void theFirstRegisteredExtensionWinsWithinAPriority(TestModLoader loader) {
+        var first = mock(PokemonDelegate.class);
+        var second = mock(PokemonDelegate.class);
+        extension("second-pokemon", ModExtension.Priority.HIGH, () -> first).delegates(PokemonDelegate.class).build();
+        extension("first-pokemon", ModExtension.Priority.HIGH, () -> second).delegates(PokemonDelegate.class).build();
+        loader.loadMod("second-pokemon").loadMod("first-pokemon");
+
+        try (var log = LogCapture.atlantis()) {
+            bootstrap(loader);
+
+            assertThat(Mods.<PokemonDelegate>pokemon()).isSameAs(first);
+            assertThat(log.events(Level.ERROR)).anySatisfy(event -> assertThat(event.getMessage().getFormattedMessage()).contains("not supported"));
+        }
     }
 
     /**
