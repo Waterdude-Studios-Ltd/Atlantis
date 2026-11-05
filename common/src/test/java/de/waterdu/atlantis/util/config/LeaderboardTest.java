@@ -14,7 +14,9 @@ import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.util.ArrayList;
 import java.util.Map;
+import java.time.Duration;
 import java.util.UUID;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -46,6 +48,30 @@ class LeaderboardTest {
         assertThat(leaderboard.isOnLeaderboard(B)).isFalse();
         assertThat(leaderboard.positionOf(A)).isZero();
         assertThat(leaderboard.positionOf(B)).isEqualTo(-1);
+    }
+
+    /**
+     * Checks that a rank below 1 completes the future with an {@link IndexOutOfBoundsException}.
+     */
+    @Test
+    void aRankBelowOneFails() throws NoSuchMethodException {
+        var leaderboard = Leaderboard.create("test", Score.class, "points", Integer.class, false);
+        leaderboard.update(new Score(A, 5));
+        leaderboard.recalculate(false).join();
+
+        assertThat(leaderboard.get(0)).failsWithin(Duration.ofSeconds(5)).withThrowableOfType(ExecutionException.class)
+                .withCauseInstanceOf(IndexOutOfBoundsException.class);
+    }
+
+    /**
+     * Checks that an update fails when the getter does not give a comparable value.
+     */
+    @Test
+    void anUpdateWithAValueThatIsNotComparableFails() throws NoSuchMethodException {
+        var leaderboard = Leaderboard.create("test", Score.class, "label", Integer.class, false);
+
+        assertThat(leaderboard.update(new Score(A, 5))).isFalse();
+        assertThat(leaderboard.isOnLeaderboard(A)).isFalse();
     }
 
     /**
@@ -301,6 +327,13 @@ class LeaderboardTest {
          */
         public int points() {
             return this.points;
+        }
+
+        /**
+         * @return a value that is not comparable
+         */
+        public Object label() {
+            return new Object();
         }
 
         /**
