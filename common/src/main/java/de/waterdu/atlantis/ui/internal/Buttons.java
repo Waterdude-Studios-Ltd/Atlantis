@@ -8,7 +8,6 @@ import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.collection.ArrayUtils;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import net.minecraft.core.NonNullList;
-import net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
@@ -182,20 +181,6 @@ public class Buttons {
                 }
             }
         }
-    }
-
-    /**
-     * Sends a slot packet for each visible button to the player. The slot numbers start after the container slots.
-     *
-     * @param windowID the container ID of the menu
-     * @param state the state ID of the menu
-     * @param player the player to send the packets to. Nothing is sent if the player is offline.
-     */
-    public void forceInventoryDisplay(int windowID, int state, PlayerReference player) {
-        player.entity().ifPresent(entity -> this.forEachVisibleButton(this.size(false), (counter, button, g, p) -> {
-            entity.connection.send(new ClientboundContainerSetSlotPacket(windowID, state, counter++, button.display(player)));
-            return counter;
-        }));
     }
 
     /**
