@@ -40,6 +40,18 @@ public final class ModLoaderDelegateGameTest {
     }
 
     /**
+     * Checks that {@code SERVER_STARTING} fired once for the running server, with that server in its payload.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void serverStartingHasTheServer(GameTestHelper helper) {
+        helper.assertValueEqual(ServerStartingRecorder.starts(), 1, "SERVER_STARTING count");
+        helper.assertTrue(ServerStartingRecorder.server() == helper.getLevel().getServer(), "SERVER_STARTING server");
+        helper.succeed();
+    }
+
+    /**
      * Checks that {@code mods()} lists Atlantis with its display name and a version check.
      *
      * @param helper the helper of the running test

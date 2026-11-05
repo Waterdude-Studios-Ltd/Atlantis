@@ -7,8 +7,8 @@ import net.minecraft.server.MinecraftServer;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Server lifecycle events. On NeoForge, {@link Starting} fires during dedicated server setup, before the server
- * exists. Thus, {@link #server()} is null there. The configs are loaded before {@link Started} fires.
+ * Server lifecycle events. {@link Starting} fires each time a server starts, after the configs are loaded, on both
+ * loaders.
  */
 public abstract class ServerLifecycleEventPayload implements EventPayload {
 
