@@ -143,7 +143,49 @@ public final class AtlantisUIGameTest {
     }
 
     /**
-     * Checks that the page does not open when a listener cancels {@link UEvent#CONSTRUCT_PAGE}.
+     * Checks that options from {@link UEvent#CONSTRUCT_PAGE} with the same number of slots are used for the page.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void constructPageCanChangeTheOptions(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var page = AtlantisUI.createPage(PageOptions.builder().rows(3).build());
+        listen(UEvent.CONSTRUCT_PAGE, player, payload -> payload.setOptions(PageOptions.builder().rows(3).draggable(true).build()));
+
+        AtlantisUI.open(player, page);
+
+        helper.startSequence()
+                .thenWaitUntil(() -> container(helper, player))
+                .thenExecute(() -> helper.assertTrue(container(helper, player).atlantisInventory().options().isDraggable(), "the new options were ignored"))
+                .thenSucceed();
+    }
+
+    /**
+     * Checks that options from {@link UEvent#CONSTRUCT_PAGE} that change the number of slots are ignored.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void constructPageCannotChangeTheSize(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var page = AtlantisUI.createPage(PageOptions.builder().rows(3).build());
+        listen(UEvent.CONSTRUCT_PAGE, player, payload -> payload.setOptions(PageOptions.builder().rows(6).draggable(true).build()));
+
+        AtlantisUI.open(player, page);
+
+        helper.startSequence()
+                .thenWaitUntil(() -> container(helper, player))
+                .thenExecute(() -> {
+                    var options = container(helper, player).atlantisInventory().options();
+                    helper.assertValueEqual(options.rows(), 3, "rows");
+                    helper.assertFalse(options.isDraggable(), "options with a new size were used");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Checks that a listener that cancels {@link UEvent#CONSTRUCT_PAGE} stops the page from opening.
      *
      * @param helper the GameTest helper
      */

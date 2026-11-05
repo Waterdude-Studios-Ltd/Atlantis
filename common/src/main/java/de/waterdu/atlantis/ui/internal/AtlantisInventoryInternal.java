@@ -130,6 +130,17 @@ public class AtlantisInventoryInternal extends SimpleContainer {
     }
 
     /**
+     * Replaces the options of the page, for example with the options from a CONSTRUCT_PAGE listener. The draggable
+     * flag follows the new options. The number of slots must not change.
+     *
+     * @param options the new options
+     */
+    public void setOptions(PageOptions options) {
+        this.options = options;
+        this.draggable = options.isDraggable();
+    }
+
+    /**
      * @return the number of chest rows of the page
      */
     public int rows() {
