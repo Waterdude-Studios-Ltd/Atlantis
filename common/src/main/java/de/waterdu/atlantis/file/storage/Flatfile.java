@@ -458,8 +458,8 @@ public class Flatfile implements Storage {
     }
 
     /**
-     * Reads the file named after the UUID in the data directory and puts the instance in memory. A file that fails
-     * to read is marked as invalid.
+     * Reads the file named after the UUID in the data directory or its subdirectories, and puts the instance in
+     * memory. A file that fails to read is marked as invalid. The read runs on {@link Atlantis#THREAD_POOL}.
      *
      * @param config the config of the data
      * @param uuid the UUID of the instance
@@ -468,38 +468,15 @@ public class Flatfile implements Storage {
      */
     @Override
     public <T extends Configuration> CompletableFuture<T> readFromUUID(Config<T> config, UUID uuid) {
-        var result = new CompletableFuture<T>();
-        if (!this.isServerAlive()) {
-            result.complete(null);
-            return result;
+        if (!this.isServerAlive() || !config.container().isData()) {
+            return CompletableFuture.completedFuture(null);
         }
-        if (config.container().isData()) {
-            var file = new File(this.file, uuid.toString() + config.dataFileExtension());
-            if (file.exists() && !file.getName().startsWith(".") && !file.getName().endsWith(INVALID_EXT)) {
-                try {
-                    try (var fs = new FileInputStream(file);
-                         var ir = new InputStreamReader(fs, StandardCharsets.UTF_8);
-                         var br = new BufferedReader(ir)) {
-                        var in = config.gson().fromJson(br, config.classes().getConfigurationClass());
-                        config.putUnsafe(in, false);
-                        result.complete(in);
-                    }
-                } catch (Exception e) {
-                    AtlantisLogger.error("Failed to read {} for file {}: {}", config.name(), file.getName(), e.getMessage());
-                    this.markAsError(config, file);
-                    result.complete(null);
-                }
-            } else {
-                result.complete(null);
-            }
-        } else {
-            result.complete(null);
-        }
-        return result;
+        return this.readOne(config, uuid.toString());
     }
 
     /**
-     * Reads the file named after the name in the data directory and puts the instance in memory.
+     * Reads the file named after the name in the data directory or its subdirectories, and puts the instance in
+     * memory. A file that fails to read is marked as invalid. The read runs on {@link Atlantis#THREAD_POOL}.
      *
      * @param config the config of the data
      * @param name the name of the instance
@@ -508,33 +485,71 @@ public class Flatfile implements Storage {
      */
     @Override
     public <T extends Configuration> CompletableFuture<T> readFromName(Config<T> config, String name) {
-        var result = new CompletableFuture<T>();
-        if (!this.isServerAlive()) {
-            result.complete(null);
-            return result;
+        if (!this.isServerAlive() || !config.container().isNamedData()) {
+            return CompletableFuture.completedFuture(null);
         }
-        if (config.container().isNamedData()) {
-            var file = new File(this.file, name + config.dataFileExtension());
-            if (file.exists() && !file.getName().startsWith(".") && !file.getName().endsWith(INVALID_EXT)) {
-                try {
-                    try (var fs = new FileInputStream(file);
-                         var ir = new InputStreamReader(fs, StandardCharsets.UTF_8);
-                         var br = new BufferedReader(ir)) {
-                        var in = config.gson().fromJson(br, config.classes().getConfigurationClass());
-                        config.putUnsafe(in, false);
-                        result.complete(in);
-                    }
-                } catch (Exception e) {
-                    AtlantisLogger.error("Failed to read {} for file {}: {}", config.name(), file.getName(), e.getMessage());
-                    result.complete(null);
+        return this.readOne(config, name);
+    }
+
+    /**
+     * Finds the data file with the given base name and reads it on {@link Atlantis#THREAD_POOL}. It puts the
+     * instance in memory, and marks a file that fails to read as invalid.
+     *
+     * @param config the config of the data
+     * @param baseName the file name without the data file extension
+     * @param <T> the configuration type
+     * @return a future of the instance, or of {@code null} if there is no file or it fails to read
+     */
+    private <T extends Configuration> CompletableFuture<T> readOne(Config<T> config, String baseName) {
+        var result = new CompletableFuture<T>();
+        Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, null, "read an instance of " + config.name(), () -> {
+            var file = Flatfile.findDataFile(this.file, baseName + config.dataFileExtension());
+            if (file == null) {
+                result.complete(null);
+                return;
+            }
+            try (var fs = new FileInputStream(file);
+                 var ir = new InputStreamReader(fs, StandardCharsets.UTF_8);
+                 var br = new BufferedReader(ir)) {
+                var in = config.gson().fromJson(br, config.classes().getConfigurationClass());
+                if (in != null) {
+                    config.putUnsafe(in, false);
                 }
-            } else {
+                result.complete(in);
+            } catch (Exception e) {
+                AtlantisLogger.error("Failed to read {} for file {}: {}", config.name(), file.getName(), e.getMessage());
+                this.markAsError(config, file);
                 result.complete(null);
             }
-        } else {
-            result.complete(null);
-        }
+        }));
         return result;
+    }
+
+    /**
+     * Finds the file with the given name in the directory or its subdirectories. It skips hidden directories.
+     *
+     * @param dir the directory to search
+     * @param name the file name
+     * @return the file, or {@code null} if there is none
+     */
+    static File findDataFile(File dir, String name) {
+        var direct = new File(dir, name);
+        if (direct.isFile()) {
+            return direct;
+        }
+        var children = dir.listFiles();
+        if (children == null) {
+            return null;
+        }
+        for (var child : children) {
+            if (child.isDirectory() && !child.getName().startsWith(".")) {
+                var found = Flatfile.findDataFile(child, name);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
     }
 
     /**

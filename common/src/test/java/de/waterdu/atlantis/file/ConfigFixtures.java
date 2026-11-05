@@ -123,6 +123,25 @@ public final class ConfigFixtures {
     }
 
     /**
+     * Stores {@link SampleData} in the {@code group} subdirectory of its data directory.
+     */
+    public static class SampleGroupedData extends SampleData {
+
+        /**
+         * Creates grouped data with a random UUID and a value of {@code 0}.
+         */
+        public SampleGroupedData() {}
+
+        /**
+         * @return the subdirectory of this data
+         */
+        @Override
+        public String dir() {
+            return "group";
+        }
+    }
+
+    /**
      * Adds a name to {@link SampleData}, stored in the {@code named} directory.
      */
     @FileBackedObject(mod = MOD, path = "named")

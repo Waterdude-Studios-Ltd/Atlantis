@@ -530,6 +530,42 @@ class FlatfileTest {
         }
 
         /**
+         * Checks that a read by UUID finds a file in the subdirectory from its {@code dir()}.
+         *
+         * @throws InterruptedException if the wait for the write is interrupted
+         */
+        @Test
+        void readFromUuidFindsAFileInASubdirectory() throws InterruptedException {
+            var config = StorageTestConfigs.register(ConfigFixtures.SampleGroupedData.class, "groupeddata", new Flatfile());
+            var data = new ConfigFixtures.SampleGroupedData();
+            data.value = 6;
+            await(config.storage().writeSpecific(config, data));
+            assertThat(modDir().resolve("groupeddata/group/" + data.uuid() + ".json")).exists();
+
+            var read = await(config.storage().readFromUUID(config, data.uuid()));
+
+            assertThat(read).isNotNull();
+            assertThat(StorageTestConfigs.value(read)).isEqualTo(6);
+        }
+
+        /**
+         * Checks that a read by name of a corrupt file gives {@code null} and renames the file to {@code .invalid}.
+         *
+         * @throws IOException if the file cannot be written
+         */
+        @Test
+        void corruptFileReadFromNameIsMarkedInvalid() throws IOException {
+            var config = StorageTestConfigs.register(ConfigFixtures.SampleNamedData.class, "named", new Flatfile());
+            var corrupt = modDir().resolve("named/bob.json");
+            Files.writeString(corrupt, "{\"value\": \"oops\"}");
+
+            assertThat(await(config.storage().readFromName(config, "bob"))).isNull();
+
+            assertThat(corrupt).doesNotExist();
+            assertThat(modDir().resolve("named/bob.json.invalid")).exists();
+        }
+
+        /**
          * Checks that a full read skips a corrupt file, and that the cleanup after the read renames it to
          * {@code .invalid}.
          *
