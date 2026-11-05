@@ -74,6 +74,19 @@ class ResourceOrTagKeyTest {
     }
 
     /**
+     * Checks that a key whose either is asked for before it has a registry still gives its resource key later.
+     */
+    @Test
+    void anEarlyEitherIsNotKept() {
+        var key = ResourceOrTagKey.<Item>create("minecraft:diamond");
+
+        key.asEitherUnsafe();
+        key.provideContext(Registries.ITEM);
+
+        assertThat(key.asEither().left()).isPresent();
+    }
+
+    /**
      * Checks that a resource key matches the holder of its own item only.
      */
     @Test
