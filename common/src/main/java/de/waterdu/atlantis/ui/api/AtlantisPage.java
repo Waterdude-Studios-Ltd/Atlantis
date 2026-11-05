@@ -23,10 +23,10 @@ public class AtlantisPage implements Page {
     private boolean allowExit = true;
     private Function<PlayerReference, Boolean> allowExitFunc = null;
 
-    private int rows = 3;
+    private Integer rows = null;
     private Function<PlayerReference, Integer> rowsFunc = null;
 
-    private String displayName = "";
+    private String displayName = null;
     private Function<PlayerReference, String> displayNameFunc = null;
 
     private PageOptions options = PageOptions.defaults();
@@ -55,7 +55,7 @@ public class AtlantisPage implements Page {
         }
 
         /**
-         * Stores a button for the page. The page does not add stored buttons in {@link Page#addButtons}.
+         * Adds a button to the page for every player.
          *
          * @param button the button
          * @return this builder
@@ -66,8 +66,7 @@ public class AtlantisPage implements Page {
         }
 
         /**
-         * Stores a function that makes a button for each player. The page does not add stored buttons in
-         * {@link Page#addButtons}.
+         * Adds a button that the function makes for each player.
          *
          * @param function makes the button for a player
          * @return this builder
@@ -103,7 +102,7 @@ public class AtlantisPage implements Page {
         }
 
         /**
-         * Stores the number of rows. The page takes its rows from {@link #setPageOptions(PageOptions)} instead.
+         * Sets the number of rows. It replaces the rows of {@link #setPageOptions(PageOptions)}.
          *
          * @param rows the number of rows
          * @return this builder
@@ -114,8 +113,8 @@ public class AtlantisPage implements Page {
         }
 
         /**
-         * Stores a function that gets the number of rows for each player. The page takes its rows from
-         * {@link #setPageOptions(PageOptions)} instead.
+         * Sets a function that gets the number of rows for each player. It takes priority over
+         * {@link #setRows(int)} and replaces the rows of {@link #setPageOptions(PageOptions)}.
          *
          * @param function gets the number of rows for a player
          * @return this builder
@@ -126,7 +125,7 @@ public class AtlantisPage implements Page {
         }
 
         /**
-         * Stores the display name. The page takes its title from {@link #setPageOptions(PageOptions)} instead.
+         * Sets the display name. It replaces the title of {@link #setPageOptions(PageOptions)}.
          *
          * @param displayName the display name
          * @return this builder
@@ -137,8 +136,8 @@ public class AtlantisPage implements Page {
         }
 
         /**
-         * Stores a function that gets the display name for each player. The page takes its title from
-         * {@link #setPageOptions(PageOptions)} instead.
+         * Sets a function that gets the display name for each player. It takes priority over
+         * {@link #setDisplayName(String)} and replaces the title of {@link #setPageOptions(PageOptions)}.
          *
          * @param function gets the display name for a player
          * @return this builder
@@ -177,14 +176,42 @@ public class AtlantisPage implements Page {
     }
 
     /**
-     * Gets the options from {@link Builder#setPageOptions(PageOptions)}, for every player.
+     * Gets the options from {@link Builder#setPageOptions(PageOptions)}, with the rows and the display name of the
+     * builder if they are set.
      *
      * @param player the player that views the page
      * @return the page options
      */
     @Override
     public PageOptions options(PlayerReference player) {
-        return this.options;
+        var rows = this.rowsFunc != null ? this.rowsFunc.apply(player) : this.rows;
+        var displayName = this.displayNameFunc != null ? this.displayNameFunc.apply(player) : this.displayName;
+        if (rows == null && displayName == null) {
+            return this.options;
+        }
+        var builder = this.options.toBuilder();
+        if (rows != null) {
+            builder.rows(rows);
+        }
+        if (displayName != null) {
+            builder.title(displayName);
+        }
+        return builder.build();
+    }
+
+    /**
+     * Adds the buttons of {@link Builder#addButton(Button)}, then the buttons that the functions of
+     * {@link Builder#addButton(Function)} make for the player.
+     *
+     * @param player the player that views the page
+     * @param collector the collector of the buttons
+     */
+    @Override
+    public void addButtons(PlayerReference player, ButtonCollector collector) {
+        collector.collect(this.buttons);
+        for (var function : this.buttonFuncs) {
+            collector.collect(function.apply(player));
+        }
     }
 
     /**
