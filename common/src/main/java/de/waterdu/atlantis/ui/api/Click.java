@@ -77,14 +77,15 @@ public record Click(
 
     /**
      * @param previous the previous click of the player. Can be null. The result is a {@link Rate#DOUBLE} click if
-     *     {@code previous} is a single click with the same mouse button and style within the double-click delay.
+     *     {@code previous} is a single click on the same slot with the same mouse button and style within the
+     *     double-click delay.
      */
     public static Click make(
             PlayerReference player, Buttons buttons, int index, int page, int group, Button button, Style style,
             @Nullable Click previous
     ) {
         var time = System.currentTimeMillis();
-        if (previous != null && doubleClickTest(button, style, Rate.SINGLE, time, previous.button, previous.style, previous.rate, previous.time)) {
+        if (previous != null && previous.index == index && doubleClickTest(button, style, Rate.SINGLE, time, previous.button, previous.style, previous.rate, previous.time)) {
             return new Click(player, buttons, index, page, group, button, style, Rate.DOUBLE, time);
         }
         return new Click(player, buttons, index, page, group, button, style, Rate.SINGLE, time);
@@ -95,10 +96,11 @@ public record Click(
      *
      * @param click the new click
      * @param previous the previous click
-     * @return {@code true} if {@link #isSameButton(Click)} is true and the clicks are within the double-click delay
+     * @return {@code true} if the clicks are on the same slot, {@link #isSameButton(Click)} is true and the clicks are
+     *     within the double-click delay
      */
     private static boolean doubleClickTest(Click click, Click previous) {
-        return click.isSameButton(previous) && click.time - previous.time <= Settings.get().getDoubleClickDelay();
+        return click.index == previous.index && click.isSameButton(previous) && click.time - previous.time <= Settings.get().getDoubleClickDelay();
     }
 
     /**

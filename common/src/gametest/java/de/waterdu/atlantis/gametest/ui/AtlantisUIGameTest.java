@@ -15,6 +15,7 @@ import de.waterdu.atlantis.ui.api.AtlantisPage;
 import de.waterdu.atlantis.ui.api.AtlantisUI;
 import de.waterdu.atlantis.ui.api.Button;
 import de.waterdu.atlantis.ui.api.ButtonCollector;
+import de.waterdu.atlantis.ui.api.Click;
 import de.waterdu.atlantis.ui.api.Decorations;
 import de.waterdu.atlantis.ui.api.Layout;
 import de.waterdu.atlantis.ui.api.Page;
@@ -545,6 +546,23 @@ public final class AtlantisUIGameTest {
                 .thenWaitUntil(() -> helper.assertTrue(onServerThread.get() != null, "the click task did not run"))
                 .thenExecute(() -> helper.assertTrue(onServerThread.get(), "the click task did not run on the server thread"))
                 .thenSucceed();
+    }
+
+    /**
+     * Checks that the page navigation tasks run for double clicks too, so a quick second click is not lost.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void navigationButtonsAcceptDoubleClicks(GameTestHelper helper) {
+        var first = Click.make(null, null, 3, 0, 0, Click.Button.LEFT, Click.Style.NORMAL, null);
+        var quick = Click.make(null, null, 3, 0, 0, Click.Button.LEFT, Click.Style.NORMAL, first);
+
+        helper.assertValueEqual(quick.rate(), Click.Rate.DOUBLE, "rate of the second click");
+        for (var button : List.of(Button.builder().nextPage().build(), Button.builder().prevPage().build(), Button.builder().closePage().build())) {
+            helper.assertTrue(button.onClickTasks().stream().anyMatch(task -> task.testGuard(quick)), "a navigation button ignored a double click");
+        }
+        helper.succeed();
     }
 
     /**
