@@ -56,13 +56,15 @@ public class CobblemonPokemonSpec extends UPokemonSpec<PokemonProperties, Cobble
     }
 
     /**
-     * Counts the aspects of the properties.
+     * Counts the properties that are set, such as the species, the level or an aspect. Each property is one token of
+     * the properties string.
      *
-     * @return the number of aspects
+     * @return the number of properties that are set
      */
     @Override
     public int countRequirements() {
-        return this.dereference().getAspects().size();
+        var text = this.dereference().asString(" ").trim();
+        return text.isEmpty() ? 0 : text.split("\\s+").length;
     }
 
     /**
