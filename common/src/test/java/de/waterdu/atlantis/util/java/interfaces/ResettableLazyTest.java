@@ -43,19 +43,19 @@ class ResettableLazyTest {
     }
 
     /**
-     * Checks that {@link ResettableLazy#getAndReset()} returns the current value and makes the next get compute a
-     * new one.
+     * Checks that {@link ResettableLazy#resetAndGet()} removes the current value and returns a new one, which the next
+     * get returns too.
      *
      * @param concurrent {@code true} to test the concurrent variant
      */
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void getAndResetRecomputes(boolean concurrent) {
+    void resetAndGetRecomputes(boolean concurrent) {
         var calls = new AtomicInteger();
         var lazy = create(concurrent, calls::incrementAndGet);
 
-        assertThat(lazy.getAndReset()).isEqualTo(1);
-        assertThat(lazy.getAndReset()).isEqualTo(2);
+        assertThat(lazy.resetAndGet()).isEqualTo(1);
+        assertThat(lazy.resetAndGet()).isEqualTo(2);
         assertThat(lazy.get()).isEqualTo(2);
     }
 }
