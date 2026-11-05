@@ -74,6 +74,17 @@ class ResourceOrTagKeyTest {
     }
 
     /**
+     * Checks that a resource key matches its own registry entry, and no other entry.
+     */
+    @Test
+    void matchesRegistryEntries() {
+        var diamond = ResourceOrTagKey.create("minecraft:diamond", Registries.ITEM);
+
+        assertThat(diamond.is(Items.DIAMOND)).isTrue();
+        assertThat(diamond.is(Items.EMERALD)).isFalse();
+    }
+
+    /**
      * Checks that a key whose either is asked for before it has a registry still gives its resource key later.
      */
     @Test

@@ -9,8 +9,10 @@ import com.google.gson.JsonSerializationContext;
 import com.google.gson.JsonSerializer;
 import com.mojang.datafixers.util.Either;
 import de.waterdu.atlantis.AtlantisLogger;
+import de.waterdu.atlantis.util.server.ServerUtils;
 import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
@@ -191,13 +193,27 @@ public final class ResourceOrTagKey<T> {
     }
 
     /**
-     * Checks if the instance matches this key.
+     * Checks if the instance matches this key. The instance is looked up in the registry of this key: a built-in
+     * registry, or a registry of the running server.
      *
      * @param instance the registry entry to check
-     * @return {@code true} if the instance has the resource key or is in the tag
+     * @return {@code true} if the instance has the resource key or is in the tag, {@code false} also if the registry
+     *     of this key is not known
      */
+    @SuppressWarnings("unchecked")
     public boolean is(T instance) {
-        return this.is(Holder.direct(instance));
+        this.checkContextProvided();
+        if (this.registry == null) {
+            return false;
+        }
+        var registry = (Registry<T>) BuiltInRegistries.REGISTRY.get(this.registry.location());
+        if (registry == null) {
+            registry = ServerUtils.registryAccess().registry(this.registry).orElse(null);
+        }
+        if (registry == null) {
+            return false;
+        }
+        return this.is(registry.wrapAsHolder(instance));
     }
 
     /**
