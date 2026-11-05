@@ -84,18 +84,19 @@ class CompoundTagTypeTest {
 
     /**
      * Checks that lists of {@link Integer}, {@link Long} and {@link Byte} are written as arrays and read back as
-     * arrays.
+     * lists.
      */
     @Test
-    void listsAreStoredAsArrays() {
+    void listsRoundTrip() {
         var tag = new CompoundTag();
         CompoundTagType.get(TypeToken.getParameterized(List.class, Integer.class).getType()).orElseThrow().write(tag, "ints", List.of(1, 2));
         CompoundTagType.get(TypeToken.getParameterized(List.class, Long.class).getType()).orElseThrow().write(tag, "longs", List.of(3L));
         CompoundTagType.get(TypeToken.getParameterized(List.class, Byte.class).getType()).orElseThrow().write(tag, "bytes", List.of((byte) 4));
 
-        assertThat(CompoundTagType.INTEGER_LIST.<int[]>read(tag, "ints")).containsExactly(1, 2);
-        assertThat(CompoundTagType.LONG_LIST.<long[]>read(tag, "longs")).containsExactly(3L);
-        assertThat(CompoundTagType.BYTE_LIST.<byte[]>read(tag, "bytes")).containsExactly((byte) 4);
+        assertThat(tag.getIntArray("ints")).as("stored as an array").containsExactly(1, 2);
+        assertThat(CompoundTagType.INTEGER_LIST.<List<Integer>>read(tag, "ints")).containsExactly(1, 2);
+        assertThat(CompoundTagType.LONG_LIST.<List<Long>>read(tag, "longs")).containsExactly(3L);
+        assertThat(CompoundTagType.BYTE_LIST.<List<Byte>>read(tag, "bytes")).containsExactly((byte) 4);
     }
 
     /**
