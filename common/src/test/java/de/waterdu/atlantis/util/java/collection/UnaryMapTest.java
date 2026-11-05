@@ -113,10 +113,29 @@ class UnaryMapTest {
     }
 
     /**
-     * Checks that {@link UnaryMap#createFromString} joins the extra parts of a value with spaces.
+     * Checks that {@link UnaryMap#createFromString} keeps the key-value delimiter in a value that contains it.
      */
     @Test
-    void createFromStringJoinsExtraValueSegmentsWithSpaces() {
-        assertThat(UnaryMap.createFromString("time:12:30").get("time")).isEqualTo("12 30");
+    void createFromStringKeepsTheDelimiterInValues() {
+        assertThat(UnaryMap.createFromString("time:12:30").get("time")).isEqualTo("12:30");
+    }
+
+    /**
+     * Checks that changes to {@link UnaryMap#values()} and {@link UnaryMap#entrySet()} reach the map.
+     */
+    @Test
+    void valuesAndEntrySetAreLiveViews() {
+        var map = UnaryMap.<String>create();
+        map.put("a", "1");
+        map.put("b", "2");
+        map.put("c", "3");
+
+        map.values().remove("1");
+        map.entrySet().iterator().next().setValue("20");
+        map.entrySet().removeIf(entry -> entry.getKey().equals("c"));
+
+        assertThat(map).containsExactly(Map.entry("b", "20"));
+        assertThat(map.pair("b").b).isEqualTo("20");
+        assertThat(map.entrySet()).containsExactly(Map.entry("b", "20"));
     }
 }

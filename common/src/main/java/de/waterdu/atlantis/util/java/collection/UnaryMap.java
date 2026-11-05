@@ -1,12 +1,12 @@
 package de.waterdu.atlantis.util.java.collection;
 
-import de.waterdu.atlantis.util.text.TextUtils;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
-import java.util.ArrayList;
+import java.util.AbstractCollection;
+import java.util.AbstractSet;
 import java.util.Collection;
-import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -70,7 +70,12 @@ public class UnaryMap<T> implements Map<T, T> {
 
     /**
      * Parses text such as {@code a:1 b:2}. The delimiters are regular expressions. A key without a value maps to an
-     * empty string. If a value contains the key-value delimiter, its parts are joined with spaces.
+     * empty string. The value is everything after the first key-value delimiter, so a value can contain the delimiter.
+     *
+     * @param string the text to parse
+     * @param pairDelimiter the regular expression between pairs
+     * @param kvDelimiter the regular expression between a key and its value
+     * @return the new map
      */
     public static UnaryMap<String> createFromString(String string, String pairDelimiter, String kvDelimiter) {
         var split = string.split(pairDelimiter);
@@ -79,8 +84,8 @@ public class UnaryMap<T> implements Map<T, T> {
             if (pair.isBlank()) {
                 continue;
             }
-            var kv = pair.split(kvDelimiter);
-            map.put(kv[0], kv.length == 1 ? "" : TextUtils.concat(1, " ", kv));
+            var kv = pair.split(kvDelimiter, 2);
+            map.put(kv[0], kv.length == 1 ? "" : kv[1]);
         }
         return map;
     }
@@ -221,15 +226,63 @@ public class UnaryMap<T> implements Map<T, T> {
     }
 
     /**
-     * Gets a copy of the values, in insertion order. Changes to the list do not change the map.
+     * Gets the values, in insertion order, as a live view of the backing map. Removals from the view remove the entry
+     * from the map.
      *
-     * @return a new list of the values
+     * @return a view of the values
      */
     @Override
     public @NonNull Collection<T> values() {
-        var list = new ArrayList<T>(this.size());
-        this.map.forEach((k, v) -> list.add(v.b));
-        return list;
+        return new AbstractCollection<>() {
+            /**
+             * @return an iterator over the values
+             */
+            @Override
+            public @NonNull Iterator<T> iterator() {
+                var pairs = UnaryMap.this.map.values().iterator();
+                return new Iterator<>() {
+                    /**
+                     * @return {@code true} if there is a next element
+                     */
+                    @Override
+                    public boolean hasNext() {
+                        return pairs.hasNext();
+                    }
+
+                    /**
+                     * @return the next value
+                     */
+                    @Override
+                    public T next() {
+                        return pairs.next().b;
+                    }
+
+                    /**
+                     * Removes the last element from the map.
+                     */
+                    @Override
+                    public void remove() {
+                        pairs.remove();
+                    }
+                };
+            }
+
+            /**
+             * @return the number of entries of the map
+             */
+            @Override
+            public int size() {
+                return UnaryMap.this.map.size();
+            }
+
+            /**
+             * Removes all entries from the map.
+             */
+            @Override
+            public void clear() {
+                UnaryMap.this.map.clear();
+            }
+        };
     }
 
     /**
@@ -240,15 +293,128 @@ public class UnaryMap<T> implements Map<T, T> {
     }
 
     /**
-     * Gets a copy of the entries. Changes to the set do not change the map, and the set has no fixed order.
+     * Gets the entries, in insertion order, as a live view of the backing map. Removals from the view remove the
+     * entry from the map, and {@link Entry#setValue(Object)} changes the value of the pair.
      *
-     * @return a new set of immutable entries
+     * @return a view of the entries
      */
     @Override
     public @NonNull Set<Entry<T, T>> entrySet() {
-        var set = new HashSet<Entry<T, T>>(this.size());
-        this.map.forEach((k, v) -> set.add(Map.entry(k, v.b)));
-        return set;
+        return new AbstractSet<>() {
+            /**
+             * @return an iterator over the entries
+             */
+            @Override
+            public @NonNull Iterator<Entry<T, T>> iterator() {
+                var entries = UnaryMap.this.map.entrySet().iterator();
+                return new Iterator<>() {
+                    /**
+                     * @return {@code true} if there is a next element
+                     */
+                    @Override
+                    public boolean hasNext() {
+                        return entries.hasNext();
+                    }
+
+                    /**
+                     * @return the next entry
+                     */
+                    @Override
+                    public Entry<T, T> next() {
+                        return new PairEntry<>(entries.next().getValue());
+                    }
+
+                    /**
+                     * Removes the last element from the map.
+                     */
+                    @Override
+                    public void remove() {
+                        entries.remove();
+                    }
+                };
+            }
+
+            /**
+             * @return the number of entries of the map
+             */
+            @Override
+            public int size() {
+                return UnaryMap.this.map.size();
+            }
+
+            /**
+             * Removes all entries from the map.
+             */
+            @Override
+            public void clear() {
+                UnaryMap.this.map.clear();
+            }
+        };
+    }
+
+    /**
+     * Shows a pair of the map as a {@link Entry}. {@link #setValue(Object)} changes the pair.
+     *
+     * @param pair the pair of key and value
+     * @param <T> the type of the key and the value
+     */
+    private record PairEntry<T>(UnaryPair<T> pair) implements Entry<T, T> {
+
+        /**
+         * @return the key of the pair
+         */
+        @Override
+        public T getKey() {
+            return this.pair.a;
+        }
+
+        /**
+         * @return the value of the pair
+         */
+        @Override
+        public T getValue() {
+            return this.pair.b;
+        }
+
+        /**
+         * Changes the value of the pair.
+         *
+         * @param value the new value
+         * @return the previous value
+         */
+        @Override
+        public T setValue(T value) {
+            var old = this.pair.b;
+            this.pair.setB(value);
+            return old;
+        }
+
+        /**
+         * Checks if the object is an {@link Entry} with an equal key and value.
+         *
+         * @param o the object to compare with
+         * @return {@code true} if the key and the value are equal
+         */
+        @Override
+        public boolean equals(Object o) {
+            return o instanceof Entry<?, ?> entry && Objects.equals(this.getKey(), entry.getKey()) && Objects.equals(this.getValue(), entry.getValue());
+        }
+
+        /**
+         * @return the hash code that the {@link Entry} contract defines
+         */
+        @Override
+        public int hashCode() {
+            return Objects.hashCode(this.getKey()) ^ Objects.hashCode(this.getValue());
+        }
+
+        /**
+         * @return the key and the value, separated by {@code =}
+         */
+        @Override
+        public String toString() {
+            return this.getKey() + "=" + this.getValue();
+        }
     }
 
     /**
