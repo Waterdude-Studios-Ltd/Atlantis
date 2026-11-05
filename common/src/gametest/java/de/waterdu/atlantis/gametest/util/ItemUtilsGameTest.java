@@ -508,6 +508,23 @@ public final class ItemUtilsGameTest {
     }
 
     /**
+     * Checks that {@code onGive} of {@link ItemUtils#giveOrDrop} gets the stack as it was before the give.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void giveOrDropPassesTheGivenStackToOnGive(GameTestHelper helper) {
+        var player = player(helper);
+        var given = new AtomicReference<ItemStack>();
+
+        helper.assertTrue(ItemUtils.giveOrDrop(player, new ItemStack(Items.DIAMOND, 3), given::set, entity -> {}), "giveOrDrop did not give the stack");
+
+        helper.assertTrue(given.get() != null && given.get().is(Items.DIAMOND), "onGive did not get diamonds");
+        helper.assertValueEqual(given.get().getCount(), 3, "count of the stack in onGive");
+        helper.succeed();
+    }
+
+    /**
      * Checks that {@link BlockUtils#setBlock} with {@code ifAir} places a block into air.
      *
      * @param helper the GameTest helper
