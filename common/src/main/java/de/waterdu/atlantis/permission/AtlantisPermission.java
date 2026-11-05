@@ -21,7 +21,8 @@ public class AtlantisPermission {
 
     /**
      * Characters in the pattern match only themselves, except for these wildcards.
-     * In this list, a name character is a letter, a digit, {@code _}, {@code .} or {@code -}.
+     * In this list, a name character is a letter, a digit, {@code _}, {@code .} or {@code -}. The pattern itself
+     * cannot contain {@code _}, but the wildcards match it, because mod IDs such as {@code my_mod} contain it.
      * <ul>
      *     <li>{@code *} matches one segment that starts with a letter and has no dots.</li>
      *     <li>{@code +} matches one or more name characters.</li>
@@ -37,8 +38,11 @@ public class AtlantisPermission {
         if (node.isEmpty()) {
             throw new IllegalArgumentException("Permission node cannot be empty");
         }
-        if (node.contains(" ") || node.contains("_")) {
-            throw new IllegalArgumentException("Permission node cannot contain whitespace");
+        if (node.contains(" ")) {
+            throw new IllegalArgumentException("Permission node cannot contain whitespace: " + node);
+        }
+        if (node.contains("_")) {
+            throw new IllegalArgumentException("Permission node cannot contain underscores: " + node);
         }
         this.node = node;
         this.pattern = Pattern.compile(toRegex(node));

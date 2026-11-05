@@ -85,6 +85,17 @@ class AtlantisPermissionTest {
     }
 
     /**
+     * Checks that the error for an invalid node names the fault and the node.
+     */
+    @Test
+    void rejectionsNameTheFault() {
+        assertThatIllegalArgumentException().isThrownBy(() -> new AtlantisPermission("atlantis_command"))
+                .withMessageContaining("underscores").withMessageContaining("atlantis_command");
+        assertThatIllegalArgumentException().isThrownBy(() -> new AtlantisPermission("atlantis command"))
+                .withMessageContaining("whitespace").withMessageContaining("atlantis command");
+    }
+
+    /**
      * Checks that the type adapter reads a permission from a JSON string and writes it back as the same string.
      */
     @Test
