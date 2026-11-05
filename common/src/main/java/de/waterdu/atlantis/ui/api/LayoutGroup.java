@@ -32,15 +32,16 @@ public class LayoutGroup {
     }
 
     /**
-     * Returns the shared layout for the key, not a copy. If no layout has the key, this method throws a
-     * {@link NullPointerException}.
+     * Returns a copy of the layout for the key, with the default actions and the given actions. Each caller gets its
+     * own actions, so the actions of one caller do not change the layout of another. If no layout has the key, this
+     * method throws a {@link NullPointerException}.
      *
-     * @param actions only apply if the layout has no actions yet. See {@link Layout#withActions(Layout.Action[])}.
+     * @param actions the actions of the page. See {@link Layout#withActions(Layout.Action[])}.
      */
     @SafeVarargs
     @SuppressWarnings("unchecked")
     public final <P extends Page> Layout<P> get(Key<P> key, Layout.Action<P>... actions) {
-       return ((Layout<P>) this.layouts.get(key)).withActions(actions);
+        return ((Layout<P>) this.layouts.get(key)).copy().withActions(actions);
     }
 
     /**

@@ -23,6 +23,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Items;
 import org.jspecify.annotations.NonNull;
 
+import org.jspecify.annotations.Nullable;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -31,6 +32,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
@@ -49,7 +51,7 @@ public class Layout<P extends Page> {
     private List<List<Integer>> slotRanges;
     private List<ConfigurableItemStack> items;
 
-    private final Map<ActionKey, Action<P>> actions = new HashMap<>();
+    private final Map<ActionKey, Action<P>> actions = new ConcurrentHashMap<>();
 
     private static final Set<Action<Page>> DEFAULT_ACTIONS = new HashSet<>();
 
@@ -190,21 +192,43 @@ public class Layout<P extends Page> {
     }
 
     /**
-     * Has no effect if the layout already has actions. Call {@link #resetActions()} first to replace them.
-     * Also adds the default actions. These replace given actions that have the same key.
-     * See {@link #addDefaultAction(ActionKey, boolean, BiConsumer)}.
+     * Adds the default actions, then the given actions. A given action replaces an action with the same key, also a
+     * default one. See {@link #addDefaultAction(ActionKey, boolean, BiConsumer)}. To give each page its own actions,
+     * call this on a {@link #copy()}, as {@link LayoutGroup#get} does.
      */
     @SafeVarargs
     public final Layout<P> withActions(Action<P>... actions) {
-        if (this.actions.isEmpty()) {
-            for (var action : actions) {
-                this.actions.put(action.key, action);
-            }
-            for (var action : DEFAULT_ACTIONS) {
-                this.actions.put(action.key, new Action<>(action.key, action.sync, action.action::accept));
-            }
+        for (var action : DEFAULT_ACTIONS) {
+            this.actions.putIfAbsent(action.key, new Action<>(action.key, action.sync, action.action::accept));
+        }
+        for (var action : actions) {
+            this.actions.put(action.key, action);
         }
         return this;
+    }
+
+    /**
+     * Copies this layout with its rows, title, button data, slot ranges, items and actions. Changes to the copy do
+     * not change this layout.
+     *
+     * @return the copy
+     */
+    public Layout<P> copy() {
+        var copy = new Layout<P>(this.rows, this.title, new ArrayList<>(this.data));
+        copy.slotRanges = new ArrayList<>(this.slotRanges);
+        copy.items = new ArrayList<>(this.items);
+        copy.actions.putAll(this.actions);
+        return copy;
+    }
+
+    /**
+     * Gets the action for the key.
+     *
+     * @param key the key of the action
+     * @return the action, or {@code null} if the layout has none for the key
+     */
+    public @Nullable Action<P> action(ActionKey key) {
+        return this.actions.get(key);
     }
 
     /**
