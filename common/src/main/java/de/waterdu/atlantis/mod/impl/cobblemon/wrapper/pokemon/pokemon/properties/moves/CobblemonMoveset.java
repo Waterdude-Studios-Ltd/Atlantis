@@ -65,13 +65,17 @@ public class CobblemonMoveset extends UMoveset<MoveSet, CobblemonMove> {
     }
 
     /**
-     * Empties the given slot.
+     * Removes the move in the given slot. The later moves move up one slot, as on Pixelmon.
      *
      * @param slot the slot to empty
      */
     @Override
     public void remove(int slot) {
-        this.dereference().setMove(slot, null);
+        var moves = this.dereference();
+        for (var i = slot; i < 3; i++) {
+            moves.setMove(i, moves.get(i + 1));
+        }
+        moves.setMove(3, null);
     }
 
     /**

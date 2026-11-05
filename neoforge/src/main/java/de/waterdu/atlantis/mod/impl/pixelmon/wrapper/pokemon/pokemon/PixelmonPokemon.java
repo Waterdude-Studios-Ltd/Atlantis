@@ -59,6 +59,8 @@ import java.util.UUID;
  */
 public class PixelmonPokemon extends UPokemon<Pokemon> {
 
+    private static final int MAX_LEVEL_SEARCH = 1000;
+
     public static final ModObjectKey TYPE = new ModObjectKey(Pixelmon.MODID, "pokemon");
 
     /**
@@ -231,21 +233,32 @@ public class PixelmonPokemon extends UPokemon<Pokemon> {
     }
 
     /**
-     * @return the experience of the Pokémon
+     * Gets the total experience of the Pokémon. Pixelmon stores only the experience in the current level, so this adds
+     * the experience that the current level needs.
+     *
+     * @return the total experience of the Pokémon
      */
     @Override
     public int experience() {
-        return this.dereference().getExperience();
+        var pokemon = this.dereference();
+        return pokemon.getForm().getExperienceGroup().getExpForLevel(pokemon.getPokemonLevel()) + pokemon.getExperience();
     }
 
     /**
-     * Sets the experience of the Pokémon.
+     * Sets the total experience of the Pokémon, and the level that this experience reaches.
      *
-     * @param experience the new experience
+     * @param experience the new total experience
      */
     @Override
     public void setExperience(int experience) {
-        this.dereference().setExperience(experience);
+        var pokemon = this.dereference();
+        var group = pokemon.getForm().getExperienceGroup();
+        var level = 1;
+        while (level < MAX_LEVEL_SEARCH && group.getExpForLevel(level + 1) <= experience) {
+            level++;
+        }
+        pokemon.setLevel(level);
+        pokemon.setExperience(Math.max(0, experience - group.getExpForLevel(level)));
     }
 
     /**

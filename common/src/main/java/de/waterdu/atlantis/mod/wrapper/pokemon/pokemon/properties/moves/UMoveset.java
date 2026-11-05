@@ -46,6 +46,9 @@ public abstract class UMoveset<T, M extends UMove<?>> extends ModWrapper<T> {
     public abstract boolean add(UMoveTemplate<?> move);
 
     /**
+     * Removes the move in the slot. The later moves move up one slot, so the empty slot is at the end. This is the
+     * same on every Pokémon mod.
+     *
      * @param slot the slot, from 0 to 3
      */
     public abstract void remove(int slot);

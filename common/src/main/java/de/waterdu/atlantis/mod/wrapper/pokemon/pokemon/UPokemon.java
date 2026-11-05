@@ -140,14 +140,14 @@ public abstract class UPokemon<T> extends ModWrapper<T> {
     public abstract void setLevel(int level);
 
     /**
-     * @return the experience of the Pokémon
+     * @return the total experience of the Pokémon, the same on every Pokémon mod
      */
     public abstract int experience();
 
     /**
-     * Sets the experience of the Pokémon.
+     * Sets the total experience of the Pokémon. The level changes to the level that this experience reaches.
      *
-     * @param experience the new experience
+     * @param experience the new total experience
      */
     public abstract void setExperience(int experience);
 
