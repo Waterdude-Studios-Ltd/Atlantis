@@ -148,12 +148,13 @@ public final class AtlantisData {
     }
 
     /**
-     * Does not wait for storage. Creates the data if it does not exist, as {@link #get(UUID)} does.
+     * Does not wait for storage, and does not create data. If the data is not in memory, it starts to load it, so
+     * that a later call can give the head with the skin.
      *
      * @return a plain player head if the data is not available yet
      */
     public static ItemStack headItem(UUID uuid) {
-        var pd = AtlantisData.get(uuid).getNow(null);
+        var pd = Atlantis.CONFIG.get(AtlantisPlayer.class, uuid).getNow(null);
         return pd == null ? new ItemStack(Items.PLAYER_HEAD) : pd.headItem();
     }
 }

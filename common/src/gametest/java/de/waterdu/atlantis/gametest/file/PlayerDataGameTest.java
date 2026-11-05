@@ -10,9 +10,11 @@ import de.waterdu.atlantis.playerdata.AtlantisPlayer;
 import de.waterdu.atlantis.playerdata.UUIDNameCache;
 import net.minecraft.Util;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.item.Items;
 
 import java.nio.file.Files;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -87,6 +89,28 @@ public final class PlayerDataGameTest {
         helper.assertValueEqual(UUIDNameCache.get(newName), uuid, "uuid of the new name");
         helper.assertValueEqual(UUIDNameCache.get(oldName), Util.NIL_UUID, "uuid of the old name");
         helper.succeed();
+    }
+
+    /**
+     * Checks that {@link AtlantisData#headItem} gives a plain head for an unknown UUID, and does not create player data
+     * for it.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void headItemDoesNotCreatePlayerData(GameTestHelper helper) {
+        var uuid = UUID.randomUUID();
+
+        var read = new AtomicBoolean();
+
+        helper.assertTrue(AtlantisData.headItem(uuid).is(Items.PLAYER_HEAD), "not a player head");
+        Atlantis.CONFIG.get(AtlantisPlayer.class, uuid).whenComplete((data, err) -> read.set(true));
+
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(read.get(), "storage has not answered"))
+                .thenIdle(20)
+                .thenExecute(() -> helper.assertFalse(Atlantis.CONFIG.contains(AtlantisPlayer.class, uuid), "player data was created"))
+                .thenSucceed();
     }
 
     /**
