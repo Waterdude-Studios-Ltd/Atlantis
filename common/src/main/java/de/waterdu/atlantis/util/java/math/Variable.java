@@ -81,14 +81,14 @@ public class Variable {
     }
 
     /**
-     * @return the starting value. {@link #calculate} does not use it.
+     * @return the value that the operations of {@link #calculate} start at
      */
     public double startingValue() {
         return this.startingValue;
     }
 
     /**
-     * Sets the starting value. {@link #calculate} does not use it.
+     * Sets the value that the operations of {@link #calculate} start at. The default is 0.
      *
      * @param startingValue the new starting value
      */
@@ -130,16 +130,16 @@ public class Variable {
 
     /**
      * Calculates the value of the expression. If there is a comparison, it gives the result. Otherwise the
-     * operations apply in order to a value that starts at 0.
+     * operations apply in order to a value that starts at {@link #startingValue()}.
      *
      * @param variables the known variables, by name
      * @return the value
      */
     public double calculate(Map<String, Double> variables) {
-        var value = 0.0;
         if (this.comparator != null) {
             return this.comparator.evaluate(variables);
         }
+        var value = this.startingValue;
         for (var operator : this.operators) {
             value = operator.calculate(value, variables);
         }
