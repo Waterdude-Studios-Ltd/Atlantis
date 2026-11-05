@@ -132,6 +132,23 @@ public class PageOptions {
     }
 
     /**
+     * Creates a builder that starts with a copy of these options. These options do not change.
+     *
+     * @return the builder
+     */
+    public Builder toBuilder() {
+        var builder = new Builder();
+        builder.options.formFactor = this.formFactor;
+        builder.options.title = this.title;
+        builder.options.rows = this.rows;
+        builder.options.draggable = this.draggable;
+        builder.options.refreshRate = this.refreshRate;
+        builder.options.inventoryHidden = this.inventoryHidden;
+        builder.options.outsideScreenClick = this.outsideScreenClick;
+        return builder;
+    }
+
+    /**
      * Creates a builder that starts with the default values.
      *
      * @return the new builder
