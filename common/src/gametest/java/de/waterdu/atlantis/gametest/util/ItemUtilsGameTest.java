@@ -18,11 +18,15 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtOps;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.EquipmentSlotGroup;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -458,6 +462,22 @@ public final class ItemUtilsGameTest {
 
         helper.assertTrue(stack.is(Items.DIAMOND), "builder without a stack did not take the item");
         helper.assertValueEqual(stack.getCount(), 1, "count");
+        helper.succeed();
+    }
+
+    /**
+     * Checks that an attribute modifier without a slot group applies in any slot, and that the stack can be encoded.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void attributeWithoutASlotAppliesInAnySlot(GameTestHelper helper) {
+        var modifier = new AttributeModifier(ResourceLocation.fromNamespaceAndPath("atlantis_test", "speed"), 0.5, AttributeModifier.Operation.ADD_VALUE);
+        var stack = ItemBuilder.builder(Items.DIAMOND).attribute(Attributes.MOVEMENT_SPEED, modifier).buildAsStack();
+
+        var entry = stack.get(DataComponents.ATTRIBUTE_MODIFIERS).modifiers().getFirst();
+        helper.assertValueEqual(entry.slot(), EquipmentSlotGroup.ANY, "slot group");
+        helper.assertTrue(ItemStack.CODEC.encodeStart(helper.getLevel().registryAccess().createSerializationContext(NbtOps.INSTANCE), stack).isSuccess(), "the stack cannot be encoded");
         helper.succeed();
     }
 
