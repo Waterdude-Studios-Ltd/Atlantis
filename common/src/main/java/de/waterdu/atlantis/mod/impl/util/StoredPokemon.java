@@ -72,12 +72,13 @@ public class StoredPokemon {
     }
 
     /**
-     * Creates a stored Pokémon with the shared {@link ConfigurablePokemon#instance()}.
+     * Creates a stored Pokémon with a new Pokémon from {@link ConfigurablePokemon#newInstance()}, so that changes to it
+     * do not change the shared {@link ConfigurablePokemon#instance()}.
      *
      * @param spec the configurable Pokémon
      */
     private StoredPokemon(ConfigurablePokemon spec) {
-        this(spec.instance());
+        this(spec.newInstance());
     }
 
     /**

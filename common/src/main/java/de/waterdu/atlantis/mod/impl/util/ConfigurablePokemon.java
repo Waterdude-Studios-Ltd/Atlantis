@@ -111,7 +111,8 @@ public class ConfigurablePokemon {
     }
 
     /**
-     * Creates a {@link StoredPokemon} that stores the shared {@link #instance()}.
+     * Creates a {@link StoredPokemon} that stores a new Pokémon of the spec, so that changes to it do not change the
+     * shared {@link #instance()}.
      *
      * @return the stored Pokémon
      */

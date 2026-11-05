@@ -92,6 +92,16 @@ class StoredPokemonTest {
     }
 
     /**
+     * Checks that a stored Pokémon from a {@link ConfigurablePokemon} has its own Pokémon, not the shared instance.
+     */
+    @Test
+    void ofConfigurablePokemonDoesNotShareTheInstance() {
+        var configurable = ConfigurablePokemon.of("mew");
+
+        assertThat(StoredPokemon.of(configurable).actual()).isNotSameAs(configurable.instance());
+    }
+
+    /**
      * Checks that {@link StoredPokemon#set} stores a Pokémon and {@link StoredPokemon#clear} removes it.
      */
     @Test
