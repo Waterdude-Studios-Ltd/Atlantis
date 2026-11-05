@@ -1,7 +1,7 @@
 package de.waterdu.atlantis.util.java.interfaces;
 
-import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
 /**
@@ -9,39 +9,48 @@ import java.util.function.Supplier;
  */
 public interface UniquelyNamed {
 
-    Map<Class<?>, Map<String, Object>> CACHE = new HashMap<>();
+    Map<Class<?>, Map<String, Object>> CACHE = new ConcurrentHashMap<>();
 
     /**
      * Gets the cached instance with the name. If there is none, creates one with {@code ifNotPresent} and caches it.
-     * Throws {@link IllegalArgumentException} if the name of the new instance does not match.
+     * The instance is cached by the type and also by its runtime class, so that {@link #isUnique()} knows it. Throws
+     * {@link IllegalArgumentException} if the name of the new instance does not match.
+     *
+     * @param type the type to cache the instance by
+     * @param name the name of the instance
+     * @param ifNotPresent creates the instance if none is cached
+     * @param <T> the type of the instance
+     * @return the cached instance
      */
     @SuppressWarnings("unchecked")
     static <T extends UniquelyNamed> T get(Class<T> type, String name, Supplier<T> ifNotPresent) {
-        return (T) CACHE.computeIfAbsent(type, ___ -> new HashMap<>()).computeIfAbsent(name, n -> {
+        var cached = CACHE.computeIfAbsent(type, ___ -> new ConcurrentHashMap<>()).computeIfAbsent(name, n -> {
             var value = ifNotPresent.get();
             if (!value.nameMatches(n)) {
                 throw new IllegalArgumentException("Supplied object has invalid name " + value + ", expected " + n);
             }
             return value;
         });
+        if (cached.getClass() != type) {
+            CACHE.computeIfAbsent(cached.getClass(), ___ -> new ConcurrentHashMap<>()).putIfAbsent(name, cached);
+        }
+        return (T) cached;
     }
 
     /**
      * Caches this instance by its runtime class and its name. It replaces a cached instance with the same name.
      */
     default void cache() {
-        CACHE.computeIfAbsent(this.getClass(), ___ -> new HashMap<>()).put(this.toString(), this);
+        CACHE.computeIfAbsent(this.getClass(), ___ -> new ConcurrentHashMap<>()).put(this.toString(), this);
     }
 
     /**
      * @return {@code true} if no other instance with the same class and name is cached
      */
     default boolean isUnique() {
-        var value = CACHE.computeIfAbsent(this.getClass(), ___ -> new HashMap<>()).get(this.toString());
-        if (value == null) {
-            return true;
-        }
-        return this == value;
+        var names = CACHE.get(this.getClass());
+        var value = names == null ? null : names.get(this.toString());
+        return value == null || this == value;
     }
 
     /**

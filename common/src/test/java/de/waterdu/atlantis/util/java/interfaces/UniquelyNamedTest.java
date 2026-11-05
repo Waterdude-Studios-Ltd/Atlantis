@@ -41,6 +41,26 @@ class UniquelyNamedTest {
     }
 
     /**
+     * Is a type that {@link UniquelyNamed#get} can request with a class other than the class of the instance.
+     */
+    private interface Kind extends UniquelyNamed {}
+
+    /**
+     * Holds a name for the tests that request a {@link Kind}.
+     *
+     * @param name the unique name
+     */
+    private record KindImpl(String name) implements Kind {
+        /**
+         * @return the name of this record
+         */
+        @Override
+        public String toString() {
+            return this.name;
+        }
+    }
+
+    /**
      * Holds a name that differs from the name it is requested with.
      *
      * @param name the unique name
@@ -94,5 +114,18 @@ class UniquelyNamedTest {
         assertThat(duplicate.isUnique()).isFalse();
         assertThat(original.nameMatches("x")).isTrue();
         assertThat(original.nameMatches("y")).isFalse();
+    }
+
+    /**
+     * Checks that {@link UniquelyNamed#isUnique()} knows an instance that {@link UniquelyNamed#get} cached by a type
+     * other than its class.
+     */
+    @Test
+    void isUniqueKnowsInstancesThatGetCachedByAnotherType() {
+        var original = UniquelyNamed.get(Kind.class, "kind", () -> new KindImpl("kind"));
+        var duplicate = new KindImpl("kind");
+
+        assertThat(original.isUnique()).isTrue();
+        assertThat(duplicate.isUnique()).isFalse();
     }
 }
