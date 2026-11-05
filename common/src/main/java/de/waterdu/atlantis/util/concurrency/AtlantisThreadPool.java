@@ -3,10 +3,10 @@ package de.waterdu.atlantis.util.concurrency;
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.AtlantisLogger;
 
-import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public class AtlantisThreadPool {
 
-    private static final Set<AtlantisThreadPool> ALL_POOLS = new HashSet<>();
+    private static final Set<AtlantisThreadPool> ALL_POOLS = ConcurrentHashMap.newKeySet();
 
     private final ScheduledThreadPoolExecutor pool;
     private boolean keepAlive = true;
@@ -47,7 +47,9 @@ public class AtlantisThreadPool {
     }
 
     /**
-     * Shuts down every pool that has {@link #keepAlive(boolean)} set to {@code false}. Pools stay alive by default.
+     * Shuts down every pool that has {@link #keepAlive(boolean)} set to {@code false}. Pools stay alive by default, so
+     * this does not shut down a pool unless its creator calls {@code keepAlive(false)}. The threads of a pool stay
+     * alive until it shuts down, so use daemon threads for a pool that must not keep the JVM alive.
      */
     public static void shutdownAll() {
         for (AtlantisThreadPool pool : AtlantisThreadPool.ALL_POOLS) {
