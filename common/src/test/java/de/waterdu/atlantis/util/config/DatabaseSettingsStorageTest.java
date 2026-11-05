@@ -51,6 +51,16 @@ class DatabaseSettingsStorageTest {
     }
 
     /**
+     * Checks that a property value that contains {@code =} is kept whole.
+     */
+    @Test
+    void propertyValuesWithAnEqualsSignAreKept() {
+        var hikari = hikari(new Database("jdbc:mysql://db.example:3306/", "mymod", 1, "password=a=b"));
+
+        assertThat(hikari.getDataSourceProperties()).containsEntry("password", "a=b");
+    }
+
+    /**
      * Checks that URL settings use the URL as it is and apply the extra settings.
      */
     @Test
