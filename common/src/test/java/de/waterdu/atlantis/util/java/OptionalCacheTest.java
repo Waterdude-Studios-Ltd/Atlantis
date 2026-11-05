@@ -23,14 +23,14 @@ class OptionalCacheTest {
     }
 
     /**
-     * Checks that {@code cache} stores the key as its own value, and returns {@code null} when the key was not
-     * cached before.
+     * Checks that {@code cache} stores the key as its own value, and returns an empty optional when the key was
+     * not cached before.
      */
     @Test
     void cacheStoresKeysAsValues() {
         OptionalCache<String> cache = OptionalCache.create(4);
 
-        assertThat(cache.cache("a")).isNull();
+        assertThat(cache.cache("a")).isEmpty();
         assertThat(cache.cache("a")).contains("a");
         assertThat(cache.get("a")).contains("a");
     }
