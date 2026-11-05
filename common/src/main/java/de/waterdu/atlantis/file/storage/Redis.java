@@ -13,6 +13,7 @@ import de.waterdu.atlantis.file.datatypes.Data;
 import de.waterdu.atlantis.file.datatypes.NamedData;
 import de.waterdu.atlantis.util.java.UUIDUtils;
 import de.waterdu.atlantis.util.java.interfaces.QuadConsumer;
+import de.waterdu.atlantis.util.server.ServerUtils;
 import io.lettuce.core.RedisClient;
 import io.lettuce.core.RedisURI;
 import io.lettuce.core.pubsub.RedisPubSubAdapter;
@@ -445,12 +446,26 @@ public class Redis implements Storage {
     }
 
     /**
-     * Processes a message from the channel and logs its type.
+     * Processes a message from the channel and logs its type. While a server runs, the message is processed on the
+     * server thread, in the order that the messages arrive, so that the changes to the config cannot conflict with
+     * the game. A message that fails to process is logged.
      *
      * @param message the received message
      */
     private void receive(String message) {
-        Message.process(this, message).ifPresent(msg -> AtlantisLogger.debug("Received Redis message of type {} on channel {}", msg.toString(), this.channel));
+        Runnable task = () -> {
+            try {
+                Message.process(this, message).ifPresent(msg -> AtlantisLogger.debug("Received Redis message of type {} on channel {}", msg.toString(), this.channel));
+            } catch (Exception e) {
+                AtlantisLogger.error("Failed to process a Redis message on channel {}: {}", this.channel, e.toString());
+            }
+        };
+        var server = ServerUtils.server();
+        if (server != null && server.isRunning()) {
+            server.execute(task);
+        } else {
+            task.run();
+        }
     }
 
     /**
