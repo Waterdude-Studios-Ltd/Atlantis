@@ -67,8 +67,8 @@ public final class ProcessorUtils {
     }
 
     /**
-     * Reads {@code kv[1]} as one or more values separated by {@code ,}. Parses the first value as a short and stores it
-     * as an int under both tags.
+     * Reads {@code kv[1]} as one or two ints separated by {@code ,}. The first value goes under the first tag, and the
+     * second value under the second tag. With one value, both tags get it. Nothing is stored if a value is not valid.
      *
      * @param kv the key and value of the processor argument
      * @param s the item stack to change
@@ -85,16 +85,18 @@ public final class ProcessorUtils {
             split = splitTemp;
         }
         try {
-            ItemUtils.tag(s, c -> c.putInt(tag1, Short.parseShort(split[0])));
-            ItemUtils.tag(s, c -> c.putInt(tag2, Short.parseShort(split[0])));
+            var first = Integer.parseInt(split[0].trim());
+            var second = Integer.parseInt(split[1].trim());
+            ItemUtils.tag(s, c -> c.putInt(tag1, first));
+            ItemUtils.tag(s, c -> c.putInt(tag2, second));
         } catch (NumberFormatException e) {
             AtlantisLogger.warn(INVALID_PROCESSOR_ERROR, processor, kv[1]);
         }
     }
 
     /**
-     * Reads {@code kv[1]} as one or more values separated by {@code ,}. Parses the first value as a float and stores it
-     * under both tags.
+     * Reads {@code kv[1]} as one or two floats separated by {@code ,}. The first value goes under the first tag, and the
+     * second value under the second tag. With one value, both tags get it. Nothing is stored if a value is not valid.
      *
      * @param kv the key and value of the processor argument
      * @param s the item stack to change
@@ -111,8 +113,10 @@ public final class ProcessorUtils {
             split = splitTemp;
         }
         try {
-            ItemUtils.tag(s, c -> c.putFloat(tag1, Float.parseFloat(split[0])));
-            ItemUtils.tag(s, c -> c.putFloat(tag2, Float.parseFloat(split[0])));
+            var first = Float.parseFloat(split[0].trim());
+            var second = Float.parseFloat(split[1].trim());
+            ItemUtils.tag(s, c -> c.putFloat(tag1, first));
+            ItemUtils.tag(s, c -> c.putFloat(tag2, second));
         } catch (NumberFormatException e) {
             AtlantisLogger.warn(INVALID_PROCESSOR_ERROR, processor, kv[1]);
         }
