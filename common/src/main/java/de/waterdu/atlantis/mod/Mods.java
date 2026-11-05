@@ -17,6 +17,7 @@ import de.waterdu.atlantis.util.java.ExceptionUtils;
 
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -32,7 +33,7 @@ public final class Mods {
 
     private static final Map<ModExtension.Priority, Map<String, ModExtension>> EXTENSIONS = new EnumMap<>(ModExtension.Priority.class) {{
         for (var priority : ModExtension.Priority.values()) {
-            this.put(priority, new HashMap<>());
+            this.put(priority, new LinkedHashMap<>());
         }
     }};
 
@@ -164,7 +165,8 @@ public final class Mods {
      * Activates each present extension, from the highest priority to the lowest, and calls {@link ModProxy#setup()} on
      * the ones that are not mod loaders. After the {@link ModExtension.Priority#HIGHEST} extensions activate, emits
      * REGISTER_MOD_EXTENSIONS so that listeners can add extensions. When two extensions give the same delegate, the
-     * first one keeps it.
+     * one with the higher priority keeps it. Within a priority, the one that was registered first keeps it, so
+     * Pixelmon wins over Cobblemon. More than one Pokémon mod is logged as an error, because it is not supported.
      */
     @Entrypoint
     @SuppressWarnings("unused")
@@ -176,7 +178,11 @@ public final class Mods {
                     ACTIVE.put(extension.modId(), extension);
                     for (var delegate : extension.delegateProxies()) {
                         if (ACTIVE_BY_DELEGATE.containsKey(delegate)) {
-                            AtlantisLogger.warn("Duplicate delegate proxy {} used by mod {}, ignoring", delegate.getName(), extension.modId());
+                            if (delegate == PokemonDelegate.class) {
+                                AtlantisLogger.error("Both {} and {} are installed. Using more than one Pokémon mod is not supported. Using {}", ACTIVE_BY_DELEGATE.get(delegate).modId(), extension.modId(), ACTIVE_BY_DELEGATE.get(delegate).modId());
+                            } else {
+                                AtlantisLogger.warn("Duplicate delegate proxy {} used by mod {}, ignoring", delegate.getName(), extension.modId());
+                            }
                         } else {
                             ACTIVE_BY_DELEGATE.put(delegate, extension);
                         }
