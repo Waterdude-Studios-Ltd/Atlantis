@@ -385,12 +385,17 @@ public class Buttons {
             if (group.group == otherGroup.group) {
                 group.setCurrentPage(otherGroup.currentPage);
             }
-            group.forEachButton(0, (c, button, g, p) -> {
-                var otherButton = otherGroup.page(p).getButton(g);
-                if (button.isSamePlace(otherButton)) {
-                    button.copyUpdateTasks(otherButton);
+            if (group.group != otherGroup.group) {
+                continue;
+            }
+            group.forEachButton(0, (index, button, g, p) -> {
+                if (button != null && p < otherGroup.pageCount()) {
+                    var otherButton = otherGroup.page(p).getButton(index);
+                    if (button.isSamePlace(otherButton)) {
+                        button.copyUpdateTasks(otherButton);
+                    }
                 }
-                return c;
+                return index + 1;
             });
         }
     }
