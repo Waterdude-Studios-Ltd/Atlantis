@@ -46,7 +46,7 @@ public class Settings implements Configuration {
     @AonComment({"How many milliseconds between each attempt at executing config scheduled tasks.", "Default: 500"})
     private long scheduledTaskDelay = 500;
 
-    @AonComment({"How many milliseconds a second click must be within on a page to be considered a double click.", "Default: 500"})
+    @AonComment({"How many milliseconds a second click must be within on a page to be considered a double click.", "Default: 250"})
     private long doubleClickDelay = 250;
 
     @AonComment({"Whether to use the error bin instead of renaming and marking files as errored.", "Default: false"})
