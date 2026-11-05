@@ -19,6 +19,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static de.waterdu.atlantis.file.StorageTestConfigs.await;
@@ -100,6 +101,32 @@ class RedisIntegrationTest {
         assertThat(await(first.storage().delete(first, record))).isSameAs(record);
 
         awaitUntil("the second server deletes the record", () -> second.uuidDataMap().isEmpty());
+    }
+
+    /**
+     * Checks that a delete removes the instance completely on the other server, and that an older {@code JSON}
+     * message, for example from the sync dump of a slower server, does not put it back.
+     *
+     * @throws Exception if a storage operation fails
+     */
+    @Test
+    void anOlderWriteDoesNotUndoADelete() throws Exception {
+        var channel = channel();
+        var first = this.register(RedisRecord.class, channel);
+        var second = this.register(RedisReplica.class, channel);
+        var record = new RedisRecord();
+        first.put(record);
+        await(first.storage().writeSpecific(first, record));
+        awaitUntil("the second server receives the record", () -> second.uuidDataMap().containsKey(record.uuid()));
+        var json = second.gson().toJson(second.uuidDataMap().get(record.uuid()));
+
+        await(first.storage().delete(first, record));
+        awaitUntil("the second server deletes the record", () -> second.uuidDataMap().isEmpty());
+        ((Redis) first.storage()).publish("2 JSON " + UUID.randomUUID() + " 1 " + json);
+        Thread.sleep(500);
+
+        assertThat(second.uuidDataMap()).isEmpty();
+        assertThat(second.all()).isEmpty();
     }
 
     /**
