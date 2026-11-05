@@ -162,39 +162,57 @@ public final class Mods {
     }
 
     /**
-     * Activates each present extension, from the highest priority to the lowest, and calls {@link ModProxy#setup()} on
-     * the ones that are not mod loaders. After the {@link ModExtension.Priority#HIGHEST} extensions activate, emits
-     * REGISTER_MOD_EXTENSIONS so that listeners can add extensions. When two extensions give the same delegate, the
-     * one with the higher priority keeps it. Within a priority, the one that was registered first keeps it, so
-     * Pixelmon wins over Cobblemon. More than one Pokémon mod is logged as an error, because it is not supported.
+     * Activates the mod loader extension first, so that the loader is available. Then it emits
+     * REGISTER_MOD_EXTENSIONS so that listeners can add extensions of any priority, including
+     * {@link ModExtension.Priority#HIGHEST}. Then it activates each other present extension, from the highest priority
+     * to the lowest, and calls {@link ModProxy#setup()} on the ones that are not mod loaders. When two extensions give
+     * the same delegate, the one with the higher priority keeps it. Within a priority, the one that was registered
+     * first keeps it, so Pixelmon wins over Cobblemon. More than one Pokémon mod is logged as an error, because it is
+     * not supported.
      */
     @Entrypoint
     @SuppressWarnings("unused")
     private static void bootstrap() {
+        for (var priority : ModExtension.Priority.values()) {
+            for (var extension : EXTENSIONS.get(priority).values()) {
+                if (extension.modLoader() && Mods.isActive(extension)) {
+                    Mods.activate(extension);
+                }
+            }
+        }
+
+        Mods.modLoader().event(UEvent.REGISTER_MOD_EXTENSIONS).emit(new RegisterModExtensionsEventPayload()).applyExtensions(EXTENSIONS);
 
         for (var priority : ModExtension.Priority.values()) {
             for (var extension : EXTENSIONS.get(priority).values()) {
-                if (Mods.isActive(extension)) {
-                    ACTIVE.put(extension.modId(), extension);
-                    for (var delegate : extension.delegateProxies()) {
-                        if (ACTIVE_BY_DELEGATE.containsKey(delegate)) {
-                            if (delegate == PokemonDelegate.class) {
-                                AtlantisLogger.error("Both {} and {} are installed. Using more than one Pokémon mod is not supported. Using {}", ACTIVE_BY_DELEGATE.get(delegate).modId(), extension.modId(), ACTIVE_BY_DELEGATE.get(delegate).modId());
-                            } else {
-                                AtlantisLogger.warn("Duplicate delegate proxy {} used by mod {}, ignoring", delegate.getName(), extension.modId());
-                            }
-                        } else {
-                            ACTIVE_BY_DELEGATE.put(delegate, extension);
-                        }
-                    }
-                    if (!extension.modLoader()) {
-                        extension.proxy(ACTIVE_LOADER).setup();
-                    }
+                if (ACTIVE.get(extension.modId()) != extension && Mods.isActive(extension)) {
+                    Mods.activate(extension);
                 }
             }
-            if (priority == ModExtension.Priority.HIGHEST) {
-                Mods.modLoader().event(UEvent.REGISTER_MOD_EXTENSIONS).emit(new RegisterModExtensionsEventPayload()).applyExtensions(EXTENSIONS);
+        }
+    }
+
+    /**
+     * Activates the extension and gives it each delegate that no other active extension gives. Calls
+     * {@link ModProxy#setup()} if the extension is not a mod loader.
+     *
+     * @param extension the extension to activate
+     */
+    private static void activate(ModExtension extension) {
+        ACTIVE.put(extension.modId(), extension);
+        for (var delegate : extension.delegateProxies()) {
+            if (ACTIVE_BY_DELEGATE.containsKey(delegate)) {
+                if (delegate == PokemonDelegate.class) {
+                    AtlantisLogger.error("Both {} and {} are installed. Using more than one Pokémon mod is not supported. Using {}", ACTIVE_BY_DELEGATE.get(delegate).modId(), extension.modId(), ACTIVE_BY_DELEGATE.get(delegate).modId());
+                } else {
+                    AtlantisLogger.warn("Duplicate delegate proxy {} used by mod {}, ignoring", delegate.getName(), extension.modId());
+                }
+            } else {
+                ACTIVE_BY_DELEGATE.put(delegate, extension);
             }
+        }
+        if (!extension.modLoader()) {
+            extension.proxy(ACTIVE_LOADER).setup();
         }
     }
 
