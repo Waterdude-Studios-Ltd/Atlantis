@@ -3,6 +3,7 @@ package de.waterdu.atlantis.ui.api;
 import com.google.common.collect.Lists;
 import com.google.common.collect.Sets;
 import de.waterdu.atlantis.Atlantis;
+import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.meta.PageEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
@@ -233,11 +234,21 @@ public final class AtlantisUI {
                         );
                         if (!event.cancelled()) {
                             inventory.setButtons(event.buttons());
+                            var chosen = event.options();
+                            if (chosen != options) {
+                                var chosenSlots = chosen.formFactor().hasRows() ? chosen.rows() * 9 : chosen.formFactor().slots();
+                                if (chosenSlots == slots) {
+                                    inventory.setOptions(chosen);
+                                } else {
+                                    AtlantisLogger.warn("A CONSTRUCT_PAGE listener changed the number of slots of page {} from {} to {}. The number of slots cannot change, so the new options are ignored.", page.getClass().getName(), slots, chosenSlots);
+                                }
+                            }
+                            var opened = inventory.options();
                             var newContainer = new AtlantisContainerMenuInternal(inventory, serverPlayer);
                             inventory.onUpdate(serverPlayer, newContainer);
                             serverPlayer.containerMenu = newContainer;
                             serverPlayer.setContainerCounter(1);
-                            serverPlayer.connection.send(new ClientboundOpenScreenPacket(serverPlayer.getContainerCounter(), formFactor.getType(options), inventory.displayName()));
+                            serverPlayer.connection.send(new ClientboundOpenScreenPacket(serverPlayer.getContainerCounter(), opened.formFactor().getType(opened), inventory.displayName()));
                             serverPlayer.containerMenu.broadcastChanges();
                             serverPlayer.initMenu(newContainer);
                             newContainer.updateDisplay(reference, true);
