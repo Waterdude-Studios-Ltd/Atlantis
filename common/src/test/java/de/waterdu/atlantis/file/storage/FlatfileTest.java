@@ -546,6 +546,24 @@ class FlatfileTest {
         }
 
         /**
+         * Checks that a read by UUID that starts on a thread of {@link Atlantis#THREAD_POOL} runs directly, so that a
+         * pool task that waits for it cannot block the pool.
+         *
+         * @throws Exception if the pool task fails
+         */
+        @Test
+        void aReadOnAPoolThreadRunsDirectly() throws Exception {
+            var config = StorageTestConfigs.data(new Flatfile());
+            var data = StorageTestConfigs.newData(3);
+            await(config.storage().writeSpecific(config, data));
+            config.clearAll();
+
+            var doneAtOnce = Atlantis.THREAD_POOL.submit(() -> config.storage().readFromUUID(config, data.uuid()).isDone(), false).get(5, TimeUnit.SECONDS);
+
+            assertThat(doneAtOnce).isTrue();
+        }
+
+        /**
          * Checks that a read by UUID finds a file in the subdirectory from its {@code dir()}.
          *
          * @throws InterruptedException if the wait for the write is interrupted
