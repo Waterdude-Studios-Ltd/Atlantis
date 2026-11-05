@@ -462,6 +462,20 @@ public final class ItemUtilsGameTest {
     }
 
     /**
+     * Checks that the methods of a builder without a stack do not throw, and do not change the shared empty stack.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void emptyBuilderMethodsDoNotThrow(GameTestHelper helper) {
+        var stack = ItemBuilder.builder().name("name").glow().buildAsStack();
+
+        helper.assertTrue(stack != ItemStack.EMPTY, "the builder used the shared empty stack");
+        helper.assertTrue(ItemStack.EMPTY.getComponentsPatch().isEmpty(), "the shared empty stack changed");
+        helper.succeed();
+    }
+
+    /**
      * Checks that {@link ItemBuilder#giveOrDrop} gives the built stack to the player.
      *
      * @param helper the GameTest helper

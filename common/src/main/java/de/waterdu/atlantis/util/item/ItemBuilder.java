@@ -11,6 +11,7 @@ import net.minecraft.world.entity.ai.attributes.Attribute;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.item.component.ItemAttributeModifiers;
 import net.minecraft.world.item.enchantment.Enchantment;
@@ -33,15 +34,26 @@ public final class ItemBuilder {
     /**
      * Creates a builder for the stack, with no placeholder target.
      *
-     * @param stack the stack to change, or {@code null} for an empty stack
+     * @param stack the stack to change, or {@code null} for a new empty stack
      */
     private ItemBuilder(ItemStack stack) {
-        this.stack = stack;
+        this.stack = stack != null ? stack : ItemBuilder.newEmptyStack();
         this.target = null;
     }
 
     /**
-     * Set a stack with {@link #item} or {@link #stack} before you call the other methods.
+     * Creates a new empty stack. It is not {@link ItemStack#EMPTY}, so changes to it do not change the shared empty
+     * stack.
+     *
+     * @return the new empty stack
+     */
+    private static ItemStack newEmptyStack() {
+        return new ItemStack(Items.AIR);
+    }
+
+    /**
+     * Creates a builder with a new empty stack. Set an item with {@link #item} or {@link #stack} to build something
+     * that is not empty.
      */
     public static ItemBuilder builder() {
         return ItemBuilder.builder((ItemStack) null);
@@ -88,13 +100,13 @@ public final class ItemBuilder {
     }
 
     /**
-     * Gets the stack of the builder. If no stack is set, it sets {@link ItemStack#EMPTY}.
+     * Gets the stack of the builder. If no stack is set, it sets a new empty stack.
      *
      * @return the stack
      */
     private ItemStack getStackInternal() {
         if (this.stack == null) {
-            this.stack = ItemStack.EMPTY;
+            this.stack = ItemBuilder.newEmptyStack();
         }
         return this.stack;
     }
