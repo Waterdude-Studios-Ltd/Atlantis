@@ -46,9 +46,6 @@ public class Settings implements Configuration {
     @AonComment({"How many milliseconds a second click must be within on a page to be considered a double click.", "Default: 500"})
     private long doubleClickDelay = 250;
 
-    @AonComment({"How many milliseconds to put between a duplicate file save and its retry.", "Default: 50"})
-    private long duplicateSaveDelay = 50;
-
     @AonComment({"Whether to use the error bin instead of renaming and marking files as errored.", "Default: false"})
     private boolean useErrorBin = false;
 
@@ -366,22 +363,6 @@ public class Settings implements Configuration {
      */
     public void setDoubleClickDelay(long doubleClickDelay) {
         this.doubleClickDelay = doubleClickDelay;
-    }
-
-    /**
-     * @return the delay in milliseconds
-     */
-    public long getDuplicateSaveDelay() {
-        return this.duplicateSaveDelay;
-    }
-
-    /**
-     * Sets the delay between a duplicate file save and its retry.
-     *
-     * @param duplicateSaveDelay the delay in milliseconds
-     */
-    public void setDuplicateSaveDelay(long duplicateSaveDelay) {
-        this.duplicateSaveDelay = duplicateSaveDelay;
     }
 
     /**

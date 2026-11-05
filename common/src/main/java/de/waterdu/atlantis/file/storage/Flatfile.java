@@ -27,13 +27,15 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Stores a configuration in one file, or data in one file per instance inside a directory.
@@ -43,6 +45,7 @@ public class Flatfile implements Storage {
     private static final String INVALID_EXT = ".invalid";
     private static final String BACKUP_EXT = ".backup";
     private static final String TEMP_EXT = ".temp";
+    private static final Map<String, ReentrantLock> FILE_LOCKS = new ConcurrentHashMap<>();
 
     private File file;
     private File jsonFile = null;
@@ -196,14 +199,14 @@ public class Flatfile implements Storage {
     }
 
     /**
-     * Writes the data instance to a temporary file on {@link Atlantis#THREAD_POOL}, then moves it over the file of the
-     * instance. If another write of the same instance is in progress, it tries again after the duplicate save delay.
+     * Writes the data instance to a new temporary file on {@link Atlantis#THREAD_POOL}, then moves it over the file of
+     * the instance. Writes of the same file wait for each other, so they cannot change or delete the temporary file
+     * of another write.
      *
      * @param config the config of the data
      * @param data the data instance to write
      * @param <T> the configuration type
-     * @return a future of {@code true} if the write was successful, or of {@code false} if it failed or must try
-     *     again
+     * @return a future of {@code true} if the write was successful, or of {@code false} if it failed
      */
     @Override
     public <T extends Configuration> CompletableFuture<Boolean> writeSpecific(Config<T> config, T data) throws InterruptedException {
@@ -214,59 +217,69 @@ public class Flatfile implements Storage {
         }
 
         Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "save an instance of " + config.name(), () -> {
+            var output = this.resolveFile(config, data);
+            var lock = Flatfile.lockOf(output);
+            lock.lock();
             try {
-                var output = this.resolveFile(config, data);
                 if (!output.getParentFile().exists()) {
                     if (output.getParentFile().mkdirs()) {
                         AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Creating new directories for {}", config.name());
                     }
                 }
 
-                var temp = new File(output.getPath() + TEMP_EXT);
-
-                if (!this.checkTempFile(config, data, temp)) {
-                    return;
-                }
-
                 if (output.createNewFile()) {
                     AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Creating new instance of {} for file {}", config.name(), data.identifier());
                 }
 
-                if (temp.exists()) {
-                    var json = config.gson().toJson(data);
-                    try (var fs = new FileOutputStream(temp);
-                         var ow = new OutputStreamWriter(fs, StandardCharsets.UTF_8);
-                         var bw = new BufferedWriter(ow)) {
-                        bw.write(json);
-                    }
-                    if (temp.exists()) {
-                        if (!Flatfile.replace(temp, output)) {
-                            AtlantisLogger.warn("Write probably failed for new instance of {} for file {}", config.name(), data.identifier());
-                        }
-                        result.complete(true);
-                    } else {
-                        Atlantis.THREAD_POOL.schedule(() -> {
-                            try {
-                                this.writeSpecific(config, data);
-                            } catch (InterruptedException ignored) {}
-                        }, Settings.get().getDuplicateSaveDelay(), TimeUnit.MILLISECONDS);
-                        result.complete(false);
-                    }
+                var temp = Flatfile.writeTemp(output, config.gson().toJson(data));
+                if (Flatfile.replace(temp, output)) {
+                    result.complete(true);
                 } else {
-                    Atlantis.THREAD_POOL.schedule(() -> {
-                        try {
-                            this.writeSpecific(config, data);
-                        } catch (InterruptedException ignored) {}
-                    }, Settings.get().getDuplicateSaveDelay(), TimeUnit.MILLISECONDS);
+                    Files.deleteIfExists(temp.toPath());
+                    AtlantisLogger.error("Failed to move the new file of {} over file {}", config.name(), data.identifier());
                     result.complete(false);
                 }
             } catch (Exception e) {
                 AtlantisLogger.error("Failed to save instance of {} for file {}: {}", config.name(), data.identifier(), e.getMessage());
                 result.complete(false);
+            } finally {
+                lock.unlock();
             }
         }));
 
         return result;
+    }
+
+    /**
+     * Gets the lock of the file. Every write of the file holds this lock.
+     *
+     * @param file the file to lock
+     * @return the lock of the file
+     */
+    static ReentrantLock lockOf(File file) {
+        return FILE_LOCKS.computeIfAbsent(file.getAbsolutePath(), path -> new ReentrantLock());
+    }
+
+    /**
+     * Writes the content to a new temporary file next to the target file. The name of the temporary file is unique
+     * and ends with {@code .temp}, so that reads and cleanups skip it.
+     *
+     * @param target the file that the temporary file replaces later
+     * @param content the content to write
+     * @return the temporary file
+     * @throws IOException if the file cannot be created or written
+     */
+    static File writeTemp(File target, String content) throws IOException {
+        var temp = Files.createTempFile(target.getParentFile().toPath(), target.getName() + ".", TEMP_EXT);
+        try (var fs = Files.newOutputStream(temp);
+             var ow = new OutputStreamWriter(fs, StandardCharsets.UTF_8);
+             var bw = new BufferedWriter(ow)) {
+            bw.write(content);
+        } catch (IOException e) {
+            Files.deleteIfExists(temp);
+            throw e;
+        }
+        return temp.toFile();
     }
 
     /**
@@ -287,33 +300,6 @@ public class Flatfile implements Storage {
         } catch (IOException e) {
             return false;
         }
-    }
-
-    /**
-     * Creates the temporary file. If it already exists, it deletes it and schedules a new {@link #writeSpecific}
-     * after the duplicate save delay.
-     *
-     * @param config the config of the data
-     * @param data the data instance to write
-     * @param temp the temporary file
-     * @param <T> the configuration type
-     * @return {@code true} if the temporary file was created and the write can continue
-     * @throws IOException if the file system cannot create or delete the file
-     */
-    private <T extends Configuration> boolean checkTempFile(Config<T> config, T data, File temp) throws IOException {
-        if (!temp.createNewFile()) {
-            AtlantisLogger.debug("Temp file already exists called {} for file {}, delaying save attempt", config.name(), data.identifier());
-            Files.deleteIfExists(temp.toPath());
-            Atlantis.THREAD_POOL.schedule(() -> {
-                try {
-                    this.writeSpecific(config, data);
-                } catch (InterruptedException ignored) {
-                    // noop
-                }
-            }, Settings.get().getDuplicateSaveDelay(), TimeUnit.MILLISECONDS);
-            return false;
-        }
-        return true;
     }
 
     /**
