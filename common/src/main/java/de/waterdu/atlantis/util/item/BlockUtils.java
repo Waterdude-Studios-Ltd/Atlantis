@@ -103,7 +103,7 @@ public final class BlockUtils {
                 }
             }
             if (ignoreChecks || BlockUtils.canPlaceBlock(player, pos)) {
-                if (Mods.modLoader().onBlockPlace(serverPlayer, pos)) {
+                if (!Mods.modLoader().canPlaceBlock(serverPlayer, pos)) {
                     return false;
                 }
                 level.setBlock(pos, state, 2);

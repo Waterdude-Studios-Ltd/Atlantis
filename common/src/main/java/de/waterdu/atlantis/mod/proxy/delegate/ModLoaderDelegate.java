@@ -281,11 +281,25 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     Map<Class<? extends Annotation>, List<String>> scanAnnotatedClasses(Collection<Class<? extends Annotation>> annotations);
 
     /**
-     * Fires the loader's block place event. On Fabric, there is no event and this always returns {@code false}.
+     * Fires {@link UEvent#BLOCK_PLACE} and the loader's block place event, if the loader has one.
      *
-     * @return {@code true} if a listener canceled the placement. Note that this is the opposite of
-     *     {@link #onBlockBreak}.
+     * @param player the player that places the block
+     * @param pos the position of the block
+     * @return {@code true} if the player can place the block, {@code false} if a listener canceled it
      */
+    default boolean canPlaceBlock(ServerPlayer player, BlockPos pos) {
+        return !this.onBlockPlace(player, pos);
+    }
+
+    /**
+     * Fires {@link UEvent#BLOCK_PLACE} and the loader's block place event, if the loader has one.
+     *
+     * @param player the player that places the block
+     * @param pos the position of the block
+     * @return {@code true} if a listener canceled the placement
+     * @deprecated the result is the opposite of the other block hooks. Use {@link #canPlaceBlock}.
+     */
+    @Deprecated(forRemoval = true)
     boolean onBlockPlace(ServerPlayer player, BlockPos pos);
 
     /**
@@ -296,7 +310,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     boolean onBlockBreak(ServerPlayer player, BlockPos pos, BlockState state);
 
     /**
-     * Fires the loader's event after a block is broken. On NeoForge, this does nothing.
+     * Fires {@link UEvent#AFTER_BLOCK_BREAK} and the loader's event after a block is broken, if the loader has one.
      *
      * @param state the state of the block before it was broken
      * @param blockEntity the block entity of the block before it was broken
@@ -311,14 +325,15 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     boolean canHarvest(ServerPlayer player, BlockPos pos, BlockState state);
 
     /**
-     * Fires NeoForge's entity destroy block event. On Fabric, there is no event and this always returns {@code true}.
+     * Fires {@link UEvent#ENTITY_DESTROY_BLOCK} and the loader's entity destroy block event, if the loader has one.
      *
      * @return {@code true} if the player can destroy the block
      */
     boolean onEntityDestroyBlock(ServerPlayer player, BlockPos pos, BlockState state);
 
     /**
-     * Fires NeoForge's event for an item that broke during use. On Fabric, this does nothing.
+     * Fires {@link UEvent#PLAYER_DESTROY_ITEM} and the loader's event for an item that broke during use, if the loader
+     * has one.
      *
      * @param stack a copy of the stack from before it broke
      */

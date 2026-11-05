@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.mod.impl.fabric;
 
+import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.fabric.modloader.permission.FabricPermissionNode;
 import de.waterdu.atlantis.mod.proxy.delegate.ModLoaderDelegate;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEventBus;
@@ -164,16 +165,17 @@ public class FabricProxy extends FabricTridentHost implements ModLoaderDelegate 
     }
 
     /**
-     * Does nothing, because Fabric has no block place event.
+     * Fires {@link de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent#BLOCK_PLACE}. Fabric has no block place
+     * event of its own.
      *
      * @param player the player that places the block
      * @param pos the position of the block
-     * @return always {@code false}
+     * @return {@code true} if a listener canceled the placement
      */
     @Override
+    @SuppressWarnings("removal")
     public boolean onBlockPlace(ServerPlayer player, BlockPos pos) {
-        // TODO: Implement event via mixin
-        return false;
+        return Mods.events().emitBlockPlace(player, pos).cancelled();
     }
 
     /**
@@ -191,7 +193,8 @@ public class FabricProxy extends FabricTridentHost implements ModLoaderDelegate 
     }
 
     /**
-     * Fires {@link PlayerBlockBreakEvents#AFTER} in the level of the player.
+     * Fires {@link de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent#AFTER_BLOCK_BREAK}, then
+     * {@link PlayerBlockBreakEvents#AFTER} in the level of the player.
      *
      * @param player the player that broke the block
      * @param pos the position of the block
@@ -200,6 +203,7 @@ public class FabricProxy extends FabricTridentHost implements ModLoaderDelegate 
      */
     @Override
     public void afterBlockBreak(ServerPlayer player, BlockPos pos, BlockState state, @Nullable BlockEntity blockEntity) {
+        Mods.events().emitAfterBlockBreak(player, pos, state, blockEntity);
         PlayerBlockBreakEvents.AFTER.invoker().afterBlockBreak(player.serverLevel(), player, pos, state, blockEntity);
     }
 
@@ -217,21 +221,22 @@ public class FabricProxy extends FabricTridentHost implements ModLoaderDelegate 
     }
 
     /**
-     * Does nothing, because Fabric has no entity destroy block event.
+     * Fires {@link de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent#ENTITY_DESTROY_BLOCK}. Fabric has no entity
+     * destroy block event of its own.
      *
      * @param player the player that destroys the block
      * @param pos the position of the block
      * @param state the state of the block
-     * @return always {@code true}
+     * @return {@code true} if the player can destroy the block
      */
     @Override
     public boolean onEntityDestroyBlock(ServerPlayer player, BlockPos pos, BlockState state) {
-        // TODO: Implement event via mixin
-        return true;
+        return !Mods.events().emitEntityDestroyBlock(player, pos, state).cancelled();
     }
 
     /**
-     * Does nothing, because Fabric has no event for an item that broke during use.
+     * Fires {@link de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent#PLAYER_DESTROY_ITEM}. Fabric has no event of
+     * its own for an item that broke during use.
      *
      * @param player the player that used the item
      * @param stack a copy of the stack from before it broke
@@ -239,7 +244,7 @@ public class FabricProxy extends FabricTridentHost implements ModLoaderDelegate 
      */
     @Override
     public void onPlayerDestroyItem(ServerPlayer player, ItemStack stack, InteractionHand hand) {
-        // TODO: Implement event via mixin
+        Mods.events().emitPlayerDestroyItem(player, stack, hand);
     }
 
     /**

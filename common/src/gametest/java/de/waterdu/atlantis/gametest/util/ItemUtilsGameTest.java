@@ -2,6 +2,8 @@ package de.waterdu.atlantis.gametest.util;
 
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.gametest.GameTestPlayers;
+import de.waterdu.atlantis.mod.Mods;
+import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.util.item.BlockUtils;
 import de.waterdu.atlantis.util.item.ConfigurableItemStack;
 import de.waterdu.atlantis.util.item.ItemBuilder;
@@ -20,6 +22,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -29,6 +32,7 @@ import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.item.enchantment.ItemEnchantments;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
@@ -519,6 +523,67 @@ public final class ItemUtilsGameTest {
 
         helper.assertTrue(placed, "setBlock reported a failure");
         helper.assertBlockPresent(Blocks.GOLD_BLOCK, INSIDE);
+        helper.succeed();
+    }
+
+    /**
+     * Checks that a {@link UEvent#BLOCK_PLACE} listener can stop {@link BlockUtils#setBlock}.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void aBlockPlaceListenerCanStopSetBlock(GameTestHelper helper) {
+        var player = player(helper);
+        var pos = helper.absolutePos(INSIDE);
+        Mods.modLoader().event(UEvent.BLOCK_PLACE).listen(payload -> payload.pos().equals(pos) ? InteractionResult.FAIL : InteractionResult.PASS);
+
+        var placed = BlockUtils.setBlock(player, pos, Blocks.GOLD_BLOCK.defaultBlockState(), true);
+
+        helper.assertFalse(placed, "setBlock ignored the cancellation");
+        helper.assertBlockPresent(Blocks.AIR, INSIDE);
+        helper.succeed();
+    }
+
+    /**
+     * Checks that an {@link UEvent#ENTITY_DESTROY_BLOCK} listener can stop {@link BlockUtils#removeBlock}.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void anEntityDestroyBlockListenerCanStopRemoveBlock(GameTestHelper helper) {
+        var player = player(helper);
+        helper.setBlock(INSIDE, Blocks.DIRT);
+        var pos = helper.absolutePos(INSIDE);
+        Mods.modLoader().event(UEvent.ENTITY_DESTROY_BLOCK).listen(payload -> payload.pos().equals(pos) ? InteractionResult.FAIL : InteractionResult.PASS);
+
+        var removed = BlockUtils.removeBlock(player, pos);
+
+        helper.assertFalse(removed, "removeBlock ignored the cancellation");
+        helper.assertBlockPresent(Blocks.DIRT, INSIDE);
+        helper.succeed();
+    }
+
+    /**
+     * Checks that {@link UEvent#AFTER_BLOCK_BREAK} fires with the old state after {@link BlockUtils#removeBlock}.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void afterBlockBreakFiresAfterRemoveBlock(GameTestHelper helper) {
+        var player = player(helper);
+        helper.setBlock(INSIDE, Blocks.DIRT);
+        var pos = helper.absolutePos(INSIDE);
+        var broken = new AtomicReference<BlockState>();
+        Mods.modLoader().event(UEvent.AFTER_BLOCK_BREAK).listen(payload -> {
+            if (payload.pos().equals(pos)) {
+                broken.set(payload.state());
+            }
+            return InteractionResult.PASS;
+        });
+
+        helper.assertTrue(BlockUtils.removeBlock(player, pos), "removeBlock reported a failure");
+
+        helper.assertTrue(broken.get() != null && broken.get().is(Blocks.DIRT), "AFTER_BLOCK_BREAK did not fire with dirt");
         helper.succeed();
     }
 
