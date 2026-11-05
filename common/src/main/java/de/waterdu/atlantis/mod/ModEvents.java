@@ -6,12 +6,15 @@ import de.waterdu.atlantis.mod.impl.common.event.entity.EntityJoinLevelEventPayl
 import de.waterdu.atlantis.mod.impl.common.event.entity.InteractEntityEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.item.ItemNameEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.item.LootTableEventPayload;
+import de.waterdu.atlantis.mod.impl.common.event.item.PlayerDestroyItemEventPayload;
+import de.waterdu.atlantis.mod.impl.common.event.level.BlockEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.meta.SetPlaceholderProviderEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.player.ChatEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.player.CommandEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.util.placeholder.impl.PlaceholderProvider;
 import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.PlayerChatMessage;
 import net.minecraft.server.level.ServerLevel;
@@ -24,6 +27,8 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.loot.LootContext;
 import org.jspecify.annotations.Nullable;
 
@@ -71,6 +76,52 @@ public final class ModEvents {
      */
     public LootTableEventPayload.Post emitLootTablePost(LootContext context, List<ItemStack> drops) {
         return Mods.modLoader().event(UEvent.LOOT_TABLE_POST).emit(new LootTableEventPayload.Post(context, drops));
+    }
+
+    /**
+     * Emits BLOCK_PLACE before Atlantis places a block for a player.
+     *
+     * @param player the player that places the block
+     * @param pos the position of the block
+     * @return the payload after all listeners ran
+     */
+    public BlockEventPayload.Place emitBlockPlace(ServerPlayer player, BlockPos pos) {
+        return Mods.modLoader().event(UEvent.BLOCK_PLACE).emit(new BlockEventPayload.Place(player, pos, player.serverLevel().getBlockState(pos)));
+    }
+
+    /**
+     * Emits ENTITY_DESTROY_BLOCK before Atlantis destroys a block for a player.
+     *
+     * @param player the player that destroys the block
+     * @param pos the position of the block
+     * @param state the state of the block
+     * @return the payload after all listeners ran
+     */
+    public BlockEventPayload.EntityDestroy emitEntityDestroyBlock(ServerPlayer player, BlockPos pos, BlockState state) {
+        return Mods.modLoader().event(UEvent.ENTITY_DESTROY_BLOCK).emit(new BlockEventPayload.EntityDestroy(player, pos, state));
+    }
+
+    /**
+     * Emits AFTER_BLOCK_BREAK after Atlantis broke a block for a player.
+     *
+     * @param player the player that broke the block
+     * @param pos the position of the block
+     * @param state the state of the block before it was broken
+     * @param blockEntity the block entity of the block before it was broken, or {@code null} if it had none
+     */
+    public void emitAfterBlockBreak(ServerPlayer player, BlockPos pos, BlockState state, @Nullable BlockEntity blockEntity) {
+        Mods.modLoader().event(UEvent.AFTER_BLOCK_BREAK).emit(new BlockEventPayload.AfterBreak(player, pos, state, blockEntity));
+    }
+
+    /**
+     * Emits PLAYER_DESTROY_ITEM after an item of a player broke during a block change that Atlantis makes.
+     *
+     * @param player the player whose item broke
+     * @param stack a copy of the stack from before it broke
+     * @param hand the hand that held the item
+     */
+    public void emitPlayerDestroyItem(ServerPlayer player, ItemStack stack, InteractionHand hand) {
+        Mods.modLoader().event(UEvent.PLAYER_DESTROY_ITEM).emit(new PlayerDestroyItemEventPayload(player, stack, hand));
     }
 
     /**

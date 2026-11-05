@@ -111,7 +111,7 @@ public final class ModLoaderDelegateGameTest {
         helper.setBlock(new BlockPos(2, 2, 1), Blocks.STONE);
         var loader = Mods.modLoader();
 
-        helper.assertFalse(loader.onBlockPlace(player, dirt.above()), "onBlockPlace reports a cancellation");
+        helper.assertTrue(loader.canPlaceBlock(player, dirt.above()), "canPlaceBlock");
         helper.assertTrue(loader.onBlockBreak(player, dirt, Blocks.DIRT.defaultBlockState()), "onBlockBreak");
         helper.assertTrue(loader.onEntityDestroyBlock(player, dirt, Blocks.DIRT.defaultBlockState()), "onEntityDestroyBlock");
         helper.assertTrue(loader.canHarvest(player, dirt, Blocks.DIRT.defaultBlockState()), "canHarvest(dirt)");

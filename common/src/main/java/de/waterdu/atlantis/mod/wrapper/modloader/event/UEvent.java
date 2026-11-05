@@ -9,6 +9,8 @@ import de.waterdu.atlantis.mod.impl.common.event.entity.PlayerEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.entity.VillagerTradeEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.item.ItemNameEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.item.LootTableEventPayload;
+import de.waterdu.atlantis.mod.impl.common.event.item.PlayerDestroyItemEventPayload;
+import de.waterdu.atlantis.mod.impl.common.event.level.BlockEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.meta.ConfigEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.meta.GatherTypeAdaptersEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.meta.LeaderboardEventPayload;
@@ -67,6 +69,11 @@ public abstract class UEvent<Payload extends EventPayload> extends ModWrapper<Pa
     public static final Key<UEvent<ItemNameEventPayload>> ITEM_NAME = Key.of(Atlantis.ID, "event/item_name");
     public static final Key<UEvent<LootTableEventPayload.Pre>> LOOT_TABLE_PRE = Key.of(Atlantis.ID, "event/loot_table/pre");
     public static final Key<UEvent<LootTableEventPayload.Post>> LOOT_TABLE_POST = Key.of(Atlantis.ID, "event/loot_table/post");
+    public static final Key<UEvent<PlayerDestroyItemEventPayload>> PLAYER_DESTROY_ITEM = Key.of(Atlantis.ID, "event/player_destroy_item");
+
+    public static final Key<UEvent<BlockEventPayload.Place>> BLOCK_PLACE = Key.of(Atlantis.ID, "event/block/place");
+    public static final Key<UEvent<BlockEventPayload.EntityDestroy>> ENTITY_DESTROY_BLOCK = Key.of(Atlantis.ID, "event/block/entity_destroy");
+    public static final Key<UEvent<BlockEventPayload.AfterBreak>> AFTER_BLOCK_BREAK = Key.of(Atlantis.ID, "event/block/after_break");
 
     public static final Key<UEvent<ConfigEventPayload.Register>> REGISTER_CONFIG = Key.of(Atlantis.ID, "event/register_config");
     public static final Key<UEvent<ConfigEventPayload.Read>> READ_CONFIG = Key.of(Atlantis.ID, "event/read_config");

@@ -1,6 +1,7 @@
 package de.waterdu.atlantis.mod.impl.neoforge;
 
 import de.waterdu.atlantis.Atlantis;
+import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.neoforge.modloader.event.NeoForgeEventBus;
 import de.waterdu.atlantis.mod.impl.neoforge.modloader.permission.NeoForgePermissionNode;
 import de.waterdu.atlantis.mod.proxy.delegate.ModLoaderDelegate;
@@ -318,14 +319,19 @@ public class NeoForgeProxy implements ModLoaderDelegate {
     }
 
     /**
-     * Fires the NeoForge block place event for the block at the position, placed against the upward face.
+     * Fires {@link de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent#BLOCK_PLACE}, then the NeoForge block place
+     * event for the block at the position, placed against the upward face.
      *
      * @param player the player that places the block
      * @param pos the position of the block
      * @return {@code true} if a listener canceled the placement
      */
     @Override
+    @SuppressWarnings("removal")
     public boolean onBlockPlace(ServerPlayer player, BlockPos pos) {
+        if (Mods.events().emitBlockPlace(player, pos).cancelled()) {
+            return true;
+        }
         var level = player.serverLevel();
         return EventHooks.onBlockPlace(player, BlockSnapshot.create(level.dimension(), level, pos), Direction.UP);
     }
@@ -344,7 +350,8 @@ public class NeoForgeProxy implements ModLoaderDelegate {
     }
 
     /**
-     * Does nothing on NeoForge.
+     * Fires {@link de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent#AFTER_BLOCK_BREAK}. NeoForge has no event of
+     * its own after a block is broken.
      *
      * @param player the player that broke the block
      * @param pos the position of the block
@@ -353,7 +360,7 @@ public class NeoForgeProxy implements ModLoaderDelegate {
      */
     @Override
     public void afterBlockBreak(ServerPlayer player, BlockPos pos, BlockState state, @Nullable BlockEntity blockEntity) {
-        // TODO: Implement event via mixin
+        Mods.events().emitAfterBlockBreak(player, pos, state, blockEntity);
     }
 
     /**
@@ -370,7 +377,8 @@ public class NeoForgeProxy implements ModLoaderDelegate {
     }
 
     /**
-     * Fires the NeoForge entity destroy block event.
+     * Fires {@link de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent#ENTITY_DESTROY_BLOCK}, then the NeoForge
+     * entity destroy block event.
      *
      * @param player the player that destroys the block
      * @param pos the position of the block
@@ -379,11 +387,12 @@ public class NeoForgeProxy implements ModLoaderDelegate {
      */
     @Override
     public boolean onEntityDestroyBlock(ServerPlayer player, BlockPos pos, BlockState state) {
-        return EventHooks.onEntityDestroyBlock(player, pos, state);
+        return !Mods.events().emitEntityDestroyBlock(player, pos, state).cancelled() && EventHooks.onEntityDestroyBlock(player, pos, state);
     }
 
     /**
-     * Fires the NeoForge event for an item that broke during use.
+     * Fires {@link de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent#PLAYER_DESTROY_ITEM}, then the NeoForge
+     * event for an item that broke during use.
      *
      * @param player the player that used the item
      * @param stack a copy of the stack from before it broke
@@ -391,6 +400,7 @@ public class NeoForgeProxy implements ModLoaderDelegate {
      */
     @Override
     public void onPlayerDestroyItem(ServerPlayer player, ItemStack stack, InteractionHand hand) {
+        Mods.events().emitPlayerDestroyItem(player, stack, hand);
         EventHooks.onPlayerDestroyItem(player, stack, hand);
     }
 

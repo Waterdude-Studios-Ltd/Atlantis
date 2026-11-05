@@ -193,6 +193,7 @@ public final class TestModLoader implements ModLoaderDelegate {
      * @return {@code true}
      */
     @Override
+    @SuppressWarnings("removal")
     public boolean onBlockPlace(ServerPlayer player, BlockPos pos) {
         return true;
     }
