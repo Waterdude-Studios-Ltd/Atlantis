@@ -237,10 +237,12 @@ public class Button {
     }
 
     /**
-     * Creates the ItemStack that the UI displays for this button.
+     * Creates the stack that the UI shows to the player for this button. The stack is a new copy each time, so
+     * changes to it do not change the button. The player is a placeholder context for this stack only, so one viewer
+     * never sees the placeholders of another.
      *
-     * @return display of this button
-     * @see ItemStack
+     * @param player the player who sees the button
+     * @return the stack to show
      */
     public ItemStack display(PlayerReference player) {
         if (this.item == null || this.item.isEmpty()) {
@@ -248,55 +250,56 @@ public class Button {
         }
 
         if (this.stackOverride) {
-            return this.item;
+            return this.item.copy();
         }
 
+        var stack = this.item.copy();
         var placeholders = Settings.get().isUsePlaceholdersInPages();
+        List<Object> contexts = this.placeholderContexts;
+        if (placeholders && !contexts.contains(player)) {
+            contexts = new ArrayList<>(this.placeholderContexts);
+            contexts.add(player);
+        }
 
         if (this.directName != null) {
-            ItemUtils.setDisplayName(this.item, this.directName);
+            ItemUtils.setDisplayName(stack, this.directName);
+        } else if (placeholders) {
+            ItemUtils.setDisplayNameWithPlaceholders(stack, this.name, contexts);
         } else {
-            if (placeholders) {
-                if (!this.placeholderContexts.contains(player)) {
-                    this.placeholderContexts.add(player);
-                }
-                ItemUtils.setDisplayNameWithPlaceholders(this.item, this.name, this.placeholderContexts);
-            } else {
-                ItemUtils.setDisplayName(this.item, this.name);
-            }
+            ItemUtils.setDisplayName(stack, this.name);
         }
 
         if (this.directLore != null) {
             if (!this.directLore.isEmpty()) {
-                ItemUtils.setDisplayLore(this.item, this.directLore);
+                ItemUtils.setDisplayLore(stack, this.directLore);
             }
-        } else {
-            if (!this.lore.isEmpty()) {
-                if (placeholders) {
-                    ItemUtils.setDisplayLoreWithPlaceholders(this.item, this.placeholderContexts, this.lore);
-                } else {
-                    ItemUtils.setDisplayLore(this.item, this.lore);
-                }
+        } else if (!this.lore.isEmpty()) {
+            if (placeholders) {
+                ItemUtils.setDisplayLoreWithPlaceholders(stack, contexts, this.lore);
+            } else {
+                ItemUtils.setDisplayLore(stack, this.lore);
             }
         }
 
-        ItemUtils.setPixelmonTooltip(this.item, this.tooltip);
+        if (this.tooltip != null && !this.tooltip.isEmpty()) {
+            ItemUtils.setPixelmonTooltip(stack, this.tooltip);
+        }
 
         if (this.hasEffect) {
-            ItemUtils.applyGlow(this.item);
+            ItemUtils.applyGlow(stack);
         }
 
         if (this.hideTooltips) {
-            ItemUtils.hideTooltips(this.item);
+            ItemUtils.hideTooltips(stack);
         }
 
         if (this.hideAllTooltips) {
-            ItemUtils.hideAllTooltips(this.item);
+            ItemUtils.hideAllTooltips(stack);
         }
 
-        this.item.sanitizeComponents();
+        stack.sanitizeComponents();
 
-        return this.item;
+        return stack;
     }
 
     /**
@@ -1091,7 +1094,8 @@ public class Button {
     }
 
     /**
-     * Placeholder contexts only apply if placeholders in pages are enabled. The viewing player is added automatically.
+     * Placeholder contexts only apply if placeholders in pages are enabled. The viewing player is a context of each
+     * display automatically, and is not stored here.
      */
     public Button addPlaceholderContext(Object context) {
         this.placeholderContexts.add(context);
@@ -1099,7 +1103,7 @@ public class Button {
     }
 
     /**
-     * Removes all placeholder contexts, including the viewing players that were added.
+     * Removes all placeholder contexts that were added.
      *
      * @return this button
      */
