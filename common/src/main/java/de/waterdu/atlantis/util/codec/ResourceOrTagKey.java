@@ -115,6 +115,7 @@ public final class ResourceOrTagKey<T> {
         if (this.registry == null) {
             this.registry = registry;
             this.parseKey();
+            this.either = null;
         }
         return this;
     }
@@ -162,25 +163,31 @@ public final class ResourceOrTagKey<T> {
      */
     public Either<ResourceKey<T>, TagKey<T>> asEither() {
         this.checkContextProvided();
-        this.createEither();
-        return this.either;
+        return this.createEither();
     }
 
     /**
      * {@link #asEither()} without the error log when no registry is provided.
      */
     public Either<ResourceKey<T>, TagKey<T>> asEitherUnsafe() {
-        this.createEither();
-        return this.either;
+        return this.createEither();
     }
 
     /**
-     * Creates the either from the resource key or the tag key, if it does not exist yet.
+     * Creates the either from the resource key or the tag key, if it does not exist yet. The either is kept only when
+     * a key is known, so a call before {@link #provideContext} does not keep an empty result.
+     *
+     * @return the either
      */
-    private void createEither() {
-        if (this.either == null) {
-            this.either = this.resourceKey != null ? Either.left(this.resourceKey) : Either.right(this.tagKey);
+    private Either<ResourceKey<T>, TagKey<T>> createEither() {
+        if (this.either != null) {
+            return this.either;
         }
+        var made = this.resourceKey != null ? Either.<ResourceKey<T>, TagKey<T>>left(this.resourceKey) : Either.<ResourceKey<T>, TagKey<T>>right(this.tagKey);
+        if (this.resourceKey != null || this.tagKey != null) {
+            this.either = made;
+        }
+        return made;
     }
 
     /**
