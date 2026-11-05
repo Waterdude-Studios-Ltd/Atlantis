@@ -55,6 +55,20 @@ class StorageDestructTest {
     }
 
     /**
+     * Checks that a config that registers again replaces the old one for logins, and that the old storage releases
+     * its resources.
+     */
+    @Test
+    void registeringAgainReplacesTheOldConfig() {
+        var old = new CountingStorage();
+        var first = StorageTestConfigs.register(ConfigFixtures.SamplePlayerData.class, "players", old);
+        var second = StorageTestConfigs.register(ConfigFixtures.SamplePlayerData.class, "players", new CountingStorage());
+
+        assertThat(AtlantisConfig.playerConfigs()).contains(second).doesNotContain(first);
+        assertThat(old.destructs.get()).isEqualTo(1);
+    }
+
+    /**
      * Keeps data in memory, and counts how often it is destructed.
      */
     static class CountingStorage extends Volatile {
