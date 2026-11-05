@@ -216,6 +216,37 @@ class DatabaseIntegrationTest {
     }
 
     /**
+     * Checks that new fields of a data class get columns in a table that an older version of the class created, and
+     * that the rows that were already there read with the default values of the new fields.
+     *
+     * @throws Exception if a storage operation fails
+     */
+    @Test
+    void newFieldsAreAddedToAnExistingTable() throws Exception {
+        var table = "migrated_" + TABLES.incrementAndGet();
+        var old = StorageTestConfigs.register(Record.class, table, explicit().storage("atlantis_test_" + table));
+        var existing = record("Old");
+        assertThat(await(old.storage().writeSpecific(old, existing))).isTrue();
+        old.storage().destruct(old);
+
+        var config = StorageTestConfigs.register(NullableRecord.class, table, explicit().storage("atlantis_test_" + table));
+        assertThat(config).as("config registered (see the log for the database error)").isNotNull();
+        this.configs.add(config);
+        var added = new NullableRecord();
+        added.setName("New");
+        added.boxed = 11;
+
+        assertThat(await(config.storage().writeSpecific(config, added))).isTrue();
+        config.clearAll();
+        var readOld = (NullableRecord) await(config.storage().readFromUUID(config, existing.uuid()));
+        var readNew = (NullableRecord) await(config.storage().readFromUUID(config, added.uuid()));
+
+        assertThat(readOld.name()).isEqualTo("Old");
+        assertThat(readOld.primitive).isEqualTo(7);
+        assertThat(readNew.boxed).isEqualTo(11);
+    }
+
+    /**
      * Checks that a table whose name has characters that are not valid in a plain SQL name still works.
      *
      * @throws Exception if a storage operation fails

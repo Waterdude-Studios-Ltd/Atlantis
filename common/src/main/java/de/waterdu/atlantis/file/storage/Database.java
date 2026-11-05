@@ -31,6 +31,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Types;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -218,6 +219,39 @@ public class Database implements Storage {
             } catch (SQLException e) {
                 AtlantisLogger.error("Failed to create the table of {}: {}", config.name(), e.getMessage());
                 throw e;
+            }
+            this.addMissingColumns(config, connection);
+        }
+    }
+
+    /**
+     * Adds a column for each field of the schema that the table does not have yet, for example after a new field is
+     * added to the data class. Existing columns do not change. The new columns can hold {@code NULL}, so that the
+     * rows that exist get a value. Such a value reads as the default value of the field.
+     *
+     * @param config the config that uses this storage
+     * @param connection the connection to use
+     * @param <T> the configuration type
+     * @throws SQLException if the columns cannot be read or added
+     */
+    private <T extends Configuration> void addMissingColumns(Config<T> config, Connection connection) throws SQLException {
+        var existing = new HashSet<String>();
+        try (var stmt = this.prepareStatement(connection, Queries.SELECT_COLUMNS, List.of(this.queries.database, this.queries.table))) {
+            try (var rs = stmt.executeQuery()) {
+                while (rs.next()) {
+                    existing.add(rs.getString(1).toLowerCase());
+                }
+            }
+        }
+        for (var element : this.schema.elements) {
+            if (!existing.contains(element.name)) {
+                try (var stmt = this.createStatement(connection)) {
+                    stmt.execute(this.queries.addColumn(element));
+                    AtlantisLogger.info("Added column {} to the table of {}", element.name, config.name());
+                } catch (SQLException e) {
+                    AtlantisLogger.error("Failed to add column {} to the table of {}: {}", element.name, config.name(), e.getMessage());
+                    throw e;
+                }
             }
         }
     }
@@ -743,6 +777,10 @@ public class Database implements Storage {
      */
     public static final class Queries {
 
+        static final String SELECT_COLUMNS = "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?";
+
+        public final String database;
+        public final String table;
         public final String createDatabase;
         public final String createTable;
         public final String insertElement;
@@ -758,7 +796,9 @@ public class Database implements Storage {
          * @param schema the schema of the table
          */
         private Queries(String database, Schema schema) {
-            var table = Queries.quote(database) + "." + Queries.quote(schema.table);
+            this.database = database;
+            this.table = schema.table;
+            var table = this.qualifiedTable();
             var create = new ArrayList<String>();
             var names = new ArrayList<String>();
             var parameters = new ArrayList<String>();
@@ -810,6 +850,29 @@ public class Database implements Storage {
          */
         public static Queries of(String database, Schema schema) {
             return new Queries(database, schema);
+        }
+
+        /**
+         * @return the database and the table name, each quoted with backticks
+         */
+        private String qualifiedTable() {
+            return Queries.quote(this.database) + "." + Queries.quote(this.table);
+        }
+
+        /**
+         * Creates the statement that adds the column to the table. The column can hold {@code NULL}, so that the rows
+         * that exist get a value, and it is not a primary key.
+         *
+         * @param element the column to add
+         * @return the statement
+         */
+        public String addColumn(Schema.Element element) {
+            var column = new StringBuilder("ALTER TABLE ").append(this.qualifiedTable()).append(" ADD COLUMN ")
+                    .append(Queries.quote(element.name)).append(" ").append(element.type);
+            if (element.uniqueKey && !element.primaryKey) {
+                column.append(" ").append(Keywords.UNIQUE_KEY);
+            }
+            return column.toString();
         }
 
         /**

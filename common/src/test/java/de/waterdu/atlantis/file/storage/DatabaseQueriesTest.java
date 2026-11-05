@@ -71,6 +71,19 @@ class DatabaseQueriesTest {
     }
 
     /**
+     * Checks that an added column can hold {@code NULL}, keeps a unique key and never becomes a primary key.
+     */
+    @Test
+    void addedColumnsCanHoldNull() {
+        var schema = schema(Record.class);
+        var queries = Database.Queries.of(DB, schema);
+
+        assertThat(queries.addColumn(element(schema, "level"))).isEqualTo("ALTER TABLE " + TABLE + " ADD COLUMN `level` INT");
+        assertThat(queries.addColumn(element(schema, "name"))).isEqualTo("ALTER TABLE " + TABLE + " ADD COLUMN `name` VARCHAR(30) UNIQUE");
+        assertThat(queries.addColumn(element(schema, "uuid"))).isEqualTo("ALTER TABLE " + TABLE + " ADD COLUMN `uuid` VARCHAR(36)");
+    }
+
+    /**
      * Checks that the insert statement has one parameter per column and updates every column except the primary key.
      */
     @Test
