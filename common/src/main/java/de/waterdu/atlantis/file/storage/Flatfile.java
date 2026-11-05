@@ -51,6 +51,7 @@ public class Flatfile implements Storage {
     private File jsonFile = null;
     private Config<? extends Configuration> config;
     private final Set<String> deletedFiles = ConcurrentHashMap.newKeySet();
+    private volatile boolean readFromJson = false;
 
     /**
      * Creates a file storage. {@link #init} sets the file or directory.
@@ -183,8 +184,8 @@ public class Flatfile implements Storage {
     }
 
     /**
-     * Writes the configuration to its file, with comments for AON configs. If the AON file is new and an old JSON
-     * file exists, it writes to the JSON file instead. It deletes the old JSON file after the write.
+     * Writes the configuration to its file, with comments for AON configs. If the last read of an AON config came
+     * from its old JSON file, it deletes the JSON file after the write.
      *
      * @param config the config to write
      * @param result completes with {@code true} if the write was successful
@@ -195,9 +196,6 @@ public class Flatfile implements Storage {
             var newFile = this.file;
             if (newFile.createNewFile()) {
                 AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Creating new file for {}", config.name());
-                if (this.config.isAON() && this.jsonFile.exists()) {
-                    newFile = this.jsonFile;
-                }
             }
             var json = AonCommenter.comment(config, config.gson().toJson(config.container().get()), config.classes().getConfigurationClass());
             try (var fs = new FileOutputStream(newFile);
@@ -205,8 +203,11 @@ public class Flatfile implements Storage {
                  var bw = new BufferedWriter(ow)) {
                 bw.write(json);
             }
-            if (this.config.isAON() && this.jsonFile.exists() && this.jsonFile.delete()) {
-                AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Deleted old JSON file of {}", config.name());
+            if (config.isAON() && this.readFromJson) {
+                this.readFromJson = false;
+                if (this.jsonFile.exists() && this.jsonFile.delete()) {
+                    AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Deleted old JSON file of {}", config.name());
+                }
             }
             AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully saved {}", config.name());
             config.remapLang();
@@ -333,8 +334,8 @@ public class Flatfile implements Storage {
 
     /**
      * Clears the data in memory and reads every file of the directory again, or reads the configuration from its
-     * file. A configuration file that fails to read is marked as invalid. The read runs on
-     * {@link Atlantis#THREAD_POOL}.
+     * file. While the old JSON file of an AON config exists, it reads that file instead. A configuration file that
+     * fails to read is marked as invalid. The read runs on {@link Atlantis#THREAD_POOL}.
      *
      * @param config the config to read
      * @param skipNulls keeps the current configuration if the file holds {@code null}
@@ -364,12 +365,12 @@ public class Flatfile implements Storage {
             Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "read " + config.name(), () -> {
                 var written = false;
                 var newFile = this.file;
+                var fromJson = config.isAON() && this.jsonFile.exists();
                 try {
-                    if (newFile.createNewFile()) {
+                    if (fromJson) {
+                        newFile = this.jsonFile;
+                    } else if (newFile.createNewFile()) {
                         AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Creating new file for {}", config.name());
-                        if (this.config.isAON() && this.jsonFile.exists()) {
-                            newFile = this.jsonFile;
-                        }
                     }
                     try (var fs = new FileInputStream(newFile);
                          var ir = new InputStreamReader(fs, StandardCharsets.UTF_8);
@@ -381,6 +382,9 @@ public class Flatfile implements Storage {
                             config.container().set(config, configuration);
                             written = true;
                         }
+                    }
+                    if (fromJson) {
+                        this.readFromJson = true;
                     }
                     AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully read {}", config.name());
                     config.remapLang();

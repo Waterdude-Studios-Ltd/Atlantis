@@ -250,6 +250,30 @@ class FlatfileTest {
         }
 
         /**
+         * Checks that a write before the first read keeps the old JSON file, so that a later read still migrates its
+         * values.
+         *
+         * @throws IOException if the JSON file cannot be written
+         */
+        @Test
+        void aWriteBeforeTheFirstReadKeepsTheJsonFile() throws IOException {
+            var config = StorageTestConfigs.aon(new Flatfile());
+            var json = modDir().resolve("commented.json");
+            Files.writeString(json, "{\"count\": 5}");
+
+            assertThat(await(config.write())).isTrue();
+            assertThat(json).exists();
+            assertThat(read(file())).isNotBlank();
+
+            assertThat(await(config.read())).isTrue();
+            assertThat(StorageTestConfigs.count(config.get())).isEqualTo(5);
+
+            await(config.write());
+            assertThat(read(file())).contains("count: 5");
+            assertThat(json).doesNotExist();
+        }
+
+        /**
          * @return the path of the AON file in the mod directory
          */
         private static Path file() {
