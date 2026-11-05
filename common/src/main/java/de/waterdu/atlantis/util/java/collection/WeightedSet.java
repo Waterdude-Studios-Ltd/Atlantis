@@ -11,8 +11,10 @@ import com.google.gson.reflect.TypeToken;
 import de.waterdu.atlantis.util.java.RandomUtils;
 import de.waterdu.atlantis.util.java.interfaces.Weighted;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import java.lang.reflect.Type;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -200,13 +202,50 @@ public class WeightedSet<T> implements Set<T> {
     }
 
     /**
-     * Gets an iterator over the elements. Do not use it to remove elements, because the weights do not update.
+     * Gets an iterator over a copy of the elements. {@link Iterator#remove()} removes the element from this set with
+     * {@link #remove(Object)}, so the weights update.
      *
      * @return an iterator over the elements
      */
     @Override
     public @NonNull Iterator<T> iterator() {
-        return this.treeMap.values().iterator();
+        var elements = new ArrayList<>(this.treeMap.values()).iterator();
+        return new Iterator<>() {
+            private @Nullable T last;
+            private boolean removable = false;
+
+            /**
+             * @return {@code true} if there is a next element
+             */
+            @Override
+            public boolean hasNext() {
+                return elements.hasNext();
+            }
+
+            /**
+             * @return the next element
+             */
+            @Override
+            public T next() {
+                this.last = elements.next();
+                this.removable = true;
+                return this.last;
+            }
+
+            /**
+             * Removes the last element from the set.
+             *
+             * @throws IllegalStateException if {@link #next()} was not called, or the element was already removed
+             */
+            @Override
+            public void remove() {
+                if (!this.removable) {
+                    throw new IllegalStateException();
+                }
+                this.removable = false;
+                WeightedSet.this.remove(this.last);
+            }
+        };
     }
 
     /**
