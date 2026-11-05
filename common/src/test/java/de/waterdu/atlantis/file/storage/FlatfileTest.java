@@ -21,6 +21,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -546,6 +547,25 @@ class FlatfileTest {
 
             assertThat(read).isNotNull();
             assertThat(StorageTestConfigs.value(read)).isEqualTo(6);
+        }
+
+        /**
+         * Checks that a read by name finds an instance whose file is named after its UUID.
+         *
+         * @throws InterruptedException if the wait for the write is interrupted
+         */
+        @Test
+        void readFromNameFindsAFileNamedAfterTheUuid() throws InterruptedException {
+            var config = StorageTestConfigs.register(ConfigFixtures.SampleNamedData.class, "named", new Flatfile());
+            var data = new ConfigFixtures.SampleNamedData(UUID.randomUUID(), "steve");
+            await(config.storage().writeSpecific(config, data));
+            await(config.storage().writeSpecific(config, new ConfigFixtures.SampleNamedData(UUID.randomUUID(), "alex")));
+            assertThat(modDir().resolve("named/" + data.identifier() + ".json")).exists();
+
+            var read = await(config.storage().readFromName(config, "steve"));
+
+            assertThat(read).isEqualTo(data);
+            assertThat(await(config.storage().readFromName(config, "nobody"))).isNull();
         }
 
         /**
