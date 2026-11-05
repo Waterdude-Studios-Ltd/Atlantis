@@ -49,8 +49,10 @@ public sealed interface ResettableLazy<T> extends Supplier<T> permits Resettable
 
     /**
      * Resets the value, then gets a new value.
+     *
+     * @return the new value
      */
-    default T getAndReset() {
+    default T resetAndGet() {
         this.reset();
         return this.get();
     }
