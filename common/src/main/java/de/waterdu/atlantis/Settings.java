@@ -65,6 +65,9 @@ public class Settings implements Configuration {
     @AonComment({"How many seconds until a cached player skin is invalidated and is gotten from Mojang again.", "Default: 120960"})
     private long skinRefetchGapSeconds = 120960;
 
+    @AonComment({"How many seconds to wait before a player skin that could not be found is looked up again.", "Default: 300"})
+    private long missingSkinRetrySeconds = 300;
+
     @AonComment({"How many seconds until a leaderboard times out when trying to load data.", "Default: 5"})
     private long leaderboardGetDataTimeoutSeconds = 5;
 
@@ -415,6 +418,22 @@ public class Settings implements Configuration {
      */
     public void setSkinRefetchGapSeconds(long skinRefetchGapSeconds) {
         this.skinRefetchGapSeconds = skinRefetchGapSeconds;
+    }
+
+    /**
+     * @return the time until a skin that could not be found is looked up again, in seconds
+     */
+    public long getMissingSkinRetrySeconds() {
+        return this.missingSkinRetrySeconds;
+    }
+
+    /**
+     * Sets the time until a skin that could not be found is looked up again.
+     *
+     * @param missingSkinRetrySeconds the time in seconds
+     */
+    public void setMissingSkinRetrySeconds(long missingSkinRetrySeconds) {
+        this.missingSkinRetrySeconds = missingSkinRetrySeconds;
     }
 
     /**
