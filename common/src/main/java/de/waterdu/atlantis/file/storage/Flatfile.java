@@ -479,7 +479,8 @@ public class Flatfile implements Storage {
 
     /**
      * Reads the file named after the UUID in the data directory or its subdirectories, and puts the instance in
-     * memory. A file that fails to read is marked as invalid. The read runs on {@link Atlantis#THREAD_POOL}.
+     * memory. A file that fails to read is marked as invalid. The read runs on {@link Atlantis#THREAD_POOL}, or directly
+     * when the caller is already on that pool.
      *
      * @param config the config of the data
      * @param uuid the UUID of the instance
@@ -524,7 +525,7 @@ public class Flatfile implements Storage {
      */
     private <T extends Configuration> CompletableFuture<T> findByName(Config<T> config, String name) {
         var result = new CompletableFuture<T>();
-        Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, null, "find an instance of " + config.name(), () -> {
+        Flatfile.runOnPool(StorageTasks.guarded(result, null, "find an instance of " + config.name(), () -> {
             var found = this.findByName(config, this.file, name);
             result.complete(found == null ? null : StorageTasks.putAndGetLoaded(config, found));
         }));
@@ -583,7 +584,7 @@ public class Flatfile implements Storage {
      */
     private <T extends Configuration> CompletableFuture<T> readOne(Config<T> config, String baseName) {
         var result = new CompletableFuture<T>();
-        Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, null, "read an instance of " + config.name(), () -> {
+        Flatfile.runOnPool(StorageTasks.guarded(result, null, "read an instance of " + config.name(), () -> {
             var file = Flatfile.findDataFile(this.file, baseName + config.dataFileExtension());
             if (file == null) {
                 result.complete(null);
@@ -601,6 +602,20 @@ public class Flatfile implements Storage {
             }
         }));
         return result;
+    }
+
+    /**
+     * Runs the read on {@link Atlantis#THREAD_POOL}. On a thread of that pool, it runs the read directly, so that a
+     * task that waits for the read cannot block the pool.
+     *
+     * @param read the read to run
+     */
+    private static void runOnPool(Runnable read) {
+        if (Atlantis.THREAD_POOL.isPoolThread()) {
+            read.run();
+        } else {
+            Atlantis.THREAD_POOL.submit(read);
+        }
     }
 
     /**
