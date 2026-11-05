@@ -63,6 +63,7 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -81,7 +82,7 @@ public final class AtlantisConfig {
     private static final Map<String, AtlantisConfig> INSTANCES = new ConcurrentHashMap<>();
     private static final AtomicBoolean STORAGES_DESTRUCTED = new AtomicBoolean(false);
     private static final Map<Class<?>, String> CLASS_TO_MOD = new ConcurrentHashMap<>();
-    private static final List<Config<? extends PlayerData>> PLAYER_CONFIGS = new ArrayList<>();
+    private static final List<Config<? extends PlayerData>> PLAYER_CONFIGS = new CopyOnWriteArrayList<>();
     private static final Map<Type, Object> TYPE_ADAPTERS = new HashMap<>();
     
     static {
@@ -384,8 +385,9 @@ public final class AtlantisConfig {
     
     /**
      * Creates a {@link Config} for the configuration class and adds it to the mod. Fires
-     * {@link UEvent#REGISTER_CONFIG}, whose listeners can change the path. Logs an error if the config fails to
-     * initialize.
+     * {@link UEvent#REGISTER_CONFIG}, whose listeners can change the path. If the class was registered before, for
+     * example before a reload, the new config replaces the old one, and the old storage releases its resources
+     * unless the new config uses it too. Logs an error if the config fails to initialize.
      *
      * @param mod the mod ID
      * @param path the path of the file or directory, relative to the config directory of the mod
@@ -416,8 +418,14 @@ public final class AtlantisConfig {
             var specific = new Config<>(config, mod, clazz.getCanonicalName(), config.gson(), (T) instance, (Class<T>) clazz, storage, forceLoad, lang, aon, order);
             var event = Mods.modLoader().event(UEvent.REGISTER_CONFIG).emit(new ConfigEventPayload.Register(specific, path));
             specific.init(event.path());
-            config.configs.put(clazz.getCanonicalName(), specific);
+            var previous = config.configs.put(clazz.getCanonicalName(), specific);
             AtlantisConfig.CLASS_TO_MOD.put(clazz, mod);
+            if (previous != null) {
+                AtlantisConfig.PLAYER_CONFIGS.remove(previous);
+                if (previous.storage() != specific.storage()) {
+                    previous.destruct();
+                }
+            }
             if (specific.isPlayerData()) {
                 AtlantisConfig.PLAYER_CONFIGS.add((Config<? extends PlayerData>) specific);
             }
@@ -769,6 +777,14 @@ public final class AtlantisConfig {
      */
     public static String findOwnerMod(Class<? extends Configuration> clazz) {
         return AtlantisConfig.CLASS_TO_MOD.get(clazz);
+    }
+
+    /**
+     * @return a read-only view of the player data configs that receive logins and logouts
+     */
+    @VisibleForTesting
+    static List<Config<? extends PlayerData>> playerConfigs() {
+        return Collections.unmodifiableList(PLAYER_CONFIGS);
     }
 
     /**
