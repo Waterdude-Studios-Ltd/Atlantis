@@ -11,9 +11,7 @@ import com.google.gson.JsonSerializer;
 import com.google.gson.reflect.TypeToken;
 
 import java.lang.reflect.Type;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -29,10 +27,8 @@ public class Range<N extends Number> {
     private final N max;
 
     private final Function<Long, N> fromOrdinalFunction;
-    private final BiFunction<Number, N, Boolean> lessThanOrEqualToFunction;
-    private final BiFunction<Number, N, Boolean> greaterThanOrEqualToFunction;
-
-    private final Map<Class<? extends Number>, List<? extends Number>> lists = new HashMap<>();
+    private final BiFunction<Number, N, Boolean> atLeastMin;
+    private final BiFunction<Number, N, Boolean> atMostMax;
 
     /**
      * Creates a range.
@@ -40,19 +36,19 @@ public class Range<N extends Number> {
      * @param min the lower bound
      * @param max the upper bound
      * @param fromOrdinalFunction converts a step of {@link #forEach(Consumer)} to the type of the bounds
-     * @param lessThanOrEqualToFunction checks if the value is at least the lower bound
-     * @param greaterThanOrEqualToFunction checks if the value is at most the upper bound
+     * @param atLeastMin checks if the value is at least the lower bound
+     * @param atMostMax checks if the value is at most the upper bound
      * @throws IllegalArgumentException if a bound is {@code null} or {@code min} is greater than {@code max}
      */
-    public Range(N min, N max, Function<Long, N> fromOrdinalFunction, BiFunction<Number, N, Boolean> lessThanOrEqualToFunction, BiFunction<Number, N, Boolean> greaterThanOrEqualToFunction) {
+    public Range(N min, N max, Function<Long, N> fromOrdinalFunction, BiFunction<Number, N, Boolean> atLeastMin, BiFunction<Number, N, Boolean> atMostMax) {
         if (max == null || min == null) {
             throw new IllegalArgumentException("Range bounds cannot be null");
         }
         this.min = min;
         this.max = max;
         this.fromOrdinalFunction = fromOrdinalFunction;
-        this.lessThanOrEqualToFunction = lessThanOrEqualToFunction;
-        this.greaterThanOrEqualToFunction = greaterThanOrEqualToFunction;
+        this.atLeastMin = atLeastMin;
+        this.atMostMax = atMostMax;
         if (this.min.doubleValue() > this.max.doubleValue()) {
             throw new IllegalArgumentException("Range min must be smaller than range max");
         }
@@ -67,7 +63,7 @@ public class Range<N extends Number> {
      * @throws IllegalArgumentException if {@code min} is greater than {@code max}
      */
     public static Range<Integer> intRange(int min, int max) {
-        return new Range<>(min, max, Long::intValue, (a, b) -> a.intValue() >= b, (a, b) -> a.intValue() <= b);
+        return new Range<>(min, max, Long::intValue, (a, b) -> a.doubleValue() >= b, (a, b) -> a.doubleValue() <= b);
     }
 
     /**
@@ -79,7 +75,7 @@ public class Range<N extends Number> {
      * @throws IllegalArgumentException if {@code min} is greater than {@code max}
      */
     public static Range<Short> shortRange(short min, short max) {
-        return new Range<>(min, max, Long::shortValue, (a, b) -> a.shortValue() >= b, (a, b) -> a.shortValue() <= b);
+        return new Range<>(min, max, Long::shortValue, (a, b) -> a.doubleValue() >= b, (a, b) -> a.doubleValue() <= b);
     }
 
     /**
@@ -91,7 +87,7 @@ public class Range<N extends Number> {
      * @throws IllegalArgumentException if {@code min} is greater than {@code max}
      */
     public static Range<Byte> byteRange(byte min, byte max) {
-        return new Range<>(min, max, Long::byteValue, (a, b) -> a.byteValue() >= b, (a, b) -> a.byteValue() <= b);
+        return new Range<>(min, max, Long::byteValue, (a, b) -> a.doubleValue() >= b, (a, b) -> a.doubleValue() <= b);
     }
 
     /**
@@ -103,7 +99,7 @@ public class Range<N extends Number> {
      * @throws IllegalArgumentException if {@code min} is greater than {@code max}
      */
     public static Range<Long> longRange(long min, long max) {
-        return new Range<>(min, max, l -> l, (a, b) -> a.longValue() >= b, (a, b) -> a.longValue() <= b);
+        return new Range<>(min, max, l -> l, (a, b) -> Range.compareToLong(a, b) >= 0, (a, b) -> Range.compareToLong(a, b) <= 0);
     }
 
     /**
@@ -145,10 +141,30 @@ public class Range<N extends Number> {
     }
 
     /**
-     * The bounds are inclusive. An integer range truncates the value first, so the range 1 to 5 contains 5.5.
+     * Compares a value with a long bound. A whole value is compared as a long, so that no precision is lost. Other
+     * values are compared as doubles.
+     *
+     * @param value the value to compare
+     * @param bound the bound to compare with
+     * @return a negative number, zero or a positive number if the value is less than, equal to or greater than the
+     *     bound
+     */
+    private static int compareToLong(Number value, long bound) {
+        if (value instanceof Long || value instanceof Integer || value instanceof Short || value instanceof Byte) {
+            return Long.compare(value.longValue(), bound);
+        }
+        return Double.compare(value.doubleValue(), (double) bound);
+    }
+
+    /**
+     * Checks if the value is in this range. The bounds are inclusive. A fractional value is compared exactly, so the
+     * range 1 to 5 does not contain 5.5.
+     *
+     * @param value the value to check
+     * @return {@code true} if the value is in this range
      */
     public boolean contains(Number value) {
-        return this.contains(value.doubleValue());
+        return this.atLeastMin.apply(value, this.min) && this.atMostMax.apply(value, this.max);
     }
 
     /**
@@ -158,38 +174,44 @@ public class Range<N extends Number> {
      * @return {@code true} if the value is in this range
      */
     public boolean contains(int value) {
-        return this.contains((double) value);
+        return this.contains(Integer.valueOf(value));
     }
 
     /**
-     * Checks if the value is in this range. The bounds are inclusive. The value is converted to a double first.
+     * Checks if the value is in this range. The bounds are inclusive.
      *
      * @param value the value to check
      * @return {@code true} if the value is in this range
      */
     public boolean contains(long value) {
-        return this.contains((double) value);
+        return this.contains(Long.valueOf(value));
     }
 
     /**
-     * Checks if the value is in this range. The bounds are inclusive. An integer range truncates the value first.
+     * Checks if the value is in this range. The bounds are inclusive. A fractional value is compared exactly.
      *
      * @param value the value to check
      * @return {@code true} if the value is in this range
      */
     public boolean contains(float value) {
-        return this.contains((double) value);
+        return this.contains(Float.valueOf(value));
     }
 
     /**
-     * The bounds are inclusive. An integer range truncates the value first, so the range 1 to 5 contains 5.5.
+     * Checks if the value is in this range. The bounds are inclusive. A fractional value is compared exactly, so the
+     * range 1 to 5 does not contain 5.5.
+     *
+     * @param value the value to check
+     * @return {@code true} if the value is in this range
      */
     public boolean contains(double value) {
-        return this.lessThanOrEqualToFunction.apply(value, this.min) && this.greaterThanOrEqualToFunction.apply(value, this.max);
+        return this.contains(Double.valueOf(value));
     }
 
     /**
      * Steps by 1 from {@code min} to {@code max}, both inclusive. Decimal bounds are truncated first.
+     *
+     * @param forEach receives each value
      */
     public void forEach(Consumer<N> forEach) {
         var min = this.min.longValue();
@@ -200,15 +222,16 @@ public class Range<N extends Number> {
     }
 
     /**
-     * Caches the list for each type. Later calls with the same type ignore the mapper.
+     * Converts every step of {@link #forEach(Consumer)} with the mapper and collects the results.
+     *
+     * @param mapper converts each value
+     * @param <M> the type of the converted values
+     * @return an immutable list of the converted values
      */
-    @SuppressWarnings("unchecked")
-    public <M extends Number> List<M> toList(Class<M> type, Function<N, M> mapper) {
-        return (List<M>) this.lists.computeIfAbsent(type, ___ -> {
-            var builder = ImmutableList.<M>builder();
-            this.forEach(n -> builder.add(mapper.apply(n)));
-            return builder.build();
-        });
+    public <M> List<M> toList(Function<N, M> mapper) {
+        var builder = ImmutableList.<M>builder();
+        this.forEach(n -> builder.add(mapper.apply(n)));
+        return builder.build();
     }
 
     /**

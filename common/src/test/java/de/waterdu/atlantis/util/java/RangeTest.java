@@ -73,11 +73,22 @@ class RangeTest {
     }
 
     /**
-     * Checks that an integer range removes the fraction of a value before it compares it.
+     * Checks that an integer range compares a fractional value exactly instead of truncating it.
      */
     @Test
-    void intRangeTruncatesFractionalValues() {
-        assertThat(Range.intRange(0, 10).contains(10.5)).isTrue();
+    void intRangeComparesFractionalValuesExactly() {
+        assertThat(Range.intRange(0, 10).contains(10.5)).isFalse();
+        assertThat(Range.intRange(0, 10).contains(9.5)).isTrue();
+        assertThat(Range.intRange(0, 10).contains(-0.5F)).isFalse();
+    }
+
+    /**
+     * Checks that a long range compares long values exactly, also where a double cannot hold them.
+     */
+    @Test
+    void longRangeComparesLongValuesExactly() {
+        assertThat(Range.longRange(0, Long.MAX_VALUE - 1).contains(Long.MAX_VALUE)).isFalse();
+        assertThat(Range.longRange(0, Long.MAX_VALUE - 1).contains(Long.MAX_VALUE - 1)).isTrue();
     }
 
     /**
@@ -114,16 +125,14 @@ class RangeTest {
     }
 
     /**
-     * Checks that {@link Range#toList} converts every value and returns the same list for the same type.
+     * Checks that {@link Range#toList} converts every value with the mapper of each call.
      */
     @Test
-    void toListIsCachedPerType() {
+    void toListUsesTheMapperOfEachCall() {
         var range = Range.intRange(1, 3);
 
-        var longs = range.toList(Long.class, Integer::longValue);
-
-        assertThat(longs).containsExactly(1L, 2L, 3L);
-        assertThat(range.toList(Long.class, Integer::longValue)).isSameAs(longs);
+        assertThat(range.toList(Integer::longValue)).containsExactly(1L, 2L, 3L);
+        assertThat(range.toList(value -> value * 10L)).containsExactly(10L, 20L, 30L);
     }
 
     /**
