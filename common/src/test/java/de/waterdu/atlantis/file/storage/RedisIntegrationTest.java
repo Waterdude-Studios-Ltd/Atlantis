@@ -103,6 +103,26 @@ class RedisIntegrationTest {
     }
 
     /**
+     * Checks that deleting an instance that is not in memory on this server still deletes it on the other server.
+     *
+     * @throws Exception if a storage operation fails
+     */
+    @Test
+    void deletingAnInstanceThatIsNotInMemoryReachesOtherServers() throws Exception {
+        var channel = channel();
+        var first = this.register(RedisRecord.class, channel);
+        var second = this.register(RedisReplica.class, channel);
+        var record = new RedisReplica();
+        second.putUnsafe(record, true);
+        var notInMemory = new RedisRecord();
+        notInMemory.setUUID(record.uuid());
+
+        await(first.storage().delete(first, notInMemory));
+
+        awaitUntil("the second server deletes the record", () -> second.uuidDataMap().isEmpty());
+    }
+
+    /**
      * Checks that a server that joins the channel later receives the records of the first server.
      *
      * @throws Exception if a storage operation fails

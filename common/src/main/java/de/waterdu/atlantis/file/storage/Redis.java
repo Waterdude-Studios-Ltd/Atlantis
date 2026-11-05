@@ -333,7 +333,7 @@ public class Redis implements Storage {
                     config.nameDataMap().remove(namedData.name());
                 }
                 if (sendMessage) {
-                    this.publish(Message.DEL.prepare(this, removed.uuid()));
+                    this.publish(Message.DEL.prepare(this, data.uuid()));
                 }
                 result.complete(removed);
             } catch (Exception e) {
