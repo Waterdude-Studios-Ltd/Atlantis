@@ -8,8 +8,12 @@ import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import de.waterdu.atlantis.test.TestModLoader;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
 import org.junit.jupiter.api.Test;
+import de.waterdu.atlantis.file.AonComment;
 import org.junit.jupiter.api.extension.ExtendWith;
 
+import java.util.Arrays;
+import java.util.ArrayList;
+import java.lang.reflect.Modifier;
 import java.nio.file.Files;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -58,5 +62,38 @@ class SettingsTest {
             Thread.sleep(10);
         }
         assertThat(Files.readString(file)).contains("# Atlantis global settings");
+    }
+
+    /**
+     * Checks that the {@code Default:} line of each commented setting gives the real default value. {@code N/A}
+     * stands for an empty text.
+     *
+     * @throws IllegalAccessException if a field cannot be read
+     */
+    @Test
+    void commentsGiveTheRealDefaults() throws IllegalAccessException {
+        var defaults = new Settings();
+        var wrong = new ArrayList<String>();
+        for (var field : Settings.class.getDeclaredFields()) {
+            var comment = field.getAnnotation(AonComment.class);
+            if (comment == null || Modifier.isStatic(field.getModifiers())) {
+                continue;
+            }
+            var stated = Arrays.stream(comment.value()).filter(line -> line.startsWith("Default: ")).map(line -> line.substring("Default: ".length())).findFirst();
+            if (stated.isEmpty()) {
+                continue;
+            }
+            field.setAccessible(true);
+            var value = field.get(defaults);
+            if (value instanceof Number || value instanceof Boolean || value instanceof String || value instanceof Enum<?>) {
+                var text = String.valueOf(value);
+                var matches = text.equalsIgnoreCase(stated.get()) || (text.isEmpty() && stated.get().equals("N/A"));
+                if (!matches) {
+                    wrong.add(field.getName() + " says " + stated.get() + " but is " + value);
+                }
+            }
+        }
+
+        assertThat(wrong).isEmpty();
     }
 }
