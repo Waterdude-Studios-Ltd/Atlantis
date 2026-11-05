@@ -441,12 +441,12 @@ public final class ItemUtils {
     }
 
     /**
-     * Removes all enchantments of the stack. Stored enchantments of enchanted books do not change.
+     * Removes all enchantments of the stack. On enchanted books, this removes the stored enchantments.
      *
      * @param stack the stack to change
      */
     public static void clearEnchantments(ItemStack stack) {
-        stack.set(DataComponents.ENCHANTMENTS, ItemEnchantments.EMPTY);
+        EnchantmentHelper.setEnchantments(stack, ItemEnchantments.EMPTY);
     }
 
     /**
@@ -498,24 +498,25 @@ public final class ItemUtils {
     }
 
     /**
-     * Gets the enchantments of the stack. Stored enchantments of enchanted books are not included.
+     * Gets the enchantments of the stack. On enchanted books, these are the stored enchantments.
      *
      * @param stack the stack
      * @return the enchantments, or {@link ItemEnchantments#EMPTY} if the stack has none
      */
     public static ItemEnchantments getEnchantments(ItemStack stack) {
-        return stack.getOrDefault(DataComponents.ENCHANTMENTS, ItemEnchantments.EMPTY);
+        return EnchantmentHelper.getEnchantmentsForCrafting(stack);
     }
 
     /**
-     * Checks if the stack has the enchantment at level 1 or more.
+     * Checks if the stack has the enchantment at level 1 or more. On enchanted books, this checks the stored
+     * enchantments.
      *
      * @param stack the stack
      * @param enchantment the enchantment
      * @return {@code true} if the stack has the enchantment
      */
     public static boolean hasEnchantment(ItemStack stack, Holder<Enchantment> enchantment) {
-        return stack.getOrDefault(DataComponents.ENCHANTMENTS, ItemEnchantments.EMPTY).getLevel(enchantment) > 0;
+        return ItemUtils.getEnchantments(stack).getLevel(enchantment) > 0;
     }
 
     /**
