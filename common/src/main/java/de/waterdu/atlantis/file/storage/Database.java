@@ -348,14 +348,9 @@ public class Database implements Storage {
                     try (var rs = stmt.executeQuery()) {
                         if (rs.first()) {
                             do {
-                                try {
-                                    var data = config.classes().getConfigurationClass().getConstructor().newInstance();
-                                    for (var element : this.schema.elements) {
-                                        element.field.field().set(data, element.decoder.decode(config, element.field, element.decoder.extract(rs, element.name)));
-                                    }
+                                var data = this.decodeRow(config, rs);
+                                if (data != null) {
                                     config.putUnsafe(data, false);
-                                } catch (InstantiationException | IllegalAccessException | InvocationTargetException | NoSuchMethodException e) {
-                                    AtlantisLogger.error("Failed to instantiate object with zero-args constructor on {}: {}", config.name(), e.getMessage());
                                 }
                             } while (rs.next());
                         }
@@ -393,19 +388,10 @@ public class Database implements Storage {
                     try (var rs = stmt.executeQuery()) {
                         if (rs.first()) {
                             do {
-                                try {
-                                    var data = config.classes().getConfigurationClass().getConstructor().newInstance();
-                                    for (var element : this.schema.elements) {
-                                        try {
-                                            element.field.field().set(data, element.decoder.decode(config, element.field, element.decoder.extract(rs, element.name)));
-                                        } catch (Exception e) {
-                                            AtlantisLogger.error("Failed to decode field of type {}, field name {}, data type {}", element.field.type().getTypeName(), element.field, config.name());
-                                        }
-                                    }
+                                var data = this.decodeRow(config, rs);
+                                if (data != null) {
                                     result.complete(StorageTasks.putAndGetLoaded(config, data));
                                     AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully read specific {} for UUID {}", config.name(), uuid);
-                                } catch (InstantiationException | IllegalAccessException | InvocationTargetException | NoSuchMethodException e) {
-                                    AtlantisLogger.error("Failed to instantiate object with zero-args constructor on {}: {}", config.name(), e.getMessage());
                                 }
                             } while (rs.next());
                         }
@@ -445,16 +431,10 @@ public class Database implements Storage {
                     try (var rs = stmt.executeQuery()) {
                         if (rs.first()) {
                             do {
-                                try {
-                                    var data = config.classes().getConfigurationClass().getConstructor().newInstance();
-                                    for (var element : this.schema.elements) {
-                                        Object value = element.decoder.decode(config, element.field, element.decoder.extract(rs, element.name));
-                                        element.field.field().set(data, value);
-                                    }
+                                var data = this.decodeRow(config, rs);
+                                if (data != null) {
                                     result.complete(StorageTasks.putAndGetLoaded(config, data));
                                     AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully read specific {} for name {}", config.name(), name);
-                                } catch (InstantiationException | IllegalAccessException | InvocationTargetException | NoSuchMethodException e) {
-                                    AtlantisLogger.error("Failed to instantiate object with zero-args constructor on {}: {}", config.name(), e.getMessage());
                                 }
                             } while (rs.next());
                         }
@@ -470,6 +450,42 @@ public class Database implements Storage {
             }
         }));
         return result;
+    }
+
+    /**
+     * Creates an instance from the current row. A column that fails to decode is logged and keeps the default value
+     * of its field. SQL {@code NULL} sets {@code null} in a field that is not primitive, and keeps the default value
+     * of a primitive field.
+     *
+     * @param config the config of the data
+     * @param rs the result set, at the row to decode
+     * @param <T> the configuration type
+     * @return the instance, or {@code null} if the class has no public zero-argument constructor
+     */
+    private <T extends Configuration> @Nullable T decodeRow(Config<T> config, ResultSet rs) {
+        T data;
+        try {
+            data = config.classes().getConfigurationClass().getConstructor().newInstance();
+        } catch (InstantiationException | IllegalAccessException | InvocationTargetException | NoSuchMethodException e) {
+            AtlantisLogger.error("Failed to instantiate object with zero-args constructor on {}: {}", config.name(), e.getMessage());
+            return null;
+        }
+        for (var element : this.schema.elements) {
+            try {
+                var raw = element.decoder.extract(rs, element.name);
+                var field = element.field.field();
+                if (rs.wasNull()) {
+                    if (!field.getType().isPrimitive()) {
+                        field.set(data, null);
+                    }
+                } else {
+                    field.set(data, element.decoder.decode(config, element.field, raw));
+                }
+            } catch (Exception e) {
+                AtlantisLogger.error("Failed to decode column {} of {}: {}", element.name, config.name(), e.getMessage());
+            }
+        }
+        return data;
     }
 
     /**
