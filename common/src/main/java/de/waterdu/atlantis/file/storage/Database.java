@@ -37,15 +37,10 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * Database {@link Storage} implementation for AquaConfig.
+ * Stores data in a MySQL table, one row for each instance.
  * <p>
- * The details come from the {@link Config} instance where possible.
- * If you pass properties instead, include at least the following:
- * - serverName
- * - port
- * - databaseName
- * - user
- * - password
+ * The details come from the {@link Config} instance where possible. If you pass properties instead, include at least
+ * {@code serverName}, {@code port}, {@code databaseName}, {@code user} and {@code password}.
  */
 public class Database implements Storage {
 
@@ -346,13 +341,11 @@ public class Database implements Storage {
             try (var connection = this.connection()) {
                 try (var stmt = this.prepareStatement(connection, this.queries.selectAll, List.of())) {
                     try (var rs = stmt.executeQuery()) {
-                        if (rs.first()) {
-                            do {
-                                var data = this.decodeRow(config, rs);
-                                if (data != null) {
-                                    config.putUnsafe(data, false);
-                                }
-                            } while (rs.next());
+                        while (rs.next()) {
+                            var data = this.decodeRow(config, rs);
+                            if (data != null) {
+                                config.putUnsafe(data, false);
+                            }
                         }
                     }
                     AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully read {}", config.name());
@@ -386,14 +379,12 @@ public class Database implements Storage {
             try (var connection = this.connection()) {
                 try (var stmt = this.prepareStatement(connection, this.queries.selectElementUUID, List.of(uuid.toString()))) {
                     try (var rs = stmt.executeQuery()) {
-                        if (rs.first()) {
-                            do {
-                                var data = this.decodeRow(config, rs);
-                                if (data != null) {
-                                    result.complete(StorageTasks.putAndGetLoaded(config, data));
-                                    AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully read specific {} for UUID {}", config.name(), uuid);
-                                }
-                            } while (rs.next());
+                        while (rs.next()) {
+                            var data = this.decodeRow(config, rs);
+                            if (data != null) {
+                                result.complete(StorageTasks.putAndGetLoaded(config, data));
+                                AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully read specific {} for UUID {}", config.name(), uuid);
+                            }
                         }
                     }
                     if (!result.isDone()) {
@@ -402,7 +393,7 @@ public class Database implements Storage {
                     }
                 }
             } catch (SQLException e) {
-                AtlantisLogger.error("SQL error in readAll on {}: {}", config.name(), e.getMessage());
+                AtlantisLogger.error("SQL error in readFromUUID on {}: {}", config.name(), e.getMessage());
                 result.complete(null);
             }
         }));
@@ -429,14 +420,12 @@ public class Database implements Storage {
             try (var connection = this.connection()) {
                 try (var stmt = this.prepareStatement(connection, this.queries.selectElementName, List.of(name))) {
                     try (var rs = stmt.executeQuery()) {
-                        if (rs.first()) {
-                            do {
-                                var data = this.decodeRow(config, rs);
-                                if (data != null) {
-                                    result.complete(StorageTasks.putAndGetLoaded(config, data));
-                                    AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully read specific {} for name {}", config.name(), name);
-                                }
-                            } while (rs.next());
+                        while (rs.next()) {
+                            var data = this.decodeRow(config, rs);
+                            if (data != null) {
+                                result.complete(StorageTasks.putAndGetLoaded(config, data));
+                                AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully read specific {} for name {}", config.name(), name);
+                            }
                         }
                     }
                     if (!result.isDone()) {
@@ -445,7 +434,7 @@ public class Database implements Storage {
                     }
                 }
             } catch (SQLException e) {
-                AtlantisLogger.error("SQL error in readAll on {}: {}", config.name(), e.getMessage());
+                AtlantisLogger.error("SQL error in readFromName on {}: {}", config.name(), e.getMessage());
                 result.complete(null);
             }
         }));
@@ -566,18 +555,18 @@ public class Database implements Storage {
     }
 
     /**
-     * Creates a scroll-insensitive, read-only statement on the connection.
+     * Creates a forward-only, read-only statement on the connection.
      *
      * @param connection the connection to use
      * @return the statement
      * @throws SQLException if the connection cannot create the statement
      */
     public Statement createStatement(Connection connection) throws SQLException {
-        return connection.createStatement(ResultSet.TYPE_SCROLL_INSENSITIVE, ResultSet.CONCUR_READ_ONLY);
+        return connection.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY);
     }
 
     /**
-     * Creates a scroll-insensitive, read-only prepared statement on the connection, and sets its parameters.
+     * Creates a forward-only, read-only prepared statement on the connection, and sets its parameters.
      *
      * @param connection the connection to use
      * @param sql the query, with a {@code ?} for each parameter
@@ -586,7 +575,7 @@ public class Database implements Storage {
      * @throws SQLException if the connection cannot create the statement or a parameter cannot be set
      */
     public PreparedStatement prepareStatement(Connection connection, String sql, List<@Nullable String> values) throws SQLException {
-        var statement = connection.prepareStatement(sql, ResultSet.TYPE_SCROLL_INSENSITIVE, ResultSet.CONCUR_READ_ONLY);
+        var statement = connection.prepareStatement(sql, ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY);
         try {
             Queries.bind(statement, values);
         } catch (SQLException e) {
