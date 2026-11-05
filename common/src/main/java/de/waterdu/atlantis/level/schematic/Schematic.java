@@ -98,6 +98,16 @@ public class Schematic {
     }
 
     /**
+     * Gets the {@code Offset} tag of the schematic file. It is the position of the schematic relative to the point
+     * where it was copied. The place methods add it to the origin only if they are told to.
+     *
+     * @return a copy of the offset, or {@code 0, 0, 0} if the file has none
+     */
+    public Vector3i offset() {
+        return new Vector3i(this.offsets);
+    }
+
+    /**
      * Decodes the block data into the list of blocks to place. The place methods call this when needed.
      * Throws {@link IllegalArgumentException} when the block data is corrupt.
      */
@@ -154,14 +164,31 @@ public class Schematic {
     }
 
     /**
-     * Places every block now and adds the replaced blocks to the history of {@link Schematics}.
+     * Places every block now and adds the replaced blocks to the history of {@link Schematics}. The offset in the
+     * schematic file is not used.
      *
-     * @param origin the lowest corner of the schematic. The offset in the schematic file is not used.
+     * @param world the level to place the blocks in
+     * @param origin the lowest corner of the schematic
      * @param passes the number of times to place all blocks. More passes help blocks that need support from other
      *     blocks.
      * @param ignoreAir does not place the air blocks of the schematic, so the blocks at those positions stay
      */
     public void place(ServerLevel world, BlockPos origin, int passes, boolean ignoreAir) {
+        this.place(world, origin, passes, ignoreAir, false);
+    }
+
+    /**
+     * Places every block now and adds the replaced blocks to the history of {@link Schematics}.
+     *
+     * @param world the level to place the blocks in
+     * @param origin the lowest corner of the schematic, before the offset
+     * @param passes the number of times to place all blocks. More passes help blocks that need support from other
+     *     blocks.
+     * @param ignoreAir does not place the air blocks of the schematic, so the blocks at those positions stay
+     * @param applyOffset adds {@link #offset()} to the origin
+     */
+    public void place(ServerLevel world, BlockPos origin, int passes, boolean ignoreAir, boolean applyOffset) {
+        origin = this.applyOffset(origin, applyOffset);
         this.tryPrepare();
         var history = new SchematicHistory(world);
         for (var i = 0; i < passes; i++) {
@@ -171,15 +198,35 @@ public class Schematic {
     }
 
     /**
-     * Places the blocks in steps on the server thread. Each step places {@code blocksPerStep} blocks.
+     * Places the blocks in steps on the server thread. Each step places {@code blocksPerStep} blocks. The offset in
+     * the schematic file is not used.
      *
-     * @param origin the lowest corner of the schematic. The offset in the schematic file is not used.
+     * @param level the level to place the blocks in
+     * @param origin the lowest corner of the schematic
      * @param ignoreAir does not place the air blocks of the schematic, so the blocks at those positions stay
+     * @param blocksPerStep the number of blocks to place in each step
      * @param ticksPerStep the delay between steps, in ticks
      * @return a future that completes on the server thread after the last block is placed. The history is also added to
      *     {@link Schematics}.
      */
     public CompletableFuture<SchematicHistory> placeAsync(ServerLevel level, BlockPos origin, boolean ignoreAir, int blocksPerStep, int ticksPerStep) {
+        return this.placeAsync(level, origin, ignoreAir, blocksPerStep, ticksPerStep, false);
+    }
+
+    /**
+     * Places the blocks in steps on the server thread. Each step places {@code blocksPerStep} blocks.
+     *
+     * @param level the level to place the blocks in
+     * @param origin the lowest corner of the schematic, before the offset
+     * @param ignoreAir does not place the air blocks of the schematic, so the blocks at those positions stay
+     * @param blocksPerStep the number of blocks to place in each step
+     * @param ticksPerStep the delay between steps, in ticks
+     * @param applyOffset adds {@link #offset()} to the origin
+     * @return a future that completes on the server thread after the last block is placed. The history is also added to
+     *     {@link Schematics}.
+     */
+    public CompletableFuture<SchematicHistory> placeAsync(ServerLevel level, BlockPos origin, boolean ignoreAir, int blocksPerStep, int ticksPerStep, boolean applyOffset) {
+        var start = this.applyOffset(origin, applyOffset);
         var future = new CompletableFuture<SchematicHistory>();
         var history = new SchematicHistory(level);
         this.tryPrepare();
@@ -197,7 +244,7 @@ public class Schematic {
                 var done = queue.isEmpty();
                 Concurrency.sync(() -> {
                     for (var entry : toPlace) {
-                        this.placeMapEntry(level, origin, entry, ignoreAir, history);
+                        this.placeMapEntry(level, start, entry, ignoreAir, history);
                     }
                     if (done) {
                         Schematics.offerHistory(history);
@@ -208,6 +255,20 @@ public class Schematic {
             }, millisPerStep, TimeUnit.MILLISECONDS);
         });
         return future;
+    }
+
+    /**
+     * Adds the offset of the schematic file to the origin, if told to.
+     *
+     * @param origin the origin of the placement
+     * @param applyOffset adds {@link #offset()} to the origin
+     * @return the origin of the blocks
+     */
+    private BlockPos applyOffset(BlockPos origin, boolean applyOffset) {
+        if (!applyOffset || origin == null) {
+            return origin;
+        }
+        return origin.offset(this.offsets.x(), this.offsets.y(), this.offsets.z());
     }
 
     /**

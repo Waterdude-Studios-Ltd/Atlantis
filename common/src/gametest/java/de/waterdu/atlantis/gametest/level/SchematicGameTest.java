@@ -105,6 +105,27 @@ public final class SchematicGameTest {
     }
 
     /**
+     * Checks that the schematic reads its offset, and that placing it with the offset moves its blocks by the offset.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void placeWithTheOffsetMovesTheBlocks(GameTestHelper helper) {
+        var origin = new BlockPos(0, 2, 0);
+
+        helper.startSequence()
+                .thenWaitUntil(() -> loaded(helper))
+                .thenExecute(() -> {
+                    var offset = schematic().offset();
+                    helper.assertTrue(offset.x() == 1 && offset.y() == 0 && offset.z() == 2, "offset is " + offset);
+                    schematic().place(helper.getLevel(), helper.absolutePos(origin), 1, true, true);
+                    assertPlaced(helper, origin.offset(1, 0, 2));
+                    helper.assertBlockPresent(Blocks.AIR, origin);
+                })
+                .thenSucceed();
+    }
+
+    /**
      * Checks that placing a schematic that is not loaded returns {@code false}.
      *
      * @param helper the helper of the running test
@@ -249,6 +270,7 @@ public final class SchematicGameTest {
         tag.putShort("Width", (short) 2);
         tag.putShort("Height", (short) 2);
         tag.putShort("Length", (short) 1);
+        tag.putIntArray("Offset", new int[] {1, 0, 2});
         var palette = new CompoundTag();
         palette.putInt("minecraft:air", 0);
         palette.putInt("minecraft:stone", 1);
