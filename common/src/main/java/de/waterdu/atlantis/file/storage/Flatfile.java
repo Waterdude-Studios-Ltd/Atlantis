@@ -26,6 +26,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
@@ -33,7 +34,6 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -135,33 +135,37 @@ public class Flatfile implements Storage {
      * after the one before it.
      *
      * @param config the config to write
-     * @param result completes with {@code true} after the last write
+     * @param result completes after every write ends, with {@code true} if every write was successful
      * @param <T> the configuration type
      */
     private <T extends Configuration> void writeAll(Config<T> config, CompletableFuture<Boolean> result) {
         var delay = Settings.get().getDataSaveDelay();
-        var writes = new AtomicInteger(0);
+        var writes = new ArrayList<CompletableFuture<Boolean>>();
         for (var out : config.uuidDataMap().values()) {
             if (out != null) {
-                writes.incrementAndGet();
-                Atlantis.THREAD_POOL.schedule(() -> {
+                var write = new CompletableFuture<Boolean>();
+                writes.add(write);
+                Atlantis.THREAD_POOL.schedule(StorageTasks.guarded(write, false, "save an instance of " + config.name(), () -> {
                     try {
-                        this.writeSpecific(config, out);
+                        this.writeSpecific(config, out).whenComplete((written, err) -> write.complete(Boolean.TRUE.equals(written)));
                     } catch (InterruptedException e) {
                         AtlantisLogger.error("Failed to save instance of {} called {} with UUID {}", config.name(), out.identifier(), out.uuid());
+                        write.complete(false);
                     }
-                    if (writes.decrementAndGet() == 0) {
-                        result.complete(true);
-                        AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully saved {}", config.name());
-                    }
-                }, delay);
+                }), delay);
                 delay += Settings.get().getDataSaveDelay();
             }
         }
 
-        if (writes.get() == 0) {
-            result.complete(true);
-        }
+        CompletableFuture.allOf(writes.toArray(CompletableFuture[]::new)).whenComplete((done, err) -> {
+            var success = writes.stream().allMatch(write -> Boolean.TRUE.equals(write.getNow(false)));
+            if (success) {
+                AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully saved {}", config.name());
+            } else {
+                AtlantisLogger.error("Failed to save some instances of {}", config.name());
+            }
+            result.complete(success);
+        });
     }
 
     /**

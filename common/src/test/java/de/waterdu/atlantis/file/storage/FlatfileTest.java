@@ -352,6 +352,38 @@ class FlatfileTest {
         }
 
         /**
+         * Checks that a full write completes only after every file is written.
+         */
+        @Test
+        void writeCompletesAfterEveryFileIsWritten() {
+            var config = StorageTestConfigs.data(new Flatfile());
+            var all = new ArrayList<ConfigFixtures.SampleData>();
+            for (var i = 0; i < 5; i++) {
+                var data = StorageTestConfigs.newData(i);
+                config.put(data);
+                all.add(data);
+            }
+
+            assertThat(await(config.storage().write(config))).isTrue();
+
+            for (var data : all) {
+                assertThat(read(file(data.uuid().toString()))).contains("\"value\": " + data.value);
+            }
+        }
+
+        /**
+         * Checks that a full write completes with {@code false} if one of its writes fails.
+         */
+        @Test
+        void writeIsFalseWhenOneWriteFails() {
+            var config = StorageTestConfigs.data(new Flatfile());
+            config.put(StorageTestConfigs.newData(1));
+            config.putUnsafe(new UnwritableData(), true);
+
+            assertThat(await(config.storage().write(config))).isFalse();
+        }
+
+        /**
          * Checks that a full write with no instances completes with {@code true}.
          */
         @Test
