@@ -89,23 +89,6 @@ public final class JsonUtils {
      *
      * @param <T> the type of the elements
      * @param array the JSON array
-     * @param deserializer deserializes one element
-     * @return the elements. The runtime type of the array is {@code Object[]}, so a caller that expects a more specific
-     *     array type gets a {@link ClassCastException}.
-     * @deprecated use {@link #deserializeArray(JsonArray, Class, Function)}, which creates an array of the correct type
-     */
-    @Deprecated
-    @SuppressWarnings("unchecked")
-    public static <T> T[] deserializeArray(JsonArray array, Function<JsonElement, T> deserializer) {
-        return (T[]) JsonUtils.deserializeList(array, deserializer).toArray();
-    }
-
-    /**
-     * Deserializes the JSON array into an array, without the elements for which the deserializer returns
-     * {@code null}.
-     *
-     * @param <T> the type of the elements
-     * @param array the JSON array
      * @param type the component type of the array
      * @param deserializer deserializes one element
      * @return the elements
