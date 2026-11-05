@@ -13,6 +13,7 @@
     "item.MixinBlock",
     "item.MixinItem",
     "item.MixinItemStack",
+    "item.MixinLootContext",
     "item.MixinLootTable",
     "level.MixinPersistentEntitySectionManager",
     "network.MixinConnection",
