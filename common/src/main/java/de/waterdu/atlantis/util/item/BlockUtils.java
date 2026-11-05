@@ -125,7 +125,8 @@ public final class BlockUtils {
     }
 
     /**
-     * Fires the loader block break event. It does not remove the block.
+     * Fires the loader block break event. It does not remove the block. {@link #removeBlock} fires the same event, so
+     * do not call both for one block.
      *
      * @return {@code false} if a listener canceled the event or if the player is not a {@link ServerPlayer}
      */
@@ -151,8 +152,8 @@ public final class BlockUtils {
 
     /**
      * Breaks the block as if the player mined it.
-     * This damages the held item, shows the break effect and fires the loader events.
-     * It does not fire the event of {@link #canRemoveBlock}.
+     * This damages the held item, shows the break effect and fires the loader events, starting with the block break
+     * event of {@link #canRemoveBlock}.
      *
      * @param attemptDrop drops the items of the block if the player can harvest it. Players in creative mode get no
      *     drops.
@@ -163,6 +164,9 @@ public final class BlockUtils {
             var level = serverPlayer.level();
             var state = level.getBlockState(pos);
             var block = state.getBlock();
+            if (!Mods.modLoader().onBlockBreak(serverPlayer, pos, state)) {
+                return false;
+            }
             if (Mods.modLoader().onEntityDestroyBlock(serverPlayer, pos, state)) {
                 var blockEntity = level.getBlockEntity(pos);
                 if ((block instanceof CommandBlock || block instanceof StructureBlock || block instanceof JigsawBlock) && !player.canUseGameMasterBlocks()) {

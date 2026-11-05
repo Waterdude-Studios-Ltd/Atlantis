@@ -32,11 +32,11 @@ public final class AtlantisNeoForgeGameTests {
     public static final class Generator {
 
         /**
-         * @return the test functions from {@link AtlantisGameTests#collect()}
+         * @return the test functions of the shared and the NeoForge test classes from {@link AtlantisGameTests#collect}
          */
         @GameTestGenerator
         public Collection<TestFunction> atlantisTests() {
-            return AtlantisGameTests.collect();
+            return AtlantisGameTests.collect(NeoForgeBlockGameTest.class);
         }
     }
 }
