@@ -114,13 +114,16 @@ class ConfigurablePokemonTest {
     }
 
     /**
-     * Checks that {@link ConfigurablePokemon#stored} holds the cached instance.
+     * Checks that {@link ConfigurablePokemon#stored} holds a new Pokémon of the spec, not the cached instance.
      */
     @Test
-    void storedWrapsTheCachedInstance() {
+    void storedHoldsANewPokemon() {
         var pokemon = ConfigurablePokemon.of("pikachu");
 
-        assertThat(pokemon.stored().actual()).isSameAs(pokemon.instance());
+        var stored = pokemon.stored().actual();
+
+        assertThat(stored).isNotSameAs(pokemon.instance());
+        assertThat(stored.species().name()).isEqualTo(pokemon.instance().species().name());
     }
 
     /**
