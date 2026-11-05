@@ -749,8 +749,10 @@ public class Button {
     }
 
     /**
-     * Runs the click tasks on the thread that handles the click, instead of in a new task. This thread is an
-     * Atlantis thread pool thread, not the server thread.
+     * Runs the click tasks on the server thread, as the next server task. Do not block in these tasks, because that
+     * stops the server until they end.
+     *
+     * @return this button
      */
     public Button sync() {
         this.async = false;
@@ -933,7 +935,8 @@ public class Button {
      * Runs the click tasks of this button for the click. For the button outside the screen, it runs the
      * outside-screen handler of the page options instead.
      *
-     * @param async {@code true} to run the tasks in a new task on the Atlantis thread pool
+     * @param async {@code true} to run the tasks in a new task on the Atlantis thread pool, {@code false} to run them
+     *     on the server thread
      * @param page the page that was clicked
      * @param click the click
      */
@@ -941,7 +944,7 @@ public class Button {
         if (async) {
             Concurrency.async(() -> this.performOnClickInternal(page, click));
         } else {
-            this.performOnClickInternal(page, click);
+            Concurrency.sync(() -> this.performOnClickInternal(page, click));
         }
     }
 
