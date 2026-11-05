@@ -488,6 +488,44 @@ class FlatfileTest {
         }
 
         /**
+         * Checks that a write of a deleted instance, for example a late write that still holds the instance, does
+         * not create its file again.
+         *
+         * @throws InterruptedException if the wait for the write is interrupted
+         */
+        @Test
+        void aLateWriteDoesNotUndoADelete() throws InterruptedException {
+            var config = StorageTestConfigs.data(new Flatfile());
+            var data = StorageTestConfigs.newData(1);
+            config.put(data);
+            await(config.storage().writeSpecific(config, data));
+            await(config.remove(data.uuid()));
+
+            assertThat(await(config.storage().writeSpecific(config, data))).isFalse();
+
+            assertThat(file(data.uuid().toString())).doesNotExist();
+        }
+
+        /**
+         * Checks that an instance that is put in memory again after a delete is written again.
+         *
+         * @throws InterruptedException if the wait for the write is interrupted
+         */
+        @Test
+        void aDeletedInstanceThatIsPutAgainIsWritten() throws InterruptedException {
+            var config = StorageTestConfigs.data(new Flatfile());
+            var data = StorageTestConfigs.newData(1);
+            config.put(data);
+            await(config.storage().writeSpecific(config, data));
+            await(config.remove(data.uuid()));
+            config.put(data);
+
+            assertThat(await(config.storage().writeSpecific(config, data))).isTrue();
+
+            assertThat(file(data.uuid().toString())).exists();
+        }
+
+        /**
          * @return the path of the data directory in the mod directory
          */
         private static Path dir() {

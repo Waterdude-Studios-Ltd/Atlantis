@@ -50,6 +50,7 @@ public class Flatfile implements Storage {
     private File file;
     private File jsonFile = null;
     private Config<? extends Configuration> config;
+    private final Set<String> deletedFiles = ConcurrentHashMap.newKeySet();
 
     /**
      * Creates a file storage. {@link #init} sets the file or directory.
@@ -201,7 +202,8 @@ public class Flatfile implements Storage {
     /**
      * Writes the data instance to a new temporary file on {@link Atlantis#THREAD_POOL}, then moves it over the file of
      * the instance. Writes of the same file wait for each other, so they cannot change or delete the temporary file
-     * of another write.
+     * of another write. After a {@link #delete}, it does not write the instance again unless the instance is back in
+     * memory.
      *
      * @param config the config of the data
      * @param data the data instance to write
@@ -221,6 +223,15 @@ public class Flatfile implements Storage {
             var lock = Flatfile.lockOf(output);
             lock.lock();
             try {
+                var path = output.getAbsolutePath();
+                if (this.deletedFiles.contains(path)) {
+                    if (config.uuidDataMap().get(data.uuid()) != data) {
+                        AtlantisLogger.debug("Skipped the save of deleted instance of {} for file {}", config.name(), data.identifier());
+                        result.complete(false);
+                        return;
+                    }
+                    this.deletedFiles.remove(path);
+                }
                 if (!output.getParentFile().exists()) {
                     if (output.getParentFile().mkdirs()) {
                         AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Creating new directories for {}", config.name());
@@ -493,7 +504,8 @@ public class Flatfile implements Storage {
 
     /**
      * Removes the data instance from memory and moves its file to the error bin. This runs on
-     * {@link Atlantis#THREAD_POOL}.
+     * {@link Atlantis#THREAD_POOL}, and holds the lock of the file, so a write cannot run at the same time. Later
+     * writes of the instance do nothing, unless the instance is put in memory again.
      *
      * @param config the config of the data
      * @param data the data instance to delete, or {@code null}
@@ -508,17 +520,23 @@ public class Flatfile implements Storage {
             return result;
         }
         Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, null, "delete an instance of " + config.name(), () -> {
+            var output = this.resolveFile(config, data);
+            var lock = Flatfile.lockOf(output);
+            lock.lock();
             try {
                 var removed = config.uuidDataMap().remove(data.uuid());
                 config.filenameDataMap().remove(config.filename((Data) data));
                 if (data instanceof NamedData namedData) {
                     config.nameDataMap().remove(namedData.name());
                 }
-                this.deleteFile(config, this.resolveFile(config, data));
+                this.deletedFiles.add(output.getAbsolutePath());
+                this.deleteFile(config, output);
                 result.complete(removed);
             } catch (Exception e) {
                 AtlantisLogger.error("Failed to delete {} for file {}: {}", config.name(), this.file.getName(), e.getMessage());
                 result.complete(null);
+            } finally {
+                lock.unlock();
             }
         }));
         return result;
@@ -676,7 +694,7 @@ public class Flatfile implements Storage {
     }
 
     /**
-     * Moves the file to the error bin on {@link Atlantis#THREAD_POOL}.
+     * Moves the file to the error bin.
      *
      * @param config the config of the data
      * @param file the file to delete
@@ -687,13 +705,11 @@ public class Flatfile implements Storage {
             return;
         }
         if (file.isFile()) {
-            Atlantis.THREAD_POOL.submit(() -> {
-                if (this.moveToBin(config, file)) {
-                    AtlantisLogger.debug("Deleted instance of {} {}", config.name(), file.getName());
-                } else {
-                    AtlantisLogger.error("Failed to delete instance of {} {}", config.name(), file.getName());
-                }
-            });
+            if (this.moveToBin(config, file)) {
+                AtlantisLogger.debug("Deleted instance of {} {}", config.name(), file.getName());
+            } else {
+                AtlantisLogger.error("Failed to delete instance of {} {}", config.name(), file.getName());
+            }
         }
     }
 
