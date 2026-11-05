@@ -61,6 +61,37 @@ class ProcessorUtilsTest {
     }
 
     /**
+     * Checks that a six-digit color has an alpha of 1, and that the argument array does not change.
+     */
+    @Test
+    void sixDigitColorsHaveFullAlpha() {
+        var stack = new ItemStack(Items.STONE);
+        var kv = new String[]{"color", "FF8000"};
+
+        ProcessorUtils.colorValue(kv, stack, "r", "g", "b", "a", "color");
+
+        assertThat(tag(stack).getFloat("r")).isEqualTo(1F);
+        assertThat(tag(stack).getFloat("g")).isCloseTo(128 / 255F, within(0.001F));
+        assertThat(tag(stack).getFloat("b")).isEqualTo(0F);
+        assertThat(tag(stack).getFloat("a")).isEqualTo(1F);
+        assertThat(kv[1]).isEqualTo("FF8000");
+    }
+
+    /**
+     * Checks that an eight-digit color is read as {@code AARRGGBB}.
+     */
+    @Test
+    void eightDigitColorsHaveTheirAlpha() {
+        var stack = new ItemStack(Items.STONE);
+
+        ProcessorUtils.colorValue(new String[]{"color", "#80FF0000"}, stack, "r", "g", "b", "a", "color");
+
+        assertThat(tag(stack).getFloat("a")).isCloseTo(128 / 255F, within(0.001F));
+        assertThat(tag(stack).getFloat("r")).isEqualTo(1F);
+        assertThat(tag(stack).getFloat("g")).isEqualTo(0F);
+    }
+
+    /**
      * Gets the custom data tag of the stack.
      *
      * @param stack the stack
