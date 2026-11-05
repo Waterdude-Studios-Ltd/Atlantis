@@ -326,8 +326,8 @@ public class Redis implements Storage {
     }
 
     /**
-     * Removes the data instance from the UUID, file name and name maps of the config on
-     * {@link Atlantis#THREAD_POOL}.
+     * Removes the data instance from memory on {@link Atlantis#THREAD_POOL}. The time of the delete becomes the
+     * timestamp of the instance, so that older {@code JSON} messages cannot put it back.
      *
      * @param config the config of the data
      * @param data the data instance to delete
@@ -343,13 +343,12 @@ public class Redis implements Storage {
         }
         Atlantis.THREAD_POOL.submit(() -> {
             try {
-                var removed = config.uuidDataMap().remove(data.uuid());
-                config.filenameDataMap().remove(config.filename((Data) data));
-                if (data instanceof NamedData namedData) {
-                    config.nameDataMap().remove(namedData.name());
-                }
+                var now = System.currentTimeMillis();
+                this.timestamps.merge(data.uuid(), now, Math::max);
+                var removed = config.uuidDataMap().get(data.uuid());
+                config.evict(removed != null ? removed : data);
                 if (sendMessage) {
-                    this.publish(Message.DEL.prepare(this, data.uuid()));
+                    this.publish(Message.DEL.prepare(this, data.uuid()) + " " + now);
                 }
                 result.complete(removed);
             } catch (Exception e) {
@@ -474,6 +473,17 @@ public class Redis implements Storage {
                 config.container().set(config, instance);
             }
         }
+    }
+
+    /**
+     * Removes the instance from memory, without a message to the other servers.
+     *
+     * @param data the instance to remove
+     * @param <T> the configuration type
+     */
+    @SuppressWarnings("unchecked")
+    private <T extends Configuration> void evict(Configuration data) {
+        ((Config<T>) this.config).evict((T) data);
     }
 
     /**
@@ -612,7 +622,13 @@ public class Redis implements Storage {
         }),
         DEL((redis, uuid, ack, msg) -> {
             if (!uuid.equals(redis.uuid)) {
-                redis.deleteFromUUID(redis.config, ack, false);
+                var args = msg.split(" ");
+                var timestamp = args.length > 3 ? Long.parseLong(args[3]) : System.currentTimeMillis();
+                redis.timestamps.merge(ack, timestamp, Math::max);
+                var data = redis.config.uuidDataMap().get(ack);
+                if (data != null) {
+                    redis.evict(data);
+                }
             }
         }),
         ACK((redis, uuid, ack, msg) -> {
