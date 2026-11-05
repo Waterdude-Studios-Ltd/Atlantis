@@ -74,7 +74,7 @@ public final class PlayerReference {
     private PlayerReference(UUID uuid) {
         this.optional = Optional.of(this);
         this.uuid = Lazy.of(() -> Optional.of(uuid));
-        this.name = ResettableLazy.of(() -> Optional.of(UUIDNameCache.get(uuid)));
+        this.name = ResettableLazy.of(() -> Optional.of(UUIDNameCache.get(uuid)).filter(name -> !name.isEmpty()));
         this.entity = ResettableLazy.of(() -> {
             var known = this.known;
             if (known != null && !known.isRemoved()) {
@@ -168,8 +168,8 @@ public final class PlayerReference {
     }
 
     /**
-     * @return the name from the name cache. Empty when the name is not in the cache. The value stays the same until
-     *     {@link #reset()}.
+     * @return the name from the name cache, or {@code "?"} when the name is not in the cache. The value stays the same
+     *     until {@link #reset()}.
      */
     public String name() {
         return this.name.get().orElse("?");

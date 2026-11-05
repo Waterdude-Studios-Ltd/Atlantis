@@ -117,6 +117,26 @@ final class ConfigTestSupport {
     }
 
     /**
+     * Registers a configuration class under the given mod, at the given path.
+     *
+     * @param mod the mod ID
+     * @param clazz the configuration class
+     * @param path the path of the config
+     * @param storage the storage of the config
+     * @param <T> the type of the configuration
+     * @return the registered config
+     * @throws AssertionError if the class cannot be created
+     */
+    static <T extends Configuration> Config<T> registerFor(String mod, Class<T> clazz, String path, Storage storage) {
+        try {
+            AtlantisConfig.register(mod, path, clazz, clazz.getConstructor().newInstance(), storage, false, false, false, LoadOrder.NORMAL);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+        return AtlantisConfig.of(mod).config(clazz.getCanonicalName());
+    }
+
+    /**
      * Registers a config at the given path under the test mod, and returns it.
      *
      * @param clazz the configuration class. It must have a public no-argument constructor.
