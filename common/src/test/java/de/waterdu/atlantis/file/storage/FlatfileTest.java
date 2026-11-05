@@ -546,6 +546,22 @@ class FlatfileTest {
         }
 
         /**
+         * Checks that a read by UUID runs on the calling thread, so that a caller that waits for it cannot wait for a
+         * thread that waits for the caller.
+         *
+         * @throws InterruptedException if the wait for the write is interrupted
+         */
+        @Test
+        void aReadRunsOnTheCallingThread() throws InterruptedException {
+            var config = StorageTestConfigs.data(new Flatfile());
+            var data = StorageTestConfigs.newData(3);
+            await(config.storage().writeSpecific(config, data));
+            config.clearAll();
+
+            assertThat(config.storage().readFromUUID(config, data.uuid()).isDone()).isTrue();
+        }
+
+        /**
          * Checks that a read by UUID that starts on a thread of {@link Atlantis#THREAD_POOL} runs directly, so that a
          * pool task that waits for it cannot block the pool.
          *

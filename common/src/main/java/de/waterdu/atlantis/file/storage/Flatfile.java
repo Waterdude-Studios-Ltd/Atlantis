@@ -479,8 +479,9 @@ public class Flatfile implements Storage {
 
     /**
      * Reads the file named after the UUID in the data directory or its subdirectories, and puts the instance in
-     * memory. A file that fails to read is marked as invalid. The read runs on {@link Atlantis#THREAD_POOL}, or directly
-     * when the caller is already on that pool.
+     * memory. A file that fails to read is marked as invalid. The read runs on the calling thread, because callers
+     * such as {@link Config#now} wait for it, and a read on the thread pool could then wait for a thread that waits for
+     * it.
      *
      * @param config the config of the data
      * @param uuid the UUID of the instance
@@ -499,7 +500,7 @@ public class Flatfile implements Storage {
      * Reads the file named after the name in the data directory or its subdirectories, and puts the instance in
      * memory. If there is no such file, it searches every data file for an instance with the name, because files are
      * named after {@link Configuration#identifier()}. A file that fails to read is marked as invalid. The read runs on
-     * {@link Atlantis#THREAD_POOL}.
+     * the calling thread.
      *
      * @param config the config of the data
      * @param name the name of the instance
@@ -515,8 +516,8 @@ public class Flatfile implements Storage {
     }
 
     /**
-     * Searches every data file in the directory and its subdirectories for a named instance with the given name, on
-     * {@link Atlantis#THREAD_POOL}. It puts the instance in memory. Files that fail to read are skipped.
+     * Searches every data file in the directory and its subdirectories for a named instance with the given name, on the
+     * calling thread. It puts the instance in memory. Files that fail to read are skipped.
      *
      * @param config the config of the data
      * @param name the name of the instance
@@ -525,10 +526,10 @@ public class Flatfile implements Storage {
      */
     private <T extends Configuration> CompletableFuture<T> findByName(Config<T> config, String name) {
         var result = new CompletableFuture<T>();
-        Flatfile.runOnPool(StorageTasks.guarded(result, null, "find an instance of " + config.name(), () -> {
+        StorageTasks.guarded(result, null, "find an instance of " + config.name(), () -> {
             var found = this.findByName(config, this.file, name);
             result.complete(found == null ? null : StorageTasks.putAndGetLoaded(config, found));
-        }));
+        }).run();
         return result;
     }
 
@@ -574,8 +575,8 @@ public class Flatfile implements Storage {
     }
 
     /**
-     * Finds the data file with the given base name and reads it on {@link Atlantis#THREAD_POOL}. It puts the
-     * instance in memory, and marks a file that fails to read as invalid.
+     * Finds the data file with the given base name and reads it on the calling thread. It puts the instance in memory,
+     * and marks a file that fails to read as invalid.
      *
      * @param config the config of the data
      * @param baseName the file name without the data file extension
@@ -584,7 +585,7 @@ public class Flatfile implements Storage {
      */
     private <T extends Configuration> CompletableFuture<T> readOne(Config<T> config, String baseName) {
         var result = new CompletableFuture<T>();
-        Flatfile.runOnPool(StorageTasks.guarded(result, null, "read an instance of " + config.name(), () -> {
+        StorageTasks.guarded(result, null, "read an instance of " + config.name(), () -> {
             var file = Flatfile.findDataFile(this.file, baseName + config.dataFileExtension());
             if (file == null) {
                 result.complete(null);
@@ -600,22 +601,8 @@ public class Flatfile implements Storage {
                 this.markAsError(config, file);
                 result.complete(null);
             }
-        }));
+        }).run();
         return result;
-    }
-
-    /**
-     * Runs the read on {@link Atlantis#THREAD_POOL}. On a thread of that pool, it runs the read directly, so that a
-     * task that waits for the read cannot block the pool.
-     *
-     * @param read the read to run
-     */
-    private static void runOnPool(Runnable read) {
-        if (Atlantis.THREAD_POOL.isPoolThread()) {
-            read.run();
-        } else {
-            Atlantis.THREAD_POOL.submit(read);
-        }
     }
 
     /**
