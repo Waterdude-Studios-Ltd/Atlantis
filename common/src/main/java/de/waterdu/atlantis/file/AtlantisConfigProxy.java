@@ -334,7 +334,7 @@ public final class AtlantisConfigProxy {
 
         /**
          * Loads player data from storage if it is not in memory. If there is none, puts and saves the instance from
-         * {@code orElse}.
+         * {@code orElse}. If another instance was put in the meantime, it gives that instance instead.
          *
          * @param clazz the player data class
          * @param uuid the UUID of the player
@@ -344,11 +344,13 @@ public final class AtlantisConfigProxy {
          */
         public <T extends Configuration> CompletableFuture<T> getForOrPut(Class<T> clazz, UUID uuid, Supplier<T> orElse) {
             var config = this.config(clazz);
-            return this.config(clazz).get(AtlantisConfig.copyUUID(uuid)).thenApply(instance -> {
+            return config.get(AtlantisConfig.copyUUID(uuid)).thenApply(instance -> {
                 if (instance == null) {
-                    instance = orElse.get();
-                    config.put(instance);
-                    instance.save();
+                    var created = orElse.get();
+                    instance = config.putIfAbsent(created);
+                    if (instance == created) {
+                        instance.save();
+                    }
                 }
                 return instance;
             });

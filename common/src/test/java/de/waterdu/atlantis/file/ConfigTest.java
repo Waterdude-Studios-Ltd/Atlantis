@@ -49,6 +49,21 @@ class ConfigTest {
     }
 
     /**
+     * Checks that {@link Config#putIfAbsent} keeps an instance that is already in memory and gives it back.
+     */
+    @Test
+    void putIfAbsentKeepsTheInstanceInMemory() {
+        var config = register(SampleData.class, new Volatile());
+        var first = StorageTestConfigs.newData(1);
+        var second = new SampleData(first.uuid(), 2);
+
+        assertThat(config.putIfAbsent(first)).isSameAs(first);
+        assertThat(config.putIfAbsent(second)).isSameAs(first);
+
+        assertThat(config.uuidDataMap().get(first.uuid())).isSameAs(first);
+    }
+
+    /**
      * Checks that an AON config reports {@link FileExtensions#AON} as its data file extension.
      */
     @Test

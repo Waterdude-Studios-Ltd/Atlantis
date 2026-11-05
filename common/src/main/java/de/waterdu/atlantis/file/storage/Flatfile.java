@@ -526,10 +526,7 @@ public class Flatfile implements Storage {
         var result = new CompletableFuture<T>();
         Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, null, "find an instance of " + config.name(), () -> {
             var found = this.findByName(config, this.file, name);
-            if (found != null) {
-                config.putUnsafe(found, false);
-            }
-            result.complete(found);
+            result.complete(found == null ? null : StorageTasks.putAndGetLoaded(config, found));
         }));
         return result;
     }
@@ -596,10 +593,7 @@ public class Flatfile implements Storage {
                  var ir = new InputStreamReader(fs, StandardCharsets.UTF_8);
                  var br = new BufferedReader(ir)) {
                 var in = config.gson().fromJson(br, config.classes().getConfigurationClass());
-                if (in != null) {
-                    config.putUnsafe(in, false);
-                }
-                result.complete(in);
+                result.complete(in == null ? null : StorageTasks.putAndGetLoaded(config, in));
             } catch (Exception e) {
                 AtlantisLogger.error("Failed to read {} for file {}: {}", config.name(), file.getName(), e.getMessage());
                 this.markAsError(config, file);

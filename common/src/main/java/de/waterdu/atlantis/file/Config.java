@@ -531,6 +531,28 @@ public class Config<T extends Configuration> {
     }
 
     /**
+     * Puts the instance in memory, unless an instance with the same UUID is already there. A put listener can stop
+     * it.
+     *
+     * @param data the instance to put. Its class must be exactly the data class.
+     * @return the instance that is in memory after the call, which is the existing instance if there is one, or
+     *     {@code data} if it was put or could not be put
+     */
+    public T putIfAbsent(T data) {
+        this.lock.lock();
+        try {
+            var existing = this.uuidDataMap.get(((Data) data).uuid());
+            if (existing != null) {
+                return existing;
+            }
+            this.put(data);
+            return data;
+        } finally {
+            this.lock.unlock();
+        }
+    }
+
+    /**
      * Puts the instance in memory and replaces an instance that has the same UUID. A put listener can stop it.
      *
      * @return {@code false} if the class of the instance is not exactly the data class
