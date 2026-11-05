@@ -31,7 +31,6 @@ import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.item.enchantment.ItemEnchantments;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Blocks;
 
 import org.jspecify.annotations.Nullable;
 import java.util.ArrayList;
@@ -51,7 +50,6 @@ public final class ItemUtils {
 
     private static final String TAG_TOOLTIP = "tooltip";
     private static final Map<ResourceLocation, Optional<Item>> ITEMS = new HashMap<>();
-    private static final Map<ResourceLocation, Optional<Block>> BLOCKS = new HashMap<>();
     private static final Lazy<ItemEnchantments> DUMMY_ENCHANTMENT = Lazy.of(() -> {
         var mutable = new ItemEnchantments.Mutable(ItemEnchantments.EMPTY);
         mutable.set(Enchantments.INFINITY.holder(), 1);
@@ -161,53 +159,6 @@ public final class ItemUtils {
             return Optional.empty();
         }
         return ITEMS.computeIfAbsent(location, k -> Optional.of(item));
-    }
-
-
-    /**
-     * Gets the block with the ID. Air counts as no block.
-     *
-     * @param block the ID of the block
-     * @return the block, or empty if the ID is not valid, not registered or air
-     */
-    public static Optional<Block> getBlock(String block) {
-        return ItemUtils.getBlock(block, true);
-    }
-
-    /**
-     * Gets the block with the ID.
-     *
-     * @param block the ID of the block
-     * @param airIsNull {@code true} to return empty for air
-     * @return the block, or empty if the ID is not valid or not registered
-     */
-    public static Optional<Block> getBlock(String block, boolean airIsNull) {
-        return ItemUtils.getBlock(ResourceLocation.tryParse(block), airIsNull);
-    }
-
-    /**
-     * Gets the block with the ID. Air counts as no block.
-     *
-     * @param location the ID of the block
-     * @return the block, or empty if the ID is {@code null}, not registered or air
-     */
-    public static Optional<Block> getBlock(ResourceLocation location) {
-        return ItemUtils.getBlock(location, true);
-    }
-
-    /**
-     * Gets the block with the ID and caches it.
-     *
-     * @param location the ID of the block, or {@code null}
-     * @param airIsNull {@code true} to return empty for air
-     * @return the block, or empty if the ID is {@code null} or not registered
-     */
-    public static Optional<Block> getBlock(ResourceLocation location, boolean airIsNull) {
-        var block = location == null ? null : Registries.BLOCK.registryFromRegistryKey().getOptional(location).orElse(null);
-        if (block == null || (airIsNull && block == Blocks.AIR)) {
-            return Optional.empty();
-        }
-        return BLOCKS.computeIfAbsent(location, k -> Optional.of(block));
     }
 
     /**
