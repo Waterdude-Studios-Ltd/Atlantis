@@ -70,6 +70,17 @@ class NumberListTypeAdapterTest {
     }
 
     /**
+     * Checks that negative values and negative ranges parse, and that they round-trip.
+     */
+    @Test
+    void negativeValuesAndRangesParse() {
+        var list = NumberListTypeAdapter.INTEGER.deserialize(new JsonPrimitive("-5, -3--1, 2"), NumberListTypeAdapter.INTEGER.type(), null);
+
+        assertThat(list).containsExactly(-5, -3, -2, -1, 2);
+        assertThat(NumberListTypeAdapter.INTEGER.serialize(list, NumberListTypeAdapter.INTEGER.type(), null).getAsString()).isEqualTo("-5,-3--1,2");
+    }
+
+    /**
      * Checks that a JSON array parses into a list that is not a {@link CompactJsonArrayList}.
      */
     @Test
