@@ -60,15 +60,15 @@ public class Flatfile implements Storage {
     }
 
     /**
-     * Sets the file of the config if {@code path} has a file extension. If not, it sets and creates the directory of
-     * the data. For AON configs, it also keeps the old JSON file so that a new AON file can take its content.
+     * Sets and creates the directory of the data, or sets the file of the configuration and creates its parent
+     * directories. For AON configs, it also keeps the old JSON file so that a new AON file can take its content.
      *
      * @param config the config that uses this storage
      * @param modId the ID of the mod that owns the config
      * @param key the key of the config
      * @param path the path of the file or directory, relative to the directory of the mod
      * @param gson the Gson instance of the config
-     * @param configuration the default configuration instance
+     * @param configuration the default configuration instance. If it is {@link Data}, the path is a directory.
      * @param classes the classes of the config
      * @param <T> the configuration type
      */
@@ -83,17 +83,31 @@ public class Flatfile implements Storage {
             ClassHolder<T> classes
     ) {
         this.config = config;
-        if (path.contains(".")) {
-            this.file = new File(AtlantisConfig.dirOf(modId), path);
-            if (config.isAON()) {
-                this.jsonFile = new File(AtlantisConfig.dirOf(modId), path.split("\\.")[0] + FileExtensions.JSON);
-            }
-        } else {
-            this.file = new File(AtlantisConfig.dirOf(modId) + File.separator + path);
-            if (this.file.mkdir()) {
+        this.file = new File(AtlantisConfig.dirOf(modId), path);
+        if (configuration instanceof Data) {
+            if (this.file.mkdirs()) {
                 AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Creating new directory for {}", config.name());
             }
+        } else {
+            var parent = this.file.getParentFile();
+            if (parent != null && parent.mkdirs()) {
+                AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Creating new directory for {}", config.name());
+            }
+            if (config.isAON()) {
+                this.jsonFile = new File(parent, Flatfile.withoutExtension(this.file.getName()) + FileExtensions.JSON);
+            }
         }
+    }
+
+    /**
+     * Removes the file extension from the file name. The extension is the part from the last dot.
+     *
+     * @param name the file name
+     * @return the name without its extension, or the same name if it has no extension
+     */
+    static String withoutExtension(String name) {
+        var dot = name.lastIndexOf('.');
+        return dot > 0 ? name.substring(0, dot) : name;
     }
 
     /**

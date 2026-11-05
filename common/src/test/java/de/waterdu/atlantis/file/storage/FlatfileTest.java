@@ -742,6 +742,68 @@ class FlatfileTest {
     }
 
     /**
+     * Tests how {@link Flatfile#init} turns a path into a file or a directory.
+     */
+    @Nested
+    @MinecraftBootstrapped
+    @ExtendWith(AtlantisTestEnvironment.class)
+    class InitPaths {
+
+        /**
+         * Checks that a data path with a dot is a directory, not a file.
+         *
+         * @throws InterruptedException if the wait for the write is interrupted
+         */
+        @Test
+        void aDataPathWithADotIsADirectory() throws InterruptedException {
+            var config = StorageTestConfigs.register(ConfigFixtures.SampleData.class, "players.v2", new Flatfile());
+            var data = StorageTestConfigs.newData(1);
+
+            assertThat(await(config.storage().writeSpecific(config, data))).isTrue();
+
+            assertThat(modDir().resolve("players.v2")).isDirectory();
+            assertThat(modDir().resolve("players.v2").resolve(data.uuid() + ".json")).exists();
+        }
+
+        /**
+         * Checks that every directory of a nested data path is created.
+         */
+        @Test
+        void aNestedDataPathIsCreated() {
+            StorageTestConfigs.register(ConfigFixtures.SampleData.class, "nested/deeper/players", new Flatfile());
+
+            assertThat(modDir().resolve("nested/deeper/players")).isDirectory();
+        }
+
+        /**
+         * Checks that an AON config in a directory with a dot finds its old JSON file.
+         *
+         * @throws IOException if the JSON file cannot be written
+         */
+        @Test
+        void aonMigrationWorksInADirectoryWithADot() throws IOException {
+            Files.createDirectories(modDir().resolve("dir.v1"));
+            Files.writeString(modDir().resolve("dir.v1/commented.json"), "{\"count\": 7}");
+            var config = StorageTestConfigs.registerAon(ConfigFixtures.SampleAon.class, "dir.v1/commented.aon", new Flatfile());
+
+            assertThat(await(config.read())).isTrue();
+
+            assertThat(StorageTestConfigs.count(config.get())).isEqualTo(7);
+        }
+
+        /**
+         * Checks that only the extension of the last path segment is removed.
+         */
+        @Test
+        void onlyTheLastExtensionIsRemoved() {
+            assertThat(Flatfile.withoutExtension("commented.aon")).isEqualTo("commented");
+            assertThat(Flatfile.withoutExtension("a.b.aon")).isEqualTo("a.b");
+            assertThat(Flatfile.withoutExtension("plain")).isEqualTo("plain");
+            assertThat(Flatfile.withoutExtension(".hidden")).isEqualTo(".hidden");
+        }
+    }
+
+    /**
      * Holds a field that Gson cannot serialize, because its adapter throws an error.
      */
     static class UnwritableData extends ConfigFixtures.SampleData {

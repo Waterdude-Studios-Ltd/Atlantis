@@ -74,6 +74,19 @@ public final class StorageTestConfigs {
     }
 
     /**
+     * Registers any configuration class under the test mod as AON, at the given path.
+     *
+     * @param clazz the configuration class
+     * @param path the path of the file or directory, relative to the directory of the test mod
+     * @param storage the storage of the config
+     * @param <T> the configuration type
+     * @return the registered config
+     */
+    public static <T extends Configuration> Config<T> registerAon(Class<T> clazz, String path, Storage storage) {
+        return ConfigTestSupport.register(clazz, path, storage, false, true);
+    }
+
+    /**
      * Creates {@link SampleData} with a random UUID.
      *
      * @param value the value of the data
