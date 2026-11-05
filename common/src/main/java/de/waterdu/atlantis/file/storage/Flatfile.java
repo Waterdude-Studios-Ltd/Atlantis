@@ -238,12 +238,12 @@ public class Flatfile implements Storage {
                     }
                 }
 
-                if (output.createNewFile()) {
-                    AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Creating new instance of {} for file {}", config.name(), data.identifier());
-                }
-
+                var isNew = !output.exists();
                 var temp = Flatfile.writeTemp(output, config.gson().toJson(data));
                 if (Flatfile.replace(temp, output)) {
+                    if (isNew) {
+                        AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Creating new instance of {} for file {}", config.name(), data.identifier());
+                    }
                     result.complete(true);
                 } else {
                     Files.deleteIfExists(temp.toPath());
@@ -336,8 +336,11 @@ public class Flatfile implements Storage {
             var description = "read " + config.name();
             Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, description, () -> this.readAll(config, this.file, filenames).whenComplete((r, err) -> StorageTasks.guarded(result, false, description, () -> {
                 this.cleanFolder(config, this.file);
-                AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully read {}", config.name());
-                result.complete(true);
+                var success = Boolean.TRUE.equals(r);
+                if (success) {
+                    AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully read {}", config.name());
+                }
+                result.complete(success);
             }).run())));
         } else {
             Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "read " + config.name(), () -> {
@@ -533,7 +536,7 @@ public class Flatfile implements Storage {
                 this.deleteFile(config, output);
                 result.complete(removed);
             } catch (Exception e) {
-                AtlantisLogger.error("Failed to delete {} for file {}: {}", config.name(), this.file.getName(), e.getMessage());
+                AtlantisLogger.error("Failed to delete {} for file {}: {}", config.name(), data.identifier(), e.getMessage());
                 result.complete(null);
             } finally {
                 lock.unlock();

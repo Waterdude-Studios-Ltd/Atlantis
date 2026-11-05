@@ -320,6 +320,21 @@ class FlatfileTest {
         }
 
         /**
+         * Checks that a failed first write of an instance leaves no empty file behind.
+         *
+         * @throws InterruptedException if the wait for the write is interrupted
+         */
+        @Test
+        void aFailedFirstWriteLeavesNoEmptyFile() throws InterruptedException {
+            var config = StorageTestConfigs.data(new Flatfile());
+            var data = new UnwritableData();
+
+            assertThat(await(config.storage().writeSpecific(config, data))).isFalse();
+
+            assertThat(file(data.uuid().toString())).doesNotExist();
+        }
+
+        /**
          * Checks that a full write puts every instance in its file.
          */
         @Test
