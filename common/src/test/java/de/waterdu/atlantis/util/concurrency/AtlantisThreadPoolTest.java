@@ -140,6 +140,30 @@ class AtlantisThreadPoolTest {
     }
 
     /**
+     * Checks that canceling the future of {@link AtlantisThreadPool#repeatUntilComplete} after the first call stops
+     * the repetition.
+     *
+     * @throws Exception if the wait is interrupted
+     */
+    @Test
+    void cancellingTheFutureOfRepeatUntilCompleteStopsIt() throws Exception {
+        var calls = new AtomicInteger();
+        var first = new CountDownLatch(1);
+
+        var future = this.pool().repeatUntilComplete(() -> {
+            calls.incrementAndGet();
+            first.countDown();
+            return false;
+        }, 5);
+        assertThat(first.await(5, TimeUnit.SECONDS)).isTrue();
+        future.cancel(false);
+        var afterCancel = calls.get();
+        Thread.sleep(100);
+
+        assertThat(calls.get()).isLessThanOrEqualTo(afterCancel + 1);
+    }
+
+    /**
      * Checks that {@link AtlantisThreadPool#repeatUntilComplete} stops after the task throws.
      */
     @Test
