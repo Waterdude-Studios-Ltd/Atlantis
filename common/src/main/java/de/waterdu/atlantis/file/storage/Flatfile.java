@@ -42,6 +42,7 @@ public class Flatfile implements Storage {
 
     private static final String INVALID_EXT = ".invalid";
     private static final String BACKUP_EXT = ".backup";
+    private static final String TEMP_EXT = ".temp";
 
     private File file;
     private File jsonFile = null;
@@ -221,7 +222,7 @@ public class Flatfile implements Storage {
                     }
                 }
 
-                var temp = new File(output.getPath() + ".temp");
+                var temp = new File(output.getPath() + TEMP_EXT);
 
                 if (!this.checkTempFile(config, data, temp)) {
                     return;
@@ -377,8 +378,9 @@ public class Flatfile implements Storage {
     }
 
     /**
-     * Reads every data file in the directory and its subdirectories and puts the instances in memory. It skips hidden
-     * and invalid files. If {@code names} is not empty, it writes again each instance whose file name is not in it.
+     * Reads every data file in the directory and its subdirectories and puts the instances in memory. It skips hidden,
+     * invalid and temporary files. If {@code names} is not empty, it writes again each instance whose file name is not
+     * in it.
      *
      * @param config the config to read
      * @param dir the directory to read
@@ -397,7 +399,7 @@ public class Flatfile implements Storage {
         if (dirs != null) {
             for (final var toRead : dirs) {
                 if (toRead != null) {
-                    if (toRead.isFile() && !toRead.getName().startsWith(".") && !toRead.getName().endsWith(INVALID_EXT)) {
+                    if (toRead.isFile() && !toRead.getName().startsWith(".") && !toRead.getName().endsWith(INVALID_EXT) && !toRead.getName().endsWith(TEMP_EXT)) {
                         try {
                             if (this.isServerAlive()) {
                                 try (var fs = new FileInputStream(toRead);

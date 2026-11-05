@@ -417,6 +417,29 @@ class FlatfileTest {
         }
 
         /**
+         * Checks that a full read ignores a stale temporary file, so that an instance without a real file is not
+         * loaded from it.
+         *
+         * @throws IOException if the file cannot be written
+         * @throws InterruptedException if the wait for the write is interrupted
+         */
+        @Test
+        void staleTemporaryFileIsNotReadAsData() throws IOException, InterruptedException {
+            var config = StorageTestConfigs.data(new Flatfile());
+            var kept = StorageTestConfigs.newData(1);
+            var stale = StorageTestConfigs.newData(9);
+            await(config.storage().writeSpecific(config, kept));
+            await(config.storage().writeSpecific(config, stale));
+            var temp = dir().resolve(stale.uuid() + ".json.temp");
+            Files.move(file(stale.uuid().toString()), temp);
+
+            assertThat(await(config.read())).isTrue();
+
+            assertThat(config.all()).containsExactly(kept);
+            assertThat(temp).exists();
+        }
+
+        /**
          * Checks that a remove moves the file of the instance to the {@code bin} directory of Atlantis.
          *
          * @throws InterruptedException if the wait for the write is interrupted
