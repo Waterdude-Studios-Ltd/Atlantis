@@ -38,27 +38,37 @@ public final class ReflectionUtils {
     }
 
     /**
-     * Also initializes the class if it exists.
+     * Checks if the class exists, without initializing it.
+     *
+     * @param classpath the binary name of the class
+     * @return {@code true} if the class loader of Atlantis can load the class
      */
     public static boolean doesClassExist(String classpath) {
         try {
-            Class.forName(classpath);
+            Class.forName(classpath, false, ReflectionUtils.class.getClassLoader());
             return true;
-        } catch (ClassNotFoundException e) {
+        } catch (ClassNotFoundException | LinkageError e) {
             AtlantisLogger.warn("Class not found: " + classpath, e);
             return false;
         }
     }
 
     /**
-     * @return the result, or {@code null} if the method is not accessible or throws
+     * Invokes the method and catches the errors of the call.
+     *
+     * @param method the method to invoke
+     * @param object the object to invoke the method on, or {@code null} for a static method
+     * @param args the arguments of the call
+     * @param <T> the type of the result
+     * @return the result, or {@code null} if the method is not accessible, the arguments do not match, or the
+     *     method throws
      */
     @SuppressWarnings("unchecked")
     public static <T> T invokeSafely(Method method, Object object, Object... args) {
         try {
             return (T) method.invoke(object, args);
-        } catch (ClassCastException | IllegalAccessException | InvocationTargetException e) {
-            AtlantisLogger.warn("Failed to invoke method " + method.getName() + " on " + object.getClass().getSimpleName(), e);
+        } catch (ClassCastException | IllegalAccessException | IllegalArgumentException | NullPointerException | InvocationTargetException e) {
+            AtlantisLogger.warn("Failed to invoke method " + method.getName() + " of " + method.getDeclaringClass().getSimpleName(), e);
             return null;
         }
     }

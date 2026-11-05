@@ -44,6 +44,24 @@ class ReflectionUtilsTest {
     }
 
     /**
+     * Fails to initialize, so that a test can tell if a lookup initializes it.
+     */
+    @SuppressWarnings("unused")
+    private static final class FailsToInitialize {
+
+        static {
+            if (Boolean.TRUE) {
+                throw new IllegalStateException("expected");
+            }
+        }
+
+        /**
+         * Prevents instantiation.
+         */
+        private FailsToInitialize() {}
+    }
+
+    /**
      * Checks that {@link ReflectionUtils#getTypeForField} returns the full generic type of plain, primitive,
      * parameterized and generic array fields.
      */
@@ -79,5 +97,29 @@ class ReflectionUtilsTest {
 
         assertThat(greeting).isEqualTo("hi water");
         assertThat(failed).isNull();
+    }
+
+    /**
+     * Checks that {@link ReflectionUtils#doesClassExist} does not initialize the class, so a class with a failing
+     * initializer still exists.
+     */
+    @Test
+    void doesClassExistDoesNotInitializeTheClass() {
+        assertThat(ReflectionUtils.doesClassExist(FailsToInitialize.class.getName())).isTrue();
+    }
+
+    /**
+     * Checks that {@link ReflectionUtils#invokeSafely} returns {@code null} for arguments that do not match the
+     * method, and for a static call on an instance method.
+     */
+    @Test
+    void invokeSafelyReturnsNullForBadArguments() throws NoSuchMethodException {
+        var greet = Fields.class.getMethod("greet", String.class);
+
+        Object wrongType = ReflectionUtils.invokeSafely(greet, new Fields(), 5);
+        Object noTarget = ReflectionUtils.invokeSafely(greet, null, "water");
+
+        assertThat(wrongType).isNull();
+        assertThat(noTarget).isNull();
     }
 }
