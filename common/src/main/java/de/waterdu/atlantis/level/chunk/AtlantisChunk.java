@@ -84,16 +84,33 @@ public final class AtlantisChunk {
     }
 
     /**
-     * Unloads the chunk, runs {@code task}, then loads the chunk again and stores it again if it was stored.
-     * The setters use this, so the chunk is force-loaded after a setter even if it was not before.
+     * Checks if the level of the chunk force-loads it.
+     *
+     * @return {@code true} if the chunk is force-loaded
+     */
+    public boolean isForced() {
+        return this.level.get().getForcedChunks().contains(ChunkPos.asLong(this.x, this.z));
+    }
+
+    /**
+     * Unloads the chunk, runs {@code task}, then loads the chunk again if it was force-loaded, and stores it again if
+     * it was stored. The setters use this, so a chunk that was not force-loaded before a setter is not force-loaded
+     * after it.
+     *
+     * @param task changes the chunk
      */
     public void update(Runnable task) {
         var chunks = AtlantisChunkStorage.getInstance();
         var permanent = chunks.permanentChunks().contains(this);
         var stored = permanent || chunks.transientChunks().contains(this);
-        this.unload();
+        var forced = this.isForced();
+        if (stored || forced) {
+            this.unload();
+        }
         task.run();
-        this.load();
+        if (forced) {
+            this.load();
+        }
         if (stored) {
             chunks.addChunk(this, permanent);
         }

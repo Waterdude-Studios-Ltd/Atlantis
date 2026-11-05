@@ -128,6 +128,27 @@ public final class ChunkLoaderGameTest {
     }
 
     /**
+     * Checks that changing the coordinates of a chunk that was not force-loaded does not force-load it.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void settersOfAnUnforcedChunkDoNotForceIt(GameTestHelper helper) {
+        var chunk = chunk(helper, 7, 0);
+
+        chunk.setX(chunk.x() + 1);
+        chunk.setZ(chunk.z() + 1);
+
+        try {
+            assertForced(helper, chunk.pos(), false);
+            helper.assertFalse(chunk.isForced(), "isForced");
+        } finally {
+            AtlantisChunkLoader.unload(chunk);
+        }
+        helper.succeed();
+    }
+
+    /**
      * Checks that {@link AtlantisChunkLoader#setup} releases and removes the transient chunks, but keeps the permanent
      * chunk forced and stored.
      *
