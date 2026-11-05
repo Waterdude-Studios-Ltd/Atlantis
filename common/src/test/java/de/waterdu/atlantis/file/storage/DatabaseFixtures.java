@@ -335,4 +335,9 @@ final class DatabaseFixtures {
      * The same data under a second config. It represents another server on the same Redis channel.
      */
     public static class RedisReplica extends RedisRecord {}
+
+    /**
+     * Holds the same data as {@link RedisRecord} for a third server on the same channel.
+     */
+    public static class RedisLateJoiner extends RedisRecord {}
 }

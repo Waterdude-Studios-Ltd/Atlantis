@@ -52,7 +52,6 @@ public class Redis implements Storage {
     private final StatefulRedisPubSubConnection<String, String> pub; // out
 
     private final Map<UUID, Long> timestamps = new ConcurrentHashMap<>();
-    private final AtomicBoolean updateTimestamps = new AtomicBoolean(true);
 
     private Config<? extends Configuration> config;
 
@@ -153,8 +152,8 @@ public class Redis implements Storage {
     }
 
     /**
-     * Publishes every data instance in memory, or publishes the configuration under the zeroed UUID. The instances are
-     * serialized on the calling thread, and the publishes run on {@link Atlantis#THREAD_POOL}.
+     * Publishes every data instance in memory, or publishes the configuration under the zeroed UUID, with the current
+     * time as the timestamp.
      *
      * @param config the config to publish
      * @param <T> the configuration type
@@ -162,13 +161,25 @@ public class Redis implements Storage {
      */
     @Override
     public <T extends Configuration> CompletableFuture<Boolean> write(Config<T> config) {
+        return this.write(config, true);
+    }
+
+    /**
+     * Publishes every data instance in memory, or publishes the configuration under the zeroed UUID. The instances are
+     * serialized on the calling thread, and the publishes run on {@link Atlantis#THREAD_POOL}.
+     *
+     * @param config the config to publish
+     * @param updateTimestamps sets the timestamps to the current time. If not set, each instance keeps its stored
+     *     timestamp, as in a sync dump.
+     * @param <T> the configuration type
+     * @return a future of {@code true} if the publish was successful, or of {@code false} if the server is not alive
+     */
+    private <T extends Configuration> CompletableFuture<Boolean> write(Config<T> config, boolean updateTimestamps) {
         var result = new CompletableFuture<Boolean>();
         if (!this.isServerAlive()) {
             result.complete(false);
             return result;
         }
-
-        boolean updateTimestamps = this.updateTimestamps.get();
 
         if (config.container().isData()) {
             var publishes = new ArrayList<CompletableFuture<Boolean>>();
@@ -219,7 +230,7 @@ public class Redis implements Storage {
      */
     @Override
     public <T extends Configuration> CompletableFuture<Boolean> writeSpecific(Config<T> config, T data) {
-        return this.writeSpecific(config, data, this.updateTimestamps.get());
+        return this.writeSpecific(config, data, true);
     }
 
     /**
@@ -232,7 +243,7 @@ public class Redis implements Storage {
      * @param <T> the configuration type
      * @return a future of {@code true} if the publish was successful, or of {@code false} if the server is not alive
      */
-    private  <T extends Configuration> CompletableFuture<Boolean> writeSpecific(Config<T> config, T data, boolean updateTimestamps) {
+    private <T extends Configuration> CompletableFuture<Boolean> writeSpecific(Config<T> config, T data, boolean updateTimestamps) {
         var result = new CompletableFuture<Boolean>();
         if (!this.isServerAlive()) {
             result.complete(false);
@@ -630,9 +641,7 @@ public class Redis implements Storage {
 
         SYNC((redis, uuid, ack, msg) -> {
             if (ack.equals(redis.uuid)) {
-                redis.updateTimestamps.set(false);
-                redis.write(redis.config);
-                redis.updateTimestamps.set(true);
+                redis.write(redis.config, false);
             }
         }),
         DEL((redis, uuid, ack, msg) -> {
@@ -651,19 +660,10 @@ public class Redis implements Storage {
                 redis.connections.add(uuid);
                 if (redis.ack.compareAndSet(false, true)) {
                     Atlantis.THREAD_POOL.schedule(() -> {
-                        var delay = Settings.get().getRedisSyncMilliseconds();
-                        var totalDelay = 0L;
-                        var i = 0;
-                        for (var other : redis.connections) {
-                            var last = i + 1 == redis.connections.size();
-                            Atlantis.THREAD_POOL.schedule(() -> {
-                                redis.publishAsync(Message.SYNC.prepare(redis, other));
-                                if (last) {
-                                    redis.ack.set(false);
-                                }
-                            }, totalDelay, TimeUnit.MILLISECONDS);
-                            totalDelay += delay;
-                            i++;
+                        try {
+                            redis.connections.stream().min(UUID::compareTo).ifPresent(source -> redis.publishAsync(Message.SYNC.prepare(redis, source)));
+                        } finally {
+                            redis.ack.set(false);
                         }
                     }, Settings.get().getRedisAckMilliseconds(), TimeUnit.MILLISECONDS);
                 }
