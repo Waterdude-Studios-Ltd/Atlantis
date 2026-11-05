@@ -1,7 +1,6 @@
 package de.waterdu.atlantis.file.storage;
 
 import de.waterdu.atlantis.file.DatabaseEncoders.Defaults;
-import de.waterdu.atlantis.file.DatabaseEncoders.QuoteMarks;
 import de.waterdu.atlantis.file.DatabaseSerializable;
 import de.waterdu.atlantis.file.datatypes.Data;
 import de.waterdu.atlantis.file.datatypes.NamedData;
@@ -31,13 +30,13 @@ final class DatabaseFixtures {
         @DatabaseSerializable(type = Defaults.VARCHAR_USERNAME, encoder = Defaults.STRING, uniqueKey = true)
         private String name = "";
 
-        @DatabaseSerializable(type = Defaults.INT, encoder = Defaults.INT, quoteMark = QuoteMarks.NONE)
+        @DatabaseSerializable(type = Defaults.INT, encoder = Defaults.INT)
         public int level;
 
-        @DatabaseSerializable(type = Defaults.DOUBLE, encoder = Defaults.DOUBLE, quoteMark = QuoteMarks.NONE)
+        @DatabaseSerializable(type = Defaults.DOUBLE, encoder = Defaults.DOUBLE)
         public double score;
 
-        @DatabaseSerializable(type = Defaults.BOOLEAN, encoder = Defaults.BOOLEAN, quoteMark = QuoteMarks.NONE)
+        @DatabaseSerializable(type = Defaults.BOOLEAN, encoder = Defaults.BOOLEAN)
         public boolean flag;
 
         @DatabaseSerializable(type = Defaults.TEXT, encoder = Defaults.TEXT)
@@ -144,7 +143,7 @@ final class DatabaseFixtures {
      */
     public static class AutoIncrementRecord implements Data {
 
-        @DatabaseSerializable(type = Defaults.INT, encoder = Defaults.INT, quoteMark = QuoteMarks.NONE, primaryKey = true, autoIncrement = true)
+        @DatabaseSerializable(type = Defaults.INT, encoder = Defaults.INT, primaryKey = true, autoIncrement = true)
         public int id;
 
         @DatabaseSerializable(type = Defaults.VARCHAR_UUID, encoder = Defaults.UUID, uniqueKey = true)

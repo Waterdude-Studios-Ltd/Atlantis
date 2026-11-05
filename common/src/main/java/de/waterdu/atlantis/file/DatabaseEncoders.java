@@ -115,9 +115,12 @@ public final class DatabaseEncoders {
     }
 
     /**
-     * Holds the marks that can go around an encoded value in SQL queries. See
+     * Holds the marks that went around an encoded value in SQL queries. See
      * {@link DatabaseSerializable#quoteMark()}.
+     *
+     * @deprecated values are no longer put in the query text, so the marks have no effect
      */
+    @Deprecated(forRemoval = true)
     public static class QuoteMarks {
 
         public static final String NONE = "";

@@ -1,6 +1,5 @@
 package de.waterdu.atlantis.file.storage;
 
-import de.waterdu.atlantis.file.DatabaseEncoders.QuoteMarks;
 import de.waterdu.atlantis.file.StorageTestConfigs;
 import de.waterdu.atlantis.file.storage.DatabaseFixtures.AutoIncrementRecord;
 import de.waterdu.atlantis.file.storage.DatabaseFixtures.Record;
@@ -10,10 +9,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.util.List;
-import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Checks the SQL that Database generates, without a database.
@@ -23,6 +20,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class DatabaseQueriesTest {
 
     private static final String DB = "testdb";
+    private static final String TABLE = "`" + DB + "`.`mod_records`";
 
     /**
      * Checks that the schema has one element per annotated field, with the correct types and keys.
@@ -40,109 +38,89 @@ class DatabaseQueriesTest {
         assertThat(uuid.primaryKey()).isTrue();
         assertThat(uuid.uniqueKey()).isTrue();
         assertThat(element(schema, "name").uniqueKey()).isTrue();
-        assertThat(element(schema, "level").surround()).isEmpty();
         assertThat(element(schema, "tags").type()).isEqualTo("JSON");
     }
 
     /**
-     * Checks the {@code CREATE DATABASE} and {@code CREATE TABLE} statements.
+     * Checks the {@code CREATE DATABASE} and {@code CREATE TABLE} statements, with every name in backticks.
      */
     @Test
     void createStatements() {
         var queries = queries(Record.class);
 
-        assertThat(queries.prepare(queries.createDatabase)).isEqualTo("CREATE DATABASE IF NOT EXISTS " + DB);
-        var create = queries.prepare(queries.createTable);
-        assertThat(create).startsWith("CREATE TABLE IF NOT EXISTS " + DB + ".mod_records (").endsWith(")");
-        assertThat(create)
-                .contains("uuid VARCHAR(36) NOT NULL PRIMARY KEY")
-                .contains("name VARCHAR(30) NOT NULL UNIQUE")
-                .contains("level INT NOT NULL")
-                .contains("payload BLOB NOT NULL")
-                .contains("tags JSON NOT NULL");
+        assertThat(queries.createDatabase).isEqualTo("CREATE DATABASE IF NOT EXISTS `" + DB + "`");
+        assertThat(queries.createTable).startsWith("CREATE TABLE IF NOT EXISTS " + TABLE + " (").endsWith(")");
+        assertThat(queries.createTable)
+                .contains("`uuid` VARCHAR(36) NOT NULL PRIMARY KEY")
+                .contains("`name` VARCHAR(30) NOT NULL UNIQUE")
+                .contains("`level` INT NOT NULL")
+                .contains("`payload` BLOB NOT NULL")
+                .contains("`tags` JSON NOT NULL");
     }
 
     /**
-     * Checks that the insert statement quotes the values and updates every column except the primary key.
+     * Checks that the insert statement has one parameter per column and updates every column except the primary key.
      */
     @Test
-    void insertQuotesValuesAndUpdatesEveryNonKeyColumn() {
-        var config = StorageTestConfigs.register(Record.class, "records", new Volatile());
+    void insertHasParametersAndUpdatesEveryNonKeyColumn() {
         var queries = queries(Record.class);
-        var record = record();
 
-        var insert = queries.prepare(queries.insertElement, "", config, record, schema(Record.class));
-
-        assertThat(insert).startsWith("INSERT INTO " + DB + ".mod_records (");
-        assertThat(insert).contains("(uuid, name, level, score, flag, note, payload, tags)");
-        assertThat(insert).contains("'" + record.uuid() + "'", "'Steve'", "12", "2.5", "\"a\"", "\"b\"");
-        assertThat(insert).contains("ON DUPLICATE KEY UPDATE ");
-        var update = insert.substring(insert.indexOf("ON DUPLICATE KEY UPDATE "));
-        assertThat(update).contains("name = 'Steve'", "level = 12", "flag = 1", "payload = 'binary'");
-        assertThat(update).as("the primary key is never updated").doesNotContain("uuid =");
-        assertThat(insert).doesNotContain("%");
+        assertThat(queries.insertElement).isEqualTo("INSERT INTO " + TABLE
+                + " (`uuid`, `name`, `level`, `score`, `flag`, `note`, `payload`, `tags`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+                + " ON DUPLICATE KEY UPDATE `name` = VALUES(`name`), `level` = VALUES(`level`), `score` = VALUES(`score`),"
+                + " `flag` = VALUES(`flag`), `note` = VALUES(`note`), `payload` = VALUES(`payload`), `tags` = VALUES(`tags`)");
     }
 
     /**
-     * Checks that quotes and backslashes in a single-quoted value are escaped in the insert statement.
+     * Checks that the values of the insert parameters are the encoded fields, in column order, and that text is passed
+     * as it is, without escapes.
      */
     @Test
-    void singleQuotedValuesAreEscaped() {
+    void valuesAreTheEncodedFieldsInColumnOrder() {
         var config = StorageTestConfigs.register(Record.class, "records", new Volatile());
-        var queries = queries(Record.class);
         var record = record();
-        record.note = "O'Brien said \\' OR 1=1 -- \\";
+        record.note = "O'Brien said \\' OR 1=1 --";
 
-        var insert = queries.prepare(queries.insertElement, "", config, record, schema(Record.class));
+        var values = queries(Record.class).values(config, record, schema(Record.class));
 
-        assertThat(insert).contains("'O''Brien said \\\\'' OR 1=1 -- \\\\'");
+        assertThat(values).hasSize(8);
+        assertThat(values.subList(0, 7)).containsExactly(record.uuid().toString(), "Steve", "12", "2.5", "1", "O'Brien said \\' OR 1=1 --", "binary");
+        assertThat(values.get(7)).isNotNull().satisfies(json -> assertThat(json.replaceAll("\\s", "")).isEqualTo("[\"a\",\"b\"]"));
     }
 
     /**
-     * Checks that {@link Database.Queries#escape} doubles backslashes and single quotes.
+     * Checks that a {@code null} field gives a {@code null} value, which is stored as SQL {@code NULL} and not as the
+     * text {@code null}.
      */
     @Test
-    void escapeDoublesBackslashesBeforeQuotes() {
-        assertThat(Database.Queries.escape("plain")).isEqualTo("plain");
-        assertThat(Database.Queries.escape("it's")).isEqualTo("it''s");
-        assertThat(Database.Queries.escape("ends with \\")).isEqualTo("ends with \\\\");
-        assertThat(Database.Queries.escape("\\'")).isEqualTo("\\\\''");
+    void aNullFieldGivesANullValue() {
+        var config = StorageTestConfigs.register(Record.class, "records", new Volatile());
+        var record = record();
+        record.note = null;
+
+        var values = queries(Record.class).values(config, record, schema(Record.class));
+
+        assertThat(values.get(5)).isNull();
     }
 
     /**
-     * Checks that values in double quotes and backticks are escaped for their quote mark.
+     * Checks that names with special characters, names that are SQL keywords, and backticks in names are valid.
      */
     @Test
-    void doubleQuotedAndBacktickValuesAreEscaped() {
-        assertThat(Database.Queries.escape(QuoteMarks.SINGLE, "it's")).isEqualTo("it''s");
-        assertThat(Database.Queries.escape(QuoteMarks.DOUBLE, "say \"hi\" \\")).isEqualTo("say \"\"hi\"\" \\\\");
-        assertThat(Database.Queries.escape(QuoteMarks.BACKTICK, "a`b")).isEqualTo("a``b");
+    void namesAreQuotedWithBackticks() {
+        assertThat(Database.Queries.quote("my-mod")).isEqualTo("`my-mod`");
+        assertThat(Database.Queries.quote("order")).isEqualTo("`order`");
+        assertThat(Database.Queries.quote("a`b")).isEqualTo("`a``b`");
+
+        var queries = Database.Queries.of("my-mod", schema(Record.class));
+
+        assertThat(queries.createDatabase).isEqualTo("CREATE DATABASE IF NOT EXISTS `my-mod`");
+        assertThat(queries.selectAll).isEqualTo("SELECT * FROM `my-mod`.`mod_records`");
     }
 
     /**
-     * Checks that a value without quote marks must be a number, {@code NULL}, {@code TRUE} or {@code FALSE}.
-     */
-    @Test
-    void unquotedValuesMustBeLiterals() {
-        assertThat(Database.Queries.escape(QuoteMarks.NONE, "12")).isEqualTo("12");
-        assertThat(Database.Queries.escape(QuoteMarks.NONE, "-2.5E-3")).isEqualTo("-2.5E-3");
-        assertThat(Database.Queries.escape(QuoteMarks.NONE, "null")).isEqualTo("null");
-        assertThat(Database.Queries.escape(QuoteMarks.NONE, "TRUE")).isEqualTo("TRUE");
-        assertThatThrownBy(() -> Database.Queries.escape(QuoteMarks.NONE, "1; DROP TABLE x")).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> Database.Queries.escape(QuoteMarks.NONE, "NaN")).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> Database.Queries.escape(QuoteMarks.NONE, "")).isInstanceOf(IllegalArgumentException.class);
-    }
-
-    /**
-     * Checks that a quote mark that is not one of {@link QuoteMarks} is rejected.
-     */
-    @Test
-    void unknownQuoteMarksAreRejected() {
-        assertThatThrownBy(() -> Database.Queries.escape("$$", "value")).isInstanceOf(IllegalArgumentException.class);
-    }
-
-    /**
-     * Checks that an auto-increment column is declared in the table but left out of the insert statement.
+     * Checks that an auto-increment column is declared in the table but left out of the insert statement and its
+     * values.
      */
     @Test
     void autoIncrementColumnsAreLeftToTheDatabase() {
@@ -152,10 +130,10 @@ class DatabaseQueriesTest {
         var record = new AutoIncrementRecord();
 
         assertThat(schema.autoIncrementElements()).isEqualTo(1);
-        assertThat(queries.prepare(queries.createTable)).contains("id INT NOT NULL AUTO_INCREMENT PRIMARY KEY");
-        var insert = queries.prepare(queries.insertElement, "", config, record, schema);
-        assertThat(insert).startsWith("INSERT INTO " + DB + ".mod_auto (uuid, name) VALUES ('" + record.uuid() + "', '')");
-        assertThat(insert).endsWith("ON DUPLICATE KEY UPDATE uuid = '" + record.uuid() + "', name = ''");
+        assertThat(queries.createTable).contains("`id` INT NOT NULL AUTO_INCREMENT PRIMARY KEY");
+        assertThat(queries.insertElement).isEqualTo("INSERT INTO `" + DB + "`.`mod_auto` (`uuid`, `name`) VALUES (?, ?)"
+                + " ON DUPLICATE KEY UPDATE `uuid` = VALUES(`uuid`), `name` = VALUES(`name`)");
+        assertThat(queries.values(config, record, schema)).containsExactly(record.uuid().toString(), "");
     }
 
     /**
@@ -164,12 +142,11 @@ class DatabaseQueriesTest {
     @Test
     void lookupsByUuidAndName() {
         var queries = queries(Record.class);
-        var uuid = UUID.randomUUID();
 
-        assertThat(queries.prepare(queries.selectElementUUID, uuid.toString())).isEqualTo("SELECT * FROM " + DB + ".mod_records WHERE uuid = '" + uuid + "'");
-        assertThat(queries.prepare(queries.deleteElementUUID, uuid.toString())).isEqualTo("DELETE FROM " + DB + ".mod_records WHERE uuid = '" + uuid + "'");
-        assertThat(queries.prepare(queries.selectElementName, "Steve")).isEqualTo("SELECT * FROM " + DB + ".mod_records WHERE name = 'Steve'");
-        assertThat(queries.prepare(queries.selectAll)).isEqualTo("SELECT * FROM " + DB + ".mod_records");
+        assertThat(queries.selectElementUUID).isEqualTo("SELECT * FROM " + TABLE + " WHERE `uuid` = ?");
+        assertThat(queries.deleteElementUUID).isEqualTo("DELETE FROM " + TABLE + " WHERE `uuid` = ?");
+        assertThat(queries.selectElementName).isEqualTo("SELECT * FROM " + TABLE + " WHERE `name` = ?");
+        assertThat(queries.selectAll).isEqualTo("SELECT * FROM " + TABLE);
     }
 
     /**
@@ -201,7 +178,7 @@ class DatabaseQueriesTest {
      * Creates queries for the test database and the schema of a class.
      *
      * @param type the data class
-     * @return the initialized queries
+     * @return the queries
      */
     private static Database.Queries queries(Class<?> type) {
         return Database.Queries.of(DB, schema(type));
