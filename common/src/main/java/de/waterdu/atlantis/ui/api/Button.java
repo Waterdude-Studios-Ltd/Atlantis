@@ -1745,30 +1745,30 @@ public class Button {
         }
 
         /**
-         * Adds a left click task that opens the next page.
+         * Adds a left click task that opens the next page. It runs for single and double clicks, so quick clicks are not lost.
          *
          * @return this builder
          */
         public Builder nextPage() {
-            return this.onLeftClick(Click.NEXT_PAGE);
+            return new OnClickBuilder(this).left().normal().action(Click.NEXT_PAGE);
         }
 
         /**
-         * Adds a left click task that opens the previous page.
+         * Adds a left click task that opens the previous page. It runs for single and double clicks, so quick clicks are not lost.
          *
          * @return this builder
          */
         public Builder prevPage() {
-            return this.onLeftClick(Click.PREVIOUS_PAGE);
+            return new OnClickBuilder(this).left().normal().action(Click.PREVIOUS_PAGE);
         }
 
         /**
-         * Adds a left click task that closes the page.
+         * Adds a left click task that closes the page. It runs for single and double clicks, so quick clicks are not lost.
          *
          * @return this builder
          */
         public Builder closePage() {
-            return this.onLeftClick(Click.CLOSE_PAGE);
+            return new OnClickBuilder(this).left().normal().action(Click.CLOSE_PAGE);
         }
 
         /**

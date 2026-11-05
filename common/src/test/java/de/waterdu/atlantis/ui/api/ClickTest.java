@@ -1,7 +1,10 @@
 package de.waterdu.atlantis.ui.api;
 
 import net.minecraft.world.inventory.ClickType;
+import de.waterdu.atlantis.test.AtlantisTestEnvironment;
+import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -10,6 +13,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * Tests {@link Click.Button} and {@link Click.Style}.
  */
+@MinecraftBootstrapped
+@ExtendWith(AtlantisTestEnvironment.class)
 class ClickTest {
 
     /**
@@ -74,5 +79,19 @@ class ClickTest {
     @Test
     void styleValuesAndNullEndsWithNull() {
         assertThat(Click.Style.valuesAndNull()).containsExactly(Click.Style.NORMAL, Click.Style.SHIFT, Click.Style.DRAG, Click.Style.UNKNOWN, null);
+    }
+
+    /**
+     * Checks that a quick second click on the same slot is a double click, and on another slot is a single click.
+     */
+    @Test
+    void onlyAQuickSecondClickOnTheSameSlotIsADoubleClick() {
+        var first = Click.make(null, null, 3, 0, 0, Click.Button.LEFT, Click.Style.NORMAL, null);
+
+        var sameSlot = Click.make(null, null, 3, 0, 0, Click.Button.LEFT, Click.Style.NORMAL, first);
+        var otherSlot = Click.make(null, null, 4, 0, 0, Click.Button.LEFT, Click.Style.NORMAL, first);
+
+        assertThat(sameSlot.rate()).isEqualTo(Click.Rate.DOUBLE);
+        assertThat(otherSlot.rate()).isEqualTo(Click.Rate.SINGLE);
     }
 }
