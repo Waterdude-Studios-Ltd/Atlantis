@@ -203,6 +203,24 @@ class RedisIntegrationTest {
     }
 
     /**
+     * Checks that a server that disconnects tells the other servers, so that they forget it.
+     */
+    @Test
+    void aDisconnectingServerIsForgotten() {
+        var channel = channel();
+        var first = this.register(RedisRecord.class, channel);
+        var second = this.register(RedisReplica.class, channel);
+        var firstStorage = (Redis) first.storage();
+        var secondStorage = (Redis) second.storage();
+        awaitUntil("the first server knows the second server", () -> firstStorage.connections().contains(secondStorage.uuid()));
+
+        secondStorage.destruct(second);
+        this.configs.remove(second);
+
+        awaitUntil("the first server forgets the second server", () -> !firstStorage.connections().contains(secondStorage.uuid()));
+    }
+
+    /**
      * Checks that deleting an instance that is not in memory on this server still deletes it on the other server.
      *
      * @throws Exception if a storage operation fails

@@ -139,16 +139,40 @@ public class Redis implements Storage {
     }
 
     /**
-     * Closes both connections and shuts down the client.
+     * Sends a {@code BYE} message, so that the other servers forget this server, then closes both connections and
+     * shuts down the client.
      *
      * @param config the config that uses this storage
      * @param <T> the configuration type
      */
     @Override
     public <T extends Configuration> void destruct(Config<T> config) {
+        if (this.channel != null && this.pub.isOpen()) {
+            try {
+                this.publish(Message.BYE.prepare(this));
+            } catch (Exception e) {
+                AtlantisLogger.warn("Failed to tell the other servers on channel {} that this server leaves: {}", this.channel, e.getMessage());
+            }
+        }
         this.sub.close();
         this.pub.close();
         this.client.shutdown();
+    }
+
+    /**
+     * @return the UUID of this storage on its channel
+     */
+    @VisibleForTesting
+    UUID uuid() {
+        return this.uuid;
+    }
+
+    /**
+     * @return a copy of the UUIDs of the other servers that this storage knows on its channel
+     */
+    @VisibleForTesting
+    Set<UUID> connections() {
+        return Set.copyOf(this.connections);
     }
 
     /**
