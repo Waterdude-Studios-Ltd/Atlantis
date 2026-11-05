@@ -77,12 +77,15 @@ public final class AtlantisGameTests {
      * Registers the GameTest level once, then creates a test function for each {@link AtlantisGameTest} method. The
      * methods of each class are sorted by name.
      *
+     * @param loaderClasses the test classes of the running loader, which run after the shared test classes
      * @return the test functions of all test classes
      */
-    public static List<TestFunction> collect() {
+    public static List<TestFunction> collect(Class<?>... loaderClasses) {
         GameTestLevels.registerOnce();
         var functions = new ArrayList<TestFunction>();
-        for (var testClass : TEST_CLASSES) {
+        var classes = new ArrayList<Class<?>>(TEST_CLASSES);
+        classes.addAll(List.of(loaderClasses));
+        for (var testClass : classes) {
             var methods = new ArrayList<>(List.of(testClass.getDeclaredMethods()));
             methods.sort(Comparator.comparing(Method::getName));
             for (var method : methods) {
