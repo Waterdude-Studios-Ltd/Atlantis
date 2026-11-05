@@ -1,6 +1,9 @@
 package de.waterdu.atlantis.file.storage;
 
 import de.waterdu.atlantis.AtlantisLogger;
+import de.waterdu.atlantis.file.Config;
+import de.waterdu.atlantis.file.datatypes.Configuration;
+import de.waterdu.atlantis.file.datatypes.Data;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 
 import java.util.concurrent.CompletableFuture;
@@ -56,5 +59,19 @@ final class StorageTasks {
             AtlantisLogger.debugBuilder().withThrowable(e).log();
             return null;
         }
+    }
+
+    /**
+     * Puts the read instance in memory, unless an instance with the same UUID is already there.
+     *
+     * @param config the config of the data
+     * @param read the instance that was read
+     * @param <T> the configuration type
+     * @return the instance in memory, which is the existing instance if there is one
+     */
+    static <T extends Configuration> T putAndGetLoaded(Config<T> config, T read) {
+        config.putUnsafe(read, false);
+        var loaded = config.uuidDataMap().get(((Data) read).uuid());
+        return loaded != null ? loaded : read;
     }
 }

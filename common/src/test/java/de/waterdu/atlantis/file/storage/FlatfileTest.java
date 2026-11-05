@@ -531,6 +531,21 @@ class FlatfileTest {
         }
 
         /**
+         * Checks that a read by UUID gives the instance that is already in memory, not the copy from the file.
+         *
+         * @throws InterruptedException if the wait for the write is interrupted
+         */
+        @Test
+        void readFromUuidGivesTheInstanceInMemory() throws InterruptedException {
+            var config = StorageTestConfigs.data(new Flatfile());
+            var data = StorageTestConfigs.newData(3);
+            await(config.storage().writeSpecific(config, data));
+            config.put(data);
+
+            assertThat(await(config.storage().readFromUUID(config, data.uuid()))).isSameAs(data);
+        }
+
+        /**
          * Checks that a read by UUID finds a file in the subdirectory from its {@code dir()}.
          *
          * @throws InterruptedException if the wait for the write is interrupted

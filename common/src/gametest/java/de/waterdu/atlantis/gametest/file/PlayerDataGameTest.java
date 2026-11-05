@@ -103,10 +103,10 @@ public final class PlayerDataGameTest {
 
         helper.startSequence()
                 .thenWaitUntil(() -> helper.assertTrue(data.get() != null, "no player data"))
+                .thenWaitUntil(() -> helper.assertTrue(data.get().lastLogin() > 0, "last login not recorded"))
                 .thenExecute(() -> {
                     helper.assertValueEqual(data.get().uuid(), profile.getId(), "uuid");
                     helper.assertValueEqual(data.get().name(), profile.getName(), "name");
-                    helper.assertTrue(data.get().lastLogin() > 0, "last login not recorded");
                 })
                 .thenExecute(() -> GameTestPlayers.logOut(player))
                 .thenSucceed();

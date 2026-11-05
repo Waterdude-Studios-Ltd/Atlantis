@@ -168,13 +168,14 @@ public interface Storage {
     }
 
     /**
-     * Gets the player data of the joining player, or creates and saves new data if there is none. Then it runs the
-     * login callback of the config. The eviction setting can first remove old data of the player from memory.
+     * Gets the player data of the joining player, or creates and saves new data if there is none. If other code put
+     * data for the player in the meantime, it keeps that data. Then it runs the login callback of the config. The eviction setting can first remove old data of the player from memory.
      *
      * @param config the config of the player data
      * @param player the player that joins
      * @param <T> the configuration type
      */
+    @SuppressWarnings("unchecked")
     default <T extends Configuration> void onPlayerJoin(Config<T> config, ServerPlayer player) {
         if (Settings.get().getPlayerDataEvictionAlgorithm().passes(config)) {
             config.evict(player);
@@ -190,10 +191,10 @@ public interface Storage {
                 var constructor = config.classes().playerDataConstructor();
                 if (constructor != null) {
                     try {
-                        var newData = (PlayerData) constructor.newInstance(player);
-                        AtlantisConfigProxy.of(config.owner()).put(clazz, newData);
-                        config.classes().invokeLoginCallback(config, newData, player);
-                        newData.save();
+                        var created = (T) constructor.newInstance(player);
+                        var kept = (PlayerData) config.putIfAbsent(created);
+                        config.classes().invokeLoginCallback(config, kept, player);
+                        kept.save();
                     } catch (InstantiationException | IllegalAccessException | InvocationTargetException e) {
                         AtlantisLogger.warn("No valid ServerPlayer constructor for data {}", config.name());
                     }

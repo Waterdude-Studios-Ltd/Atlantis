@@ -547,7 +547,7 @@ public final class AtlantisConfig {
 
     /**
      * Loads the player data from storage if it is not in memory. If there is none, puts and saves the instance from
-     * {@code orElse}.
+     * {@code orElse}. If another instance was put in the meantime, it gives that instance instead.
      *
      * @param mod the mod ID
      * @param clazz the player data class
@@ -561,9 +561,11 @@ public final class AtlantisConfig {
         var config = AtlantisConfig.of(mod).<T>config(clazz.getCanonicalName());
         return config.get(AtlantisConfig.copyUUID(uuid)).thenApply((instance) -> {
             if (instance == null) {
-                instance = orElse.get();
-                config.put(instance);
-                instance.save();
+                var created = orElse.get();
+                instance = config.putIfAbsent(created);
+                if (instance == created) {
+                    instance.save();
+                }
             }
             return instance;
         });

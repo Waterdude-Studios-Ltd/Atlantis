@@ -415,8 +415,7 @@ public class Database implements Storage {
                                             AtlantisLogger.error("Failed to decode field of type {}, field name {}, data type {}", element.field.type().getTypeName(), element.field, config.name());
                                         }
                                     }
-                                    config.putUnsafe(data, false);
-                                    result.complete(data);
+                                    result.complete(StorageTasks.putAndGetLoaded(config, data));
                                     AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully read specific {} for UUID {}", config.name(), uuid);
                                 } catch (InstantiationException | IllegalAccessException | InvocationTargetException | NoSuchMethodException e) {
                                     AtlantisLogger.error("Failed to instantiate object with zero-args constructor on {}: {}", config.name(), e.getMessage());
@@ -466,8 +465,7 @@ public class Database implements Storage {
                                         Object value = element.decoder.decode(config, element.field, element.decoder.extract(rs, element.name));
                                         element.field.field().set(data, value);
                                     }
-                                    config.putUnsafe(data, false);
-                                    result.complete(data);
+                                    result.complete(StorageTasks.putAndGetLoaded(config, data));
                                     AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully read specific {} for name {}", config.name(), name);
                                 } catch (InstantiationException | IllegalAccessException | InvocationTargetException | NoSuchMethodException e) {
                                     AtlantisLogger.error("Failed to instantiate object with zero-args constructor on {}: {}", config.name(), e.getMessage());
