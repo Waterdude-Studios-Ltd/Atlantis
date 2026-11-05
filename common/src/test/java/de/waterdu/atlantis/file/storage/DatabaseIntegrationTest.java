@@ -65,6 +65,22 @@ class DatabaseIntegrationTest {
     }
 
     /**
+     * Checks that a table whose name has characters that are not valid in a plain SQL name still works.
+     *
+     * @throws Exception if a storage operation fails
+     */
+    @Test
+    void tableNamesWithHyphensWork() throws Exception {
+        var config = this.register(explicit(), "records-with-hyphens-" + TABLES.incrementAndGet());
+        var record = record("Hyphen");
+
+        assertThat(await(config.storage().writeSpecific(config, record))).isTrue();
+        config.clearAll();
+
+        assertSameColumns((Record) await(config.storage().readFromUUID(config, record.uuid())), record);
+    }
+
+    /**
      * Checks that a record reads by its name, and that an unknown name gives {@code null}.
      *
      * @throws Exception if a storage operation fails
@@ -199,8 +215,18 @@ class DatabaseIntegrationTest {
      * @return the registered config
      */
     private Config<Record> register(DatabaseSettings settings) {
-        var table = "records_" + TABLES.incrementAndGet();
-        var config = StorageTestConfigs.register(Record.class, table, settings.storage("atlantis_test_" + table));
+        return this.register(settings, "records_" + TABLES.incrementAndGet());
+    }
+
+    /**
+     * Registers {@link Record} with a new database storage, in the given table.
+     *
+     * @param settings the settings of the database
+     * @param table the table name
+     * @return the registered config
+     */
+    private Config<Record> register(DatabaseSettings settings, String table) {
+        var config = StorageTestConfigs.register(Record.class, table, settings.storage("atlantis_test_" + TABLES.incrementAndGet()));
         assertThat(config).as("config registered (see the log for the database error)").isNotNull();
         this.configs.add(config);
         return config;

@@ -17,7 +17,6 @@ import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.file.datatypes.Data;
 import de.waterdu.atlantis.file.datatypes.NamedData;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
-import de.waterdu.atlantis.util.text.IncompleteString;
 import de.waterdu.atlantis.util.text.TextUtils;
 import org.jspecify.annotations.Nullable;
 
@@ -26,15 +25,16 @@ import java.io.InvalidClassException;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Types;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.regex.Pattern;
 
 /**
  * Database {@link Storage} implementation for AquaConfig.
@@ -222,12 +222,12 @@ public class Database implements Storage {
         this.queries = Queries.of(modId, this.schema);
         try (var connection = this.connection()) {
             try (var stmt = this.createStatement(connection)) {
-                stmt.execute(this.queries.prepare(this.queries.createDatabase));
+                stmt.execute(this.queries.createDatabase);
             } catch (SQLException e) {
                 AtlantisLogger.debug("Database probably present already, skipping {}: {}", config.name(), e.getMessage());
             }
             try (var stmt = this.createStatement(connection)) {
-                stmt.execute(this.queries.prepare(this.queries.createTable));
+                stmt.execute(this.queries.createTable);
             } catch (SQLException e) {
                 AtlantisLogger.debug("Table probably present already, skipping {}: {}", config.name(), e.getMessage());
             }
@@ -295,15 +295,15 @@ public class Database implements Storage {
             result.complete(false);
             return result;
         }
-        var query = StorageTasks.snapshot(() -> this.queries.prepare(this.queries.insertElement, "", config, data, this.schema), "an instance of " + config.name());
-        if (query == null) {
+        var values = StorageTasks.snapshot(() -> this.queries.values(config, data, this.schema), "an instance of " + config.name());
+        if (values == null) {
             result.complete(false);
             return result;
         }
         Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "save an instance of " + config.name(), () -> {
             try (var connection = this.connection()) {
-                try (var stmt = this.createStatement(connection)) {
-                    stmt.execute(query);
+                try (var stmt = this.prepareStatement(connection, this.queries.insertElement, values)) {
+                    stmt.execute();
                     result.complete(true);
                 }
             } catch (SQLException | IllegalArgumentException e) {
@@ -356,10 +356,9 @@ public class Database implements Storage {
             return result;
         }
         Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "read " + config.name(), () -> {
-            var query = this.queries.prepare(this.queries.selectAll);
             try (var connection = this.connection()) {
-                try (var stmt = this.createStatement(connection)) {
-                    try (var rs = stmt.executeQuery(query)) {
+                try (var stmt = this.prepareStatement(connection, this.queries.selectAll, List.of())) {
+                    try (var rs = stmt.executeQuery()) {
                         if (rs.first()) {
                             do {
                                 try {
@@ -402,10 +401,9 @@ public class Database implements Storage {
             return result;
         }
         Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, null, "read an instance of " + config.name(), () -> {
-            var query = this.queries.prepare(this.queries.selectElementUUID, uuid.toString());
             try (var connection = this.connection()) {
-                try (var stmt = this.createStatement(connection)) {
-                    try (var rs = stmt.executeQuery(query)) {
+                try (var stmt = this.prepareStatement(connection, this.queries.selectElementUUID, List.of(uuid.toString()))) {
+                    try (var rs = stmt.executeQuery()) {
                         if (rs.first()) {
                             do {
                                 try {
@@ -455,10 +453,9 @@ public class Database implements Storage {
             return result;
         }
         Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, null, "read an instance of " + config.name(), () -> {
-            var query = this.queries.prepare(this.queries.selectElementName, Queries.escape(name));
             try (var connection = this.connection()) {
-                try (var stmt = this.createStatement(connection)) {
-                    try (var rs = stmt.executeQuery(query)) {
+                try (var stmt = this.prepareStatement(connection, this.queries.selectElementName, List.of(name))) {
+                    try (var rs = stmt.executeQuery()) {
                         if (rs.first()) {
                             do {
                                 try {
@@ -521,10 +518,9 @@ public class Database implements Storage {
             return result;
         }
         Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, null, "delete an instance of " + config.name(), () -> {
-            var query = this.queries.prepare(this.queries.deleteElementUUID, uuid.toString());
             try (var connection = this.connection()) {
-                try (var stmt = this.createStatement(connection)) {
-                    stmt.execute(query);
+                try (var stmt = this.prepareStatement(connection, this.queries.deleteElementUUID, List.of(uuid.toString()))) {
+                    stmt.execute();
                     T removed = config.uuidDataMap().remove(uuid);
                     if (removed != null) {
                         config.filenameDataMap().remove(config.filename((Data) removed));
@@ -575,6 +571,26 @@ public class Database implements Storage {
      */
     public Statement createStatement(Connection connection) throws SQLException {
         return connection.createStatement(ResultSet.TYPE_SCROLL_INSENSITIVE, ResultSet.CONCUR_READ_ONLY);
+    }
+
+    /**
+     * Creates a scroll-insensitive, read-only prepared statement on the connection, and sets its parameters.
+     *
+     * @param connection the connection to use
+     * @param sql the query, with a {@code ?} for each parameter
+     * @param values the values of the parameters, in order
+     * @return the statement
+     * @throws SQLException if the connection cannot create the statement or a parameter cannot be set
+     */
+    public PreparedStatement prepareStatement(Connection connection, String sql, List<@Nullable String> values) throws SQLException {
+        var statement = connection.prepareStatement(sql, ResultSet.TYPE_SCROLL_INSENSITIVE, ResultSet.CONCUR_READ_ONLY);
+        try {
+            Queries.bind(statement, values);
+        } catch (SQLException e) {
+            statement.close();
+            throw e;
+        }
+        return statement;
     }
 
     /**
@@ -658,7 +674,6 @@ public class Database implements Storage {
          * @param field the field of the data type
          * @param name the column name, in lower case
          * @param type the SQL type, in upper case
-         * @param surround the quote mark around values of this column
          * @param encoder converts the field value to its SQL value
          * @param decoder converts the SQL value to the field value
          * @param primaryKey {@code true} if the column is the primary key
@@ -668,9 +683,8 @@ public class Database implements Storage {
          */
         public record Element(
                 FieldHolder field,
-                String name, 
-                String type, 
-                String surround, 
+                String name,
+                String type,
                 DatabaseEncoders.Encoder<?> encoder,
                 DatabaseEncoders.Decoder<?> decoder,
                 boolean primaryKey,
@@ -679,13 +693,6 @@ public class Database implements Storage {
                 boolean notNull
         ) {
 
-            private static final Set<String> QUOTE_MARKS = Set.of(
-                    DatabaseEncoders.QuoteMarks.NONE,
-                    DatabaseEncoders.QuoteMarks.SINGLE,
-                    DatabaseEncoders.QuoteMarks.DOUBLE,
-                    DatabaseEncoders.QuoteMarks.BACKTICK
-            );
-
             /**
              * Creates the column from the field and its annotation.
              *
@@ -693,17 +700,12 @@ public class Database implements Storage {
              * @param annotation the annotation of the field
              * @return the column
              * @throws NullPointerException if the annotation names an encoder that does not exist
-             * @throws IllegalArgumentException if the quote mark is not one of {@link DatabaseEncoders.QuoteMarks}
              */
             public static Element of(Field field, DatabaseSerializable annotation) {
-                if (!QUOTE_MARKS.contains(annotation.quoteMark())) {
-                    throw new IllegalArgumentException("Invalid quote mark " + annotation.quoteMark() + " on " + field.getName());
-                }
                 return new Element(
                         FieldHolder.of(field),
                         field.getName().toLowerCase(),
                         annotation.type().toUpperCase(),
-                        annotation.quoteMark(),
                         DatabaseEncoders.getEncoder(annotation.encoder()).orElseThrow(() -> new NullPointerException("Invalid encoder " + annotation.encoder())),
                         DatabaseEncoders.getDecoder(annotation.encoder()).orElseThrow(() -> new NullPointerException("Invalid decoder " + annotation.encoder())),
                         annotation.primaryKey(),
@@ -716,101 +718,72 @@ public class Database implements Storage {
     }
 
     /**
-     * Holds the SQL queries of a {@link Database}, completed for one database and table. The placeholders are filled
-     * in by {@link #prepare}.
+     * Holds the SQL queries of a {@link Database}, completed for one database and table. The database, table and
+     * column names are quoted with backticks. Values are not part of the queries: each {@code ?} is a parameter that
+     * {@link #bind} sets.
      */
     public static final class Queries {
 
-        private static final Pattern UNQUOTED_LITERAL = Pattern.compile("-?\\d+(\\.\\d+)?([eE][+-]?\\d+)?|NULL|TRUE|FALSE", Pattern.CASE_INSENSITIVE);
-
-        private static final IncompleteString CREATE_DATABASE_TEMPLATE = IncompleteString.of("CREATE DATABASE IF NOT EXISTS %d");
-        private static final IncompleteString CREATE_TABLE_TEMPLATE = IncompleteString.of("CREATE TABLE IF NOT EXISTS %d.%t (%c)");
-        private static final IncompleteString INSERT_ELEMENT_TEMPLATE = IncompleteString.builder().string("INSERT INTO %d.%t (%n) VALUES (%v) ON DUPLICATE KEY UPDATE %u").build();
-        private static final IncompleteString UPDATE_ELEMENT_UUID_TEMPLATE = IncompleteString.builder().string("UPDATE %d.%t SET %u WHERE uuid = '").placeholder().string("'").build();
-        private static final IncompleteString SELECT_ELEMENT_UUID_TEMPLATE = IncompleteString.builder().string("SELECT * FROM %d.%t WHERE uuid = '").placeholder().string("'").build();
-        private static final IncompleteString DELETE_ELEMENT_UUID_TEMPLATE = IncompleteString.builder().string("DELETE FROM %d.%t WHERE uuid = '").placeholder().string("'").build();
-        private static final IncompleteString UPDATE_ELEMENT_NAME_TEMPLATE = IncompleteString.builder().string("UPDATE %d.%t SET %u WHERE name = '").placeholder().string("'").build();
-        private static final IncompleteString SELECT_ELEMENT_NAME_TEMPLATE = IncompleteString.builder().string("SELECT * FROM %d.%t WHERE name = '").placeholder().string("'").build();
-        private static final IncompleteString DELETE_ELEMENT_NAME_TEMPLATE = IncompleteString.builder().string("DELETE FROM %d.%t WHERE name = '").placeholder().string("'").build();
-        private static final IncompleteString SELECT_ALL_TEMPLATE = IncompleteString.of("SELECT * FROM %d.%t");
-
-        public final IncompleteString createDatabase;
-        public final IncompleteString createTable;
-        public final IncompleteString insertElement;
-        public final IncompleteString updateElementUUID;
-        public final IncompleteString selectElementUUID;
-        public final IncompleteString deleteElementUUID;
-        public final IncompleteString updateElementName;
-        public final IncompleteString selectElementName;
-        public final IncompleteString deleteElementName;
-        public final IncompleteString selectAll;
+        public final String createDatabase;
+        public final String createTable;
+        public final String insertElement;
+        public final String selectElementUUID;
+        public final String deleteElementUUID;
+        public final String selectElementName;
+        public final String selectAll;
 
         /**
-         * Completes every query template for the database and the schema.
+         * Completes every query for the database and the schema.
          *
          * @param database the database name
          * @param schema the schema of the table
          */
         private Queries(String database, Schema schema) {
-            var create = IncompleteString.builder();
-            var update = IncompleteString.builder();
-            var names = IncompleteString.builder();
-            var values = IncompleteString.builder();
+            var table = Queries.quote(database) + "." + Queries.quote(schema.table);
+            var create = new ArrayList<String>();
+            var names = new ArrayList<String>();
+            var parameters = new ArrayList<String>();
+            var updates = new ArrayList<String>();
 
             for (var element : schema.elements) {
-                if (!create.isEmpty()) {
-                    create.append(", ");
-                }
-                create.append(element.name).append(" ").append(element.type);
+                var column = new StringBuilder(Queries.quote(element.name)).append(" ").append(element.type);
                 if (element.notNull) {
-                    create.append(" ").append(Keywords.NOT_NULL);
+                    column.append(" ").append(Keywords.NOT_NULL);
                 }
                 if (element.autoIncrement) {
-                    create.append(" ").append(Keywords.AUTO_INCREMENT);
+                    column.append(" ").append(Keywords.AUTO_INCREMENT);
                 }
                 if (element.primaryKey) {
-                    create.append(" ").append(Keywords.PRIMARY_KEY);
+                    column.append(" ").append(Keywords.PRIMARY_KEY);
                 } else if (element.uniqueKey) {
-                    create.append(" ").append(Keywords.UNIQUE_KEY);
+                    column.append(" ").append(Keywords.UNIQUE_KEY);
                 }
+                create.add(column.toString());
 
                 if (!element.autoIncrement) {
+                    var name = Queries.quote(element.name);
+                    names.add(name);
+                    parameters.add("?");
                     if (!element.primaryKey) {
-                        if (!update.isEmpty()) {
-                            update.append(", ");
-                        }
-                        update.append(element.name).append(" = ").append(element.surround).placeholder().append(element.surround);
+                        updates.add(name + " = VALUES(" + name + ")");
                     }
-
-                    if (!names.isEmpty()) {
-                        names.append(", ");
-                    }
-                    names.append(element.name);
-
-                    if (!values.isEmpty()) {
-                        values.append(", ");
-                    }
-                    values.append(element.surround).placeholder().append(element.surround);
                 }
             }
+            if (updates.isEmpty() && !names.isEmpty()) {
+                updates.add(names.get(0) + " = VALUES(" + names.get(0) + ")");
+            }
 
-            var tokens = new Tokens(database, schema.table, create.build(), update.build(), names.build(), values.build());
-            this.createDatabase = tokens.apply(CREATE_DATABASE_TEMPLATE);
-            this.createTable = tokens.apply(CREATE_TABLE_TEMPLATE);
-            this.insertElement = tokens.apply(INSERT_ELEMENT_TEMPLATE);
-            this.updateElementUUID = tokens.apply(UPDATE_ELEMENT_UUID_TEMPLATE);
-            this.selectElementUUID = tokens.apply(SELECT_ELEMENT_UUID_TEMPLATE);
-            this.deleteElementUUID = tokens.apply(DELETE_ELEMENT_UUID_TEMPLATE);
-            this.updateElementName = tokens.apply(UPDATE_ELEMENT_NAME_TEMPLATE);
-            this.selectElementName = tokens.apply(SELECT_ELEMENT_NAME_TEMPLATE);
-            this.deleteElementName = tokens.apply(DELETE_ELEMENT_NAME_TEMPLATE);
-            this.selectAll = tokens.apply(SELECT_ALL_TEMPLATE);
+            this.createDatabase = "CREATE DATABASE IF NOT EXISTS " + Queries.quote(database);
+            this.createTable = "CREATE TABLE IF NOT EXISTS " + table + " (" + String.join(", ", create) + ")";
+            this.insertElement = "INSERT INTO " + table + " (" + String.join(", ", names) + ") VALUES (" + String.join(", ", parameters) + ") ON DUPLICATE KEY UPDATE " + String.join(", ", updates);
+            this.selectElementUUID = "SELECT * FROM " + table + " WHERE " + Queries.quote("uuid") + " = ?";
+            this.deleteElementUUID = "DELETE FROM " + table + " WHERE " + Queries.quote("uuid") + " = ?";
+            this.selectElementName = "SELECT * FROM " + table + " WHERE " + Queries.quote("name") + " = ?";
+            this.selectAll = "SELECT * FROM " + table;
         }
 
         /**
-         * Creates the queries for a table. The {@code %d}, {@code %t}, {@code %c}, {@code %u}, {@code %n} and
-         * {@code %v} tokens of every query are replaced with the database name, the table name and the column lists
-         * of the schema.
+         * Creates the queries for a table.
          *
          * @param database the database name
          * @param schema the schema of the table
@@ -821,136 +794,71 @@ public class Database implements Storage {
         }
 
         /**
-         * Fills in the placeholders of the query with the arguments, in order. The arguments are not escaped.
+         * Quotes a database, table or column name with backticks, so that names with special characters or names
+         * that are keywords are valid.
          *
-         * @param query the query to complete
-         * @param args the values of the placeholders
-         * @return the complete query
+         * @param identifier the name to quote
+         * @return the quoted name
          */
-        public String prepare(IncompleteString query, String... args) {
-            return query.complete(args);
+        public static String quote(String identifier) {
+            return "`" + identifier.replace("`", "``") + "`";
         }
 
         /**
-         * Escapes backslashes and single quotes, so that the value is safe inside single quotes.
+         * Encodes the field values of the data for the parameters of {@link #insertElement}, in order.
+         * Auto-increment columns are skipped. A {@code null} field gives a {@code null} value, which is stored as SQL
+         * {@code NULL}.
          *
-         * @param value the value to escape
-         * @return the escaped value
-         */
-        static String escape(String value) {
-            return value.replace("\\", "\\\\").replace("'", "''");
-        }
-
-        /**
-         * Makes the value safe to put between the quote mark in a query.
-         * <ul>
-         *     <li>{@link DatabaseEncoders.QuoteMarks#SINGLE}: backslashes and single quotes are escaped.</li>
-         *     <li>{@link DatabaseEncoders.QuoteMarks#DOUBLE}: backslashes and double quotes are escaped.</li>
-         *     <li>{@link DatabaseEncoders.QuoteMarks#BACKTICK}: backticks are escaped.</li>
-         *     <li>{@link DatabaseEncoders.QuoteMarks#NONE}: the value must be a number, {@code NULL}, {@code TRUE}
-         *     or {@code FALSE}.</li>
-         * </ul>
-         *
-         * @param quoteMark the quote mark around the value
-         * @param value the value to escape
-         * @return the escaped value
-         * @throws IllegalArgumentException if the quote mark is not one of {@link DatabaseEncoders.QuoteMarks}, or
-         *     if the value is not safe without quote marks
-         */
-        static String escape(String quoteMark, String value) {
-            return switch (quoteMark) {
-                case DatabaseEncoders.QuoteMarks.SINGLE -> Queries.escape(value);
-                case DatabaseEncoders.QuoteMarks.DOUBLE -> value.replace("\\", "\\\\").replace("\"", "\"\"");
-                case DatabaseEncoders.QuoteMarks.BACKTICK -> value.replace("`", "``");
-                case DatabaseEncoders.QuoteMarks.NONE -> {
-                    if (!UNQUOTED_LITERAL.matcher(value).matches()) {
-                        throw new IllegalArgumentException("Value without quote marks must be a number, NULL, TRUE or FALSE: " + value);
-                    }
-                    yield value;
-                }
-                default -> throw new IllegalArgumentException("Unknown quote mark: " + quoteMark);
-            };
-        }
-
-        /**
-         * Fills in the placeholders of the query with the encoded field values of the data. Auto-increment columns
-         * are skipped. Each value is escaped for its quote mark with {@link #escape(String, String)}.
-         *
-         * @param query the query to complete
-         * @param key the value of the last placeholder, or an empty string to fill in the update values of the
-         *     non-key columns instead
          * @param config the config of the data
          * @param data the data instance
          * @param schema the schema of the table
          * @param <T> the configuration type
-         * @return the complete query
-         * @throws IllegalArgumentException if an encoded value is not safe for the quote mark of its column
+         * @return the encoded values
+         * @throws IllegalStateException if a field cannot be read
          */
-        public <T extends Configuration> String prepare(IncompleteString query, String key, Config<T> config, Object data, Schema schema) {
-            var args = new String[schema.elements.size() + (key.isEmpty() ? schema.elements.size() - 1 : 1) - schema.autoIncrementElements];
-            var i = 0;
+        public <T extends Configuration> List<@Nullable String> values(Config<T> config, Object data, Schema schema) {
+            var values = new ArrayList<@Nullable String>();
             for (var element : schema.elements) {
                 if (!element.autoIncrement) {
-                    args[i] = Queries.encode(element, config, data);
-                    i++;
+                    values.add(Queries.encode(element, config, data));
                 }
             }
-            if (!key.isEmpty()) {
-                args[i] = key;
-            } else {
-                for (var element : schema.elements) {
-                    if (!element.primaryKey && !element.autoIncrement) {
-                        args[i] = Queries.encode(element, config, data);
-                        i++;
-                    }
-                }
-            }
-            return query.complete(args);
+            return values;
         }
 
         /**
-         * Encodes the field value of the data for the column and escapes it for the quote mark of the column.
+         * Sets the parameters of the statement to the values, in order. A {@code null} value sets SQL {@code NULL}.
+         *
+         * @param statement the statement to fill in
+         * @param values the values of the parameters
+         * @throws SQLException if a parameter cannot be set
+         */
+        public static void bind(PreparedStatement statement, List<@Nullable String> values) throws SQLException {
+            for (var i = 0; i < values.size(); i++) {
+                var value = values.get(i);
+                if (value == null) {
+                    statement.setNull(i + 1, Types.NULL);
+                } else {
+                    statement.setString(i + 1, value);
+                }
+            }
+        }
+
+        /**
+         * Encodes the field value of the data for the column.
          *
          * @param element the column
          * @param config the config of the data
          * @param data the data instance
-         * @return the escaped value, or {@code null} if the field cannot be read
-         * @throws IllegalArgumentException if the encoded value is not safe for the quote mark of the column
+         * @return the encoded value, or {@code null} if the field is {@code null}
+         * @throws IllegalStateException if the field cannot be read
          */
         private static @Nullable String encode(Schema.Element element, Config<?> config, Object data) {
             try {
-                return Queries.escape(element.surround, element.encoder.encode(config, element.field, element.field.field().get(data)));
+                var value = element.field.field().get(data);
+                return value == null ? null : element.encoder.encode(config, element.field, value);
             } catch (IllegalAccessException e) {
-                AtlantisLogger.error("Failed to get field when preparing query on {}", config.name());
-                return null;
-            }
-        }
-
-        /**
-         * Holds the replacements of the {@code %} tokens in the query templates.
-         *
-         * @param database the database name
-         * @param table the table name
-         * @param create the column definitions
-         * @param update the column assignments for updates
-         * @param names the column names for inserts
-         * @param values the column values for inserts
-         */
-        private record Tokens(String database, String table, IncompleteString create, IncompleteString update, IncompleteString names, IncompleteString values) {
-
-            /**
-             * Replaces every token in a copy of the template. The template does not change.
-             *
-             * @param template the query template
-             * @return the completed query
-             */
-            IncompleteString apply(IncompleteString template) {
-                return template.copy().replace("%d", this.database)
-                        .replace("%t", this.table)
-                        .replace("%c", this.create)
-                        .replace("%u", this.update)
-                        .replace("%n", this.names)
-                        .replace("%v", this.values);
+                throw new IllegalStateException("Failed to get field " + element.name + " of " + config.name(), e);
             }
         }
     }
