@@ -60,15 +60,20 @@ public class OptionalCache<K> extends HashMap<K, Optional<K>> {
     }
 
     /**
-     * @return the previous value, or {@code null} if there was none
+     * Caches the key as its own value.
+     *
+     * @param key the key to cache
+     * @return the previous value, or an empty {@link Optional} if there was none
      */
     public Optional<K> cache(K key) {
-        return this.put(key, Optional.of(key));
+        var old = this.put(key, Optional.of(key));
+        return old == null ? Optional.empty() : old;
     }
 
     /**
-     * Does nothing if the value is empty.
+     * Caches the value of the optional as its own value. Does nothing if the optional is empty.
      *
+     * @param value the optional that holds the key
      * @return the previous value, or an empty {@link Optional} if there was none
      */
     public Optional<K> cache(Optional<K> value) {
