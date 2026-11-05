@@ -194,6 +194,46 @@ class AtlantisThreadPoolTest {
     }
 
     /**
+     * Checks that {@link AtlantisThreadPool#shutdownAll()} knows every pool, also when many threads create pools at
+     * the same time.
+     *
+     * @throws Exception if a thread is interrupted
+     */
+    @Test
+    void shutdownAllKnowsPoolsThatThreadsCreateAtTheSameTime() throws Exception {
+        var threads = 8;
+        var start = new CountDownLatch(1);
+        var created = new ArrayList<List<AtlantisThreadPool>>();
+        var workers = new ArrayList<Thread>();
+        for (var i = 0; i < threads; i++) {
+            var own = new ArrayList<AtlantisThreadPool>();
+            created.add(own);
+            var worker = new Thread(() -> {
+                try {
+                    start.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+                for (var j = 0; j < 250; j++) {
+                    own.add(AtlantisThreadPool.createNewThreadPool("Atlantis Test", 1, true).keepAlive(false));
+                }
+            });
+            workers.add(worker);
+            worker.start();
+        }
+        start.countDown();
+        for (var worker : workers) {
+            worker.join();
+        }
+        created.forEach(this.pools::addAll);
+
+        AtlantisThreadPool.shutdownAll();
+
+        assertThat(this.pools).hasSize(threads * 250).allMatch(pool -> pool.getPool().isShutdown());
+    }
+
+    /**
      * Checks that {@link AtlantisThreadPool#setSize} changes the core pool size.
      */
     @Test
