@@ -7,42 +7,63 @@ import net.minecraft.server.level.ServerPlayer;
 
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
-import java.util.HashMap;
-import java.util.HashSet;
+import java.util.Collections;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Records the network addresses and IPs of the players that log in, and finds players by address or IP.
  */
 public final class NetworkUtils {
 
-    private static final Set<PlayerReference> EMPTY_SET = new HashSet<>();
+    private static final Map<PlayerReference, Optional<SocketAddress>> ADDRESS_MAP = new ConcurrentHashMap<>();
+    private static final Map<PlayerReference, Optional<String>> IP_MAP = new ConcurrentHashMap<>();
 
-    private static final Map<PlayerReference, Optional<SocketAddress>> ADDRESS_MAP = new HashMap<>();
-    private static final Map<PlayerReference, Optional<String>> IP_MAP = new HashMap<>();
-
-    private static final Map<SocketAddress, Set<PlayerReference>> INVERSE_ADDRESS_MAP = new HashMap<>();
-    private static final Map<String, Set<PlayerReference>> INVERSE_IP_MAP = new HashMap<>();
+    private static final Map<SocketAddress, Set<PlayerReference>> INVERSE_ADDRESS_MAP = new ConcurrentHashMap<>();
+    private static final Map<String, Set<PlayerReference>> INVERSE_IP_MAP = new ConcurrentHashMap<>();
 
     private NetworkUtils() {
         ExceptionUtils.throwCannotInstantiateClassException();
     }
 
     /**
-     * Atlantis calls this when a player logs in. The entries stay after the player logs out.
+     * Atlantis calls this when a player logs in. The entries stay after the player logs out, so the history of each
+     * address and IP grows only by the players that use it.
      */
     public static void addAddress(ServerPlayer player) {
-        var reference = PlayerReference.get(player);
         var address = ((MixinServerCommonPacketListenerImpl) (Object) player.connection).atlantis$getConnection().getRemoteAddress();
-        var optionalAddress = Optional.of(address);
+        NetworkUtils.record(PlayerReference.get(player), address);
+    }
+
+    /**
+     * Records that the player logged in from the address. Addresses are stored without their port, because the port
+     * of a client changes with each connection.
+     *
+     * @param reference the player
+     * @param address the address of the connection
+     */
+    static void record(PlayerReference reference, SocketAddress address) {
+        var host = NetworkUtils.withoutPort(address);
         var ip = NetworkUtils.addressToIP(address);
-        var optionalIP = Optional.of(ip);
-        NetworkUtils.ADDRESS_MAP.put(reference, optionalAddress);
-        NetworkUtils.INVERSE_ADDRESS_MAP.computeIfAbsent(address, k -> new HashSet<>()).add(reference);
-        NetworkUtils.IP_MAP.put(reference, optionalIP);
-        NetworkUtils.INVERSE_IP_MAP.computeIfAbsent(ip, k -> new HashSet<>()).add(reference);
+        NetworkUtils.ADDRESS_MAP.put(reference, Optional.of(address));
+        NetworkUtils.INVERSE_ADDRESS_MAP.computeIfAbsent(host, k -> ConcurrentHashMap.newKeySet()).add(reference);
+        NetworkUtils.IP_MAP.put(reference, Optional.of(ip));
+        NetworkUtils.INVERSE_IP_MAP.computeIfAbsent(ip, k -> ConcurrentHashMap.newKeySet()).add(reference);
+    }
+
+    /**
+     * Removes the port from an {@link InetSocketAddress}. Other addresses stay as they are.
+     *
+     * @param address the address
+     * @return the address with port 0
+     */
+    private static SocketAddress withoutPort(SocketAddress address) {
+        if (address instanceof InetSocketAddress inet) {
+            return inet.getAddress() != null ? new InetSocketAddress(inet.getAddress(), 0) : InetSocketAddress.createUnresolved(inet.getHostString(), 0);
+        }
+        return address;
     }
 
     /**
@@ -68,17 +89,26 @@ public final class NetworkUtils {
     }
 
     /**
-     * @return all players that logged in from this address since the server started. Do not change the set.
+     * Gets the players that logged in from the host of this address since the server started. The port does not
+     * matter.
+     *
+     * @param address the address
+     * @return a read-only view of the players
      */
     public static Set<PlayerReference> player(SocketAddress address) {
-        return NetworkUtils.INVERSE_ADDRESS_MAP.getOrDefault(address, EMPTY_SET);
+        var players = NetworkUtils.INVERSE_ADDRESS_MAP.get(NetworkUtils.withoutPort(address));
+        return players == null ? Set.of() : Collections.unmodifiableSet(players);
     }
 
     /**
-     * @return all players that logged in from this IP since the server started. Do not change the set.
+     * Gets the players that logged in from this IP since the server started.
+     *
+     * @param ip the IP
+     * @return a read-only view of the players
      */
     public static Set<PlayerReference> player(String ip) {
-        return NetworkUtils.INVERSE_IP_MAP.getOrDefault(ip, EMPTY_SET);
+        var players = NetworkUtils.INVERSE_IP_MAP.get(ip);
+        return players == null ? Set.of() : Collections.unmodifiableSet(players);
     }
 
     /**
