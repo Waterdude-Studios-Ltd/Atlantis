@@ -6,6 +6,7 @@ import de.waterdu.atlantis.AtlantisLogger;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
@@ -206,20 +207,25 @@ public class AtlantisThreadPool {
     /**
      * Calls the task after each period until it returns {@code true}. An exception stops the repetition.
      *
-     * @return the future of the first call only. If you cancel it after the first call, the repetition continues.
+     * @return the future of the whole repetition. Cancel it to stop the repetition at any time. It is done when the
+     *     task returns {@code true} or throws.
      */
     public ScheduledFuture<?> repeatUntilComplete(final Callable<Boolean> task, final long period, final TimeUnit timeUnit) {
-        return this.schedule(() -> {
+        var self = new CompletableFuture<ScheduledFuture<?>>();
+        var future = this.pool.scheduleWithFixedDelay(() -> {
             try {
-                if (!task.call()) {
-                    this.repeatUntilComplete(task, period, timeUnit);
+                if (task.call()) {
+                    self.join().cancel(false);
                 }
             } catch (Exception e) {
                 AtlantisLogger.error(Atlantis.ERROR_TEXT);
                 AtlantisLogger.error("Cause: {}", e.getMessage());
                 AtlantisLogger.debugBuilder().withThrowable(e).log();
+                self.join().cancel(false);
             }
-        }, period, timeUnit);
+        }, Math.max(1, period), Math.max(1, period), timeUnit);
+        self.complete(future);
+        return future;
     }
 
     /**
