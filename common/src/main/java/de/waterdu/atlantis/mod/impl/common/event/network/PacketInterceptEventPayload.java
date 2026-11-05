@@ -197,12 +197,13 @@ public class PacketInterceptEventPayload implements EventPayload, Cancellable {
     }
 
     /**
-     * Replaces the packet that the server sends or handles. The listeners after the current one see the new packet.
-     * This does not update {@link #customPacket()}. To replace a payload, use
-     * {@link #setCustomPacket(CustomPacketPayload)}.
+     * Replaces the packet that the server sends or handles. The listeners after the current one see the new packet,
+     * and {@link #customPacket()} gives the payload of the new packet, or {@code null} if it is not a custom payload
+     * packet.
      */
     public void setPacket(Packet<?> packet) {
         this.packet = new PacketInterceptWrapper<>(packet);
+        this.customPacket = tryExtractPayload(packet);
         this.packetChanged = true;
     }
 
