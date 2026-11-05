@@ -120,7 +120,7 @@ public class Flatfile implements Storage {
         if (config.container().isData()) {
             this.writeAll(config, result);
         } else {
-            Atlantis.THREAD_POOL.submit(() -> this.writeSingle(config, result));
+            Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "save " + config.name(), () -> this.writeSingle(config, result)));
         }
         return result;
     }
@@ -212,7 +212,7 @@ public class Flatfile implements Storage {
             return result;
         }
 
-        Atlantis.THREAD_POOL.submit(() -> {
+        Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "save an instance of " + config.name(), () -> {
             try {
                 var output = this.resolveFile(config, data);
                 if (!output.getParentFile().exists()) {
@@ -263,7 +263,7 @@ public class Flatfile implements Storage {
                 AtlantisLogger.error("Failed to save instance of {} for file {}: {}", config.name(), data.identifier(), e.getMessage());
                 result.complete(false);
             }
-        });
+        }));
 
         return result;
     }
@@ -335,13 +335,14 @@ public class Flatfile implements Storage {
         if (config.container().isData()) {
             var filenames = new HashSet<>(config.filenameDataMap().keySet());
             config.clearAll();
-            Atlantis.THREAD_POOL.submit(() -> this.readAll(config, this.file, filenames).whenComplete((r, err) -> {
+            var description = "read " + config.name();
+            Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, description, () -> this.readAll(config, this.file, filenames).whenComplete((r, err) -> StorageTasks.guarded(result, false, description, () -> {
                 this.cleanFolder(config, this.file);
                 AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully read {}", config.name());
                 result.complete(true);
-            }));
+            }).run())));
         } else {
-            Atlantis.THREAD_POOL.submit(() -> {
+            Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "read " + config.name(), () -> {
                 var written = false;
                 var newFile = this.file;
                 try {
@@ -370,7 +371,7 @@ public class Flatfile implements Storage {
                     this.markAsError(config, newFile);
                     result.complete(false);
                 }
-            });
+            }));
         }
         return result;
     }
@@ -518,7 +519,7 @@ public class Flatfile implements Storage {
             result.complete(null);
             return result;
         }
-        Atlantis.THREAD_POOL.submit(() -> {
+        Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, null, "delete an instance of " + config.name(), () -> {
             try {
                 var removed = config.uuidDataMap().remove(data.uuid());
                 config.filenameDataMap().remove(config.filename((Data) data));
@@ -531,7 +532,7 @@ public class Flatfile implements Storage {
                 AtlantisLogger.error("Failed to delete {} for file {}: {}", config.name(), this.file.getName(), e.getMessage());
                 result.complete(null);
             }
-        });
+        }));
         return result;
     }
 
