@@ -59,40 +59,55 @@ public class Redis implements Storage {
     /**
      * Connects to Redis immediately.
      *
-     * @param url the format is {@code redis://[user:]password@host:port/}. The credentials are optional.
+     * @param url the format is {@code redis[s]://[[user:]password@]host:port[/database]}. See {@link #parseUri}.
+     * @throws InvalidRedisUrlException if the URL is not in this format
      */
     public Redis(String url) throws InvalidRedisUrlException {
-        this(Redis.toURIArray(url));
+        this(Redis.parseUri(url));
     }
 
     /**
      * Connects to Redis immediately.
      *
-     * @param uriArray the host, port, username and password from {@link #toURIArray}
-     */
-    private Redis(Object[] uriArray) {
-        this((String) uriArray[0], (Integer) uriArray[1], (String) uriArray[2], (char[]) uriArray[3]);
-    }
-
-    /**
-     * Connects to Redis immediately.
-     *
+     * @param ip the host name or the IP address of the server
+     * @param port the port of the server
      * @param username empty for no username
      * @param password empty for no password
      */
     public Redis(String ip, int port, String username, char[] password) {
-        RedisURI.Builder builder = RedisURI.builder().withHost(ip).withPort(port);
-        if (!username.isEmpty()) {
-            builder.withAuthentication(username, password);
-        }
-        if (password.length > 0) {
-            builder.withPassword(password);
-        }
-        builder.withSsl(Settings.get().isRedisSSL());
-        this.uri = builder.build();
+        this(Redis.uriBuilder(ip, port, username, password, Settings.get().isRedisSSL()).build());
+    }
+
+    /**
+     * Connects to Redis immediately.
+     *
+     * @param uri the address, the credentials and the options of the connection
+     */
+    public Redis(RedisURI uri) {
+        this.uri = uri;
         this.client = RedisClient.create(this.uri);
         this.sub = this.client.connectPubSub();
         this.pub = this.client.connectPubSub();
+    }
+
+    /**
+     * Creates a builder for the address and the credentials of a Redis server.
+     *
+     * @param host the host name or the IP address of the server
+     * @param port the port of the server
+     * @param username empty for no username
+     * @param password empty for no password
+     * @param ssl {@code true} to connect with SSL
+     * @return the builder
+     */
+    static RedisURI.Builder uriBuilder(String host, int port, String username, char[] password, boolean ssl) {
+        var builder = RedisURI.builder().withHost(host).withPort(port).withSsl(ssl);
+        if (!username.isEmpty()) {
+            builder.withAuthentication(username, password);
+        } else if (password.length > 0) {
+            builder.withPassword(password);
+        }
+        return builder;
     }
 
     /**
@@ -460,7 +475,7 @@ public class Redis implements Storage {
     }
 
     /**
-     * Thrown when a Redis URL is not in the format {@code redis://[user:]password@host:port/}.
+     * Thrown when a Redis URL is not in the format {@code redis[s]://[[user:]password@]host:port[/database]}.
      */
     public static class InvalidRedisUrlException extends RuntimeException {
 
@@ -490,52 +505,94 @@ public class Redis implements Storage {
          */
         @Override
         public String getMessage() {
-            return "URI must be in the format \"redis://password@ip:port/\".";
+            return "URI must be in the format \"redis[s]://[[user:]password@]host:port[/database]\".";
         }
     }
 
     /**
-     * Splits a Redis URL into its parts.
+     * Parses a Redis URL.
+     * <ul>
+     *     <li>The scheme {@code rediss} connects with SSL. With {@code redis}, the SSL setting of Atlantis decides.</li>
+     *     <li>The credentials end at the last {@code @}, so a password can contain {@code @}. The first {@code :}
+     *     separates the username from the password.</li>
+     *     <li>An IPv6 host is in brackets, for example {@code [::1]}.</li>
+     *     <li>An optional database index follows the port, for example {@code /2}.</li>
+     * </ul>
      *
-     * @param uri the URL in the format {@code redis://[user:]password@host:port/}
-     * @return the host, the port as an {@link Integer}, the username and the password as a {@code char[]}. The
-     *     username and password are empty if the URL has none.
+     * @param url the URL
+     * @return the address, the credentials and the options of the connection
      * @throws InvalidRedisUrlException if the URL is not in the expected format
      */
     @VisibleForTesting
-    static Object[] toURIArray(String uri) throws InvalidRedisUrlException {
-        var original = uri;
-        uri = uri.replace("redis://", "");
-        if (uri.endsWith("/")) {
-            uri = uri.substring(0, uri.length() - 1);
+    static RedisURI parseUri(String url) throws InvalidRedisUrlException {
+        boolean ssl;
+        String rest;
+        if (url.startsWith("rediss://")) {
+            ssl = true;
+            rest = url.substring("rediss://".length());
+        } else if (url.startsWith("redis://")) {
+            ssl = Settings.get().isRedisSSL();
+            rest = url.substring("redis://".length());
+        } else {
+            throw new InvalidRedisUrlException(url);
         }
-        String[] account = uri.split("@");
-        if (account.length > 2) {
-            throw new InvalidRedisUrlException(original);
+        var at = rest.lastIndexOf('@');
+        var slash = rest.indexOf('/', at + 1);
+        var path = "";
+        if (slash >= 0) {
+            path = rest.substring(slash + 1);
+            rest = rest.substring(0, slash);
         }
-        String[] addr = account[account.length - 1].split(":");
-        if (addr.length != 2 || addr[0].isEmpty()) {
-            throw new InvalidRedisUrlException(original);
+        var credentials = at >= 0 ? rest.substring(0, at) : "";
+        var address = rest.substring(at + 1);
+
+        String host;
+        String portText;
+        if (address.startsWith("[")) {
+            var end = address.indexOf(']');
+            if (end < 0 || !address.startsWith(":", end + 1)) {
+                throw new InvalidRedisUrlException(url);
+            }
+            host = address.substring(1, end);
+            portText = address.substring(end + 2);
+        } else {
+            var colon = address.indexOf(':');
+            if (colon <= 0 || address.indexOf(':', colon + 1) >= 0) {
+                throw new InvalidRedisUrlException(url);
+            }
+            host = address.substring(0, colon);
+            portText = address.substring(colon + 1);
         }
         int port;
         try {
-            port = Integer.parseInt(addr[1]);
+            port = Integer.parseInt(portText);
         } catch (NumberFormatException e) {
-            throw new InvalidRedisUrlException(original);
+            throw new InvalidRedisUrlException(url);
         }
+        if (host.isEmpty() || port < 1 || port > 65535) {
+            throw new InvalidRedisUrlException(url);
+        }
+
         var username = "";
-        var password = "";
-        if (account.length == 2) {
-            var credentials = account[0];
-            var separator = credentials.indexOf(':');
-            if (separator >= 0) {
-                username = credentials.substring(0, separator);
-                password = credentials.substring(separator + 1);
-            } else {
-                password = credentials;
+        var password = credentials;
+        var separator = credentials.indexOf(':');
+        if (separator >= 0) {
+            username = credentials.substring(0, separator);
+            password = credentials.substring(separator + 1);
+        }
+        var builder = Redis.uriBuilder(host, port, username, password.toCharArray(), ssl);
+        if (!path.isEmpty()) {
+            try {
+                var database = Integer.parseInt(path);
+                if (database < 0) {
+                    throw new InvalidRedisUrlException(url);
+                }
+                builder.withDatabase(database);
+            } catch (NumberFormatException e) {
+                throw new InvalidRedisUrlException(url);
             }
         }
-        return new Object[]{addr[0], port, username, password.toCharArray()};
+        return builder.build();
     }
 
     /**
