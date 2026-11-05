@@ -377,14 +377,14 @@ public final class ItemBuilder {
     }
 
     /**
-     * Adds an attribute modifier to the stack, with no slot group.
+     * Adds an attribute modifier to the stack that applies in any slot.
      *
      * @param attribute the attribute to change
      * @param modifier the modifier
      * @return this builder
      */
     public ItemBuilder attribute(Holder<Attribute> attribute, AttributeModifier modifier) {
-        return this.attribute(attribute, modifier, null);
+        return this.attribute(attribute, modifier, EquipmentSlotGroup.ANY);
     }
 
     /**
