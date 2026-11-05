@@ -49,17 +49,6 @@ import java.util.regex.Pattern;
  */
 public class Database implements Storage {
 
-    private static final IncompleteString JDBC_URI = IncompleteString.builder()
-            .append("jdbc:mysql://")
-            .placeholder()
-            .append(":")
-            .placeholder()
-            .append("@")
-            .placeholder()
-            .append(":")
-            .placeholder()
-            .append("/")
-            .build();
 
     private final HikariConfig config;
     private HikariDataSource hikari;
@@ -98,7 +87,7 @@ public class Database implements Storage {
             String... properties
     ) {
         this(
-                JDBC_URI.complete(username, password, ip, port),
+                Database.jdbcUrl(ip, port),
                 poolName,
                 minIdle,
                 maxPoolSize,
@@ -152,6 +141,19 @@ public class Database implements Storage {
         this.config.setIdleTimeout(idleTimeout);
         this.config.setLeakDetectionThreshold(leakDetection);
         this.config.setConnectionTestQuery("SELECT 1");
+    }
+
+    /**
+     * Creates the JDBC URL of a MySQL server. The URL holds no credentials, because they are passed as data source
+     * properties. An IPv6 address is put in brackets.
+     *
+     * @param host the host name or the IP address of the server
+     * @param port the port of the server
+     * @return the JDBC URL
+     */
+    static String jdbcUrl(String host, int port) {
+        var address = host.contains(":") && !host.startsWith("[") ? "[" + host + "]" : host;
+        return "jdbc:mysql://" + address + ":" + port + "/";
     }
 
     /**

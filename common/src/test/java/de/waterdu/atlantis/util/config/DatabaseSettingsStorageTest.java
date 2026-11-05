@@ -29,10 +29,25 @@ class DatabaseSettingsStorageTest {
 
         var hikari = hikari(settings.storage("mymod"));
 
-        assertThat(hikari.getJdbcUrl()).isEqualTo("jdbc:mysql://root:pw@10.0.0.5:3307/");
+        assertThat(hikari.getJdbcUrl()).isEqualTo("jdbc:mysql://10.0.0.5:3307/");
+        assertThat(hikari.getDataSourceProperties()).containsEntry("password", "pw");
         assertThat(hikari.getPoolName()).isEqualTo("mymod");
         assertThat(hikari.getDataSourceProperties()).containsEntry("serverName", "10.0.0.5").containsEntry("port", "3307").containsEntry("user", "root");
         assertExtraSettings(hikari);
+    }
+
+    /**
+     * Checks that a password with characters that have a meaning in a URL stays out of the JDBC URL, and that an IPv6
+     * address is put in brackets.
+     */
+    @Test
+    void credentialsAreNotPutInTheUrl() {
+        var settings = parse("{\"ip\": \"::1\", \"port\": 3306, \"username\": \"root\", \"password\": \"p@ss:w/rd?#\"}");
+
+        var hikari = hikari(settings.storage("mymod"));
+
+        assertThat(hikari.getJdbcUrl()).isEqualTo("jdbc:mysql://[::1]:3306/");
+        assertThat(hikari.getDataSourceProperties()).containsEntry("password", "p@ss:w/rd?#");
     }
 
     /**
