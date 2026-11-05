@@ -1,5 +1,9 @@
 package de.waterdu.atlantis.file;
 
+import com.google.gson.TypeAdapter;
+import com.google.gson.annotations.JsonAdapter;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonWriter;
 import de.waterdu.atlantis.file.auto.BasicConfiguration;
 import de.waterdu.atlantis.file.auto.BasicData;
 import de.waterdu.atlantis.file.auto.FileBackedObject;
@@ -13,6 +17,7 @@ import de.waterdu.atlantis.file.storage.Storage;
 import de.waterdu.atlantis.file.storage.Volatile;
 import net.minecraft.server.level.ServerPlayer;
 
+import java.io.IOException;
 import java.util.UUID;
 
 /**
@@ -138,6 +143,56 @@ public final class ConfigFixtures {
         @Override
         public String dir() {
             return "group";
+        }
+    }
+
+    /**
+     * Records the thread that serializes it, so that tests can check where a storage takes its snapshot.
+     */
+    public static class ThreadRecordingData extends SampleData {
+
+        @JsonAdapter(ThreadRecorder.class)
+        public String marker = "marker";
+
+        /**
+         * Creates data with a random UUID and a value of {@code 0}.
+         */
+        public ThreadRecordingData() {}
+    }
+
+    /**
+     * Writes and reads strings, and records the thread of the last write.
+     */
+    public static class ThreadRecorder extends TypeAdapter<String> {
+
+        /**
+         * The thread that wrote a value last, or {@code null} if no value was written.
+         */
+        public static volatile Thread lastWriter;
+
+        /**
+         * Records the current thread, then writes the value.
+         *
+         * @param out the writer
+         * @param value the value to write
+         * @throws IOException if the writer fails
+         */
+        @Override
+        public void write(JsonWriter out, String value) throws IOException {
+            lastWriter = Thread.currentThread();
+            out.value(value);
+        }
+
+        /**
+         * Reads the value.
+         *
+         * @param in the reader
+         * @return the value
+         * @throws IOException if the reader fails
+         */
+        @Override
+        public String read(JsonReader in) throws IOException {
+            return in.nextString();
         }
     }
 

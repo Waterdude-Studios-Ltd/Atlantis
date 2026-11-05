@@ -139,7 +139,12 @@ public class Flatfile implements Storage {
         if (config.container().isData()) {
             this.writeAll(config, result);
         } else {
-            Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "save " + config.name(), () -> this.writeSingle(config, result)));
+            var json = StorageTasks.snapshot(() -> AonCommenter.comment(config, config.gson().toJson(config.container().get()), config.classes().getConfigurationClass()), config.name());
+            if (json == null) {
+                result.complete(false);
+                return result;
+            }
+            Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "save " + config.name(), () -> this.writeSingle(config, json, result)));
         }
         return result;
     }
@@ -159,14 +164,14 @@ public class Flatfile implements Storage {
             if (out != null) {
                 var write = new CompletableFuture<Boolean>();
                 writes.add(write);
-                Atlantis.THREAD_POOL.schedule(StorageTasks.guarded(write, false, "save an instance of " + config.name(), () -> {
-                    try {
-                        this.writeSpecific(config, out).whenComplete((written, err) -> write.complete(Boolean.TRUE.equals(written)));
-                    } catch (InterruptedException e) {
-                        AtlantisLogger.error("Failed to save instance of {} called {} with UUID {}", config.name(), out.identifier(), out.uuid());
-                        write.complete(false);
-                    }
-                }), delay);
+                var json = StorageTasks.snapshot(() -> config.gson().toJson(out), "an instance of " + config.name());
+                if (json == null) {
+                    write.complete(false);
+                    continue;
+                }
+                Atlantis.THREAD_POOL.schedule(StorageTasks.guarded(write, false, "save an instance of " + config.name(), () ->
+                        this.writeJson(config, out, json).whenComplete((written, err) -> write.complete(Boolean.TRUE.equals(written)))
+                ), delay);
                 delay += Settings.get().getDataSaveDelay();
             }
         }
@@ -191,12 +196,11 @@ public class Flatfile implements Storage {
      * @param result completes with {@code true} if the write was successful
      * @param <T> the configuration type
      */
-    private <T extends Configuration> void writeSingle(Config<T> config, CompletableFuture<Boolean> result) {
+    private <T extends Configuration> void writeSingle(Config<T> config, String json, CompletableFuture<Boolean> result) {
         var lock = Flatfile.lockOf(this.file);
         lock.lock();
         try {
             var isNew = !this.file.exists();
-            var json = AonCommenter.comment(config, config.gson().toJson(config.container().get()), config.classes().getConfigurationClass());
             var temp = Flatfile.writeTemp(this.file, json);
             if (!Flatfile.replace(temp, this.file)) {
                 Files.deleteIfExists(temp.toPath());
@@ -225,10 +229,10 @@ public class Flatfile implements Storage {
     }
 
     /**
-     * Writes the data instance to a new temporary file on {@link Atlantis#THREAD_POOL}, then moves it over the file of
-     * the instance. Writes of the same file wait for each other, so they cannot change or delete the temporary file
-     * of another write. After a {@link #delete}, it does not write the instance again unless the instance is back in
-     * memory.
+     * Serializes the data instance on the calling thread, then writes it to a new temporary file on
+     * {@link Atlantis#THREAD_POOL} and moves it over the file of the instance. Writes of the same file wait for each
+     * other, so they cannot change or delete the temporary file of another write. After a {@link #delete}, it does
+     * not write the instance again unless the instance is back in memory.
      *
      * @param config the config of the data
      * @param data the data instance to write
@@ -237,12 +241,28 @@ public class Flatfile implements Storage {
      */
     @Override
     public <T extends Configuration> CompletableFuture<Boolean> writeSpecific(Config<T> config, T data) throws InterruptedException {
-        var result = new CompletableFuture<Boolean>();
         if (!this.isServerAlive()) {
-            result.complete(false);
-            return result;
+            return CompletableFuture.completedFuture(false);
         }
+        var json = StorageTasks.snapshot(() -> config.gson().toJson(data), "an instance of " + config.name());
+        if (json == null) {
+            return CompletableFuture.completedFuture(false);
+        }
+        return this.writeJson(config, data, json);
+    }
 
+    /**
+     * Writes the serialized data instance to a new temporary file on {@link Atlantis#THREAD_POOL}, then moves it over
+     * the file of the instance.
+     *
+     * @param config the config of the data
+     * @param data the data instance, which gives the file
+     * @param json the serialized data instance
+     * @param <T> the configuration type
+     * @return a future of {@code true} if the write was successful, or of {@code false} if it failed
+     */
+    private <T extends Configuration> CompletableFuture<Boolean> writeJson(Config<T> config, T data, String json) {
+        var result = new CompletableFuture<Boolean>();
         Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "save an instance of " + config.name(), () -> {
             var output = this.resolveFile(config, data);
             var lock = Flatfile.lockOf(output);
@@ -264,7 +284,7 @@ public class Flatfile implements Storage {
                 }
 
                 var isNew = !output.exists();
-                var temp = Flatfile.writeTemp(output, config.gson().toJson(data));
+                var temp = Flatfile.writeTemp(output, json);
                 if (Flatfile.replace(temp, output)) {
                     if (isNew) {
                         AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Creating new instance of {} for file {}", config.name(), data.identifier());

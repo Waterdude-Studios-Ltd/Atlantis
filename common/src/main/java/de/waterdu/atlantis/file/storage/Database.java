@@ -29,6 +29,7 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -247,12 +248,12 @@ public class Database implements Storage {
     }
 
     /**
-     * Writes every data instance in memory with {@link #writeSpecific} on {@link Atlantis#THREAD_POOL}.
+     * Writes every data instance in memory with {@link #writeSpecific}.
      *
      * @param config the config to write
      * @param <T> the configuration type
-     * @return a future of {@code true} after the writes start, or of {@code false} if the server is not alive or the
-     *     config is not data
+     * @return a future of {@code true} after every write is successful, or of {@code false} if a write failed, the
+     *     server is not alive or the config is not data
      */
     @Override
     public <T extends Configuration> CompletableFuture<Boolean> write(Config<T> config) {
@@ -262,14 +263,14 @@ public class Database implements Storage {
             return result;
         }
         if (config.container().isData()) {
-            Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "save " + config.name(), () -> {
-                for (var out : config.uuidDataMap().values()) {
-                    if (out != null) {
-                        this.writeSpecific(config, out);
-                    }
+            var writes = new ArrayList<CompletableFuture<Boolean>>();
+            for (var out : config.uuidDataMap().values()) {
+                if (out != null) {
+                    writes.add(this.writeSpecific(config, out));
                 }
-                result.complete(true);
-            }));
+            }
+            CompletableFuture.allOf(writes.toArray(CompletableFuture[]::new))
+                    .whenComplete((done, err) -> result.complete(writes.stream().allMatch(write -> Boolean.TRUE.equals(write.getNow(false)))));
         } else {
             result.complete(false);
         }
@@ -277,8 +278,8 @@ public class Database implements Storage {
     }
 
     /**
-     * Inserts the data instance into the table, or updates the row if the key already exists. This runs on
-     * {@link Atlantis#THREAD_POOL}.
+     * Inserts the data instance into the table, or updates the row if the key already exists. The query and its
+     * values are created on the calling thread, and the query runs on {@link Atlantis#THREAD_POOL}.
      *
      * @param config the config of the data
      * @param data the data instance to write
@@ -292,10 +293,15 @@ public class Database implements Storage {
             result.complete(false);
             return result;
         }
+        var query = StorageTasks.snapshot(() -> this.queries.prepare(this.queries.insertElement, "", config, data, this.schema), "an instance of " + config.name());
+        if (query == null) {
+            result.complete(false);
+            return result;
+        }
         Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "save an instance of " + config.name(), () -> {
             try (var connection = this.connection()) {
                 try (var stmt = this.createStatement(connection)) {
-                    stmt.execute(this.queries.prepare(this.queries.insertElement, "", config, data, this.schema));
+                    stmt.execute(query);
                     result.complete(true);
                 }
             } catch (SQLException | IllegalArgumentException e) {

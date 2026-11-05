@@ -4,9 +4,11 @@ import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
 
 /**
- * Wraps the tasks of the storages so that their futures always complete.
+ * Wraps the tasks of the storages so that their futures always complete, and takes snapshots of the data that they
+ * write.
  */
 final class StorageTasks {
 
@@ -35,5 +37,24 @@ final class StorageTasks {
                 result.complete(fallback);
             }
         };
+    }
+
+    /**
+     * Serializes data on the calling thread, so that the storage writes a snapshot. The snapshot cannot change when
+     * other code changes the data during the write.
+     *
+     * @param serializer creates the snapshot
+     * @param description what is serialized, for the error message
+     * @param <S> the snapshot type
+     * @return the snapshot, or {@code null} if the serializer throws
+     */
+    static <S> S snapshot(Supplier<S> serializer, String description) {
+        try {
+            return serializer.get();
+        } catch (Throwable e) {
+            AtlantisLogger.error("Failed to serialize {}: {}", description, e.toString());
+            AtlantisLogger.debugBuilder().withThrowable(e).log();
+            return null;
+        }
     }
 }

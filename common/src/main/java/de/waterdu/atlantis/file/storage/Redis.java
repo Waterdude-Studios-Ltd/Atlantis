@@ -19,6 +19,7 @@ import io.lettuce.core.pubsub.RedisPubSubAdapter;
 import io.lettuce.core.pubsub.StatefulRedisPubSubConnection;
 
 import java.io.File;
+import java.util.ArrayList;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
@@ -135,8 +136,8 @@ public class Redis implements Storage {
     }
 
     /**
-     * Publishes every data instance in memory, or publishes the configuration under the zeroed UUID. This runs on
-     * {@link Atlantis#THREAD_POOL}.
+     * Publishes every data instance in memory, or publishes the configuration under the zeroed UUID. The instances are
+     * serialized on the calling thread, and the publishes run on {@link Atlantis#THREAD_POOL}.
      *
      * @param config the config to publish
      * @param <T> the configuration type
@@ -153,26 +154,31 @@ public class Redis implements Storage {
         boolean updateTimestamps = this.updateTimestamps.get();
 
         if (config.container().isData()) {
-            Atlantis.THREAD_POOL.submit(() -> {
-                for (T out : config.uuidDataMap().values()) {
-                    if (out != null) {
-                        try {
-                            this.writeSpecific(config, out, updateTimestamps);
-                        } catch (Exception e) {
-                            AtlantisLogger.error("Failed to publish instance of {} called {} with UUID {}: {}", config.name(), out.identifier(), out.uuid(), e.getMessage());
-                        }
-                    }
+            var publishes = new ArrayList<CompletableFuture<Boolean>>();
+            for (T out : config.uuidDataMap().values()) {
+                if (out != null) {
+                    publishes.add(this.writeSpecific(config, out, updateTimestamps));
                 }
-                result.complete(true);
-                AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully published {}", config.name());
+            }
+            CompletableFuture.allOf(publishes.toArray(CompletableFuture[]::new)).whenComplete((done, err) -> {
+                var success = publishes.stream().allMatch(publish -> Boolean.TRUE.equals(publish.getNow(false)));
+                if (success) {
+                    AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully published {}", config.name());
+                }
+                result.complete(success);
             });
         } else {
+            var json = StorageTasks.snapshot(() -> config.gson().toJson(config.container().get()), config.name());
+            if (json == null) {
+                result.complete(false);
+                return result;
+            }
             Atlantis.THREAD_POOL.submit(() -> {
                 try {
                     if (updateTimestamps) {
                         this.timestamps.put(UUIDUtils.ZEROED_UUID, System.currentTimeMillis());
                     }
-                    this.publishJson(UUIDUtils.ZEROED_UUID, config.gson().toJson(config.container().get()));
+                    this.publishJson(UUIDUtils.ZEROED_UUID, json);
                     AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully published {}", config.name());
                     config.remapLang();
                     result.complete(true);
@@ -200,7 +206,8 @@ public class Redis implements Storage {
     }
 
     /**
-     * Publishes the data instance on the channel on {@link Atlantis#THREAD_POOL}.
+     * Serializes the data instance on the calling thread, then publishes it on the channel on
+     * {@link Atlantis#THREAD_POOL}.
      *
      * @param config the config of the data
      * @param data the data instance to publish
@@ -214,13 +221,18 @@ public class Redis implements Storage {
             result.complete(false);
             return result;
         }
+        var json = StorageTasks.snapshot(() -> config.gson().toJson(data), "an instance of " + config.name());
+        if (json == null) {
+            result.complete(false);
+            return result;
+        }
 
         Atlantis.THREAD_POOL.submit(() -> {
             try {
                 if (updateTimestamps) {
                     this.timestamps.put(data.uuid(), System.currentTimeMillis());
                 }
-                this.publishJson(data.uuid(), config.gson().toJson(data));
+                this.publishJson(data.uuid(), json);
                 result.complete(true);
             } catch (Exception e) {
                 AtlantisLogger.error("Failed to publish instance of {} for file {}: {}", config.name(), data.identifier(), e.getMessage());
