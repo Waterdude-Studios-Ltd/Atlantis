@@ -7,6 +7,8 @@ import de.waterdu.atlantis.file.storage.DatabaseFixtures.RedisRecord;
 import de.waterdu.atlantis.file.storage.DatabaseFixtures.RedisReplica;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
+import de.waterdu.atlantis.test.MockServers;
+import de.waterdu.atlantis.test.TestModLoader;
 import de.waterdu.atlantis.util.config.RedisSettings;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -25,6 +27,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static de.waterdu.atlantis.file.StorageTestConfigs.await;
 import static de.waterdu.atlantis.file.StorageTestConfigs.awaitUntil;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * Redis storage against a real Redis server. Two configs on the same channel represent two servers. Needs Docker.
@@ -127,6 +133,31 @@ class RedisIntegrationTest {
 
         assertThat(second.uuidDataMap()).isEmpty();
         assertThat(second.all()).isEmpty();
+    }
+
+    /**
+     * Checks that a message is processed on the server thread while a server runs, and that a message that fails to
+     * process does not stop the next ones.
+     *
+     * @param loader the test mod loader
+     * @throws Exception if a storage operation fails
+     */
+    @Test
+    void messagesAreProcessedOnTheServerThread(TestModLoader loader) throws Exception {
+        var server = MockServers.executingInline();
+        when(server.isRunning()).thenReturn(true);
+        loader.server(server);
+        var channel = channel();
+        var first = this.register(RedisRecord.class, channel);
+        var second = this.register(RedisReplica.class, channel);
+        var record = new RedisRecord();
+        ((Redis) first.storage()).publish("2 JSON " + UUID.randomUUID() + " not-a-number {}");
+
+        first.put(record);
+        await(first.storage().writeSpecific(first, record));
+
+        awaitUntil("the second server receives the record", () -> second.uuidDataMap().containsKey(record.uuid()));
+        verify(server, atLeastOnce()).execute(any());
     }
 
     /**
