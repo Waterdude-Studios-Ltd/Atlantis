@@ -40,6 +40,9 @@ public class Settings implements Configuration {
     @AonComment({"How many milliseconds to put between each individual file save.", "Default: 30"})
     private long dataSaveDelay = 30;
 
+    @AonComment({"How many seconds the server waits for data to save when it stops.", "Default: 30"})
+    private long shutdownSaveTimeout = 30;
+
     @AonComment({"How many milliseconds between each attempt at executing config scheduled tasks.", "Default: 500"})
     private long scheduledTaskDelay = 500;
 
@@ -331,6 +334,22 @@ public class Settings implements Configuration {
      */
     public void setDataSaveDelay(long dataSaveDelay) {
         this.dataSaveDelay = dataSaveDelay;
+    }
+
+    /**
+     * @return how long the server waits for data to save when it stops, in seconds
+     */
+    public long getShutdownSaveTimeout() {
+        return this.shutdownSaveTimeout;
+    }
+
+    /**
+     * Sets how long the server waits for data to save when it stops.
+     *
+     * @param shutdownSaveTimeout the time in seconds
+     */
+    public void setShutdownSaveTimeout(long shutdownSaveTimeout) {
+        this.shutdownSaveTimeout = shutdownSaveTimeout;
     }
 
     /**

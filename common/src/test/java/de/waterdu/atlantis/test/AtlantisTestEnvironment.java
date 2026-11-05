@@ -73,6 +73,7 @@ public final class AtlantisTestEnvironment implements BeforeEachCallback, AfterE
         AtlantisConfigFinder.resetForTesting();
         ConfigurationHolder.resetForTesting();
         Storage.SERVER_STARTED.set(false);
+        Storage.SHUTTING_DOWN.set(false);
         var loader = context.getStore(NAMESPACE).remove(TestModLoader.class, TestModLoader.class);
         if (loader != null) {
             deleteRecursively(loader.configDir());

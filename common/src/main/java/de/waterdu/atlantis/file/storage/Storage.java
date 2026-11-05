@@ -29,6 +29,12 @@ public interface Storage {
     AtomicBoolean SERVER_STARTED = new AtomicBoolean(false);
 
     /**
+     * Is {@code true} while the server stops and saves. Storages read and write while it is set, even though the
+     * server no longer runs.
+     */
+    AtomicBoolean SHUTTING_DOWN = new AtomicBoolean(false);
+
+    /**
      * Prepares the storage for a configuration. The config calls this once, before it reads or writes.
      *
      * @param config the config that uses this storage
@@ -243,7 +249,8 @@ public interface Storage {
     /**
      * Storages skip reads and writes while this is {@code false}.
      *
-     * @return {@code true} before the server starts and while it runs. {@code false} after it stops.
+     * @return {@code true} before the server starts, while it runs and while it saves during a stop. {@code false}
+     *     after it stops.
      */
     default boolean isServerAlive() {
         boolean alive = ServerUtils.fromServer(server -> server.isRunning() && !server.isStopped(), false);
@@ -251,6 +258,6 @@ public interface Storage {
         if (alive && !started) {
             SERVER_STARTED.set(true);
         }
-        return alive || !started;
+        return alive || !started || SHUTTING_DOWN.get();
     }
 }
