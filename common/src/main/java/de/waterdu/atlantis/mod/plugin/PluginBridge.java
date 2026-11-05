@@ -10,10 +10,12 @@ import org.bukkit.plugin.java.JavaPluginLoader;
 
 import java.lang.reflect.InvocationTargetException;
 import java.net.URLClassLoader;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 
 /**
  * Gives reflective access to the classes, fields and methods of Bukkit plugins on a hybrid server. Create instances
@@ -23,7 +25,7 @@ public class PluginBridge {
 
     private final JavaPlugin plugin;
     private final List<?> loaders;
-    private final Map<String, Class<?>> classes = new ConcurrentHashMap<>();
+    private final Map<String, Optional<Class<?>>> classes = new ConcurrentHashMap<>();
     private final Map<Class<?>, Map<String, PluginField<?>>> fields = new ConcurrentHashMap<>();
     private final Map<Class<?>, Map<String, PluginMethod<?>>> methods = new ConcurrentHashMap<>();
 
@@ -56,24 +58,25 @@ public class PluginBridge {
     }
 
     /**
-     * Searches the class loaders of all plugins and caches the result.
+     * Searches the class loaders of all plugins and caches the result, also when no loader has the class. A loader
+     * that does not have the class is skipped without a message. An error is logged only if no loader has it.
      */
     public Optional<Class<?>> findClass(String classpath) {
-        return Optional.ofNullable(this.classes.computeIfAbsent(classpath, s -> {
+        return this.classes.computeIfAbsent(classpath, s -> {
             for (var o : this.loaders) {
                 try {
-                    var loader = (URLClassLoader) o;
-                    var c = loader.loadClass(classpath);
-                    if (c == null) {
-                        continue;
+                    var c = ((URLClassLoader) o).loadClass(classpath);
+                    if (c != null) {
+                        return Optional.of(c);
                     }
-                    return c;
-                } catch (Exception e) {
-                    AtlantisLogger.error("Failed to find class {} in plugin {}: {}", classpath, this.plugin, e.getMessage());
+                } catch (ClassNotFoundException ignored) {
+                } catch (Exception | LinkageError e) {
+                    AtlantisLogger.debug("Failed to load class {} from a plugin class loader: {}", classpath, e.getMessage());
                 }
             }
-            return null;
-        }));
+            AtlantisLogger.error("Failed to find class {} in any plugin, searched for plugin {}", classpath, this.plugin);
+            return Optional.empty();
+        });
     }
 
     /**
@@ -98,10 +101,11 @@ public class PluginBridge {
     }
 
     /**
-     * Uses the method name as the cache identifier. Use {@link #findMethod(Class, String, String, Class[])} for overloads.
+     * Uses the method name and the parameter types as the cache identifier, so overloads do not collide.
      */
     public <T> Optional<PluginMethod<T>> findMethod(Class<?> clazz, String method, Class<?>... parameters) {
-        return this.findMethod(clazz, method, method, parameters);
+        var identifier = method + Arrays.stream(parameters).map(Class::getName).collect(Collectors.joining(",", "(", ")"));
+        return this.findMethod(clazz, identifier, method, parameters);
     }
 
     /**
