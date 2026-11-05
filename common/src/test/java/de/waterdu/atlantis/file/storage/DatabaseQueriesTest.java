@@ -2,6 +2,7 @@ package de.waterdu.atlantis.file.storage;
 
 import de.waterdu.atlantis.file.StorageTestConfigs;
 import de.waterdu.atlantis.file.storage.DatabaseFixtures.AutoIncrementRecord;
+import de.waterdu.atlantis.file.storage.DatabaseFixtures.KeywordRecord;
 import de.waterdu.atlantis.file.storage.DatabaseFixtures.Record;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
@@ -39,6 +40,17 @@ class DatabaseQueriesTest {
         assertThat(uuid.uniqueKey()).isTrue();
         assertThat(element(schema, "name").uniqueKey()).isTrue();
         assertThat(element(schema, "tags").type()).isEqualTo("JSON");
+    }
+
+    /**
+     * Checks that the schema of a subclass has the columns of its superclass first, including private fields.
+     */
+    @Test
+    void schemaIncludesTheFieldsOfSuperclasses() {
+        var schema = Database.Schema.of("mod", "keywords", KeywordRecord.class);
+
+        assertThat(schema.elements()).extracting(Database.Schema.Element::name)
+                .containsExactly("uuid", "name", "level", "score", "flag", "note", "payload", "tags", "order", "key", "rank");
     }
 
     /**

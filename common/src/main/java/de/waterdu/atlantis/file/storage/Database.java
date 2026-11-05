@@ -191,24 +191,11 @@ public class Database implements Storage {
             throw new InvalidClassException("Only data configuration types can be written to database");
         }
 
-        try {
-            clazz.getDeclaredField("uuid");
-        } catch (NoSuchFieldException e1) {
-            try {
-                clazz.getField("uuid");
-            } catch (NoSuchFieldException e2) {
-                throw new NoSuchFieldException("Database data requires a uuid field");
-            }
+        if (Schema.findField(clazz, "uuid") == null) {
+            throw new NoSuchFieldException("Database data requires a uuid field");
         }
-
-        try {
-            clazz.getDeclaredField("name");
-        } catch (NoSuchFieldException e) {
-            try {
-                clazz.getField("name");
-            } catch (NoSuchFieldException e2) {
-                throw new NoSuchFieldException("Database data requires a name field");
-            }
+        if (Schema.findField(clazz, "name") == null) {
+            throw new NoSuchFieldException("Database data requires a name field");
         }
 
         this.config.addDataSourceProperty("databaseName", modId);
@@ -618,8 +605,9 @@ public class Database implements Storage {
     ) {
 
         /**
-         * Creates the schema from the declared and public fields of the type that have {@link DatabaseSerializable}.
-         * The table name gets the mod ID as a prefix if the settings enable it.
+         * Creates the schema from the fields of the type and of its superclasses that have
+         * {@link DatabaseSerializable}. The fields of a superclass come first. The table name gets the mod ID as a
+         * prefix if the settings enable it.
          *
          * @param originalModId the ID of the mod that owns the config
          * @param table the table name without the prefix
@@ -629,43 +617,56 @@ public class Database implements Storage {
         public static Schema of(String originalModId, String table, Class<?> type) {
             var autoIncrementElements = 0;
             var elements = Lists.<Element>newArrayList();
-            var parsedFields = Sets.<Field>newHashSet();
+            var names = Sets.<String>newHashSet();
 
-            for (var field : type.getDeclaredFields()) {
-                if (field.isAnnotationPresent(DatabaseSerializable.class)) {
+            for (var field : Schema.allFields(type)) {
+                var annotation = field.getAnnotation(DatabaseSerializable.class);
+                if (annotation != null && names.add(field.getName().toLowerCase())) {
                     field.setAccessible(true);
-                    var annotation = field.getAnnotation(DatabaseSerializable.class);
-                    if (annotation != null) {
-                        if (!parsedFields.contains(field)) {
-                            parsedFields.add(field);
-                            var element = Element.of(field, annotation);
-                            elements.add(element);
-                            if (element.autoIncrement) {
-                                autoIncrementElements++;
-                            }
-                        }
-                    }
-                }
-            }
-
-            for (var field : type.getFields()) {
-                if (field.isAnnotationPresent(DatabaseSerializable.class)) {
-                    field.setAccessible(true);
-                    var annotation = field.getAnnotation(DatabaseSerializable.class);
-                    if (annotation != null) {
-                        if (!parsedFields.contains(field)) {
-                            parsedFields.add(field);
-                            var element = Element.of(field, annotation);
-                            elements.add(element);
-                            if (element.autoIncrement) {
-                                autoIncrementElements++;
-                            }
-                        }
+                    var element = Element.of(field, annotation);
+                    elements.add(element);
+                    if (element.autoIncrement) {
+                        autoIncrementElements++;
                     }
                 }
             }
 
             return new Schema((Settings.get().isModIdPrefixOnTableNames() ? originalModId + "_" : "") + table, type, elements, autoIncrementElements);
+        }
+
+        /**
+         * Gets the declared fields of the type and of its superclasses. The fields of a superclass come first.
+         *
+         * @param type the type
+         * @return the fields
+         */
+        static List<Field> allFields(Class<?> type) {
+            var hierarchy = new ArrayList<Class<?>>();
+            for (var current = type; current != null && current != Object.class; current = current.getSuperclass()) {
+                hierarchy.add(0, current);
+            }
+            var fields = new ArrayList<Field>();
+            for (var clazz : hierarchy) {
+                fields.addAll(List.of(clazz.getDeclaredFields()));
+            }
+            return fields;
+        }
+
+        /**
+         * Finds a field of the type or of its superclasses by name.
+         *
+         * @param type the type
+         * @param name the field name
+         * @return the field, or {@code null} if there is none
+         */
+        static @Nullable Field findField(Class<?> type, String name) {
+            for (var current = type; current != null; current = current.getSuperclass()) {
+                try {
+                    return current.getDeclaredField(name);
+                } catch (NoSuchFieldException ignored) {
+                }
+            }
+            return null;
         }
 
         /**

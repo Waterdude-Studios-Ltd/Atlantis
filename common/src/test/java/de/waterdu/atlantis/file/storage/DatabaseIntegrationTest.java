@@ -3,6 +3,7 @@ package de.waterdu.atlantis.file.storage;
 import com.google.gson.GsonBuilder;
 import de.waterdu.atlantis.file.Config;
 import de.waterdu.atlantis.file.StorageTestConfigs;
+import de.waterdu.atlantis.file.storage.DatabaseFixtures.KeywordRecord;
 import de.waterdu.atlantis.file.storage.DatabaseFixtures.Record;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
@@ -62,6 +63,33 @@ class DatabaseIntegrationTest {
         var read = (Record) await(config.storage().readFromUUID(config, record.uuid()));
 
         assertSameColumns(read, record);
+    }
+
+    /**
+     * Checks that inherited columns and columns named after SQL keywords are written and read.
+     *
+     * @throws Exception if a storage operation fails
+     */
+    @Test
+    void inheritedAndKeywordColumnsWork() throws Exception {
+        var table = "keywords_" + TABLES.incrementAndGet();
+        var config = StorageTestConfigs.register(KeywordRecord.class, table, explicit().storage("atlantis_test_" + table));
+        assertThat(config).as("config registered (see the log for the database error)").isNotNull();
+        this.configs.add(config);
+        var record = new KeywordRecord();
+        record.setName("Keyword");
+        record.order = 3;
+        record.key = "k";
+        record.rank = 9;
+
+        assertThat(await(config.storage().writeSpecific(config, record))).isTrue();
+        config.clearAll();
+        var read = (KeywordRecord) await(config.storage().readFromUUID(config, record.uuid()));
+
+        assertThat(read.name()).isEqualTo("Keyword");
+        assertThat(read.order).isEqualTo(3);
+        assertThat(read.key).isEqualTo("k");
+        assertThat(read.rank).isEqualTo(9);
     }
 
     /**
