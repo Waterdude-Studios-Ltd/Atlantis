@@ -24,6 +24,7 @@ import de.waterdu.atlantis.ui.internal.AtlantisInventoryInternal;
 import de.waterdu.atlantis.ui.test.TestPage;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.item.ConfigurableItemStack;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.protocol.game.ClientboundOpenScreenPacket;
@@ -37,7 +38,9 @@ import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.item.Items;
 
+import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -492,6 +495,32 @@ public final class AtlantisUIGameTest {
                 .thenWaitUntil(() -> helper.assertTrue(player.containerMenu != before.get(), "the page did not open again"))
                 .thenExecute(() -> helper.assertValueEqual(AtlantisUI.currentPage(player, 0), 1, "page after update"))
                 .thenSucceed();
+    }
+
+    /**
+     * Checks that {@link Button#display} gives a new copy each time, does not keep the viewers as placeholder contexts,
+     * and writes no Pixelmon tooltip tag when the button has no tooltip.
+     *
+     * @param helper the GameTest helper
+     * @throws ReflectiveOperationException if the placeholder contexts cannot be read
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void displayGivesACopyAndKeepsNoViewers(GameTestHelper helper) throws ReflectiveOperationException {
+        var button = Button.builder().item(ConfigurableItemStack.of(Items.STONE), 1).name("name").build();
+        var first = PlayerReference.get(UUID.randomUUID());
+        var second = PlayerReference.get(UUID.randomUUID());
+
+        var shown = button.display(first);
+        button.display(second);
+
+        helper.assertTrue(shown != button.item(), "display gave the stack of the button");
+        shown.setCount(5);
+        helper.assertValueEqual(button.item().getCount(), 1, "count of the button after a change to the shown stack");
+        helper.assertTrue(shown.get(DataComponents.CUSTOM_DATA) == null, "an empty tooltip wrote custom data");
+        var contexts = Button.class.getDeclaredField("placeholderContexts");
+        contexts.setAccessible(true);
+        helper.assertTrue(((List<?>) contexts.get(button)).isEmpty(), "the viewers were kept as placeholder contexts");
+        helper.succeed();
     }
 
     /**
