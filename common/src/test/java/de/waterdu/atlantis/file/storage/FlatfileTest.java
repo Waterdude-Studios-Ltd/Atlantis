@@ -20,6 +20,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
+import java.util.ArrayList;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -277,6 +279,31 @@ class FlatfileTest {
 
             assertThat(read(file(data.uuid().toString()))).contains("\"value\": 4");
             assertThat(dir().resolve(data.uuid() + ".json.temp")).doesNotExist();
+        }
+
+        /**
+         * Checks that concurrent writes of the same instance all succeed, one after the other, and leave a valid file
+         * and no temporary files.
+         *
+         * @throws InterruptedException if the wait for the writes is interrupted
+         * @throws IOException if the directory cannot be listed
+         */
+        @Test
+        void concurrentWritesOfOneInstanceAllSucceed() throws InterruptedException, IOException {
+            var config = StorageTestConfigs.data(new Flatfile());
+            var data = StorageTestConfigs.newData(0);
+            var writes = new ArrayList<CompletableFuture<Boolean>>();
+            for (var i = 0; i < 50; i++) {
+                writes.add(config.storage().writeSpecific(config, data));
+            }
+
+            for (var write : writes) {
+                assertThat(await(write)).isTrue();
+            }
+            assertThat(read(file(data.uuid().toString()))).contains("\"value\": 0");
+            try (var files = Files.list(dir())) {
+                assertThat(files.map(path -> path.getFileName().toString())).noneMatch(name -> name.endsWith(".temp"));
+            }
         }
 
         /**
