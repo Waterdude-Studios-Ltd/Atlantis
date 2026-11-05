@@ -6,7 +6,6 @@ import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.util.concurrency.AtlantisThreadPool;
 
 import java.util.Collection;
-import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ScheduledFuture;
@@ -28,7 +27,7 @@ public class ButtonCollector {
 
     private final Semaphore semaphore = new Semaphore(0);
 
-    private boolean unlocked = false;
+    private volatile boolean unlocked = false;
 
     /**
      * Creates a locked collector with no buttons.
@@ -38,7 +37,7 @@ public class ButtonCollector {
     private ButtonCollector(Consumer<Button> callback) {
         this.buttons = Sets.newConcurrentHashSet();
         this.callback = callback;
-        this.futures = new HashSet<>();
+        this.futures = Sets.newConcurrentHashSet();
     }
 
     /**
