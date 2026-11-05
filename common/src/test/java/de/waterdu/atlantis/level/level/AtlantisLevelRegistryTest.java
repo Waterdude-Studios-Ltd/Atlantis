@@ -6,6 +6,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.dimension.BuiltinDimensionTypes;
 import net.minecraft.world.level.dimension.DimensionType;
 import org.junit.jupiter.api.Test;
 
@@ -164,5 +165,20 @@ class AtlantisLevelRegistryTest {
         assertThat(AtlantisLevelRegistry.superflatBlock("Not A Block")).isSameAs(Blocks.STONE);
         assertThat(AtlantisLevelRegistry.superflatBlock("minecraft:not_a_block")).isSameAs(Blocks.STONE);
         assertThat(AtlantisLevelRegistry.superflatBlock("minecraft:dirt")).isSameAs(Blocks.DIRT);
+    }
+
+    /**
+     * Checks that the overworld dimension type gives the overworld key without a value, and does not need a
+     * server.
+     *
+     * @throws InvalidAtlantisLevelException if the lookup fails
+     */
+    @Test
+    void overworldUsesTheExistingEntry() throws InvalidAtlantisLevelException {
+        var result = AtlantisLevelRegistry.getDimensionType(AtlantisLevelRegistry.OVERWORLD_DIMENSION_TYPE, level());
+
+        assertThat(result).isNotNull();
+        assertThat(result.getA()).isEqualTo(BuiltinDimensionTypes.OVERWORLD);
+        assertThat(result.getB()).isNull();
     }
 }

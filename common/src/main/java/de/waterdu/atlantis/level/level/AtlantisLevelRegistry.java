@@ -10,7 +10,6 @@ import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.java.collection.Pair;
 import de.waterdu.atlantis.util.level.ChunkGeneratorFunction;
 import de.waterdu.atlantis.util.level.LevelElementFunction;
-import de.waterdu.atlantis.util.server.ServerUtils;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.RegistryOps;
@@ -61,7 +60,8 @@ public final class AtlantisLevelRegistry {
      */
     public static final ResourceLocation VOID_STRUCTURE_GRID_CHUNK_GENERATOR;
     /**
-     * Uses the vanilla overworld dimension type. It takes no arguments.
+     * Uses the vanilla overworld dimension type. It takes no arguments. Its function gives the overworld key without a
+     * value, so the level uses the entry that the registry already has.
      */
     public static final ResourceLocation OVERWORLD_DIMENSION_TYPE;
     /**
@@ -77,7 +77,7 @@ public final class AtlantisLevelRegistry {
             return new AtlantisChunkGenerator(new FlatLevelGeneratorSettings(Optional.empty(), biome, List.of()).withBiomeAndLayers(Lists.newArrayList(new FlatLayerInfo(5, block)), Optional.empty(), biome));
         });
         VOID_STRUCTURE_GRID_CHUNK_GENERATOR = AtlantisLevelRegistry.registerChunkGenerator(Atlantis.ID, "structure_grid", (level, biomes,args) -> new VoidStructureGridChunkGenerator(Integer.parseInt(args[0]), args[1], biomes));
-        OVERWORLD_DIMENSION_TYPE = AtlantisLevelRegistry.registerDimensionType("minecraft", "overworld", (level, args) -> Pair.of(BuiltinDimensionTypes.OVERWORLD, ServerUtils.registry(Registries.DIMENSION_TYPE).getOrThrow(BuiltinDimensionTypes.OVERWORLD)));
+        OVERWORLD_DIMENSION_TYPE = AtlantisLevelRegistry.registerDimensionType("minecraft", "overworld", (level, args) -> Pair.of(BuiltinDimensionTypes.OVERWORLD, null));
         UNIQUE_OVERWORLD_DIMENSION_TYPE = AtlantisLevelRegistry.registerDimensionType("atlantis", "unique", (level, args) -> Pair.of(ResourceKey.create(Registries.DIMENSION_TYPE, level.levelKey().location()), DEFAULT_DIMENSION_TYPE_IMPL));
     }
 
