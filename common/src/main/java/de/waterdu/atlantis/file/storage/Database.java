@@ -165,7 +165,7 @@ public class Database implements Storage {
      * @param classes the classes of the config
      * @param <T> the configuration type
      * @throws InvalidClassException if the configuration is not {@link Data}
-     * @throws SQLException if the test query fails
+     * @throws SQLException if the test query fails, or if the database or the table cannot be created
      * @throws NoSuchFieldException if the configuration type has no {@code uuid} or {@code name} field
      */
     @Override
@@ -210,15 +210,15 @@ public class Database implements Storage {
             try (var stmt = this.createStatement(connection)) {
                 stmt.execute(this.queries.createDatabase);
             } catch (SQLException e) {
-                AtlantisLogger.debug("Database probably present already, skipping {}: {}", config.name(), e.getMessage());
+                AtlantisLogger.error("Failed to create the database of {}: {}", config.name(), e.getMessage());
+                throw e;
             }
             try (var stmt = this.createStatement(connection)) {
                 stmt.execute(this.queries.createTable);
             } catch (SQLException e) {
-                AtlantisLogger.debug("Table probably present already, skipping {}: {}", config.name(), e.getMessage());
+                AtlantisLogger.error("Failed to create the table of {}: {}", config.name(), e.getMessage());
+                throw e;
             }
-        } catch (SQLException e) {
-            AtlantisLogger.error("SQL error when establishing connection, skipping {}: {}", config.name(), e.getMessage());
         }
     }
 
