@@ -18,7 +18,6 @@ import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
@@ -184,24 +183,29 @@ public class Flatfile implements Storage {
     }
 
     /**
-     * Writes the configuration to its file, with comments for AON configs. If the last read of an AON config came
-     * from its old JSON file, it deletes the JSON file after the write.
+     * Writes the configuration to a new temporary file, with comments for AON configs, then moves it over the file of
+     * the configuration. A failed write keeps the old file. If the last read of an AON config came from its old JSON
+     * file, it deletes the JSON file after the write.
      *
      * @param config the config to write
      * @param result completes with {@code true} if the write was successful
      * @param <T> the configuration type
      */
     private <T extends Configuration> void writeSingle(Config<T> config, CompletableFuture<Boolean> result) {
+        var lock = Flatfile.lockOf(this.file);
+        lock.lock();
         try {
-            var newFile = this.file;
-            if (newFile.createNewFile()) {
-                AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Creating new file for {}", config.name());
-            }
+            var isNew = !this.file.exists();
             var json = AonCommenter.comment(config, config.gson().toJson(config.container().get()), config.classes().getConfigurationClass());
-            try (var fs = new FileOutputStream(newFile);
-                 var ow = new OutputStreamWriter(fs, StandardCharsets.UTF_8);
-                 var bw = new BufferedWriter(ow)) {
-                bw.write(json);
+            var temp = Flatfile.writeTemp(this.file, json);
+            if (!Flatfile.replace(temp, this.file)) {
+                Files.deleteIfExists(temp.toPath());
+                AtlantisLogger.error("Failed to move the new file of {} over its old file", config.name());
+                result.complete(false);
+                return;
+            }
+            if (isNew) {
+                AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Creating new file for {}", config.name());
             }
             if (config.isAON() && this.readFromJson) {
                 this.readFromJson = false;
@@ -215,6 +219,8 @@ public class Flatfile implements Storage {
         } catch (Exception e) {
             AtlantisLogger.error("Failed to save {}: {}", config.name(), e.getMessage());
             result.complete(false);
+        } finally {
+            lock.unlock();
         }
     }
 
