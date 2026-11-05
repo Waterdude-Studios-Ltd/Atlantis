@@ -263,14 +263,14 @@ public class Database implements Storage {
             return result;
         }
         if (config.container().isData()) {
-            Atlantis.THREAD_POOL.submit(() -> {
+            Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "save " + config.name(), () -> {
                 for (var out : config.uuidDataMap().values()) {
                     if (out != null) {
                         this.writeSpecific(config, out);
                     }
                 }
                 result.complete(true);
-            });
+            }));
         } else {
             result.complete(false);
         }
@@ -293,7 +293,7 @@ public class Database implements Storage {
             result.complete(false);
             return result;
         }
-        Atlantis.THREAD_POOL.submit(() -> {
+        Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "save an instance of " + config.name(), () -> {
             try (var connection = this.connection()) {
                 try (var stmt = this.createStatement(connection)) {
                     stmt.execute(this.queries.prepare(this.queries.insertElement, "", config, data, this.schema));
@@ -303,7 +303,7 @@ public class Database implements Storage {
                 AtlantisLogger.error("SQL error in writeSpecific on {}: {}", config.name(), e.getMessage());
                 result.complete(false);
             }
-        });
+        }));
         return result;
     }
 
@@ -348,7 +348,7 @@ public class Database implements Storage {
             result.complete(false);
             return result;
         }
-        Atlantis.THREAD_POOL.submit(() -> {
+        Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "read " + config.name(), () -> {
             var query = this.queries.prepare(this.queries.selectAll);
             try (var connection = this.connection()) {
                 try (var stmt = this.createStatement(connection)) {
@@ -374,7 +374,7 @@ public class Database implements Storage {
                 AtlantisLogger.error("SQL error in readAll on {}: {}", config.name(), e.getMessage());
                 result.complete(false);
             }
-        });
+        }));
         return result;
     }
 
@@ -394,7 +394,7 @@ public class Database implements Storage {
             result.complete(null);
             return result;
         }
-        Atlantis.THREAD_POOL.submit(() -> {
+        Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, null, "read an instance of " + config.name(), () -> {
             var query = this.queries.prepare(this.queries.selectElementUUID, uuid.toString());
             try (var connection = this.connection()) {
                 try (var stmt = this.createStatement(connection)) {
@@ -428,7 +428,7 @@ public class Database implements Storage {
                 AtlantisLogger.error("SQL error in readAll on {}: {}", config.name(), e.getMessage());
                 result.complete(null);
             }
-        });
+        }));
         return result;
     }
 
@@ -448,7 +448,7 @@ public class Database implements Storage {
             result.complete(null);
             return result;
         }
-        Atlantis.THREAD_POOL.submit(() -> {
+        Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, null, "read an instance of " + config.name(), () -> {
             var query = this.queries.prepare(this.queries.selectElementName, Queries.escape(name));
             try (var connection = this.connection()) {
                 try (var stmt = this.createStatement(connection)) {
@@ -479,7 +479,7 @@ public class Database implements Storage {
                 AtlantisLogger.error("SQL error in readAll on {}: {}", config.name(), e.getMessage());
                 result.complete(null);
             }
-        });
+        }));
         return result;
     }
 
@@ -515,7 +515,7 @@ public class Database implements Storage {
             result.complete(null);
             return result;
         }
-        Atlantis.THREAD_POOL.submit(() -> {
+        Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, null, "delete an instance of " + config.name(), () -> {
             var query = this.queries.prepare(this.queries.deleteElementUUID, uuid.toString());
             try (var connection = this.connection()) {
                 try (var stmt = this.createStatement(connection)) {
@@ -533,7 +533,7 @@ public class Database implements Storage {
                 AtlantisLogger.error("SQL error in deleteFromUUID on {}: {}", config.name(), e.getMessage());
                 result.complete(null);
             }
-        });
+        }));
         return result;
     }
 

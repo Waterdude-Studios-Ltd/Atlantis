@@ -1,8 +1,13 @@
 package de.waterdu.atlantis.file.storage;
 
+import com.google.gson.TypeAdapter;
+import com.google.gson.annotations.JsonAdapter;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonWriter;
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.Settings;
 import de.waterdu.atlantis.file.AtlantisConfig;
+import de.waterdu.atlantis.file.ConfigFixtures;
 import de.waterdu.atlantis.file.StorageTestConfigs;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
@@ -272,6 +277,19 @@ class FlatfileTest {
 
             assertThat(read(file(data.uuid().toString()))).contains("\"value\": 4");
             assertThat(dir().resolve(data.uuid() + ".json.temp")).doesNotExist();
+        }
+
+        /**
+         * Checks that a specific write completes with {@code false} when serialization throws an error that is not
+         * an exception.
+         *
+         * @throws InterruptedException if the wait for the write is interrupted
+         */
+        @Test
+        void writeSpecificCompletesWhenSerializationThrowsAnError() throws InterruptedException {
+            var config = StorageTestConfigs.data(new Flatfile());
+
+            assertThat(await(config.storage().writeSpecific(config, new UnwritableData()))).isFalse();
         }
 
         /**
@@ -585,6 +603,43 @@ class FlatfileTest {
          */
         private static Path dir() {
             return modDir().resolve("sampledata");
+        }
+    }
+
+    /**
+     * Holds a field that Gson cannot serialize, because its adapter throws an error.
+     */
+    static class UnwritableData extends ConfigFixtures.SampleData {
+
+        @JsonAdapter(ErrorAdapter.class)
+        public String broken = "broken";
+    }
+
+    /**
+     * Throws an error, which is not an exception, for every write and read.
+     */
+    static class ErrorAdapter extends TypeAdapter<String> {
+
+        /**
+         * Throws an error.
+         *
+         * @param out the writer
+         * @param value the value
+         */
+        @Override
+        public void write(JsonWriter out, String value) {
+            throw new AssertionError("cannot write");
+        }
+
+        /**
+         * Throws an error.
+         *
+         * @param in the reader
+         * @return never returns
+         */
+        @Override
+        public String read(JsonReader in) {
+            throw new AssertionError("cannot read");
         }
     }
 }
