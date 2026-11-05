@@ -273,6 +273,38 @@ public final class OccasionGameTest {
     }
 
     /**
+     * Checks that a member who logs out during a moment with a long timeout is removed by the timeout of the next
+     * moment.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void theTimeoutOfTheNextMomentRemovesAMemberWhoLoggedOutBefore(GameTestHelper helper) {
+        var profile = new GameProfile(UUID.randomUUID(), "test-mock-player");
+        var player = GameTestPlayers.mock(helper, profile);
+        var recovery = position(helper, new BlockPos(1, 2, 1));
+        var occasion = Occasion.builder()
+                .recoveryPosition(recovery)
+                .newMoment().timeout(3_600_000L).build()
+                .newMoment().timeout(0).build()
+                .build();
+        occasion.addMembers(player);
+        var rejoined = new AtomicReference<ServerPlayer>();
+
+        GameTestPlayers.logOut(player);
+
+        helper.startSequence()
+                .thenIdle(2)
+                .thenExecute(() -> helper.assertValueEqual(occasion.memberCount(), 1, "removed during the long timeout"))
+                .thenExecute(occasion::incrementMoment)
+                .thenWaitUntil(() -> helper.assertValueEqual(occasion.memberCount(), 0, "offline member not removed by the next moment"))
+                .thenExecute(() -> rejoined.set(GameTestPlayers.mock(helper, profile)))
+                .thenExecute(() -> GameTestPlayers.logOut(rejoined.get()))
+                .thenExecute(occasion::complete)
+                .thenSucceed();
+    }
+
+    /**
      * Checks that a member who is removed while online moves to the recovery position once, and stays where they are
      * when they log back in.
      *

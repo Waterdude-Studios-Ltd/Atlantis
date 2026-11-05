@@ -29,6 +29,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -56,6 +57,7 @@ public class Occasion extends EventHandler<Occasion> {
     protected final AtomicInteger currentMoment;
 
     protected final Map<PlayerReference, LevelPosition> specificRecoveryPositions;
+    protected final Map<PlayerReference, Long> logouts;
     protected final AtomicReference<LevelPosition> recoveryPosition;
 
     protected final AtomicReference<Consumer<Occasion>> onComplete;
@@ -87,6 +89,7 @@ public class Occasion extends EventHandler<Occasion> {
         this.momentMap = new HashMap<>();
         this.currentMoment = new AtomicInteger(0);
         this.specificRecoveryPositions = new HashMap<>();
+        this.logouts = new ConcurrentHashMap<>();
         this.recoveryPosition = new AtomicReference<>(ServerUtils.spawnPoint());
         this.onComplete = new AtomicReference<>(occasion -> {});
         this.onTick = new AtomicReference<>((tick, occasion) -> {});
@@ -430,6 +433,7 @@ public class Occasion extends EventHandler<Occasion> {
      */
     private void removePlayer(@Nullable Moment moment, PlayerReference player) {
         this.memberSet.remove(player);
+        this.logouts.remove(player);
         OccasionManager.removePlayer(player);
         var recovery = this.recoveryPosition(player);
         if (player.entity().isPresent()) {
@@ -735,27 +739,20 @@ public class Occasion extends EventHandler<Occasion> {
         }
 
         /**
-         * The builder adds these handlers by default. They record when members log in and out,
-         * so that the timeout of a moment can remove members that stay offline.
+         * The builder adds these handlers by default. They record when members log in and out, so that the timeout of
+         * the current moment can remove members that stay offline. The logout time belongs to the occasion, so it
+         * stays when the moment changes.
+         *
+         * @return this builder
          */
         public Builder defaultLoginLogoutHandlers() {
             return this
                     .eventHandler(UEvent.LOG_IN,
-                            (event, handler) -> {
-                                var moment = handler.currentMoment();
-                                if (moment != null) {
-                                    moment.logouts.put(PlayerReference.get(event.player()), -1L);
-                                }
-                            },
+                            (event, handler) -> handler.logouts.remove(PlayerReference.get(event.player())),
                             PlayerEventPayload::player
                     )
                     .eventHandler(UEvent.LOG_OUT,
-                            (event, handler) -> {
-                                var moment = handler.currentMoment();
-                                if (moment != null) {
-                                    moment.logouts.put(PlayerReference.get(event.player()), System.currentTimeMillis());
-                                }
-                            },
+                            (event, handler) -> handler.logouts.put(PlayerReference.get(event.player()), System.currentTimeMillis()),
                             PlayerEventPayload::player
                     );
         }

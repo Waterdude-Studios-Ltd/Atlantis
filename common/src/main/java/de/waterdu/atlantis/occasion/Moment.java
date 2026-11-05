@@ -38,7 +38,6 @@ public class Moment extends EventHandler<Moment> {
     protected final AtomicLong tick;
     protected final AtomicLong duration;
     protected final AtomicLong timeout;
-    protected final Map<PlayerReference, Long> logouts;
 
     protected final AtomicReference<LevelPosition> startPosition;
     protected final AtomicReference<ServerBossEvent> header;
@@ -63,7 +62,6 @@ public class Moment extends EventHandler<Moment> {
         this.tick = new AtomicLong(0);
         this.duration = new AtomicLong(100);
         this.timeout = new AtomicLong(0);
-        this.logouts = new HashMap<>();
         this.startPosition = new AtomicReference<>();
         this.header = new AtomicReference<>();
         this.individualHeaders = new HashMap<>();
@@ -140,11 +138,10 @@ public class Moment extends EventHandler<Moment> {
     }
 
     /**
-     * Sets the tick counter to 0, forgets the logout times, and hides and removes all boss bars of this moment.
+     * Sets the tick counter to 0, and hides and removes all boss bars of this moment.
      */
     public void reset() {
         this.resetTick();
-        this.logouts.clear();
         var globalHeader = this.header.get();
         if (globalHeader != null) {
             globalHeader.removeAllPlayers();
@@ -210,17 +207,17 @@ public class Moment extends EventHandler<Moment> {
     }
 
     /**
-     * Adds one to the tick counter and removes the members whose logout timeout is over. Then runs the tick callback.
-     * The occasion calls it each tick while this is the current moment.
+     * Adds one to the tick counter and removes the members whose logout timeout is over. The logout times belong to
+     * the occasion, so a member who logged out during an earlier moment is removed by the timeout of this moment.
+     * Then runs the tick callback. The occasion calls it each tick while this is the current moment.
      */
     protected void tick() {
         this.tick.incrementAndGet();
         var timeout = System.currentTimeMillis() - this.timeout.get();
         for (var reference : this.occasion().membersDirect()) {
-            var logout = this.logouts.getOrDefault(reference, -1L);
-            if (logout > 0 && logout < timeout) {
+            var logout = this.occasion().logouts.get(reference);
+            if (logout != null && logout < timeout) {
                 this.occasion().removeMember(reference);
-                this.logouts.put(reference, -1L);
             }
         }
         this.onTick.get().accept(this.currentTick(), this);
