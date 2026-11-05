@@ -237,19 +237,23 @@ public class Leaderboard<T extends Data, V extends Comparable<V>> {
     public CompletableFuture<List<T>> firstN(int n) {
         var future = new CompletableFuture<List<T>>();
         Atlantis.THREAD_POOL.submit(() -> {
-            var timeout = Settings.get().getLeaderboardGetDataTimeoutSeconds();
-            var rankingsCopy = this.rankingsList();
-            var config = AtlantisConfigProxy.of(this.owner());
-            var list = new ArrayList<T>();
-            for (var i = 0; i < Math.min(rankingsCopy.size(), n); i++) {
-                var uuid = rankingsCopy.get(i);
-                try {
-                    list.add(config.get(this.dataClass(), uuid).get(timeout, TimeUnit.SECONDS));
-                } catch (ExecutionException | InterruptedException | TimeoutException e) {
-                    AtlantisLogger.warn("Failed to fetch data when getting for leaderboard: " + uuid);
+            try {
+                var timeout = Settings.get().getLeaderboardGetDataTimeoutSeconds();
+                var rankingsCopy = this.rankingsList();
+                var config = AtlantisConfigProxy.of(this.owner());
+                var list = new ArrayList<T>();
+                for (var i = 0; i < Math.min(rankingsCopy.size(), n); i++) {
+                    var uuid = rankingsCopy.get(i);
+                    try {
+                        list.add(config.get(this.dataClass(), uuid).get(timeout, TimeUnit.SECONDS));
+                    } catch (ExecutionException | InterruptedException | TimeoutException e) {
+                        AtlantisLogger.warn("Failed to fetch data when getting for leaderboard: " + uuid);
+                    }
                 }
+                future.complete(list);
+            } catch (Throwable e) {
+                future.completeExceptionally(e);
             }
-            future.complete(list);
         });
         return future;
     }
@@ -258,24 +262,29 @@ public class Leaderboard<T extends Data, V extends Comparable<V>> {
      * Loads the data of a ranked player on the Atlantis thread pool.
      *
      * @param n the 1-based rank
-     * @return completes with an {@link IndexOutOfBoundsException} if fewer than {@code n} players are ranked
+     * @return completes with an {@link IndexOutOfBoundsException} if {@code n} is less than 1 or fewer than {@code n}
+     *     players are ranked
      */
     public CompletableFuture<T> get(int n) {
         var future = new CompletableFuture<T>();
         Atlantis.THREAD_POOL.submit(() -> {
-            var timeout = Settings.get().getLeaderboardGetDataTimeoutSeconds();
-            var rankingsCopy = this.rankingsList();
-            if (rankingsCopy.size() < n) {
-                future.completeExceptionally(new IndexOutOfBoundsException());
-            } else {
-                var uuid = rankingsCopy.get(n - 1);
-                var config = AtlantisConfigProxy.of(this.owner());
-                try {
-                    future.complete(config.get(this.dataClass(), uuid).get(timeout, TimeUnit.SECONDS));
-                } catch (ExecutionException | InterruptedException | TimeoutException e) {
-                    AtlantisLogger.warn("Failed to fetch data when getting for leaderboard: " + uuid);
-                    future.completeExceptionally(e);
+            try {
+                var timeout = Settings.get().getLeaderboardGetDataTimeoutSeconds();
+                var rankingsCopy = this.rankingsList();
+                if (n < 1 || rankingsCopy.size() < n) {
+                    future.completeExceptionally(new IndexOutOfBoundsException("Rank " + n + " of " + rankingsCopy.size()));
+                } else {
+                    var uuid = rankingsCopy.get(n - 1);
+                    var config = AtlantisConfigProxy.of(this.owner());
+                    try {
+                        future.complete(config.get(this.dataClass(), uuid).get(timeout, TimeUnit.SECONDS));
+                    } catch (ExecutionException | InterruptedException | TimeoutException e) {
+                        AtlantisLogger.warn("Failed to fetch data when getting for leaderboard: " + uuid);
+                        future.completeExceptionally(e);
+                    }
                 }
+            } catch (Throwable e) {
+                future.completeExceptionally(e);
             }
         });
         return future;
@@ -301,7 +310,8 @@ public class Leaderboard<T extends Data, V extends Comparable<V>> {
      * Reads the value from the data. A player that is not ranked yet is queued. The rank order changes only at the next
      * {@link #recalculate(boolean)}.
      *
-     * @return {@code false} if the getter fails. {@code true} also if an event listener cancels the update.
+     * @return {@code false} if the getter fails or does not give a comparable value. {@code true} also if an event
+     *     listener cancels the update.
      */
     @SuppressWarnings("unchecked")
     public boolean update(T data) {
@@ -321,7 +331,7 @@ public class Leaderboard<T extends Data, V extends Comparable<V>> {
                 }
             }
             return true;
-        } catch (InvocationTargetException | IllegalAccessException e) {
+        } catch (InvocationTargetException | IllegalAccessException | ClassCastException e) {
             AtlantisLogger.error("Failed to update leaderboard data: {}, {}, {}", this.stringKey, data.uuid(), e.getMessage());
             return false;
         }
