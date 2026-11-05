@@ -155,7 +155,7 @@ public abstract class PageEventPayload implements EventPayload, Cancellable {
          * @param player the player who sees the page
          * @param page the page to decorate
          * @param instance the decorations of the page type
-         * @param decorations the decoration buttons to add
+         * @param decorations a copy of the decoration buttons of the page type, which this page gets
          */
         public Decorate(PlayerReference player, Page page, Decorations instance, Set<Button> decorations) {
             super(player, page);
@@ -179,17 +179,15 @@ public abstract class PageEventPayload implements EventPayload, Cancellable {
         }
 
         /**
-         * The decorations of the page. By default, this is the shared set of {@link #instance()}. Changes to that set
-         * stay for every later page of this type. To change only this page, give a new set to
-         * {@link #setDecorations(Set)}.
+         * The decorations of this page. This is a copy of the decorations of {@link #instance()}, so changes to it
+         * change only this page.
          */
         public Set<Button> decorations() {
             return this.decorations;
         }
 
         /**
-         * Adds the button to {@link #decorations()}. If that is still the shared set, the button stays for every later
-         * page of this type.
+         * Adds the button to the decorations of this page only.
          */
         public void addDecoration(Button button) {
             this.decorations.add(button);

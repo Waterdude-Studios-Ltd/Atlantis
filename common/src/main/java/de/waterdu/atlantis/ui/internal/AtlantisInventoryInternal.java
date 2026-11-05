@@ -23,6 +23,7 @@ import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
+import java.util.LinkedHashSet;
 import java.util.Set;
 
 /**
@@ -73,7 +74,7 @@ public class AtlantisInventoryInternal extends SimpleContainer {
         this.draggable = this.options().isDraggable();
         var def = AtlantisData.decorations(page);
         if (def != null) {
-            var event = Mods.modLoader().event(UEvent.DECORATE_PAGE).emit(new PageEventPayload.Decorate(this.reference, page, def, def.buttons()));
+            var event = Mods.modLoader().event(UEvent.DECORATE_PAGE).emit(new PageEventPayload.Decorate(this.reference, page, def, new LinkedHashSet<>(def.buttons())));
             if (!event.cancelled()) {
                 this.collector.collect(event.decorations());
             }
