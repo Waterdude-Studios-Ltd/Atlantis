@@ -80,6 +80,7 @@ class DataComponentEncoderTest {
         tag.putInt("minecraft:damage", 3);
         tag.putInt("atlantis:not_a_component", 1);
         tag.put("minecraft:max_stack_size", StringTag.valueOf("not a number"));
+        tag.putInt("Not A Key!", 2);
 
         var decoded = DataComponentEncoder.TAG.decode(tag);
 
