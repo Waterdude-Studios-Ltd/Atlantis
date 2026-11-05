@@ -476,7 +476,9 @@ public class Flatfile implements Storage {
 
     /**
      * Reads the file named after the name in the data directory or its subdirectories, and puts the instance in
-     * memory. A file that fails to read is marked as invalid. The read runs on {@link Atlantis#THREAD_POOL}.
+     * memory. If there is no such file, it searches every data file for an instance with the name, because files are
+     * named after {@link Configuration#identifier()}. A file that fails to read is marked as invalid. The read runs on
+     * {@link Atlantis#THREAD_POOL}.
      *
      * @param config the config of the data
      * @param name the name of the instance
@@ -488,7 +490,69 @@ public class Flatfile implements Storage {
         if (!this.isServerAlive() || !config.container().isNamedData()) {
             return CompletableFuture.completedFuture(null);
         }
-        return this.readOne(config, name);
+        return this.readOne(config, name).thenCompose(found -> found != null ? CompletableFuture.completedFuture(found) : this.findByName(config, name));
+    }
+
+    /**
+     * Searches every data file in the directory and its subdirectories for a named instance with the given name, on
+     * {@link Atlantis#THREAD_POOL}. It puts the instance in memory. Files that fail to read are skipped.
+     *
+     * @param config the config of the data
+     * @param name the name of the instance
+     * @param <T> the configuration type
+     * @return a future of the instance, or of {@code null} if no file holds it
+     */
+    private <T extends Configuration> CompletableFuture<T> findByName(Config<T> config, String name) {
+        var result = new CompletableFuture<T>();
+        Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, null, "find an instance of " + config.name(), () -> {
+            var found = this.findByName(config, this.file, name);
+            if (found != null) {
+                config.putUnsafe(found, false);
+            }
+            result.complete(found);
+        }));
+        return result;
+    }
+
+    /**
+     * Searches the data files in the directory and its subdirectories for a named instance with the given name.
+     *
+     * @param config the config of the data
+     * @param dir the directory to search
+     * @param name the name of the instance
+     * @param <T> the configuration type
+     * @return the instance, or {@code null} if no file holds it
+     */
+    private <T extends Configuration> T findByName(Config<T> config, File dir, String name) {
+        var children = dir.listFiles();
+        if (children == null) {
+            return null;
+        }
+        var extension = config.dataFileExtension();
+        for (var child : children) {
+            var childName = child.getName();
+            if (childName.startsWith(".")) {
+                continue;
+            }
+            if (child.isDirectory()) {
+                var found = this.findByName(config, child, name);
+                if (found != null) {
+                    return found;
+                }
+            } else if (childName.endsWith(extension)) {
+                try (var fs = new FileInputStream(child);
+                     var ir = new InputStreamReader(fs, StandardCharsets.UTF_8);
+                     var br = new BufferedReader(ir)) {
+                    var in = config.gson().fromJson(br, config.classes().getConfigurationClass());
+                    if (in instanceof NamedData namedData && name.equals(namedData.name())) {
+                        return in;
+                    }
+                } catch (Exception e) {
+                    AtlantisLogger.debug("Skipped file {} of {} in a search by name: {}", childName, config.name(), e.getMessage());
+                }
+            }
+        }
+        return null;
     }
 
     /**
