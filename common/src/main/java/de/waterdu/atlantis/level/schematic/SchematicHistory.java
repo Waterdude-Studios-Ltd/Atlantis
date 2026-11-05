@@ -2,11 +2,14 @@ package de.waterdu.atlantis.level.schematic;
 
 import com.google.common.collect.Sets;
 import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.Clearable;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Deque;
 import java.util.Set;
@@ -32,14 +35,16 @@ public class SchematicHistory {
     }
 
     /**
-     * Adds a block as the newest entry and records its chunk.
+     * Adds a block as the newest entry and records its chunk. The block entity is saved as NBT now, so that later
+     * changes to it do not change the history.
      *
      * @param state the block state to restore
      * @param blockEntity the block entity to restore, or {@code null} for none
      * @param pos the position of the block
      */
-    public void store(BlockState state, BlockEntity blockEntity, BlockPos pos) {
-        this.history.offerLast(new PreviousState(state, blockEntity, pos));
+    public void store(BlockState state, @Nullable BlockEntity blockEntity, BlockPos pos) {
+        var tag = blockEntity == null ? null : blockEntity.saveWithFullMetadata(this.level.registryAccess());
+        this.history.offerLast(new PreviousState(state, tag, pos));
         this.chunks.add(this.level.getChunkAt(pos));
     }
 
@@ -78,14 +83,14 @@ public class SchematicHistory {
      * Holds a block that was replaced.
      *
      * @param state the block state before the placement
-     * @param blockEntity the block entity before the placement, or {@code null} for none
+     * @param blockEntity the saved block entity before the placement, or {@code null} for none
      * @param pos the position of the block
      */
-    protected record PreviousState(BlockState state, BlockEntity blockEntity, BlockPos pos) {
+    protected record PreviousState(BlockState state, @Nullable CompoundTag blockEntity, BlockPos pos) {
 
         /**
-         * Sets the block back, updated from its neighbors. If the block is set, removes the current block entity and
-         * sets the stored one.
+         * Sets the block back, updated from its neighbors, and loads the saved block entity into it. The contents of
+         * the current block are cleared first, so that they do not drop.
          *
          * @param level the level to restore the block in
          */
@@ -94,14 +99,23 @@ public class SchematicHistory {
             if (restoredState.isAir()) {
                 restoredState = this.state;
             }
-            if (level.setBlock(this.pos, restoredState, 2)) {
-                var currentBlockEntity = level.getBlockEntity(this.pos);
-                if (currentBlockEntity != null) {
+            Clearable.tryClear(level.getBlockEntity(this.pos));
+            level.setBlock(this.pos, restoredState, 2);
+            if (this.blockEntity == null) {
+                if (!restoredState.hasBlockEntity()) {
                     level.removeBlockEntity(this.pos);
                 }
-                if (this.blockEntity != null) {
-                    level.setBlockEntity(this.blockEntity);
-                }
+                return;
+            }
+            var current = level.getBlockEntity(this.pos);
+            if (current != null) {
+                current.loadWithComponents(this.blockEntity, level.registryAccess());
+                current.setChanged();
+                return;
+            }
+            var restored = BlockEntity.loadStatic(this.pos, restoredState, this.blockEntity, level.registryAccess());
+            if (restored != null) {
+                level.setBlockEntity(restored);
             }
         }
     }

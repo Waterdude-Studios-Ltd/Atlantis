@@ -7,6 +7,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.Clearable;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -45,8 +46,9 @@ public class SchematicBlock {
     }
 
     /**
-     * Stores the current block in the history, then places this block, updated from its neighbors. If the block is
-     * set, also places the block entity.
+     * Stores the current block in the history, then places this block, updated from its neighbors. If the position
+     * has this block afterward, also when it had it before, places the block entity. The contents of the current block are cleared before it is replaced, so
+     * that they do not drop. The history keeps them.
      *
      * @param level the level to place the block in
      * @param pos the position of the block
@@ -63,7 +65,9 @@ public class SchematicBlock {
         if (ignoreAir && state.isAir()) {
             return;
         }
-        if (level.setBlock(pos, state, 2) && blockEntity != null) {
+        Clearable.tryClear(level.getBlockEntity(pos));
+        level.setBlock(pos, state, 2);
+        if (blockEntity != null && level.getBlockState(pos) == state) {
             blockEntity.place(level, pos, state);
         }
     }
