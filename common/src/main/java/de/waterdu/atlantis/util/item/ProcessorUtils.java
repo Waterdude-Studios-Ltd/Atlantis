@@ -4,8 +4,6 @@ import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import net.minecraft.world.item.ItemStack;
 
-import java.awt.Color;
-
 /**
  * Parses processor arguments and writes them as tags on an item stack. Each method logs a warning when the argument
  * is not valid.
@@ -140,20 +138,25 @@ public final class ProcessorUtils {
     }
 
     /**
-     * Reads {@code kv[1]} as a hexadecimal RGB color, with or without {@code #}. This changes {@code kv[1]}.
-     * The alpha tag is always set to 1.
+     * Reads {@code kv[1]} as a hexadecimal color, with or without {@code #}. Six digits are {@code RRGGBB}, with an
+     * alpha of 1. Eight digits are {@code AARRGGBB}, the order that Minecraft uses. {@code kv} does not change.
      */
     public static void colorValue(String[] kv, ItemStack s, String r, String g, String b, String a, String processor) {
+        var hex = kv[1].startsWith("#") ? kv[1].substring(1) : kv[1];
         try {
-            if (!kv[1].startsWith("#")) {
-                kv[1] = "#" + kv[1];
+            if (hex.length() != 6 && hex.length() != 8) {
+                throw new NumberFormatException("Expected 6 or 8 hexadecimal digits");
             }
-            var color = Color.decode(kv[1]).getColorComponents(null);
-            ItemUtils.tag(s, c -> c.putFloat(r, color[0]));
-            ItemUtils.tag(s, c -> c.putFloat(g, color[1]));
-            ItemUtils.tag(s, c -> c.putFloat(b, color[2]));
-            ItemUtils.tag(s, c -> c.putFloat(a, color.length > 3 ? color[3] : 1F));
-        } catch (NumberFormatException | IndexOutOfBoundsException | NullPointerException e) {
+            var value = Long.parseLong(hex, 16);
+            var alpha = hex.length() == 8 ? ((value >> 24) & 0xFF) / 255F : 1F;
+            var red = ((value >> 16) & 0xFF) / 255F;
+            var green = ((value >> 8) & 0xFF) / 255F;
+            var blue = (value & 0xFF) / 255F;
+            ItemUtils.tag(s, c -> c.putFloat(r, red));
+            ItemUtils.tag(s, c -> c.putFloat(g, green));
+            ItemUtils.tag(s, c -> c.putFloat(b, blue));
+            ItemUtils.tag(s, c -> c.putFloat(a, alpha));
+        } catch (NumberFormatException e) {
             AtlantisLogger.warn(INVALID_PROCESSOR_ERROR, processor, kv[1]);
         }
     }
