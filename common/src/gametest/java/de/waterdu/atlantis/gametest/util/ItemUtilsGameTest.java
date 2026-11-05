@@ -508,6 +508,25 @@ public final class ItemUtilsGameTest {
     }
 
     /**
+     * Checks that every enchantment method works on the stored enchantments of an enchanted book.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void enchantmentMethodsWorkOnBooks(GameTestHelper helper) {
+        var book = new ItemStack(Items.ENCHANTED_BOOK);
+        var sharpness = helper.getLevel().registryAccess().registryOrThrow(Registries.ENCHANTMENT).getHolderOrThrow(Enchantments.SHARPNESS);
+
+        ItemUtils.addEnchantment(book, sharpness, 2);
+
+        helper.assertTrue(ItemUtils.hasEnchantment(book, sharpness), "hasEnchantment on a book");
+        helper.assertValueEqual(ItemUtils.getEnchantments(book).getLevel(sharpness), 2, "level on a book");
+        ItemUtils.clearEnchantments(book);
+        helper.assertFalse(ItemUtils.hasEnchantment(book, sharpness), "clearEnchantments on a book");
+        helper.succeed();
+    }
+
+    /**
      * Checks that {@code onGive} of {@link ItemUtils#giveOrDrop} gets the stack as it was before the give.
      *
      * @param helper the GameTest helper
