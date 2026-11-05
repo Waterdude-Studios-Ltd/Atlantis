@@ -15,7 +15,7 @@ import java.lang.annotation.Target;
  * {@link AtlantisConfigProxy} creates. The file is only accessible as an i18n instance of {@link Configuration}.
  * <p>
  * This annotation is equivalent to the annotation below. In it, "this" refers to the annotated object:
- * {@literal @FileBackedObject(mod = Mod.MOD_ID, path = "i18n.json", i18n = true)}
+ * {@literal @FileBackedObject(mod = Mod.MOD_ID, path = "lang.json", i18n = true)}
  */
 
 @Retention(RetentionPolicy.RUNTIME)
