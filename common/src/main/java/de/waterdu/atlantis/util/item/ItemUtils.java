@@ -812,18 +812,19 @@ public final class ItemUtils {
      * Drops the part that does not fit at the player, with the player as owner.
      * See {@link #drop(ItemStack, LevelPosition, Player, Consumer)}.
      *
-     * @param onGive runs if the inventory takes the full stack
+     * @param onGive runs if the inventory takes the full stack, with a copy of the stack as it was before the give
      * @param onDrop runs if an item entity is dropped
      * @return {@code true} if the inventory takes the full stack
      */
     public static boolean giveOrDrop(Player player, ItemStack stack, Consumer<ItemStack> onGive, Consumer<ItemEntity> onDrop) {
+        var given = stack.copy();
         if (ItemUtils.giveOrElse(player, stack, orElse -> {
             var drop = ItemUtils.drop(orElse, LevelPosition.of(player), player, entity -> {});
             if (drop != null) {
                 onDrop.accept(drop);
             }
         })) {
-            onGive.accept(stack);
+            onGive.accept(given);
             return true;
         }
         return false;
