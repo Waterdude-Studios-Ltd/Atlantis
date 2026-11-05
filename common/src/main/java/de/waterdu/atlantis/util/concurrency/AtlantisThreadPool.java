@@ -170,14 +170,6 @@ public class AtlantisThreadPool {
     }
 
     /**
-     * @param delay the delay in seconds
-     * @param period the period in seconds
-     */
-    public ScheduledFuture<?> scheduleAtFixedRate(final Runnable runnable, final long delay, final long period) {
-        return this.scheduleAtFixedRate(runnable, delay, period, TimeUnit.SECONDS);
-    }
-
-    /**
      * Runs the runnable on the pool after the delay, then again after each period.
      *
      * @param runnable the runnable to run
