@@ -72,7 +72,8 @@ public record Key<T>(ResourceLocation key) {
     }
 
     /**
-     * Also puts the value in the cache. The cache entry uses the runtime class of the value as its type.
+     * Also puts the value in the cache. The cache entry uses the runtime class of the value as its type, so
+     * {@link #cache(Class)} with a supertype does not find it. Use {@link #of(String, Class, Object)} for that.
      */
     @SuppressWarnings("unchecked")
     public static <T> Key<T> of(String key, T value) {
@@ -88,6 +89,39 @@ public record Key<T>(ResourceLocation key) {
     public static <T> Key<T> of(String namespace, String path, T value) {
         var actualKey = Key.<T>of(namespace, path);
         actualKey.cacheMap((Class<T>) value.getClass()).put(actualKey, value);
+        return actualKey;
+    }
+
+    /**
+     * Creates a key and puts the value in the cache under the given type, so that {@link #cache(Class)} with that
+     * type finds it. Use it when the value is a subclass of the type that callers look it up with.
+     *
+     * @param key a resource location. If it has no namespace, the namespace is {@code minecraft}.
+     * @param type the type of the cache entry
+     * @param value the value to cache
+     * @param <T> the type of the value
+     * @return the key
+     */
+    public static <T> Key<T> of(String key, Class<T> type, T value) {
+        var actualKey = Key.<T>of(key);
+        actualKey.cacheMap(type).put(actualKey, value);
+        return actualKey;
+    }
+
+    /**
+     * Creates a key from a namespace and a path, and puts the value in the cache under the given type, so that
+     * {@link #cache(Class)} with that type finds it.
+     *
+     * @param namespace the namespace of the resource location
+     * @param path the path of the resource location
+     * @param type the type of the cache entry
+     * @param value the value to cache
+     * @param <T> the type of the value
+     * @return the key
+     */
+    public static <T> Key<T> of(String namespace, String path, Class<T> type, T value) {
+        var actualKey = Key.<T>of(namespace, path);
+        actualKey.cacheMap(type).put(actualKey, value);
         return actualKey;
     }
 

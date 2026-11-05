@@ -144,4 +144,14 @@ class KeyTest {
      * Has no getter or extension registered.
      */
     private record Unregistered() {}
+
+    /**
+     * Checks that a value cached under a supertype is found by a cache lookup with the supertype.
+     */
+    @Test
+    void aValueCachedUnderASupertypeIsFoundWithIt() {
+        var key = Key.of("atlantis_test:number", Number.class, 5);
+
+        assertThat(key.cache(Number.class)).isEqualTo(5);
+    }
 }
