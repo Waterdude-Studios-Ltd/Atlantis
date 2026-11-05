@@ -10,6 +10,7 @@ import de.waterdu.atlantis.file.storage.Database;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.util.item.ConfigurableItemStack;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Items;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -846,6 +847,7 @@ public class Settings implements Configuration {
      */
     public void setPinnedDecorations(List<ConfigurableItemStack> pinnedDecorations) {
         this.pinnedDecorations = pinnedDecorations;
+        this.parsedPinnedDecorations = null;
     }
 
     /**
@@ -856,15 +858,21 @@ public class Settings implements Configuration {
     }
 
     /**
-     * Parses the pinned decorations once and caches the result until the next {@link #save()}.
+     * Parses the pinned decorations once and caches the result until the next {@link #save()} or
+     * {@link #setPinnedDecorations}. Empty entries and air are left out.
      */
     public List<Item> getParsedPinnedDecorations() {
         if (this.parsedPinnedDecorations == null) {
-            this.parsedPinnedDecorations = new ArrayList<>();
-            for (var rl : this.getPinnedDecorations()) {
-                this.parsedPinnedDecorations.add(rl.item());
+            var parsed = new ArrayList<Item>();
+            for (var stack : this.getPinnedDecorations()) {
+                if (stack != null) {
+                    var item = stack.item();
+                    if (item != null && item != Items.AIR) {
+                        parsed.add(item);
+                    }
+                }
             }
-            this.parsedPinnedDecorations.remove(null);
+            this.parsedPinnedDecorations = parsed;
         }
         return this.parsedPinnedDecorations;
     }
