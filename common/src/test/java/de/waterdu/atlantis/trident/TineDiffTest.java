@@ -1,0 +1,303 @@
+package de.waterdu.atlantis.trident;
+
+import org.junit.jupiter.api.Test;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
+
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * Tests that {@link TineDiff} finds and classifies changes between ASM-generated class pairs.
+ */
+class TineDiffTest {
+
+    private static final String NAME = "test.Sample";
+    private static final TridentInstrumentation.Capabilities STOCK =
+            new TridentInstrumentation.Capabilities(true, true, true, false);
+    private static final TridentInstrumentation.Capabilities ENHANCED =
+            new TridentInstrumentation.Capabilities(true, true, true, true);
+    private static final TridentInstrumentation.Capabilities NONE =
+            new TridentInstrumentation.Capabilities(false, false, false, false);
+
+    /**
+     * Describes a class to generate.
+     *
+     * @param access the access flags of the class
+     * @param interfaces the internal names of the interfaces
+     * @param fields the fields as name and access flags, all of type {@code int}
+     * @param methods the methods that return an {@code int}, as name and constant to return
+     * @param mixinTargets the internal names of the mixin targets, or {@code null} for a normal class
+     * @param priority the mixin priority, or {@code -1} for none
+     */
+    private record Spec(int access, List<String> interfaces, Map<String, Integer> fields, Map<String, Integer> methods,
+                        List<String> mixinTargets, int priority) {
+
+        /**
+         * @return a public class with one field {@code count} and one method {@code value()I} that returns 1
+         */
+        static Spec base() {
+            return new Spec(Opcodes.ACC_PUBLIC, List.of(), Map.of("count", Opcodes.ACC_PRIVATE), Map.of("value", 1),
+                    List.of(), -1);
+        }
+
+        /**
+         * @param methods the new methods
+         * @return a copy with other methods
+         */
+        Spec methods(Map<String, Integer> methods) {
+            return new Spec(this.access, this.interfaces, this.fields, methods, this.mixinTargets, this.priority);
+        }
+
+        /**
+         * @param fields the new fields
+         * @return a copy with other fields
+         */
+        Spec fields(Map<String, Integer> fields) {
+            return new Spec(this.access, this.interfaces, fields, this.methods, this.mixinTargets, this.priority);
+        }
+
+        /**
+         * @param interfaces the new interfaces
+         * @return a copy with other interfaces
+         */
+        Spec interfaces(List<String> interfaces) {
+            return new Spec(this.access, interfaces, this.fields, this.methods, this.mixinTargets, this.priority);
+        }
+
+        /**
+         * @param targets the internal names of the mixin targets
+         * @param priority the mixin priority, or {@code -1} for none
+         * @return a copy that is a mixin class
+         */
+        Spec mixin(List<String> targets, int priority) {
+            return new Spec(this.access, this.interfaces, this.fields, this.methods, targets, priority);
+        }
+    }
+
+    /**
+     * Generates the bytes of the class.
+     *
+     * @param spec the description of the class
+     * @return the bytes of the class file
+     */
+    private static byte[] generate(Spec spec) {
+        var writer = new ClassWriter(ClassWriter.COMPUTE_MAXS | ClassWriter.COMPUTE_FRAMES);
+        writer.visit(Opcodes.V21, spec.access() | Opcodes.ACC_SUPER, NAME.replace('.', '/'), null, "java/lang/Object",
+                spec.interfaces().toArray(String[]::new));
+        if (!spec.mixinTargets().isEmpty()) {
+            var annotation = writer.visitAnnotation(TineDiff.MIXIN_DESCRIPTOR, false);
+            var values = annotation.visitArray("value");
+            for (var target : spec.mixinTargets()) {
+                values.visit(null, Type.getObjectType(target));
+            }
+            values.visitEnd();
+            if (spec.priority() >= 0) {
+                annotation.visit("priority", spec.priority());
+            }
+            annotation.visitEnd();
+        }
+
+        spec.fields().forEach((name, access) -> writer.visitField(access, name, "I", null, null).visitEnd());
+        spec.methods().forEach((name, constant) -> {
+            var method = writer.visitMethod(Opcodes.ACC_PUBLIC, name, "()I", null, null);
+            method.visitCode();
+            method.visitLdcInsn(constant);
+            method.visitInsn(Opcodes.IRETURN);
+            method.visitMaxs(0, 0);
+            method.visitEnd();
+        });
+        writer.visitEnd();
+        return writer.toByteArray();
+    }
+
+    /**
+     * Compares one class in two versions.
+     *
+     * @param oldSpec the old class
+     * @param newSpec the new class
+     * @return the differences
+     */
+    private static TineDiff diff(Spec oldSpec, Spec newSpec) {
+        return TineDiff.compute(Map.of(NAME, generate(oldSpec)), Map.of(NAME, generate(newSpec)));
+    }
+
+    /**
+     * Checks that identical bytes give an empty diff.
+     */
+    @Test
+    void identicalClassesHaveNoChanges() {
+        var diff = diff(Spec.base(), Spec.base());
+
+        assertThat(diff.isEmpty()).isTrue();
+    }
+
+    /**
+     * Checks that a changed method body is a body-only change, which a stock JVM can redefine.
+     */
+    @Test
+    void methodBodyChangeIsBodyOnly() {
+        var diff = diff(Spec.base(), Spec.base().methods(Map.of("value", 2)));
+
+        assertThat(diff.changed()).containsOnlyKeys(NAME);
+        var change = diff.changed().get(NAME);
+        assertThat(change.kind()).isEqualTo(TineDiff.ClassChange.Kind.BODY_ONLY);
+        assertThat(change.differences()).isEmpty();
+        assertThat(TineDiff.plan(diff, STOCK, name -> true).redefine()).containsExactly(NAME);
+    }
+
+    /**
+     * Checks that an added method is a schema change, which only enhanced redefinition allows.
+     */
+    @Test
+    void addedMethodIsSchemaChange() {
+        var diff = diff(Spec.base(), Spec.base().methods(Map.of("value", 1, "other", 3)));
+
+        var change = diff.changed().get(NAME);
+        assertThat(change.kind()).isEqualTo(TineDiff.ClassChange.Kind.SCHEMA);
+        assertThat(change.differences()).containsExactly("added method other()I");
+
+        var stock = TineDiff.plan(diff, STOCK, name -> true);
+        assertThat(stock.allowed()).isFalse();
+        assertThat(stock.refused()).singleElement().satisfies(refusal -> {
+            assertThat(refusal.name()).isEqualTo(NAME);
+            assertThat(refusal.reason()).contains("added method other()I");
+        });
+        assertThat(TineDiff.plan(diff, ENHANCED, name -> true).redefine()).containsExactly(NAME);
+    }
+
+    /**
+     * Checks that a changed field modifier is a schema change.
+     */
+    @Test
+    void changedFieldModifierIsSchemaChange() {
+        var diff = diff(Spec.base(), Spec.base().fields(Map.of("count", Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC)));
+
+        var change = diff.changed().get(NAME);
+        assertThat(change.kind()).isEqualTo(TineDiff.ClassChange.Kind.SCHEMA);
+        assertThat(change.differences()).containsExactly("changed modifiers of field count: private -> private static");
+    }
+
+    /**
+     * Checks that a removed field is a schema change.
+     */
+    @Test
+    void removedFieldIsSchemaChange() {
+        var diff = diff(Spec.base(), Spec.base().fields(Map.of()));
+
+        assertThat(diff.changed().get(NAME).differences()).containsExactly("removed field count I");
+    }
+
+    /**
+     * Checks that an added interface is a schema change.
+     */
+    @Test
+    void addedInterfaceIsSchemaChange() {
+        var diff = diff(Spec.base(), Spec.base().interfaces(List.of("java/lang/Runnable")));
+
+        var change = diff.changed().get(NAME);
+        assertThat(change.kind()).isEqualTo(TineDiff.ClassChange.Kind.SCHEMA);
+        assertThat(change.differences()).containsExactly("added interface java/lang/Runnable");
+    }
+
+    /**
+     * Checks that changes to classes that are not loaded are deferred, also without the agent.
+     */
+    @Test
+    void unloadedClassesAreDeferred() {
+        var diff = diff(Spec.base(), Spec.base().methods(Map.of("value", 1, "other", 3)));
+
+        var plan = TineDiff.plan(diff, NONE, name -> false);
+        assertThat(plan.allowed()).isTrue();
+        assertThat(plan.deferred()).containsExactly(NAME);
+        assertThat(plan.redefine()).isEmpty();
+    }
+
+    /**
+     * Checks that a body change of a loaded class is refused without the agent.
+     */
+    @Test
+    void loadedClassNeedsAgent() {
+        var diff = diff(Spec.base(), Spec.base().methods(Map.of("value", 2)));
+
+        var plan = TineDiff.plan(diff, NONE, name -> true);
+        assertThat(plan.refused()).singleElement().satisfies(refusal -> assertThat(refusal.reason()).contains("agent"));
+    }
+
+    /**
+     * Checks that added and removed classes are found.
+     */
+    @Test
+    void findsAddedAndRemovedClasses() {
+        var bytes = generate(Spec.base());
+        var diff = TineDiff.compute(Map.of("a.Old", bytes), Map.of("a.New", bytes));
+
+        assertThat(diff.added()).containsExactly("a.New");
+        assertThat(diff.removed()).containsExactly("a.Old");
+        assertThat(TineDiff.plan(diff, NONE, "a.Old"::equals).stale()).containsExactly("a.Old");
+    }
+
+    /**
+     * Checks that mixin classes are detected and reported apart from normal classes.
+     */
+    @Test
+    void detectsMixins() {
+        var mixin = Spec.base().mixin(List.of("net/minecraft/server/MinecraftServer"), -1);
+
+        assertThat(TineDiff.isMixin(generate(mixin))).isTrue();
+        assertThat(TineDiff.isMixin(generate(Spec.base()))).isFalse();
+
+        var added = TineDiff.compute(Map.of(), Map.of(NAME, generate(mixin)));
+        assertThat(added.added()).isEmpty();
+        assertThat(added.mixins().get(NAME).kind()).isEqualTo(TineDiff.MixinChange.Kind.ADDED);
+        assertThat(added.mixins().get(NAME).targets()).containsExactly("net.minecraft.server.MinecraftServer");
+    }
+
+    /**
+     * Checks that a changed handler body is a body-only mixin change, and an added handler is structural.
+     */
+    @Test
+    void classifiesMixinChanges() {
+        var mixin = Spec.base().mixin(List.of("net/minecraft/server/MinecraftServer"), -1);
+
+        var body = diff(mixin, mixin.methods(Map.of("value", 2)));
+        assertThat(body.changed()).isEmpty();
+        assertThat(body.mixins().get(NAME).kind()).isEqualTo(TineDiff.MixinChange.Kind.BODY_ONLY);
+        assertThat(TineDiff.plan(body, STOCK, name -> true).mixins()).containsExactly(NAME);
+
+        var structural = diff(mixin, mixin.methods(Map.of("value", 1, "handler", 0)));
+        var change = structural.mixins().get(NAME);
+        assertThat(change.kind()).isEqualTo(TineDiff.MixinChange.Kind.STRUCTURAL);
+        assertThat(change.differences()).containsExactly("added method handler()I");
+        assertThat(TineDiff.plan(structural, STOCK, name -> true).allowed()).isFalse();
+        assertThat(TineDiff.plan(structural, ENHANCED, name -> true).mixins()).containsExactly(NAME);
+    }
+
+    /**
+     * Checks that changed mixin targets and priority are structural changes.
+     */
+    @Test
+    void changedMixinTargetsAndPriorityAreStructural() {
+        var mixin = Spec.base().mixin(List.of("a/Target"), -1);
+        var changed = Spec.base().mixin(List.of("a/Target", "a/Other"), 500);
+
+        var change = diff(mixin, changed).mixins().get(NAME);
+        assertThat(change.kind()).isEqualTo(TineDiff.MixinChange.Kind.STRUCTURAL);
+        assertThat(change.differences()).containsExactly(
+                "changed mixin targets: [a.Target] -> [a.Other, a.Target]",
+                "changed mixin priority: 1000 -> 500");
+        assertThat(change.targets()).containsExactly("a.Other", "a.Target");
+    }
+
+    /**
+     * Checks that the hash is the SHA-256 of the bytes in lowercase hexadecimal text.
+     */
+    @Test
+    void hashesWithSha256() {
+        assertThat(TineDiff.hash(new byte[0]))
+                .isEqualTo("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    }
+}

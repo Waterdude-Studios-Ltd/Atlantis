@@ -97,6 +97,38 @@ tasks {
     }
 }
 
+if (is_atlantis) {
+    tasks.withType<Jar>().matching { it.name == "jar" || it.name == "remapJar" }.configureEach {
+        manifest {
+            attributes(
+                "Premain-Class" to "de.waterdu.atlantis.agent.AtlantisAgent",
+                "Agent-Class" to "de.waterdu.atlantis.agent.AtlantisAgent",
+                "Can-Redefine-Classes" to "true",
+                "Can-Retransform-Classes" to "true"
+            )
+        }
+    }
+
+    tasks.register<Jar>("agentJar") {
+        group = "build"
+        description = "Builds a jar with only the Atlantis agent, for -javaagent in dev runs where the mod jar would load twice."
+        archiveBaseName.set("atlantis-agent")
+        archiveVersion.set(project.version.toString())
+        destinationDirectory.set(layout.buildDirectory.dir("agent"))
+        from(sourceSets["main"].output) {
+            include("de/waterdu/atlantis/agent/**")
+        }
+        manifest {
+            attributes(
+                "Premain-Class" to "de.waterdu.atlantis.agent.AtlantisAgent",
+                "Agent-Class" to "de.waterdu.atlantis.agent.AtlantisAgent",
+                "Can-Redefine-Classes" to "true",
+                "Can-Retransform-Classes" to "true"
+            )
+        }
+    }
+}
+
 sourceSets.matching { it.name == "gametest" }.configureEach {
     java.srcDir(commonGametestJava)
     resources.srcDir(commonGametestResources)
