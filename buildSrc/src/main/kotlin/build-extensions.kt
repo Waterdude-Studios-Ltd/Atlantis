@@ -97,6 +97,7 @@ value class ModData(private val project: Project) {
     val license: String get() = modProp("license")
     val github: String get() = modProp("github")
     val homepage: String get() = modProp("homepage")
+    val updatesUrl: String get() = modProp("updatesUrl")
     val mc: String get() = depOrNull("minecraft") ?: project.stonecutterBuild.current.version
     val pixelmon: String get() = prop("pixelmon_version")
     val cobblemon: String get() = prop("cobblemon_version")

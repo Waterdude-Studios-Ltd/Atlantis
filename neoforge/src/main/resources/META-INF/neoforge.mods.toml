@@ -12,6 +12,7 @@ description = "${modDescription}"
 logoFile = "${modId}.png"
 logoBlur = false
 displayURL = "${modHomepage}"
+updateJSONURL = "${modUpdatesUrl}"
 
 [[mixins]]
 config = "${modId}.mixins.json"

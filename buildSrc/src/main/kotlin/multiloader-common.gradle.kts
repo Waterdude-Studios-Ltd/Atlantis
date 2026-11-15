@@ -95,6 +95,7 @@ tasks {
             "modLicense" to commonMod.license,
             "modGitHub" to commonMod.github,
             "modHomepage" to commonMod.homepage,
+            "modUpdatesUrl" to commonMod.updatesUrl,
             "minecraftVersion" to commonMod.propOrNull("minecraft_version"),
             "minMinecraftVersion" to commonMod.propOrNull("min_minecraft_version"),
             "fabricLoaderVersion" to (commonMod.depOrNull("fabric_loader") ?: commonMod.depOrNull("fabric-loader")),
