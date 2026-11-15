@@ -10,6 +10,7 @@ import de.waterdu.atlantis.mod.proxy.delegate.ModLoaderDelegate;
 import de.waterdu.atlantis.trident.TineOwnership;
 import de.waterdu.atlantis.trident.TridentHost;
 import de.waterdu.atlantis.trident.Trident;
+import de.waterdu.atlantis.ui.api.PageKey;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 
 import java.lang.annotation.Annotation;
@@ -40,7 +41,8 @@ public final class Bootstrapper {
             BasicConfiguration.class,
             BasicData.class,
             I18nFile.class,
-            FileBackedObject.class
+            FileBackedObject.class,
+            PageKey.class
     );
     private static final Set<Class<? extends Annotation>> CONFIG_ANNOTATIONS = Set.of(
             BasicConfiguration.class,

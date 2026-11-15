@@ -4,6 +4,7 @@ import de.waterdu.atlantis.ui.api.Button;
 import de.waterdu.atlantis.ui.api.ButtonCollector;
 import de.waterdu.atlantis.ui.api.Click;
 import de.waterdu.atlantis.ui.api.Page;
+import de.waterdu.atlantis.ui.api.PageKey;
 import de.waterdu.atlantis.ui.api.PageOptions;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.item.ConfigurableItemStack;
@@ -16,6 +17,7 @@ import net.minecraft.world.item.component.CustomData;
 /**
  * Shows a test page with a sprite button and ten pages of grouped buttons.
  */
+@PageKey("atlantis:test")
 public class TestPage implements Page {
 
     private static final Item[] ITEMS = new Item[]{

@@ -1,8 +1,5 @@
 package de.waterdu.atlantis.self;
 
-import com.google.common.collect.BiMap;
-import com.google.common.collect.HashBiMap;
-import com.google.common.collect.Maps;
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.Settings;
@@ -13,6 +10,7 @@ import de.waterdu.atlantis.mod.impl.common.event.network.PacketInterceptEventPay
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.ui.api.PageOptions;
+import de.waterdu.atlantis.ui.api.PageRegistry;
 import de.waterdu.atlantis.util.java.ClassNameCache;
 import de.waterdu.atlantis.util.java.collection.Pair;
 import de.waterdu.atlantis.util.text.MessageUtils;
@@ -49,9 +47,7 @@ public final class AtlantisListeners {
     private static final String CUSTOM = "custom";
 
     private final Set<UUID> pageClasspathTracking = ConcurrentHashMap.newKeySet();
-    private final BiMap<String, Class<? extends Page>> pages = Maps.synchronizedBiMap(HashBiMap.create());
     private final Map<Class<? extends Page>, Pair<Integer, PageOptions.FormFactor>> formFactors = new ConcurrentHashMap<>();
-    private String[] pageNames = new String[0];
 
     @SuppressWarnings({"unused", "FieldCanBeLocal"})
     private PacketLogger packetLogger;
@@ -94,26 +90,9 @@ public final class AtlantisListeners {
     }
 
     /**
-     * @return the full class names of the pages that opened since startup
-     */
-    public String[] pageNames() {
-        if (this.pageNames.length != this.pages.size()) {
-            this.pageNames = this.pages.keySet().toArray(new String[0]);
-        }
-        return this.pageNames;
-    }
-
-    /**
-     * @param name the full class name of the page
-     * @return null when the page did not open since startup
-     */
-    public Class<? extends Page> getPage(String name) {
-        return this.pages.get(name);
-    }
-
-    /**
-     * Records the form factor and class of the page on {@link Atlantis#THREAD_POOL}. If the player tracks page class
-     * names, it also sends them the class name with copy and decorate buttons.
+     * Records the form factor of the page on {@link Atlantis#THREAD_POOL}. If the player tracks page class names, it
+     * also sends them the class name with a copy button, and a decorate button if the page is in the
+     * {@link PageRegistry}.
      *
      * @param event the page construction event
      * @return {@link InteractionResult#PASS} always
@@ -122,22 +101,21 @@ public final class AtlantisListeners {
         Atlantis.THREAD_POOL.submit(() -> {
             var options = event.page().options(event.player());
             this.formFactors.put(event.page().getClass(), Pair.of(options.rows(), options.formFactor()));
-            this.pages.put(event.page().getClass().getName(), event.page().getClass());
         });
         if (this.pageClasspathTracking.contains(event.player().uuid())) {
             var name = event.page().getClass().getName();
-            MessageUtils.send(
-                    AtlantisCommand.PREFIX.compile()
-                            .append(AtlantisListeners.COPY.compile().withStyle(style -> style
-                                    .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, AtlantisListeners.COPY_LORE.compile()))
-                                    .withClickEvent(new ClickEvent(ClickEvent.Action.COPY_TO_CLIPBOARD, name))))
-                            .append(" ")
-                            .append(AtlantisListeners.DECORATE.compile().withStyle(style -> style
-                                    .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, AtlantisListeners.DECORATE_LORE.compile()))
-                                    .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/atlantis decorate " + name))))
-                            .append(" " + ChatFormatting.GRAY + "Just opened: " + ChatFormatting.WHITE + name),
-                    event.player()
-            );
+            var message = AtlantisCommand.PREFIX.compile()
+                    .append(AtlantisListeners.COPY.compile().withStyle(style -> style
+                            .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, AtlantisListeners.COPY_LORE.compile()))
+                            .withClickEvent(new ClickEvent(ClickEvent.Action.COPY_TO_CLIPBOARD, name))));
+            var key = event.page().key();
+            if (key != null && PageRegistry.get(key).isPresent()) {
+                message.append(" ")
+                        .append(AtlantisListeners.DECORATE.compile().withStyle(style -> style
+                                .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, AtlantisListeners.DECORATE_LORE.compile()))
+                                .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/atlantis decorate " + key))));
+            }
+            MessageUtils.send(message.append(" " + ChatFormatting.GRAY + "Just opened: " + ChatFormatting.WHITE + name), event.player());
             AtlantisLogger.info("Just opened: " + name);
         }
         return InteractionResult.PASS;

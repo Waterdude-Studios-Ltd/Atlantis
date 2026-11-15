@@ -1,9 +1,9 @@
 package de.waterdu.atlantis.gametest.command;
 
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
-import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.gametest.GameTestPlayers;
+import de.waterdu.atlantis.ui.api.PageRegistry;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerPlayer;
@@ -66,8 +66,8 @@ public final class AtlantisCommandGameTest {
     }
 
     /**
-     * Checks that an operator can run the admin subcommands. If a UI page exists, it also runs
-     * {@code /atlantis decorate} for the first page.
+     * Checks that an operator can run the admin subcommands. If a page is registered, it also runs
+     * {@code /atlantis decorate} for the first registered page.
      *
      * @param helper the helper of the running test
      * @throws CommandSyntaxException if a subcommand fails to run
@@ -84,9 +84,9 @@ public final class AtlantisCommandGameTest {
             execute(helper, "atlantis levelinfo", source);
             execute(helper, "atlantis logpages", source);
             execute(helper, "atlantis logpages", source);
-            var page = java.util.Arrays.stream(Atlantis.listeners().pageNames()).findFirst();
+            var page = PageRegistry.keys().stream().findFirst();
             if (page.isPresent()) {
-                execute(helper, "atlantis decorate \"" + page.get() + "\"", source);
+                execute(helper, "atlantis decorate " + page.get(), source);
                 player.closeContainer();
             }
         } finally {

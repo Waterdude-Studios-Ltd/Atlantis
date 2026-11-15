@@ -2,9 +2,11 @@ package de.waterdu.atlantis.ui.api;
 
 import de.waterdu.atlantis.ui.internal.AtlantisInventoryInternal;
 import de.waterdu.atlantis.ui.internal.Buttons;
+import de.waterdu.atlantis.util.config.Key;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import net.minecraft.world.entity.player.Player;
 import org.jetbrains.annotations.ApiStatus;
+import org.jspecify.annotations.Nullable;
 
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -26,6 +28,15 @@ public interface Page {
             return true;
         }
     };
+
+    /**
+     * Gets the key that identifies the page in the {@link PageRegistry}. Set it with {@link PageKey} on the class.
+     *
+     * @return the key from the {@link PageKey} of the class, or {@code null} if the class has none
+     */
+    default @Nullable Key<Page> key() {
+        return PageRegistry.keyOf(this.getClass());
+    }
 
     /**
      * Returns the {@link PageOptions} object for all pages.
