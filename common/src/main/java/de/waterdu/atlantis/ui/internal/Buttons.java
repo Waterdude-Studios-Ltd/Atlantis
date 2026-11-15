@@ -62,13 +62,13 @@ public class Buttons {
      * Creates an array of empty buttons, each with its own index.
      *
      * @param size the length of the array
-     * @param pageID the page of the buttons
+     * @param pageId the page of the buttons
      * @return the new array
      */
-    private static Button[] makeEmptyButtonArray(int size, int pageID) {
+    private static Button[] makeEmptyButtonArray(int size, int pageId) {
         var buttons = new Button[size];
         for (var i = 0; i < size; i++) {
-            buttons[i] = Button.emptyButton(i, pageID);
+            buttons[i] = Button.emptyButton(i, pageId);
         }
         return buttons;
     }
@@ -85,8 +85,8 @@ public class Buttons {
     /**
      * @return the backing array. Changes to it change the page.
      */
-    public Button[] containerButtons(int groupID, int pageID) {
-        return this.groups.get(this.resolveGroup(groupID)).page(pageID).container;
+    public Button[] containerButtons(int groupId, int pageId) {
+        return this.groups.get(this.resolveGroup(groupId)).page(pageId).container;
     }
 
     /**
@@ -101,8 +101,8 @@ public class Buttons {
     /**
      * Copies the buttons into the page. Their update tasks are not registered.
      */
-    public void setContainerButtons(Button[] buttons, int groupID, int pageID) {
-        var groupButtons = this.groups.get(this.resolveGroup(groupID)).page(pageID).container;
+    public void setContainerButtons(Button[] buttons, int groupId, int pageId) {
+        var groupButtons = this.groups.get(this.resolveGroup(groupId)).page(pageId).container;
         System.arraycopy(buttons, 0, groupButtons, 0, groupButtons.length);
     }
 
@@ -118,8 +118,8 @@ public class Buttons {
     /**
      * @return the backing array. Changes to it change the page.
      */
-    public Button[] inventoryButtons(int groupID, int pageID) {
-        return this.groups.get(this.resolveGroup(groupID)).page(pageID).inventory;
+    public Button[] inventoryButtons(int groupId, int pageId) {
+        return this.groups.get(this.resolveGroup(groupId)).page(pageId).inventory;
     }
 
     /**
@@ -134,8 +134,8 @@ public class Buttons {
     /**
      * Copies the buttons into the page. Their update tasks are not registered.
      */
-    public void setInventoryButtons(Button[] buttons, int groupID, int pageID) {
-        var inventoryButtons = this.groups.get(this.resolveGroup(groupID)).page(pageID).inventory;
+    public void setInventoryButtons(Button[] buttons, int groupId, int pageId) {
+        var inventoryButtons = this.groups.get(this.resolveGroup(groupId)).page(pageId).inventory;
         System.arraycopy(buttons, 0, inventoryButtons, 0, inventoryButtons.length);
     }
 
@@ -209,12 +209,12 @@ public class Buttons {
      * Gets the button at the index on a page of a group. The group and page IDs wrap into the existing range.
      *
      * @param index the index of the button
-     * @param groupID the ID of the group
-     * @param pageID the ID of the page
+     * @param groupId the ID of the group
+     * @param pageId the ID of the page
      * @return the button, or an empty button if the index is out of bounds
      */
-    public Button button(int index, int groupID, int pageID) {
-        return this.button(index, this.group(groupID), pageID);
+    public Button button(int index, int groupId, int pageId) {
+        return this.button(index, this.group(groupId), pageId);
     }
 
     /**
@@ -222,11 +222,11 @@ public class Buttons {
      *
      * @param index the index of the button
      * @param group the group
-     * @param pageID the ID of the page
+     * @param pageId the ID of the page
      * @return the button, or an empty button if the index is out of bounds
      */
-    private Button button(int index, ButtonPageGroup group, int pageID) {
-        return group.page(pageID).getButton(index);
+    private Button button(int index, ButtonPageGroup group, int pageId) {
+        return group.page(pageId).getButton(index);
     }
 
     /**
@@ -243,11 +243,11 @@ public class Buttons {
      * Creates the group and page if they do not exist. A low-priority button does not replace a non-empty button.
      *
      * @param index indexes after the container slots are player inventory slots
-     * @param pageID -1 sets the button on all pages that exist
+     * @param pageId -1 sets the button on all pages that exist
      */
-    public void setButton(int index, int groupID, int pageID, Button button) {
-        this.updateGroupCount(groupID);
-        this.setButton(index, this.group(groupID), pageID, button);
+    public void setButton(int index, int groupId, int pageId, Button button) {
+        this.updateGroupCount(groupId);
+        this.setButton(index, this.group(groupId), pageId, button);
     }
 
     /**
@@ -256,19 +256,19 @@ public class Buttons {
      *
      * @param index the index of the button
      * @param group the group
-     * @param pageID the ID of the page. -1 sets the button on all pages that exist.
+     * @param pageId the ID of the page. -1 sets the button on all pages that exist.
      * @param button the button to set
      */
-    private void setButton(int index, ButtonPageGroup group, int pageID, Button button) {
-        if (pageID == -1) {
+    private void setButton(int index, ButtonPageGroup group, int pageId, Button button) {
+        if (pageId == -1) {
             for (var i = 0; i < group.pages.size(); i++) {
                 this.setButton(index, group, i, button);
             }
             return;
         }
 
-        group.updatePageCount(pageID);
-        var page = group.page(pageID);
+        group.updatePageCount(pageId);
+        var page = group.page(pageId);
         if (this.isWithinBounds(index)) {
             if (index < page.container.length) {
                 if (!button.isLowPriority() || page.container[index].isEmpty()) {
@@ -336,11 +336,11 @@ public class Buttons {
      * Replaces the button at the index on a page of a group with an empty button.
      *
      * @param index the index of the button
-     * @param groupID the ID of the group
-     * @param pageID the ID of the page
+     * @param groupId the ID of the group
+     * @param pageId the ID of the page
      */
-    public void clearButton(int index, int groupID, int pageID) {
-        this.clearButton(index, this.group(groupID), pageID);
+    public void clearButton(int index, int groupId, int pageId) {
+        this.clearButton(index, this.group(groupId), pageId);
     }
 
     /**
@@ -348,15 +348,15 @@ public class Buttons {
      *
      * @param index the index of the button
      * @param group the group
-     * @param pageID the ID of the page
+     * @param pageId the ID of the page
      */
-    private void clearButton(int index, ButtonPageGroup group, int pageID) {
-        var page = group.page(pageID);
+    private void clearButton(int index, ButtonPageGroup group, int pageId) {
+        var page = group.page(pageId);
         if (this.isWithinBounds(index)) {
             if (index < page.container.length) {
-                page.container[index] = Button.emptyButton(index, pageID, group.group);
+                page.container[index] = Button.emptyButton(index, pageId, group.group);
             } else if (index < page.container.length + page.inventory.length) {
-                page.inventory[index - page.container.length] = Button.emptyButton(index, pageID, group.group);
+                page.inventory[index - page.container.length] = Button.emptyButton(index, pageId, group.group);
             }
         }
     }
@@ -423,16 +423,16 @@ public class Buttons {
     /**
      * Gets the display items of the buttons on a page of a group.
      *
-     * @param groupID the ID of the group
-     * @param pageID the ID of the page
+     * @param groupId the ID of the group
+     * @param pageId the ID of the page
      * @param all {@code true} includes the player inventory slots
      * @return the display items. Empty buttons give {@link ItemStack#EMPTY}.
      */
-    public NonNullList<ItemStack> asItemStacks(int groupID, int pageID, boolean all) {
+    public NonNullList<ItemStack> asItemStacks(int groupId, int pageId, boolean all) {
         var stacks = NonNullList.withSize(this.size(all), ItemStack.EMPTY);
-        var group = this.group(groupID);
+        var group = this.group(groupId);
         for (var i = 0; i < this.size(all); i++) {
-            var button = this.button(i, group, pageID);
+            var button = this.button(i, group, pageId);
             if (!button.isEmpty()) {
                 stacks.set(i, button.display(this.player));
             }
@@ -460,18 +460,18 @@ public class Buttons {
     /**
      * Wraps the ID into the range of existing groups.
      */
-    public int resolveGroup(int groupID) {
-        return Math.floorMod(groupID, this.groups.size());
+    public int resolveGroup(int groupId) {
+        return Math.floorMod(groupId, this.groups.size());
     }
 
     /**
      * Gets the group with the ID. The ID wraps into the range of existing groups.
      *
-     * @param groupID the ID of the group
+     * @param groupId the ID of the group
      * @return the group
      */
-    public ButtonPageGroup group(int groupID) {
-        return this.groups.get(this.resolveGroup(groupID));
+    public ButtonPageGroup group(int groupId) {
+        return this.groups.get(this.resolveGroup(groupId));
     }
 
     /**
@@ -599,21 +599,21 @@ public class Buttons {
         /**
          * Creates the container buttons for a new page from page 0.
          *
-         * @param pageID the ID of the new page
+         * @param pageId the ID of the new page
          * @return the new array
          */
-        private Button[] makeContainerButtonArray(int pageID) {
-            return this.makeButtonArray(this.pageZero.container, pageID);
+        private Button[] makeContainerButtonArray(int pageId) {
+            return this.makeButtonArray(this.pageZero.container, pageId);
         }
 
         /**
          * Creates the player inventory buttons for a new page from page 0.
          *
-         * @param pageID the ID of the new page
+         * @param pageId the ID of the new page
          * @return the new array
          */
-        private Button[] makeInventoryButtonArray(int pageID) {
-            return this.makeButtonArray(this.pageZero.inventory, pageID);
+        private Button[] makeInventoryButtonArray(int pageId) {
+            return this.makeButtonArray(this.pageZero.inventory, pageId);
         }
 
         /**
@@ -621,16 +621,16 @@ public class Buttons {
          * uses empty buttons for the rest.
          *
          * @param base the buttons of page 0
-         * @param pageID the ID of the new page
+         * @param pageId the ID of the new page
          * @return the new array
          */
-        private Button[] makeButtonArray(Button[] base, int pageID) {
+        private Button[] makeButtonArray(Button[] base, int pageId) {
             var buttons = new Button[base.length];
             for (var i = 0; i < base.length; i++) {
                 if (base[i] != null && base[i].page() == -1) {
                     buttons[i] = base[i];
                 } else {
-                    buttons[i] = Button.emptyButton(i, pageID, this.group);
+                    buttons[i] = Button.emptyButton(i, pageId, this.group);
                 }
             }
             return buttons;

@@ -90,8 +90,8 @@ public final class AtlantisData {
     public static void mapDecorations() {
         AtlantisData.MAPPED_DECORATIONS.clear();
         for (var def : Atlantis.CONFIG.all(Decorations.class)) {
-            if (def.getClassDef() != null) {
-                AtlantisData.MAPPED_DECORATIONS.put(def.getClassDef(), def);
+            if (def.pageClass() != null) {
+                AtlantisData.MAPPED_DECORATIONS.put(def.pageClass(), def);
             }
         }
     }
