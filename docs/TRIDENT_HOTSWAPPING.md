@@ -1,0 +1,258 @@
+# Trident hotswapping
+
+Trident can change the code of a loaded Tine while the server runs. This guide is for Tine authors and server admins.
+For Tine basics, read the [`tine-example`](../../tine-example) README first.
+
+## Contents
+
+1. [Levels](#1-levels)
+2. [What a JVM allows](#2-what-a-jvm-allows)
+3. [The agent](#3-the-agent)
+4. [Settings](#4-settings)
+5. [Commands](#5-commands)
+6. [Writing a reloadable Tine](#6-writing-a-reloadable-tine)
+7. [Leak check](#7-leak-check)
+8. [Development with the Tine plugin](#8-development-with-the-tine-plugin)
+
+## 1. Levels
+
+| Level | What it does | Needs |
+| --- | --- | --- |
+| **hotswap** | Redefines the changed classes in place. No Tine code runs. Objects, listeners and static fields stay as they are. | The agent and `trident.hotswap.enabled` |
+| **reinit** | Tears the Tine down and initializes it again on the classes that are already loaded. Does not read a new jar. | `"reloadable": true` (or `--force`) |
+| **reload** | Teardown, then redefines the classes from the new jar or dev directories, then initializes the Tine again. | The agent, `trident.hotswap.enabled` and `"reloadable": true` (or `--force`) |
+
+Reinit and reload also act on every Tine that depends on the Tine, directly or not. Teardown runs in reverse dependency
+order and init runs in dependency order. All steps that change the game run on the server thread between ticks.
+
+Before Trident changes anything, it compares the new classes with the loaded ones. If one change is not allowed on this
+JVM (see [§2](#2-what-a-jvm-allows)), Trident refuses the whole change, lists the classes and members that caused it,
+and changes nothing. If a redefinition fails, Trident restores the old classes and reinitializes the Tine on them.
+
+## 2. What a JVM allows
+
+A stock JVM can only redefine method bodies. The [JetBrains Runtime](https://github.com/JetBrains/JetBrainsRuntime)
+(JBR) 21 with `-XX:+AllowEnhancedClassRedefinition` can also change the structure of a class. Use JBR for development
+only. On a production server, expect body changes and reinit only.
+
+| Change | Stock JVM | JBR + enhanced redefinition |
+| --- | --- | --- |
+| Method body, constructor body, lambda body | Yes | Yes |
+| New or removed method or field | No | Yes |
+| Changed signature, modifiers, superclass or interfaces | No | Yes |
+| New class | Yes (loads from the new source) | Yes |
+| Mixin: body of an existing handler, `@Overwrite` body, `@Unique` method body | Yes | Yes |
+| Mixin: new or removed `@Inject`, `@Redirect` or `@ModifyX` | No (restart) | Yes |
+| Mixin: new or removed `@Unique` member, `@Shadow` changes | No (restart) | Yes |
+| Mixin: new or removed `@Accessor`/`@Invoker` mixin, new interface on the target | No (restart) | Yes |
+| Mixin: new or removed mixin class, changed `@Mixin` targets or priority | No (restart) | Yes |
+| New mixin config | Only for targets that are not loaded yet | Yes |
+
+Static initializers do not run again when a class is redefined. New static fields start at `null`, `0` or `false`.
+
+Some registrations cannot be undone at runtime: registry injection, dimensions and item or block registration. A Tine
+that uses them is marked `restartRequired`. Trident refuses to reload or unload it, and reinit skips the registry step.
+
+On NeoForge, a permission node can only be registered at startup. A node that a reload adds falls back to the default
+of its permission group, and Trident logs a warning.
+
+## 3. The agent
+
+Hotswap and reload need an instrumentation agent. Atlantis' loader jars contain one
+(`de.waterdu.atlantis.agent.AtlantisAgent`). Load it with `-javaagent`, before the `-jar` argument. The path is the
+Atlantis jar in `mods/`.
+
+**Fabric server:**
+
+```sh
+java -javaagent:mods/atlantis-fabric-<version>.jar -jar fabric-server-launch.jar nogui
+```
+
+**NeoForge server:** add this line to `user_jvm_args.txt`, then start with `run.sh` or `run.bat` as usual:
+
+```
+-javaagent:mods/atlantis-neoforge-<version>.jar
+```
+
+**Atlantis' own dev runs:** do not use the mod jar as the agent. Fabric Loader then sees Atlantis twice and can
+pick the intermediary jar, which crashes the named dev runtime. Build the agent-only jar with
+`./gradlew :fabric:1.21.1:agentJar` (or `:neoforge:1.21.1:agentJar`) and use
+`-javaagent:<loader>/versions/1.21.1/build/agent/atlantis-agent-<loader>-<version>.jar`. The Tine Gradle plugin is
+not affected, because its agent jar is the same file that the run loads as the mod.
+
+**JBR (development):** start the server with JBR 21's `java` and add `-XX:+AllowEnhancedClassRedefinition`. Do not
+add `-Dmixin.hotSwap=true` or Mixin's jar as a `-javaagent`. Mixin's own agent then applies mixins again on each
+redefinition, and Trident refuses mixin reloads while it is active.
+
+`/atlantis trident status` shows if the agent is loaded and if enhanced redefinition is on. Without the agent, only
+reinit is available.
+
+## 4. Settings
+
+Set these as system properties (`-D<name>=<value>`):
+
+| Property | Default | What it does |
+| --- | --- | --- |
+| `atlantis.trident.hotswap.enabled` | `false` | Allows `hotswap`, `reload`, `load` and `unload`. Reinit is always available for reloadable Tines. |
+| `atlantis.trident.watch` | `false` | Watches the Trident directory and the dev Tine paths (`atlantis.trident.dev`), and acts when files change. Changes are debounced until writes stop. |
+| `atlantis.trident.watch.action` | `hotswap` | What the watcher does on a change: `hotswap`, `reload` or `notify` (log only). |
+| `atlantis.trident.dev` | none | One extra Tine, as paths joined by the path separator, for example its classes and resources directories. |
+
+`atlantis.aon` holds the same settings under `trident.hotswap.enabled`, `trident.watch`, `trident.watch.action` and
+`trident.reload.replayLogins`.
+
+## 5. Commands
+
+All commands are under `/atlantis trident` and need the permission `atlantis.trident.manage` (default: op level 4).
+Long steps run off the server thread and send progress messages.
+
+| Command | What it does |
+| --- | --- |
+| `status` | Agent, enhanced redefinition and strategies. For each Tine: generation, `reloadable`, `restartRequired` and the last result. |
+| `list` | Lists the loaded Tines. |
+| `hotswap <id>` | Redefines the changed classes of the Tine. |
+| `reinit <id> [--force]` | Tears the Tine down and initializes it again. |
+| `reload <id> [--force]` | Teardown, redefinition from the new jar or dev directories, then init. |
+| `load <file>` | Loads a new Tine jar from the Trident directory. |
+| `unload <id>` | Tears the Tine down and removes it. Refused if a loaded Tine depends on it. Its classes stay defined, and on a stock JVM its mixins stay applied to loaded targets. A later `load` of the same Tine is its next generation: Trident redefines its loaded classes and keeps the mixin configs that are still registered, so the same limits as a reload apply. |
+| `gc` | Runs the leak check now. |
+
+`--force` lets Trident reinit or reload a Tine that is not `reloadable`. Use it only when you know that the Tine can
+be torn down safely.
+
+## 6. Writing a reloadable Tine
+
+Opt in with `tine.json`:
+
+```json
+{
+  "reloadable": true,
+  "reloadReplaysLogins": true
+}
+```
+
+- `reloadable` (default `false`): allows reinit and reload.
+- `reloadReplaysLogins` (default `true`): after init, Trident sends the login event to the Tine's listeners for each
+  online player.
+- `reloadStrategy` (default `redefine`): `discard` is reserved and not implemented yet.
+
+### Teardown
+
+Trident tracks what each Tine registers and undoes it on teardown: event listeners, commands (the command tree is sent
+again to online players), configs (saved first), bootstrap entries, mod extensions, scheduler tasks and threads started
+through `TineContext`, and open Atlantis UIs of the Tine. Teardown runs in this order:
+
+1. `@Tine.Persist`
+2. Close the Tine's UIs.
+3. `@Tine.Unbarb`
+4. Undo the tracked registrations.
+5. Save and unregister the configs.
+6. Remove the bootstrap entries.
+
+Then init runs `@Tine.Barb`, the `@Entrypoint` methods and config registration. Trident replays the lifecycle events
+that the Tine missed (`SERVER_STARTING`, `SERVER_STARTED`, `LOG_IN`) to the Tine's listeners only, then calls
+`@Tine.Restore`.
+
+### Rules
+
+- **Set up static state in `@Tine.Barb`, not in static initializers or field initializers.** Static initializers do not
+  run again.
+- **Release what Trident cannot see in `@Tine.Unbarb`:** static caches, external connections, open files, threads that
+  you started yourself.
+- **Do not store Tine objects in Atlantis or game data** (player data, `PlayerExt` storage, shared caches). They keep
+  the old code alive.
+
+```java
+@Tine
+public final class ExampleTine {
+
+    private static Map<UUID, Integer> scores;
+
+    @Tine.Barb
+    static void barb() {
+        scores = new ConcurrentHashMap<>();
+    }
+
+    @Tine.Unbarb
+    static void unbarb() {
+        scores = null;
+    }
+
+    @Tine.Persist
+    static CompoundTag persist() {
+        var tag = new CompoundTag();
+        scores.forEach((id, score) -> tag.putInt(id.toString(), score));
+        return tag;
+    }
+
+    @Tine.Restore
+    static void restore(CompoundTag tag) {
+        tag.getAllKeys().forEach(key -> scores.put(UUID.fromString(key), tag.getInt(key)));
+    }
+}
+```
+
+| Annotation | Signature | When |
+| --- | --- | --- |
+| `@Tine.Unbarb` | `static void name()` | First step of teardown after `Persist`, in reverse load order |
+| `@Tine.Persist` | `static CompoundTag name()` or `static JsonElement name()` | Before teardown |
+| `@Tine.Restore` | `static void name(CompoundTag)` or `static void name(JsonElement)`, the type that `Persist` returns | After init and lifecycle catch-up |
+
+The persisted state may only hold JDK, Minecraft or Atlantis types, never the Tine's own classes.
+
+If init fails, the Tine goes into the `FAILED` state. Trident undoes its partial registrations and logs the cause.
+Tines that depend on it stay torn down.
+
+## 7. Leak check
+
+After a teardown, Trident keeps weak references to the Tine's old objects: its `TineContext`, captured instances such
+as listener lambdas, and the classes that should become unused. After the next garbage collection, Trident logs a
+warning for each object that is still alive, and names the registry that holds it when it can tell. `/atlantis trident
+gc` runs the check at once.
+
+Common holders:
+
+- player data and `PlayerExt` storage;
+- Caffeine caches with Tine keys or values;
+- `ThreadLocal`s;
+- Gson type adapters;
+- Brigadier command lambdas in old dispatchers;
+- scheduler tasks.
+
+## 8. Development with the Tine plugin
+
+The Tine Gradle plugin sets up the **Tine Server** run for hotswap:
+
+- `-javaagent:` with the Atlantis Fabric jar of the run;
+- `-Datlantis.trident.hotswap.enabled=true` and `-Datlantis.trident.watch=true`;
+- RCON in `run/server/server.properties`, with a generated password that `prepareTineRun` keeps.
+
+Workflow:
+
+1. Start the Tine Server run (`./gradlew runServer`, or the IntelliJ run configuration, in debug mode for IDE HotSwap).
+2. Change the code, then compile: `./gradlew classes`, or Build → Recompile in IntelliJ. The watcher sees the new
+   classes and applies them with its action (`hotswap` by default). With the watcher on, compiling is enough.
+3. For a full reload, run `./gradlew tineReload`. It compiles the Tine and sends `atlantis trident reload <id>` over
+   RCON. `--action=hotswap` and `--action=reinit` send those commands instead, and `--force` adds `--force`.
+
+Configure it in `build.gradle.kts`:
+
+```kotlin
+tine {
+    hotswap {
+        enabled = true          // agent, hotswap, watcher and RCON; Gradle property tine.hotswap.enabled
+        jbr = false             // JBR 21 toolchain and enhanced redefinition; Gradle property tine.hotswap.jbr
+        watch = true            // -Datlantis.trident.watch
+        watchAction = "hotswap" // -Datlantis.trident.watch.action, Trident's default if not set
+        rconPort = 25575
+    }
+}
+```
+
+With `jbr = true`, the Gradle `runServer` task uses a JBR 21 toolchain (`JvmVendorSpec.JETBRAINS`), and the run gets
+`-XX:+AllowEnhancedClassRedefinition` (with `-XX:+IgnoreUnrecognizedVMOptions`, so that a stock JVM still starts).
+Gradle must find an installed JBR 21; IntelliJ downloads JBRs to `~/Library/Java/JavaVirtualMachines` on macOS. The
+IntelliJ run configuration does not get the toolchain, so set its JRE to a JBR 21.
+
+The plugin only adds `-javaagent` if the Atlantis Fabric jar has a `Premain-Class`. For an older Atlantis, it logs a
+warning and the run starts without the agent.
