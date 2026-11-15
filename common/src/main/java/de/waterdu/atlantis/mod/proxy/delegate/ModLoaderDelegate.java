@@ -23,6 +23,7 @@ import de.waterdu.atlantis.mod.wrapper.modloader.permission.UPermissionNode;
 import de.waterdu.atlantis.occasion.OccasionManager;
 import de.waterdu.atlantis.playerdata.UUIDNameCache;
 import de.waterdu.atlantis.self.AtlantisCommand;
+import de.waterdu.atlantis.trident.TineReloader;
 import de.waterdu.atlantis.trident.TridentHost;
 import de.waterdu.atlantis.ui.api.AtlantisUI;
 import de.waterdu.atlantis.ui.api.Decorations;
@@ -96,20 +97,22 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
      * Loads the configs, starts the update checks of {@link UpdateChecker}, then fires {@link UEvent#SERVER_STARTING}.
      */
     default void onServerStarting() {
+        TineReloader.onServerStarting();
         AtlantisConfigFinder.init(true);
         UpdateChecker.start();
         this.event(UEvent.SERVER_STARTING).emit(new ServerLifecycleEventPayload.Starting(this.server()));
     }
 
     /**
-     * Sets up the chunk loader, starts packet logging, queues the version check of {@link AtlantisCommand}, then
-     * fires {@link UEvent#SERVER_STARTED}.
+     * Sets up the chunk loader, starts packet logging, queues the version check of {@link AtlantisCommand}, fires
+     * {@link UEvent#SERVER_STARTED}, then starts the runtime Tine changes of {@link TineReloader}.
      */
     default void onServerStarted() {
         AtlantisChunkLoader.setup(Runnable::run);
         Atlantis.listeners().startLoggingPackets();
         AtlantisCommand.scheduleVersionCheck();
         this.event(UEvent.SERVER_STARTED).emit(new ServerLifecycleEventPayload.Started(this.server()));
+        TineReloader.onServerStarted();
     }
 
     /**
@@ -133,11 +136,12 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     }
 
     /**
-     * Fires {@link UEvent#SERVER_STOPPING}, then saves the queued data of every config. It waits for the saves up to
+     * Stops the runtime Tine changes of {@link TineReloader}, fires {@link UEvent#SERVER_STOPPING}, then saves the queued data of every config. It waits for the saves up to
      * {@link Settings#getShutdownSaveTimeout()} seconds. The storages accept the writes, although the server no
      * longer runs.
      */
     default void onServerStopping() {
+        TineReloader.onServerStopping();
         this.event(UEvent.SERVER_STOPPING).emit(new ServerLifecycleEventPayload.Stopping(this.server()));
         Storage.SHUTTING_DOWN.set(true);
         var saves = AtlantisConfig.allInstances().stream().map(AtlantisConfig::asyncSaveInner).toList();

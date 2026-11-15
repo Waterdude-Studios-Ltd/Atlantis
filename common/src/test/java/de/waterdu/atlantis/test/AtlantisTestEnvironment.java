@@ -1,5 +1,9 @@
 package de.waterdu.atlantis.test;
 
+import de.waterdu.atlantis.trident.TineContext;
+import de.waterdu.atlantis.trident.TineOwnership;
+import de.waterdu.atlantis.trident.TineRegistries;
+import de.waterdu.atlantis.trident.TineReloader;
 import de.waterdu.atlantis.file.AtlantisConfig;
 import de.waterdu.atlantis.file.AtlantisConfigFinder;
 import de.waterdu.atlantis.file.ConfigurationHolder;
@@ -57,7 +61,7 @@ public final class AtlantisTestEnvironment implements BeforeEachCallback, AfterE
     }
 
     /**
-     * Resets the global state of {@link Mods}, the {@link Bootstrapper}, events, configs and placeholders. Then
+     * Resets the global state of {@link Mods}, the {@link Bootstrapper}, Trident, events, configs and placeholders. Then
      * deletes the config directory of the test loader.
      *
      * @param context the context of the test
@@ -66,6 +70,10 @@ public final class AtlantisTestEnvironment implements BeforeEachCallback, AfterE
     public void afterEach(ExtensionContext context) {
         Mods.resetForTesting();
         Bootstrapper.resetForTesting();
+        TineReloader.resetForTesting();
+        TineContext.clearForTesting();
+        TineOwnership.clearForTesting();
+        TineRegistries.clearForTesting();
         ListenerEvent.clearForTesting();
         Leaderboard.resetForTesting();
         AtlantisPlaceholderProxy.resetForTesting();
