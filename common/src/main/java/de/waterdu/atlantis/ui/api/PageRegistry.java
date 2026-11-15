@@ -6,6 +6,7 @@ import de.waterdu.atlantis.util.java.ExceptionUtils;
 import net.minecraft.ResourceLocationException;
 import org.jspecify.annotations.Nullable;
 
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -14,11 +15,18 @@ import java.util.Optional;
 
 /**
  * Gives access to the {@link Page} classes that have a {@link PageKey}, by their keys. The Bootstrapper finds these
- * classes at the init of each mod and Tine, and removes the classes of a Tine when the Tine is torn down, so this
- * registry holds no state of its own. If two classes have the same key, the first class that the Bootstrapper found
- * is used.
+ * classes at the init of each mod and Tine, and removes the classes of a Tine when the Tine is torn down. This
+ * registry caches the classes that the Bootstrapper found, and clears the cache each time they change, which
+ * includes each Tine load, reload, reinit and unload. If two classes have the same key, the first class that the
+ * Bootstrapper found is used.
  */
 public final class PageRegistry {
+
+    private static @Nullable Snapshot snapshot;
+
+    static {
+        Bootstrapper.onChange(PageRegistry::invalidate);
+    }
 
     private PageRegistry() {
         ExceptionUtils.throwCannotInstantiateClassException();
@@ -31,7 +39,7 @@ public final class PageRegistry {
      * @return the page class, or an empty optional if no page class has the key
      */
     public static Optional<Class<? extends Page>> get(Key<Page> key) {
-        return Optional.ofNullable(PageRegistry.pages().get(key));
+        return Optional.ofNullable(PageRegistry.snapshot().pages().get(key));
     }
 
     /**
@@ -40,7 +48,7 @@ public final class PageRegistry {
      * @return the keys, sorted by their resource locations
      */
     public static List<Key<Page>> keys() {
-        return PageRegistry.pages().keySet().stream().sorted(Comparator.comparing(Key::key)).toList();
+        return PageRegistry.snapshot().keys();
     }
 
     /**
@@ -63,12 +71,33 @@ public final class PageRegistry {
     }
 
     /**
-     * Gets the found page classes by their keys.
+     * Clears the cache, so that the next access reads the classes from the Bootstrapper again.
+     */
+    private static synchronized void invalidate() {
+        PageRegistry.snapshot = null;
+    }
+
+    /**
+     * Gets the cached page classes, and reads them from the Bootstrapper if the cache is clear.
      *
-     * @return the page classes, by key, in the order that the Bootstrapper found them
+     * @return the cached page classes
+     */
+    private static synchronized Snapshot snapshot() {
+        var current = PageRegistry.snapshot;
+        if (current == null) {
+            current = PageRegistry.read();
+            PageRegistry.snapshot = current;
+        }
+        return current;
+    }
+
+    /**
+     * Reads the found page classes from the Bootstrapper.
+     *
+     * @return the page classes, by key, in the order that the Bootstrapper found them, and their sorted keys
      */
     @SuppressWarnings("unchecked")
-    private static Map<Key<Page>, Class<? extends Page>> pages() {
+    private static Snapshot read() {
         var pages = new LinkedHashMap<Key<Page>, Class<? extends Page>>();
         Bootstrapper.forEachAnnotatedClass(PageKey.class, annotated -> {
             if (Page.class.isAssignableFrom(annotated.clazz())) {
@@ -78,6 +107,15 @@ public final class PageRegistry {
                 }
             }
         });
-        return pages;
+        var keys = pages.keySet().stream().sorted(Comparator.comparing(Key::key)).toList();
+        return new Snapshot(Collections.unmodifiableMap(pages), keys);
     }
+
+    /**
+     * Holds the page classes that the Bootstrapper found at one time.
+     *
+     * @param pages the page classes, by key
+     * @param keys the keys, sorted by their resource locations
+     */
+    private record Snapshot(Map<Key<Page>, Class<? extends Page>> pages, List<Key<Page>> keys) {}
 }

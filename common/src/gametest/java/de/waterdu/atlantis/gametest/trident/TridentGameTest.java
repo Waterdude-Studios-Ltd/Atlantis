@@ -7,7 +7,13 @@ import de.waterdu.atlantis.trident.TineReloader;
 import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.trident.TridentInstrumentation;
 import de.waterdu.atlantis.trident.TridentLogger;
+import de.waterdu.atlantis.ui.api.Page;
+import de.waterdu.atlantis.ui.api.PageRegistry;
+import de.waterdu.atlantis.util.config.Key;
 import net.minecraft.gametest.framework.GameTestHelper;
+
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Tests the runtime changes of {@link TineReloader} on the fixture Tine of {@link TridentFixture}. Each test loads
@@ -136,5 +142,37 @@ public final class TridentGameTest {
         fixture.change(sequence, "reinit", () -> TineReloader.reinit(TridentFixture.ID, false), result -> helper.assertTrue(result.success(), "the reinit failed: " + result.messages()));
         fixture.unload(sequence).thenExecute(() -> helper.assertTrue(TineLeakDetector.watchedCount() > 0, "the teardowns were not watched"));
         fixture.awaitNoLeaks(sequence).thenExecute(fixture::deleteJar).thenSucceed();
+    }
+
+    /**
+     * Checks that the page registry finds the page of the fixture Tine after a load, gives the same cached keys until
+     * the Tine changes, reads the keys again after a reinitialize, and drops the page after an unload.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest(batch = "trident_pages", timeoutTicks = TridentFixture.TIMEOUT_TICKS)
+    public static void pageRegistryFollowsTineChanges(GameTestHelper helper) {
+        var fixture = TridentFixture.create(helper);
+        var key = Key.<Page>of(TridentFixture.ID, "page");
+        var cached = new AtomicReference<List<Key<Page>>>();
+        var sequence = fixture.unloadLeftover(helper.startSequence())
+                .thenExecute(() -> helper.assertFalse(PageRegistry.keys().contains(key), "the page is registered before the load"));
+        fixture.load(sequence, "v1").thenExecute(() -> {
+            var keys = PageRegistry.keys();
+            helper.assertTrue(keys.contains(key), "the page is not registered after the load");
+            helper.assertTrue(PageRegistry.keys() == keys, "the keys were not cached");
+            helper.assertValueEqual(PageRegistry.get(key).map(Class::getName).orElse(null), "de.waterdu.tridentfixture.TridentFixturePage", "page class");
+            cached.set(keys);
+        });
+        fixture.change(sequence, "reinit", () -> TineReloader.reinit(TridentFixture.ID, false), result -> {
+            helper.assertTrue(result.success(), "the reinit failed: " + result.messages());
+            helper.assertTrue(PageRegistry.keys() != cached.get(), "the cache was not cleared by the reinit");
+            helper.assertTrue(PageRegistry.keys().contains(key), "the page is not registered after the reinit");
+        });
+        fixture.unload(sequence).thenExecute(() -> {
+            helper.assertFalse(PageRegistry.keys().contains(key), "the page is still registered after the unload");
+            helper.assertTrue(PageRegistry.get(key).isEmpty(), "the page class is still found after the unload");
+            fixture.deleteJar();
+        }).thenSucceed();
     }
 }
