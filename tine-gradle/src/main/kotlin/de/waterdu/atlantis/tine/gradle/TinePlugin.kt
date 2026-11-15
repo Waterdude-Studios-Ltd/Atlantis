@@ -10,11 +10,15 @@ import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.logging.Logger
 import org.gradle.api.plugins.JavaPluginExtension
+import org.gradle.api.tasks.JavaExec
+import org.gradle.api.tasks.SourceSet
 import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.SourceSetContainer
 import org.gradle.api.tasks.bundling.Jar
 import org.gradle.api.tasks.compile.JavaCompile
 import org.gradle.jvm.toolchain.JavaLanguageVersion
+import org.gradle.jvm.toolchain.JavaToolchainService
+import org.gradle.jvm.toolchain.JvmVendorSpec
 import org.gradle.kotlin.dsl.configure
 import org.gradle.kotlin.dsl.create
 import org.gradle.kotlin.dsl.getByType
@@ -25,6 +29,9 @@ import org.gradle.kotlin.dsl.withType
 import org.gradle.language.jvm.tasks.ProcessResources
 import java.io.File
 import java.net.URI
+import java.security.SecureRandom
+import java.util.HexFormat
+import java.util.jar.JarFile
 
 /**
  * Sets up a Tine project. The plugin compiles against vanilla Minecraft with Mojang mappings and Parchment, and
@@ -41,6 +48,11 @@ import java.net.URI
  * `build/tine/updates/<id>.json`, and `uploadUpdateJson` uploads it over SFTP. The upload reads the Gradle properties
  * `tine.updates.sftp.host`, `.port`, `.user`, `.password` and `.path`, which fall back to `waterdude.sftp.host`,
  * `.port`, `.user`, `.password` and `waterdude.sftp.updatesPath`.
+ *
+ * The `tine { hotswap { } }` extension configures hotswap for the Tine Server run. By default, the run loads Atlantis'
+ * agent with `-javaagent`, turns on Mixin's hotswap mode and Trident's hotswap, reload and file watcher, and turns on
+ * RCON. With `jbr = true`, the Gradle run uses a JetBrains Runtime with enhanced class redefinition. `tineReload`
+ * compiles the Tine and sends `atlantis trident reload <id>` to the running server over RCON.
  */
 class TinePlugin : Plugin<Project> {
 
@@ -54,7 +66,13 @@ class TinePlugin : Plugin<Project> {
         pluginManager.apply("fabric-loom")
 
         val versions = TineVersions.load(this)
-        val updates = extensions.create<TineExtension>("tine").updates
+        val tine = extensions.create<TineExtension>("tine")
+        val updates = tine.updates
+        val hotswap = tine.hotswap
+        hotswap.enabled.convention(providers.gradleProperty("tine.hotswap.enabled").map { it != "false" }.orElse(true))
+        hotswap.jbr.convention(providers.gradleProperty("tine.hotswap.jbr").map { it != "false" }.orElse(false))
+        hotswap.watch.convention(true)
+        hotswap.rconPort.convention(TineReload.DEFAULT_RCON_PORT)
         updates.minecraft.convention(listOf(versions.minecraft))
         updates.recommended.convention(provider { UpdateJson.isRecommendedByDefault(version.toString()) })
 
@@ -97,7 +115,7 @@ class TinePlugin : Plugin<Project> {
         }
 
         configureArtifact(versions, updates)
-        configureRuns(loom)
+        configureRuns(loom, versions, hotswap)
         configureUpdates(updates)
     }
 
@@ -136,11 +154,13 @@ class TinePlugin : Plugin<Project> {
     }
 
     /**
-     * Adds the Tine Server and Tine Client runs.
+     * Adds the Tine Server and Tine Client runs and the `tineReload` task.
      *
      * @param loom the Loom extension of the project
+     * @param versions the versions that the Tine builds against
+     * @param hotswap the hotswap settings of the Tine Server run
      */
-    private fun Project.configureRuns(loom: LoomGradleExtensionAPI) {
+    private fun Project.configureRuns(loom: LoomGradleExtensionAPI, versions: TineVersions, hotswap: TineHotswapExtension) {
         val sourceSets = extensions.getByType<SourceSetContainer>()
         val main = sourceSets.getByName("main")
         val tineRun = sourceSets.create(TINE_RUN)
@@ -151,16 +171,25 @@ class TinePlugin : Plugin<Project> {
         val serverDir = layout.projectDirectory.dir(SERVER_RUN_DIR)
         val prepareTineRun = tasks.register("prepareTineRun") {
             group = "tine"
-            description = "Accepts the EULA and turns off online mode for the Tine Server run, so the Tine Client can join it."
+            description = "Accepts the EULA, turns off online mode so the Tine Client can join, and turns on RCON for tineReload in the Tine Server run."
             val eula = serverDir.file("eula.txt").asFile
             val properties = serverDir.file(SERVER_PROPERTIES).asFile
+            val rcon = hotswap.enabled
+            val rconPort = hotswap.rconPort
             outputs.files(eula, properties)
             outputs.upToDateWhen { false }
             doLast {
                 serverDir.asFile.mkdirs()
                 eula.writeText("eula=true\n")
-                val lines = if (properties.isFile) properties.readLines().filterNot { it.startsWith("$ONLINE_MODE=") } else emptyList()
-                properties.writeText((lines + "$ONLINE_MODE=false").joinToString("\n", postfix = "\n"))
+                val existing = if (properties.isFile) properties.readLines() else emptyList()
+                val managed = if (rcon.get()) listOf(ONLINE_MODE, TineReload.ENABLE_RCON, TineReload.RCON_PORT, TineReload.RCON_PASSWORD) else listOf(ONLINE_MODE)
+                val added = mutableListOf("$ONLINE_MODE=false")
+                if (rcon.get()) {
+                    val password = existing.firstOrNull { it.startsWith("${TineReload.RCON_PASSWORD}=") }?.substringAfter('=')?.trim()?.takeIf { it.isNotEmpty() } ?: generatePassword()
+                    added += listOf("${TineReload.ENABLE_RCON}=true", "${TineReload.RCON_PORT}=${rconPort.get()}", "${TineReload.RCON_PASSWORD}=$password")
+                }
+                val lines = existing.filterNot { line -> managed.any { line.startsWith("$it=") } }
+                properties.writeText((lines + added).joinToString("\n", postfix = "\n"))
             }
         }
         tasks.named(tineRun.classesTaskName) {
@@ -191,6 +220,85 @@ class TinePlugin : Plugin<Project> {
             vmArg("-D$DEV_PROPERTY=${tinePaths.get()}")
             programArg("nogui")
         }
+
+        val processResources = tasks.named<ProcessResources>("processResources")
+        tasks.register<TineReload>("tineReload") {
+            group = "tine"
+            description = "Compiles the Tine and asks the running Tine Server to reload it over RCON."
+            dependsOn(main.classesTaskName)
+            metadata.set(layout.file(processResources.map { it.destinationDir.resolve(TINE_JSON) }))
+            serverProperties.set(serverDir.file(SERVER_PROPERTIES))
+            action.convention("reload")
+            force.convention(false)
+        }
+
+        afterEvaluate {
+            configureHotswap(loom, versions, hotswap, tineRun)
+        }
+    }
+
+    /**
+     * Adds the hotswap arguments to the Tine Server run, and the JetBrains Runtime toolchain to its Gradle task if
+     * [TineHotswapExtension.jbr] is set. It runs after evaluation, so that Loom has remapped the mod dependencies and
+     * the build script has configured the extension.
+     *
+     * @param loom the Loom extension of the project
+     * @param versions the versions that the Tine builds against
+     * @param hotswap the hotswap settings of the Tine Server run
+     * @param tineRun the source set of the runs
+     */
+    private fun Project.configureHotswap(loom: LoomGradleExtensionAPI, versions: TineVersions, hotswap: TineHotswapExtension, tineRun: SourceSet) {
+        if (!hotswap.enabled.get()) {
+            return
+        }
+
+        val jbr = hotswap.jbr.get()
+        val agent = findAgentJar(tineRun)
+        loom.runs.named("server") {
+            if (agent != null) {
+                vmArg("-javaagent:${agent.absolutePath}")
+            }
+            vmArgs("-D$HOTSWAP_PROPERTY=true", "-D$WATCH_PROPERTY=${hotswap.watch.get()}")
+            hotswap.watchAction.orNull?.let { vmArg("-D$WATCH_ACTION_PROPERTY=$it") }
+            if (jbr) {
+                vmArgs("-XX:+IgnoreUnrecognizedVMOptions", "-XX:+AllowEnhancedClassRedefinition")
+            }
+        }
+
+        if (jbr) {
+            val launcher = extensions.getByType<JavaToolchainService>().launcherFor {
+                languageVersion.set(JavaLanguageVersion.of(versions.java))
+                vendor.set(JvmVendorSpec.JETBRAINS)
+            }
+            tasks.withType<JavaExec>().named { it == SERVER_RUN_TASK }.configureEach {
+                javaLauncher.set(launcher)
+            }
+        }
+    }
+
+    /**
+     * Finds the Atlantis Fabric jar on the runtime classpath of the runs, if it contains Atlantis' agent. The run uses
+     * the remapped jar that is already on its classpath, so that Fabric Loader does not see a second copy of Atlantis.
+     *
+     * @param tineRun the source set of the runs
+     * @return the jar, or `null` if it is missing or has no agent
+     */
+    private fun Project.findAgentJar(tineRun: SourceSet): File? {
+        val jar = runCatching { configurations.getByName(tineRun.runtimeClasspathConfigurationName).files }
+            .onFailure { logger.warn("Can't resolve the Tine Server classpath to find Atlantis' agent: ${it.message}") }
+            .getOrNull()
+            ?.firstOrNull { it.isFile && it.name.startsWith(ATLANTIS_FABRIC) && it.name.endsWith(".jar") }
+        if (jar == null) {
+            logger.warn("Can't find $ATLANTIS_FABRIC on the Tine Server classpath, so the run doesn't load Atlantis' agent and can't hotswap")
+            return null
+        }
+
+        val premain = runCatching { JarFile(jar).use { it.manifest?.mainAttributes?.getValue(PREMAIN_CLASS) } }.getOrNull()
+        if (premain == null) {
+            logger.warn("${jar.name} has no $PREMAIN_CLASS, so the Tine Server run can't load Atlantis' agent. Use a newer Atlantis to hotswap")
+            return null
+        }
+        return jar
     }
 
     /**
@@ -315,6 +423,13 @@ class TinePlugin : Plugin<Project> {
     }
 
     private companion object {
+        const val SERVER_RUN_TASK = "runServer"
+        const val ATLANTIS_FABRIC = "atlantis-fabric"
+        const val PREMAIN_CLASS = "Premain-Class"
+        const val HOTSWAP_PROPERTY = "atlantis.trident.hotswap.enabled"
+        const val WATCH_PROPERTY = "atlantis.trident.watch"
+        const val WATCH_ACTION_PROPERTY = "atlantis.trident.watch.action"
+        const val PASSWORD_BYTES = 16
         const val TINE_JSON = "tine.json"
         const val UPDATES_URL = "updates_url"
         const val UPDATES_URL_TOKEN = "updatesUrl"
@@ -328,5 +443,12 @@ class TinePlugin : Plugin<Project> {
         const val DEV_PROPERTY = "atlantis.trident.dev"
         val ID = Regex("[a-z0-9_.-]+")
         val HTTP_SCHEMES = setOf("http", "https")
+
+        /**
+         * Generates a random RCON password.
+         *
+         * @return the password, as hexadecimal digits
+         */
+        fun generatePassword(): String = HexFormat.of().formatHex(ByteArray(PASSWORD_BYTES).also(SecureRandom()::nextBytes))
     }
 }
