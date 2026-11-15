@@ -1,6 +1,7 @@
 package de.waterdu.atlantis.trident;
 
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import org.jspecify.annotations.Nullable;
 import org.spongepowered.asm.mixin.MixinEnvironment;
 import org.spongepowered.asm.mixin.Mixins;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfig;
@@ -66,7 +67,7 @@ final class TineMixins {
      * @param owners the IDs of the owning Tines, by config name
      * @throws Throwable if the config of a Mixin handle cannot be read
      */
-    private static void decorate(Map<String, String> owners) throws Throwable {
+    static void decorate(Map<String, String> owners) throws Throwable {
         var found = new HashSet<String>();
         for (Object handle : Mixins.getConfigs()) {
             var type = handle.getClass();
@@ -89,23 +90,62 @@ final class TineMixins {
      * the new configs. It does nothing if there is no active transformer.
      */
     private static void select() {
-        var environment = MixinEnvironment.getCurrentEnvironment();
-        var transformer = environment.getActiveTransformer();
-        if (transformer == null) {
-            return;
-        }
-
         Object processor;
         MethodHandle select;
         try {
-            var type = transformer.getClass();
-            processor = TineMixins.lookup(type).findGetter(type, "processor", type.getDeclaredField("processor").getType()).invoke(transformer);
-            select = TineMixins.lookup(processor.getClass()).findVirtual(processor.getClass(), "select", MethodType.methodType(void.class, MixinEnvironment.class));
+            processor = TineMixins.processor();
+            if (processor == null) {
+                return;
+            }
+
+            select = TineMixins.selectHandle(processor);
         } catch (Throwable e) {
             TridentLogger.error("Failed to find Mixin's processor, Tine mixins only apply if no other mixin has been applied yet", e);
             return;
         }
 
+        TineMixins.select(processor, select);
+    }
+
+    /**
+     * Calls the private {@code select} method of the processor, so that it selects the new configs. It holds the
+     * monitor of the processor and the re-entrance lock of Mixin while it selects.
+     *
+     * @param processor the processor of the active Mixin transformer
+     * @throws IllegalStateException if the select method cannot be found or fails
+     */
+    static void select(Object processor) {
+        MethodHandle select;
+        try {
+            select = TineMixins.selectHandle(processor);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("Failed to find the select method of Mixin's processor", e);
+        }
+
+        TineMixins.select(processor, select);
+    }
+
+    /**
+     * Finds the private {@code select} method of the processor.
+     *
+     * @param processor the processor of the active Mixin transformer
+     * @return the handle of the select method
+     * @throws ReflectiveOperationException if the method cannot be found or accessed
+     */
+    private static MethodHandle selectHandle(Object processor) throws ReflectiveOperationException {
+        var type = processor.getClass();
+        return TineMixins.lookup(type).findVirtual(type, "select", MethodType.methodType(void.class, MixinEnvironment.class));
+    }
+
+    /**
+     * Calls the select method on the processor with the current environment, while it holds the monitor of the
+     * processor and the re-entrance lock of Mixin.
+     *
+     * @param processor the processor of the active Mixin transformer
+     * @param select the handle of the select method
+     */
+    private static void select(Object processor, MethodHandle select) {
+        var environment = MixinEnvironment.getCurrentEnvironment();
         var lock = MixinService.getService().getReEntranceLock();
         synchronized (processor) {
             lock.push();
@@ -122,13 +162,29 @@ final class TineMixins {
     }
 
     /**
+     * Reads the processor of the active Mixin transformer.
+     *
+     * @return the processor, or {@code null} if there is no active transformer
+     * @throws Throwable if the processor field cannot be read
+     */
+    static @Nullable Object processor() throws Throwable {
+        var transformer = MixinEnvironment.getCurrentEnvironment().getActiveTransformer();
+        if (transformer == null) {
+            return null;
+        }
+
+        var type = transformer.getClass();
+        return TineMixins.lookup(type).findGetter(type, "processor", type.getDeclaredField("processor").getType()).invoke(transformer);
+    }
+
+    /**
      * Creates a lookup with private access to the type.
      *
      * @param type the type to access
      * @return the private lookup
      * @throws IllegalAccessException if the module of the type does not allow private access
      */
-    private static MethodHandles.Lookup lookup(Class<?> type) throws IllegalAccessException {
+    static MethodHandles.Lookup lookup(Class<?> type) throws IllegalAccessException {
         return MethodHandles.privateLookupIn(type, MethodHandles.lookup());
     }
 }
