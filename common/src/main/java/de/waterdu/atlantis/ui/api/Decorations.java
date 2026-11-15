@@ -5,9 +5,8 @@ import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.file.auto.FileBackedObject;
 import de.waterdu.atlantis.file.datatypes.NamedData;
 import de.waterdu.atlantis.util.item.ConfigurableItemStack;
-import de.waterdu.atlantis.util.server.ServerUtils;
-import net.minecraft.nbt.TagParser;
-import net.minecraft.world.item.ItemStack;
+import de.waterdu.atlantis.util.java.interfaces.Lazy;
+import de.waterdu.atlantis.util.java.interfaces.ResettableLazy;
 
 import java.util.HashMap;
 import java.util.HashSet;
@@ -25,15 +24,29 @@ public class Decorations implements NamedData {
     private String classpath;
     private Map<Integer, ConfigurableItemStack> decorations;
 
-    private final transient UUID uuid = UUID.randomUUID();
-    private transient Set<Button> createdDecorations = null;
-    private transient Class<? extends Page> clazz = null;
+    private transient final UUID uuid = UUID.randomUUID();
+    private transient final ResettableLazy<Set<Button>> createdDecorations = ResettableLazy.of(() -> {
+        var decorations = new HashSet<Button>();
+        for (var decoration : this.decorations().entrySet()) {
+            decorations.add(Decoration.from(decoration));
+        }
+        return decorations;
+    });
+    @SuppressWarnings("unchecked")
+    private transient final Lazy<Class<? extends Page>> clazz = Lazy.of(() -> {
+        try {
+            return (Class<? extends Page>) Class.forName(this.classpath());
+        } catch (Exception e) {
+            AtlantisLogger.error("Failed to read UIDef for classpath {}: {}", this.classpath(), e.getMessage());
+            return null;
+        }
+    });
 
     /**
      * Creates empty decorations with no class path and no decoration map.
      */
     public Decorations() {
-
+        // noop
     }
 
     /**
@@ -60,7 +73,7 @@ public class Decorations implements NamedData {
      * Clears the cached buttons, so {@link #buttons()} creates them again.
      */
     public void setChanged() {
-        this.createdDecorations = null;
+        this.createdDecorations.reset();
     }
 
     /**
@@ -78,7 +91,7 @@ public class Decorations implements NamedData {
     }
 
     /**
-     * Sets the page class. It does not clear the cached class from {@link #getClassDef()}.
+     * Sets the page class. It does not clear the cached class from {@link #pageClass()}.
      *
      * @param classpath the fully qualified name of the page class
      */
@@ -98,29 +111,15 @@ public class Decorations implements NamedData {
     /**
      * @return the page class, or null if the class cannot be loaded. In that case, this method logs an error.
      */
-    @SuppressWarnings("unchecked")
-    public Class<? extends Page> getClassDef() {
-        if (this.clazz == null) {
-            try {
-                this.clazz = (Class<? extends Page>) Class.forName(this.classpath);
-            } catch (Exception e) {
-                AtlantisLogger.error("Failed to read UIDef for classpath {}: {}", this.classpath, e.getMessage());
-            }
-        }
-        return this.clazz;
+    public Class<? extends Page> pageClass() {
+        return this.clazz.get();
     }
 
     /**
      * Caches the result. Call {@link #setChanged()} after you change the decorations.
      */
     public Set<Button> buttons() {
-        if (this.createdDecorations == null) {
-            this.createdDecorations = new HashSet<>();
-            for (var decoration : this.decorations.entrySet()) {
-                this.createdDecorations.add(Decoration.from(decoration));
-            }
-        }
-        return this.createdDecorations;
+        return this.createdDecorations.get();
     }
 
     /**

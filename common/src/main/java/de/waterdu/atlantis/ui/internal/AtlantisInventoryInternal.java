@@ -342,21 +342,21 @@ public class AtlantisInventoryInternal extends SimpleContainer {
     /**
      * Wraps the ID into the range of existing button groups.
      *
-     * @param groupID the ID of the group
+     * @param groupId the ID of the group
      * @return the wrapped ID
      */
-    public int resolveGroup(int groupID) {
-        return this.buttons.resolveGroup(groupID);
+    public int resolveGroup(int groupId) {
+        return this.buttons.resolveGroup(groupId);
     }
 
     /**
      * Gets the button group with the ID. The ID wraps into the range of existing groups.
      *
-     * @param groupID the ID of the group
+     * @param groupId the ID of the group
      * @return the group
      */
-    public Buttons.ButtonPageGroup group(int groupID) {
-        return this.buttons.group(groupID);
+    public Buttons.ButtonPageGroup group(int groupId) {
+        return this.buttons.group(groupId);
     }
 
     /**

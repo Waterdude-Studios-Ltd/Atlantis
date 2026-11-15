@@ -372,56 +372,56 @@ public final class AtlantisUI {
      * Attempts to go to the next page with the pagination system.
      *
      * @param player the user with a page open
-     * @param groupID the pagination group to change
+     * @param groupId the pagination group to change
      * @return whether this action succeeded
      */
-    public static boolean nextPage(PlayerReference player, int groupID) {
-        return AtlantisUI.changePage(player, groupID, 1, true);
+    public static boolean nextPage(PlayerReference player, int groupId) {
+        return AtlantisUI.changePage(player, groupId, 1, true);
     }
 
     /**
      * Attempts to go to the next page with the pagination system.
      *
      * @param player the user with a page open
-     * @param groupID the pagination group to change
+     * @param groupId the pagination group to change
      * @return whether this action succeeded
      */
-    public static boolean nextPage(Player player, int groupID) {
-        return AtlantisUI.changePage(player, groupID, 1, true);
+    public static boolean nextPage(Player player, int groupId) {
+        return AtlantisUI.changePage(player, groupId, 1, true);
     }
 
     /**
      * Attempts to go to the previous page with the pagination system.
      *
      * @param player the user with a page open
-     * @param groupID the pagination group to change
+     * @param groupId the pagination group to change
      * @return whether this action succeeded
      */
-    public static boolean prevPage(PlayerReference player, int groupID) {
-        return AtlantisUI.changePage(player, groupID, -1, true);
+    public static boolean prevPage(PlayerReference player, int groupId) {
+        return AtlantisUI.changePage(player, groupId, -1, true);
     }
 
     /**
      * Attempts to go to the previous page with the pagination system.
      *
      * @param player the user with a page open
-     * @param groupID the pagination group to change
+     * @param groupId the pagination group to change
      * @return whether this action succeeded
      */
-    public static boolean prevPage(Player player, int groupID) {
-        return AtlantisUI.changePage(player, groupID, -1, true);
+    public static boolean prevPage(Player player, int groupId) {
+        return AtlantisUI.changePage(player, groupId, -1, true);
     }
 
     /**
      * Attempts to go to the next page with the pagination system.
      *
      * @param player the user with a page open
-     * @param groupID the pagination group to change
+     * @param groupId the pagination group to change
      * @param looped whether to try to loop around
      * @return whether this action succeeded
      */
-    public static boolean nextPage(PlayerReference player, int groupID, boolean looped) {
-        return AtlantisUI.nextPage(player.entityDirect(), groupID, looped);
+    public static boolean nextPage(PlayerReference player, int groupId, boolean looped) {
+        return AtlantisUI.nextPage(player.entityDirect(), groupId, looped);
     }
 
     /**
@@ -464,31 +464,31 @@ public final class AtlantisUI {
      * Attempts to change the page with the pagination system.
      *
      * @param player the user with a page open
-     * @param groupID the pagination group to change
+     * @param groupId the pagination group to change
      * @param change the number of pages to change
      * @param looped whether to try to loop around
      * @return whether this action succeeded
      */
-    public static boolean changePage(PlayerReference player, int groupID, int change, boolean looped) {
-        return AtlantisUI.changePage(player.entityDirect(), groupID, change, looped);
+    public static boolean changePage(PlayerReference player, int groupId, int change, boolean looped) {
+        return AtlantisUI.changePage(player.entityDirect(), groupId, change, looped);
     }
 
     /**
      * Attempts to change the page with the pagination system.
      *
      * @param player the user with a page open
-     * @param groupID the pagination group to change
+     * @param groupId the pagination group to change
      * @param change the number of pages to change
      * @param looped whether to try to loop around
      * @return whether this action succeeded
      */
-    public static boolean changePage(Player player, int groupID, int change, boolean looped) {
+    public static boolean changePage(Player player, int groupId, int change, boolean looped) {
         var container = AtlantisUI.currentContainer(player);
         if (container == null) {
             return false;
         }
 
-        var group = container.atlantisInventory().group(groupID);
+        var group = container.atlantisInventory().group(groupId);
         var nextPage = looped ? group.resolvePage(group.currentPageId() + change) : group.currentPageId() + change;
         if (nextPage >= 0 && nextPage < group.pageCount()) {
             group.setCurrentPage(nextPage);
@@ -502,52 +502,52 @@ public final class AtlantisUI {
      * Attempts to set the page directly with the pagination system.
      *
      * @param player the user with a page open
-     * @param pageID the page to switch to
+     * @param pageId the page to switch to
      * @return whether this action succeeded
      */
-    public static boolean setPage(PlayerReference player, int pageID) {
-        return AtlantisUI.setPage(player.entityDirect(), 0, pageID);
+    public static boolean setPage(PlayerReference player, int pageId) {
+        return AtlantisUI.setPage(player.entityDirect(), 0, pageId);
     }
 
     /**
      * Attempts to set the page directly with the pagination system.
      *
      * @param player the user with a page open
-     * @param pageID the page to switch to
+     * @param pageId the page to switch to
      * @return whether this action succeeded
      */
-    public static boolean setPage(Player player, int pageID) {
-        return AtlantisUI.setPage(player, 0, pageID);
+    public static boolean setPage(Player player, int pageId) {
+        return AtlantisUI.setPage(player, 0, pageId);
     }
 
     /**
      * Attempts to set the page directly with the pagination system.
      *
      * @param player the user with a page open
-     * @param groupID the pagination group to switch in
-     * @param pageID the page to switch to
+     * @param groupId the pagination group to switch in
+     * @param pageId the page to switch to
      * @return whether this action succeeded
      */
-    public static boolean setPage(PlayerReference player, int groupID, int pageID) {
-        return AtlantisUI.setPage(player.entityDirect(), groupID, pageID);
+    public static boolean setPage(PlayerReference player, int groupId, int pageId) {
+        return AtlantisUI.setPage(player.entityDirect(), groupId, pageId);
     }
 
     /**
      * Attempts to set the page directly with the pagination system.
      *
      * @param player the user with a page open
-     * @param groupID the pagination group to switch in
-     * @param pageID the page to switch to
+     * @param groupId the pagination group to switch in
+     * @param pageId the page to switch to
      * @return whether this action succeeded
      */
-    public static boolean setPage(Player player, int groupID, int pageID) {
+    public static boolean setPage(Player player, int groupId, int pageId) {
         var container = AtlantisUI.currentContainer(player);
         if (container == null) {
             return false;
         }
 
-        var group = container.atlantisInventory().group(groupID);
-        var nextPage = group.resolvePage(pageID);
+        var group = container.atlantisInventory().group(groupId);
+        var nextPage = group.resolvePage(pageId);
         if (nextPage >= 0 && nextPage < group.pageCount()) {
             group.setCurrentPage(nextPage);
             container.updateDisplay(true);
@@ -560,27 +560,27 @@ public final class AtlantisUI {
      * Returns whether a next page exists.
      *
      * @param player the user with a page open
-     * @param groupID the pagination group to check
+     * @param groupId the pagination group to check
      * @return whether a next page exists
      */
-    public static boolean hasNextPage(PlayerReference player, int groupID) {
-        return AtlantisUI.hasNextPage(player.entityDirect(), groupID);
+    public static boolean hasNextPage(PlayerReference player, int groupId) {
+        return AtlantisUI.hasNextPage(player.entityDirect(), groupId);
     }
 
     /**
      * Returns whether a next page exists.
      *
      * @param player the user with a page open
-     * @param groupID the pagination group to check
+     * @param groupId the pagination group to check
      * @return whether a next page exists
      */
-    public static boolean hasNextPage(Player player, int groupID) {
+    public static boolean hasNextPage(Player player, int groupId) {
         var container = AtlantisUI.currentContainer(player);
         if (container == null) {
             return false;
         }
 
-        var group = container.atlantisInventory().group(groupID);
+        var group = container.atlantisInventory().group(groupId);
         var nextPage = group.currentPageId() + 1;
         return nextPage < group.pageCount();
     }
@@ -589,54 +589,54 @@ public final class AtlantisUI {
      * Returns whether a previous page exists.
      *
      * @param player the user with a page open
-     * @param groupID the pagination group to check
+     * @param groupId the pagination group to check
      * @return whether a previous page exists
      */
-    public static boolean hasPrevPage(PlayerReference player, int groupID) {
-        return AtlantisUI.hasPrevPage(player.entityDirect(), groupID);
+    public static boolean hasPrevPage(PlayerReference player, int groupId) {
+        return AtlantisUI.hasPrevPage(player.entityDirect(), groupId);
     }
 
     /**
      * Returns whether a previous page exists.
      *
      * @param player the user with a page open
-     * @param groupID the pagination group to check
+     * @param groupId the pagination group to check
      * @return whether a previous page exists
      */
-    public static boolean hasPrevPage(Player player, int groupID) {
+    public static boolean hasPrevPage(Player player, int groupId) {
         var container = AtlantisUI.currentContainer(player);
         if (container == null) {
             return false;
         }
 
-        return container.atlantisInventory().group(groupID).currentPageId() > 0;
+        return container.atlantisInventory().group(groupId).currentPageId() > 0;
     }
 
     /**
      * Returns the current page of a player.
      *
      * @param player the user with a page open
-     * @param groupID the pagination group to check
+     * @param groupId the pagination group to check
      * @return their current page
      */
-    public static int currentPage(PlayerReference player, int groupID) {
-        return AtlantisUI.currentPage(player.entityDirect(), groupID);
+    public static int currentPage(PlayerReference player, int groupId) {
+        return AtlantisUI.currentPage(player.entityDirect(), groupId);
     }
 
     /**
      * Returns the current page of a player.
      *
      * @param player the user with a page open
-     * @param groupID the pagination group to check
+     * @param groupId the pagination group to check
      * @return their current page
      */
-    public static int currentPage(Player player, int groupID) {
+    public static int currentPage(Player player, int groupId) {
         var container = AtlantisUI.currentContainer(player);
         if (container == null) {
             return -1;
         }
 
-        return container.atlantisInventory().group(groupID).currentPageId();
+        return container.atlantisInventory().group(groupId).currentPageId();
     }
 
     /**

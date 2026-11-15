@@ -51,33 +51,6 @@ public class ButtonCollector {
     }
 
     /**
-     * Collects a button. This is the same as {@link #collect(Button)}.
-     *
-     * @param button the button to collect
-     */
-    public void add(Button button) {
-        this.collect(button);
-    }
-
-    /**
-     * Collects each button in the collection. This is the same as {@link #collect(Collection)}.
-     *
-     * @param buttons the buttons to collect
-     */
-    public void addAll(Collection<Button> buttons) {
-        this.collect(buttons);
-    }
-
-    /**
-     * Collects each given button. This is the same as {@link #collect(Button...)}.
-     *
-     * @param buttons the buttons to collect
-     */
-    public void addAll(Button... buttons) {
-        this.collect(buttons);
-    }
-
-    /**
      * Creates a new {@link Button.Builder} for each consumer, lets the consumer configure it, then collects the
      * built button.
      *
@@ -202,7 +175,7 @@ public class ButtonCollector {
             try {
                 future.get();
             } catch (InterruptedException | ExecutionException e) {
-                AtlantisLogger.warn("Button future failed exceptionally: {}", e.getMessage());
+                AtlantisLogger.warn("Button future failed exceptionally: {}", e);
             }
         }
         return this.gatherNow();
