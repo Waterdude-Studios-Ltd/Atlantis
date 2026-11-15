@@ -24,6 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
@@ -52,6 +53,7 @@ public final class Bootstrapper {
     );
     private static final Map<Class<? extends Annotation>, List<AnnotatedClass>> ANNOTATED_CLASSES = new HashMap<>();
     private static final Map<String, List<AnnotatedClass>> TINE_CLASSES = new HashMap<>();
+    private static final List<Runnable> CHANGE_LISTENERS = new CopyOnWriteArrayList<>();
 
     private Bootstrapper() {
         ExceptionUtils.throwCannotInstantiateClassException();
@@ -66,6 +68,18 @@ public final class Bootstrapper {
         TINE_CLASSES.clear();
         BOOTSTRAPPED.set(false);
         Trident.resetForTesting();
+        Bootstrapper.changed();
+    }
+
+    /**
+     * Adds a listener that runs each time the found classes change: after the startup scan, and when the classes of
+     * a Tine are added or removed. This happens on each Tine load, reload, reinit and unload. The listener runs on
+     * the thread that made the change, outside of any lock of the Bootstrapper.
+     *
+     * @param listener the listener to run
+     */
+    public static void onChange(Runnable listener) {
+        CHANGE_LISTENERS.add(listener);
     }
 
     /**
@@ -86,17 +100,18 @@ public final class Bootstrapper {
      * @return the number of removed entries
      */
     public static int removeTine(String tineId) {
+        var removed = 0;
         synchronized (ANNOTATED_CLASSES) {
             var added = TINE_CLASSES.remove(tineId);
-            var removed = 0;
             for (var annotated : ANNOTATED_CLASSES.values()) {
                 var before = annotated.size();
                 annotated.removeIf(entry -> (added != null && added.contains(entry)) || TineOwnership.ownerOf(entry.clazz()).map(tineId::equals).orElse(false));
                 removed += before - annotated.size();
             }
             ANNOTATED_CLASSES.values().removeIf(List::isEmpty);
-            return removed;
         }
+        Bootstrapper.changed();
+        return removed;
     }
 
     /**
@@ -164,6 +179,8 @@ public final class Bootstrapper {
             }
         }
 
+        Bootstrapper.changed();
+
         var entrypoints = new ArrayList<>(added.getOrDefault(Bootstrapped.class, NO_ANNOTATED_CLASSES));
         entrypoints.sort(Bootstrapper.BOOTSTRAPPED_ORDER);
         TineOwnership.runAs(tineId, () -> {
@@ -213,6 +230,7 @@ public final class Bootstrapper {
         if (bootstrapped != null) {
             bootstrapped.sort(Bootstrapper.BOOTSTRAPPED_ORDER);
         }
+        Bootstrapper.changed();
 
         Bootstrapper.forEachAnnotatedClass(Bootstrapped.class, annotated -> Bootstrapper.invokeStatic(annotated.clazz(), Entrypoint.class));
     }
@@ -222,6 +240,19 @@ public final class Bootstrapper {
      */
     public static Trident.Discovery discoverTines(TridentHost host) {
         return Trident.discover(host, ANNOTATIONS);
+    }
+
+    /**
+     * Runs the change listeners. It logs what a listener throws and continues with the next listener.
+     */
+    private static void changed() {
+        for (var listener : CHANGE_LISTENERS) {
+            try {
+                listener.run();
+            } catch (RuntimeException e) {
+                AtlantisLogger.error("A Bootstrapper change listener failed", e);
+            }
+        }
     }
 
     /**
