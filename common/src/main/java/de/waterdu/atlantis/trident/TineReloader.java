@@ -855,6 +855,7 @@ public final class TineReloader {
                 }
             });
         } catch (RuntimeException | LinkageError e) {
+            TridentLogger.error("Failed to set up Tine " + id, e);
             failures.add(e);
         }
 
@@ -864,7 +865,6 @@ public final class TineReloader {
             return true;
         }
 
-        failures.forEach(failure -> TridentLogger.error("Failed to set up Tine " + id, failure));
         TineContext.detach(id).ifPresent(TineContext::teardown);
         TineRegistries.teardownRegistries(id);
         STATES.put(id, State.FAILED);
