@@ -31,19 +31,25 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.FileTime;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Remaps Mojang-named Tine jars to intermediary for Fabric production. It caches the remapped jars, the Mojang
- * mappings and the named class path in {@link #CACHE}. Bump {@link #FORMAT} when the output changes.
+ * mappings and the named class path in {@link #CACHE}. It keeps the {@value #MAX_CACHED_TINES} most recently used
+ * remapped Tine jars and only the named class path jars of the current versions. Bump {@link #FORMAT} when the output
+ * changes.
  */
 final class TineRemapper {
 
@@ -56,6 +62,7 @@ final class TineRemapper {
     private static final String INTERMEDIARY_MAPPINGS = "mappings/mappings.tiny";
     private static final String VERSION_MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
     private static final int FORMAT = 2;
+    private static final int MAX_CACHED_TINES = 32;
 
     private TineRemapper() {
         ExceptionUtils.throwCannotInstantiateClassException();
@@ -133,7 +140,64 @@ final class TineRemapper {
             TineRemapper.run(mappings, NAMED, INTERMEDIARY, pending, classpath, true);
         }
 
+        var used = new HashSet<Path>();
+        for (var output : outputs.values()) {
+            if (Files.isRegularFile(output)) {
+                Files.setLastModifiedTime(output, FileTime.from(Instant.now()));
+                used.add(output.toAbsolutePath().normalize());
+            }
+        }
+        TineRemapper.prune(cache.resolve("tines"), used, MAX_CACHED_TINES);
         return List.copyOf(outputs.values());
+    }
+
+    /**
+     * Deletes the least recently used jars in the directory until it holds at most the limit. Jars that are in use
+     * are never deleted. A jar that cannot be deleted is skipped.
+     *
+     * @param directory the cache directory
+     * @param used the absolute, normalized paths of the jars that are in use
+     * @param limit the number of jars to keep
+     */
+    private static void prune(Path directory, Set<Path> used, int limit) {
+        if (!Files.isDirectory(directory)) {
+            return;
+        }
+
+        List<Path> jars;
+        try (var files = Files.list(directory)) {
+            jars = files.filter(path -> path.getFileName().toString().endsWith(".jar"))
+                    .sorted(Comparator.comparing(TineRemapper::lastModified).reversed())
+                    .toList();
+        } catch (IOException e) {
+            TridentLogger.debug("Failed to list the Tine cache {}: {}", directory, e.toString());
+            return;
+        }
+
+        var kept = 0;
+        for (var jar : jars) {
+            if (used.contains(jar.toAbsolutePath().normalize()) || kept < limit) {
+                kept++;
+                continue;
+            }
+            try {
+                Files.deleteIfExists(jar);
+            } catch (IOException e) {
+                TridentLogger.debug("Failed to delete the cached Tine {}: {}", jar, e.toString());
+            }
+        }
+    }
+
+    /**
+     * @param path the file
+     * @return the last modified time of the file, or the epoch if it cannot be read
+     */
+    private static FileTime lastModified(Path path) {
+        try {
+            return Files.getLastModifiedTime(path);
+        } catch (IOException e) {
+            return FileTime.fromMillis(0L);
+        }
     }
 
     /**
@@ -176,6 +240,10 @@ final class TineRemapper {
         if (!pending.isEmpty()) {
             TineRemapper.run(mappings, INTERMEDIARY, NAMED, pending, libraries, false);
         }
+
+        var current = new HashSet<Path>();
+        intermediary.values().forEach(output -> current.add(output.toAbsolutePath().normalize()));
+        TineRemapper.prune(cache.resolve("classpath"), current, 0);
 
         var classpath = new ArrayList<>(intermediary.values());
         classpath.addAll(libraries);
