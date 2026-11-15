@@ -184,8 +184,10 @@ public class Buttons {
     }
 
     /**
-     * Returns the first non-empty button at the index on the current page of each group. If no group has one, or
-     * the index is out of bounds, returns an empty button.
+     * Returns the first non-empty button at the index on the current page of each group. A button that is not low
+     * priority in any group comes before a low-priority button, so that a decoration in one group does not hide a
+     * button in another group. If no group has a non-empty button, or the index is out of bounds, returns an empty
+     * button.
      */
     public Button button(int index) {
         if (index < 0 || index >= this.size()) {
@@ -194,13 +196,24 @@ public class Buttons {
         }
 
         var emptyButton = this.emptyButtons[index];
+        Button lowPriority = null;
         for (var group : this.groups.values()) {
             var page = group.currentPage();
             var button = page.getButton(index);
-            if (button != null && !button.isEmpty()) {
+            if (button == null || button.isEmpty()) {
+                continue;
+            }
+            if (!button.isLowPriority()) {
                 emptyButton.markDirty();
                 return button;
             }
+            if (lowPriority == null) {
+                lowPriority = button;
+            }
+        }
+        if (lowPriority != null) {
+            emptyButton.markDirty();
+            return lowPriority;
         }
         return emptyButton;
     }
