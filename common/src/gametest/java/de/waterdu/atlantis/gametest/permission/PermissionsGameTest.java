@@ -132,8 +132,8 @@ public final class PermissionsGameTest {
     }
 
     /**
-     * Checks the permissions of a player command source and of the console. Node checks on the console must return
-     * {@code null}.
+     * Checks the permissions of a player command source and of the console. The console has every permission, also
+     * those that no group matches. Node checks on the console must return {@code null}.
      *
      * @param helper the GameTest helper
      */
@@ -148,6 +148,8 @@ public final class PermissionsGameTest {
         helper.assertFalse(playerSource.hasPermission(ADMIN_NODE), "player source admin node");
         helper.assertValueEqual(playerSource.hasPermission(Permissions.USER_GROUP_NODE), Boolean.TRUE, "player source group node");
         helper.assertTrue(console.hasPermission(ADMIN_NODE), "console admin node");
+        helper.assertTrue(console.hasPermission("gametest.no_group.node"), "console node outside every group");
+        helper.assertFalse(playerSource.hasPermission("gametest.no_group.node"), "player source node outside every group");
         helper.assertTrue(console.<Boolean>hasPermission(Permissions.USER_GROUP_NODE) == null, "console node checks must return null");
         helper.succeed();
     }

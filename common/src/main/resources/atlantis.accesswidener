@@ -12,3 +12,4 @@ accessible field net/minecraft/server/level/ServerPlayer containerCounter I
 accessible method net/minecraft/server/level/ServerPlayer initMenu (Lnet/minecraft/world/inventory/AbstractContainerMenu;)V
 accessible class net/minecraft/resources/RegistryDataLoader$Loader
 accessible class net/minecraft/resources/RegistryDataLoader$LoadingFunction
+accessible field net/minecraft/commands/CommandSourceStack source Lnet/minecraft/commands/CommandSource;
