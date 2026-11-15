@@ -1,13 +1,16 @@
 package de.waterdu.atlantis.mod.impl.fabric;
 
+import de.waterdu.atlantis.mod.version.UpdateChecker;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
-import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionCheck;
 import de.waterdu.atlantis.trident.TridentHost;
 import de.waterdu.atlantis.trident.Trident;
 import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.loader.api.ModContainer;
+import net.fabricmc.loader.api.metadata.CustomValue;
+import net.fabricmc.loader.api.metadata.ModMetadata;
 import net.fabricmc.loader.api.metadata.Person;
 import net.fabricmc.loader.impl.launch.FabricLauncherBase;
+import org.jspecify.annotations.Nullable;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -22,6 +25,7 @@ public class FabricTridentHost implements TridentHost {
     private static final String BUILTIN_MOD_TYPE = "builtin";
     private static final String ISSUES_CONTACT = "issues";
     private static final String FABRIC_API_MODULE = "fabric-api:module-lifecycle";
+    private static final String UPDATES_URL = "atlantis:updates_url";
 
     /**
      * @return the config directory of Fabric Loader
@@ -46,7 +50,8 @@ public class FabricTridentHost implements TridentHost {
      * Gets the info of the Fabric mods and the loaded Tines. Built-in mods, nested mods and Fabric API modules are
      * left out.
      *
-     * @return the info of the mods. The version check of each Fabric mod is {@link VersionCheck#UNSUPPORTED}.
+     * @return the info of the mods. Each Fabric mod is registered with {@link UpdateChecker}, with the URL from
+     *     its {@code atlantis:updates_url} custom value.
      */
     @Override
     public List<ModInfo> mods() {
@@ -62,7 +67,7 @@ public class FabricTridentHost implements TridentHost {
                     metadata.getVersion().getFriendlyString(),
                     metadata.getAuthors().stream().map(Person::getName).toList(),
                     metadata.getContact().get(ISSUES_CONTACT).orElse(null),
-                    () -> VersionCheck.UNSUPPORTED
+                    UpdateChecker.track(metadata.getId(), metadata.getVersion().getFriendlyString(), FabricTridentHost.updatesUrl(metadata))
             ));
         }
         mods.addAll(Trident.mods());
@@ -80,6 +85,15 @@ public class FabricTridentHost implements TridentHost {
         var launcher = FabricLauncherBase.getLauncher();
         TineRemapper.remap(jars, this.configDir()).forEach(launcher::addToClassPath);
         return FabricTridentHost.class.getClassLoader();
+    }
+
+    /**
+     * @param metadata the metadata of the mod
+     * @return the {@code atlantis:updates_url} custom value of the mod, or {@code null} if it is not a string
+     */
+    private static @Nullable String updatesUrl(ModMetadata metadata) {
+        var value = metadata.getCustomValue(UPDATES_URL);
+        return value != null && value.getType() == CustomValue.CvType.STRING ? value.getAsString() : null;
     }
 
     /**
