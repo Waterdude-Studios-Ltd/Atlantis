@@ -69,6 +69,21 @@
       },
       "uniqueItems": true,
       "default": []
+    },
+    "reloadable": {
+      "description": "Allows /atlantis trident reinit and reload to tear this Tine down and set it up again at runtime. The Tine must undo its own static state in its @Tine.Unbarb method.",
+      "type": "boolean",
+      "default": false
+    },
+    "reloadStrategy": {
+      "description": "How a reload replaces the classes of this Tine. redefine changes the loaded classes in place and works with mixins. discard loads each version in a new class loader and only works for Tines without mixins.",
+      "enum": ["redefine", "discard"],
+      "default": "redefine"
+    },
+    "reloadReplaysLogins": {
+      "description": "Replays the login event for each online player to this Tine after a reinit or reload.",
+      "type": "boolean",
+      "default": true
     }
   },
   "$defs": {
