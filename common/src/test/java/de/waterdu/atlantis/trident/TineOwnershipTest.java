@@ -1,0 +1,125 @@
+package de.waterdu.atlantis.trident;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.function.Supplier;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * Tests the class owners and the caller resolution of {@link TineOwnership}.
+ */
+class TineOwnershipTest {
+
+    /**
+     * Removes the owners that a test made.
+     */
+    @AfterEach
+    void clearOwners() {
+        TineOwnership.clearForTesting();
+    }
+
+    /**
+     * Checks that nested, anonymous, lambda and hidden class names belong to the Tine of their outermost class.
+     */
+    @Test
+    void nestedNamesBelongToTheOutermostClass() {
+        TineOwnership.register("tine_a", List.of("com.example.Main"));
+
+        assertThat(TineOwnership.ownerOf("com.example.Main")).contains("tine_a");
+        assertThat(TineOwnership.ownerOf("com.example.Main$Inner")).contains("tine_a");
+        assertThat(TineOwnership.ownerOf("com.example.Main$1")).contains("tine_a");
+        assertThat(TineOwnership.ownerOf("com.example.Main$$Lambda/0x0000000801001000")).contains("tine_a");
+        assertThat(TineOwnership.ownerOf("com.example.Other")).isEmpty();
+        assertThat(TineOwnership.ownerOf("com.example.MainOther")).isEmpty();
+    }
+
+    /**
+     * Checks that a second registration replaces the classes of the Tine, and that unregistration removes them.
+     */
+    @Test
+    void registerReplacesAndUnregisterRemoves() {
+        TineOwnership.register("tine_a", List.of("com.example.Old"));
+        TineOwnership.register("tine_a", List.of("com.example.New"));
+
+        assertThat(TineOwnership.ownerOf("com.example.Old")).isEmpty();
+        assertThat(TineOwnership.classesOf("tine_a")).containsExactly("com.example.New");
+
+        TineOwnership.unregister("tine_a");
+
+        assertThat(TineOwnership.ownerOf("com.example.New")).isEmpty();
+        assertThat(TineOwnership.classesOf("tine_a")).isEmpty();
+    }
+
+    /**
+     * Checks that {@link TineOwnership#runAs(String, Supplier)} sets the caller for the task only, and that nested
+     * calls restore the outer caller.
+     */
+    @Test
+    void runAsSetsTheCallerForTheTask() {
+        assertThat(TineOwnership.callerTine()).isEmpty();
+
+        var inner = TineOwnership.runAs("tine_outer", () -> {
+            var nested = TineOwnership.runAs("tine_inner", TineOwnership::callerTine);
+            assertThat(TineOwnership.callerTine()).contains("tine_outer");
+            return nested;
+        });
+
+        assertThat(inner).contains("tine_inner");
+        assertThat(TineOwnership.callerTine()).isEmpty();
+    }
+
+    /**
+     * Checks that the caller comes from the first class on the stack that a Tine owns, when no Tine is set with
+     * {@code runAs}.
+     */
+    @Test
+    void callerComesFromTheStack() {
+        TineOwnership.register("tine_stack", List.of(Caller.class.getName()));
+
+        assertThat(Caller.call(TineOwnership::callerTine)).contains("tine_stack");
+        assertThat(TineOwnership.callerTine()).isEmpty();
+    }
+
+    /**
+     * Checks that a lambda that a Tine class creates belongs to the Tine of the outermost class.
+     */
+    @Test
+    void lambdaOfATineClassBelongsToTheTine() {
+        TineOwnership.register("tine_lambda", List.of(TineOwnershipTest.class.getName()));
+
+        assertThat(TineOwnership.ownerOfObject(Caller.lambda())).contains("tine_lambda");
+        assertThat(TineOwnership.ownerOfObject(new Object())).isEmpty();
+    }
+
+    /**
+     * Stands for a class of a Tine in the tests.
+     */
+    private static final class Caller {
+
+        /**
+         * Creates no instance.
+         */
+        private Caller() {}
+
+        /**
+         * Runs the task from this class, so that this class is on the stack.
+         *
+         * @param task the task
+         * @return the result of the task
+         */
+        private static Optional<String> call(Supplier<Optional<String>> task) {
+            return task.get();
+        }
+
+        /**
+         * @return a lambda that this class creates
+         */
+        private static Runnable lambda() {
+            return () -> {};
+        }
+    }
+}
