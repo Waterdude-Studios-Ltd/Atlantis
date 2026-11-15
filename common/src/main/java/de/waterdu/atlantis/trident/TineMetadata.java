@@ -24,6 +24,10 @@ import java.util.regex.Pattern;
  * @param order the load order of the Tine among Tines with no dependency between them
  * @param depends the version ranges of the Tines or loader mods that the Tine needs, by ID
  * @param mixins the names of the mixin configs of the Tine
+ * @param reloadable {@code true} if the Tine allows Trident to reinitialize and reload it at runtime
+ * @param reloadStrategy how Trident replaces the classes of the Tine on a reload
+ * @param reloadReplaysLogins {@code true} if a reinitialize or reload replays the login event for each online
+ *     player to the Tine. This is {@code true} if it is not set.
  */
 public record TineMetadata(
         String id,
@@ -35,7 +39,10 @@ public record TineMetadata(
         String atlantis,
         int order,
         Map<String, String> depends,
-        List<String> mixins
+        List<String> mixins,
+        boolean reloadable,
+        ReloadStrategy reloadStrategy,
+        Boolean reloadReplaysLogins
 ) {
 
     public static final String FILE_NAME = "tine.json";
@@ -57,6 +64,10 @@ public record TineMetadata(
      * @param order the load order of the Tine
      * @param depends the version ranges of the needed Tines or loader mods by ID, or {@code null} for none
      * @param mixins the names of the mixin configs of the Tine, or {@code null} for none
+     * @param reloadable {@code true} if the Tine allows reinitialize and reload at runtime
+     * @param reloadStrategy how Trident replaces the classes on a reload, or {@code null} for
+     *     {@link ReloadStrategy#REDEFINE}
+     * @param reloadReplaysLogins {@code true} if a reload replays the login event, or {@code null} for {@code true}
      * @throws IllegalArgumentException if the ID, the version, the update URL or a version range is not valid
      */
     public TineMetadata {
@@ -77,6 +88,8 @@ public record TineMetadata(
         atlantis = atlantis == null ? "*" : atlantis;
         depends = depends == null ? Map.of() : Map.copyOf(depends);
         mixins = mixins == null ? List.of() : List.copyOf(mixins);
+        reloadStrategy = reloadStrategy == null ? ReloadStrategy.REDEFINE : reloadStrategy;
+        reloadReplaysLogins = reloadReplaysLogins == null || reloadReplaysLogins;
 
         VersionRange.parse(atlantis);
         depends.values().forEach(VersionRange::parse);
@@ -125,5 +138,23 @@ public record TineMetadata(
         } catch (Exception e) {
             return false;
         }
+    }
+
+    /**
+     * Tells how Trident replaces the classes of a Tine on a reload.
+     */
+    public enum ReloadStrategy {
+
+        /**
+         * Redefines the loaded classes in place. This is the only strategy that works with mixins.
+         */
+        @SerializedName("redefine")
+        REDEFINE,
+
+        /**
+         * Loads each generation in a new class loader and drops the old one. Only Tines without mixins can use it.
+         */
+        @SerializedName("discard")
+        DISCARD
     }
 }

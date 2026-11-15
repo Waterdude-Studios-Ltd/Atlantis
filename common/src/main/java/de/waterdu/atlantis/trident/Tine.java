@@ -24,4 +24,34 @@ public @interface Tine {
     @Target(ElementType.METHOD)
     @Documented
     @interface Barb {}
+
+    /**
+     * Marks the static, parameterless teardown method of a Tine. Trident calls it first when it tears the Tine down,
+     * in reverse load order. Use it for state that ownership tracking cannot see, such as static caches, external
+     * connections and open files.
+     */
+    @Retention(RetentionPolicy.RUNTIME)
+    @Target(ElementType.METHOD)
+    @Documented
+    @interface Unbarb {}
+
+    /**
+     * Marks the static, parameterless method that saves the state of a Tine before a reload. It must return a
+     * {@link net.minecraft.nbt.CompoundTag} or a {@link com.google.gson.JsonElement}. The state may only hold JDK,
+     * Minecraft or Atlantis types, never the classes of the Tine.
+     */
+    @Retention(RetentionPolicy.RUNTIME)
+    @Target(ElementType.METHOD)
+    @Documented
+    @interface Persist {}
+
+    /**
+     * Marks the static method that receives the state that {@link Persist} saved, after a reload. It takes one
+     * {@link net.minecraft.nbt.CompoundTag} or {@link com.google.gson.JsonElement} parameter, of the type that
+     * {@link Persist} returns.
+     */
+    @Retention(RetentionPolicy.RUNTIME)
+    @Target(ElementType.METHOD)
+    @Documented
+    @interface Restore {}
 }
