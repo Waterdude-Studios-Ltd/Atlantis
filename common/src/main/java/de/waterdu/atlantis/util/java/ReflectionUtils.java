@@ -38,7 +38,8 @@ public final class ReflectionUtils {
     }
 
     /**
-     * Checks if the class exists, without initializing it.
+     * Checks if the class exists, without initializing it. An absent class is an expected result, so it is only
+     * logged at debug level. A class that exists but cannot be linked is logged as a warning.
      *
      * @param classpath the binary name of the class
      * @return {@code true} if the class loader of Atlantis can load the class
@@ -47,8 +48,11 @@ public final class ReflectionUtils {
         try {
             Class.forName(classpath, false, ReflectionUtils.class.getClassLoader());
             return true;
-        } catch (ClassNotFoundException | LinkageError e) {
-            AtlantisLogger.warn("Class not found: " + classpath, e);
+        } catch (ClassNotFoundException e) {
+            AtlantisLogger.debug("Class not found: {}", classpath);
+            return false;
+        } catch (LinkageError e) {
+            AtlantisLogger.warn("Class " + classpath + " exists but cannot be loaded", e);
             return false;
         }
     }
