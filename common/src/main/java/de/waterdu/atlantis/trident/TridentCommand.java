@@ -1,0 +1,361 @@
+package de.waterdu.atlantis.trident;
+
+import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.context.CommandContext;
+import com.mojang.brigadier.suggestion.SuggestionProvider;
+import de.waterdu.atlantis.Settings;
+import de.waterdu.atlantis.mod.Mods;
+import de.waterdu.atlantis.permission.Permissions;
+import de.waterdu.atlantis.self.AtlantisCommand;
+import de.waterdu.atlantis.util.java.ExceptionUtils;
+import de.waterdu.atlantis.util.text.MessageUtils;
+import net.minecraft.ChatFormatting;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.commands.SharedSuggestionProvider;
+import org.jspecify.annotations.Nullable;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
+
+/**
+ * Builds the {@code /atlantis trident} command, which shows the Tines and changes them at runtime. It needs the
+ * permission {@value #PERMISSION} or operator level {@value #PERMISSION_LEVEL}.
+ */
+public final class TridentCommand {
+
+    /**
+     * The permission that allows a source to use {@code /atlantis trident}.
+     */
+    public static final String PERMISSION = "atlantis.trident.manage";
+
+    /**
+     * The operator level that allows a source to use {@code /atlantis trident} without {@value #PERMISSION}.
+     */
+    public static final int PERMISSION_LEVEL = 4;
+
+    private static final String FORCE = "--force";
+    private static final String HOTSWAP_OFF = "Hotswap is off. Set 'tridentHotswapEnabled' to true in atlantis.aon, or start the server with -Datlantis.trident.hotswap.enabled=true.";
+
+    private TridentCommand() {
+        ExceptionUtils.throwCannotInstantiateClassException();
+    }
+
+    /**
+     * Builds the {@code trident} literal with its {@code status}, {@code list}, {@code hotswap}, {@code reinit},
+     * {@code reload}, {@code load}, {@code unload} and {@code gc} subcommands. Hotswap, reload, load and unload need
+     * {@link Settings#isTridentHotswapEnabled()}. Reinitialize is always allowed.
+     *
+     * @return the literal to add to {@code /atlantis}
+     */
+    public static LiteralArgumentBuilder<CommandSourceStack> build() {
+        var trident = Commands.literal("trident")
+                .requires(TridentCommand::canManage)
+                .executes(TridentCommand::status);
+
+        trident.then(Commands.literal("status").executes(TridentCommand::status));
+        trident.then(Commands.literal("list").executes(TridentCommand::list));
+
+        trident.then(Commands.literal("hotswap")
+                .then(Commands.argument("id", StringArgumentType.word()).suggests(TridentCommand.tineIds())
+                        .executes(context -> TridentCommand.gated(context, "hotswap", () -> TineReloader.hotswap(TridentCommand.id(context))))));
+
+        trident.then(Commands.literal("reinit")
+                .then(Commands.argument("id", StringArgumentType.word()).suggests(TridentCommand.tineIds())
+                        .executes(context -> TridentCommand.run(context, "reinit", () -> TineReloader.reinit(TridentCommand.id(context), false)))
+                        .then(Commands.literal(FORCE)
+                                .executes(context -> TridentCommand.run(context, "reinit", () -> TineReloader.reinit(TridentCommand.id(context), true))))));
+
+        trident.then(Commands.literal("reload")
+                .then(Commands.argument("id", StringArgumentType.word()).suggests(TridentCommand.tineIds())
+                        .executes(context -> TridentCommand.gated(context, "reload", () -> TineReloader.reload(TridentCommand.id(context), false)))
+                        .then(Commands.literal(FORCE)
+                                .executes(context -> TridentCommand.gated(context, "reload", () -> TineReloader.reload(TridentCommand.id(context), true))))));
+
+        trident.then(Commands.literal("load")
+                .then(Commands.argument("file", StringArgumentType.greedyString()).suggests(TridentCommand.jarNames())
+                        .executes(TridentCommand::load)));
+
+        trident.then(Commands.literal("unload")
+                .then(Commands.argument("id", StringArgumentType.word()).suggests(TridentCommand.tineIds())
+                        .executes(context -> TridentCommand.gated(context, "unload", () -> TineReloader.unload(TridentCommand.id(context))))));
+
+        trident.then(Commands.literal("gc").executes(TridentCommand::gc));
+
+        return trident;
+    }
+
+    /**
+     * Checks if the source may use {@code /atlantis trident}.
+     *
+     * @param source the source to check
+     * @return {@code true} if the source has operator level {@value #PERMISSION_LEVEL} or the permission
+     *     {@value #PERMISSION}
+     */
+    public static boolean canManage(CommandSourceStack source) {
+        return source.hasPermission(PERMISSION_LEVEL) || Permissions.hasPermission(source, PERMISSION);
+    }
+
+    /**
+     * Sends the agent, the capabilities of the JVM, the settings and the generation, reload options and restart state
+     * of each Tine to the source.
+     *
+     * @param context the command context
+     * @return the number of loaded Tines
+     */
+    private static int status(CommandContext<CommandSourceStack> context) {
+        var source = context.getSource();
+        var capabilities = TridentInstrumentation.capabilities();
+        var settings = Settings.get();
+        var tines = Trident.tines();
+
+        TridentCommand.send(source, ChatFormatting.AQUA + "" + ChatFormatting.BOLD + "Trident status");
+        TridentCommand.line(source, "Agent: " + TridentCommand.flag(capabilities.agent())
+                + ChatFormatting.GRAY + "  Redefine: " + TridentCommand.flag(capabilities.redefine())
+                + ChatFormatting.GRAY + "  Retransform: " + TridentCommand.flag(capabilities.retransform())
+                + ChatFormatting.GRAY + "  Enhanced: " + TridentCommand.flag(capabilities.enhancedRedefinition()));
+        TridentCommand.line(source, "Hotswap: " + TridentCommand.flag(settings.isTridentHotswapEnabled())
+                + ChatFormatting.GRAY + "  Watcher: " + TridentCommand.flag(TridentWatcher.isRunning())
+                + ChatFormatting.GRAY + " (" + ChatFormatting.WHITE + settings.getTridentWatchAction().name().toLowerCase() + ChatFormatting.GRAY + ")");
+
+        if (tines.isEmpty()) {
+            TridentCommand.line(source, "No Tines are loaded.");
+            return 0;
+        }
+
+        TridentCommand.line(source, "Tines (" + ChatFormatting.WHITE + tines.size() + ChatFormatting.GRAY + "):");
+        for (var tine : tines) {
+            var metadata = tine.metadata();
+            var restart = TineRegistries.restartRequiredReason(tine.id());
+            var text = ChatFormatting.GRAY + " - " + ChatFormatting.WHITE + tine.id() + " " + metadata.version()
+                    + ChatFormatting.GRAY + "  generation: " + ChatFormatting.WHITE + tine.generation()
+                    + ChatFormatting.GRAY + "  reloadable: " + TridentCommand.flag(metadata.reloadable())
+                    + ChatFormatting.GRAY + "  strategy: " + ChatFormatting.WHITE + metadata.reloadStrategy().name().toLowerCase()
+                    + ChatFormatting.GRAY + "  restart required: " + TridentCommand.flag(restart.isPresent())
+                    + ChatFormatting.GRAY + "  state: " + ChatFormatting.WHITE + TineReloader.state(tine.id()).name().toLowerCase();
+            MessageUtils.send(text, source);
+            restart.ifPresent(reason -> MessageUtils.send(ChatFormatting.GRAY + "     " + ChatFormatting.RED + reason, source));
+            TineReloader.lastResult(tine.id()).ifPresent(result -> MessageUtils.send(ChatFormatting.GRAY + "     last change: "
+                    + (result.success() ? ChatFormatting.GREEN : ChatFormatting.RED) + result.messages().getLast(), source));
+        }
+        return tines.size();
+    }
+
+    /**
+     * Sends the ID, version, name and paths of each loaded Tine to the source.
+     *
+     * @param context the command context
+     * @return the number of loaded Tines
+     */
+    private static int list(CommandContext<CommandSourceStack> context) {
+        var source = context.getSource();
+        var tines = Trident.tines();
+        if (tines.isEmpty()) {
+            TridentCommand.send(source, ChatFormatting.GRAY + "No Tines are loaded.");
+            return 0;
+        }
+
+        TridentCommand.send(source, ChatFormatting.GRAY + "Tines (" + ChatFormatting.WHITE + tines.size() + ChatFormatting.GRAY + "):");
+        for (var tine : tines) {
+            var paths = tine.paths().stream().map(path -> path.getFileName() == null ? path.toString() : path.getFileName().toString()).toList();
+            MessageUtils.send(ChatFormatting.GRAY + " - " + ChatFormatting.WHITE + tine.id() + " " + tine.metadata().version()
+                    + ChatFormatting.GRAY + " (" + tine.metadata().name() + ") from " + ChatFormatting.WHITE + String.join(", ", paths), source);
+        }
+        return tines.size();
+    }
+
+    /**
+     * Loads a jar from the Tine directory. The file must be a jar directly in {@code <configDir>/atlantis/trident}.
+     *
+     * @param context the command context
+     * @return {@code 1} if the load started, else {@code -1}
+     */
+    private static int load(CommandContext<CommandSourceStack> context) {
+        var name = StringArgumentType.getString(context, "file").trim();
+        var directory = TridentCommand.tineDirectory();
+        var jar = directory.resolve(name).normalize();
+        if (!directory.equals(jar.getParent()) || !name.endsWith(".jar")) {
+            TridentCommand.send(context.getSource(), ChatFormatting.RED + "The file must be the name of a jar in " + directory + ".");
+            return -1;
+        }
+        if (!Files.isRegularFile(jar)) {
+            TridentCommand.send(context.getSource(), ChatFormatting.RED + "No file " + name + " in " + directory + ".");
+            return -1;
+        }
+        return TridentCommand.gated(context, "load", () -> TineReloader.load(jar));
+    }
+
+    /**
+     * Checks which torn down Tines are still reachable and sends the report to the source.
+     *
+     * @param context the command context
+     * @return the number of Tines that are still reachable
+     */
+    private static int gc(CommandContext<CommandSourceStack> context) {
+        var source = context.getSource();
+        var report = TineLeakDetector.check();
+        if (report.clean()) {
+            TridentCommand.send(source, ChatFormatting.GREEN + "No torn down Tine is still reachable.");
+            return 0;
+        }
+        TridentCommand.send(source, ChatFormatting.RED + "" + report.leakingTines().size() + " torn down Tine(s) are still reachable:");
+        for (var line : report.lines()) {
+            MessageUtils.send(ChatFormatting.GRAY + " - " + ChatFormatting.WHITE + line, source);
+        }
+        return report.leakingTines().size();
+    }
+
+    /**
+     * Runs a change if {@link Settings#isTridentHotswapEnabled()} is on, or tells the source that it is off.
+     *
+     * @param context the command context
+     * @param name the name of the change
+     * @param change starts the change
+     * @return {@code 1} if the change started, else {@code -1}
+     */
+    private static int gated(CommandContext<CommandSourceStack> context, String name, Supplier<CompletableFuture<TineReloader.Result>> change) {
+        if (!Settings.get().isTridentHotswapEnabled()) {
+            TridentCommand.send(context.getSource(), ChatFormatting.RED + HOTSWAP_OFF);
+            return -1;
+        }
+        return TridentCommand.run(context, name, change);
+    }
+
+    /**
+     * Starts a change, and sends its messages to the source on the server thread when it completes.
+     *
+     * @param context the command context
+     * @param name the name of the change
+     * @param change starts the change
+     * @return {@code 1}
+     */
+    private static int run(CommandContext<CommandSourceStack> context, String name, Supplier<CompletableFuture<TineReloader.Result>> change) {
+        var source = context.getSource();
+        var server = source.getServer();
+        TridentCommand.send(source, ChatFormatting.GRAY + "Running " + ChatFormatting.WHITE + name + ChatFormatting.GRAY + "...");
+
+        CompletableFuture<TineReloader.Result> future;
+        try {
+            future = change.get();
+        } catch (RuntimeException e) {
+            future = CompletableFuture.failedFuture(e);
+        }
+        future.whenComplete((result, err) -> server.execute(() -> TridentCommand.report(source, name, result, err)));
+        return 1;
+    }
+
+    /**
+     * Sends the result of a change to the source.
+     *
+     * @param source the source that started the change
+     * @param name the name of the change
+     * @param result the result, or {@code null} if the change failed with an exception
+     * @param err the exception, or {@code null}
+     */
+    private static void report(CommandSourceStack source, String name, TineReloader.@Nullable Result result, @Nullable Throwable err) {
+        if (err != null || result == null) {
+            var message = err == null ? "no result" : String.valueOf(err.getMessage());
+            TridentCommand.send(source, ChatFormatting.RED + "Failed to " + name + ": " + message);
+            if (err != null) {
+                TridentLogger.error("Failed to " + name, err);
+            }
+            return;
+        }
+
+        var color = result.success() ? ChatFormatting.GREEN : ChatFormatting.RED;
+        if (result.messages().isEmpty()) {
+            TridentCommand.send(source, color + (result.success() ? "Finished " : "Failed to ") + name + ".");
+            return;
+        }
+        var first = true;
+        for (var message : result.messages()) {
+            if (first) {
+                TridentCommand.send(source, color + message);
+                first = false;
+            } else {
+                MessageUtils.send(ChatFormatting.GRAY + " - " + ChatFormatting.WHITE + message, source);
+            }
+        }
+    }
+
+    /**
+     * @param context the command context
+     * @return the {@code id} argument
+     */
+    private static String id(CommandContext<CommandSourceStack> context) {
+        return StringArgumentType.getString(context, "id");
+    }
+
+    /**
+     * @return suggests the IDs of the loaded Tines
+     */
+    private static SuggestionProvider<CommandSourceStack> tineIds() {
+        return (context, builder) -> SharedSuggestionProvider.suggest(Trident.tines().stream().map(TineContainer::id), builder);
+    }
+
+    /**
+     * @return suggests the jars in the Tine directory that no loaded Tine loads from
+     */
+    private static SuggestionProvider<CommandSourceStack> jarNames() {
+        return (context, builder) -> SharedSuggestionProvider.suggest(TridentCommand.unloadedJars(), builder);
+    }
+
+    /**
+     * @return the names of the jars in the Tine directory that no loaded Tine loads from
+     */
+    private static List<String> unloadedJars() {
+        var loaded = Trident.tines().stream()
+                .flatMap(tine -> tine.paths().stream())
+                .map(path -> path.getFileName() == null ? "" : path.getFileName().toString())
+                .toList();
+        try (var files = Files.list(TridentCommand.tineDirectory())) {
+            return files.filter(Files::isRegularFile)
+                    .map(path -> path.getFileName().toString())
+                    .filter(name -> name.endsWith(".jar") && !loaded.contains(name))
+                    .sorted()
+                    .toList();
+        } catch (IOException e) {
+            return List.of();
+        }
+    }
+
+    /**
+     * @return the absolute, normalized Tine directory
+     */
+    private static Path tineDirectory() {
+        return Mods.modLoader().configDir().resolve(Trident.DIRECTORY).toAbsolutePath().normalize();
+    }
+
+    /**
+     * @param value the value to show
+     * @return the value as a green "yes" or a red "no"
+     */
+    private static String flag(boolean value) {
+        return value ? ChatFormatting.GREEN + "yes" : ChatFormatting.RED + "no";
+    }
+
+    /**
+     * Sends a message with the Atlantis prefix to the source.
+     *
+     * @param source the source
+     * @param message the message
+     */
+    private static void send(CommandSourceStack source, String message) {
+        MessageUtils.send(AtlantisCommand.PREFIX.compile().append(message), source);
+    }
+
+    /**
+     * Sends a gray message without the prefix to the source.
+     *
+     * @param source the source
+     * @param message the message
+     */
+    private static void line(CommandSourceStack source, String message) {
+        MessageUtils.send(ChatFormatting.GRAY + message, source);
+    }
+}

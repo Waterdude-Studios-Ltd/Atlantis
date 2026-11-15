@@ -16,6 +16,7 @@ import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionStatus;
 import de.waterdu.atlantis.permission.AtlantisPermissionGroup;
 import de.waterdu.atlantis.permission.Permissions;
 import de.waterdu.atlantis.self.decoration.DecorationEditor;
+import de.waterdu.atlantis.trident.TridentCommand;
 import de.waterdu.atlantis.ui.api.Decorations;
 import de.waterdu.atlantis.ui.test.TestPage;
 import de.waterdu.atlantis.util.concurrency.Concurrency;
@@ -99,7 +100,8 @@ public class AtlantisCommand {
 
     /**
      * Registers the {@code /atlantis} command with its {@code mods}, {@code reload}, {@code logpages},
-     * {@code schematics}, {@code decorate}, {@code testpage}, {@code levelinfo} and {@code goto} subcommands.
+     * {@code schematics}, {@code decorate}, {@code testpage}, {@code levelinfo}, {@code goto} and {@code trident}
+     * subcommands.
      *
      * @param dispatcher the dispatcher to register the command with
      */
@@ -297,6 +299,8 @@ public class AtlantisCommand {
                             return -1;
                         })
                 ));
+
+        root.then(TridentCommand.build());
 
         dispatcher.register(root);
     }
