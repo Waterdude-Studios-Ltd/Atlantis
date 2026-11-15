@@ -201,7 +201,7 @@ public class ConfigurableItemStack {
                     this.stack = result.getA();
                     this.parse(0, result.getB());
                 } else if (Preprocessor.isDirective(args[0])) {
-                    AtlantisLogger.warn("No loaded mod provides the {} item directive, using air for {}", args[0], this.string);
+                    AtlantisLogger.warn("No loaded mod provides the '{}' item directive, using air for '{}'", args[0], this.string);
                     this.stack = new ItemStack(Items.AIR);
                     this.parse(Preprocessor.directiveEnd(args), args);
                 } else {
