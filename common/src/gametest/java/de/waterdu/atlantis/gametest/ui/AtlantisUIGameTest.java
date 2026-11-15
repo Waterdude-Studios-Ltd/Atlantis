@@ -278,6 +278,30 @@ public final class AtlantisUIGameTest {
     }
 
     /**
+     * Checks that a decoration does not hide a button of another group at the same index, and still fills an index
+     * that no group uses.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void decorationsDoNotHideButtonsOfOtherGroups(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        Atlantis.CONFIG.put(new Decorations(GroupedDecoratedPage.class.getName(), Map.of(
+                1, ConfigurableItemStack.of(Items.GOLD_BLOCK),
+                2, ConfigurableItemStack.of(Items.GOLD_BLOCK)
+        )));
+        AtlantisData.mapDecorations();
+
+        AtlantisUI.open(player, new GroupedDecoratedPage());
+
+        helper.succeedWhen(() -> {
+            var inventory = container(helper, player).atlantisInventory();
+            helper.assertTrue(inventory.getItem(1).is(Items.DIAMOND), "decoration hid the button of group 1");
+            helper.assertTrue(inventory.getItem(2).is(Items.GOLD_BLOCK), "decoration missing from the unused slot");
+        });
+    }
+
+    /**
      * Checks that a decoration that a {@link UEvent#DECORATE_PAGE} listener adds stays on that open only.
      *
      * @param helper the GameTest helper
@@ -765,6 +789,23 @@ public final class AtlantisUIGameTest {
      * An empty page that the decoration test configures decorations for.
      */
     public static final class DecoratedPage implements Page {}
+
+    /**
+     * A page with one button at index 1 in group 1, so that group 0 has no button at that index.
+     */
+    public static final class GroupedDecoratedPage implements Page {
+
+        /**
+         * Adds a diamond button at index 1 in group 1.
+         *
+         * @param player the player who views the page
+         * @param buttons the collector that receives the buttons
+         */
+        @Override
+        public void addButtons(PlayerReference player, ButtonCollector buttons) {
+            buttons.collect(Button.builder().item(ConfigurableItemStack.of(Items.DIAMOND)).index(1).group(1).build());
+        }
+    }
 
     /**
      * An empty page that the built-in page test opens in the decoration editor.
