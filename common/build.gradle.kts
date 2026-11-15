@@ -104,6 +104,7 @@ dependencies {
         compileOnly("com.github.ben-manes.caffeine:caffeine:3.2.4")
         compileOnly("io.github.classgraph:classgraph:4.8.197")
         compileOnly("org.apache.maven:maven-artifact:3.8.5")
+        compileOnly("org.ow2.asm:asm-tree:9.6")
 
         compileOnly("org.spigotmc:spigot-api:${commonMod.mc}-R0.1-SNAPSHOT")
 
@@ -117,6 +118,7 @@ dependencies {
         ).forEach { testImplementation(it) }
 
         testImplementation("org.spongepowered:mixin:0.8.5")
+        testImplementation("org.ow2.asm:asm-tree:9.6")
         testImplementation("io.github.llamalad7:mixinextras-common:0.4.1")
         testImplementation("com.google.testing.compile:compile-testing:0.21.0")
         testImplementation(platform("org.testcontainers:testcontainers-bom:1.20.4"))
