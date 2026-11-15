@@ -139,7 +139,7 @@ public final class Bootstrapper {
                 try {
                     clazz = Class.forName(className, false, classLoader);
                 } catch (ClassNotFoundException | LinkageError e) {
-                    AtlantisLogger.debug("Skipping annotated class {} of Tine {}: {}", className, tineId, e.toString());
+                    AtlantisLogger.error("Failed to load annotated class " + className + " of Tine " + tineId, e);
                     failures.add(e);
                     continue;
                 }
