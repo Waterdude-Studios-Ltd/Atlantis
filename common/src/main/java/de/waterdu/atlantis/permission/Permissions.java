@@ -138,12 +138,15 @@ public final class Permissions {
     }
 
     /**
-     * Players are checked with {@link #hasPermission(Player, String)}. Other sources are checked against the permission level
-     * of the matching groups.
+     * Players are checked with {@link #hasPermission(Player, String)}. The server console has every permission, as in
+     * {@link #hasPermission(CommandSource, String)}. Other sources are checked against the permission level of the
+     * matching groups.
      */
     public static boolean hasPermission(CommandSourceStack source, String node) {
         if (source.isPlayer()) {
             return hasPermission(source.getPlayer(), node);
+        } else if (source.source instanceof MinecraftServer) {
+            return true;
         } else {
             for (var entry : groups.entrySet()) {
                 if (entry.getKey().hasPermission(node) && source.hasPermission(entry.getKey().permissionLevel())) {
