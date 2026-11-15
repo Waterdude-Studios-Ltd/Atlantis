@@ -22,7 +22,7 @@ public class Timezone {
     public static final Timezone UTC = Timezone.of("UTC");
 
     private final String id;
-    private final Lazy<ZoneId> zone;
+    private final Lazy<ZoneId> zone = Lazy.of(() -> ZoneId.of(this.id()));
 
     /**
      * Creates a time zone.
@@ -31,7 +31,6 @@ public class Timezone {
      */
     private Timezone(String id) {
         this.id = id;
-        this.zone = Lazy.of(() -> ZoneId.of(id));
     }
 
     /**
