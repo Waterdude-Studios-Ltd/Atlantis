@@ -1,7 +1,7 @@
 package de.waterdu.atlantis.trident;
 
+import de.waterdu.atlantis.mod.version.UpdateChecker;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
-import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionCheck;
 import org.jspecify.annotations.Nullable;
 
 import java.nio.file.Path;
@@ -35,9 +35,10 @@ public record TineContainer(TineMetadata metadata, List<Path> paths, @Nullable S
     }
 
     /**
-     * Creates the mod info of the Tine. Tines do not support version checks.
+     * Creates the mod info of the Tine and registers the Tine with {@link UpdateChecker}.
      *
-     * @return the mod info with the ID, name, version, authors and issues URL of the Tine
+     * @return the mod info with the ID, name, version, authors and issues URL of the Tine. The version check uses
+     *     the {@code updates_url} of the Tine.
      */
     public ModInfo toModInfo() {
         return new ModInfo(
@@ -46,7 +47,7 @@ public record TineContainer(TineMetadata metadata, List<Path> paths, @Nullable S
                 this.metadata.version(),
                 this.metadata.authors(),
                 this.metadata.issues(),
-                () -> VersionCheck.UNSUPPORTED
+                UpdateChecker.track(this.metadata.id(), this.metadata.version(), this.metadata.updatesUrl())
         );
     }
 }

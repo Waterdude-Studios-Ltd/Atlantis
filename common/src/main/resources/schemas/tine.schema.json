@@ -36,6 +36,12 @@
       "type": "string",
       "format": "uri"
     },
+    "updates_url": {
+      "description": "URL of an update file in NeoForge's format (homepage, promos, per-Minecraft-version changelogs). Used by /atlantis to tell if the Tine is outdated.",
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https?://"
+    },
     "atlantis": {
       "$ref": "#/$defs/range",
       "description": "Atlantis versions this Tine supports.",
