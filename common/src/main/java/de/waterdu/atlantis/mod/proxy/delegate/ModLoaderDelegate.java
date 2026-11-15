@@ -14,6 +14,7 @@ import de.waterdu.atlantis.mod.impl.common.event.entity.PlayerEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.server.ServerLifecycleEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.server.ServerTickEventPayload;
 import de.waterdu.atlantis.mod.proxy.ModProxy;
+import de.waterdu.atlantis.mod.version.UpdateChecker;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEventBus;
@@ -72,7 +73,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
      * @param enqueue runs a task on the main thread after parallel mod setup. On Fabric, it runs the task at once.
      */
     default void init(Object event, Consumer<Runnable> enqueue) {
-        AtlantisCommand.setup(enqueue);
+        AtlantisCommand.setup();
 
         AtlantisUI.register();
         AtlantisData.register();
@@ -92,19 +93,22 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     }
 
     /**
-     * Loads the configs, then fires {@link UEvent#SERVER_STARTING}.
+     * Loads the configs, starts the update checks of {@link UpdateChecker}, then fires {@link UEvent#SERVER_STARTING}.
      */
     default void onServerStarting() {
         AtlantisConfigFinder.init(true);
+        UpdateChecker.start();
         this.event(UEvent.SERVER_STARTING).emit(new ServerLifecycleEventPayload.Starting(this.server()));
     }
 
     /**
-     * Sets up the chunk loader, starts packet logging, then fires {@link UEvent#SERVER_STARTED}.
+     * Sets up the chunk loader, starts packet logging, queues the version check of {@link AtlantisCommand}, then
+     * fires {@link UEvent#SERVER_STARTED}.
      */
     default void onServerStarted() {
         AtlantisChunkLoader.setup(Runnable::run);
         Atlantis.listeners().startLoggingPackets();
+        AtlantisCommand.scheduleVersionCheck();
         this.event(UEvent.SERVER_STARTED).emit(new ServerLifecycleEventPayload.Started(this.server()));
     }
 

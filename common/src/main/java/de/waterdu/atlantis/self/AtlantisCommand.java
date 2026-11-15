@@ -9,7 +9,9 @@ import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.Settings;
 import de.waterdu.atlantis.level.schematic.Schematics;
 import de.waterdu.atlantis.mod.Mods;
+import de.waterdu.atlantis.mod.version.UpdateChecker;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
+import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionCheck;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionStatus;
 import de.waterdu.atlantis.permission.AtlantisPermissionGroup;
 import de.waterdu.atlantis.permission.Permissions;
@@ -42,9 +44,9 @@ import net.minecraft.world.entity.Entity;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.Consumer;
 
 /**
  * Builds the {@code /atlantis} command, runs the version check of the mods and sends the Atlantis messages.
@@ -53,8 +55,12 @@ public class AtlantisCommand {
 
     private static final AtomicBoolean READY = new AtomicBoolean(false);
     private static final AtomicBoolean OUTDATED = new AtomicBoolean(false);
+    private static final AtomicBoolean SCHEDULED = new AtomicBoolean(false);
+    private static final long VERSION_CHECK_DELAY_SECONDS = 30;
+    private static final int MAX_CHANGES = 5;
+    private static final int MAX_CHANGE_LENGTH = 60;
     /**
-     * The ids of Pixelmon and the mods by Water. Empty until {@link #setup(Consumer)} runs.
+     * The ids of Pixelmon and the mods by Water. Empty until {@link #setup()} runs.
      */
     public static final List<String> ATLANTIS_MODS = new ArrayList<>();
 
@@ -71,19 +77,19 @@ public class AtlantisCommand {
     public static final String BLUE = "&#73DCFF";
 
     /**
-     * Shared component. The version check adds each mod to it about 30 seconds after startup. Do not modify it.
+     * Shared component. The version check adds each mod to it about 30 seconds after the server starts. Do not modify it.
      */
     public static final MutableComponent MODLIST = AtlantisCommand.PREFIX.compile().append(ChatFormatting.GRAY + "Mods: ");
     /**
-     * null until {@link #setup(Consumer)} runs.
+     * null until {@link #setup()} runs.
      */
     public static MutableComponent MESSAGE_A = null;
     /**
-     * null until {@link #setup(Consumer)} runs.
+     * null until {@link #setup()} runs.
      */
     public static MutableComponent MESSAGE_B = null;
     /**
-     * Shared component. The version check adds each outdated mod to it about 30 seconds after startup. Do not modify it.
+     * Shared component. The version check adds each outdated mod to it about 30 seconds after the server starts. Do not modify it.
      */
     public static final MutableComponent UPDATE = AtlantisCommand.PREFIX.compile().append(ChatFormatting.DARK_RED + "Out of date mods: ");
 
@@ -296,99 +302,167 @@ public class AtlantisCommand {
     }
 
     /**
-     * Registers the command and builds the messages. Then queues the version check, which runs 30 seconds later on
-     * {@link Atlantis#THREAD_POOL}. The check fills {@link #MODLIST} and {@link #UPDATE} and marks the command as
-     * ready.
-     *
-     * @param enqueue receives the task that schedules the version check
+     * Registers the command and builds the messages.
      */
-    public static void setup(Consumer<Runnable> enqueue) {
+    public static void setup() {
         CommandRegistry.register(AtlantisCommand::makeCommand);
         AtlantisCommand.buildMessages();
-        enqueue.accept(() -> Atlantis.THREAD_POOL.schedule(() -> {
-            var first = true;
-            for (var mod : Mods.modLoader().mods()) {
-                var component = Text.of(mod.displayName()).compile();
+    }
 
-                var version = mod.versionCheck().get();
+    /**
+     * Queues the version check of the mods, which runs 30 seconds later on {@link Atlantis#THREAD_POOL}. It waits up
+     * to 30 more seconds for the checks of {@link UpdateChecker}, then fills {@link #MODLIST} and {@link #UPDATE} and
+     * marks the command as ready. Calls after the first do nothing.
+     */
+    public static void scheduleVersionCheck() {
+        if (!AtlantisCommand.SCHEDULED.compareAndSet(false, true)) {
+            return;
+        }
+        Atlantis.THREAD_POOL.schedule(() -> UpdateChecker.all()
+                .completeOnTimeout(null, AtlantisCommand.VERSION_CHECK_DELAY_SECONDS, TimeUnit.SECONDS)
+                .thenRunAsync(AtlantisCommand::buildModList, Atlantis.THREAD_POOL.getPool()), AtlantisCommand.VERSION_CHECK_DELAY_SECONDS, TimeUnit.SECONDS);
+    }
 
-                var status = version.status();
-                var latest = version.target() == null ? "?" : version.target();
-                var tracker = mod.issueTracker();
+    /**
+     * Adds each mod to {@link #MODLIST}, and each outdated mod to {@link #UPDATE}, then marks the command as ready.
+     */
+    private static void buildModList() {
+        var first = true;
+        for (var mod : Mods.modLoader().mods()) {
+            var check = mod.versionCheck().get();
+            var component = AtlantisCommand.describe(mod, check);
 
-                var style = Style.EMPTY;
-                var hover = "";
-                if (tracker != null) {
-                    style = style.withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_URL, tracker));
-                    hover = "\n\n" + ChatFormatting.AQUA + "Click to open issue tracker";
+            if (AtlantisCommand.isOutdated(check.status())) {
+                if (AtlantisCommand.OUTDATED.get()) {
+                    AtlantisCommand.UPDATE.append(ChatFormatting.DARK_RED + ", ");
                 }
-
-                var outdated = false;
-
-                if (status == VersionStatus.UP_TO_DATE || status == VersionStatus.BETA) {
-                    latest = mod.version();
-
-                    var beta = status == VersionStatus.BETA ?
-                            ChatFormatting.LIGHT_PURPLE + "" + ChatFormatting.BOLD + "β" + ChatFormatting.RESET + ChatFormatting.LIGHT_PURPLE + " Up to date (beta)" :
-                            ChatFormatting.GREEN + "" + ChatFormatting.BOLD + "✓" + ChatFormatting.RESET + ChatFormatting.GREEN + " Up to date";
-                    style = style.withColor(ChatFormatting.GREEN);
-                    hover = ChatFormatting.GRAY + "Name: " + ChatFormatting.WHITE + mod.displayName() + "\n" +
-                            ChatFormatting.GRAY + "ID: " + ChatFormatting.WHITE + mod.id() + "\n\n" +
-                            ChatFormatting.GRAY + "Version: " + ChatFormatting.GREEN + latest + "\n" +
-                            ChatFormatting.GRAY + "Latest: " + ChatFormatting.WHITE + latest + "\n\n" +
-                            beta + hover;
-                } else if (status == VersionStatus.OUTDATED || status == VersionStatus.BETA_OUTDATED) {
-                    style = style.withColor(ChatFormatting.RED);
-                    hover = ChatFormatting.GRAY + "Name: " + ChatFormatting.WHITE + mod.displayName() + "\n" +
-                            ChatFormatting.GRAY + "ID: " + ChatFormatting.WHITE + mod.id() + "\n\n" +
-                            ChatFormatting.GRAY + "Version: " + ChatFormatting.RED + mod.version() + "\n" +
-                            ChatFormatting.GRAY + "Latest: " + ChatFormatting.WHITE + latest + "\n\n" +
-                            ChatFormatting.RED + ChatFormatting.BOLD + "✗" + ChatFormatting.RESET + ChatFormatting.RED + " Outdated" + (status == VersionStatus.BETA_OUTDATED ? " (beta)" : "") + hover;
-                    outdated = true;
-                } else if (status == VersionStatus.AHEAD) {
-                    style = style.withColor(ChatFormatting.GOLD);
-                    hover = ChatFormatting.GRAY + "Name: " + ChatFormatting.WHITE + mod.displayName() + "\n" +
-                            ChatFormatting.GRAY + "ID: " + ChatFormatting.WHITE + mod.id() + "\n\n" +
-                            ChatFormatting.GRAY + "Version: " + ChatFormatting.GOLD + mod.version() + "\n" +
-                            ChatFormatting.GRAY + "Latest: " + ChatFormatting.WHITE + latest + "\n\n" +
-                            ChatFormatting.GOLD + "★" + ChatFormatting.RESET + ChatFormatting.GOLD + " Ahead of latest" + hover;
-                } else if (status == VersionStatus.UNSUPPORTED) {
-                    style = style.withColor(ChatFormatting.YELLOW);
-                    hover = ChatFormatting.GRAY + "Name: " + ChatFormatting.WHITE + mod.displayName() + "\n" +
-                            ChatFormatting.GRAY + "ID: " + ChatFormatting.WHITE + mod.id() + "\n\n" +
-                            ChatFormatting.GRAY + "Version: " + ChatFormatting.WHITE + mod.version() + "\n\n" +
-                            ChatFormatting.GRAY + "Version checking is unavailable on Fabric" + hover;
-                } else {
-                    style = style.withColor(ChatFormatting.YELLOW);
-                    hover = ChatFormatting.GRAY + "Name: " + ChatFormatting.WHITE + mod.displayName() + "\n" +
-                            ChatFormatting.GRAY + "ID: " + ChatFormatting.WHITE + mod.id() + "\n\n" +
-                            ChatFormatting.GRAY + "Version: " + ChatFormatting.YELLOW + mod.version() + "\n" +
-                            ChatFormatting.GRAY + "Latest: " + ChatFormatting.WHITE + latest + "\n\n" +
-                            ChatFormatting.RED + ChatFormatting.BOLD + "▲" + ChatFormatting.RESET + ChatFormatting.RED + " Failed to fetch info" + hover;
-                }
-
-                style = style.withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.literal(hover)));
-
-                component.setStyle(style);
-
-                if (outdated) {
-                    if (AtlantisCommand.OUTDATED.get()) {
-                        AtlantisCommand.UPDATE.append(ChatFormatting.DARK_RED + ", ");
-                    }
-                    AtlantisCommand.UPDATE.append(component);
-                    AtlantisCommand.OUTDATED.set(true);
-                }
-
-                if (!first) {
-                    AtlantisCommand.MODLIST.append(ChatFormatting.GRAY + ", ");
-                }
-                AtlantisCommand.MODLIST.append(component);
-                first = false;
+                AtlantisCommand.UPDATE.append(component);
+                AtlantisCommand.OUTDATED.set(true);
             }
 
-            AtlantisLogger.info("Atlantis is ready.");
-            AtlantisCommand.READY.set(true);
-        }, 30, TimeUnit.SECONDS));
+            if (!first) {
+                AtlantisCommand.MODLIST.append(ChatFormatting.GRAY + ", ");
+            }
+            AtlantisCommand.MODLIST.append(component);
+            first = false;
+        }
+
+        AtlantisLogger.info("Atlantis is ready.");
+        AtlantisCommand.READY.set(true);
+    }
+
+    /**
+     * Builds the name of the mod, colored by the result of its version check. Its hover text shows the versions,
+     * the homepage and, for an outdated mod, the changes. A click opens the homepage of an outdated mod, otherwise
+     * the issue tracker.
+     *
+     * @param mod the mod
+     * @param check the result of the version check of the mod
+     * @return the component with the name of the mod
+     */
+    private static MutableComponent describe(ModInfo mod, VersionCheck check) {
+        var status = check.status();
+        var latest = check.target() == null ? "?" : check.target();
+        var color = ChatFormatting.YELLOW;
+        var versionColor = ChatFormatting.YELLOW;
+        String result;
+        switch (status) {
+            case UP_TO_DATE, BETA -> {
+                color = ChatFormatting.GREEN;
+                versionColor = ChatFormatting.GREEN;
+                latest = mod.version();
+                result = status == VersionStatus.BETA ?
+                        ChatFormatting.LIGHT_PURPLE + "" + ChatFormatting.BOLD + "β" + ChatFormatting.RESET + ChatFormatting.LIGHT_PURPLE + " Up to date (beta)" :
+                        ChatFormatting.GREEN + "" + ChatFormatting.BOLD + "✓" + ChatFormatting.RESET + ChatFormatting.GREEN + " Up to date";
+            }
+            case OUTDATED, BETA_OUTDATED -> {
+                color = ChatFormatting.RED;
+                versionColor = ChatFormatting.RED;
+                result = ChatFormatting.RED + "" + ChatFormatting.BOLD + "✗" + ChatFormatting.RESET + ChatFormatting.RED + " Outdated" + (status == VersionStatus.BETA_OUTDATED ? " (beta)" : "");
+            }
+            case AHEAD -> {
+                color = ChatFormatting.GOLD;
+                versionColor = ChatFormatting.GOLD;
+                result = ChatFormatting.GOLD + "★" + ChatFormatting.RESET + ChatFormatting.GOLD + " Ahead of latest";
+            }
+            case PENDING -> result = ChatFormatting.YELLOW + "" + ChatFormatting.BOLD + "…" + ChatFormatting.RESET + ChatFormatting.YELLOW + " Checking for updates";
+            case UNSUPPORTED -> {
+                versionColor = ChatFormatting.WHITE;
+                result = ChatFormatting.GRAY + "Version checking is disabled";
+            }
+            case NO_URL -> {
+                versionColor = ChatFormatting.WHITE;
+                result = ChatFormatting.GRAY + "This mod has no update URL";
+            }
+            default -> result = ChatFormatting.RED + "" + ChatFormatting.BOLD + "▲" + ChatFormatting.RESET + ChatFormatting.RED + " Failed to fetch info";
+        }
+
+        var hover = new StringBuilder()
+                .append(ChatFormatting.GRAY).append("Name: ").append(ChatFormatting.WHITE).append(mod.displayName()).append('\n')
+                .append(ChatFormatting.GRAY).append("ID: ").append(ChatFormatting.WHITE).append(mod.id()).append("\n\n")
+                .append(ChatFormatting.GRAY).append("Version: ").append(versionColor).append(mod.version());
+        if (status != VersionStatus.UNSUPPORTED && status != VersionStatus.NO_URL) {
+            hover.append('\n').append(ChatFormatting.GRAY).append("Latest: ").append(ChatFormatting.WHITE).append(latest);
+        }
+        if (check.homepage() != null) {
+            hover.append('\n').append(ChatFormatting.GRAY).append("Homepage: ").append(ChatFormatting.WHITE).append(check.homepage());
+        }
+        hover.append("\n\n").append(result);
+
+        var outdated = AtlantisCommand.isOutdated(status);
+        if (outdated && !check.changes().isEmpty()) {
+            AtlantisCommand.appendChanges(hover, check.changes());
+        }
+
+        var style = Style.EMPTY.withColor(color);
+        if (outdated && check.homepage() != null) {
+            style = style.withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_URL, check.homepage()));
+            hover.append("\n\n").append(ChatFormatting.AQUA).append("Click to open homepage");
+        } else if (mod.issueTracker() != null) {
+            style = style.withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_URL, mod.issueTracker()));
+            hover.append("\n\n").append(ChatFormatting.AQUA).append("Click to open issue tracker");
+        }
+        style = style.withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.literal(hover.toString())));
+
+        var component = Text.of(mod.displayName()).compile();
+        component.setStyle(style);
+        return component;
+    }
+
+    /**
+     * Adds the newest changes to the hover text, each shortened to its first line.
+     *
+     * @param hover the hover text
+     * @param changes the changelog of each version, oldest first
+     */
+    private static void appendChanges(StringBuilder hover, Map<String, String> changes) {
+        hover.append("\n\n").append(ChatFormatting.GRAY).append("Changes:");
+
+        var entries = new ArrayList<>(changes.entrySet());
+        var skipped = Math.max(0, entries.size() - AtlantisCommand.MAX_CHANGES);
+
+        for (var entry : entries.subList(skipped, entries.size())) {
+            var text = entry.getValue().strip().lines().findFirst().orElse("");
+            if (text.length() > AtlantisCommand.MAX_CHANGE_LENGTH) {
+                text = text.substring(0, AtlantisCommand.MAX_CHANGE_LENGTH - 1) + "…";
+            }
+            hover.append('\n').append(ChatFormatting.WHITE).append(entry.getKey());
+            if (!text.isEmpty()) {
+                hover.append(ChatFormatting.GRAY).append(": ").append(text);
+            }
+        }
+
+        if (skipped > 0) {
+            hover.append('\n').append(ChatFormatting.GRAY).append("and ").append(skipped).append(" older");
+        }
+    }
+
+    /**
+     * @param status the result of a version check
+     * @return {@code true} if the status is {@link VersionStatus#OUTDATED} or {@link VersionStatus#BETA_OUTDATED}
+     */
+    private static boolean isOutdated(VersionStatus status) {
+        return status == VersionStatus.OUTDATED || status == VersionStatus.BETA_OUTDATED;
     }
 
     /**
@@ -462,7 +536,7 @@ public class AtlantisCommand {
     }
 
     /**
-     * @return {@code true} after the version check is done, about 30 seconds after startup
+     * @return {@code true} after the version check is done, about 30 seconds after the server starts
      */
     public static boolean isReady() {
         return AtlantisCommand.READY.get();
