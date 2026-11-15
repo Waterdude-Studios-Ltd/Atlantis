@@ -19,3 +19,7 @@ dependencies {
     implementation("org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.20-Beta1")
     implementation("com.github.mwiede:jsch:0.2.16")
 }
+
+sourceSets.main {
+    kotlin.srcDir("../tine-gradle/src/shared/kotlin")
+}

@@ -1,3 +1,6 @@
+import de.waterdu.atlantis.tine.gradle.remote.SftpTask
+import de.waterdu.atlantis.tine.gradle.remote.mkdirs
+import de.waterdu.atlantis.tine.gradle.remote.read
 import groovy.xml.XmlParser
 import groovy.xml.XmlUtil
 import org.gradle.api.GradleException

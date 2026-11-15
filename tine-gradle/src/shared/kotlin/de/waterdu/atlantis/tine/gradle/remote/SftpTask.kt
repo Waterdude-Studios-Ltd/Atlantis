@@ -1,3 +1,5 @@
+package de.waterdu.atlantis.tine.gradle.remote
+
 import com.jcraft.jsch.ChannelSftp
 import com.jcraft.jsch.JSch
 import com.jcraft.jsch.SftpException
@@ -5,29 +7,55 @@ import org.gradle.api.DefaultTask
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.Internal
+import org.gradle.work.DisableCachingByDefault
 import java.io.File
 
 /**
- * Base for tasks that work on the Waterdude maven over SFTP with password authentication. The server's host key must
- * already be in the global 'known_hosts' file.
+ * Base for tasks that work on a server over SFTP with password authentication. The server's host key must already be
+ * in the global `known_hosts` file.
+ *
+ * Atlantis' build and the Tine plugin share this class. Atlantis' `buildSrc` compiles it from the `tine-gradle`
+ * sources.
  */
+@DisableCachingByDefault(because = "Works on a remote server")
 abstract class SftpTask : DefaultTask() {
 
+    /**
+     * The host name of the SFTP server.
+     */
     @get:Input
     abstract val host: Property<String>
 
+    /**
+     * The port of the SFTP server.
+     */
     @get:Input
     abstract val port: Property<Int>
 
+    /**
+     * The user name to log in with.
+     */
     @get:Input
     abstract val user: Property<String>
 
+    /**
+     * The password to log in with. It is not an input, so it does not go into the task's fingerprint.
+     */
     @get:Internal
     abstract val password: Property<String>
 
+    /**
+     * Whether the task only reads the server and writes nothing.
+     */
     @get:Input
     abstract val dryRun: Property<Boolean>
 
+    /**
+     * Opens an SFTP session, runs [action] with it and closes the session.
+     *
+     * @param action the action to run with the connected channel
+     * @return the result of [action]
+     */
     protected fun <T> withSftp(action: (ChannelSftp) -> T): T {
         val session = JSch().apply {
             setKnownHosts(File(System.getProperty("user.home"), ".ssh/known_hosts").path)
@@ -52,12 +80,23 @@ abstract class SftpTask : DefaultTask() {
     }
 }
 
+/**
+ * Reads a remote text file.
+ *
+ * @param path the remote path of the file
+ * @return the content of the file, or `null` if it does not exist
+ */
 fun ChannelSftp.read(path: String): String? = try {
     get(path).use { it.readBytes().decodeToString() }
 } catch (e: SftpException) {
     if (e.id == ChannelSftp.SSH_FX_NO_SUCH_FILE) null else throw e
 }
 
+/**
+ * Makes a remote directory and each missing parent directory.
+ *
+ * @param path the remote path of the directory
+ */
 fun ChannelSftp.mkdirs(path: String) {
     var current = if (path.startsWith("/")) "" else "."
     for (part in path.split('/').filter { it.isNotEmpty() }) {
@@ -71,6 +110,12 @@ fun ChannelSftp.mkdirs(path: String) {
     }
 }
 
+/**
+ * Lists a remote directory, without the `.` and `..` entries.
+ *
+ * @param path the remote path of the directory
+ * @return the entries of the directory, or an empty list if it does not exist
+ */
 fun ChannelSftp.list(path: String): List<ChannelSftp.LsEntry> = try {
     ls(path).filterIsInstance<ChannelSftp.LsEntry>().filter { it.filename != "." && it.filename != ".." }
 } catch (e: SftpException) {
