@@ -18,6 +18,7 @@ import de.waterdu.atlantis.gametest.loader.ModLoaderDelegateGameTest;
 import de.waterdu.atlantis.gametest.occasion.OccasionGameTest;
 import de.waterdu.atlantis.gametest.permission.PermissionsGameTest;
 import de.waterdu.atlantis.gametest.registry.RegistryExtGameTest;
+import de.waterdu.atlantis.gametest.trident.TridentGameTest;
 import de.waterdu.atlantis.gametest.ui.AtlantisUIGameTest;
 import de.waterdu.atlantis.gametest.util.ItemUtilsGameTest;
 import de.waterdu.atlantis.gametest.util.LevelUtilsGameTest;
@@ -65,7 +66,8 @@ public final class AtlantisGameTests {
             ServerUtilsGameTest.class,
             SettingsGameTest.class,
             LevelUtilsGameTest.class,
-            PlayerDataGameTest.class
+            PlayerDataGameTest.class,
+            TridentGameTest.class
     );
 
     /**

@@ -188,6 +188,30 @@ val gametest: SourceSet = sourceSets.create("gametest") {
     runtimeClasspath += main.runtimeClasspath + main.output
 }
 
+val tineFixtureSources = rootProject.file("common/src/gametest/fixtures")
+val tineFixtureResources = layout.buildDirectory.dir("generated/tineFixtures")
+val tineFixtureJars = listOf("v1", "v2", "schema").map { variant ->
+    val taskSuffix = variant.replaceFirstChar { it.uppercase() }
+    val compileFixture = tasks.register<JavaCompile>("compileTineFixture$taskSuffix") {
+        description = "Compiles the $variant variant of the Trident GameTest fixture Tine"
+        source(tineFixtureSources.resolve("$variant/java"))
+        classpath = sourceSets.main.get().compileClasspath + sourceSets.main.get().output
+        destinationDirectory = layout.buildDirectory.dir("tineFixtures/classes/$variant")
+        options.release = 21
+        options.annotationProcessorPath = files()
+        options.compilerArgs.add("-proc:none")
+    }
+    tasks.register<Jar>("tineFixtureJar$taskSuffix") {
+        description = "Packs the $variant variant of the Trident GameTest fixture Tine"
+        from(compileFixture.flatMap { it.destinationDirectory })
+        from(tineFixtureSources.resolve("$variant/resources"))
+        archiveFileName = "trident-fixture-$variant.jar"
+        destinationDirectory = tineFixtureResources.map { it.dir("trident-fixtures") }
+        isPreserveFileTimestamps = false
+        isReproducibleFileOrder = true
+    }
+}
+
 val commonJava: Configuration by configurations.creating {
     isCanBeResolved = false
     isCanBeConsumed = true
@@ -223,5 +247,6 @@ artifacts {
         gametest.resources.sourceDirectories.files.forEach {
             add(commonGametestResources.name, it)
         }
+        add(commonGametestResources.name, tineFixtureResources) { builtBy(tineFixtureJars) }
     }
 }
