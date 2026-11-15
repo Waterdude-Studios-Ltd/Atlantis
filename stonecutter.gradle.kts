@@ -1,3 +1,5 @@
+import de.waterdu.atlantis.tine.gradle.remote.SftpTask
+
 plugins {
     id("dev.kikugie.stonecutter")
 }

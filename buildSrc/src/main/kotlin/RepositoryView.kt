@@ -1,4 +1,6 @@
 import com.jcraft.jsch.ChannelSftp
+import de.waterdu.atlantis.tine.gradle.remote.list
+import de.waterdu.atlantis.tine.gradle.remote.read
 import java.io.File
 
 interface RepositoryView {
