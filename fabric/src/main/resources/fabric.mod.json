@@ -35,6 +35,7 @@
     "java": ">=${javaVersion}"
   },
   "custom": {
+    "atlantis:updates_url": "${modUpdatesUrl}",
     "loom:injected_interfaces": {
       "net/minecraft/world/entity/player/Player": [
         "de/waterdu/atlantis/ext/player/PlayerExt",
