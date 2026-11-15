@@ -7,12 +7,14 @@ import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.meta.PageEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
+import de.waterdu.atlantis.trident.TineOwnership;
 import de.waterdu.atlantis.ui.internal.AtlantisContainerMenuInternal;
 import de.waterdu.atlantis.ui.internal.AtlantisInventoryInternal;
 import de.waterdu.atlantis.ui.internal.Buttons;
 import de.waterdu.atlantis.ui.internal.InventoryListener;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import net.minecraft.network.protocol.game.ClientboundContainerClosePacket;
 import net.minecraft.network.protocol.game.ClientboundContainerSetDataPacket;
 import net.minecraft.network.protocol.game.ClientboundOpenScreenPacket;
 import net.minecraft.server.level.ServerPlayer;
@@ -49,6 +51,115 @@ public final class AtlantisUI {
 
     private AtlantisUI() {
         ExceptionUtils.throwCannotInstantiateClassException();
+    }
+
+    /**
+     * Closes every open page of the Tine at once, and drops the pages of the Tine that wait to open. A page belongs
+     * to the Tine if the Tine owns the page class, or a click handler, click guard or update task of one of its
+     * buttons. Call it on the server thread, before the teardown of the Tine.
+     *
+     * @param tineId the ID of the Tine
+     * @return the number of closed and dropped pages
+     */
+    public static int closeOwnedBy(String tineId) {
+        var count = 0;
+        var iterator = AtlantisUI.FUTURE_OPEN.entrySet().iterator();
+        while (iterator.hasNext()) {
+            var page = iterator.next().getValue();
+            if (!page.closureMarker() && AtlantisUI.isOwnedBy(tineId, page, null)) {
+                iterator.remove();
+                count++;
+            }
+        }
+
+        var server = Mods.modLoader().server();
+        if (server == null) {
+            return count;
+        }
+        for (var player : server.getPlayerList().getPlayers()) {
+            var container = AtlantisUI.currentContainer(player);
+            if (container == null) {
+                continue;
+            }
+            var inventory = container.atlantisInventory();
+            if (AtlantisUI.isOwnedBy(tineId, inventory.page(), inventory.buttons())) {
+                var windowId = player.containerMenu == null ? 0 : player.containerMenu.containerId;
+                player.closeContainer();
+                player.connection.send(new ClientboundContainerClosePacket(windowId));
+                player.getInventory().setChanged();
+                AtlantisUI.LOCKED.remove(player.getUUID());
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * Counts the open pages of the Tine and the pages of the Tine that wait to open.
+     *
+     * @param tineId the ID of the Tine
+     * @return the number of pages of the Tine
+     */
+    public static int countOwnedBy(String tineId) {
+        var count = 0;
+        for (var page : AtlantisUI.FUTURE_OPEN.values()) {
+            if (!page.closureMarker() && AtlantisUI.isOwnedBy(tineId, page, null)) {
+                count++;
+            }
+        }
+        var server = Mods.modLoader().server();
+        if (server != null) {
+            for (var player : server.getPlayerList().getPlayers()) {
+                var container = AtlantisUI.currentContainer(player);
+                if (container != null && AtlantisUI.isOwnedBy(tineId, container.atlantisInventory().page(), container.atlantisInventory().buttons())) {
+                    count++;
+                }
+            }
+        }
+        return count;
+    }
+
+    /**
+     * Checks if the page or its buttons belong to the Tine.
+     *
+     * @param tineId the ID of the Tine
+     * @param page the page
+     * @param buttons the buttons of the page, or {@code null} to check only the page
+     * @return {@code true} if the Tine owns the page class, or a handler, guard or update task of a button
+     */
+    private static boolean isOwnedBy(String tineId, Page page, @Nullable Buttons buttons) {
+        if (AtlantisUI.isOwned(tineId, page)) {
+            return true;
+        }
+        if (buttons == null) {
+            return false;
+        }
+        var owned = new AtomicBoolean(false);
+        buttons.forEachButton(0, (counter, button, group, pageId) -> {
+            if (button != null && !owned.get()) {
+                for (var task : button.onClickTasks()) {
+                    if (AtlantisUI.isOwned(tineId, task.handler()) || AtlantisUI.isOwned(tineId, task.guard())) {
+                        owned.set(true);
+                    }
+                }
+                for (var task : button.updateTasks()) {
+                    if (AtlantisUI.isOwned(tineId, task) || AtlantisUI.isOwned(tineId, task.task())) {
+                        owned.set(true);
+                    }
+                }
+            }
+            return counter + 1;
+        });
+        return owned.get();
+    }
+
+    /**
+     * @param tineId the ID of the Tine
+     * @param object the object, or {@code null}
+     * @return {@code true} if the Tine owns the class of the object
+     */
+    private static boolean isOwned(String tineId, @Nullable Object object) {
+        return object != null && TineOwnership.ownerOfObject(object).map(tineId::equals).orElse(false);
     }
 
     /**

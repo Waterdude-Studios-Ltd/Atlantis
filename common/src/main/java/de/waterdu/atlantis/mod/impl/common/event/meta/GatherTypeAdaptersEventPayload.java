@@ -2,8 +2,10 @@ package de.waterdu.atlantis.mod.impl.common.event.meta;
 
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.EventPayload;
+import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.mod.wrapper.pokemon.pokemon.properties.stats.UEVs;
+import de.waterdu.atlantis.trident.TineOwnership;
 import de.waterdu.atlantis.util.config.Key;
 
 import java.lang.reflect.Type;
@@ -16,6 +18,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class GatherTypeAdaptersEventPayload implements EventPayload {
 
     private final Map<Type, Object> typeAdapters = new ConcurrentHashMap<>();
+    private final Map<Type, String> owners = new ConcurrentHashMap<>();
 
     /**
      * @return {@link UEvent#GATHER_TYPE_ADAPTERS}
@@ -31,6 +34,7 @@ public class GatherTypeAdaptersEventPayload implements EventPayload {
      */
     public void addTypeAdapter(Type adapterType, Object adapter) {
         this.typeAdapters.put(adapterType, adapter);
+        TineOwnership.callerTine().ifPresentOrElse(owner -> this.owners.put(adapterType, owner), () -> this.owners.remove(adapterType));
     }
 
     /**
@@ -53,5 +57,34 @@ public class GatherTypeAdaptersEventPayload implements EventPayload {
      */
     public static void retrieve(Map<Type, Object> dest) {
         dest.putAll(Mods.modLoader().event(UEvent.GATHER_TYPE_ADAPTERS).emit(new GatherTypeAdaptersEventPayload()).typeAdapters);
+    }
+
+    /**
+     * Fires the event, puts the gathered adapters into {@code dest}, and puts the Tine that added each adapter into
+     * {@code owners}. Adapters that no Tine added have no owner.
+     *
+     * @param dest receives the adapters by type
+     * @param owners receives the ID of the Tine that added the adapter, by type
+     */
+    public static void retrieve(Map<Type, Object> dest, Map<Type, String> owners) {
+        var payload = Mods.modLoader().event(UEvent.GATHER_TYPE_ADAPTERS).emit(new GatherTypeAdaptersEventPayload());
+        dest.putAll(payload.typeAdapters);
+        payload.typeAdapters.keySet().forEach(owners::remove);
+        owners.putAll(payload.owners);
+    }
+
+    /**
+     * Fires the event only to the listeners of the Tine, for example after a reinitialize, and puts the gathered
+     * adapters into {@code dest} and the owner of each adapter into {@code owners}.
+     *
+     * @param tineId the ID of the Tine
+     * @param dest receives the adapters by type
+     * @param owners receives the ID of the Tine that added the adapter, by type
+     */
+    public static void retrieveFor(String tineId, Map<Type, Object> dest, Map<Type, String> owners) {
+        var payload = TineOwnership.runAs(tineId, () -> ListenerEvent.of(UEvent.GATHER_TYPE_ADAPTERS).emitTo(tineId, new GatherTypeAdaptersEventPayload()));
+        dest.putAll(payload.typeAdapters);
+        payload.typeAdapters.keySet().forEach(owners::remove);
+        owners.putAll(payload.owners);
     }
 }

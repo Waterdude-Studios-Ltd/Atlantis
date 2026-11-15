@@ -11,7 +11,9 @@ import de.waterdu.atlantis.mod.version.UpdateChecker;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionCheck;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionStatus;
 import de.waterdu.atlantis.mod.wrapper.modloader.permission.UPermissionNode;
+import de.waterdu.atlantis.trident.TineOwnership;
 import de.waterdu.atlantis.trident.Trident;
+import de.waterdu.atlantis.trident.TridentLogger;
 import de.waterdu.atlantis.permission.Permissions;
 import de.waterdu.atlantis.util.server.CommandRegistry;
 import net.minecraft.core.BlockPos;
@@ -450,6 +452,9 @@ public class NeoForgeProxy implements ModLoaderDelegate {
      */
     @Override
     public UPermissionNode<?, Boolean> createBooleanNode(String namespace, String path, Predicate<@Nullable ServerPlayer> defaultResolver) {
+        if (!this.registeredNodes.isEmpty()) {
+            TineOwnership.callerTine().ifPresent(owner -> TridentLogger.warn("Tine {} created the permission node {}.{} after the permission nodes were registered. NeoForge cannot register it, so it uses its default value", owner, namespace, path));
+        }
         return new NeoForgePermissionNode<>(new PermissionNode<>(
                 namespace,
                 path,

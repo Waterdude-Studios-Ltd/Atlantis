@@ -2,8 +2,12 @@ package de.waterdu.atlantis.mod.wrapper.modloader.event;
 
 import de.waterdu.atlantis.mod.impl.common.event.Cancellable;
 import de.waterdu.atlantis.mod.impl.common.event.EventPayload;
+import de.waterdu.atlantis.trident.TineContext;
+import de.waterdu.atlantis.trident.TineOwnership;
+import de.waterdu.atlantis.trident.TineRegistries;
 import de.waterdu.atlantis.util.config.Key;
 import net.minecraft.world.InteractionResult;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -28,6 +32,107 @@ class ListenerEventTest {
      */
     private static <P extends EventPayload> Key<UEvent<P>> freshKey() {
         return Key.of("atlantis_test", "event/" + UUID.randomUUID());
+    }
+
+    /**
+     * Removes the Tine contexts, owners and restart marks that a test made.
+     */
+    @AfterEach
+    void clearTineState() {
+        TineContext.clearForTesting();
+        TineOwnership.clearForTesting();
+        TineRegistries.clearForTesting();
+    }
+
+    /**
+     * Checks that {@link ListenerEvent#unlisten(String)} removes only the listeners of the Tine.
+     */
+    @Test
+    void unlistenRemovesOnlyListenersOfTheTine() {
+        Key<UEvent<Plain>> key = freshKey();
+        var event = ListenerEvent.of(key);
+        var order = new ArrayList<String>();
+        event.listen(__ -> pass(order, "atlantis"));
+        TineOwnership.runAs("tine_a", () -> event.listen(__ -> pass(order, "a")));
+        TineOwnership.runAs("tine_b", () -> event.listen(__ -> pass(order, "b")));
+
+        assertThat(event.countOwnedBy("tine_a")).isEqualTo(1);
+        assertThat(event.unlisten("tine_a")).isEqualTo(1);
+        event.emit(new Plain(key));
+
+        assertThat(order).containsExactly("atlantis", "b");
+        assertThat(event.countOwnedBy("tine_a")).isZero();
+    }
+
+    /**
+     * Checks that {@link ListenerEvent#emitTo(String, EventPayload)} calls only the listeners of the Tine, in priority
+     * order.
+     */
+    @Test
+    void emitToCallsOnlyListenersOfTheTine() {
+        Key<UEvent<Plain>> key = freshKey();
+        var event = ListenerEvent.of(key);
+        var order = new ArrayList<String>();
+        event.listen(UEvent.Priority.HIGHEST, __ -> pass(order, "atlantis"));
+        TineOwnership.runAs("tine_a", () -> {
+            event.listen(UEvent.Priority.LOW, __ -> pass(order, "a-low"));
+            event.listen(UEvent.Priority.HIGH, __ -> pass(order, "a-high"));
+        });
+        TineOwnership.runAs("tine_b", () -> event.listen(__ -> pass(order, "b")));
+
+        event.emitTo("tine_a", new Plain(key));
+
+        assertThat(order).containsExactly("a-high", "a-low");
+    }
+
+    /**
+     * Checks that the teardown of the {@link TineContext} of a Tine removes its listeners from every event.
+     */
+    @Test
+    void teardownRemovesListenersOfTheTine() {
+        Key<UEvent<Plain>> first = freshKey();
+        Key<UEvent<Plain>> second = freshKey();
+        var order = new ArrayList<String>();
+        TineOwnership.runAs("tine_a", () -> {
+            ListenerEvent.of(first).listen(__ -> pass(order, "first"));
+            ListenerEvent.of(second).listen(__ -> pass(order, "second"));
+        });
+
+        assertThat(ListenerEvent.countAllOwnedBy("tine_a")).isEqualTo(2);
+        assertThat(TineContext.of("tine_a").teardown()).isZero();
+        ListenerEvent.of(first).emit(new Plain(first));
+        ListenerEvent.of(second).emit(new Plain(second));
+
+        assertThat(order).isEmpty();
+        assertThat(ListenerEvent.countAllOwnedBy("tine_a")).isZero();
+    }
+
+    /**
+     * Checks that {@link ListenerEvent#unlistenAll(String)} removes the listeners of the Tine from every event.
+     */
+    @Test
+    void unlistenAllRemovesListenersFromEveryEvent() {
+        Key<UEvent<Plain>> first = freshKey();
+        Key<UEvent<Plain>> second = freshKey();
+        TineOwnership.runAs("tine_c", () -> {
+            ListenerEvent.of(first).listen(__ -> InteractionResult.PASS);
+            ListenerEvent.of(second).listen(__ -> InteractionResult.PASS);
+        });
+
+        assertThat(ListenerEvent.unlistenAll("tine_c")).isEqualTo(2);
+        assertThat(ListenerEvent.countAllOwnedBy("tine_c")).isZero();
+    }
+
+    /**
+     * Checks that a Tine that listens to registry injection needs a restart to reload.
+     */
+    @Test
+    void registryInjectListenerMarksRestartRequired() {
+        TineOwnership.runAs("tine_r", () -> ListenerEvent.of(UEvent.REGISTRY_INJECT).listen(__ -> InteractionResult.PASS));
+
+        assertThat(TineRegistries.restartRequiredReason("tine_r")).isPresent();
+        assertThat(TineRegistries.restartRequiredReason("tine_other")).isEmpty();
+        ListenerEvent.unlistenAll("tine_r");
     }
 
     /**

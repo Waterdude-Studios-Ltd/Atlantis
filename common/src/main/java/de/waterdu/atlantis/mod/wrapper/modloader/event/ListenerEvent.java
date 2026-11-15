@@ -5,12 +5,17 @@ import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.mod.impl.common.event.Cancellable;
 import de.waterdu.atlantis.mod.impl.common.event.EventPayload;
 import de.waterdu.atlantis.mod.object.ModObjectKey;
+import de.waterdu.atlantis.trident.TineContext;
+import de.waterdu.atlantis.trident.TineOwnership;
+import de.waterdu.atlantis.trident.TineRegistries;
 import de.waterdu.atlantis.util.config.Key;
 import net.minecraft.world.InteractionResult;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
@@ -67,8 +72,88 @@ public final class ListenerEvent<Payload extends EventPayload> extends UEvent<Pa
      */
     @Override
     public Payload emit(Payload payload) {
+        return this.emit(null, payload);
+    }
+
+    /**
+     * Calls only the listeners that the Tine added, in priority order. Trident uses it to replay the lifecycle events
+     * that a Tine missed after a reinitialize. Cancellation works as in {@link #emit(EventPayload)}.
+     *
+     * @param owner the ID of the Tine
+     * @param payload the payload to give to the listeners
+     * @return the same payload
+     */
+    public Payload emitTo(String owner, Payload payload) {
+        return this.emit(Objects.requireNonNull(owner), payload);
+    }
+
+    /**
+     * Removes all listeners that the Tine added.
+     *
+     * @param owner the ID of the Tine
+     * @return the number of removed listeners
+     */
+    public synchronized int unlisten(String owner) {
+        var before = this.listeners.size();
+        this.listeners.removeIf(listener -> owner.equals(listener.owner()));
+        return before - this.listeners.size();
+    }
+
+    /**
+     * @param owner the ID of the Tine
+     * @return the number of listeners of this event that the Tine added
+     */
+    public int countOwnedBy(String owner) {
+        var count = 0;
+        for (var listener : this.listeners) {
+            if (owner.equals(listener.owner())) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * Removes the listeners that the Tine added from all events.
+     *
+     * @param owner the ID of the Tine
+     * @return the number of removed listeners
+     */
+    public static int unlistenAll(String owner) {
+        var count = 0;
+        for (var event : EVENTS.values()) {
+            count += event.unlisten(owner);
+        }
+        return count;
+    }
+
+    /**
+     * Counts the listeners that the Tine added to all events.
+     *
+     * @param owner the ID of the Tine
+     * @return the number of listeners of the Tine
+     */
+    public static int countAllOwnedBy(String owner) {
+        var count = 0;
+        for (var event : EVENTS.values()) {
+            count += event.countOwnedBy(owner);
+        }
+        return count;
+    }
+
+    /**
+     * Calls the listeners of the owner, or all listeners if the owner is {@code null}.
+     *
+     * @param owner the ID of the Tine whose listeners to call, or {@code null} for all listeners
+     * @param payload the payload to give to the listeners
+     * @return the same payload
+     */
+    private Payload emit(@Nullable String owner, Payload payload) {
         var cancellable = payload instanceof Cancellable it ? it : null;
         for (var listener : this.listeners) {
+            if (owner != null && !owner.equals(listener.owner())) {
+                continue;
+            }
             if (cancellable != null && cancellable.cancelled()) {
                 break;
             }
@@ -81,23 +166,62 @@ public final class ListenerEvent<Payload extends EventPayload> extends UEvent<Pa
 
     /**
      * Adds the listener and sorts the list by priority. The sort is stable, so listeners with the same priority keep
-     * the order that they were added in.
+     * the order that they were added in. If a Tine adds the listener, the listener belongs to the Tine, and the
+     * teardown of the Tine removes it.
      *
      * @param priority the priority of the listener
      * @param handler the handler to call when the event is emitted
      */
     @Override
-    public synchronized void listen(Priority priority, Function<Payload, InteractionResult> handler) {
-        this.listeners.add(new Listener<>(priority, handler));
-        this.listeners.sort(Comparator.comparing(Listener::priority));
+    public void listen(Priority priority, Function<Payload, InteractionResult> handler) {
+        var owner = TineOwnership.callerTine().orElse(null);
+        var listener = new Listener<>(priority, handler, owner);
+        synchronized (this) {
+            this.listeners.add(listener);
+            this.listeners.sort(Comparator.comparing(Listener::priority));
+        }
+        if (owner != null) {
+            TineContext.of(owner).record(() -> this.remove(listener));
+            if (UEvent.REGISTRY_INJECT.equals(this.eventType())) {
+                TineRegistries.markRestartRequired(owner, "listens to registry injection");
+            }
+        }
     }
 
     /**
-     * Holds one listener of the event.
+     * Removes the listener.
+     *
+     * @param listener the listener to remove
+     */
+    private synchronized void remove(Listener<Payload> listener) {
+        this.listeners.remove(listener);
+    }
+
+    /**
+     * Holds one listener of the event. Two listeners are equal only if they are the same object.
      *
      * @param priority the priority of the listener
      * @param handler the handler to call when the event is emitted
+     * @param owner the ID of the Tine that added the listener, or {@code null} if no Tine added it
      * @param <Payload> the type of the event payload
      */
-    private record Listener<Payload>(Priority priority, Function<Payload, InteractionResult> handler) {}
+    private record Listener<Payload>(Priority priority, Function<Payload, InteractionResult> handler, @Nullable String owner) {
+
+        /**
+         * @param other the other object
+         * @return {@code true} only if the other object is this listener
+         */
+        @Override
+        public boolean equals(Object other) {
+            return this == other;
+        }
+
+        /**
+         * @return the identity hash code of this listener
+         */
+        @Override
+        public int hashCode() {
+            return System.identityHashCode(this);
+        }
+    }
 }

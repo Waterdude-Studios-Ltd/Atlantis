@@ -13,6 +13,8 @@ import de.waterdu.atlantis.file.auto.NoConfiguration;
 import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.file.storage.Flatfile;
 import de.waterdu.atlantis.file.storage.Storage;
+import de.waterdu.atlantis.trident.TineOwnership;
+import de.waterdu.atlantis.trident.TridentLogger;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapped;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
 import de.waterdu.atlantis.util.bootstrap.Entrypoint;
@@ -23,10 +25,19 @@ import java.lang.annotation.Annotation;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 
@@ -47,7 +58,9 @@ public final class AtlantisConfigFinder {
     private static final Supplier<Storage> DEFAULT_STORAGE = Flatfile::new;
     private static final Map<String, List<ConfigurationInstance<? extends Configuration>>> INSTANCES = new HashMap<>();
     private static final Map<String, List<ConfigurationInstance<? extends Configuration>>> BACKUP_INSTANCES = new HashMap<>();
+    private static final Map<String, Set<Class<?>>> TINE_CLASSES = new ConcurrentHashMap<>();
     private static final AtomicBoolean FOUND = new AtomicBoolean(false);
+    private static final long SAVE_TIMEOUT_SECONDS = 10L;
 
     private AtlantisConfigFinder() {
         ExceptionUtils.throwCannotInstantiateClassException();
@@ -80,6 +93,7 @@ public final class AtlantisConfigFinder {
     public static void resetForTesting() {
         INSTANCES.clear();
         BACKUP_INSTANCES.clear();
+        TINE_CLASSES.clear();
         FOUND.set(false);
     }
 
@@ -232,6 +246,234 @@ public final class AtlantisConfigFinder {
             AtlantisConfig.register(modId, instance.path, instance.clazz, instance.instance, instance.storage.get(), instance.force, instance.i18n, instance.aon, instance.order);
         }
         AtlantisConfig.postRegistration(modId);
+    }
+
+    /**
+     * Adds the config classes of a new generation of the Tine to the found classes and to the backup. Classes without
+     * a config annotation or that do not implement {@link Configuration} are skipped. Before the server starts,
+     * {@link #init(boolean)} registers them with the other configs. After that, call {@link #loadTine(String)}.
+     *
+     * @param tineId the ID of the Tine
+     * @param classes the classes of the new generation to check
+     * @return the number of config classes that were added
+     */
+    public static synchronized int registerTine(String tineId, Collection<? extends Class<?>> classes) {
+        var registered = TINE_CLASSES.computeIfAbsent(tineId, __ -> ConcurrentHashMap.newKeySet());
+        var count = 0;
+        for (var clazz : classes) {
+            if (!Configuration.class.isAssignableFrom(clazz)) {
+                continue;
+            }
+            for (var type : ANNOTATIONS) {
+                var annotation = clazz.getAnnotation(type);
+                if (annotation == null) {
+                    continue;
+                }
+                var mod = AtlantisConfigFinder.modOf(annotation);
+                var found = INSTANCES.get(mod);
+                var sizeBefore = found == null ? 0 : found.size();
+                AtlantisConfigFinder.tryRegister(annotation, clazz.asSubclass(Configuration.class));
+                var list = INSTANCES.get(mod);
+                if (list != null && list.size() > sizeBefore) {
+                    var backup = BACKUP_INSTANCES.computeIfAbsent(mod, __ -> new ArrayList<>());
+                    if (backup != list) {
+                        backup.add(list.getLast());
+                    }
+                    registered.add(clazz);
+                    count++;
+                }
+                break;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * Registers and reads the found configs of the Tine while the server runs, in load order. If the configs belong
+     * to the mod with the ID of the Tine, the mod becomes ready after that. Configs that the Tine adds to another mod
+     * register and read alone, without the other configs of that mod.
+     *
+     * @param tineId the ID of the Tine
+     * @return the number of configs that were registered
+     */
+    public static synchronized int loadTine(String tineId) {
+        var count = 0;
+        for (var mod : new ArrayList<>(INSTANCES.keySet())) {
+            var found = new ArrayList<>(INSTANCES.get(mod));
+            var owned = new ArrayList<ConfigurationInstance<? extends Configuration>>();
+            found.removeIf(instance -> {
+                if (AtlantisConfigFinder.isOwnedBy(tineId, mod, instance.clazz)) {
+                    owned.add(instance);
+                    return true;
+                }
+                return false;
+            });
+            if (found.isEmpty()) {
+                INSTANCES.remove(mod);
+            } else {
+                INSTANCES.put(mod, found);
+            }
+            if (owned.isEmpty()) {
+                continue;
+            }
+
+            count += owned.size();
+            if (mod.equals(tineId)) {
+                AtlantisConfigFinder.init0(mod, owned);
+                continue;
+            }
+
+            owned.sort(Comparator.comparingInt(instance -> instance.order.ordinal()));
+            var parent = AtlantisConfig.of(mod);
+            for (var instance : owned) {
+                AtlantisConfig.register(mod, instance.path, instance.clazz, instance.instance, instance.storage.get(), instance.force, instance.i18n, instance.aon, instance.order);
+                var config = parent.configs.get(instance.clazz.getCanonicalName());
+                if (config != null && (!config.isPlayerData() || config.shouldForceLoad())) {
+                    config.read(true).whenComplete((result, error) -> config.runTask(() -> config.write()));
+                }
+            }
+        }
+        return count;
+    }
+
+    /**
+     * Saves and removes the configs of the Tine. A config belongs to the Tine if the {@code mod} of its annotation is
+     * the ID of the Tine, or if the Tine owns its class. It writes the data and the queued player data, and waits for
+     * the writes. It does not write plain configurations, so that changes to their files stay for the next load.
+     * Then it releases the storages that no other config uses, and removes the configs from the found classes and
+     * from the backup. The mod with the ID of the Tine becomes not ready.
+     *
+     * @param tineId the ID of the Tine
+     * @return the number of registered configs that were removed
+     */
+    public static synchronized int unregisterTine(String tineId) {
+        var removed = new ArrayList<Config<? extends Configuration>>();
+        for (var parent : AtlantisConfig.allInstances()) {
+            parent.configs.values().removeIf(config -> {
+                if (AtlantisConfigFinder.isOwnedBy(tineId, config.owner(), config.classes().getConfigurationClass())) {
+                    removed.add(config);
+                    AtlantisConfig.forget(config);
+                    return true;
+                }
+                return false;
+            });
+        }
+
+        var saves = new ArrayList<CompletableFuture<Boolean>>();
+        for (var config : removed) {
+            try {
+                if (config.isPlayerData()) {
+                    saves.add(config.asyncSave());
+                } else if (config.isData()) {
+                    saves.add(config.write());
+                }
+            } catch (RuntimeException e) {
+                TridentLogger.error("Cannot save " + config.name() + " of Tine " + tineId, e);
+            }
+        }
+        try {
+            CompletableFuture.allOf(saves.toArray(CompletableFuture[]::new)).get(SAVE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException | TimeoutException e) {
+            TridentLogger.error("Cannot save all configs of Tine " + tineId, e);
+        }
+
+        var inUse = Collections.newSetFromMap(new IdentityHashMap<Storage, Boolean>());
+        for (var parent : AtlantisConfig.allInstances()) {
+            for (var config : parent.configs.values()) {
+                inUse.add(config.storage());
+            }
+        }
+        var destructed = Collections.newSetFromMap(new IdentityHashMap<Storage, Boolean>());
+        for (var config : removed) {
+            if (!inUse.contains(config.storage()) && destructed.add(config.storage())) {
+                try {
+                    config.destruct();
+                } catch (RuntimeException e) {
+                    TridentLogger.error("Cannot release the storage of " + config.name() + " of Tine " + tineId, e);
+                }
+            }
+        }
+
+        AtlantisConfigFinder.removeFound(tineId, INSTANCES);
+        AtlantisConfigFinder.removeFound(tineId, BACKUP_INSTANCES);
+        TINE_CLASSES.remove(tineId);
+        AtlantisConfig.allInstances().stream()
+                .filter(parent -> parent.configs.isEmpty())
+                .forEach(parent -> parent.ready.set(false));
+        return removed.size();
+    }
+
+    /**
+     * Counts the registered configs and the found configs that belong to the Tine.
+     *
+     * @param tineId the ID of the Tine
+     * @return the number of configs of the Tine
+     */
+    public static synchronized int countOwnedBy(String tineId) {
+        var count = 0;
+        for (var parent : AtlantisConfig.allInstances()) {
+            for (var config : parent.configs.values()) {
+                if (AtlantisConfigFinder.isOwnedBy(tineId, config.owner(), config.classes().getConfigurationClass())) {
+                    count++;
+                }
+            }
+        }
+        for (var entry : INSTANCES.entrySet()) {
+            for (var instance : entry.getValue()) {
+                if (AtlantisConfigFinder.isOwnedBy(tineId, entry.getKey(), instance.clazz)) {
+                    count++;
+                }
+            }
+        }
+        return count;
+    }
+
+    /**
+     * Removes the found configs of the Tine from the map.
+     *
+     * @param tineId the ID of the Tine
+     * @param found the found configs by mod
+     */
+    private static void removeFound(String tineId, Map<String, List<ConfigurationInstance<? extends Configuration>>> found) {
+        found.entrySet().removeIf(entry -> {
+            entry.getValue().removeIf(instance -> AtlantisConfigFinder.isOwnedBy(tineId, entry.getKey(), instance.clazz));
+            return entry.getValue().isEmpty();
+        });
+    }
+
+    /**
+     * Checks if a config belongs to the Tine.
+     *
+     * @param tineId the ID of the Tine
+     * @param mod the mod of the config
+     * @param clazz the configuration class
+     * @return {@code true} if the mod is the Tine, or if the Tine owns or registered the class
+     */
+    private static boolean isOwnedBy(String tineId, String mod, Class<?> clazz) {
+        if (mod.equals(tineId)) {
+            return true;
+        }
+        var registered = TINE_CLASSES.get(tineId);
+        if (registered != null && registered.contains(clazz)) {
+            return true;
+        }
+        return TineOwnership.ownerOf(clazz).map(tineId::equals).orElse(false);
+    }
+
+    /**
+     * @param annotation a config annotation
+     * @return the value of {@code mod()} of the annotation
+     */
+    private static String modOf(Annotation annotation) {
+        return switch (annotation) {
+            case BasicConfiguration configuration -> configuration.mod();
+            case BasicData data -> data.mod();
+            case I18nFile i18n -> i18n.mod();
+            case FileBackedObject fbo -> fbo.mod();
+            default -> Atlantis.ID;
+        };
     }
 
     /**

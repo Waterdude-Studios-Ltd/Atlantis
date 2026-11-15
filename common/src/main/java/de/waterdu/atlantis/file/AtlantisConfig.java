@@ -22,6 +22,7 @@ import de.waterdu.atlantis.mod.impl.common.event.meta.ConfigEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.meta.GatherTypeAdaptersEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.permission.AtlantisPermission;
+import de.waterdu.atlantis.trident.TineOwnership;
 import de.waterdu.atlantis.ui.api.Layout;
 import de.waterdu.atlantis.ui.api.LayoutGroup;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapped;
@@ -48,6 +49,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 import org.jetbrains.annotations.ApiStatus;
+import org.jspecify.annotations.Nullable;
 
 import java.io.File;
 import java.lang.reflect.Type;
@@ -84,6 +86,7 @@ public final class AtlantisConfig {
     private static final Map<Class<?>, String> CLASS_TO_MOD = new ConcurrentHashMap<>();
     private static final List<Config<? extends PlayerData>> PLAYER_CONFIGS = new CopyOnWriteArrayList<>();
     private static final Map<Type, Object> TYPE_ADAPTERS = new HashMap<>();
+    private static final Map<Type, String> TYPE_ADAPTER_OWNERS = new HashMap<>();
     
     static {
         TYPE_ADAPTERS.put(Configuration.class, new InterfaceTypeAdapter<Configuration>());
@@ -125,7 +128,8 @@ public final class AtlantisConfig {
         }
     }
 
-    private final GsonBuilder gsonBuilder;
+    private GsonBuilder gsonBuilder;
+    private final List<Customizer> customizers = new CopyOnWriteArrayList<>();
     private Gson gson = null;
 
     private final Lock lock = new ReentrantLock(true);
@@ -143,7 +147,17 @@ public final class AtlantisConfig {
      * mod proxies and the default {@link Configurable} contexts.
      */
     private AtlantisConfig() {
-        this.gsonBuilder = new GsonBuilder().setPrettyPrinting()
+        this.gsonBuilder = AtlantisConfig.createBuilder();
+    }
+
+    /**
+     * Creates a {@link GsonBuilder} with the default settings, the Atlantis type adapters, the type adapters of the
+     * mod proxies and the default {@link Configurable} contexts.
+     *
+     * @return the new builder
+     */
+    private static GsonBuilder createBuilder() {
+        var builder = new GsonBuilder().setPrettyPrinting()
                 .disableHtmlEscaping()
                 .enableComplexMapKeySerialization()
                 .serializeNulls()
@@ -151,11 +165,12 @@ public final class AtlantisConfig {
                 .setFieldNamingPolicy(FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES);
 
         for (var entry : TYPE_ADAPTERS.entrySet()) {
-            this.gsonBuilder.registerTypeAdapter(entry.getKey(), entry.getValue());
+            builder.registerTypeAdapter(entry.getKey(), entry.getValue());
         }
 
-        Mods.forEachProxy(proxy -> proxy.registerTypeAdapters(this.gsonBuilder));
-        Configurable.registerDefaultContexts(this.gsonBuilder);
+        Mods.forEachProxy(proxy -> proxy.registerTypeAdapters(builder));
+        Configurable.registerDefaultContexts(builder);
+        return builder;
     }
 
     /**
@@ -165,10 +180,121 @@ public final class AtlantisConfig {
     @Entrypoint
     @SuppressWarnings("unused")
     private static void bootstrap() {
-        GatherTypeAdaptersEventPayload.retrieve(TYPE_ADAPTERS);
+        GatherTypeAdaptersEventPayload.retrieve(TYPE_ADAPTERS, TYPE_ADAPTER_OWNERS);
         for (var entry : INSTANCES.entrySet()) {
             entry.getValue().rebuildGson();
         }
+    }
+
+    /**
+     * Gathers the type adapters of a new generation of the Tine from its {@link UEvent#GATHER_TYPE_ADAPTERS}
+     * listeners, then rebuilds the {@link GsonBuilder} and the {@link Gson} of each instance. Configs that are already
+     * registered keep their old {@link Gson}.
+     *
+     * @param tineId the ID of the Tine
+     */
+    public static synchronized void gatherTineTypeAdapters(String tineId) {
+        GatherTypeAdaptersEventPayload.retrieveFor(tineId, TYPE_ADAPTERS, TYPE_ADAPTER_OWNERS);
+        AtlantisConfig.rebuildBuilders();
+    }
+
+    /**
+     * Removes the type adapters and the builder changes of the Tine, then rebuilds the {@link GsonBuilder} and the
+     * {@link Gson} of each instance, so that no {@link Gson} holds an adapter of the Tine. It removes the instance of
+     * the mod with the ID of the Tine if it has no configs. Configs that are still registered keep their old
+     * {@link Gson}.
+     *
+     * @param tineId the ID of the Tine
+     * @return the number of removed type adapters and builder changes
+     */
+    public static synchronized int invalidateTine(String tineId) {
+        var removed = 0;
+        var iterator = TYPE_ADAPTERS.entrySet().iterator();
+        while (iterator.hasNext()) {
+            var entry = iterator.next();
+            if (AtlantisConfig.isAdapterOwnedBy(tineId, entry.getKey(), entry.getValue())) {
+                iterator.remove();
+                TYPE_ADAPTER_OWNERS.remove(entry.getKey());
+                removed++;
+            }
+        }
+        for (var instance : INSTANCES.values()) {
+            var before = instance.customizers.size();
+            instance.customizers.removeIf(customizer -> tineId.equals(customizer.owner()) || TineOwnership.ownerOfObject(customizer.consumer()).map(tineId::equals).orElse(false));
+            removed += before - instance.customizers.size();
+        }
+        var own = INSTANCES.get(tineId);
+        if (own != null && own.configs.isEmpty()) {
+            INSTANCES.remove(tineId);
+        }
+        if (removed > 0) {
+            AtlantisConfig.rebuildBuilders();
+        }
+        return removed;
+    }
+
+    /**
+     * Counts the type adapters and builder changes of the Tine.
+     *
+     * @param tineId the ID of the Tine
+     * @return the number of type adapters and builder changes of the Tine
+     */
+    public static synchronized int countTypeAdaptersOwnedBy(String tineId) {
+        var count = 0;
+        for (var entry : TYPE_ADAPTERS.entrySet()) {
+            if (AtlantisConfig.isAdapterOwnedBy(tineId, entry.getKey(), entry.getValue())) {
+                count++;
+            }
+        }
+        for (var instance : INSTANCES.values()) {
+            for (var customizer : instance.customizers) {
+                if (tineId.equals(customizer.owner())) {
+                    count++;
+                }
+            }
+        }
+        return count;
+    }
+
+    /**
+     * Checks if the type adapter belongs to the Tine.
+     *
+     * @param tineId the ID of the Tine
+     * @param type the type of the adapter
+     * @param adapter the adapter
+     * @return {@code true} if the Tine added the adapter, or owns the adapter or its type
+     */
+    private static boolean isAdapterOwnedBy(String tineId, Type type, Object adapter) {
+        if (tineId.equals(TYPE_ADAPTER_OWNERS.get(type)) || TineOwnership.ownerOfObject(adapter).map(tineId::equals).orElse(false)) {
+            return true;
+        }
+        return type instanceof Class<?> clazz && TineOwnership.ownerOf(clazz).map(tineId::equals).orElse(false);
+    }
+
+    /**
+     * Creates a new {@link GsonBuilder} for each instance, applies the builder changes of the instance again, and
+     * rebuilds its {@link Gson}.
+     */
+    private static void rebuildBuilders() {
+        for (var instance : INSTANCES.values()) {
+            var builder = AtlantisConfig.createBuilder();
+            for (var customizer : instance.customizers) {
+                customizer.consumer().accept(builder);
+            }
+            instance.gsonBuilder = builder;
+            instance.rebuildGson();
+        }
+    }
+
+    /**
+     * Removes the config from the class index and from the player data configs. It does not remove the config from
+     * its instance.
+     *
+     * @param config the config
+     */
+    static void forget(Config<? extends Configuration> config) {
+        CLASS_TO_MOD.remove(config.classes().getConfigurationClass(), config.owner());
+        PLAYER_CONFIGS.remove(config);
     }
 
     /**
@@ -196,6 +322,7 @@ public final class AtlantisConfig {
      * register.
      */
     public void registerTypeAdapters(Consumer<GsonBuilder> consumer) {
+        this.customizers.add(new Customizer(TineOwnership.callerTine().orElse(null), consumer));
         this.gsonBuilder(consumer);
     }
 
@@ -860,4 +987,12 @@ public final class AtlantisConfig {
             }
         }
     }
+
+    /**
+     * Holds a change to the {@link GsonBuilder} of an instance, so that it can be applied again to a new builder.
+     *
+     * @param owner the ID of the Tine that made the change, or {@code null} if no Tine made it
+     * @param consumer the change
+     */
+    private record Customizer(@Nullable String owner, Consumer<GsonBuilder> consumer) {}
 }
