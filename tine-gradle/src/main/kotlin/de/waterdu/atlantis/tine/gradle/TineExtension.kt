@@ -23,6 +23,56 @@ abstract class TineExtension {
      * @param action the action that configures [updates]
      */
     fun updates(action: Action<in TineUpdatesExtension>) = action.execute(updates)
+
+    /**
+     * The hotswap settings of the Tine Server run.
+     */
+    @get:Nested
+    abstract val hotswap: TineHotswapExtension
+
+    /**
+     * Configures the hotswap settings of the Tine Server run.
+     *
+     * @param action the action that configures [hotswap]
+     */
+    fun hotswap(action: Action<in TineHotswapExtension>) = action.execute(hotswap)
+}
+
+/**
+ * The `tine { hotswap { } }` block. It configures how the Tine Server run replaces the code of the dev Tine while the
+ * server runs.
+ */
+abstract class TineHotswapExtension {
+
+    /**
+     * Whether the Tine Server run loads Atlantis' agent and turns on Trident's hotswap, reload and file watcher.
+     * Defaults to the Gradle property `tine.hotswap.enabled`, or `true`.
+     */
+    abstract val enabled: Property<Boolean>
+
+    /**
+     * Whether the Tine Server run uses a JetBrains Runtime with enhanced class redefinition. It then allows changes to
+     * fields, methods and mixin injectors, not only to method bodies. Defaults to the Gradle property
+     * `tine.hotswap.jbr`, or `false`.
+     */
+    abstract val jbr: Property<Boolean>
+
+    /**
+     * Whether Trident watches the dev Tine's output directories and applies changes when they are written. Defaults
+     * to `true`.
+     */
+    abstract val watch: Property<Boolean>
+
+    /**
+     * What Trident does when the watcher sees a change: `hotswap`, `reload` or `notify`. If it is not set, Trident
+     * uses its own default.
+     */
+    abstract val watchAction: Property<String>
+
+    /**
+     * The RCON port of the Tine Server run, which `tineReload` connects to. Defaults to `25575`.
+     */
+    abstract val rconPort: Property<Int>
 }
 
 /**

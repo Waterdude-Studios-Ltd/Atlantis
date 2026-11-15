@@ -1,0 +1,102 @@
+package de.waterdu.atlantis.tine.gradle
+
+import groovy.json.JsonSlurper
+import org.gradle.api.DefaultTask
+import org.gradle.api.GradleException
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.Internal
+import org.gradle.api.tasks.TaskAction
+import org.gradle.api.tasks.UntrackedTask
+import org.gradle.api.tasks.options.Option
+import java.io.IOException
+import java.util.Properties
+
+/**
+ * Asks the running Tine Server to apply the dev Tine's new classes. It sends `atlantis trident <action> <id>` over
+ * RCON, with the port and password that `prepareTineRun` wrote to `server.properties`.
+ */
+@UntrackedTask(because = "it talks to a running server")
+abstract class TineReload : DefaultTask() {
+
+    /**
+     * The processed `tine.json`, which gives the Tine ID.
+     */
+    @get:Internal
+    abstract val metadata: RegularFileProperty
+
+    /**
+     * The `server.properties` of the Tine Server run.
+     */
+    @get:Internal
+    abstract val serverProperties: RegularFileProperty
+
+    /**
+     * The Trident action: `hotswap`, `reinit` or `reload`. Defaults to `reload`.
+     */
+    @get:Internal
+    @get:Option(option = "action", description = "The Trident action: hotswap, reinit or reload.")
+    abstract val action: Property<String>
+
+    /**
+     * Whether to pass `--force`, so that Trident also reloads a Tine that is not `reloadable`.
+     */
+    @get:Internal
+    @get:Option(option = "force", description = "Reloads the Tine even if it isn't reloadable.")
+    abstract val force: Property<Boolean>
+
+    /**
+     * Sends the command and logs the server's response.
+     *
+     * @throws GradleException if the action is invalid, RCON is not set up, or the server cannot be reached
+     */
+    @TaskAction
+    fun reload() {
+        val action = action.get()
+        if (action !in ACTIONS) {
+            throw GradleException("Invalid action '$action', expected one of ${ACTIONS.joinToString()}")
+        }
+
+        val id = (JsonSlurper().parse(metadata.get().asFile) as Map<*, *>)["id"] as String
+        val properties = Properties()
+        val file = serverProperties.get().asFile
+        if (file.isFile) {
+            file.reader().use(properties::load)
+        }
+        val password = properties.getProperty(RCON_PASSWORD)?.takeIf { it.isNotBlank() && properties.getProperty(ENABLE_RCON) == "true" }
+            ?: throw GradleException("RCON isn't set up in ${file.path}. Run prepareTineRun or start the Tine Server run first")
+        val port = properties.getProperty(RCON_PORT)?.trim()?.toIntOrNull() ?: DEFAULT_RCON_PORT
+
+        val command = buildString {
+            append("atlantis trident ").append(action).append(' ').append(id)
+            if (force.get() && action != "hotswap") {
+                append(" --force")
+            }
+        }
+        try {
+            RconClient(HOST, port).use { client ->
+                client.login(password)
+                logger.lifecycle("> /$command")
+                val response = client.command(command).replace(FORMATTING, "").trim()
+                if (response.isNotEmpty()) {
+                    logger.lifecycle(response)
+                }
+            }
+        } catch (e: IOException) {
+            throw GradleException("Can't send '$command' over RCON to $HOST:$port. Is the Tine Server run running? (${e.message})", e)
+        }
+    }
+
+    /**
+     * Constants of the task.
+     */
+    companion object {
+        const val ENABLE_RCON = "enable-rcon"
+        const val RCON_PORT = "rcon.port"
+        const val RCON_PASSWORD = "rcon.password"
+        const val DEFAULT_RCON_PORT = 25575
+        private const val HOST = "localhost"
+        private val ACTIONS = setOf("hotswap", "reinit", "reload")
+        private val FORMATTING = Regex("§.")
+    }
+}
