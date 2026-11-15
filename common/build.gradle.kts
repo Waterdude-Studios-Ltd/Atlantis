@@ -103,6 +103,7 @@ dependencies {
         compileOnly("io.lettuce:lettuce-core:6.2.3.RELEASE")
         compileOnly("com.github.ben-manes.caffeine:caffeine:3.2.4")
         compileOnly("io.github.classgraph:classgraph:4.8.197")
+        compileOnly("org.apache.maven:maven-artifact:3.8.5")
 
         compileOnly("org.spigotmc:spigot-api:${commonMod.mc}-R0.1-SNAPSHOT")
 
@@ -112,6 +113,7 @@ dependencies {
             "io.lettuce:lettuce-core:6.2.3.RELEASE",
             "com.github.ben-manes.caffeine:caffeine:3.2.4",
             "io.github.classgraph:classgraph:4.8.197",
+            "org.apache.maven:maven-artifact:3.8.5",
         ).forEach { testImplementation(it) }
 
         testImplementation("org.spongepowered:mixin:0.8.5")
