@@ -1,0 +1,308 @@
+package de.waterdu.atlantis.gametest.trident;
+
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import de.waterdu.atlantis.mod.Mods;
+import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
+import de.waterdu.atlantis.trident.TineLeakDetector;
+import de.waterdu.atlantis.trident.TineReloader;
+import de.waterdu.atlantis.trident.Trident;
+import de.waterdu.atlantis.util.server.CommandRegistry;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.gametest.framework.GameTestSequence;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.lang.reflect.InvocationTargetException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.time.Duration;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+
+/**
+ * Gives the Trident GameTests the fixture Tine and steps that wait for a {@link TineReloader} change. The build packs
+ * the fixture Tine in three variants into the {@value #RESOURCE_DIRECTORY} resource directory:
+ * <ul>
+ *     <li>{@code v1}: {@link #version()} returns 1.</li>
+ *     <li>{@code v2}: {@link #version()} returns 2. Only a method body changes.</li>
+ *     <li>{@code schema}: {@link #version()} returns 3, and the main class has a new method.</li>
+ * </ul>
+ * The steps never block the server thread. They queue the change, wait in a sequence step until its future is done,
+ * then check the result.
+ */
+public final class TridentFixture {
+
+    /**
+     * The ID of the fixture Tine.
+     */
+    public static final String ID = "trident_fixture";
+
+    /**
+     * The name of the command of the fixture Tine.
+     */
+    public static final String COMMAND = "tridentfixture";
+
+    /**
+     * The name of the main class of the fixture Tine.
+     */
+    public static final String MAIN_CLASS = "de.waterdu.tridentfixture.TridentFixtureTine";
+
+    /**
+     * The number of listeners that the fixture Tine registers.
+     */
+    public static final int LISTENERS = 2;
+
+    /**
+     * The number of command registrants that the fixture Tine registers.
+     */
+    public static final int COMMANDS = 1;
+
+    /**
+     * The resource directory of the fixture jars. Its name is not a valid package name, so that NeoForge does not
+     * encapsulate it in the module of the test mod.
+     */
+    public static final String RESOURCE_DIRECTORY = "trident-fixtures";
+
+    /**
+     * The system property that turns on hotswap, reload, load and unload.
+     */
+    public static final String HOTSWAP_PROPERTY = "atlantis.trident.hotswap.enabled";
+
+    /**
+     * The GameTest timeout of the Trident tests. The GameTest server does not wait between ticks, so this timeout is
+     * short in real time. The steps of the tests wait at most {@link #WAIT_LIMIT} instead.
+     */
+    public static final int TIMEOUT_TICKS = 10_000_000;
+
+    /**
+     * The real time that a step waits for a change or a leak check.
+     */
+    public static final Duration WAIT_LIMIT = Duration.ofSeconds(60);
+
+    private static final Duration LEAK_CHECK_INTERVAL = Duration.ofMillis(500);
+
+    private final GameTestHelper helper;
+    private final Path jar;
+
+    /**
+     * Creates the fixture for a test, with its own jar path in a new temporary directory.
+     *
+     * @param helper the helper of the running test
+     * @throws UncheckedIOException if the temporary directory cannot be created
+     */
+    private TridentFixture(GameTestHelper helper) {
+        this.helper = helper;
+        try {
+            this.jar = Files.createTempDirectory("atlantis-trident-gametest").resolve(ID + ".jar");
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /**
+     * Turns hotswap on with {@value #HOTSWAP_PROPERTY} and creates the fixture for a test.
+     *
+     * @param helper the helper of the running test
+     * @return the fixture
+     */
+    public static TridentFixture create(GameTestHelper helper) {
+        System.setProperty(HOTSWAP_PROPERTY, "true");
+        return new TridentFixture(helper);
+    }
+
+    /**
+     * @return the jar path of the fixture Tine. A reload reads the Tine from this path again.
+     */
+    public Path jar() {
+        return this.jar;
+    }
+
+    /**
+     * Copies a variant of the fixture Tine to {@link #jar()}.
+     *
+     * @param variant the variant: {@code v1}, {@code v2} or {@code schema}
+     */
+    public void install(String variant) {
+        var name = "/" + RESOURCE_DIRECTORY + "/trident-fixture-" + variant + ".jar";
+        try (InputStream in = TridentFixture.class.getResourceAsStream(name)) {
+            if (in == null) {
+                this.helper.fail("The fixture jar " + name + " is not on the class path");
+                return;
+            }
+            Files.copy(in, this.jar, StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException e) {
+            this.helper.fail("Failed to copy the fixture jar " + name + ": " + e);
+        }
+    }
+
+    /**
+     * Adds steps that unload the fixture Tine if an earlier test left it loaded.
+     *
+     * @param sequence the sequence of the test
+     * @return the sequence
+     */
+    public GameTestSequence unloadLeftover(GameTestSequence sequence) {
+        return this.change(sequence, "unload of a leftover fixture Tine", () -> Trident.isLoaded(ID) ? TineReloader.unload(ID) : CompletableFuture.completedFuture(TineReloader.Result.success("Not loaded")), result -> {
+            this.helper.assertTrue(result.success(), "the leftover fixture Tine did not unload: " + result.messages());
+            this.helper.assertFalse(Trident.isLoaded(ID), "the leftover fixture Tine is still loaded");
+        });
+    }
+
+    /**
+     * Adds steps that copy a variant to {@link #jar()} and load it, and checks that the load succeeds.
+     *
+     * @param sequence the sequence of the test
+     * @param variant the variant to load
+     * @return the sequence
+     */
+    public GameTestSequence load(GameTestSequence sequence, String variant) {
+        return this.change(sequence, "load of " + variant, () -> {
+            this.install(variant);
+            return TineReloader.load(this.jar);
+        }, result -> this.helper.assertTrue(result.success(), "the load of " + variant + " failed: " + result.messages()));
+    }
+
+    /**
+     * Adds steps that unload the fixture Tine, and checks that the unload succeeds.
+     *
+     * @param sequence the sequence of the test
+     * @return the sequence
+     */
+    public GameTestSequence unload(GameTestSequence sequence) {
+        return this.change(sequence, "unload", () -> TineReloader.unload(ID), result -> this.helper.assertTrue(result.success(), "the unload failed: " + result.messages()));
+    }
+
+    /**
+     * Adds steps that start a change, wait until it finishes and check its result. The change starts on the server
+     * thread, and the wait does not block it. The test fails if the change does not finish within
+     * {@link #WAIT_LIMIT}.
+     *
+     * @param sequence the sequence of the test
+     * @param description the description of the change for failure messages
+     * @param change starts the change
+     * @param check checks the result
+     * @return the sequence
+     */
+    public GameTestSequence change(GameTestSequence sequence, String description, Supplier<CompletableFuture<TineReloader.Result>> change, Consumer<TineReloader.Result> check) {
+        var future = new AtomicReference<CompletableFuture<TineReloader.Result>>();
+        var deadline = new AtomicLong();
+        return sequence
+                .thenExecute(() -> {
+                    deadline.set(System.nanoTime() + WAIT_LIMIT.toNanos());
+                    future.set(change.get());
+                })
+                .thenWaitUntil(() -> this.helper.assertTrue(future.get().isDone() || System.nanoTime() > deadline.get(), "waiting for the " + description))
+                .thenExecute(() -> {
+                    this.helper.assertTrue(future.get().isDone(), "the " + description + " did not finish within " + WAIT_LIMIT.toSeconds() + " seconds");
+                    check.accept(future.get().join());
+                });
+    }
+
+    /**
+     * Adds steps that run {@link TineLeakDetector#check()} about twice a second until no torn down Tine is reachable,
+     * and fails if one is still reachable after {@link #WAIT_LIMIT}.
+     *
+     * @param sequence the sequence of the test
+     * @return the sequence
+     */
+    public GameTestSequence awaitNoLeaks(GameTestSequence sequence) {
+        var report = new AtomicReference<TineLeakDetector.Report>();
+        var deadline = new AtomicLong();
+        var nextCheck = new AtomicLong();
+        return sequence
+                .thenExecute(() -> deadline.set(System.nanoTime() + WAIT_LIMIT.toNanos()))
+                .thenWaitUntil(() -> {
+                    var now = System.nanoTime();
+                    this.helper.assertTrue(now >= nextCheck.get(), "waiting for the next leak check");
+                    nextCheck.set(now + LEAK_CHECK_INTERVAL.toNanos());
+                    report.set(TineLeakDetector.check());
+                    this.helper.assertTrue(report.get().clean() || now > deadline.get(), "torn down generations are still reachable: " + report.get().lines());
+                })
+                .thenExecute(() -> this.helper.assertTrue(report.get().clean(), "torn down generations are still reachable after " + WAIT_LIMIT.toSeconds() + " seconds: " + report.get().lines()));
+    }
+
+    /**
+     * Checks that the fixture Tine is set up with all of its listeners and commands, and that its command and
+     * {@link #version()} return the version.
+     *
+     * @param version the version that the code must have
+     */
+    public void assertRunning(int version) {
+        this.helper.assertTrue(Trident.isLoaded(ID), "the fixture Tine is not loaded");
+        this.helper.assertTrue(TineReloader.state(ID) == TineReloader.State.LOADED, "the fixture Tine is " + TineReloader.state(ID));
+        this.helper.assertTrue(ListenerEvent.countAllOwnedBy(ID) == LISTENERS, "the fixture Tine has " + ListenerEvent.countAllOwnedBy(ID) + " listener(s), expected " + LISTENERS);
+        this.helper.assertTrue(CommandRegistry.countOwnedBy(ID) == COMMANDS, "the fixture Tine has " + CommandRegistry.countOwnedBy(ID) + " command registrant(s), expected " + COMMANDS);
+        this.helper.assertTrue(this.version() == version, "version() returns " + this.version() + ", expected " + version);
+        this.helper.assertTrue(this.runCommand() == version, "/" + COMMAND + " returns " + this.runCommand() + ", expected " + version);
+    }
+
+    /**
+     * Checks that the fixture Tine is gone: Trident and the loader do not report it, and it has no listeners, command
+     * registrants or command node.
+     */
+    public void assertGone() {
+        this.helper.assertFalse(Trident.isLoaded(ID), "Trident still reports the fixture Tine as loaded");
+        this.helper.assertFalse(Mods.modLoader().isModLoaded(ID), "the loader still reports the fixture Tine as loaded");
+        this.helper.assertTrue(TineReloader.state(ID) == TineReloader.State.UNLOADED, "the fixture Tine is " + TineReloader.state(ID));
+        this.helper.assertTrue(ListenerEvent.countAllOwnedBy(ID) == 0, "the fixture Tine still has " + ListenerEvent.countAllOwnedBy(ID) + " listener(s)");
+        this.helper.assertTrue(CommandRegistry.countOwnedBy(ID) == 0, "the fixture Tine still has " + CommandRegistry.countOwnedBy(ID) + " command registrant(s)");
+        this.helper.assertTrue(this.commandNode().isEmpty(), "/" + COMMAND + " is still registered");
+    }
+
+    /**
+     * Calls {@code version()} of the loaded main class of the fixture Tine.
+     *
+     * @return the version of the code that runs
+     */
+    public int version() {
+        try {
+            var main = Class.forName(MAIN_CLASS, true, Trident.classLoader());
+            return (int) main.getMethod("version").invoke(null);
+        } catch (InvocationTargetException e) {
+            this.helper.fail("version() failed: " + e.getCause());
+        } catch (ReflectiveOperationException | LinkageError e) {
+            this.helper.fail("Cannot call version() of " + MAIN_CLASS + ": " + e);
+        }
+        return -1;
+    }
+
+    /**
+     * Runs the command of the fixture Tine as the server.
+     *
+     * @return the result of the command
+     */
+    public int runCommand() {
+        var server = this.helper.getLevel().getServer();
+        try {
+            return server.getCommands().getDispatcher().execute(COMMAND, server.createCommandSourceStack());
+        } catch (CommandSyntaxException e) {
+            this.helper.fail("/" + COMMAND + " failed: " + e.getMessage());
+            return -1;
+        }
+    }
+
+    /**
+     * @return the top-level node of the command of the fixture Tine in the live dispatcher, or an empty optional if
+     *     it is not registered
+     */
+    public Optional<?> commandNode() {
+        return Optional.ofNullable(this.helper.getLevel().getServer().getCommands().getDispatcher().getRoot().getChild(COMMAND));
+    }
+
+    /**
+     * Deletes the jar and its temporary directory.
+     */
+    public void deleteJar() {
+        try {
+            Files.deleteIfExists(this.jar);
+            Files.deleteIfExists(this.jar.getParent());
+        } catch (IOException ignored) {
+        }
+    }
+}

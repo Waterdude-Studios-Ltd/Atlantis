@@ -1,0 +1,6 @@
+{
+  "id": "trident_fixture",
+  "version": "3.0.0",
+  "name": "Trident GameTest Fixture",
+  "reloadable": true
+}
