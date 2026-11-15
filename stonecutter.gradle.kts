@@ -1,11 +1,14 @@
+import de.waterdu.atlantis.tine.gradle.remote.GenerateUpdateJson
 import de.waterdu.atlantis.tine.gradle.remote.SftpTask
+import de.waterdu.atlantis.tine.gradle.remote.UpdateJson
+import de.waterdu.atlantis.tine.gradle.remote.UploadUpdateJson
 
 plugins {
     id("dev.kikugie.stonecutter")
 }
 
 stonecutter active "1.21.1"
-val minecraft = providers.gradleProperty("publish.minecraft").getOrElse("1.21.1")
+val publishMinecraft = providers.gradleProperty("publish.minecraft").getOrElse("1.21.1")
 
 val cleanMavenStaging = tasks.register<Delete>("cleanMavenStaging") {
     delete(layout.buildDirectory.dir(MAVEN_STAGING))
@@ -17,22 +20,41 @@ val stageTineGradle = tasks.register<GradleBuild>("stageTineGradle") {
     mustRunAfter(cleanMavenStaging)
 }
 
+fun flag(name: String) = providers.gradleProperty(name).map { it != "false" }.orElse(false)
+
 fun SftpTask.connection() {
     fun setting(key: String) = providers.gradleProperty("waterdude.sftp.$key")
     host = setting("host")
     port = setting("port").orElse("22").map(String::toInt)
     user = setting("user")
     password = setting("password")
-    dryRun = providers.gradleProperty("dryRun").map { it != "false" }.orElse(false)
+    dryRun = flag("dryRun")
 }
 
 val mavenIndex = layout.buildDirectory.file("maven-index/index.html")
 
-tasks.register<UploadMaven>("publishToMavenRemote") {
+val modVersion = providers.gradleProperty("mod.version")
+
+val generateUpdateJson = tasks.register<GenerateUpdateJson>("generateUpdateJson") {
     group = "publishing"
-    description = "Publishes Atlantis, its loader jars and the Tine Gradle plugin to the Waterdude maven over SFTP."
+    description = "Merges this version into Atlantis' update JSON and writes it to build/updates."
+    url = providers.gradleProperty("mod.updatesUrl")
+    modId = providers.gradleProperty("mod.id")
+    version = modVersion
+    homepage = providers.gradleProperty("mod.homepage")
+    changelog = providers.gradleProperty("changelog")
+    recommended = providers.gradleProperty("recommended").map { it != "false" }.orElse(modVersion.map(UpdateJson::isRecommendedByDefault))
+    minecraft = listOf(publishMinecraft)
+    force = flag("force")
+    outputDirectory = layout.buildDirectory.dir("updates")
+}
+
+val uploadMaven = tasks.register<UploadMaven>("uploadMaven") {
+    group = "publishing"
+    description = "Uploads the staged Atlantis, loader and Tine Gradle plugin artifacts to the Waterdude maven over SFTP."
     dependsOn(cleanMavenStaging, stageTineGradle)
-    listOf("common", "fabric", "neoforge").forEach { dependsOn(":$it:$minecraft:publishAllPublicationsToStagingRepository") }
+    mustRunAfter(generateUpdateJson)
+    listOf("common", "fabric", "neoforge").forEach { dependsOn(":$it:$publishMinecraft:publishAllPublicationsToStagingRepository") }
 
     connection()
     staging = layout.buildDirectory.dir(MAVEN_STAGING)
@@ -41,7 +63,22 @@ tasks.register<UploadMaven>("publishToMavenRemote") {
     schemaPath = providers.gradleProperty("waterdude.sftp.schemaPath")
     repositoryUrl = providers.gradleProperty("waterdude.maven.url")
     indexOutput = mavenIndex
-    force = providers.gradleProperty("force").map { it != "false" }.orElse(false)
+    force = flag("force")
+}
+
+val uploadUpdateJson = tasks.register<UploadUpdateJson>("uploadUpdateJson") {
+    group = "publishing"
+    description = "Uploads Atlantis' update JSON over SFTP."
+    mustRunAfter(uploadMaven)
+    connection()
+    updates = generateUpdateJson.flatMap { it.outputDirectory }
+    remotePath = providers.gradleProperty("waterdude.sftp.updatesPath")
+}
+
+tasks.register("publishToMavenRemote") {
+    group = "publishing"
+    description = "Publishes Atlantis, its loader jars and the Tine Gradle plugin to the Waterdude maven, and updates Atlantis' update JSON."
+    dependsOn(generateUpdateJson, uploadMaven, uploadUpdateJson)
 }
 
 tasks.register<UpdateMavenIndex>("updateMavenIndex") {
