@@ -2,6 +2,8 @@ package de.waterdu.atlantis.util.placeholder;
 
 import com.google.common.annotations.VisibleForTesting;
 import de.waterdu.atlantis.mod.Mods;
+import de.waterdu.atlantis.trident.TineContext;
+import de.waterdu.atlantis.trident.TineOwnership;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapped;
 import de.waterdu.atlantis.util.bootstrap.Entrypoint;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
@@ -11,9 +13,9 @@ import de.waterdu.atlantis.util.placeholder.impl.NoProvider;
 import de.waterdu.atlantis.util.placeholder.impl.PlaceholderProvider;
 import de.waterdu.atlantis.util.text.Text;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -24,7 +26,7 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class AtlantisPlaceholderProxy {
 
     private static final AtomicReference<PlaceholderProvider> PROVIDER = new AtomicReference<>(NoProvider.INSTANCE);
-    private static final List<PlaceholderProvider> PROVIDERS = new ArrayList<>();
+    private static final List<PlaceholderProvider> PROVIDERS = new CopyOnWriteArrayList<>();
 
     static {
         if (ReflectionUtils.doesClassExist("com.envyful.papi.forge.ForgePlaceholderAPI")) {
@@ -63,6 +65,20 @@ public final class AtlantisPlaceholderProxy {
      */
     public static void addPlaceholderProvider(PlaceholderProvider provider) {
         AtlantisPlaceholderProxy.PROVIDERS.add(provider);
+        TineContext.recordForCaller(() -> AtlantisPlaceholderProxy.removeProvider(provider));
+    }
+
+    /**
+     * Removes the provider. If it is the current provider, the first remaining provider becomes the current
+     * provider, or {@link NoProvider} if none remains.
+     *
+     * @param provider the provider to remove
+     */
+    private static void removeProvider(PlaceholderProvider provider) {
+        AtlantisPlaceholderProxy.PROVIDERS.remove(provider);
+        if (AtlantisPlaceholderProxy.PROVIDER.get() == provider) {
+            AtlantisPlaceholderProxy.PROVIDER.set(AtlantisPlaceholderProxy.PROVIDERS.isEmpty() ? NoProvider.INSTANCE : AtlantisPlaceholderProxy.PROVIDERS.getFirst());
+        }
     }
 
     /**
@@ -70,7 +86,9 @@ public final class AtlantisPlaceholderProxy {
      * Extensions that are registered with the old provider are not moved.
      */
     public static void setProvider(PlaceholderProvider provider) {
-        AtlantisPlaceholderProxy.PROVIDER.set(Mods.events().emitSetPlaceholderProvider(provider).provider());
+        var selected = Mods.events().emitSetPlaceholderProvider(provider).provider();
+        var previous = AtlantisPlaceholderProxy.PROVIDER.getAndSet(selected);
+        TineOwnership.ownerOfObject(selected).or(TineOwnership::callerTine).ifPresent(owner -> TineContext.of(owner).record(() -> AtlantisPlaceholderProxy.PROVIDER.compareAndSet(selected, previous)));
     }
 
     /**
@@ -78,7 +96,15 @@ public final class AtlantisPlaceholderProxy {
      * Register extensions after bootstrap, because Atlantis selects the provider then.
      */
     public static <T> void register(String id, String name, AtlantisPlaceholderExtension<T> extension, Class<T> type) {
-        AtlantisPlaceholderProxy.PROVIDER.get().register(id, name, extension, type);
+        var owner = extension == null ? TineOwnership.callerTine() : TineOwnership.callerTine().or(() -> TineOwnership.ownerOfObject(extension));
+        if (owner.isEmpty()) {
+            AtlantisPlaceholderProxy.PROVIDER.get().register(id, name, extension, type);
+            return;
+        }
+
+        var bound = new TineBoundExtension<>(extension);
+        AtlantisPlaceholderProxy.PROVIDER.get().register(id, name, bound, type);
+        TineContext.of(owner.get()).record(bound::release);
     }
 
     /**
@@ -102,5 +128,116 @@ public final class AtlantisPlaceholderProxy {
      */
     public static Text replace(UUID uuid, Text text) {
         return AtlantisPlaceholderProxy.PROVIDER.get().replace(uuid, text);
+    }
+
+    /**
+     * Wraps the placeholder extension of a Tine. Placeholder mods cannot remove extensions, so the teardown of the
+     * Tine releases the wrapped extension, and then the wrapper matches no placeholder.
+     *
+     * @param <T> the type of the context object
+     */
+    private static final class TineBoundExtension<T> implements AtlantisPlaceholderExtension<T> {
+
+        private final String name;
+        private final int priority;
+        private final List<String> description;
+        private final List<String> examples;
+        private final AtomicReference<AtlantisPlaceholderExtension<T>> delegate;
+
+        /**
+         * Creates the wrapper and copies the fixed values of the extension.
+         *
+         * @param delegate the extension of the Tine
+         */
+        private TineBoundExtension(AtlantisPlaceholderExtension<T> delegate) {
+            this.name = delegate.name();
+            this.priority = delegate.priority();
+            this.description = List.copyOf(delegate.description());
+            this.examples = List.copyOf(delegate.examples());
+            this.delegate = new AtomicReference<>(delegate);
+        }
+
+        /**
+         * Releases the wrapped extension.
+         */
+        private void release() {
+            this.delegate.set(null);
+        }
+
+        /**
+         * @return the name of the extension
+         */
+        @Override
+        public String name() {
+            return this.name;
+        }
+
+        /**
+         * @return the priority of the extension
+         */
+        @Override
+        public int priority() {
+            return this.priority;
+        }
+
+        /**
+         * @return the description of the extension
+         */
+        @Override
+        public List<String> description() {
+            return this.description;
+        }
+
+        /**
+         * @return the examples of the extension
+         */
+        @Override
+        public List<String> examples() {
+            return this.examples;
+        }
+
+        /**
+         * @param object the context object
+         * @param placeholder the placeholder to check
+         * @return {@code false} after teardown, or else the result of the wrapped extension
+         */
+        @Override
+        public boolean matches(T object, String placeholder) {
+            var current = this.delegate.get();
+            return current != null && current.matches(object, placeholder);
+        }
+
+        /**
+         * @param object the context object
+         * @param placeholder the placeholder to check
+         * @return {@code false} after teardown, or else the result of the wrapped extension
+         */
+        @Override
+        public boolean matchesObject(Object object, String placeholder) {
+            var current = this.delegate.get();
+            return current != null && current.matchesObject(object, placeholder);
+        }
+
+        /**
+         * @param object the context object
+         * @param placeholder the placeholder to parse
+         * @return an empty string after teardown, or else the result of the wrapped extension
+         */
+        @Override
+        public String parse(T object, String placeholder) {
+            var current = this.delegate.get();
+            return current == null ? "" : current.parse(object, placeholder);
+        }
+
+        /**
+         * @param object the context object
+         * @param placeholder the placeholder to parse
+         * @return {@code null} after teardown, or else the result of the wrapped extension
+         */
+        @Override
+        public String parseObject(Object object, String placeholder) {
+            var current = this.delegate.get();
+            return current == null ? null : current.parseObject(object, placeholder);
+        }
     }
 }

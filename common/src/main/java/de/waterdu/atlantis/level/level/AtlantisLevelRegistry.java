@@ -4,6 +4,8 @@ import com.google.common.collect.Lists;
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.level.level.implementation.AtlantisChunkGenerator;
 import de.waterdu.atlantis.level.level.implementation.VoidStructureGridChunkGenerator;
+import de.waterdu.atlantis.trident.TineOwnership;
+import de.waterdu.atlantis.trident.TineRegistries;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapped;
 import de.waterdu.atlantis.util.bootstrap.Entrypoint;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
@@ -125,6 +127,7 @@ public final class AtlantisLevelRegistry {
     public static ResourceLocation registerChunkGenerator(String namespace, String path, ChunkGeneratorFunction chunkGenerator) {
         var key = AtlantisLevelRegistry.makeKey(namespace, path);
         AtlantisLevelRegistry.CHUNK_GENERATORS.put(key, chunkGenerator);
+        TineOwnership.callerTine().ifPresent(owner -> TineRegistries.markRestartRequired(owner, "registered the chunk generator " + key));
         return key;
     }
 
@@ -157,6 +160,7 @@ public final class AtlantisLevelRegistry {
     public static ResourceLocation registerDimensionType(String namespace, String path, LevelElementFunction<DimensionType> dimensionType) {
         var key = AtlantisLevelRegistry.makeKey(namespace, path);
         AtlantisLevelRegistry.DIMENSION_TYPES.put(key, dimensionType);
+        TineOwnership.callerTine().ifPresent(owner -> TineRegistries.markRestartRequired(owner, "registered the dimension type " + key));
         return key;
     }
 

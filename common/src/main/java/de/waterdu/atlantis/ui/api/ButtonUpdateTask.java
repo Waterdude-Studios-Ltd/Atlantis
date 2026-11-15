@@ -32,6 +32,13 @@ public class ButtonUpdateTask {
     }
 
     /**
+     * @return the task that receives the button, the tick and this update task
+     */
+    public TriConsumer<Button, Long, ButtonUpdateTask> task() {
+        return this.task;
+    }
+
+    /**
      * Counts one page update. If a delay is left, it decreases the delay instead. The task runs when the count
      * reaches the tick rate, and then the count resets.
      *

@@ -1939,6 +1939,20 @@ public class Button {
         }
 
         /**
+         * @return the click handler of the task, which is a {@link Consumer} or a {@link BiConsumer}
+         */
+        public Object handler() {
+            return this.onClick.map(left -> left, right -> right);
+        }
+
+        /**
+         * @return the guard of the task, or {@code null} if it has none
+         */
+        public Predicate<Click> guard() {
+            return this.guard;
+        }
+
+        /**
          * Runs the task if the click passes the guard.
          *
          * @param page the page that was clicked

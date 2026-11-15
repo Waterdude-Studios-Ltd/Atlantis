@@ -3,13 +3,21 @@ package de.waterdu.atlantis.mod.impl.neoforge.modloader.event;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.object.ModObjectKey;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEventBus;
+import de.waterdu.atlantis.trident.TineContext;
+import de.waterdu.atlantis.trident.TineOwnership;
+import de.waterdu.atlantis.trident.TridentLogger;
 import net.neoforged.bus.api.Event;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.common.NeoForge;
 
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 /**
- * Wraps a NeoForge {@link IEventBus}.
+ * Wraps a NeoForge {@link IEventBus}. Listeners that a Tine adds through this wrapper stop on the teardown of the
+ * Tine. Listener objects are unregistered. NeoForge cannot remove lambda listeners, so a lambda listener is wrapped,
+ * and the wrapper drops the lambda on teardown.
  */
 public class NeoForgeEventBus extends UEventBus<IEventBus, Event> {
 
@@ -33,7 +41,21 @@ public class NeoForgeEventBus extends UEventBus<IEventBus, Event> {
      */
     @Override
     public <E extends Event> void listen(Class<E> clazz, Consumer<E> callback) {
-        this.dereference().addListener(clazz, callback);
+        var owner = TineOwnership.callerTine();
+        if (owner.isEmpty()) {
+            this.dereference().addListener(clazz, callback);
+            return;
+        }
+
+        this.warnIfLate(owner.get(), clazz.getName());
+        var live = new AtomicReference<Consumer<E>>(callback);
+        this.dereference().addListener(clazz, (E event) -> {
+            var current = live.get();
+            if (current != null) {
+                current.accept(event);
+            }
+        });
+        TineContext.of(owner.get()).record(() -> live.set(null));
     }
 
     /**
@@ -55,6 +77,32 @@ public class NeoForgeEventBus extends UEventBus<IEventBus, Event> {
     @Override
     public void register(Object listener) {
         this.dereference().register(listener);
+        var owner = TineOwnership.callerTine().or(() -> NeoForgeEventBus.ownerOfListener(listener));
+        if (owner.isPresent()) {
+            this.warnIfLate(owner.get(), listener.toString());
+            TineContext.of(owner.get()).record(() -> this.unregister(listener));
+        }
+    }
+
+    /**
+     * Logs a warning if a Tine adds a listener to the mod bus after startup, because the mod bus posts its events
+     * only during startup.
+     *
+     * @param tineId the ID of the Tine
+     * @param listener a description of the listener
+     */
+    private void warnIfLate(String tineId, String listener) {
+        if (this.dereference() != NeoForge.EVENT_BUS && Mods.modLoader().server() != null) {
+            TridentLogger.warn("Tine {} added the listener {} to the mod event bus after startup. The mod event bus does not post events after startup", tineId, listener);
+        }
+    }
+
+    /**
+     * @param listener a listener object, or a class with static listener methods
+     * @return the ID of the Tine that owns the listener, or an empty optional if no Tine owns it
+     */
+    private static Optional<String> ownerOfListener(Object listener) {
+        return listener instanceof Class<?> clazz ? TineOwnership.ownerOf(clazz) : TineOwnership.ownerOfObject(listener);
     }
 
     /**

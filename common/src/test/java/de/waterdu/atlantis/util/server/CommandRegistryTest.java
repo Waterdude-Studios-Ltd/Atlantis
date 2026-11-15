@@ -3,18 +3,101 @@ package de.waterdu.atlantis.util.server;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import de.waterdu.atlantis.trident.TineContext;
+import de.waterdu.atlantis.trident.TineOwnership;
 import net.minecraft.commands.CommandSourceStack;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Tests {@link CommandRegistry}.
  */
 class CommandRegistryTest {
+
+    /**
+     * Removes the Tine contexts and owners that a test made.
+     */
+    @AfterEach
+    void clearTineState() {
+        TineContext.clearForTesting();
+        TineOwnership.clearForTesting();
+    }
+
+    /**
+     * Creates a random command name, so that each test gets its own commands.
+     *
+     * @return a new command name
+     */
+    private static String freshName() {
+        return "atlantis_test_" + UUID.randomUUID().toString().substring(0, 8);
+    }
+
+    /**
+     * Checks that {@link CommandRegistry#removeNodes} removes the top-level nodes from the dispatcher, so that they
+     * can no longer run and can be registered again.
+     */
+    @Test
+    void removeNodesRemovesTopLevelCommands() {
+        var removed = freshName();
+        var kept = freshName();
+        var dispatcher = new CommandDispatcher<CommandSourceStack>();
+        dispatcher.register(LiteralArgumentBuilder.<CommandSourceStack>literal(removed).executes(context -> 1));
+        dispatcher.register(LiteralArgumentBuilder.<CommandSourceStack>literal(kept).executes(context -> 1));
+
+        assertThat(CommandRegistry.removeNodes(dispatcher, List.of(removed))).isEqualTo(1);
+
+        assertThat(dispatcher.getRoot().getChild(removed)).isNull();
+        assertThat(dispatcher.getRoot().getChild(kept)).isNotNull();
+        assertThatThrownBy(() -> dispatcher.execute(removed, null)).isInstanceOf(CommandSyntaxException.class);
+        dispatcher.register(LiteralArgumentBuilder.<CommandSourceStack>literal(removed).executes(context -> 2));
+        assertThat(dispatcher.getRoot().getChild(removed)).isNotNull();
+    }
+
+    /**
+     * Checks that a registrant of a Tine records the top-level nodes that it adds, and that
+     * {@link CommandRegistry#unregisterAll(String)} removes the registrant, so that new dispatchers do not get its
+     * commands.
+     */
+    @Test
+    void unregisterAllRemovesRegistrantsOfTheTine() {
+        var name = freshName();
+        TineOwnership.runAs("tine_a", () -> CommandRegistry.register(dispatcher -> dispatcher.register(LiteralArgumentBuilder.<CommandSourceStack>literal(name).executes(context -> 1))));
+        var first = new CommandDispatcher<CommandSourceStack>();
+        CommandRegistry.registerAll(first);
+
+        assertThat(CommandRegistry.countOwnedBy("tine_a")).isEqualTo(1);
+        assertThat(CommandRegistry.nodesOwnedBy("tine_a")).containsExactly(name);
+        assertThat(CommandRegistry.unregisterAll("tine_a")).isEqualTo(1);
+        assertThat(CommandRegistry.countOwnedBy("tine_a")).isZero();
+        assertThat(CommandRegistry.removeNodes(first, List.of(name))).isEqualTo(1);
+
+        var second = new CommandDispatcher<CommandSourceStack>();
+        CommandRegistry.registerAll(second);
+        assertThat(second.getRoot().getChild(name)).isNull();
+    }
+
+    /**
+     * Checks that the teardown of the {@link TineContext} of a Tine removes its registrants.
+     */
+    @Test
+    void teardownRemovesRegistrantsOfTheTine() {
+        var name = freshName();
+        TineOwnership.runAs("tine_b", () -> CommandRegistry.register(dispatcher -> dispatcher.register(LiteralArgumentBuilder.<CommandSourceStack>literal(name).executes(context -> 1))));
+
+        assertThat(TineContext.of("tine_b").teardown()).isZero();
+
+        var dispatcher = new CommandDispatcher<CommandSourceStack>();
+        CommandRegistry.registerAll(dispatcher);
+        assertThat(dispatcher.getRoot().getChild(name)).isNull();
+        assertThat(CommandRegistry.countOwnedBy("tine_b")).isZero();
+    }
 
     /**
      * Checks that {@link CommandRegistry#registerAll} adds a registered command to each dispatcher it is given.

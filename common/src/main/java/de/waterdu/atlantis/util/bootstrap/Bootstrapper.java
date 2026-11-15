@@ -7,6 +7,7 @@ import de.waterdu.atlantis.file.auto.BasicData;
 import de.waterdu.atlantis.file.auto.FileBackedObject;
 import de.waterdu.atlantis.file.auto.I18nFile;
 import de.waterdu.atlantis.mod.proxy.delegate.ModLoaderDelegate;
+import de.waterdu.atlantis.trident.TineOwnership;
 import de.waterdu.atlantis.trident.TridentHost;
 import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
@@ -15,10 +16,13 @@ import java.lang.annotation.Annotation;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
@@ -28,6 +32,7 @@ import java.util.function.Consumer;
 public final class Bootstrapper {
 
     private static final AtomicBoolean BOOTSTRAPPED = new AtomicBoolean(false);
+    private static final Comparator<AnnotatedClass> BOOTSTRAPPED_ORDER = Comparator.comparingInt(annotated -> ((Bootstrapped) annotated.annotation()).value().ordinal());
     private static final List<AnnotatedClass> NO_ANNOTATED_CLASSES = List.of();
 
     private static final List<Class<? extends Annotation>> ANNOTATIONS = List.of(
@@ -37,7 +42,14 @@ public final class Bootstrapper {
             I18nFile.class,
             FileBackedObject.class
     );
+    private static final Set<Class<? extends Annotation>> CONFIG_ANNOTATIONS = Set.of(
+            BasicConfiguration.class,
+            BasicData.class,
+            I18nFile.class,
+            FileBackedObject.class
+    );
     private static final Map<Class<? extends Annotation>, List<AnnotatedClass>> ANNOTATED_CLASSES = new HashMap<>();
+    private static final Map<String, List<AnnotatedClass>> TINE_CLASSES = new HashMap<>();
 
     private Bootstrapper() {
         ExceptionUtils.throwCannotInstantiateClassException();
@@ -49,6 +61,7 @@ public final class Bootstrapper {
     @VisibleForTesting
     public static void resetForTesting() {
         ANNOTATED_CLASSES.clear();
+        TINE_CLASSES.clear();
         BOOTSTRAPPED.set(false);
         Trident.resetForTesting();
     }
@@ -57,7 +70,106 @@ public final class Bootstrapper {
      * Finds no classes before {@link #bootstrap(ModLoaderDelegate)} runs.
      */
     public static void forEachAnnotatedClass(Class<? extends Annotation> annotation, Consumer<AnnotatedClass> forEach) {
-        ANNOTATED_CLASSES.getOrDefault(annotation, NO_ANNOTATED_CLASSES).forEach(forEach);
+        List<AnnotatedClass> annotated;
+        synchronized (ANNOTATED_CLASSES) {
+            annotated = List.copyOf(ANNOTATED_CLASSES.getOrDefault(annotation, NO_ANNOTATED_CLASSES));
+        }
+        annotated.forEach(forEach);
+    }
+
+    /**
+     * Removes the found classes that the Tine owns, or that {@link #addTine(String, Map, ClassLoader)} added for it.
+     *
+     * @param tineId the ID of the Tine
+     * @return the number of removed entries
+     */
+    public static int removeTine(String tineId) {
+        synchronized (ANNOTATED_CLASSES) {
+            var added = TINE_CLASSES.remove(tineId);
+            var removed = 0;
+            for (var annotated : ANNOTATED_CLASSES.values()) {
+                var before = annotated.size();
+                annotated.removeIf(entry -> (added != null && added.contains(entry)) || TineOwnership.ownerOf(entry.clazz()).map(tineId::equals).orElse(false));
+                removed += before - annotated.size();
+            }
+            ANNOTATED_CLASSES.values().removeIf(List::isEmpty);
+            return removed;
+        }
+    }
+
+    /**
+     * Counts the found classes that the Tine owns, or that {@link #addTine(String, Map, ClassLoader)} added for it.
+     *
+     * @param tineId the ID of the Tine
+     * @return the number of entries of the Tine
+     */
+    public static int countOwnedBy(String tineId) {
+        synchronized (ANNOTATED_CLASSES) {
+            var added = TINE_CLASSES.getOrDefault(tineId, NO_ANNOTATED_CLASSES);
+            var count = 0;
+            for (var annotated : ANNOTATED_CLASSES.values()) {
+                for (var entry : annotated) {
+                    if (added.contains(entry) || TineOwnership.ownerOf(entry.clazz()).map(tineId::equals).orElse(false)) {
+                        count++;
+                    }
+                }
+            }
+            return count;
+        }
+    }
+
+    /**
+     * Adds the annotated classes of a new generation of the Tine to the found classes. Then it calls the
+     * {@link Entrypoint} methods of only the new {@link Bootstrapped} classes, in {@link Bootstrapped} order, as the
+     * Tine. It does not register the configs. Give {@link TineBootstrap#configClasses()} to the config finder for
+     * that.
+     *
+     * @param tineId the ID of the Tine
+     * @param classNames the binary names of the annotated classes of the new generation, by annotation
+     * @param classLoader the class loader that loads the classes
+     * @return the added classes and the failures of the entrypoints
+     */
+    public static TineBootstrap addTine(String tineId, Map<Class<? extends Annotation>, ? extends Collection<String>> classNames, ClassLoader classLoader) {
+        var added = new LinkedHashMap<Class<? extends Annotation>, List<AnnotatedClass>>();
+        var failures = new ArrayList<Throwable>();
+        for (var entry : classNames.entrySet()) {
+            var annotation = entry.getKey();
+            for (var className : entry.getValue()) {
+                Class<?> clazz;
+                try {
+                    clazz = Class.forName(className, false, classLoader);
+                } catch (ClassNotFoundException | LinkageError e) {
+                    AtlantisLogger.debug("Skipping annotated class {} of Tine {}: {}", className, tineId, e.toString());
+                    failures.add(e);
+                    continue;
+                }
+                var instance = clazz.getAnnotation(annotation);
+                if (instance != null) {
+                    added.computeIfAbsent(annotation, k -> new ArrayList<>()).add(new AnnotatedClass(clazz, instance));
+                }
+            }
+        }
+
+        synchronized (ANNOTATED_CLASSES) {
+            var owned = TINE_CLASSES.computeIfAbsent(tineId, k -> new ArrayList<>());
+            added.forEach((annotation, annotated) -> {
+                ANNOTATED_CLASSES.computeIfAbsent(annotation, k -> new ArrayList<>()).addAll(annotated);
+                owned.addAll(annotated);
+            });
+            var bootstrapped = ANNOTATED_CLASSES.get(Bootstrapped.class);
+            if (bootstrapped != null) {
+                bootstrapped.sort(Bootstrapper.BOOTSTRAPPED_ORDER);
+            }
+        }
+
+        var entrypoints = new ArrayList<>(added.getOrDefault(Bootstrapped.class, NO_ANNOTATED_CLASSES));
+        entrypoints.sort(Bootstrapper.BOOTSTRAPPED_ORDER);
+        TineOwnership.runAs(tineId, () -> {
+            for (var annotated : entrypoints) {
+                Bootstrapper.invokeStatic(annotated.clazz(), Entrypoint.class, failures);
+            }
+        });
+        return new TineBootstrap(added, failures);
     }
 
     /**
@@ -97,7 +209,7 @@ public final class Bootstrapper {
 
         var bootstrapped = ANNOTATED_CLASSES.get(Bootstrapped.class);
         if (bootstrapped != null) {
-            bootstrapped.sort(Comparator.comparingInt(annotated -> ((Bootstrapped) annotated.annotation()).value().ordinal()));
+            bootstrapped.sort(Bootstrapper.BOOTSTRAPPED_ORDER);
         }
 
         Bootstrapper.forEachAnnotatedClass(Bootstrapped.class, annotated -> Bootstrapper.invokeStatic(annotated.clazz(), Entrypoint.class));
@@ -115,6 +227,18 @@ public final class Bootstrapper {
      * annotated methods. It logs exceptions and continues with the next method.
      */
     public static void invokeStatic(Class<?> clazz, Class<? extends Annotation> annotation) {
+        Bootstrapper.invokeStatic(clazz, annotation, new ArrayList<>());
+    }
+
+    /**
+     * Calls every static method of the class that has the annotation and takes no parameters. It logs and skips other
+     * annotated methods. It logs exceptions, adds them to the failures, and continues with the next method.
+     *
+     * @param clazz the class
+     * @param annotation the annotation of the methods to call
+     * @param failures receives the exceptions that the methods throw
+     */
+    public static void invokeStatic(Class<?> clazz, Class<? extends Annotation> annotation, List<Throwable> failures) {
         for (var method : clazz.getDeclaredMethods()) {
             if (!method.isAnnotationPresent(annotation)) {
                 continue;
@@ -130,13 +254,48 @@ public final class Bootstrapper {
                 method.invoke(null);
             } catch (InvocationTargetException e) {
                 AtlantisLogger.error("Failed to invoke @" + annotation.getSimpleName() + " method " + clazz.getName() + "#" + method.getName(), e.getCause());
+                failures.add(e.getCause());
                 continue;
-            } catch (ReflectiveOperationException | RuntimeException e) {
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
                 AtlantisLogger.error("Failed to invoke @" + annotation.getSimpleName() + " method " + clazz.getName() + "#" + method.getName(), e);
+                failures.add(e);
                 continue;
             }
 
             AtlantisLogger.debug("Invoked @{} method {}#{}", annotation.getSimpleName(), clazz.getName(), method.getName());
+        }
+    }
+
+    /**
+     * Holds what {@link #addTine(String, Map, ClassLoader)} added for a new generation of a Tine.
+     *
+     * @param classes the added annotated classes, by annotation
+     * @param failures the exceptions of classes that did not load and of entrypoints that failed
+     */
+    public record TineBootstrap(Map<Class<? extends Annotation>, List<AnnotatedClass>> classes, List<Throwable> failures) {
+
+        /**
+         * @return the added classes that have a config annotation, without duplicates
+         */
+        public List<Class<?>> configClasses() {
+            var configs = new ArrayList<Class<?>>();
+            this.classes.forEach((annotation, annotated) -> {
+                if (CONFIG_ANNOTATIONS.contains(annotation)) {
+                    for (var entry : annotated) {
+                        if (!configs.contains(entry.clazz())) {
+                            configs.add(entry.clazz());
+                        }
+                    }
+                }
+            });
+            return configs;
+        }
+
+        /**
+         * @return {@code true} if no class failed to load and no entrypoint failed
+         */
+        public boolean successful() {
+            return this.failures.isEmpty();
         }
     }
 }
