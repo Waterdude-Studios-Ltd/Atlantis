@@ -3,6 +3,7 @@ package de.waterdu.atlantis.gametest.loader;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.gametest.GameTestPlayers;
 import de.waterdu.atlantis.mod.Mods;
+import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionStatus;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapped;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -52,7 +53,7 @@ public final class ModLoaderDelegateGameTest {
     }
 
     /**
-     * Checks that {@code mods()} lists Atlantis with its display name and a version check.
+     * Checks that {@code mods()} lists Atlantis with its display name and a version check that uses its update URL.
      *
      * @param helper the helper of the running test
      */
@@ -63,6 +64,7 @@ public final class ModLoaderDelegateGameTest {
         helper.assertTrue(atlantis != null, "mods() does not list atlantis");
         helper.assertValueEqual(atlantis.displayName(), "Atlantis", "display name");
         helper.assertTrue(atlantis.versionCheck() != null, "version check");
+        helper.assertTrue(atlantis.versionCheck().get().status() != VersionStatus.NO_URL, "atlantis has no update URL");
         helper.succeed();
     }
 
