@@ -2,6 +2,8 @@ package de.waterdu.atlantis.mod.impl.fabric;
 
 import de.waterdu.atlantis.mod.version.UpdateChecker;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
+import de.waterdu.atlantis.trident.TineContainer;
+import de.waterdu.atlantis.trident.TineSource;
 import de.waterdu.atlantis.trident.TridentHost;
 import de.waterdu.atlantis.trident.Trident;
 import net.fabricmc.loader.api.FabricLoader;
@@ -12,9 +14,12 @@ import net.fabricmc.loader.api.metadata.Person;
 import net.fabricmc.loader.impl.launch.FabricLauncherBase;
 import org.jspecify.annotations.Nullable;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Gives {@link Trident} the parts of Fabric Loader that it needs. It touches no Minecraft classes, so the
@@ -26,6 +31,7 @@ public class FabricTridentHost implements TridentHost {
     private static final String ISSUES_CONTACT = "issues";
     private static final String FABRIC_API_MODULE = "fabric-api:module-lifecycle";
     private static final String UPDATES_URL = "atlantis:updates_url";
+    private static final Set<Path> CLASS_PATH = ConcurrentHashMap.newKeySet();
 
     /**
      * @return the config directory of Fabric Loader
@@ -75,7 +81,10 @@ public class FabricTridentHost implements TridentHost {
     }
 
     /**
-     * Remaps the jars with {@link TineRemapper} if necessary, then adds them to the Knot class path.
+     * Adds the Tines to the Knot class path. Knot can only add paths and the first path wins, so each jar is extracted
+     * to the {@value Trident#LIVE_CLASSES} directory next to it, and that directory is added instead. Trident passes
+     * jars that are already prepared and copied to the live directory of their Tine. Directories, such as those of
+     * the dev Tine, are added as they are. A path is added only once.
      *
      * @param jars the jars and directories of the Tines
      * @return the class loader of Atlantis, which now also loads the Tine classes
@@ -83,8 +92,44 @@ public class FabricTridentHost implements TridentHost {
     @Override
     public ClassLoader addToClassPath(List<Path> jars) {
         var launcher = FabricLauncherBase.getLauncher();
-        TineRemapper.remap(jars, this.configDir()).forEach(launcher::addToClassPath);
+        for (var path : jars) {
+            var entry = path;
+            if (!Files.isDirectory(path)) {
+                entry = path.resolveSibling(Trident.LIVE_CLASSES);
+                TineSource.of(List.of(path), 1).syncTo(entry);
+            }
+            if (CLASS_PATH.add(entry.toAbsolutePath().normalize())) {
+                launcher.addToClassPath(entry);
+            }
+        }
         return FabricTridentHost.class.getClassLoader();
+    }
+
+    /**
+     * Remaps the jar to intermediary with {@link TineRemapper} if the runtime uses intermediary names.
+     *
+     * @param jar the jar of the Tine
+     * @return the remapped jar, or the jar unchanged in a named runtime
+     */
+    @Override
+    public Path prepare(Path jar) {
+        return TineRemapper.remap(jar, this.configDir());
+    }
+
+    /**
+     * Rewrites the {@value Trident#LIVE_CLASSES} directory of the Tine with the bytes of its current generation, so
+     * Knot loads the new bytes for classes that are not loaded yet. Files of removed entries are deleted. A Tine that
+     * loads from directories, such as the dev Tine, is left alone, because Knot reads those directories directly.
+     *
+     * @param container the Tine with its new generation
+     */
+    @Override
+    public void updateClassSource(TineContainer container) {
+        var source = container.source();
+        if (source.isLive()) {
+            return;
+        }
+        source.syncTo(Trident.liveDirectory(this.configDir(), container.id()).resolve(Trident.LIVE_CLASSES));
     }
 
     /**

@@ -11,6 +11,7 @@ import de.waterdu.atlantis.mod.version.UpdateChecker;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionCheck;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionStatus;
 import de.waterdu.atlantis.mod.wrapper.modloader.permission.UPermissionNode;
+import de.waterdu.atlantis.trident.TineContainer;
 import de.waterdu.atlantis.trident.TineOwnership;
 import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.trident.TridentLogger;
@@ -353,6 +354,28 @@ public class NeoForgeProxy implements ModLoaderDelegate {
     @Override
     public ClassLoader addToClassPath(List<Path> jars) {
         return TridentClassLoader.install(jars, NeoForgeProxy.class.getClassLoader());
+    }
+
+    /**
+     * Sets the source of the Tine in the {@link TridentClassLoader} to its current generation. It does nothing if the
+     * loader is not installed.
+     *
+     * @param container the Tine with its new generation
+     */
+    @Override
+    public void updateClassSource(TineContainer container) {
+        TridentClassLoader.instance().ifPresent(loader -> loader.update(container));
+    }
+
+    /**
+     * Removes the source of the Tine from the {@link TridentClassLoader}. It does nothing if the loader is not
+     * installed.
+     *
+     * @param tineId the ID of the Tine
+     */
+    @Override
+    public void removeClassSource(String tineId) {
+        TridentClassLoader.instance().ifPresent(loader -> loader.remove(tineId));
     }
 
     /**

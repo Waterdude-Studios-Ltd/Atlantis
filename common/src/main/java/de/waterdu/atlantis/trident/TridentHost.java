@@ -38,4 +38,60 @@ public interface TridentHost {
     default ClassLoader addToClassPath(List<Path> jars) {
         return new URLClassLoader("trident", Trident.jarsToURLs(jars), TridentHost.class.getClassLoader());
     }
+
+    /**
+     * Prepares a Tine jar before Trident reads its classes, for example by remapping it to the names of the runtime.
+     * By default, this returns the jar unchanged.
+     *
+     * @param jar the jar of the Tine
+     * @return the jar to read the classes from
+     */
+    default Path prepare(Path jar) {
+        return jar;
+    }
+
+    /**
+     * Makes classes of the Tine that are not loaded yet resolve to the bytes of its current generation. By default,
+     * this does nothing, so only classes of the first generation can load.
+     *
+     * @param container the Tine with its new generation
+     */
+    default void updateClassSource(TineContainer container) {
+        // noop
+    }
+
+    /**
+     * Stops class lookups from the source of an unloaded Tine. Classes that are loaded already stay loaded. By
+     * default, this does nothing.
+     *
+     * @param tineId the ID of the Tine
+     */
+    default void removeClassSource(String tineId) {
+        // noop
+    }
+
+    /**
+     * Makes a resource of a Tine loadable under a new name, such as a mixin config under its generation name
+     * {@code example.mixins.json@3}. By default, this does nothing, because the class loader of Trident serves the
+     * generation names from the {@link TineSource} of the Tine.
+     *
+     * @param tineId the ID of the Tine
+     * @param name the new name of the resource
+     * @param bytes the content of the resource
+     */
+    default void publishResource(String tineId, String name, byte[] bytes) {
+        // noop
+    }
+
+    /**
+     * Builds the bytes of a loaded mixin target again with the pipeline of the loader: from the original bytes,
+     * through the other transformers of the loader, then through Mixin with the current mixins.
+     *
+     * @param className the binary name of the target
+     * @return the new bytes of the target
+     * @throws UnsupportedOperationException if the loader cannot build the bytes again
+     */
+    default byte[] retransformTarget(String className) {
+        throw new UnsupportedOperationException("This loader cannot transform " + className + " again");
+    }
 }

@@ -5,6 +5,7 @@ import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.TestModLoader;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapped;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -14,11 +15,13 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
@@ -332,11 +335,182 @@ public class TridentTest {
     }
 
     /**
+     * Checks that Trident loads a jar from a shadow copy in the live directory, registers the classes of the Tine
+     * with {@link TineOwnership}, and does not need the original jar after discovery.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void loadsFromShadowCopyAndRegistersOwnership(TestModLoader loader) throws IOException {
+        var jar = jar(loader, "a.jar", """
+                {"id": "a", "version": "1.0.0"}
+                """, compile(Map.of("a.Main", MAIN.formatted("a"))));
+
+        bootstrap(loader);
+        Files.delete(jar);
+
+        var tine = Trident.container("a").orElseThrow();
+        assertThat(tine.paths()).containsExactly(jar);
+        assertThat(tine.generation()).isEqualTo(1);
+        assertThat(tine.source().paths()).singleElement().satisfies(path -> assertThat(path.getParent()).isEqualTo(Trident.liveDirectory(loader.configDir(), "a")));
+        assertThat(tine.source().classNames()).containsExactly("a.Main");
+        assertThat(tine.classNames()).containsExactly("a.Main");
+        assertThat(tine.source().read(TineMetadata.FILE_NAME)).isPresent();
+        assertThat(TineOwnership.classesOf("a")).containsExactly("a.Main");
+        assertThat(Trident.host()).containsSame(loader);
+    }
+
+    /**
+     * Checks that {@link Trident#dependentsOf(String)} finds direct and indirect dependents in load order.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void findsDependentsInLoadOrder(TestModLoader loader) throws IOException {
+        jar(loader, "a.jar", """
+                {"id": "a", "version": "1.0.0"}
+                """, Map.of());
+        jar(loader, "b.jar", """
+                {"id": "b", "version": "1.0.0", "depends": {"a": "*"}}
+                """, Map.of());
+        jar(loader, "c.jar", """
+                {"id": "c", "version": "1.0.0", "order": -10, "depends": {"b": "*"}}
+                """, Map.of());
+        jar(loader, "d.jar", """
+                {"id": "d", "version": "1.0.0"}
+                """, Map.of());
+
+        bootstrap(loader);
+
+        assertThat(Trident.dependentsOf("a")).containsExactly("b", "c");
+        assertThat(Trident.dependentsOf("b")).containsExactly("c");
+        assertThat(Trident.dependentsOf("d")).isEmpty();
+    }
+
+    /**
+     * Checks that {@link Trident#validateReplacement(TineMetadata)} accepts a compatible version and reports
+     * unmet ranges of dependents, unmet dependencies, dependency cycles and Tines that are not loaded.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void validatesReplacements(TestModLoader loader) throws IOException {
+        jar(loader, "a.jar", """
+                {"id": "a", "version": "1.0.0"}
+                """, Map.of());
+        jar(loader, "b.jar", """
+                {"id": "b", "version": "1.0.0", "depends": {"a": "^1.0.0"}}
+                """, Map.of());
+
+        bootstrap(loader);
+
+        assertThat(Trident.validateReplacement(TineMetadata.parse("""
+                {"id": "a", "version": "1.5.0"}
+                """))).isEmpty();
+        assertThat(Trident.validateReplacement(TineMetadata.parse("""
+                {"id": "a", "version": "2.0.0"}
+                """))).singleElement().asString().contains("Tine b depends on a ^1.0.0");
+        assertThat(Trident.validateReplacement(TineMetadata.parse("""
+                {"id": "a", "version": "1.1.0", "depends": {"missing": "*"}}
+                """))).singleElement().asString().contains("missing");
+        assertThat(Trident.validateReplacement(TineMetadata.parse("""
+                {"id": "a", "version": "1.1.0", "depends": {"b": "*"}}
+                """))).singleElement().asString().contains("which depends on it");
+        assertThat(Trident.validateReplacement(TineMetadata.parse("""
+                {"id": "a", "version": "1.1.0", "atlantis": "<1.0.0"}
+                """))).singleElement().asString().contains("requires Atlantis");
+        assertThat(Trident.validateReplacement(TineMetadata.parse("""
+                {"id": "other", "version": "1.0.0"}
+                """))).singleElement().asString().contains("not loaded");
+        assertThat(Trident.validateAddition(TineMetadata.parse("""
+                {"id": "c", "version": "1.0.0", "depends": {"b": "*"}}
+                """))).isEmpty();
+        assertThat(Trident.validateAddition(TineMetadata.parse("""
+                {"id": "a", "version": "1.0.0"}
+                """))).singleElement().asString().contains("already loaded");
+    }
+
+    /**
+     * Checks that {@link Trident#scanTine(List)} reads a new jar of a loaded Tine as its next generation, which keeps
+     * the current generation as its previous one, and that a jar without metadata gives nothing.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void scansNewGenerations(TestModLoader loader) throws IOException {
+        var classes = compile(Map.of("a.Main", MAIN.formatted("a"), "a.Extra", "package a; public class Extra {}"));
+        jar(loader, "a.jar", """
+                {"id": "a", "version": "1.0.0"}
+                """, only(classes, "a/Main"));
+
+        bootstrap(loader);
+
+        var update = loader.configDir().resolve("update");
+        var next = jar(update, "a-1.1.0.jar", """
+                {"id": "a", "version": "1.1.0"}
+                """, classes);
+        var scanned = Trident.scanTine(List.of(next)).orElseThrow();
+        Files.delete(next);
+
+        assertThat(scanned.metadata().version()).isEqualTo("1.1.0");
+        assertThat(scanned.generation()).isEqualTo(2);
+        assertThat(scanned.classNames()).containsExactlyInAnyOrder("a.Main", "a.Extra");
+        assertThat(scanned.source().classNames()).containsExactly("a.Extra", "a.Main");
+        assertThat(scanned.source().previous()).hasValueSatisfying(previous -> {
+            assertThat(previous.generation()).isEqualTo(1);
+            assertThat(previous.classNames()).containsExactly("a.Main");
+        });
+        assertThat(Trident.container("a").orElseThrow().generation()).isEqualTo(1);
+
+        var invalid = jar(update, "invalid.jar", null, Map.of());
+        assertThat(Trident.scanTine(List.of(invalid))).isEmpty();
+    }
+
+    /**
+     * Checks that {@link Trident#add}, {@link Trident#replace} and {@link Trident#remove} change the loaded Tines,
+     * keep dependencies before their dependents, and update {@link TineOwnership}.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void addsReplacesAndRemovesTines(TestModLoader loader) throws IOException {
+        jar(loader, "a.jar", """
+                {"id": "a", "version": "1.0.0"}
+                """, Map.of());
+        jar(loader, "b.jar", """
+                {"id": "b", "version": "1.0.0"}
+                """, Map.of());
+
+        bootstrap(loader);
+
+        var c = new TineContainer(TineMetadata.parse("""
+                {"id": "c", "version": "1.0.0", "depends": {"b": "*"}}
+                """), List.of(), null, TineSource.empty(1), Set.of("c.Main"), Map.of());
+        Trident.add(c);
+        assertThat(Trident.tines()).extracting(TineContainer::id).containsExactly("a", "b", "c");
+        assertThat(TineOwnership.ownerOf("c.Main")).contains("c");
+        assertThat(Trident.isLoaded("c")).isTrue();
+
+        var a = new TineContainer(TineMetadata.parse("""
+                {"id": "a", "version": "1.1.0", "depends": {"c": "*"}}
+                """), List.of(), null, TineSource.empty(2), Set.of("a.Main"), Map.of());
+        Trident.replace(a);
+        assertThat(Trident.tines()).extracting(TineContainer::id).containsExactly("b", "c", "a");
+        assertThat(Trident.container("a").orElseThrow().generation()).isEqualTo(2);
+        assertThat(TineOwnership.ownerOf("a.Main")).contains("a");
+
+        assertThat(Trident.remove("c")).isPresent();
+        assertThat(Trident.remove("c")).isEmpty();
+        assertThat(Trident.isLoaded("c")).isFalse();
+        assertThat(TineOwnership.ownerOf("c.Main")).isEmpty();
+    }
+
+    /**
      * Reports {@link Trident} from the annotation scan, then bootstraps the loader.
      *
      * @param loader the test loader
      */
-    private static void bootstrap(TestModLoader loader) {
+    static void bootstrap(TestModLoader loader) {
         loader.annotated(Bootstrapped.class, Trident.class);
         Bootstrapper.bootstrap(loader);
     }
@@ -347,7 +521,7 @@ public class TridentTest {
      * @param sources a map from each class name to its source
      * @return a map from each class file path, such as {@code a/Main.class}, to its bytes
      */
-    private static Map<String, byte[]> compile(Map<String, String> sources) throws IOException {
+    static Map<String, byte[]> compile(Map<String, String> sources) throws IOException {
         var compilation = javac().compile(sources.entrySet().stream()
                 .map(source -> JavaFileObjects.forSourceString(source.getKey(), source.getValue()))
                 .toList());
@@ -388,10 +562,25 @@ public class TridentTest {
      * @param name the file name of the jar
      * @param metadata the content of the {@code tine.json} file, or {@code null} to leave it out
      * @param classes a map from each class file path to its bytes
+     * @return the path of the jar
      */
-    private static void jar(TestModLoader loader, String name, String metadata, Map<String, byte[]> classes) throws IOException {
-        var directory = Files.createDirectories(loader.configDir().resolve(Trident.DIRECTORY));
-        try (var output = new JarOutputStream(Files.newOutputStream(directory.resolve(name)))) {
+    static Path jar(TestModLoader loader, String name, @Nullable String metadata, Map<String, byte[]> classes) throws IOException {
+        return jar(loader.configDir().resolve(Trident.DIRECTORY), name, metadata, classes);
+    }
+
+    /**
+     * Writes a jar into a directory.
+     *
+     * @param directory the directory to write the jar to. It is created if it does not exist.
+     * @param name the file name of the jar
+     * @param metadata the content of the {@code tine.json} file, or {@code null} to leave it out
+     * @param classes a map from each class file path to its bytes
+     * @return the path of the jar
+     */
+    static Path jar(Path directory, String name, @Nullable String metadata, Map<String, byte[]> classes) throws IOException {
+        Files.createDirectories(directory);
+        var jar = directory.resolve(name);
+        try (var output = new JarOutputStream(Files.newOutputStream(jar))) {
             if (metadata != null) {
                 output.putNextEntry(new JarEntry(TineMetadata.FILE_NAME));
                 output.write(metadata.getBytes(StandardCharsets.UTF_8));
@@ -403,5 +592,6 @@ public class TridentTest {
                 output.closeEntry();
             }
         }
+        return jar;
     }
 }

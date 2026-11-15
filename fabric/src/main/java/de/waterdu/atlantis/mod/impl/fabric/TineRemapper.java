@@ -89,6 +89,19 @@ final class TineRemapper {
     }
 
     /**
+     * Remaps one Tine jar to intermediary if the runtime namespace is intermediary. The output is cached by the hash
+     * of the jar. In other namespaces it returns the jar unchanged.
+     *
+     * @param jar the jar of the Tine
+     * @param configDir the config directory of the loader
+     * @return the jar to read the classes from
+     * @throws UncheckedIOException if the remapping fails
+     */
+    static Path remap(Path jar, Path configDir) {
+        return TineRemapper.remap(List.of(jar), configDir).getFirst();
+    }
+
+    /**
      * Remaps each jar that has no cached output yet. Directories are not remapped.
      *
      * @param paths the jars and directories of the Tines

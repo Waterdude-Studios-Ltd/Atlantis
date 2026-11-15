@@ -2,56 +2,215 @@ package de.waterdu.atlantis.mod.impl.neoforge;
 
 import cpw.mods.cl.ModuleClassLoader;
 import cpw.mods.modlauncher.Launcher;
-import de.waterdu.atlantis.trident.Trident;
+import de.waterdu.atlantis.trident.TineContainer;
+import de.waterdu.atlantis.trident.TineSource;
 import de.waterdu.atlantis.trident.TridentLogger;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
+import java.net.MalformedURLException;
 import java.net.URL;
-import java.net.URLClassLoader;
 import java.nio.file.Path;
+import java.security.CodeSigner;
+import java.security.CodeSource;
+import java.security.ProtectionDomain;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Enumeration;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Loads Tine classes on NeoForge. It is a child of the class loader of Atlantis.
+ * Loads Tine classes on NeoForge. It is a child of the class loader of Atlantis. It reads classes and resources from
+ * the current {@link TineSource} of each Tine, so a Tine can get a new generation, and classes that are not loaded
+ * yet then resolve to the new bytes. Tines can also be added and removed at runtime.
  */
-public final class TridentClassLoader extends URLClassLoader {
+public final class TridentClassLoader extends ClassLoader {
+
+    private static final String PATH_KEY = "path:";
+    private static volatile @Nullable TridentClassLoader instance;
 
     static {
         ClassLoader.registerAsParallelCapable();
     }
 
+    private final Object lock = new Object();
+    private final Map<Path, ProtectionDomain> domains = new ConcurrentHashMap<>();
+    private volatile Map<String, TineSource> sources = Map.of();
+
     /**
      * Creates the loader. Use {@link #install}.
      *
-     * @param urls the URLs of the Tine jars and directories
      * @param parent the parent class loader
      */
-    private TridentClassLoader(URL[] urls, ClassLoader parent) {
-        super("trident", urls, parent);
+    private TridentClassLoader(ClassLoader parent) {
+        super("trident", parent);
     }
 
     /**
-     * Also sets the new loader as the fallback of {@code parent}, so that other mods can resolve Tine classes.
-     * This only occurs if {@code parent} is a {@link ModuleClassLoader}.
+     * Gets the loader that {@link #install} created.
+     *
+     * @return the loader, or an empty optional if it is not installed
+     */
+    public static Optional<TridentClassLoader> instance() {
+        return Optional.ofNullable(instance);
+    }
+
+    /**
+     * Makes the classes in the jars and directories loadable. The first call creates the loader and also sets it as
+     * the fallback of {@code parent}, so that other mods can resolve Tine classes. This only occurs if {@code parent}
+     * is a {@link ModuleClassLoader}. Later calls add the paths to the same loader.
+     *
+     * @param jars the jars and directories of the Tines. Each path is a source of its own until
+     *     {@link #update(TineContainer)} replaces it with the source of its Tine.
+     * @param parent the parent class loader
+     * @return the loader
      */
     public static ClassLoader install(List<Path> jars, ClassLoader parent) {
-        var urls = Trident.jarsToURLs(jars);
-        var loader = new TridentClassLoader(urls, parent);
-        if (parent instanceof ModuleClassLoader moduleClassLoader) {
-            moduleClassLoader.setFallbackClassLoader(new Fallback(loader, Launcher.class.getClassLoader()));
-        } else {
-            TridentLogger.warn("Atlantis was not loaded by a module classloader, other mods won't be able to resolve Tine classes");
+        TridentClassLoader loader;
+        synchronized (TridentClassLoader.class) {
+            loader = instance;
+            if (loader == null) {
+                loader = new TridentClassLoader(parent);
+                if (parent instanceof ModuleClassLoader moduleClassLoader) {
+                    moduleClassLoader.setFallbackClassLoader(new Fallback(loader, Launcher.class.getClassLoader()));
+                } else {
+                    TridentLogger.warn("Atlantis was not loaded by a module classloader, other mods won't be able to resolve Tine classes");
+                }
+                instance = loader;
+            }
         }
+        loader.addPaths(jars);
         return loader;
     }
 
     /**
-     * Finds a class in the Tine jars only, without asking the parent.
+     * Sets the source of a Tine to its current generation. It also removes the sources of the paths of the source
+     * that {@link #install} added. If the Tine has no source yet, it is added after the other Tines.
+     *
+     * @param container the Tine with its current generation
+     */
+    public void update(TineContainer container) {
+        synchronized (this.lock) {
+            var updated = new LinkedHashMap<>(this.sources);
+            for (var path : container.source().paths()) {
+                updated.remove(PATH_KEY + path);
+            }
+            updated.put(container.id(), container.source());
+            this.sources = Collections.unmodifiableMap(updated);
+        }
+    }
+
+    /**
+     * Removes the source of a Tine. Its classes that are loaded stay loaded.
+     *
+     * @param id the ID of the Tine
+     */
+    public void remove(String id) {
+        synchronized (this.lock) {
+            var updated = new LinkedHashMap<>(this.sources);
+            updated.remove(id);
+            this.sources = Collections.unmodifiableMap(updated);
+        }
+    }
+
+    /**
+     * Adds a source for each path that has none yet.
+     *
+     * @param paths the jars and directories
+     */
+    private void addPaths(List<Path> paths) {
+        synchronized (this.lock) {
+            var updated = new LinkedHashMap<>(this.sources);
+            for (var path : paths) {
+                if (this.sources.values().stream().noneMatch(source -> source.paths().contains(path))) {
+                    updated.putIfAbsent(PATH_KEY + path, TineSource.of(List.of(path), 1));
+                }
+            }
+            this.sources = Collections.unmodifiableMap(updated);
+        }
+    }
+
+    /**
+     * Defines a class from the first source that has it.
+     *
+     * @param name the binary name of the class
+     * @return the defined class
+     * @throws ClassNotFoundException if no source has the class
+     */
+    @Override
+    protected Class<?> findClass(String name) throws ClassNotFoundException {
+        var entry = TineSource.entryName(name);
+        for (var source : this.sources.values()) {
+            var bytes = source.read(entry);
+            if (bytes.isPresent()) {
+                var origin = source.origin(entry).orElseThrow();
+                var data = bytes.get();
+                return this.defineClass(name, data, 0, data.length, this.domain(origin));
+            }
+        }
+        throw new ClassNotFoundException(name);
+    }
+
+    /**
+     * Finds a resource in the first source that has it.
+     *
+     * @param name the name of the resource
+     * @return the URL of the resource, or {@code null} if no source has it
+     */
+    @Override
+    protected @Nullable URL findResource(String name) {
+        for (var source : this.sources.values()) {
+            var url = source.url(name);
+            if (url.isPresent()) {
+                return url.get();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Finds a resource in every source that has it.
+     *
+     * @param name the name of the resource
+     * @return the URLs of the resource in source order
+     */
+    @Override
+    protected Enumeration<URL> findResources(String name) {
+        var urls = new ArrayList<URL>();
+        for (var source : this.sources.values()) {
+            urls.addAll(source.urls(name));
+        }
+        return Collections.enumeration(urls);
+    }
+
+    /**
+     * Gets the protection domain for classes from a jar or directory. It is created once per path.
+     *
+     * @param origin the jar or directory
+     * @return the protection domain, whose code source is the URL of the path
+     */
+    private ProtectionDomain domain(Path origin) {
+        return this.domains.computeIfAbsent(origin, path -> {
+            URL url;
+            try {
+                url = path.toUri().toURL();
+            } catch (MalformedURLException e) {
+                url = null;
+            }
+            return new ProtectionDomain(new CodeSource(url, (CodeSigner[]) null), null, this, null);
+        });
+    }
+
+    /**
+     * Finds a class in the Tine sources only, without asking the parent.
      *
      * @param name the binary name of the class
      * @return the loaded class
-     * @throws ClassNotFoundException if no Tine jar has the class
+     * @throws ClassNotFoundException if no Tine source has the class
      */
     private Class<?> findOwnClass(String name) throws ClassNotFoundException {
         synchronized (this.getClassLoadingLock(name)) {
@@ -61,8 +220,8 @@ public final class TridentClassLoader extends URLClassLoader {
     }
 
     /**
-     * Serves as the fallback of a {@link ModuleClassLoader}. It looks in the Tine jars first, then asks the previous
-     * fallback.
+     * Serves as the fallback of a {@link ModuleClassLoader}. It looks in the Tine sources first, then asks the
+     * previous fallback.
      */
     private static final class Fallback extends ClassLoader {
 
@@ -77,7 +236,7 @@ public final class TridentClassLoader extends URLClassLoader {
          * Creates the fallback.
          *
          * @param trident the loader of the Tine classes
-         * @param previous the loader to ask when the Tine jars do not have a class or resource
+         * @param previous the loader to ask when the Tine sources do not have a class or resource
          */
         private Fallback(TridentClassLoader trident, ClassLoader previous) {
             super("trident-fallback", null);
@@ -86,7 +245,7 @@ public final class TridentClassLoader extends URLClassLoader {
         }
 
         /**
-         * Loads the class from the Tine jars, or from the previous loader if they do not have it.
+         * Loads the class from the Tine sources, or from the previous loader if they do not have it.
          *
          * @param name the binary name of the class
          * @param resolve not used
@@ -103,7 +262,7 @@ public final class TridentClassLoader extends URLClassLoader {
         }
 
         /**
-         * Finds the resource in the Tine jars, or in the previous loader if they do not have it.
+         * Finds the resource in the Tine sources, or in the previous loader if they do not have it.
          *
          * @param name the name of the resource
          * @return the URL of the resource, or {@code null} if no loader has it
@@ -115,7 +274,7 @@ public final class TridentClassLoader extends URLClassLoader {
         }
 
         /**
-         * Finds the resources in the Tine jars. Only if they have none, it asks the previous loader.
+         * Finds the resources in the Tine sources. Only if they have none, it asks the previous loader.
          *
          * @param name the name of the resources
          * @return the URLs of the resources

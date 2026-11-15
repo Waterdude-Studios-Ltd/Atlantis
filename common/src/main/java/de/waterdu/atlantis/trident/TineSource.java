@@ -1,0 +1,592 @@
+package de.waterdu.atlantis.trident;
+
+import org.jspecify.annotations.Nullable;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.net.MalformedURLException;
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.net.URL;
+import java.net.URLConnection;
+import java.net.URLStreamHandler;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.regex.Pattern;
+import java.util.zip.ZipInputStream;
+
+/**
+ * Holds the bytes of one generation of a Tine, by entry name, such as {@code a/Main.class} or {@code tine.json}.
+ * Each root of a source is a jar or a directory. A jar is read fully into memory when the source is created, so its
+ * file can change later. A directory is read from disk on each lookup, so a dev Tine always gives its newest bytes.
+ * When more than one root has an entry, the first root wins.
+ * A source also keeps the previous generation of the Tine, so that a reload can compare the generations or restore
+ * the previous one.
+ */
+public final class TineSource {
+
+    public static final String SCHEME = "trident";
+
+    private static final String CLASS_SUFFIX = ".class";
+    private static final String META_INF = "META-INF/";
+    private static final String MODULE_INFO = "module-info.class";
+    private static final Pattern GENERATION_NAME = Pattern.compile("(.+)@\\d+");
+
+    private final List<Root> roots;
+    private final int generation;
+    private final @Nullable TineSource previous;
+
+    /**
+     * Creates the source.
+     *
+     * @param roots the roots in lookup order
+     * @param generation the generation number of the Tine
+     * @param previous the previous generation, or {@code null} if there is none
+     */
+    private TineSource(List<Root> roots, int generation, @Nullable TineSource previous) {
+        this.roots = List.copyOf(roots);
+        this.generation = generation;
+        this.previous = previous;
+    }
+
+    /**
+     * Creates a source with no entries.
+     *
+     * @param generation the generation number of the Tine
+     * @return the empty source
+     */
+    public static TineSource empty(int generation) {
+        return new TineSource(List.of(), generation, null);
+    }
+
+    /**
+     * Creates a source from the paths of a Tine. Jars are read into memory. Directories are read on each lookup, and
+     * also once now for {@link #snapshot()}.
+     *
+     * @param paths the jars and directories of the Tine
+     * @param generation the generation number of the Tine
+     * @return the source
+     * @throws UncheckedIOException if a jar cannot be read, or a path is neither a file nor a directory
+     */
+    public static TineSource of(List<Path> paths, int generation) {
+        var roots = new ArrayList<Root>();
+        for (var path : paths) {
+            if (Files.isDirectory(path)) {
+                roots.add(new Root(path, null, Collections.unmodifiableMap(TineSource.readDirectory(path))));
+            } else if (Files.isRegularFile(path)) {
+                roots.add(new Root(path, TineSource.readJar(path), null));
+            } else {
+                throw new UncheckedIOException(new IOException(path + " is neither a jar nor a directory"));
+            }
+        }
+        return new TineSource(roots, generation, null);
+    }
+
+    /**
+     * Creates a source from entries in memory. It is mainly for tests.
+     *
+     * @param origin the path that the entries came from. It is the code source of the classes.
+     * @param entries the bytes by entry name
+     * @param generation the generation number of the Tine
+     * @return the source
+     */
+    public static TineSource ofEntries(Path origin, Map<String, byte[]> entries, int generation) {
+        return new TineSource(List.of(new Root(origin, Collections.unmodifiableMap(new TreeMap<>(entries)), null)), generation, null);
+    }
+
+    /**
+     * @return the generation number of the Tine. The first generation is 1.
+     */
+    public int generation() {
+        return this.generation;
+    }
+
+    /**
+     * @return the previous generation, or an empty optional if there is none. The previous generation keeps no
+     *     generation before itself.
+     */
+    public Optional<TineSource> previous() {
+        return Optional.ofNullable(this.previous);
+    }
+
+    /**
+     * @return the jars and directories of the source, in lookup order
+     */
+    public List<Path> paths() {
+        return this.roots.stream().map(Root::path).toList();
+    }
+
+    /**
+     * @return {@code true} if at least one root is a directory, which is read from disk on each lookup
+     */
+    public boolean isLive() {
+        return this.roots.stream().anyMatch(root -> root.entries() == null);
+    }
+
+    /**
+     * Creates a copy of the source with another generation number and previous generation. The copy shares the roots.
+     *
+     * @param generation the generation number of the copy
+     * @param previous the previous generation, or {@code null} for none. Its own previous generation is dropped, and
+     *     if it is live, its {@link #snapshot()} is kept.
+     * @return the copy
+     */
+    public TineSource withGeneration(int generation, @Nullable TineSource previous) {
+        return new TineSource(this.roots, generation, previous == null ? null : previous.snapshot().detached());
+    }
+
+    /**
+     * Gets the entries as they were when the source was created. A directory is read into memory when its source is
+     * created, so the snapshot of a live source holds the bytes of the generation as it became current, even if the
+     * directory changed after that. A source with no directory gives itself.
+     *
+     * @return a source with the same generation and previous generation whose entries never change
+     */
+    public TineSource snapshot() {
+        if (!this.isLive()) {
+            return this;
+        }
+
+        var roots = new ArrayList<Root>();
+        for (var root : this.roots) {
+            roots.add(root.entries() != null ? root : new Root(root.path(), root.baseline(), null));
+        }
+        return new TineSource(roots, this.generation, this.previous);
+    }
+
+    /**
+     * Reads an entry.
+     *
+     * @param entry the name of the entry, with {@code /} as separator
+     * @return the bytes of the entry, or an empty optional if no root has it
+     * @throws UncheckedIOException if a file in a directory cannot be read
+     */
+    public Optional<byte[]> read(String entry) {
+        var name = TineSource.baseName(TineSource.normalize(entry));
+        return this.root(name).map(root -> root.read(name));
+    }
+
+    /**
+     * Gets a URL for an entry. Entries in memory get a URL with the {@value #SCHEME} scheme that serves their bytes.
+     * Entries in a directory get the URL of their file.
+     *
+     * @param entry the name of the entry, with {@code /} as separator
+     * @return the URL, or an empty optional if no root has the entry
+     */
+    public Optional<URL> url(String entry) {
+        var name = TineSource.baseName(TineSource.normalize(entry));
+        return this.root(name).map(root -> root.url(name, this.generation));
+    }
+
+    /**
+     * Gets the URLs of an entry in every root that has it.
+     *
+     * @param entry the name of the entry, with {@code /} as separator
+     * @return the URLs in lookup order
+     */
+    public List<URL> urls(String entry) {
+        var name = TineSource.baseName(TineSource.normalize(entry));
+        var urls = new ArrayList<URL>();
+        for (var root : this.roots) {
+            if (root.has(name)) {
+                urls.add(root.url(name, this.generation));
+            }
+        }
+        return urls;
+    }
+
+    /**
+     * Finds the jar or directory that has an entry.
+     *
+     * @param entry the name of the entry, with {@code /} as separator
+     * @return the path of the first root that has the entry, or an empty optional if no root has it
+     */
+    public Optional<Path> origin(String entry) {
+        return this.root(TineSource.normalize(entry)).map(Root::path);
+    }
+
+    /**
+     * @return the names of all entries, sorted. Directory entries are left out.
+     * @throws UncheckedIOException if a directory cannot be read
+     */
+    public Set<String> entries() {
+        var entries = new TreeSet<String>();
+        for (var root : this.roots) {
+            entries.addAll(root.names());
+        }
+        return entries;
+    }
+
+    /**
+     * @return the binary names of the classes in the source, sorted. Entries under {@code META-INF/} and
+     *     {@code module-info.class} are left out.
+     */
+    public Set<String> classNames() {
+        var names = new TreeSet<String>();
+        for (var entry : this.entries()) {
+            TineSource.className(entry).ifPresent(names::add);
+        }
+        return names;
+    }
+
+    /**
+     * Reads the bytes of a class.
+     *
+     * @param className the binary name of the class
+     * @return the bytes, or an empty optional if the source does not have the class
+     */
+    public Optional<byte[]> classBytes(String className) {
+        return this.read(TineSource.entryName(className));
+    }
+
+    /**
+     * @return the bytes of each class by binary name, sorted by name
+     * @throws UncheckedIOException if a file in a directory cannot be read
+     */
+    public Map<String, byte[]> classBytes() {
+        var classes = new LinkedHashMap<String, byte[]>();
+        for (var name : this.classNames()) {
+            this.classBytes(name).ifPresent(bytes -> classes.put(name, bytes));
+        }
+        return classes;
+    }
+
+    /**
+     * @return the SHA-256 of each class as lowercase hex, by binary name, sorted by name
+     * @throws UncheckedIOException if a file in a directory cannot be read
+     */
+    public Map<String, String> classHashes() {
+        var hashes = new LinkedHashMap<String, String>();
+        this.classBytes().forEach((name, bytes) -> hashes.put(name, TineDiff.hash(bytes)));
+        return hashes;
+    }
+
+    /**
+     * Makes the directory hold exactly the entries of the source. It writes only the files whose bytes changed, and
+     * deletes the files that the source does not have.
+     *
+     * @param directory the directory to write to. It is created if it does not exist.
+     * @throws UncheckedIOException if a file operation fails
+     */
+    public void syncTo(Path directory) {
+        try {
+            Files.createDirectories(directory);
+            var entries = this.entries();
+            var existing = TineSource.listFiles(directory);
+            for (var name : existing) {
+                if (!entries.contains(name)) {
+                    Files.delete(directory.resolve(name));
+                }
+            }
+
+            for (var name : entries) {
+                var bytes = this.read(name).orElseThrow();
+                var file = directory.resolve(name);
+                if (existing.contains(name) && Files.size(file) == bytes.length && Arrays.equals(Files.readAllBytes(file), bytes)) {
+                    continue;
+                }
+                Files.createDirectories(file.getParent());
+                Files.write(file, bytes);
+            }
+
+            TineSource.deleteEmptyDirectories(directory);
+        } catch (IOException e) {
+            throw new UncheckedIOException("Failed to write the Tine to " + directory, e);
+        }
+    }
+
+    /**
+     * Converts a class entry name to a binary class name.
+     *
+     * @param entry the name of the entry, such as {@code a/Main.class}
+     * @return the binary name, such as {@code a.Main}, or an empty optional if the entry is not a class of the Tine
+     */
+    public static Optional<String> className(String entry) {
+        if (!entry.endsWith(CLASS_SUFFIX) || entry.startsWith(META_INF) || entry.equals(MODULE_INFO)) {
+            return Optional.empty();
+        }
+        return Optional.of(entry.substring(0, entry.length() - CLASS_SUFFIX.length()).replace('/', '.'));
+    }
+
+    /**
+     * Converts a binary class name to its entry name.
+     *
+     * @param className the binary name, such as {@code a.Main}
+     * @return the name of the entry, such as {@code a/Main.class}
+     */
+    public static String entryName(String className) {
+        return className.replace('.', '/') + CLASS_SUFFIX;
+    }
+
+    /**
+     * @return a copy of the source without its previous generation
+     */
+    private TineSource detached() {
+        return this.previous == null ? this : new TineSource(this.roots, this.generation, null);
+    }
+
+    /**
+     * Finds the first root that has an entry.
+     *
+     * @param entry the normalized name of the entry
+     * @return the root, or an empty optional if no root has the entry
+     */
+    private Optional<Root> root(String entry) {
+        for (var root : this.roots) {
+            if (root.has(entry)) {
+                return Optional.of(root);
+            }
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * Removes the generation suffix of a generation name, such as {@code example.mixins.json@3}.
+     *
+     * @param entry the name of the entry
+     * @return the name without the suffix, or the same name if it has none
+     */
+    private static String baseName(String entry) {
+        var matcher = GENERATION_NAME.matcher(entry);
+        return matcher.matches() ? matcher.group(1) : entry;
+    }
+
+    /**
+     * Removes a leading {@code /} from an entry name.
+     *
+     * @param entry the name of the entry
+     * @return the name without a leading {@code /}
+     */
+    private static String normalize(String entry) {
+        return entry.startsWith("/") ? entry.substring(1) : entry;
+    }
+
+    /**
+     * Reads every file entry of a jar into memory.
+     *
+     * @param jar the jar
+     * @return the bytes by entry name
+     * @throws UncheckedIOException if the jar cannot be read
+     */
+    private static Map<String, byte[]> readJar(Path jar) {
+        var entries = new TreeMap<String, byte[]>();
+        try (var input = new ZipInputStream(Files.newInputStream(jar))) {
+            for (var entry = input.getNextEntry(); entry != null; entry = input.getNextEntry()) {
+                if (!entry.isDirectory()) {
+                    entries.putIfAbsent(TineSource.normalize(entry.getName()), input.readAllBytes());
+                }
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException("Failed to read " + jar, e);
+        }
+        return Collections.unmodifiableMap(entries);
+    }
+
+    /**
+     * Reads every file in a directory into memory.
+     *
+     * @param directory the directory
+     * @return the bytes by entry name
+     * @throws UncheckedIOException if the directory cannot be read
+     */
+    private static Map<String, byte[]> readDirectory(Path directory) {
+        var entries = new TreeMap<String, byte[]>();
+        try {
+            for (var name : TineSource.listFiles(directory)) {
+                entries.put(name, Files.readAllBytes(directory.resolve(name)));
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException("Failed to read " + directory, e);
+        }
+        return entries;
+    }
+
+    /**
+     * Lists the files in a directory and its subdirectories.
+     *
+     * @param directory the directory
+     * @return the paths of the files relative to the directory, with {@code /} as separator
+     * @throws IOException if the directory cannot be read
+     */
+    private static Set<String> listFiles(Path directory) throws IOException {
+        var names = new TreeSet<String>();
+        if (!Files.isDirectory(directory)) {
+            return names;
+        }
+        try (var files = Files.walk(directory)) {
+            files.filter(Files::isRegularFile).forEach(file -> names.add(TineSource.relativeName(directory, file)));
+        }
+        return names;
+    }
+
+    /**
+     * Deletes the empty subdirectories of a directory.
+     *
+     * @param directory the directory
+     * @throws IOException if a directory cannot be listed or deleted
+     */
+    private static void deleteEmptyDirectories(Path directory) throws IOException {
+        List<Path> directories;
+        try (var files = Files.walk(directory)) {
+            directories = files.filter(path -> Files.isDirectory(path) && !path.equals(directory)).sorted(Comparator.reverseOrder()).toList();
+        }
+        for (var path : directories) {
+            try (var children = Files.list(path)) {
+                if (children.findAny().isEmpty()) {
+                    Files.delete(path);
+                }
+            }
+        }
+    }
+
+    /**
+     * @param directory the root directory
+     * @param file a file in the directory
+     * @return the path of the file relative to the directory, with {@code /} as separator
+     */
+    private static String relativeName(Path directory, Path file) {
+        var relative = directory.relativize(file);
+        var parts = new ArrayList<String>();
+        for (var part : relative) {
+            parts.add(part.toString());
+        }
+        return String.join("/", parts);
+    }
+
+    /**
+     * Holds one jar or directory of a source.
+     *
+     * @param path the jar or directory
+     * @param entries the bytes by entry name if the root is held in memory, or {@code null} if it is a directory that
+     *     is read on each lookup
+     * @param baseline the bytes by entry name of a directory when the root was created, or {@code null} if the root
+     *     is held in memory
+     */
+    private record Root(Path path, @Nullable Map<String, byte[]> entries, @Nullable Map<String, byte[]> baseline) {
+
+        /**
+         * @param entry the normalized name of the entry
+         * @return {@code true} if the root has the entry as a file
+         */
+        boolean has(String entry) {
+            if (this.entries != null) {
+                return this.entries.containsKey(entry);
+            }
+            return !entry.isEmpty() && Files.isRegularFile(this.path.resolve(entry));
+        }
+
+        /**
+         * @param entry the normalized name of an entry that the root has
+         * @return the bytes of the entry
+         * @throws UncheckedIOException if the file cannot be read
+         */
+        byte[] read(String entry) {
+            if (this.entries != null) {
+                return this.entries.get(entry).clone();
+            }
+            try {
+                return Files.readAllBytes(this.path.resolve(entry));
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }
+
+        /**
+         * @return the names of the files of the root
+         * @throws UncheckedIOException if the directory cannot be read
+         */
+        Set<String> names() {
+            if (this.entries != null) {
+                return this.entries.keySet();
+            }
+            try {
+                return TineSource.listFiles(this.path);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }
+
+        /**
+         * @param entry the normalized name of an entry that the root has
+         * @param generation the generation number, which makes the URLs of different generations differ
+         * @return the URL of the entry
+         * @throws UncheckedIOException if the URL cannot be created
+         */
+        URL url(String entry, int generation) {
+            try {
+                if (this.entries == null) {
+                    return this.path.resolve(entry).toUri().toURL();
+                }
+                var bytes = this.entries.get(entry);
+                var uri = new URI(SCHEME, null, "/" + generation + "/" + entry, null);
+                return URL.of(uri, new BytesHandler(bytes));
+            } catch (MalformedURLException | URISyntaxException e) {
+                throw new UncheckedIOException(new IOException("Failed to create a URL for " + entry, e));
+            }
+        }
+    }
+
+    /**
+     * Serves the bytes of one entry in memory for a {@value #SCHEME} URL.
+     */
+    private static final class BytesHandler extends URLStreamHandler {
+
+        private final byte[] bytes;
+
+        /**
+         * Creates the handler.
+         *
+         * @param bytes the bytes of the entry
+         */
+        private BytesHandler(byte[] bytes) {
+            this.bytes = bytes;
+        }
+
+        /**
+         * @param url the URL of the entry
+         * @return a connection that gives the bytes of the entry
+         */
+        @Override
+        protected URLConnection openConnection(URL url) {
+            return new URLConnection(url) {
+
+                /**
+                 * Does nothing, the bytes are in memory.
+                 */
+                @Override
+                public void connect() {
+                    this.connected = true;
+                }
+
+                /**
+                 * @return a new stream over the bytes of the entry
+                 */
+                @Override
+                public InputStream getInputStream() {
+                    return new ByteArrayInputStream(BytesHandler.this.bytes);
+                }
+
+                /**
+                 * @return the number of bytes of the entry
+                 */
+                @Override
+                public long getContentLengthLong() {
+                    return BytesHandler.this.bytes.length;
+                }
+            };
+        }
+    }
+}
