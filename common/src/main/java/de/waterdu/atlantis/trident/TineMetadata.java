@@ -81,7 +81,16 @@ public record TineMetadata(
      * @throws IllegalArgumentException if the JSON is empty or the metadata is not valid
      */
     public static TineMetadata parse(String json) {
-        var metadata = GSON.fromJson(json, TineMetadata.class);
+        TineMetadata metadata;
+        try {
+            metadata = GSON.fromJson(json, TineMetadata.class);
+        } catch (RuntimeException e) {
+            if (e.getCause() instanceof IllegalArgumentException cause) {
+                throw cause;
+            }
+            throw e;
+        }
+
         if (metadata == null) {
             throw new IllegalArgumentException(FILE_NAME + " is empty");
         }
