@@ -1122,8 +1122,19 @@ public final class TineReloader {
          * @return a short description of the changes
          */
         String summary() {
+            var addedMixins = this.countMixins(TineDiff.MixinChange.Kind.ADDED);
+            var removedMixins = this.countMixins(TineDiff.MixinChange.Kind.REMOVED);
+            var changedMixins = this.diff.mixins().size() - addedMixins - removedMixins;
             return this.diff.changed().size() + " changed, " + this.diff.added().size() + " added, " + this.diff.removed().size()
-                    + " removed class(es), " + this.diff.mixins().size() + " changed mixin(s)";
+                    + " removed class(es), " + changedMixins + " changed, " + addedMixins + " added, " + removedMixins + " removed mixin(s)";
+        }
+
+        /**
+         * @param kind the kind of mixin change
+         * @return the number of mixin classes with that kind of change
+         */
+        private int countMixins(TineDiff.MixinChange.Kind kind) {
+            return (int) this.diff.mixins().values().stream().filter(change -> change.kind() == kind).count();
         }
     }
 
