@@ -18,8 +18,11 @@ import de.waterdu.atlantis.permission.Permissions;
 import de.waterdu.atlantis.self.decoration.DecorationEditor;
 import de.waterdu.atlantis.trident.TridentCommand;
 import de.waterdu.atlantis.ui.api.Decorations;
+import de.waterdu.atlantis.ui.api.Page;
+import de.waterdu.atlantis.ui.api.PageRegistry;
 import de.waterdu.atlantis.ui.test.TestPage;
 import de.waterdu.atlantis.util.concurrency.Concurrency;
+import de.waterdu.atlantis.util.config.Key;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.server.BrigadierUtils;
 import de.waterdu.atlantis.util.server.CommandRegistry;
@@ -30,7 +33,9 @@ import de.waterdu.atlantis.util.text.Text;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.commands.arguments.DimensionArgument;
+import net.minecraft.commands.arguments.ResourceLocationArgument;
 import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
@@ -241,15 +246,19 @@ public class AtlantisCommand {
 
         root.then(Commands.literal("decorate")
                 .requires(CommandUtils.PLAYER_ADMIN_PREDICATE)
-                .then(Commands.argument("page", StringArgumentType.string()).suggests(BrigadierUtils.suggest(Atlantis.listeners().pageNames(), SuggestionsBuilder::suggest))
+                .then(Commands.argument("page", ResourceLocationArgument.id())
+                        .suggests((context, builder) -> SharedSuggestionProvider.suggestResource(PageRegistry.keys().stream().map(Key::key), builder))
                         .executes(context -> {
                             if (context.getSource().isPlayer()) {
                                 var player = context.getSource().getPlayer();
-                                var page = Atlantis.listeners().getPage(StringArgumentType.getString(context, "page"));
-                                if (page != null) {
-                                    new DecorationEditor(page).open(player);
+                                var key = new Key<Page>(ResourceLocationArgument.getId(context, "page"));
+                                var page = PageRegistry.get(key);
+                                if (page.isPresent()) {
+                                    new DecorationEditor(page.get()).open(player);
                                     return 0;
                                 }
+
+                                MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.RED + "No page is registered as " + key + "."), context.getSource());
                             }
                             return -1;
                         })

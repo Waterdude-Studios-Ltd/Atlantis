@@ -2,3 +2,4 @@ de.waterdu.atlantis.file.DatabaseSerializableValidator
 de.waterdu.atlantis.file.auto.AtlantisConfigValidator
 de.waterdu.atlantis.util.bootstrap.BootstrappedValidator
 de.waterdu.atlantis.trident.TineValidator
+de.waterdu.atlantis.ui.api.PageKeyValidator
