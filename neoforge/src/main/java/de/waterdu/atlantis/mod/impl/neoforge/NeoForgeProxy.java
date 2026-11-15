@@ -7,6 +7,7 @@ import de.waterdu.atlantis.mod.impl.neoforge.modloader.permission.NeoForgePermis
 import de.waterdu.atlantis.mod.proxy.delegate.ModLoaderDelegate;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEventBus;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
+import de.waterdu.atlantis.mod.version.UpdateChecker;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionCheck;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionStatus;
 import de.waterdu.atlantis.mod.wrapper.modloader.permission.UPermissionNode;
@@ -27,6 +28,7 @@ import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.VersionChecker;
 import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
+import net.neoforged.fml.loading.FMLConfig;
 import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.common.NeoForge;
@@ -58,12 +60,14 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /**
  * Implements {@link ModLoaderDelegate} for NeoForge. It connects the NeoForge events to the delegate hooks.
@@ -236,7 +240,8 @@ public class NeoForgeProxy implements ModLoaderDelegate {
      * Gets the info of the NeoForge mods and the loaded Tines. The authors and the issue tracker come from the mod
      * config.
      *
-     * @return the info of the mods
+     * @return the info of the mods. Mods that declare an {@code updateJSONURL} use the result of NeoForge's version
+     *     checker. The other mods are registered with {@link UpdateChecker}, so they can use a URL from the settings.
      */
     @Override
     public List<ModInfo> mods() {
@@ -250,7 +255,7 @@ public class NeoForgeProxy implements ModLoaderDelegate {
                     mod.getVersion().toString(),
                     authors,
                     tracker,
-                    () -> NeoForgeProxy.versionCheck(mod)
+                    NeoForgeProxy.versionCheck(mod)
             ));
         }
         mods.addAll(Trident.mods());
@@ -258,17 +263,47 @@ public class NeoForgeProxy implements ModLoaderDelegate {
     }
 
     /**
-     * Gets the result of the NeoForge version checker for the mod.
+     * Gets the version check of the mod. A mod with an {@code updateJSONURL} uses NeoForge's version checker, and
+     * a mod without one is registered with {@link UpdateChecker}.
      *
      * @param mod the mod
-     * @return the version check, with {@link VersionStatus#FAILED} if the checker has no result
+     * @return gets the version check
      */
-    private static VersionCheck versionCheck(IModInfo mod) {
+    private static Supplier<VersionCheck> versionCheck(IModInfo mod) {
+        if (mod.getUpdateURL().isEmpty()) {
+            return UpdateChecker.track(mod.getModId(), mod.getVersion().toString(), null);
+        }
+        return () -> NeoForgeProxy.neoForgeVersionCheck(mod);
+    }
+
+    /**
+     * Gets the result of NeoForge's version checker for the mod.
+     *
+     * @param mod the mod, which declares an {@code updateJSONURL}
+     * @return the version check, with {@link VersionStatus#UNSUPPORTED} if the version check is off in
+     *     {@code fml.toml}, and {@link VersionStatus#FAILED} if the checker has no result
+     */
+    private static VersionCheck neoForgeVersionCheck(IModInfo mod) {
+        if (!FMLConfig.getBoolConfigValue(FMLConfig.ConfigValue.VERSION_CHECK)) {
+            return VersionCheck.UNSUPPORTED;
+        }
+
         var result = VersionChecker.getResult(mod);
         if (result == null) {
-            return new VersionCheck(VersionStatus.FAILED, null);
+            return VersionCheck.FAILED;
         }
-        return new VersionCheck(VersionStatus.valueOf(result.status().name()), result.target() == null ? null : result.target().toString());
+
+        var changes = new LinkedHashMap<String, String>();
+        if (result.changes() != null) {
+            result.changes().forEach((version, text) -> changes.put(version.toString(), text));
+        }
+
+        return new VersionCheck(
+                VersionStatus.valueOf(result.status().name()),
+                result.target() == null ? null : result.target().toString(),
+                result.url(),
+                changes
+        );
     }
 
     /**
