@@ -1,0 +1,132 @@
+package de.waterdu.atlantis.trident;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * Tests that {@link TineSource} reads jars into memory and directories from disk.
+ */
+public class TineSourceTest {
+
+    private static final byte[] MAIN = {(byte) 0xCA, (byte) 0xFE, (byte) 0xBA, (byte) 0xBE, 1};
+    private static final byte[] MAIN_V2 = {(byte) 0xCA, (byte) 0xFE, (byte) 0xBA, (byte) 0xBE, 2};
+
+    /**
+     * Checks that a jar source keeps its entries after the jar changes, lists its classes without
+     * {@code META-INF} entries, and serves its entries through URLs.
+     *
+     * @param directory a temporary directory
+     */
+    @Test
+    void readsJarIntoMemory(@TempDir Path directory) throws IOException {
+        var jar = TridentTest.jar(directory, "a.jar", """
+                {"id": "a", "version": "1.0.0"}
+                """, Map.of("a/Main.class", MAIN, "META-INF/versions/9/a/Main.class", MAIN));
+        var source = TineSource.of(List.of(jar), 1);
+        TridentTest.jar(directory, "a.jar", null, Map.of("a/Main.class", MAIN_V2));
+
+        assertThat(source.isLive()).isFalse();
+        assertThat(source.generation()).isEqualTo(1);
+        assertThat(source.paths()).containsExactly(jar);
+        assertThat(source.entries()).containsExactly("META-INF/versions/9/a/Main.class", "a/Main.class", TineMetadata.FILE_NAME);
+        assertThat(source.classNames()).containsExactly("a.Main");
+        assertThat(source.classBytes("a.Main")).hasValue(MAIN);
+        assertThat(source.read("/a/Main.class")).hasValue(MAIN);
+        assertThat(source.read("missing")).isEmpty();
+        assertThat(source.origin("a/Main.class")).contains(jar);
+        assertThat(source.classHashes()).containsExactly(Map.entry("a.Main", TineDiff.hash(MAIN)));
+        assertThat(source.snapshot()).isSameAs(source);
+
+        var url = source.url(TineMetadata.FILE_NAME).orElseThrow();
+        assertThat(url.getProtocol()).isEqualTo(TineSource.SCHEME);
+        try (InputStream input = url.openStream()) {
+            assertThat(new String(input.readAllBytes(), StandardCharsets.UTF_8)).contains("\"id\": \"a\"");
+        }
+        assertThat(source.urls("a/Main.class")).hasSize(1);
+        assertThat(source.url("missing")).isEmpty();
+    }
+
+    /**
+     * Checks that a directory source reads changed files from disk, and that its snapshot does not change.
+     *
+     * @param directory a temporary directory
+     */
+    @Test
+    void readsDirectoryOnEachLookup(@TempDir Path directory) throws IOException {
+        var classes = Files.createDirectories(directory.resolve("classes"));
+        var resources = Files.createDirectories(directory.resolve("resources"));
+        Files.createDirectories(classes.resolve("a"));
+        Files.write(classes.resolve("a/Main.class"), MAIN);
+        Files.writeString(resources.resolve(TineMetadata.FILE_NAME), "{}");
+        var source = TineSource.of(List.of(classes, resources), 1);
+        var snapshot = source.snapshot();
+
+        Files.write(classes.resolve("a/Main.class"), MAIN_V2);
+        Files.write(classes.resolve("a/Extra.class"), MAIN);
+
+        assertThat(source.isLive()).isTrue();
+        assertThat(source.classNames()).containsExactly("a.Extra", "a.Main");
+        assertThat(source.classBytes("a.Main")).hasValue(MAIN_V2);
+        assertThat(source.origin(TineMetadata.FILE_NAME)).contains(resources);
+        assertThat(source.url("a/Main.class")).contains(classes.resolve("a/Main.class").toUri().toURL());
+        assertThat(snapshot.isLive()).isFalse();
+        assertThat(snapshot.classNames()).containsExactly("a.Main");
+        assertThat(snapshot.classBytes("a.Main")).hasValue(MAIN);
+    }
+
+    /**
+     * Checks that a new generation keeps the previous one as it was when it became current, without the generation
+     * before it.
+     *
+     * @param directory a temporary directory
+     */
+    @Test
+    void keepsPreviousGeneration(@TempDir Path directory) throws IOException {
+        var classes = Files.createDirectories(directory.resolve("classes"));
+        Files.write(classes.resolve("Main.class"), MAIN);
+        var first = TineSource.of(List.of(classes), 1);
+        var second = TineSource.of(List.of(classes), 1).withGeneration(2, first);
+        Files.write(classes.resolve("Main.class"), MAIN_V2);
+        var third = TineSource.ofEntries(directory, Map.of("Main.class", MAIN), 1).withGeneration(3, second);
+
+        assertThat(second.generation()).isEqualTo(2);
+        assertThat(second.previous()).hasValueSatisfying(previous -> {
+            assertThat(previous.generation()).isEqualTo(1);
+            assertThat(previous.classBytes("Main")).hasValue(MAIN);
+        });
+        assertThat(third.previous()).hasValueSatisfying(previous -> {
+            assertThat(previous.generation()).isEqualTo(2);
+            assertThat(previous.isLive()).isFalse();
+            assertThat(previous.classBytes("Main")).hasValue(MAIN);
+            assertThat(previous.previous()).isEmpty();
+        });
+    }
+
+    /**
+     * Checks that {@link TineSource#syncTo(Path)} writes new and changed entries and deletes removed ones.
+     *
+     * @param directory a temporary directory
+     */
+    @Test
+    void syncsToDirectory(@TempDir Path directory) throws IOException {
+        var target = directory.resolve("live");
+        TineSource.ofEntries(directory, Map.of("a/Main.class", MAIN, "a/old/Old.class", MAIN), 1).syncTo(target);
+        assertThat(target.resolve("a/old/Old.class")).exists();
+
+        TineSource.ofEntries(directory, Map.of("a/Main.class", MAIN_V2, "tine.json", new byte[0]), 2).syncTo(target);
+
+        assertThat(target.resolve("a/Main.class")).hasBinaryContent(MAIN_V2);
+        assertThat(target.resolve("tine.json")).exists();
+        assertThat(target.resolve("a/old")).doesNotExist();
+    }
+}

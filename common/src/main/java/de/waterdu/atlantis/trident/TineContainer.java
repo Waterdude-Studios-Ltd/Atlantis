@@ -4,27 +4,61 @@ import de.waterdu.atlantis.mod.version.UpdateChecker;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
 import org.jspecify.annotations.Nullable;
 
+import java.lang.annotation.Annotation;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
- * Holds a discovered Tine: its metadata, the paths it loads from and its main class.
+ * Holds one generation of a discovered Tine: its metadata, the paths it loads from, its main class, its bytes and the
+ * classes that the scan found.
  *
  * @param metadata the metadata from the {@code tine.json} of the Tine
- * @param paths the jar or directories of the Tine
+ * @param paths the jar or directories where Trident found the Tine. Trident reads a jar only during the scan, and
+ *     loads the classes from the paths of {@code source}, which for a jar are a shadow copy.
  * @param mainClass the name of the {@link Tine} class, or {@code null} if the Tine has none
+ * @param source the bytes of this generation of the Tine
+ * @param classNames the binary names of all classes that the scan found
+ * @param classes the binary names of the classes that have each annotation that the scan looked for
  */
-public record TineContainer(TineMetadata metadata, List<Path> paths, @Nullable String mainClass) {
+public record TineContainer(
+        TineMetadata metadata,
+        List<Path> paths,
+        @Nullable String mainClass,
+        TineSource source,
+        Set<String> classNames,
+        Map<Class<? extends Annotation>, List<String>> classes
+) {
 
     /**
-     * Creates the container with an immutable copy of the paths.
+     * Creates the container with immutable copies of the collections.
+     *
+     * @param metadata the metadata from the {@code tine.json} of the Tine
+     * @param paths the jar or directories of the Tine
+     * @param mainClass the name of the {@link Tine} class, or {@code null} if the Tine has none
+     * @param source the bytes of this generation of the Tine
+     * @param classNames the binary names of all classes that the scan found
+     * @param classes the binary names of the classes that have each annotation
+     */
+    public TineContainer {
+        paths = List.copyOf(paths);
+        classNames = Set.copyOf(classNames);
+        var copy = new HashMap<Class<? extends Annotation>, List<String>>();
+        classes.forEach((annotation, names) -> copy.put(annotation, List.copyOf(names)));
+        classes = Map.copyOf(copy);
+    }
+
+    /**
+     * Creates a container of the first generation with no bytes and no scanned classes.
      *
      * @param metadata the metadata from the {@code tine.json} of the Tine
      * @param paths the jar or directories of the Tine
      * @param mainClass the name of the {@link Tine} class, or {@code null} if the Tine has none
      */
-    public TineContainer {
-        paths = List.copyOf(paths);
+    public TineContainer(TineMetadata metadata, List<Path> paths, @Nullable String mainClass) {
+        this(metadata, paths, mainClass, TineSource.empty(1), Set.of(), Map.of());
     }
 
     /**
@@ -32,6 +66,13 @@ public record TineContainer(TineMetadata metadata, List<Path> paths, @Nullable S
      */
     public String id() {
         return this.metadata.id();
+    }
+
+    /**
+     * @return the generation number of the Tine. The first generation is 1.
+     */
+    public int generation() {
+        return this.source.generation();
     }
 
     /**

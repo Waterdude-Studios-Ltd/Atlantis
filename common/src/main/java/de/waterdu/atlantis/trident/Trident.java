@@ -19,17 +19,21 @@ import java.net.MalformedURLException;
 import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.PriorityQueue;
+import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -51,16 +55,27 @@ import java.util.stream.Collectors;
  * during mod construction, after much of the game has loaded.
  * During development, Trident can load one more Tine from the paths in the {@value #DEV_PROPERTY} system property.
  * The paths are joined by {@link File#pathSeparator}. The Tine Gradle plugin sets this property on its runs.
+ * Trident never reads a Tine jar after its scan. It copies each jar to {@value #LIVE}/&lt;id&gt;/ and loads the
+ * classes from that copy, so the jar in the Trident directory can be replaced while the server runs. The set of
+ * loaded Tines can change at runtime through {@link #add}, {@link #replace} and {@link #remove}.
  */
 @Bootstrapped(Bootstrapped.Priority.VERY_HIGH)
 public final class Trident {
 
     public static final String DIRECTORY = "atlantis/trident";
     public static final String DEV_PROPERTY = "atlantis.trident.dev";
+    public static final String LIVE = DIRECTORY + "/.cache/live";
+    public static final String LIVE_CLASSES = "classes";
+
+    private static final String STAGING = DIRECTORY + "/.cache/staging";
+    private static final int SHADOW_HASH_LENGTH = 16;
+    private static final Object LOCK = new Object();
 
     private static volatile Map<String, TineContainer> tines = Map.of();
     private static volatile ClassLoader classLoader = Trident.class.getClassLoader();
     private static volatile @Nullable Discovery discovery;
+    private static volatile @Nullable TridentHost host;
+    private static volatile List<Class<? extends Annotation>> annotations = List.of();
 
     private Trident() {
         ExceptionUtils.throwCannotInstantiateClassException();
@@ -71,9 +86,14 @@ public final class Trident {
      */
     @VisibleForTesting
     public static void resetForTesting() {
-        tines = Map.of();
-        classLoader = Trident.class.getClassLoader();
-        discovery = null;
+        synchronized (LOCK) {
+            tines.keySet().forEach(TineOwnership::unregister);
+            tines = Map.of();
+            classLoader = Trident.class.getClassLoader();
+            discovery = null;
+            host = null;
+            annotations = List.of();
+        }
     }
 
     /**
@@ -109,17 +129,273 @@ public final class Trident {
     }
 
     /**
+     * Finds the loaded Tine with the ID.
+     *
+     * @param id the ID of the Tine
+     * @return the container of the current generation of the Tine, or an empty optional if it is not loaded
+     */
+    public static Optional<TineContainer> container(String id) {
+        return Optional.ofNullable(tines.get(id));
+    }
+
+    /**
+     * @return the host that Trident used for discovery, or an empty optional before discovery
+     */
+    public static Optional<TridentHost> host() {
+        return Optional.ofNullable(host);
+    }
+
+    /**
+     * Gets the context of a Tine, which records its registrations so that they can be undone on teardown.
+     *
+     * @param id the ID of the Tine
+     * @return the context of the Tine. It is created if it does not exist.
+     */
+    public static TineContext context(String id) {
+        return TineContext.of(id);
+    }
+
+    /**
+     * Finds the directory that holds the shadow copies and the extracted classes of a Tine.
+     *
+     * @param configDir the config directory of the mod loader
+     * @param id the ID of the Tine
+     * @return the directory {@value #LIVE}/&lt;id&gt; in the config directory
+     */
+    public static Path liveDirectory(Path configDir, String id) {
+        return configDir.resolve(LIVE).resolve(id);
+    }
+
+    /**
      * Finds, validates and orders the Tines, adds them to the class path and registers their mixin configs. Only the
      * first call does this. Later calls return the first result and ignore their arguments.
      *
+     * @param host the host that gives the config directory, the loaded mods and the class path
      * @param annotations the annotations to look for on the Tine classes
      * @return the class loader and the names of the Tine classes that have each annotation
      */
     public static synchronized Discovery discover(TridentHost host, Collection<Class<? extends Annotation>> annotations) {
         if (discovery == null) {
+            Trident.host = host;
+            Trident.annotations = List.copyOf(annotations);
             discovery = Trident.find(host, annotations);
         }
         return discovery;
+    }
+
+    /**
+     * Reads and scans one Tine jar or dev Tine directory, but does not load it. A jar is copied to the live directory
+     * of its Tine and prepared with {@link TridentHost#prepare} first. If a Tine with the same ID is loaded, the result
+     * is its next generation, and it keeps the current generation as its previous one.
+     *
+     * @param paths the jar, or the directories of a dev Tine
+     * @return the container of the Tine, or an empty optional if the paths are not a valid Tine. The cause is logged.
+     * @throws IllegalStateException if Trident has not discovered Tines yet
+     */
+    public static Optional<TineContainer> scanTine(List<Path> paths) {
+        var host = Trident.requireHost();
+        var container = Trident.scan(host, paths, annotations);
+        if (container == null) {
+            return Optional.empty();
+        }
+
+        var current = tines.get(container.id());
+        if (current == null) {
+            return Optional.of(container);
+        }
+
+        var source = container.source().withGeneration(current.generation() + 1, current.source());
+        return Optional.of(new TineContainer(container.metadata(), container.paths(), container.mainClass(), source, container.classNames(), container.classes()));
+    }
+
+    /**
+     * Checks that a new generation of a loaded Tine can replace the current one: its ID is loaded, it supports this
+     * Atlantis version, its dependencies are met by the other loaded Tines and mods, it does not depend on its own
+     * dependents, and the loaded Tines that depend on it accept its new version.
+     *
+     * @param metadata the metadata of the new generation
+     * @return the problems, or an empty list if the replacement is valid
+     * @throws IllegalStateException if Trident has not discovered Tines yet
+     */
+    public static List<String> validateReplacement(TineMetadata metadata) {
+        var host = Trident.requireHost();
+        var id = metadata.id();
+        var problems = new ArrayList<String>();
+        var current = tines;
+        if (!current.containsKey(id)) {
+            problems.add("Tine " + id + " is not loaded");
+            return problems;
+        }
+
+        if (!metadata.atlantisRange().test(Atlantis.VERSION)) {
+            problems.add("it requires Atlantis " + metadata.atlantis() + " but " + Atlantis.VERSION + " is installed");
+        }
+
+        var others = new LinkedHashMap<String, TineMetadata>();
+        current.forEach((other, container) -> {
+            if (!other.equals(id)) {
+                others.put(other, container.metadata());
+            }
+        });
+        var problem = Trident.findUnmetDependency(host, metadata, others, Trident.versions(host));
+        if (problem != null) {
+            problems.add(problem);
+        }
+
+        var dependents = Trident.dependentsOf(id);
+        for (var dependency : metadata.depends().keySet()) {
+            if (dependents.contains(dependency)) {
+                problems.add("it depends on " + dependency + " which depends on it");
+            }
+        }
+
+        for (var dependent : dependents) {
+            var range = current.get(dependent).metadata().depends().get(id);
+            if (range != null && !VersionRange.parse(range).test(metadata.version())) {
+                problems.add("Tine " + dependent + " depends on " + id + " " + range + " but the new version is " + metadata.version());
+            }
+        }
+        return problems;
+    }
+
+    /**
+     * Checks that a Tine that is not loaded can be added at runtime: no Tine or mod has its ID, it supports this
+     * Atlantis version, and its dependencies are met by the loaded Tines and mods.
+     *
+     * @param metadata the metadata of the Tine
+     * @return the problems, or an empty list if the Tine can be added
+     * @throws IllegalStateException if Trident has not discovered Tines yet
+     */
+    public static List<String> validateAddition(TineMetadata metadata) {
+        var host = Trident.requireHost();
+        var id = metadata.id();
+        var problems = new ArrayList<String>();
+        var current = tines;
+        if (current.containsKey(id)) {
+            problems.add("Tine " + id + " is already loaded");
+            return problems;
+        }
+
+        if (host.isModLoaded(id)) {
+            problems.add("a mod with the ID " + id + " is already loaded");
+        }
+
+        if (!metadata.atlantisRange().test(Atlantis.VERSION)) {
+            problems.add("it requires Atlantis " + metadata.atlantis() + " but " + Atlantis.VERSION + " is installed");
+        }
+
+        var others = new LinkedHashMap<String, TineMetadata>();
+        current.forEach((other, container) -> others.put(other, container.metadata()));
+        var problem = Trident.findUnmetDependency(host, metadata, others, Trident.versions(host));
+        if (problem != null) {
+            problems.add(problem);
+        }
+        return problems;
+    }
+
+    /**
+     * Finds the loaded Tines that depend on a Tine, directly or through other Tines.
+     *
+     * @param id the ID of the Tine
+     * @return the IDs of the dependents in load order, so each dependent comes after its dependencies. The Tine itself
+     *     is left out.
+     */
+    public static List<String> dependentsOf(String id) {
+        var found = new LinkedHashSet<String>();
+        var reached = new HashSet<String>();
+        reached.add(id);
+        for (var container : tines.values()) {
+            if (container.id().equals(id)) {
+                continue;
+            }
+            for (var dependency : container.metadata().depends().keySet()) {
+                if (reached.contains(dependency)) {
+                    found.add(container.id());
+                    reached.add(container.id());
+                    break;
+                }
+            }
+        }
+        return List.copyOf(found);
+    }
+
+    /**
+     * Adds a Tine to the loaded Tines and registers its classes with {@link TineOwnership}. Its dependencies are
+     * loaded already, so it comes after them in load order. This does not change the class path or run the Tine.
+     *
+     * @param container the Tine to add
+     * @throws IllegalStateException if a Tine with the same ID is loaded
+     */
+    public static void add(TineContainer container) {
+        synchronized (LOCK) {
+            if (tines.containsKey(container.id())) {
+                throw new IllegalStateException("Tine " + container.id() + " is already loaded");
+            }
+            var updated = new ArrayList<>(tines.values());
+            updated.add(container);
+            tines = Trident.order(updated);
+            TineOwnership.register(container.id(), container.classNames());
+        }
+    }
+
+    /**
+     * Replaces the current generation of a loaded Tine and registers the classes of the new generation with
+     * {@link TineOwnership}. The Tine keeps its place in load order, unless a new dependency makes it move after that
+     * dependency. This does not change the class source or run the Tine.
+     *
+     * @param container the new generation of the Tine
+     * @throws IllegalStateException if no Tine with the same ID is loaded
+     */
+    public static void replace(TineContainer container) {
+        synchronized (LOCK) {
+            if (!tines.containsKey(container.id())) {
+                throw new IllegalStateException("Tine " + container.id() + " is not loaded");
+            }
+            var updated = new ArrayList<TineContainer>();
+            for (var current : tines.values()) {
+                updated.add(current.id().equals(container.id()) ? container : current);
+            }
+            tines = Trident.order(updated);
+            TineOwnership.register(container.id(), container.classNames());
+        }
+    }
+
+    /**
+     * Removes a Tine from the loaded Tines and removes its classes from {@link TineOwnership}. Its classes stay
+     * defined. This does not tear the Tine down.
+     *
+     * @param id the ID of the Tine
+     * @return the removed container, or an empty optional if the Tine was not loaded
+     */
+    public static Optional<TineContainer> remove(String id) {
+        synchronized (LOCK) {
+            var current = tines.get(id);
+            if (current == null) {
+                return Optional.empty();
+            }
+            var updated = new LinkedHashMap<>(tines);
+            updated.remove(id);
+            tines = Collections.unmodifiableMap(updated);
+            TineOwnership.unregister(id);
+            return Optional.of(current);
+        }
+    }
+
+    /**
+     * Makes the classes of a Tine that was not loaded at discovery loadable. It adds the paths of its source to the
+     * class path with {@link TridentHost#addToClassPath}, then calls {@link TridentHost#updateClassSource}.
+     *
+     * @param container the Tine
+     * @return the class loader that loads the Tine classes
+     * @throws IllegalStateException if Trident has not discovered Tines yet
+     */
+    public static ClassLoader addToClassPath(TineContainer container) {
+        var host = Trident.requireHost();
+        synchronized (LOCK) {
+            classLoader = host.addToClassPath(container.source().paths());
+            host.updateClassSource(container);
+            return classLoader;
+        }
     }
 
     /**
@@ -133,6 +409,7 @@ public final class Trident {
     private static Discovery find(TridentHost loader, Collection<Class<? extends Annotation>> annotations) {
         TridentLogger.info("Starting Tine discovery");
 
+        Trident.deleteRecursively(loader.configDir().resolve(LIVE));
         var sources = new ArrayList<List<Path>>();
         Trident.jars(loader.configDir().resolve(DIRECTORY)).forEach(jar -> sources.add(List.of(jar)));
         Trident.devTine().ifPresent(sources::add);
@@ -144,7 +421,8 @@ public final class Trident {
         }
 
         try {
-            classLoader = loader.addToClassPath(ordered.stream().flatMap(candidate -> candidate.container().paths().stream()).toList());
+            classLoader = loader.addToClassPath(ordered.stream().flatMap(container -> container.source().paths().stream()).toList());
+            ordered.forEach(loader::updateClassSource);
         } catch (RuntimeException e) {
             TridentLogger.error("Failed to add Tines to the classpath", e);
             return new Discovery(classLoader, Map.of());
@@ -152,12 +430,15 @@ public final class Trident {
 
         var containers = new LinkedHashMap<String, TineContainer>();
         var classes = new HashMap<Class<? extends Annotation>, List<String>>();
-        for (var candidate : ordered) {
-            containers.put(candidate.container().id(), candidate.container());
-            candidate.classes().forEach((annotation, names) -> classes.computeIfAbsent(annotation, __ -> new ArrayList<>()).addAll(names));
+        for (var container : ordered) {
+            containers.put(container.id(), container);
+            container.classes().forEach((annotation, names) -> classes.computeIfAbsent(annotation, __ -> new ArrayList<>()).addAll(names));
         }
 
-        tines = Collections.unmodifiableMap(containers);
+        synchronized (LOCK) {
+            tines = Collections.unmodifiableMap(containers);
+            containers.values().forEach(container -> TineOwnership.register(container.id(), container.classNames()));
+        }
         TineMixins.register(containers.values());
 
         TridentLogger.info("Loaded {} Tine(s): {}", containers.size(), containers.values().stream()
@@ -168,8 +449,8 @@ public final class Trident {
     }
 
     /**
-     * Calls the {@link Tine.Barb} method of the main class of each loaded Tine, in load order. It logs an error if
-     * a main class cannot be loaded.
+     * Calls the {@link Tine.Barb} method of the main class of each loaded Tine, in load order, as that Tine for
+     * {@link TineOwnership}. It logs an error if a main class cannot be loaded.
      */
     @Entrypoint
     public static void load() {
@@ -181,11 +462,13 @@ public final class Trident {
                 continue;
             }
 
-            try {
-                Bootstrapper.invokeStatic(Class.forName(mainClass, false, classLoader), Tine.Barb.class);
-            } catch (ClassNotFoundException | LinkageError e) {
-                TridentLogger.error("Failed to load main class " + mainClass + " of Tine " + tine.id(), e);
-            }
+            TineOwnership.runAs(tine.id(), () -> {
+                try {
+                    Bootstrapper.invokeStatic(Class.forName(mainClass, false, classLoader), Tine.Barb.class);
+                } catch (ClassNotFoundException | LinkageError e) {
+                    TridentLogger.error("Failed to load main class " + mainClass + " of Tine " + tine.id(), e);
+                }
+            });
         }
     }
 
@@ -255,18 +538,18 @@ public final class Trident {
      * @param annotations the annotations to look for on the Tine classes
      * @return the candidates by Tine ID, in source order
      */
-    private static Map<String, Candidate> read(TridentHost loader, List<List<Path>> sources, Collection<Class<? extends Annotation>> annotations) {
-        var candidates = new LinkedHashMap<String, Candidate>();
+    private static Map<String, TineContainer> read(TridentHost loader, List<List<Path>> sources, Collection<Class<? extends Annotation>> annotations) {
+        var candidates = new LinkedHashMap<String, TineContainer>();
         var duplicates = new ArrayList<String>();
 
         for (var paths : sources) {
             var jar = paths.getFirst();
-            var candidate = Trident.scan(paths, annotations);
+            var candidate = Trident.scan(loader, paths, annotations);
             if (candidate == null) {
                 continue;
             }
 
-            var metadata = candidate.container().metadata();
+            var metadata = candidate.metadata();
             if (loader.isModLoaded(metadata.id())) {
                 TridentLogger.error("Skipping Tine {} ({}), a mod with that ID is already loaded", metadata.id(), jar.getFileName());
             } else if (!metadata.atlantisRange().test(Atlantis.VERSION)) {
@@ -286,27 +569,87 @@ public final class Trident {
     }
 
     /**
-     * Scans the paths of a Tine with ClassGraph. It reads the {@value TineMetadata#FILE_NAME}, the {@link Tine}
-     * class and the classes that have each annotation.
+     * Reads a Tine and scans it. A jar is copied to a staging file, prepared with {@link TridentHost#prepare}, scanned,
+     * and then moved to the live directory of its Tine, named by its hash. Its source is read into memory from there.
+     * Directories are scanned and read where they are.
      *
-     * @param paths the paths of the Tine
+     * @param host the host that gives the config directory and prepares jars
+     * @param paths the jar, or the directories of a dev Tine
      * @param annotations the annotations to look for
-     * @return the candidate, or {@code null} if the paths have no {@value TineMetadata#FILE_NAME}, more than one
+     * @return the container of the first generation of the Tine, or {@code null} if the paths are not a valid Tine
+     */
+    private static @Nullable TineContainer scan(TridentHost host, List<Path> paths, Collection<Class<? extends Annotation>> annotations) {
+        var first = paths.getFirst();
+        if (paths.size() != 1 || !Files.isRegularFile(first)) {
+            var scan = Trident.scanPaths(paths, first, annotations);
+            if (scan == null) {
+                return null;
+            }
+            try {
+                return scan.toContainer(paths, TineSource.of(paths, 1));
+            } catch (RuntimeException e) {
+                TridentLogger.error("Skipping " + first.getFileName() + ", it could not be read", e);
+                return null;
+            }
+        }
+
+        Path staged = null;
+        try {
+            var staging = Files.createDirectories(host.configDir().resolve(STAGING));
+            staged = Files.createTempFile(staging, "tine", ".jar");
+            Files.copy(first, staged, StandardCopyOption.REPLACE_EXISTING);
+            var prepared = host.prepare(staged);
+            if (!prepared.equals(staged)) {
+                Files.copy(prepared, staged, StandardCopyOption.REPLACE_EXISTING);
+            }
+
+            var scan = Trident.scanPaths(List.of(staged), first, annotations);
+            if (scan == null) {
+                return null;
+            }
+
+            var directory = Files.createDirectories(Trident.liveDirectory(host.configDir(), scan.metadata().id()));
+            var shadow = directory.resolve(TineDiff.hash(Files.readAllBytes(staged)).substring(0, SHADOW_HASH_LENGTH) + ".jar");
+            if (!Files.isRegularFile(shadow)) {
+                Files.move(staged, shadow, StandardCopyOption.REPLACE_EXISTING);
+            }
+            return scan.toContainer(paths, TineSource.of(List.of(shadow), 1));
+        } catch (IOException | RuntimeException e) {
+            TridentLogger.error("Skipping " + first.getFileName() + ", it could not be read", e);
+            return null;
+        } finally {
+            if (staged != null) {
+                try {
+                    Files.deleteIfExists(staged);
+                } catch (IOException e) {
+                    TridentLogger.warn("Failed to delete {}", staged);
+                }
+            }
+        }
+    }
+
+    /**
+     * Scans the paths of a Tine with ClassGraph. It reads the {@value TineMetadata#FILE_NAME}, the {@link Tine}
+     * class, the names of all classes and the classes that have each annotation.
+     *
+     * @param paths the paths to scan
+     * @param origin the path that names the Tine in the log
+     * @param annotations the annotations to look for
+     * @return the scan result, or {@code null} if the paths have no {@value TineMetadata#FILE_NAME}, more than one
      *     {@link Tine} class, or cannot be read
      */
-    private static @Nullable Candidate scan(List<Path> paths, Collection<Class<? extends Annotation>> annotations) {
-        var jar = paths.getFirst();
+    private static @Nullable Scan scanPaths(List<Path> paths, Path origin, Collection<Class<? extends Annotation>> annotations) {
         try (var scan = new ClassGraph().overrideClasspath(paths).enableClassInfo().enableAnnotationInfo().ignoreClassVisibility().scan()) {
             var resources = scan.getResourcesWithPath(TineMetadata.FILE_NAME);
             if (resources.isEmpty()) {
-                TridentLogger.warn("Skipping {}, it has no {}", jar.getFileName(), TineMetadata.FILE_NAME);
+                TridentLogger.warn("Skipping {}, it has no {}", origin.getFileName(), TineMetadata.FILE_NAME);
                 return null;
             }
 
             var metadata = TineMetadata.parse(resources.getFirst().getContentAsString());
             var mainClasses = scan.getClassesWithAnnotation(Tine.class.getName()).getNames();
             if (mainClasses.size() > 1) {
-                TridentLogger.error("Skipping Tine {} ({}), it has more than one @Tine class: {}", metadata.id(), jar.getFileName(), mainClasses);
+                TridentLogger.error("Skipping Tine {} ({}), it has more than one @Tine class: {}", metadata.id(), origin.getFileName(), mainClasses);
                 return null;
             }
 
@@ -315,9 +658,9 @@ public final class Trident {
                 classes.put(annotation, scan.getClassesWithAnnotation(annotation.getName()).getNames());
             }
 
-            return new Candidate(new TineContainer(metadata, paths, mainClasses.isEmpty() ? null : mainClasses.getFirst()), classes);
+            return new Scan(metadata, mainClasses.isEmpty() ? null : mainClasses.getFirst(), Set.copyOf(scan.getAllClasses().getNames()), classes);
         } catch (IOException | RuntimeException e) {
-            TridentLogger.error("Skipping " + jar.getFileName() + ", it could not be read", e);
+            TridentLogger.error("Skipping " + origin.getFileName() + ", it could not be read", e);
             return null;
         }
     }
@@ -330,23 +673,21 @@ public final class Trident {
      * @param candidates the candidates by Tine ID
      * @return the candidates in load order
      */
-    private static List<Candidate> resolve(TridentHost loader, Map<String, Candidate> candidates) {
+    private static List<TineContainer> resolve(TridentHost loader, Map<String, TineContainer> candidates) {
         if (candidates.isEmpty()) {
             return List.of();
         }
 
-        var versions = new HashMap<String, String>();
-        for (var mod : loader.mods()) {
-            versions.put(mod.id(), mod.version());
-        }
-
+        var versions = Trident.versions(loader);
         var remaining = new LinkedHashMap<>(candidates);
         var changed = true;
         while (changed) {
             changed = false;
             for (var iterator = remaining.values().iterator(); iterator.hasNext(); ) {
-                var metadata = iterator.next().container().metadata();
-                var problem = Trident.findUnmetDependency(loader, metadata, remaining, versions);
+                var metadata = iterator.next().metadata();
+                var others = new HashMap<String, TineMetadata>();
+                remaining.forEach((id, candidate) -> others.put(id, candidate.metadata()));
+                var problem = Trident.findUnmetDependency(loader, metadata, others, versions);
                 if (problem != null) {
                     TridentLogger.error("Skipping Tine {}, {}", metadata.id(), problem);
                     iterator.remove();
@@ -358,12 +699,12 @@ public final class Trident {
         var waitingOn = new HashMap<String, Integer>();
         var dependents = new HashMap<String, List<String>>();
         var ready = new PriorityQueue<>(Comparator
-                .comparingInt((Candidate candidate) -> candidate.container().metadata().order())
-                .thenComparing(candidate -> candidate.container().id()));
+                .comparingInt((TineContainer candidate) -> candidate.metadata().order())
+                .thenComparing(TineContainer::id));
         for (var candidate : remaining.values()) {
-            var id = candidate.container().id();
+            var id = candidate.id();
             var count = 0;
-            for (var dependency : candidate.container().metadata().depends().keySet()) {
+            for (var dependency : candidate.metadata().depends().keySet()) {
                 if (remaining.containsKey(dependency)) {
                     dependents.computeIfAbsent(dependency, __ -> new ArrayList<>()).add(id);
                     count++;
@@ -375,11 +716,11 @@ public final class Trident {
             }
         }
 
-        var ordered = new ArrayList<Candidate>();
+        var ordered = new ArrayList<TineContainer>();
         while (!ready.isEmpty()) {
             var candidate = ready.poll();
             ordered.add(candidate);
-            for (var dependent : dependents.getOrDefault(candidate.container().id(), List.of())) {
+            for (var dependent : dependents.getOrDefault(candidate.id(), List.of())) {
                 if (waitingOn.merge(dependent, -1, Integer::sum) == 0) {
                     ready.add(remaining.get(dependent));
                 }
@@ -403,16 +744,16 @@ public final class Trident {
      *
      * @param loader the host that tells which mods are loaded
      * @param metadata the metadata of the Tine
-     * @param tines the remaining candidates by Tine ID
+     * @param tines the metadata of the other Tines by Tine ID
      * @param versions the versions of the loaded mods by mod ID
      * @return a description of the problem, or {@code null} if all dependencies are met
      */
-    private static @Nullable String findUnmetDependency(TridentHost loader, TineMetadata metadata, Map<String, Candidate> tines, Map<String, String> versions) {
+    private static @Nullable String findUnmetDependency(TridentHost loader, TineMetadata metadata, Map<String, TineMetadata> tines, Map<String, String> versions) {
         for (var dependency : metadata.depends().entrySet()) {
             var id = dependency.getKey();
             var range = VersionRange.parse(dependency.getValue());
             var tine = tines.get(id);
-            var version = tine != null ? tine.container().metadata().version() : versions.get(id);
+            var version = tine != null ? tine.version() : versions.get(id);
             if (version == null) {
                 if (range.isAny() && loader.isModLoaded(id)) {
                     continue;
@@ -436,10 +777,115 @@ public final class Trident {
     public record Discovery(ClassLoader classLoader, Map<Class<? extends Annotation>, List<String>> classes) {}
 
     /**
-     * Holds a Tine that was read but is not loaded yet.
+     * Gets the versions of the loaded mods.
      *
-     * @param container the container of the Tine
-     * @param classes the names of the Tine classes that have each annotation
+     * @param loader the host that gives the loaded mods
+     * @return the version of each mod by mod ID
      */
-    private record Candidate(TineContainer container, Map<Class<? extends Annotation>, List<String>> classes) {}
+    private static Map<String, String> versions(TridentHost loader) {
+        var versions = new HashMap<String, String>();
+        for (var mod : loader.mods()) {
+            versions.put(mod.id(), mod.version());
+        }
+        return versions;
+    }
+
+    /**
+     * Orders Tines so that each one comes after its loaded dependencies. Otherwise the Tines keep their order. Tines
+     * in a dependency cycle keep their order at the end.
+     *
+     * @param containers the Tines in their current order
+     * @return the Tines by ID, in the new order
+     */
+    private static Map<String, TineContainer> order(List<TineContainer> containers) {
+        var index = new HashMap<String, Integer>();
+        for (var i = 0; i < containers.size(); i++) {
+            index.put(containers.get(i).id(), i);
+        }
+
+        var waitingOn = new HashMap<String, Integer>();
+        var dependents = new HashMap<String, List<TineContainer>>();
+        var ready = new PriorityQueue<TineContainer>(Comparator.comparingInt(container -> index.get(container.id())));
+        for (var container : containers) {
+            var count = 0;
+            for (var dependency : container.metadata().depends().keySet()) {
+                if (index.containsKey(dependency) && !dependency.equals(container.id())) {
+                    dependents.computeIfAbsent(dependency, __ -> new ArrayList<>()).add(container);
+                    count++;
+                }
+            }
+            waitingOn.put(container.id(), count);
+            if (count == 0) {
+                ready.add(container);
+            }
+        }
+
+        var ordered = new LinkedHashMap<String, TineContainer>();
+        while (!ready.isEmpty()) {
+            var container = ready.poll();
+            ordered.put(container.id(), container);
+            for (var dependent : dependents.getOrDefault(container.id(), List.of())) {
+                if (waitingOn.merge(dependent.id(), -1, Integer::sum) == 0) {
+                    ready.add(dependent);
+                }
+            }
+        }
+
+        for (var container : containers) {
+            ordered.putIfAbsent(container.id(), container);
+        }
+        return Collections.unmodifiableMap(ordered);
+    }
+
+    /**
+     * @return the host that Trident used for discovery
+     * @throws IllegalStateException if Trident has not discovered Tines yet
+     */
+    private static TridentHost requireHost() {
+        var current = host;
+        if (current == null) {
+            throw new IllegalStateException("Trident has not discovered Tines yet");
+        }
+        return current;
+    }
+
+    /**
+     * Deletes a directory and everything in it. It logs a warning if a file cannot be deleted.
+     *
+     * @param directory the directory to delete
+     */
+    private static void deleteRecursively(Path directory) {
+        if (!Files.exists(directory)) {
+            return;
+        }
+        try (var files = Files.walk(directory)) {
+            for (var path : files.sorted(Comparator.reverseOrder()).toList()) {
+                Files.deleteIfExists(path);
+            }
+        } catch (IOException e) {
+            TridentLogger.warn("Failed to delete {}: {}", directory, e.toString());
+        }
+    }
+
+    /**
+     * Holds the result of the ClassGraph scan of a Tine.
+     *
+     * @param metadata the metadata of the Tine
+     * @param mainClass the name of the {@link Tine} class, or {@code null} if the Tine has none
+     * @param classNames the binary names of all classes of the Tine
+     * @param classes the binary names of the classes that have each annotation
+     */
+    private record Scan(TineMetadata metadata, @Nullable String mainClass, Set<String> classNames, Map<Class<? extends Annotation>, List<String>> classes) {
+
+        /**
+         * Creates the container of the first generation of the Tine.
+         *
+         * @param paths the jar or directories where Trident found the Tine
+         * @param source the bytes of the Tine
+         * @return the container
+         */
+        TineContainer toContainer(List<Path> paths, TineSource source) {
+            return new TineContainer(this.metadata, paths, this.mainClass, source, this.classNames, this.classes);
+        }
+    }
 }
