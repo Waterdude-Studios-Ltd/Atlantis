@@ -14,6 +14,8 @@ import net.fabricmc.loader.api.metadata.Person;
 import net.fabricmc.loader.impl.launch.FabricLauncherBase;
 import org.jspecify.annotations.Nullable;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -31,6 +33,7 @@ public class FabricTridentHost implements TridentHost {
     private static final String ISSUES_CONTACT = "issues";
     private static final String FABRIC_API_MODULE = "fabric-api:module-lifecycle";
     private static final String UPDATES_URL = "atlantis:updates_url";
+    private static final String ALIASES = "aliases";
     private static final Set<Path> CLASS_PATH = ConcurrentHashMap.newKeySet();
 
     /**
@@ -130,6 +133,41 @@ public class FabricTridentHost implements TridentHost {
             return;
         }
         source.syncTo(Trident.liveDirectory(this.configDir(), container.id()).resolve(Trident.LIVE_CLASSES));
+    }
+
+    /**
+     * Writes the resource to the {@value #ALIASES} directory of the Tine, and adds that directory to Knot the first
+     * time. Knot reads the dev Tine directories directly, so a generation name cannot go into the
+     * {@value Trident#LIVE_CLASSES} directory alone.
+     *
+     * @param tineId the ID of the Tine
+     * @param name the new name of the resource
+     * @param bytes the content of the resource
+     */
+    @Override
+    public void publishResource(String tineId, String name, byte[] bytes) {
+        var directory = Trident.liveDirectory(this.configDir(), tineId).resolve(ALIASES);
+        try {
+            var file = directory.resolve(name);
+            Files.createDirectories(file.getParent());
+            Files.write(file, bytes);
+        } catch (IOException e) {
+            throw new UncheckedIOException("Failed to write resource " + name + " of Tine " + tineId, e);
+        }
+        if (CLASS_PATH.add(directory.toAbsolutePath().normalize())) {
+            FabricLauncherBase.getLauncher().addToClassPath(directory);
+        }
+    }
+
+    /**
+     * Builds the bytes of a loaded mixin target again with {@link FabricMixinTargets}.
+     *
+     * @param className the binary name of the target
+     * @return the new bytes of the target
+     */
+    @Override
+    public byte[] retransformTarget(String className) {
+        return FabricMixinTargets.retransform(className);
     }
 
     /**

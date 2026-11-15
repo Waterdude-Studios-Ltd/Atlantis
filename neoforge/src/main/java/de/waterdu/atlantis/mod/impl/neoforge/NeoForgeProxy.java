@@ -379,6 +379,17 @@ public class NeoForgeProxy implements ModLoaderDelegate {
     }
 
     /**
+     * Builds the bytes of a loaded mixin target again with {@link NeoForgeMixinTargets}.
+     *
+     * @param className the binary name of the target
+     * @return the new bytes of the target
+     */
+    @Override
+    public byte[] retransformTarget(String className) {
+        return NeoForgeMixinTargets.retransform(className);
+    }
+
+    /**
      * Fires {@link de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent#BLOCK_PLACE}, then the NeoForge block place
      * event for the block at the position, placed against the upward face.
      *
