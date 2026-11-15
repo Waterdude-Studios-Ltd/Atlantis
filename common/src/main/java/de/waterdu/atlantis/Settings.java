@@ -25,6 +25,7 @@ import java.util.Map;
 public class Settings implements Configuration {
 
     private static final Settings DEFAULTS = new Settings();
+    private static final String SYSTEM_PROPERTY_PREFIX = "atlantis.";
 
     @AonComment({"The number of threads Atlantis should use.", "-1 will automatically assign a value based on the number of plugins in use.", "Default: -1"})
     private int threads = -1;
@@ -88,6 +89,21 @@ public class Settings implements Configuration {
 
     @AonComment({"URLs of update files in NeoForge's format by mod ID, used to check mods for updates.", "These replace the URL that a mod declares. Use them to check a Fabric mod against its NeoForge update file."})
     private Map<String, String> updateUrls = new HashMap<>();
+
+    @AonComment({"Whether Trident may hotswap, reload, load and unload Tines at runtime.", "Reinitializing a reloadable Tine is always allowed.", "The system property 'atlantis.trident.hotswap.enabled' overrides this.", "Default: false"})
+    private boolean tridentHotswapEnabled = false;
+
+    @AonComment({"Whether Trident attaches the Atlantis agent with a helper process when it was not given with '-javaagent'.", "The system property 'atlantis.trident.hotswap.attach' overrides this.", "Default: false"})
+    private boolean tridentHotswapAttach = false;
+
+    @AonComment({"Whether Trident watches the Tine directory and the dev Tine for changes.", "Options: AUTO, ON, OFF. AUTO watches only when a dev Tine is set with 'atlantis.trident.dev'.", "The system property 'atlantis.trident.watch' overrides this.", "Default: AUTO"})
+    private TridentWatch tridentWatch = TridentWatch.AUTO;
+
+    @AonComment({"What Trident does when the watcher sees a changed Tine.", "Options: HOTSWAP, RELOAD, NOTIFY.", "The system property 'atlantis.trident.watch.action' overrides this.", "Default: HOTSWAP"})
+    private TridentWatchAction tridentWatchAction = TridentWatchAction.HOTSWAP;
+
+    @AonComment({"Whether a reinitialize or reload replays the login event of each online player to the Tine.", "A Tine can turn this off with 'reloadReplaysLogins' in its tine.json.", "The system property 'atlantis.trident.reload.replayLogins' overrides this.", "Default: true"})
+    private boolean tridentReloadReplayLogins = true;
 
     @AonComment({"Whether to remove extra data after a schematic is prepared for placement.", "Default: true"})
     private boolean cleanSchematicsAfterPrepare = true;
@@ -603,6 +619,116 @@ public class Settings implements Configuration {
     }
 
     /**
+     * Sets if Trident may hotswap, reload, load and unload Tines at runtime.
+     *
+     * @param tridentHotswapEnabled {@code true} to allow the runtime changes
+     */
+    public void setTridentHotswapEnabled(boolean tridentHotswapEnabled) {
+        this.tridentHotswapEnabled = tridentHotswapEnabled;
+    }
+
+    /**
+     * @return {@code true} if Trident may hotswap, reload, load and unload Tines at runtime. The system property
+     *     {@code atlantis.trident.hotswap.enabled} overrides the setting.
+     */
+    public boolean isTridentHotswapEnabled() {
+        return Settings.booleanOverride("trident.hotswap.enabled", this.tridentHotswapEnabled);
+    }
+
+    /**
+     * Sets if Trident attaches the Atlantis agent with a helper process.
+     *
+     * @param tridentHotswapAttach {@code true} to attach the agent
+     */
+    public void setTridentHotswapAttach(boolean tridentHotswapAttach) {
+        this.tridentHotswapAttach = tridentHotswapAttach;
+    }
+
+    /**
+     * @return {@code true} if Trident attaches the Atlantis agent with a helper process when it was not given at
+     *     launch. The system property {@code atlantis.trident.hotswap.attach} overrides the setting.
+     */
+    public boolean isTridentHotswapAttach() {
+        return Settings.booleanOverride("trident.hotswap.attach", this.tridentHotswapAttach);
+    }
+
+    /**
+     * Sets when Trident watches the Tine directory and the dev Tine for changes.
+     *
+     * @param tridentWatch when to watch
+     */
+    public void setTridentWatch(TridentWatch tridentWatch) {
+        this.tridentWatch = tridentWatch;
+    }
+
+    /**
+     * @return when Trident watches the Tine directory and the dev Tine for changes, as set in the file
+     */
+    public TridentWatch getTridentWatch() {
+        return this.tridentWatch == null ? TridentWatch.AUTO : this.tridentWatch;
+    }
+
+    /**
+     * @return {@code true} if Trident watches the Tine directory and the dev Tine for changes. The system property
+     *     {@code atlantis.trident.watch} overrides the setting. {@link TridentWatch#AUTO} watches only when the
+     *     {@code atlantis.trident.dev} system property is set.
+     */
+    public boolean isTridentWatch() {
+        return Settings.booleanOverride("trident.watch", switch (this.getTridentWatch()) {
+            case ON -> true;
+            case OFF -> false;
+            case AUTO -> {
+                var dev = System.getProperty("atlantis.trident.dev");
+                yield dev != null && !dev.isBlank();
+            }
+        });
+    }
+
+    /**
+     * Sets what Trident does when the watcher sees a changed Tine.
+     *
+     * @param tridentWatchAction the action
+     */
+    public void setTridentWatchAction(TridentWatchAction tridentWatchAction) {
+        this.tridentWatchAction = tridentWatchAction;
+    }
+
+    /**
+     * @return what Trident does when the watcher sees a changed Tine. The system property
+     *     {@code atlantis.trident.watch.action} overrides the setting. A value that is not an action is ignored.
+     */
+    public TridentWatchAction getTridentWatchAction() {
+        var fallback = this.tridentWatchAction == null ? TridentWatchAction.HOTSWAP : this.tridentWatchAction;
+        var override = System.getProperty(SYSTEM_PROPERTY_PREFIX + "trident.watch.action");
+        if (override == null || override.isBlank()) {
+            return fallback;
+        }
+        for (var action : TridentWatchAction.values()) {
+            if (action.name().equalsIgnoreCase(override.trim())) {
+                return action;
+            }
+        }
+        return fallback;
+    }
+
+    /**
+     * Sets if a reinitialize or reload replays the login event of each online player to the Tine.
+     *
+     * @param tridentReloadReplayLogins {@code true} to replay the login events
+     */
+    public void setTridentReloadReplayLogins(boolean tridentReloadReplayLogins) {
+        this.tridentReloadReplayLogins = tridentReloadReplayLogins;
+    }
+
+    /**
+     * @return {@code true} if a reinitialize or reload replays the login event of each online player to the Tine. The
+     *     system property {@code atlantis.trident.reload.replayLogins} overrides the setting.
+     */
+    public boolean isTridentReloadReplayLogins() {
+        return Settings.booleanOverride("trident.reload.replayLogins", this.tridentReloadReplayLogins);
+    }
+
+    /**
      * Sets if extra data is removed after a schematic is prepared for placement.
      *
      * @param cleanSchematicsAfterPrepare {@code true} to remove the extra data
@@ -948,6 +1074,43 @@ public class Settings implements Configuration {
      */
     public static Settings get() {
         return Atlantis.CONFIG.orElse(Settings.class, Settings.DEFAULTS);
+    }
+
+    /**
+     * Reads a boolean setting from the system property {@code atlantis.<key>}.
+     *
+     * @param key the key of the setting, without the {@code atlantis.} prefix
+     * @param fallback the value to use if the system property is not set
+     * @return the value of the system property, or the fallback if it is not set
+     */
+    private static boolean booleanOverride(String key, boolean fallback) {
+        var override = System.getProperty(SYSTEM_PROPERTY_PREFIX + key);
+        if (override == null || override.isBlank()) {
+            return fallback;
+        }
+        return Boolean.parseBoolean(override.trim());
+    }
+
+    /**
+     * Decides when Trident watches the Tine directory and the dev Tine for changes.
+     */
+    public enum TridentWatch {
+
+        AUTO,
+        ON,
+        OFF,
+        ;
+    }
+
+    /**
+     * Decides what Trident does when the watcher sees a changed Tine.
+     */
+    public enum TridentWatchAction {
+
+        HOTSWAP,
+        RELOAD,
+        NOTIFY,
+        ;
     }
 
     /**
