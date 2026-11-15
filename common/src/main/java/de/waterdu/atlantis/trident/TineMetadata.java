@@ -1,10 +1,12 @@
 package de.waterdu.atlantis.trident;
 
 import com.google.gson.Gson;
+import com.google.gson.annotations.SerializedName;
 import de.waterdu.atlantis.util.java.version.Version;
 import de.waterdu.atlantis.util.java.version.VersionRange;
 import org.jspecify.annotations.Nullable;
 
+import java.net.URI;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -17,6 +19,7 @@ import java.util.regex.Pattern;
  * @param name the display name of the Tine, or the ID if it is not set
  * @param authors the authors of the Tine
  * @param issues the URL of the issue tracker, or {@code null}
+ * @param updatesUrl the URL of the update file in NeoForge's format, from {@code updates_url}, or {@code null}
  * @param atlantis the range of Atlantis versions that the Tine supports, {@code *} if it is not set
  * @param order the load order of the Tine among Tines with no dependency between them
  * @param depends the version ranges of the Tines or loader mods that the Tine needs, by ID
@@ -28,6 +31,7 @@ public record TineMetadata(
         String name,
         List<String> authors,
         @Nullable String issues,
+        @SerializedName("updates_url") @Nullable String updatesUrl,
         String atlantis,
         int order,
         Map<String, String> depends,
@@ -48,11 +52,12 @@ public record TineMetadata(
      * @param name the display name of the Tine, or {@code null} to use the ID
      * @param authors the authors of the Tine, or {@code null} for none
      * @param issues the URL of the issue tracker, or {@code null}
+     * @param updatesUrl the URL of the update file in NeoForge's format, or {@code null}
      * @param atlantis the range of Atlantis versions that the Tine supports, or {@code null} for {@code *}
      * @param order the load order of the Tine
      * @param depends the version ranges of the needed Tines or loader mods by ID, or {@code null} for none
      * @param mixins the names of the mixin configs of the Tine, or {@code null} for none
-     * @throws IllegalArgumentException if the ID, the version or a version range is not valid
+     * @throws IllegalArgumentException if the ID, the version, the update URL or a version range is not valid
      */
     public TineMetadata {
         if (id == null || !ID.matcher(id).matches()) {
@@ -61,6 +66,10 @@ public record TineMetadata(
 
         if (version == null || Version.parse(version).isEmpty()) {
             throw new IllegalArgumentException("Invalid version '" + version + "' for Tine " + id);
+        }
+
+        if (updatesUrl != null && !TineMetadata.isHttpUrl(updatesUrl)) {
+            throw new IllegalArgumentException("Invalid updates_url '" + updatesUrl + "' for Tine " + id + ", it must be an http or https URL");
         }
 
         name = name == null ? id : name;
@@ -102,5 +111,19 @@ public record TineMetadata(
      */
     public VersionRange atlantisRange() {
         return VersionRange.parse(this.atlantis);
+    }
+
+    /**
+     * @param url the URL to check
+     * @return {@code true} if the URL parses as an absolute URI with an {@code http} or {@code https} scheme and a
+     *     host
+     */
+    private static boolean isHttpUrl(String url) {
+        try {
+            var uri = new URI(url);
+            return ("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme())) && uri.getHost() != null;
+        } catch (Exception e) {
+            return false;
+        }
     }
 }
