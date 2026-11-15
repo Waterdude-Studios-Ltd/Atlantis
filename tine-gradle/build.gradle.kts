@@ -24,6 +24,11 @@ repositories {
 
 dependencies {
     implementation("net.fabricmc:fabric-loom:1.11-SNAPSHOT")
+    implementation("com.github.mwiede:jsch:0.2.16")
+
+    testImplementation(platform("org.junit:junit-bom:5.11.4"))
+    testImplementation("org.junit.jupiter:junit-jupiter")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
 gradlePlugin {
@@ -49,11 +54,16 @@ val generateVersions = tasks.register<WriteProperties>("generateVersions") {
 }
 
 sourceSets.main {
+    kotlin.srcDir("src/shared/kotlin")
     resources.srcDir(generateVersions.map { layout.buildDirectory.dir("generated/tine").get() })
 }
 
 java {
     withSourcesJar()
+}
+
+tasks.test {
+    useJUnitPlatform()
 }
 
 publishing {
