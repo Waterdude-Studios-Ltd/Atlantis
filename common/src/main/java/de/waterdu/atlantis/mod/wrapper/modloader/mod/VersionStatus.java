@@ -13,4 +13,5 @@ public enum VersionStatus {
     BETA,
     BETA_OUTDATED,
     UNSUPPORTED,
+    NO_URL,
 }

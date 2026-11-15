@@ -83,6 +83,12 @@ public class Settings implements Configuration {
     @AonComment({"Whether Atlantis should send a public broadcast when Water joins.", "Default: true"})
     private boolean atlantisPublicMessage = true;
 
+    @AonComment({"Whether Atlantis checks Fabric mods, Tines and mods in 'updateUrls' for updates.", "NeoForge mods that declare an update URL follow 'versionCheck' in 'fml.toml' instead.", "Default: true"})
+    private boolean versionCheck = true;
+
+    @AonComment({"URLs of update files in NeoForge's format by mod ID, used to check mods for updates.", "These replace the URL that a mod declares. Use them to check a Fabric mod against its NeoForge update file."})
+    private Map<String, String> updateUrls = new HashMap<>();
+
     @AonComment({"Whether to remove extra data after a schematic is prepared for placement.", "Default: true"})
     private boolean cleanSchematicsAfterPrepare = true;
 
@@ -562,6 +568,38 @@ public class Settings implements Configuration {
      */
     public boolean isAtlantisPublicMessage() {
         return this.atlantisPublicMessage;
+    }
+
+    /**
+     * Sets if Atlantis checks Fabric mods, Tines and the mods in {@link #getUpdateUrls()} for updates.
+     *
+     * @param versionCheck {@code true} to check for updates
+     */
+    public void setVersionCheck(boolean versionCheck) {
+        this.versionCheck = versionCheck;
+    }
+
+    /**
+     * @return {@code true} if Atlantis checks Fabric mods, Tines and the mods in {@link #getUpdateUrls()} for updates
+     */
+    public boolean isVersionCheck() {
+        return this.versionCheck;
+    }
+
+    /**
+     * Sets the URLs of update files by mod ID. They replace the URLs that the mods declare.
+     *
+     * @param updateUrls the URLs of update files in NeoForge's format by mod ID
+     */
+    public void setUpdateUrls(Map<String, String> updateUrls) {
+        this.updateUrls = updateUrls;
+    }
+
+    /**
+     * @return the URLs of update files in NeoForge's format by mod ID, which replace the URLs that the mods declare
+     */
+    public Map<String, String> getUpdateUrls() {
+        return this.updateUrls == null ? Map.of() : this.updateUrls;
     }
 
     /**

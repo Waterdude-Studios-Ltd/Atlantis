@@ -48,6 +48,7 @@ dependencies {
         "org.reactivestreams:reactive-streams:1.0.4",
         "net.fabricmc:tiny-remapper:0.11.1",
         "net.fabricmc:mapping-io:0.7.1",
+        "org.apache.maven:maven-artifact:3.8.5",
     ).forEach { library ->
         include(implementation(library) {
             isTransitive = false
