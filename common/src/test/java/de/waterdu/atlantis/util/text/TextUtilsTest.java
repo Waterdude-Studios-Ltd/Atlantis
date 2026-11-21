@@ -303,4 +303,14 @@ class TextUtilsTest {
     void emptyIsASpace() {
         assertThat(TextUtils.empty().getString()).isEqualTo(" ");
     }
+
+    /**
+     * Checks that a count uses the singular noun only for one.
+     */
+    @Test
+    void countUsesTheSingularOnlyForOne() {
+        assertThat(TextUtils.count(0, "player", "players")).isEqualTo("0 players");
+        assertThat(TextUtils.count(1, "player", "players")).isEqualTo("1 player");
+        assertThat(TextUtils.count(2, "entity", "entities")).isEqualTo("2 entities");
+    }
 }
