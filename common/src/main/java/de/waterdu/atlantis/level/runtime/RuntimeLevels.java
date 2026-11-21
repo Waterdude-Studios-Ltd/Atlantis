@@ -288,6 +288,13 @@ public final class RuntimeLevels {
         if (RuntimeLevels.isRemovedLevel(player.getRespawnDimension())) {
             player.setRespawnPosition(Level.OVERWORLD, null, 0.0F, false, false);
         }
+        var pending = RuntimeDimensionTypes.takePending(player.getUUID());
+        if (pending != null && saved.isPresent()) {
+            player.moveTo(pending.position(), pending.yRot(), pending.xRot());
+            var changed = saved.get().copy();
+            changed.putString("Dimension", pending.target().location().toString());
+            return Optional.of(changed);
+        }
         if (saved.isEmpty() || !saved.get().contains("Dimension", Tag.TAG_STRING)) {
             return saved;
         }
@@ -502,6 +509,9 @@ public final class RuntimeLevels {
         }
         if (spec.storage() == StorageMode.PERSISTENT && !spec.source().isSerializable()) {
             throw new RuntimeLevelException(RuntimeLevelException.Reason.NOT_SERIALIZABLE, "A persistent level needs a registered chunk generator, not a generator function");
+        }
+        if (spec.newDimensionType() != null) {
+            RuntimeDimensionTypes.addNow(server, spec.dimensionType().location(), spec.newDimensionType());
         }
         var dimensionType = server.registryAccess().registryOrThrow(Registries.DIMENSION_TYPE).getHolder(spec.dimensionType())
                 .orElseThrow(() -> new RuntimeLevelException(RuntimeLevelException.Reason.UNKNOWN_DIMENSION_TYPE, "The dimension type " + spec.dimensionType().location() + " is not registered. Declare it at startup with AtlantisLevelRegistry.declareDimensionType or in dimension_types.json."));
@@ -1156,6 +1166,7 @@ public final class RuntimeLevels {
         MemoryLevels.applyPins(server);
         if (server.getTickCount() % 20 == 0) {
             RuntimeLevels.removeExpired(server);
+            RuntimeDimensionTypes.expire();
         }
         for (var runtime : LEVELS.values()) {
             if (runtime.state() != RuntimeLevelState.DRAINING) {
@@ -1427,6 +1438,7 @@ public final class RuntimeLevels {
         }
         LEVELS.clear();
         MemoryLevels.clear();
+        RuntimeDimensionTypes.clear();
         store = null;
     }
 

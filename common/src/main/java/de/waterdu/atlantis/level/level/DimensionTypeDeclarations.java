@@ -73,7 +73,7 @@ public final class DimensionTypeDeclarations {
      */
     static ResourceKey<DimensionType> declare(ResourceLocation key, DimensionType type) {
         if (DimensionTypeDeclarations.serverRuns()) {
-            throw new IllegalStateException("Cannot declare the dimension type " + key + " while a server runs. Declare it during mod initialization.");
+            throw new IllegalStateException("Cannot declare the dimension type " + key + " while a server runs. Declare it during mod initialization, or use RuntimeDimensionTypes.add.");
         }
         synchronized (DECLARED) {
             if (DECLARED.containsKey(key)) {
@@ -210,6 +210,30 @@ public final class DimensionTypeDeclarations {
             result.put(key, decoded.getOrThrow());
         }
         return result;
+    }
+
+    /**
+     * Stores a dimension type that was added at runtime in {@code dimension_types.json}, so that it is declared at
+     * the next start. The entry is marked with {@code "atlantis:source": "runtime"}, which the codec ignores. A
+     * failure is logged; the type then exists only until the server stops.
+     *
+     * @param key the key of the dimension type
+     * @param type the dimension type
+     */
+    public static void storeRuntime(ResourceLocation key, DimensionType type) {
+        var file = DimensionTypeDeclarations.file();
+        try {
+            var root = Files.exists(file) ? JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8)).getAsJsonObject() : new JsonObject();
+            var entry = DimensionType.DIRECT_CODEC.encodeStart(JsonOps.INSTANCE, type).getOrThrow().getAsJsonObject();
+            entry.addProperty("atlantis:source", "runtime");
+            root.add(key.toString(), entry);
+            Files.createDirectories(file.getParent());
+            var temporary = file.resolveSibling(FILE_NAME + ".tmp");
+            Files.writeString(temporary, new GsonBuilder().setPrettyPrinting().create().toJson(root), StandardCharsets.UTF_8);
+            Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException | RuntimeException e) {
+            AtlantisLogger.error("Cannot store the runtime dimension type " + key + " in " + file + ". It exists only until the server stops.", e);
+        }
     }
 
     /**

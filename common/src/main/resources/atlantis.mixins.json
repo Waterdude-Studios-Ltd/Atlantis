@@ -22,6 +22,7 @@
     "level.MixinIOWorker",
     "level.MixinPersistentEntitySectionManager",
     "level.MixinPlayerList",
+    "level.MixinServerGamePacketListenerImplReconfigure",
     "level.MixinServerPlayerChangeDimension",
     "network.MixinConnection",
     "network.MixinServerCommonPacketListenerImpl",
@@ -30,6 +31,7 @@
     "player.MixinCommandSourceStack",
     "player.MixinPlayer",
     "player.MixinServerPlayer",
+    "registry.MixinMappedRegistry",
     "registry.MixinRegistryDataLoader",
     "registry.MixinRegistryDataLoaderLoader"
   ],

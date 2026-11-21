@@ -11,6 +11,7 @@ import de.waterdu.atlantis.mod.impl.common.event.item.ItemNameEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.item.LootTableEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.item.PlayerDestroyItemEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.level.BlockEventPayload;
+import de.waterdu.atlantis.mod.impl.common.event.level.DimensionTypeReconfigureEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.level.RuntimeLevelEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.meta.ConfigEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.meta.GatherTypeAdaptersEventPayload;
@@ -80,6 +81,8 @@ public abstract class UEvent<Payload extends EventPayload> extends ModWrapper<Pa
     public static final Key<UEvent<RuntimeLevelEventPayload.Removing>> RUNTIME_LEVEL_REMOVING = Key.of(Atlantis.ID, "event/runtime_level/removing");
     public static final Key<UEvent<RuntimeLevelEventPayload.Removed>> RUNTIME_LEVEL_REMOVED = Key.of(Atlantis.ID, "event/runtime_level/removed");
     public static final Key<UEvent<RuntimeLevelEventPayload.CapReached>> RUNTIME_LEVEL_CAP_REACHED = Key.of(Atlantis.ID, "event/runtime_level/cap_reached");
+    public static final Key<UEvent<DimensionTypeReconfigureEventPayload.Pre>> RUNTIME_LEVEL_RECONFIGURE_PRE = Key.of(Atlantis.ID, "event/runtime_level/reconfigure/pre");
+    public static final Key<UEvent<DimensionTypeReconfigureEventPayload.Post>> RUNTIME_LEVEL_RECONFIGURE_POST = Key.of(Atlantis.ID, "event/runtime_level/reconfigure/post");
 
     public static final Key<UEvent<ConfigEventPayload.Register>> REGISTER_CONFIG = Key.of(Atlantis.ID, "event/register_config");
     public static final Key<UEvent<ConfigEventPayload.Read>> READ_CONFIG = Key.of(Atlantis.ID, "event/read_config");

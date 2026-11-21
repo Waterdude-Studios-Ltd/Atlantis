@@ -8,6 +8,7 @@ import de.waterdu.atlantis.file.AtlantisConfigFinder;
 import de.waterdu.atlantis.file.AtlantisData;
 import de.waterdu.atlantis.file.storage.Storage;
 import de.waterdu.atlantis.level.chunk.AtlantisChunkLoader;
+import de.waterdu.atlantis.level.runtime.RuntimeDimensionTypes;
 import de.waterdu.atlantis.level.runtime.RuntimeLevels;
 import de.waterdu.atlantis.level.schematic.Schematics;
 import de.waterdu.atlantis.mod.impl.common.event.EventPayload;
@@ -209,6 +210,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         AtlantisConfig.onPlayerJoin(player);
         NetworkUtils.addAddress(player);
         AtlantisCommand.login(player);
+        RuntimeDimensionTypes.onPlayerLogin(player);
         this.event(UEvent.LOG_IN).emit(new PlayerEventPayload.LogIn(player));
     }
 
@@ -239,6 +241,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     default void onPlayerLogout(ServerPlayer player) {
         AtlantisConfig.onPlayerLeave(player);
         PlayerReference.getSafely(player).ifPresent(PlayerReference::reset);
+        RuntimeDimensionTypes.onPlayerLogout(player);
         this.event(UEvent.LOG_OUT).emit(new PlayerEventPayload.LogOut(player));
     }
 
