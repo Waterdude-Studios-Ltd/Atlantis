@@ -73,14 +73,14 @@ public final class AtlantisLevelRegistry {
     public static final ResourceLocation UNIQUE_OVERWORLD_DIMENSION_TYPE;
 
     static {
-        SUPERFLAT_CHUNK_GENERATOR = AtlantisLevelRegistry.registerChunkGenerator(Atlantis.ID, "superflat", (level, biomes, args) -> {
+        SUPERFLAT_CHUNK_GENERATOR = AtlantisLevelRegistry.putChunkGenerator(Atlantis.ID, "superflat", (level, biomes, args) -> {
             var block = AtlantisLevelRegistry.superflatBlock(args);
             var biome = biomes.getter().getOrThrow(Biomes.THE_VOID);
             return new AtlantisChunkGenerator(new FlatLevelGeneratorSettings(Optional.empty(), biome, List.of()).withBiomeAndLayers(Lists.newArrayList(new FlatLayerInfo(5, block)), Optional.empty(), biome));
         });
-        VOID_STRUCTURE_GRID_CHUNK_GENERATOR = AtlantisLevelRegistry.registerChunkGenerator(Atlantis.ID, "structure_grid", (level, biomes,args) -> new VoidStructureGridChunkGenerator(Integer.parseInt(args[0]), args[1], biomes));
-        OVERWORLD_DIMENSION_TYPE = AtlantisLevelRegistry.registerDimensionType("minecraft", "overworld", (level, args) -> Pair.of(BuiltinDimensionTypes.OVERWORLD, null));
-        UNIQUE_OVERWORLD_DIMENSION_TYPE = AtlantisLevelRegistry.registerDimensionType("atlantis", "unique", (level, args) -> Pair.of(ResourceKey.create(Registries.DIMENSION_TYPE, level.levelKey().location()), DEFAULT_DIMENSION_TYPE_IMPL));
+        VOID_STRUCTURE_GRID_CHUNK_GENERATOR = AtlantisLevelRegistry.putChunkGenerator(Atlantis.ID, "structure_grid", (level, biomes,args) -> new VoidStructureGridChunkGenerator(Integer.parseInt(args[0]), args[1], biomes));
+        OVERWORLD_DIMENSION_TYPE = AtlantisLevelRegistry.putDimensionType("minecraft", "overworld", (level, args) -> Pair.of(BuiltinDimensionTypes.OVERWORLD, null));
+        UNIQUE_OVERWORLD_DIMENSION_TYPE = AtlantisLevelRegistry.putDimensionType("atlantis", "unique", (level, args) -> Pair.of(ResourceKey.create(Registries.DIMENSION_TYPE, level.levelKey().location()), DEFAULT_DIMENSION_TYPE_IMPL));
     }
 
     private AtlantisLevelRegistry() {
@@ -116,6 +116,36 @@ public final class AtlantisLevelRegistry {
     }
 
     /**
+     * Adds a chunk generator function without crediting it to the calling Tine. The static initializer uses this for
+     * the built-in generators, because a Tine can be the first code that loads this class.
+     *
+     * @param namespace the namespace of the key
+     * @param path the path of the key
+     * @param chunkGenerator the chunk generator function
+     * @return the key
+     */
+    private static ResourceLocation putChunkGenerator(String namespace, String path, ChunkGeneratorFunction chunkGenerator) {
+        var key = AtlantisLevelRegistry.makeKey(namespace, path);
+        AtlantisLevelRegistry.CHUNK_GENERATORS.put(key, chunkGenerator);
+        return key;
+    }
+
+    /**
+     * Adds a dimension type function without crediting it to the calling Tine. The static initializer uses this for
+     * the built-in dimension types, because a Tine can be the first code that loads this class.
+     *
+     * @param namespace the namespace of the key
+     * @param path the path of the key
+     * @param dimensionType the dimension type function
+     * @return the key
+     */
+    private static ResourceLocation putDimensionType(String namespace, String path, LevelElementFunction<DimensionType> dimensionType) {
+        var key = AtlantisLevelRegistry.makeKey(namespace, path);
+        AtlantisLevelRegistry.DIMENSION_TYPES.put(key, dimensionType);
+        return key;
+    }
+
+    /**
      * Registers a new {@link ChunkGenerator}.
      * Do this during mod initialization.
      *
@@ -125,8 +155,7 @@ public final class AtlantisLevelRegistry {
      * @return the {@link ResourceLocation} key of this {@link ChunkGenerator}
      */
     public static ResourceLocation registerChunkGenerator(String namespace, String path, ChunkGeneratorFunction chunkGenerator) {
-        var key = AtlantisLevelRegistry.makeKey(namespace, path);
-        AtlantisLevelRegistry.CHUNK_GENERATORS.put(key, chunkGenerator);
+        var key = AtlantisLevelRegistry.putChunkGenerator(namespace, path, chunkGenerator);
         TineOwnership.callerTine().ifPresent(owner -> TineRegistries.markRestartRequired(owner, "registered the chunk generator " + key));
         return key;
     }
@@ -158,8 +187,7 @@ public final class AtlantisLevelRegistry {
      * @return the {@link ResourceLocation} key of this {@link DimensionType}
      */
     public static ResourceLocation registerDimensionType(String namespace, String path, LevelElementFunction<DimensionType> dimensionType) {
-        var key = AtlantisLevelRegistry.makeKey(namespace, path);
-        AtlantisLevelRegistry.DIMENSION_TYPES.put(key, dimensionType);
+        var key = AtlantisLevelRegistry.putDimensionType(namespace, path, dimensionType);
         TineOwnership.callerTine().ifPresent(owner -> TineRegistries.markRestartRequired(owner, "registered the dimension type " + key));
         return key;
     }
