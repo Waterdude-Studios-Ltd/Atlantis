@@ -36,6 +36,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.Set;
 
 /**
  * Registers elements that an AtlantisLevel uses.
@@ -62,6 +63,11 @@ public final class AtlantisLevelRegistry {
      */
     public static final ResourceLocation VOID_STRUCTURE_GRID_CHUNK_GENERATOR;
     /**
+     * Empty chunks in the void biome, without structures. It takes no arguments. Copied levels use it for the chunks
+     * that the copy does not contain.
+     */
+    public static final ResourceLocation VOID_CHUNK_GENERATOR;
+    /**
      * Uses the vanilla overworld dimension type. It takes no arguments. Its function gives the overworld key without a
      * value, so the level uses the entry that the registry already has.
      */
@@ -79,6 +85,7 @@ public final class AtlantisLevelRegistry {
             return new AtlantisChunkGenerator(new FlatLevelGeneratorSettings(Optional.empty(), biome, List.of()).withBiomeAndLayers(Lists.newArrayList(new FlatLayerInfo(5, block)), Optional.empty(), biome));
         });
         VOID_STRUCTURE_GRID_CHUNK_GENERATOR = AtlantisLevelRegistry.putChunkGenerator(Atlantis.ID, "structure_grid", (level, biomes,args) -> new VoidStructureGridChunkGenerator(Integer.parseInt(args[0]), args[1], biomes));
+        VOID_CHUNK_GENERATOR = AtlantisLevelRegistry.putChunkGenerator(Atlantis.ID, "void", (level, biomes, args) -> new AtlantisChunkGenerator(new FlatLevelGeneratorSettings(Optional.empty(), biomes.getter().getOrThrow(Biomes.THE_VOID), List.of())));
         OVERWORLD_DIMENSION_TYPE = AtlantisLevelRegistry.putDimensionType("minecraft", "overworld", (level, args) -> Pair.of(BuiltinDimensionTypes.OVERWORLD, null));
         UNIQUE_OVERWORLD_DIMENSION_TYPE = AtlantisLevelRegistry.putDimensionType("atlantis", "unique", (level, args) -> Pair.of(ResourceKey.create(Registries.DIMENSION_TYPE, level.levelKey().location()), DEFAULT_DIMENSION_TYPE_IMPL));
     }
@@ -158,6 +165,25 @@ public final class AtlantisLevelRegistry {
         var key = AtlantisLevelRegistry.putChunkGenerator(namespace, path, chunkGenerator);
         TineOwnership.callerTine().ifPresent(owner -> TineRegistries.markRestartRequired(owner, "registered the chunk generator " + key));
         return key;
+    }
+
+    /**
+     * Gets the keys of the registered chunk generators.
+     *
+     * @return a copy of the keys
+     */
+    public static Set<ResourceLocation> chunkGeneratorKeys() {
+        return Set.copyOf(AtlantisLevelRegistry.CHUNK_GENERATORS.keySet());
+    }
+
+    /**
+     * Checks if a chunk generator is registered with the key.
+     *
+     * @param key the key of the chunk generator
+     * @return {@code true} if a chunk generator function is registered with the key
+     */
+    public static boolean hasChunkGenerator(ResourceLocation key) {
+        return AtlantisLevelRegistry.CHUNK_GENERATORS.containsKey(key);
     }
 
     /**
