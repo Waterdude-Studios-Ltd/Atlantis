@@ -193,6 +193,22 @@ public final class AtlantisLevelRegistry {
     }
 
     /**
+     * Declares a dimension type that is added to the dimension type registry when the server loads its registries.
+     * Levels created at runtime can only use dimension types that exist in the registry, because clients receive the
+     * registry when they join. Call this during mod initialization, before the server starts. Admins can also declare
+     * dimension types in {@code dimension_types.json}, see {@link DimensionTypeDeclarations}.
+     *
+     * @param namespace the namespace of the key of the dimension type
+     * @param path the path of the key of the dimension type
+     * @param dimensionType the dimension type
+     * @return the registry key of the dimension type
+     * @throws IllegalStateException if a server runs, or if a dimension type with this key is already declared
+     */
+    public static ResourceKey<DimensionType> declareDimensionType(String namespace, String path, DimensionType dimensionType) {
+        return DimensionTypeDeclarations.declare(AtlantisLevelRegistry.makeKey(namespace, path), dimensionType);
+    }
+
+    /**
      * Registers every level in {@link AtlantisLevelStorage} for registry injection.
      */
     @Entrypoint
