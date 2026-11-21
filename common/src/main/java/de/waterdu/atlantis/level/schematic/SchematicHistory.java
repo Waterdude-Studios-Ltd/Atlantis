@@ -35,6 +35,15 @@ public class SchematicHistory {
     }
 
     /**
+     * Gets the level of the placement.
+     *
+     * @return the level of the placement
+     */
+    public ServerLevel level() {
+        return this.level;
+    }
+
+    /**
      * Adds a block as the newest entry and records its chunk. The block entity is saved as NBT now, so that later
      * changes to it do not change the history.
      *
