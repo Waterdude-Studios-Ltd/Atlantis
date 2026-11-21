@@ -7,6 +7,8 @@ import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.Settings;
+import de.waterdu.atlantis.level.runtime.RuntimeLevelCommand;
+import de.waterdu.atlantis.level.runtime.RuntimeLevels;
 import de.waterdu.atlantis.level.schematic.Schematics;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.version.UpdateChecker;
@@ -44,6 +46,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
@@ -296,13 +299,19 @@ public class AtlantisCommand {
 
         root.then(Commands.literal("goto")
                 .requires(CommandUtils.PLAYER_ADMIN_PREDICATE)
-                .then(Commands.argument("dimension", DimensionArgument.dimension())
+                .then(Commands.argument("dimension", ResourceLocationArgument.id())
+                        .suggests((context, builder) -> SharedSuggestionProvider.suggestResource(context.getSource().getServer().levelKeys().stream().map(ResourceKey::location), builder))
                         .executes(context -> {
                             if (context.getSource().isPlayer()) {
                                 var entity = context.getSource().getPlayer();
-                                var level = DimensionArgument.getDimension(context, "dimension");
+                                var key = ResourceKey.create(Registries.DIMENSION, ResourceLocationArgument.getId(context, "dimension"));
+                                var level = context.getSource().getServer().getLevel(key);
+                                if (level == null || !RuntimeLevels.acceptsPlayers(key)) {
+                                    MessageUtils.send(AtlantisCommand.PREFIX.append(ChatFormatting.RED + "There is no level " + ChatFormatting.WHITE + key.location() + ChatFormatting.RED + " that players can enter!"), context.getSource());
+                                    return -1;
+                                }
                                 entity.teleportTo(level, entity.getX(), entity.getY(), entity.getZ(), entity.getYRot(), entity.getXRot());
-                                MessageUtils.send(AtlantisCommand.PREFIX.append(ChatFormatting.GRAY + "Teleported to " + level.dimension().location() + "."), context.getSource());
+                                MessageUtils.send(AtlantisCommand.PREFIX.append(ChatFormatting.GRAY + "Teleported to " + ChatFormatting.WHITE + level.dimension().location() + ChatFormatting.GRAY + "."), context.getSource());
                                 return 0;
                             }
                             return -1;
@@ -310,6 +319,7 @@ public class AtlantisCommand {
                 ));
 
         root.then(TridentCommand.build());
+        root.then(RuntimeLevelCommand.build());
 
         dispatcher.register(root);
     }
