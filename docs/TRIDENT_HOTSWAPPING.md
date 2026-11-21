@@ -50,8 +50,10 @@ only. On a production server, expect body changes and reinit only.
 
 Static initializers do not run again when a class is redefined. New static fields start at `null`, `0` or `false`.
 
-Some registrations cannot be undone at runtime: registry injection, dimensions and item or block registration. A Tine
-that uses them is marked `restartRequired`. Trident refuses to reload or unload it, and reinit skips the registry step.
+Some registrations cannot be undone at runtime: registry injection, startup dimensions (`levels.json`) and item or block
+registration. A Tine that uses them is marked `restartRequired`. Trident refuses to reload or unload it, and reinit skips
+the registry step. Levels created with `RuntimeLevels` are removed with their Tine instead; see
+[Runtime levels](RUNTIME_LEVELS.md#8-tines).
 
 On NeoForge, a permission node can only be registered at startup. A node that a reload adds falls back to the default
 of its permission group, and Trident logs a warning.
