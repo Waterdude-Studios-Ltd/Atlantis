@@ -15,15 +15,18 @@ import net.fabricmc.fabric.api.entity.event.v1.ServerEntityWorldChangeEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerWorldEvents;
 import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.loader.api.metadata.ModOrigin;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.ForcedChunksSavedData;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import org.jspecify.annotations.Nullable;
@@ -259,5 +262,46 @@ public class FabricProxy extends FabricTridentHost implements ModLoaderDelegate 
     @Override
     public UPermissionNode<?, Boolean> createBooleanNode(String namespace, String path, Predicate<@Nullable ServerPlayer> defaultResolver) {
         return new FabricPermissionNode(new FabricPermissionNode.Node(namespace + "." + path, defaultResolver));
+    }
+
+    /**
+     * Invokes {@link ServerWorldEvents#LOAD} for a level that was added after startup.
+     *
+     * @param level the level that was added
+     */
+    @Override
+    public void fireLevelLoad(ServerLevel level) {
+        ServerWorldEvents.LOAD.invoker().onWorldLoad(level.getServer(), level);
+    }
+
+    /**
+     * Invokes {@link ServerWorldEvents#UNLOAD} for a level that is removed before shutdown.
+     *
+     * @param level the level that is removed
+     */
+    @Override
+    public void fireLevelUnload(ServerLevel level) {
+        ServerWorldEvents.UNLOAD.invoker().onWorldUnload(level.getServer(), level);
+    }
+
+    /**
+     * Does nothing, because Fabric does not cache the level list.
+     *
+     * @param server the server whose level map changed
+     */
+    @Override
+    public void onLevelsChanged(MinecraftServer server) {
+        // noop
+    }
+
+    /**
+     * Does nothing, because Fabric has no persistent forced chunks of its own.
+     *
+     * @param level the level that was added
+     * @param data the forced chunk data of the level
+     */
+    @Override
+    public void reinstateLoaderForcedChunks(ServerLevel level, ForcedChunksSavedData data) {
+        // noop
     }
 }

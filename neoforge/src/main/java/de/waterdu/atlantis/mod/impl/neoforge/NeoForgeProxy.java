@@ -21,9 +21,11 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.ForcedChunksSavedData;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.bus.api.IEventBus;
@@ -37,10 +39,12 @@ import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.common.util.BlockSnapshot;
 import net.neoforged.neoforge.common.util.FakePlayer;
+import net.neoforged.neoforge.common.world.chunk.ForcedChunkManager;
 import net.neoforged.neoforge.event.EventHooks;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
+import net.neoforged.neoforge.event.level.LevelEvent;
 import net.neoforged.neoforge.event.server.ServerAboutToStartEvent;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
@@ -495,5 +499,47 @@ public class NeoForgeProxy implements ModLoaderDelegate {
                 PermissionTypes.BOOLEAN,
                 (player, uuid, context) -> defaultResolver.test(player)
         ));
+    }
+
+    /**
+     * Posts {@link LevelEvent.Load} for a level that was added after startup.
+     *
+     * @param level the level that was added
+     */
+    @Override
+    public void fireLevelLoad(ServerLevel level) {
+        NeoForge.EVENT_BUS.post(new LevelEvent.Load(level));
+    }
+
+    /**
+     * Posts {@link LevelEvent.Unload} for a level that is removed before shutdown.
+     *
+     * @param level the level that is removed
+     */
+    @Override
+    public void fireLevelUnload(ServerLevel level) {
+        NeoForge.EVENT_BUS.post(new LevelEvent.Unload(level));
+    }
+
+    /**
+     * Calls {@link MinecraftServer#markWorldsDirty()}, so that the tick loop rebuilds its cached level array.
+     *
+     * @param server the server whose level map changed
+     */
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onLevelsChanged(MinecraftServer server) {
+        server.markWorldsDirty();
+    }
+
+    /**
+     * Calls {@link ForcedChunkManager#reinstatePersistentChunks}, as NeoForge does for its levels at startup.
+     *
+     * @param level the level that was added
+     * @param data the forced chunk data of the level
+     */
+    @Override
+    public void reinstateLoaderForcedChunks(ServerLevel level, ForcedChunksSavedData data) {
+        ForcedChunkManager.reinstatePersistentChunks(level, data);
     }
 }

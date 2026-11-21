@@ -135,6 +135,27 @@ public class Settings implements Configuration {
     @AonComment({"Whether Atlantis will create an example Atlantis level.", "Default: false"})
     private boolean createDefaultAtlantisLevel = false;
 
+    @AonComment({"Whether mods, Tines and admins can create levels while the server runs.", "Default: true"})
+    private boolean runtimeLevelsEnabled = true;
+
+    @AonComment({"The maximum number of runtime levels that can exist at the same time.", "Default: 32"})
+    private int runtimeLevelsMax = 32;
+
+    @AonComment({"How many days Atlantis remembers a removed runtime level, so that players who logged out in it go to the spawn when they log in.", "Default: 90"})
+    private int runtimeLevelsRemovedKeyRetentionDays = 90;
+
+    @AonComment({"How many ticks a removed runtime level can take to unload its chunks before Atlantis unloads its entities itself.", "Default: 200"})
+    private int runtimeLevelsDrainTimeoutTicks = 200;
+
+    @AonComment({"The maximum number of entries in an archive that a runtime level is copied from.", "Default: 200000"})
+    private int runtimeLevelsArchiveMaxEntries = 200000;
+
+    @AonComment({"The maximum number of bytes that an archive for a runtime level can extract to.", "Default: 8589934592"})
+    private long runtimeLevelsArchiveMaxBytes = 8L * 1024 * 1024 * 1024;
+
+    @AonComment({"The default maximum number of chunks that an in-memory runtime level keeps in memory.", "Default: 4096"})
+    private int runtimeLevelsMemoryDefaultChunkCap = 4096;
+
     @AonComment({"How many milliseconds to wait for Redis acknowledgements before proceeding with syncing.", "Default: 2000"})
     private long redisAckMilliseconds = 2000;
 
@@ -838,6 +859,132 @@ public class Settings implements Configuration {
      */
     public boolean isCreateDefaultAtlantisLevel() {
         return this.createDefaultAtlantisLevel;
+    }
+
+    /**
+     * Sets if runtime levels can be created.
+     *
+     * @param runtimeLevelsEnabled {@code true} to allow runtime levels
+     */
+    public void setRuntimeLevelsEnabled(boolean runtimeLevelsEnabled) {
+        this.runtimeLevelsEnabled = runtimeLevelsEnabled;
+    }
+
+    /**
+     * Checks if runtime levels can be created.
+     *
+     * @return {@code true} if runtime levels can be created
+     */
+    public boolean isRuntimeLevelsEnabled() {
+        return this.runtimeLevelsEnabled;
+    }
+
+    /**
+     * Sets the maximum number of runtime levels.
+     *
+     * @param runtimeLevelsMax the maximum number of runtime levels that can exist at the same time
+     */
+    public void setRuntimeLevelsMax(int runtimeLevelsMax) {
+        this.runtimeLevelsMax = runtimeLevelsMax;
+    }
+
+    /**
+     * Gets the maximum number of runtime levels.
+     *
+     * @return the maximum number of runtime levels that can exist at the same time
+     */
+    public int getRuntimeLevelsMax() {
+        return this.runtimeLevelsMax;
+    }
+
+    /**
+     * Sets how long a removed runtime level is remembered.
+     *
+     * @param runtimeLevelsRemovedKeyRetentionDays the number of days
+     */
+    public void setRuntimeLevelsRemovedKeyRetentionDays(int runtimeLevelsRemovedKeyRetentionDays) {
+        this.runtimeLevelsRemovedKeyRetentionDays = runtimeLevelsRemovedKeyRetentionDays;
+    }
+
+    /**
+     * Gets how long a removed runtime level is remembered.
+     *
+     * @return the number of days
+     */
+    public int getRuntimeLevelsRemovedKeyRetentionDays() {
+        return this.runtimeLevelsRemovedKeyRetentionDays;
+    }
+
+    /**
+     * Sets how many ticks a removed runtime level can take to unload its chunks.
+     *
+     * @param runtimeLevelsDrainTimeoutTicks the number of ticks
+     */
+    public void setRuntimeLevelsDrainTimeoutTicks(int runtimeLevelsDrainTimeoutTicks) {
+        this.runtimeLevelsDrainTimeoutTicks = runtimeLevelsDrainTimeoutTicks;
+    }
+
+    /**
+     * Gets how many ticks a removed runtime level can take to unload its chunks.
+     *
+     * @return the number of ticks
+     */
+    public int getRuntimeLevelsDrainTimeoutTicks() {
+        return this.runtimeLevelsDrainTimeoutTicks;
+    }
+
+    /**
+     * Sets the maximum number of entries in an archive for a runtime level.
+     *
+     * @param runtimeLevelsArchiveMaxEntries the maximum number of entries
+     */
+    public void setRuntimeLevelsArchiveMaxEntries(int runtimeLevelsArchiveMaxEntries) {
+        this.runtimeLevelsArchiveMaxEntries = runtimeLevelsArchiveMaxEntries;
+    }
+
+    /**
+     * Gets the maximum number of entries in an archive for a runtime level.
+     *
+     * @return the maximum number of entries
+     */
+    public int getRuntimeLevelsArchiveMaxEntries() {
+        return this.runtimeLevelsArchiveMaxEntries;
+    }
+
+    /**
+     * Sets the maximum number of bytes that an archive for a runtime level can extract to.
+     *
+     * @param runtimeLevelsArchiveMaxBytes the maximum number of bytes
+     */
+    public void setRuntimeLevelsArchiveMaxBytes(long runtimeLevelsArchiveMaxBytes) {
+        this.runtimeLevelsArchiveMaxBytes = runtimeLevelsArchiveMaxBytes;
+    }
+
+    /**
+     * Gets the maximum number of bytes that an archive for a runtime level can extract to.
+     *
+     * @return the maximum number of bytes
+     */
+    public long getRuntimeLevelsArchiveMaxBytes() {
+        return this.runtimeLevelsArchiveMaxBytes;
+    }
+
+    /**
+     * Sets the default chunk cap of an in-memory runtime level.
+     *
+     * @param runtimeLevelsMemoryDefaultChunkCap the maximum number of chunks in memory
+     */
+    public void setRuntimeLevelsMemoryDefaultChunkCap(int runtimeLevelsMemoryDefaultChunkCap) {
+        this.runtimeLevelsMemoryDefaultChunkCap = runtimeLevelsMemoryDefaultChunkCap;
+    }
+
+    /**
+     * Gets the default chunk cap of an in-memory runtime level.
+     *
+     * @return the maximum number of chunks in memory
+     */
+    public int getRuntimeLevelsMemoryDefaultChunkCap() {
+        return this.runtimeLevelsMemoryDefaultChunkCap;
     }
 
     /**

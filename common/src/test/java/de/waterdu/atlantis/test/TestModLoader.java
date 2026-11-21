@@ -7,9 +7,11 @@ import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
 import de.waterdu.atlantis.mod.wrapper.modloader.permission.UPermissionNode;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.ForcedChunksSavedData;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import org.jspecify.annotations.Nullable;
@@ -280,5 +282,46 @@ public final class TestModLoader implements ModLoaderDelegate {
                 return defaultResolver.test(player);
             }
         };
+    }
+
+    /**
+     * Does nothing.
+     *
+     * @param level the level that was added
+     */
+    @Override
+    public void fireLevelLoad(ServerLevel level) {
+        // noop
+    }
+
+    /**
+     * Does nothing.
+     *
+     * @param level the level that is removed
+     */
+    @Override
+    public void fireLevelUnload(ServerLevel level) {
+        // noop
+    }
+
+    /**
+     * Does nothing.
+     *
+     * @param server the server whose level map changed
+     */
+    @Override
+    public void onLevelsChanged(MinecraftServer server) {
+        // noop
+    }
+
+    /**
+     * Does nothing.
+     *
+     * @param level the level that was added
+     * @param data the forced chunk data of the level
+     */
+    @Override
+    public void reinstateLoaderForcedChunks(ServerLevel level, ForcedChunksSavedData data) {
+        // noop
     }
 }
