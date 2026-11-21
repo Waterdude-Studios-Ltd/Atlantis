@@ -7,12 +7,12 @@ import com.google.gson.JsonParseException;
 import com.google.gson.JsonPrimitive;
 import com.google.gson.JsonSerializationContext;
 import com.google.gson.JsonSerializer;
-import de.waterdu.atlantis.util.java.interfaces.Lazy;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
+import org.jspecify.annotations.Nullable;
 
 import java.lang.reflect.Type;
 
@@ -22,7 +22,6 @@ import java.lang.reflect.Type;
 public class ConfigurableLevel {
 
     private final ResourceKey<Level> key;
-    private final Lazy<ServerLevel> level = Lazy.of(() -> LevelUtils.level(this.key()));
 
     /**
      * Creates a reference to the level with the given id.
@@ -92,12 +91,13 @@ public class ConfigurableLevel {
     }
 
     /**
-     * After the first lookup that finds the level, the level is cached.
+     * Gets the level from the running server on each call. The level is not cached, because levels can be removed
+     * at runtime and the server can change.
      *
-     * @return null when the level does not exist
+     * @return the level, or {@code null} when no server runs or the level does not exist
      */
-    public ServerLevel get() {
-        return this.level.get();
+    public @Nullable ServerLevel get() {
+        return LevelUtils.level(this.key);
     }
 
     /**
