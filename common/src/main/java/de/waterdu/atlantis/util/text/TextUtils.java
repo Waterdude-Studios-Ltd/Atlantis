@@ -242,6 +242,18 @@ public final class TextUtils {
     }
 
     /**
+     * Writes a count with the singular or plural form of a noun, for example {@code 1 player} or {@code 3 players}.
+     *
+     * @param count the count
+     * @param singular the noun for a count of one
+     * @param plural the noun for any other count
+     * @return the count, a space and the noun
+     */
+    public static String count(long count, String singular, String plural) {
+        return count + " " + (count == 1 ? singular : plural);
+    }
+
+    /**
      * Removes line breaks, but keeps escaped {@code \n} sequences.
      */
     public static String stripNewlines(String in) {
