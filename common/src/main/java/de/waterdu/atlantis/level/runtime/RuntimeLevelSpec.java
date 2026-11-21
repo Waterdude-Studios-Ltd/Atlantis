@@ -39,6 +39,7 @@ public final class RuntimeLevelSpec {
     private final boolean reuseExistingFolder;
     private final boolean tiedToOwner;
     private final @Nullable Integer chunkCap;
+    private final @Nullable DimensionType newDimensionType;
 
     /**
      * Creates the spec from a builder.
@@ -60,6 +61,7 @@ public final class RuntimeLevelSpec {
         this.reuseExistingFolder = builder.reuseExistingFolder;
         this.tiedToOwner = builder.tiedToOwner;
         this.chunkCap = builder.chunkCap;
+        this.newDimensionType = builder.newDimensionType;
     }
 
     /**
@@ -206,6 +208,15 @@ public final class RuntimeLevelSpec {
     }
 
     /**
+     * Gets the value of a dimension type that the level adds at runtime if its key does not exist.
+     *
+     * @return the dimension type, or {@code null} if the level uses an existing dimension type
+     */
+    public @Nullable DimensionType newDimensionType() {
+        return this.newDimensionType;
+    }
+
+    /**
      * Builds a {@link RuntimeLevelSpec}. The defaults are the overworld dimension type and {@link StorageMode#TRANSIENT}.
      */
     public static final class Builder {
@@ -224,6 +235,7 @@ public final class RuntimeLevelSpec {
         private boolean reuseExistingFolder;
         private boolean tiedToOwner = true;
         private @Nullable Integer chunkCap;
+        private @Nullable DimensionType newDimensionType;
 
         /**
          * Creates a builder for a level with the given key.
@@ -312,6 +324,23 @@ public final class RuntimeLevelSpec {
          */
         public Builder dimensionType(ResourceKey<DimensionType> dimensionType) {
             this.dimensionType = Objects.requireNonNull(dimensionType);
+            this.newDimensionType = null;
+            return this;
+        }
+
+        /**
+         * Uses a dimension type that is added while the server runs if no type with the key exists. This needs
+         * {@code runtimeDimensionTypesEnabled} in the settings. Players who enter the level are reconfigured first,
+         * which works like a relog. A type with the key that exists is used if it is equal, and refused otherwise. The
+         * type is added before the level is created and stays, even if the creation then fails.
+         *
+         * @param key the key of the dimension type
+         * @param dimensionType the dimension type
+         * @return this builder
+         */
+        public Builder newDimensionType(ResourceLocation key, DimensionType dimensionType) {
+            this.dimensionType = ResourceKey.create(Registries.DIMENSION_TYPE, key);
+            this.newDimensionType = Objects.requireNonNull(dimensionType);
             return this;
         }
 

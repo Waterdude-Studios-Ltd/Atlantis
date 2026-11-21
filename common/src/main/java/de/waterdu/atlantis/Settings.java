@@ -156,6 +156,15 @@ public class Settings implements Configuration {
     @AonComment({"The default maximum number of chunks that an in-memory runtime level keeps in memory.", "Default: 4096"})
     private int runtimeLevelsMemoryDefaultChunkCap = 4096;
 
+    @AonComment({"Whether runtime levels can add dimension types while the server runs. A player who enters a level with such a type is reconfigured, which works like a relog.", "Default: false"})
+    private boolean runtimeDimensionTypesEnabled = false;
+
+    @AonComment({"How many seconds must pass before a player can be reconfigured again for a runtime dimension type.", "Default: 10"})
+    private int runtimeDimensionTypesCooldownSeconds = 10;
+
+    @AonComment({"How many seconds Atlantis waits for a reconfigured player to finish configuration before it forgets the target level.", "Default: 30"})
+    private int runtimeDimensionTypesConfigurationTimeoutSeconds = 30;
+
     @AonComment({"How many milliseconds to wait for Redis acknowledgements before proceeding with syncing.", "Default: 2000"})
     private long redisAckMilliseconds = 2000;
 
@@ -985,6 +994,60 @@ public class Settings implements Configuration {
      */
     public int getRuntimeLevelsMemoryDefaultChunkCap() {
         return this.runtimeLevelsMemoryDefaultChunkCap;
+    }
+
+    /**
+     * Sets if runtime levels can add dimension types while the server runs.
+     *
+     * @param runtimeDimensionTypesEnabled {@code true} to allow runtime dimension types
+     */
+    public void setRuntimeDimensionTypesEnabled(boolean runtimeDimensionTypesEnabled) {
+        this.runtimeDimensionTypesEnabled = runtimeDimensionTypesEnabled;
+    }
+
+    /**
+     * Checks if runtime levels can add dimension types while the server runs.
+     *
+     * @return {@code true} if runtime dimension types are allowed
+     */
+    public boolean isRuntimeDimensionTypesEnabled() {
+        return this.runtimeDimensionTypesEnabled;
+    }
+
+    /**
+     * Sets the cooldown between two reconfigurations of a player.
+     *
+     * @param runtimeDimensionTypesCooldownSeconds the cooldown in seconds
+     */
+    public void setRuntimeDimensionTypesCooldownSeconds(int runtimeDimensionTypesCooldownSeconds) {
+        this.runtimeDimensionTypesCooldownSeconds = runtimeDimensionTypesCooldownSeconds;
+    }
+
+    /**
+     * Gets the cooldown between two reconfigurations of a player.
+     *
+     * @return the cooldown in seconds
+     */
+    public int getRuntimeDimensionTypesCooldownSeconds() {
+        return this.runtimeDimensionTypesCooldownSeconds;
+    }
+
+    /**
+     * Sets how long Atlantis waits for a reconfigured player to finish configuration.
+     *
+     * @param runtimeDimensionTypesConfigurationTimeoutSeconds the time in seconds
+     */
+    public void setRuntimeDimensionTypesConfigurationTimeoutSeconds(int runtimeDimensionTypesConfigurationTimeoutSeconds) {
+        this.runtimeDimensionTypesConfigurationTimeoutSeconds = runtimeDimensionTypesConfigurationTimeoutSeconds;
+    }
+
+    /**
+     * Gets how long Atlantis waits for a reconfigured player to finish configuration.
+     *
+     * @return the time in seconds
+     */
+    public int getRuntimeDimensionTypesConfigurationTimeoutSeconds() {
+        return this.runtimeDimensionTypesConfigurationTimeoutSeconds;
     }
 
     /**

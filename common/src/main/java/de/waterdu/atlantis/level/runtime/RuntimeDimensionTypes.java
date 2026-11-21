@@ -1,0 +1,324 @@
+package de.waterdu.atlantis.level.runtime;
+
+import com.mojang.serialization.Lifecycle;
+import de.waterdu.atlantis.AtlantisLogger;
+import de.waterdu.atlantis.Settings;
+import de.waterdu.atlantis.level.level.DimensionTypeDeclarations;
+import de.waterdu.atlantis.mixin.registry.MixinMappedRegistry;
+import de.waterdu.atlantis.mod.Mods;
+import de.waterdu.atlantis.mod.impl.common.event.level.DimensionTypeReconfigureEventPayload;
+import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
+import de.waterdu.atlantis.self.AtlantisCommand;
+import de.waterdu.atlantis.util.java.ExceptionUtils;
+import de.waterdu.atlantis.util.server.ServerUtils;
+import net.minecraft.ChatFormatting;
+import net.minecraft.core.Holder;
+import net.minecraft.core.MappedRegistry;
+import net.minecraft.core.RegistrationInfo;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.ChatFormatting;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.TickTask;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.dimension.DimensionType;
+import net.minecraft.world.level.portal.DimensionTransition;
+import net.minecraft.world.phys.Vec3;
+import org.jspecify.annotations.Nullable;
+
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * Adds dimension types while the server runs, and brings the clients of players up to date when they need one. The
+ * client receives the dimension type registry only during configuration, so a player who enters a level whose type
+ * was added after the player joined is sent back into configuration first, which works like a relog, and is then
+ * placed in the level. Players who never enter such a level are never reconfigured. Off unless
+ * {@link Settings#isRuntimeDimensionTypesEnabled()}.
+ */
+public final class RuntimeDimensionTypes {
+
+    private static final AtomicInteger GENERATION = new AtomicInteger();
+    private static final Map<ResourceKey<DimensionType>, Integer> ADDED = new ConcurrentHashMap<>();
+    private static final Map<UUID, Integer> PLAYERS = new ConcurrentHashMap<>();
+    private static final Map<UUID, Pending> PENDING = new ConcurrentHashMap<>();
+    private static final Map<UUID, Long> LAST_RECONFIGURATION = new ConcurrentHashMap<>();
+    private static final Map<UUID, ResourceKey<Level>> PLACED = new ConcurrentHashMap<>();
+
+    private RuntimeDimensionTypes() {
+        ExceptionUtils.throwCannotInstantiateClassException();
+    }
+
+    /**
+     * A player who is being reconfigured and the position where it goes afterwards.
+     *
+     * @param target the key of the level
+     * @param position the position in the level
+     * @param yRot the yaw
+     * @param xRot the pitch
+     * @param started the time when the reconfiguration started, in milliseconds since the epoch
+     */
+    record Pending(ResourceKey<Level> target, Vec3 position, float yRot, float xRot, long started) {
+    }
+
+    /**
+     * Adds a dimension type to the running server. If a type with the key exists and is equal, it is used. The type
+     * is also stored in {@code dimension_types.json}, so that it is declared at the next start.
+     *
+     * @param key the key of the dimension type
+     * @param type the dimension type
+     * @return a future that completes on the server thread with the holder of the type, or fails with a
+     *     {@link RuntimeLevelException}
+     */
+    public static CompletableFuture<Holder<DimensionType>> add(ResourceLocation key, DimensionType type) {
+        var future = new CompletableFuture<Holder<DimensionType>>();
+        var server = ServerUtils.server();
+        if (server == null) {
+            future.completeExceptionally(new RuntimeLevelException(RuntimeLevelException.Reason.SERVER_NOT_RUNNING, "No server runs"));
+            return future;
+        }
+        server.tell(new TickTask(server.getTickCount(), () -> {
+            try {
+                future.complete(RuntimeDimensionTypes.addNow(server, key, type));
+            } catch (RuntimeLevelException e) {
+                future.completeExceptionally(e);
+            }
+        }));
+        return future;
+    }
+
+    /**
+     * Adds a dimension type at once. Call this on the server thread between two ticks.
+     *
+     * @param server the server
+     * @param key the key of the dimension type
+     * @param type the dimension type
+     * @return the holder of the type
+     * @throws RuntimeLevelException if runtime dimension types are off, the server is a hybrid server, a different
+     *     type has the key, or the registry refuses the type
+     */
+    static Holder<DimensionType> addNow(MinecraftServer server, ResourceLocation key, DimensionType type) throws RuntimeLevelException {
+        var resourceKey = ResourceKey.create(Registries.DIMENSION_TYPE, key);
+        var registry = server.registryAccess().registryOrThrow(Registries.DIMENSION_TYPE);
+        var existing = registry.getHolder(resourceKey);
+        if (existing.isPresent()) {
+            if (existing.get().value().equals(type)) {
+                return existing.get();
+            }
+            throw new RuntimeLevelException(RuntimeLevelException.Reason.INVALID_SPEC, "A different dimension type with the key " + key + " exists");
+        }
+        if (!Settings.get().isRuntimeDimensionTypesEnabled()) {
+            throw new RuntimeLevelException(RuntimeLevelException.Reason.DISABLED, "The dimension type " + key + " does not exist, and runtime dimension types are turned off in the settings");
+        }
+        if (HybridLevels.isHybrid()) {
+            throw new RuntimeLevelException(RuntimeLevelException.Reason.HYBRID, "Runtime dimension types are not supported on hybrid servers");
+        }
+        if (!(registry instanceof MappedRegistry<DimensionType> mapped)) {
+            throw new RuntimeLevelException(RuntimeLevelException.Reason.LOAD_FAILED, "The dimension type registry cannot be changed");
+        }
+        var accessor = (MixinMappedRegistry) mapped;
+        Holder<DimensionType> holder;
+        try {
+            accessor.atlantis$setFrozen(false);
+            holder = mapped.register(resourceKey, type, new RegistrationInfo(Optional.empty(), Lifecycle.stable()));
+        } catch (RuntimeException e) {
+            throw new RuntimeLevelException(RuntimeLevelException.Reason.LOAD_FAILED, "Cannot add the dimension type " + key + ": " + e.getMessage(), e);
+        } finally {
+            try {
+                mapped.freeze();
+            } catch (RuntimeException e) {
+                AtlantisLogger.error("Cannot freeze the dimension type registry again after adding " + key, e);
+                accessor.atlantis$setFrozen(true);
+            }
+        }
+        ADDED.put(resourceKey, GENERATION.incrementAndGet());
+        DimensionTypeDeclarations.storeRuntime(key, type);
+        AtlantisLogger.info("Added the dimension type {} at runtime. Players who enter a level with it are reconfigured first.", key);
+        return holder;
+    }
+
+    /**
+     * Checks if the client of a player has a dimension type.
+     *
+     * @param player the player
+     * @param type the dimension type
+     * @return {@code false} if the type was added at runtime after the player joined or was last reconfigured
+     */
+    public static boolean knows(ServerPlayer player, Holder<DimensionType> type) {
+        if (ADDED.isEmpty()) {
+            return true;
+        }
+        var key = type.unwrapKey().orElse(null);
+        var generation = key == null ? null : ADDED.get(key);
+        return generation == null || PLAYERS.getOrDefault(player.getUUID(), 0) >= generation;
+    }
+
+    /**
+     * Replaces a transition of a player into a level whose dimension type the client does not have with a transition
+     * that keeps the player where it is, and queues the reconfiguration of the player. Other transitions are returned
+     * as they are.
+     *
+     * @param player the player
+     * @param transition the transition
+     * @return the original transition, or a transition to the current position of the player
+     */
+    public static DimensionTransition redirectUnknownType(ServerPlayer player, DimensionTransition transition) {
+        var target = transition.newLevel();
+        if (RuntimeDimensionTypes.knows(player, target.dimensionTypeRegistration())) {
+            return transition;
+        }
+        var server = player.server;
+        var pending = new Pending(target.dimension(), transition.pos(), transition.yRot(), transition.xRot(), System.currentTimeMillis());
+        server.tell(new TickTask(server.getTickCount(), () -> RuntimeDimensionTypes.reconfigure(player, pending)));
+        return new DimensionTransition(player.serverLevel(), player.position(), Vec3.ZERO, player.getYRot(), player.getXRot(), DimensionTransition.DO_NOTHING);
+    }
+
+    /**
+     * Replaces a respawn into a level whose dimension type the client does not have with a respawn at the world spawn.
+     *
+     * @param player the player
+     * @param transition the respawn transition
+     * @return the original transition, or a transition to the world spawn
+     */
+    public static DimensionTransition redirectUnknownRespawn(ServerPlayer player, DimensionTransition transition) {
+        if (RuntimeDimensionTypes.knows(player, transition.newLevel().dimensionTypeRegistration())) {
+            return transition;
+        }
+        var target = LevelEvacuator.spawnTarget(player);
+        return new DimensionTransition(target.level(), target.position(), Vec3.ZERO, target.yRot(), target.xRot(), transition.postDimensionTransition());
+    }
+
+    /**
+     * Sends a player back into configuration, so that its client receives the new dimension types, and records where
+     * it goes afterwards. Refuses players who are reconfigured already, who were reconfigured within the cooldown, or
+     * whose reconfiguration a listener cancels.
+     *
+     * @param player the player
+     * @param pending the target of the player
+     */
+    private static void reconfigure(ServerPlayer player, Pending pending) {
+        var uuid = player.getUUID();
+        var server = player.server;
+        if (player.hasDisconnected() || server.getPlayerList().getPlayer(uuid) != player || PENDING.containsKey(uuid)) {
+            return;
+        }
+        var cooldown = Settings.get().getRuntimeDimensionTypesCooldownSeconds() * 1000L;
+        var last = LAST_RECONFIGURATION.get(uuid);
+        if (last != null && System.currentTimeMillis() - last < cooldown) {
+            player.sendSystemMessage(AtlantisCommand.PREFIX.compile().append(ChatFormatting.RED + "Please wait a moment before you enter this level!"));
+            return;
+        }
+        var event = new DimensionTypeReconfigureEventPayload.Pre(player, pending.target());
+        Mods.modLoader().event(UEvent.RUNTIME_LEVEL_RECONFIGURE_PRE).emit(event);
+        if (event.cancelled()) {
+            return;
+        }
+        LevelEvacuator.prepare(player);
+        PENDING.put(uuid, pending);
+        LAST_RECONFIGURATION.put(uuid, System.currentTimeMillis());
+        AtlantisLogger.info("Reconfiguring {} to send the dimension type of {}", player.getScoreboardName(), pending.target().location());
+        player.connection.switchToConfig();
+    }
+
+    /**
+     * Takes the target of a player who finishes a reconfiguration, if the target level still accepts players.
+     *
+     * @param uuid the UUID of the player
+     * @return the target, or {@code null} if the player is not being reconfigured
+     */
+    static @Nullable Pending takePending(UUID uuid) {
+        var pending = PENDING.remove(uuid);
+        if (pending == null || !RuntimeLevels.acceptsPlayers(pending.target())) {
+            return null;
+        }
+        var server = ServerUtils.server();
+        if (server == null || server.getLevel(pending.target()) == null) {
+            return null;
+        }
+        PLACED.put(uuid, pending.target());
+        return pending;
+    }
+
+    /**
+     * Records that the client of a player has every current dimension type, and fires
+     * {@link UEvent#RUNTIME_LEVEL_RECONFIGURE_POST} for a player who was placed after a reconfiguration. Atlantis
+     * calls this when a player logs in, which includes the end of a reconfiguration.
+     *
+     * @param player the player
+     */
+    public static void onPlayerLogin(ServerPlayer player) {
+        PLAYERS.put(player.getUUID(), GENERATION.get());
+        var target = PLACED.remove(player.getUUID());
+        if (target != null) {
+            Mods.modLoader().event(UEvent.RUNTIME_LEVEL_RECONFIGURE_POST).emit(new DimensionTypeReconfigureEventPayload.Post(player, target));
+        }
+    }
+
+    /**
+     * Forgets a player that left, unless it is being reconfigured.
+     *
+     * @param player the player
+     */
+    public static void onPlayerLogout(ServerPlayer player) {
+        if (!PENDING.containsKey(player.getUUID())) {
+            PLAYERS.remove(player.getUUID());
+        }
+    }
+
+    /**
+     * Forgets reconfigurations that did not finish in time. Atlantis calls this once per second.
+     */
+    static void expire() {
+        if (PENDING.isEmpty()) {
+            return;
+        }
+        var limit = System.currentTimeMillis() - Settings.get().getRuntimeDimensionTypesConfigurationTimeoutSeconds() * 1000L;
+        PENDING.entrySet().removeIf(entry -> {
+            if (entry.getValue().started() < limit) {
+                AtlantisLogger.warn("The reconfiguration of the player {} did not finish in time. The player is placed where it was when it logs in again.", entry.getKey());
+                return true;
+            }
+            return false;
+        });
+    }
+
+    /**
+     * Checks if a player is being reconfigured.
+     *
+     * @param uuid the UUID of the player
+     * @return {@code true} if the player is being reconfigured
+     */
+    public static boolean isReconfiguring(UUID uuid) {
+        return PENDING.containsKey(uuid);
+    }
+
+    /**
+     * Checks if a player is placed in the world after a reconfiguration, between the end of its configuration and its
+     * login event.
+     *
+     * @param uuid the UUID of the player
+     * @return {@code true} if the player is placed after a reconfiguration
+     */
+    public static boolean isPlacedAfterReconfiguration(UUID uuid) {
+        return PLACED.containsKey(uuid);
+    }
+
+    /**
+     * Forgets every runtime dimension type and player. Atlantis calls this when the server stops; the types are
+     * declared from {@code dimension_types.json} at the next start.
+     */
+    static void clear() {
+        ADDED.clear();
+        PLAYERS.clear();
+        PENDING.clear();
+        LAST_RECONFIGURATION.clear();
+        PLACED.clear();
+        GENERATION.set(0);
+    }
+}
