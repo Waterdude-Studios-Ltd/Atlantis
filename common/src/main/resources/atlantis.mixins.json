@@ -16,6 +16,7 @@
     "item.MixinLootContext",
     "item.MixinLootTable",
     "level.MixinChunkMap",
+    "level.MixinCraftServer",
     "level.MixinDimensionDataStorage",
     "level.MixinEntityChangeDimension",
     "level.MixinIOWorker",
