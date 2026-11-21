@@ -8,7 +8,9 @@ import de.waterdu.atlantis.util.java.ExceptionUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.Level;
 
 import java.io.File;
 import java.io.IOException;
@@ -144,6 +146,22 @@ public final class Schematics {
         while (SCHEMATIC_HISTORY.size() > Settings.get().getSchematicHistoryDepth()) {
             SCHEMATIC_HISTORY.pop();
         }
+    }
+
+    /**
+     * Removes the histories of placements in a level, so that a removed level is not kept in memory.
+     *
+     * @param level the key of the level
+     * @return the number of removed histories
+     */
+    public static int forgetHistory(ResourceKey<Level> level) {
+        var removed = 0;
+        for (var history : SCHEMATIC_HISTORY) {
+            if (history.level().dimension().equals(level) && SCHEMATIC_HISTORY.remove(history)) {
+                removed++;
+            }
+        }
+        return removed;
     }
 
     /**
