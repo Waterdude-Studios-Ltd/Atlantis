@@ -412,4 +412,17 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
      */
     void reinstateLoaderForcedChunks(ServerLevel level, ForcedChunksSavedData data);
 
+    /**
+     * Checks if the server is a hybrid server that also runs Bukkit plugins, such as Arclight or Mohist.
+     *
+     * @return {@code true} if the Bukkit API is present
+     */
+    default boolean isHybrid() {
+        try {
+            Class.forName("org.bukkit.Bukkit", false, ModLoaderDelegate.class.getClassLoader());
+            return true;
+        } catch (ClassNotFoundException | LinkageError e) {
+            return false;
+        }
+    }
 }

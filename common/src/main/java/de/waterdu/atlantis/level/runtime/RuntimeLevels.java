@@ -465,6 +465,9 @@ public final class RuntimeLevels {
         if (!Settings.get().isRuntimeLevelsEnabled()) {
             throw new RuntimeLevelException(RuntimeLevelException.Reason.DISABLED, "Runtime levels are turned off in the settings");
         }
+        if (HybridLevels.isHybrid() && !HybridLevels.isSupportedHybrid()) {
+            throw new RuntimeLevelException(RuntimeLevelException.Reason.HYBRID, "Runtime levels are only supported on the Arclight hybrid server");
+        }
         if (spec.storage() == StorageMode.MEMORY) {
             if (spec.worldBorderSize() == null) {
                 throw new RuntimeLevelException(RuntimeLevelException.Reason.INVALID_SPEC, "An in-memory level needs a world border, so that its chunks fit in memory");
@@ -873,6 +876,7 @@ public final class RuntimeLevels {
             level.setSpawnSettings(server.isSpawningMonsters(), server.isSpawningAnimals());
             loadFired = true;
             Mods.modLoader().fireLevelLoad(level);
+            HybridLevels.onAdded(level);
             if (runtime.spec().storage() == StorageMode.PERSISTENT) {
                 RuntimeLevels.reinstateForcedChunks(level);
             }
@@ -922,16 +926,18 @@ public final class RuntimeLevels {
     private static void rollback(MinecraftServer server, RuntimeLevel runtime, boolean loadFired) {
         var level = runtime.serverLevel();
         if (level != null) {
-            if (loadFired) {
-                try {
-                    Mods.modLoader().fireLevelUnload(level);
-                } catch (RuntimeException e) {
-                    AtlantisLogger.error("A listener failed while the runtime level " + runtime.key().location() + " unloaded after its creation failed", e);
+            if (!HybridLevels.removeLevel(server, level)) {
+                if (loadFired) {
+                    try {
+                        Mods.modLoader().fireLevelUnload(level);
+                    } catch (RuntimeException e) {
+                        AtlantisLogger.error("A listener failed while the runtime level " + runtime.key().location() + " unloaded after its creation failed", e);
+                    }
                 }
-            }
-            if (server.levels.get(runtime.key()) == level) {
-                server.levels.remove(runtime.key());
-                Mods.modLoader().onLevelsChanged(server);
+                if (server.levels.get(runtime.key()) == level) {
+                    server.levels.remove(runtime.key());
+                    Mods.modLoader().onLevelsChanged(server);
+                }
             }
             var listener = runtime.borderListener();
             if (listener != null) {
@@ -1227,18 +1233,21 @@ public final class RuntimeLevels {
         var reason = runtime.removeReason() == null ? RemoveReason.REQUESTED : runtime.removeReason();
         if (level != null) {
             RuntimeLevels.disconnectRemainingPlayers(runtime, level);
+            HybridLevels.beforeRemoval(level);
             var listener = runtime.borderListener();
             if (listener != null) {
                 server.overworld().getWorldBorder().removeListener(listener);
             }
-            try {
-                Mods.modLoader().fireLevelUnload(level);
-            } catch (RuntimeException e) {
-                AtlantisLogger.error("A listener failed while the runtime level " + key.location() + " unloaded", e);
-            }
-            if (server.levels.get(key) == level) {
-                server.levels.remove(key);
-                Mods.modLoader().onLevelsChanged(server);
+            if (!HybridLevels.removeLevel(server, level)) {
+                try {
+                    Mods.modLoader().fireLevelUnload(level);
+                } catch (RuntimeException e) {
+                    AtlantisLogger.error("A listener failed while the runtime level " + key.location() + " unloaded", e);
+                }
+                if (server.levels.get(key) == level) {
+                    server.levels.remove(key);
+                    Mods.modLoader().onLevelsChanged(server);
+                }
             }
             try {
                 if (runtime.spec().storage() == StorageMode.PERSISTENT) {
