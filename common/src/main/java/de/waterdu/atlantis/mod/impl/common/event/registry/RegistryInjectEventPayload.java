@@ -82,15 +82,33 @@ public class RegistryInjectEventPayload implements EventPayload {
     }
 
     /**
-     * Gets an entry of another registry that is loading.
+     * Gets an entry of another registry through the lookup of the registry load. For a registry that is loading, the
+     * lookup is the registration lookup of the registry, which creates an empty entry for a key that does not exist
+     * and never returns empty. Such an entry must get a value before the registry freezes, or the freeze fails with
+     * "Unbound values". To check if this registry has an entry, use {@link #contains} instead.
      *
      * @param registry the key of the registry
      * @param key the key of the entry
      * @param <E> the type of the registry entries
-     * @return the holder of the entry, or empty if the registry or the entry is not found
+     * @return the holder of the entry, or empty if the registry is not found
      */
     public <E> Optional<Holder<E>> get(ResourceKey<? extends Registry<E>> registry, ResourceKey<E> key) {
         return this.lookup(registry).flatMap(info -> info.getter().get(key));
+    }
+
+    /**
+     * Checks if an entry was registered in the registry of this event. It does not create an entry. An empty entry,
+     * which a lookup or a reference from another entry can create, does not count. The check uses the registration
+     * info, because the registry binds the values of registered entries only when it freezes.
+     *
+     * @param key the key of the entry
+     * @param <E> the type of the registry entries
+     * @return {@code true} if an entry was registered with the key
+     */
+    @SuppressWarnings("unchecked")
+    public <E> boolean contains(ResourceKey<E> key) {
+        var registry = (WritableRegistry<E>) this.registry;
+        return registry.registrationInfo(key).isPresent();
     }
 
     /**
@@ -160,7 +178,7 @@ public class RegistryInjectEventPayload implements EventPayload {
     public <E> Holder<E> registerIfAbsent(ResourceKey<E> key, @Nullable E value) {
         var registry = (WritableRegistry<E>) this.registry;
         var existing = registry.getHolder(key);
-        if (existing.isPresent()) {
+        if (existing.isPresent() && this.contains(key)) {
             return existing.get();
         }
         if (value == null) {

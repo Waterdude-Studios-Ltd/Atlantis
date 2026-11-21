@@ -4,7 +4,9 @@ import com.mojang.serialization.Lifecycle;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import net.minecraft.core.MappedRegistry;
 import net.minecraft.core.RegistrationInfo;
+import net.minecraft.core.Registry;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.BlockTags;
@@ -13,6 +15,7 @@ import net.minecraft.world.level.dimension.BuiltinDimensionTypes;
 import net.minecraft.world.level.dimension.DimensionType;
 import org.junit.jupiter.api.Test;
 
+import java.util.Optional;
 import java.util.OptionalLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -57,5 +60,45 @@ class RegistryInjectEventPayloadTest {
         assertThat(registry.get(BuiltinDimensionTypes.OVERWORLD)).isSameAs(overworld);
         assertThat(registry.get(custom)).isSameAs(created);
         assertThat(registry.size()).isEqualTo(2);
+    }
+
+    /**
+     * Checks that {@link RegistryInjectEventPayload#contains} only sees registered entries and creates nothing, while
+     * the registration lookup that {@link RegistryInjectEventPayload#get} uses for a loading registry creates an empty
+     * entry, which fails the freeze unless something registers a value for it. {@link
+     * RegistryInjectEventPayload#registerIfAbsent} registers a value for such an empty entry. This is the trap that
+     * kept declared dimension types from being registered.
+     */
+    @Test
+    void containsDoesNotCreateEntriesButTheRegistrationLookupDoes() {
+        var registry = new MappedRegistry<DimensionType>(Registries.DIMENSION_TYPE, Lifecycle.stable());
+        var info = new RegistryOps.RegistryInfo<>(registry.asLookup(), registry.createRegistrationLookup(), registry.registryLifecycle());
+        RegistryOps.RegistryInfoLookup lookup = new RegistryOps.RegistryInfoLookup() {
+            @Override
+            @SuppressWarnings("unchecked")
+            public <T> Optional<RegistryOps.RegistryInfo<T>> lookup(ResourceKey<? extends Registry<? extends T>> key) {
+                return key.equals(Registries.DIMENSION_TYPE) ? Optional.of((RegistryOps.RegistryInfo<T>) info) : Optional.empty();
+            }
+        };
+        var payload = new RegistryInjectEventPayload(registry, lookup);
+        var declared = ResourceKey.create(Registries.DIMENSION_TYPE, ResourceLocation.fromNamespaceAndPath("atlantis_test", "declared"));
+        var probed = ResourceKey.create(Registries.DIMENSION_TYPE, ResourceLocation.fromNamespaceAndPath("atlantis_test", "probed"));
+
+        assertThat(payload.contains(declared)).isFalse();
+        assertThat(registry.containsKey(declared)).isFalse();
+        payload.register(declared, dimensionType(256));
+        assertThat(payload.contains(declared)).isTrue();
+
+        assertThat(payload.get(Registries.DIMENSION_TYPE, probed)).isPresent();
+        assertThat(payload.contains(probed)).isFalse();
+        var withoutRegistration = new MappedRegistry<DimensionType>(Registries.DIMENSION_TYPE, Lifecycle.stable());
+        withoutRegistration.createRegistrationLookup().getOrThrow(probed);
+        assertThatIllegalStateException().isThrownBy(withoutRegistration::freeze).withMessageContaining("Unbound values").withMessageContaining("atlantis_test:probed");
+
+        var probedValue = dimensionType(128);
+        assertThat(payload.registerIfAbsent(probed, probedValue).is(probed)).isTrue();
+        assertThat(payload.contains(probed)).isTrue();
+        registry.freeze();
+        assertThat(registry.get(probed)).isSameAs(probedValue);
     }
 }
