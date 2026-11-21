@@ -61,19 +61,22 @@ public final class AtlantisChunk {
      * Force-loads the chunk. Does not add it to {@link AtlantisChunkStorage}, so it does not stay loaded after a restart.
      * Use {@link AtlantisChunkLoader#load(AtlantisChunk, boolean)} to store it.
      *
-     * @return {@code true} if the chunk was not force-loaded before
+     * @return {@code true} if the chunk was not force-loaded before. {@code false} if the level is not loaded.
      */
     public boolean load() {
-        return this.level.get().setChunkForced(this.x, this.z, true);
+        var level = this.level.get();
+        return level != null && level.setChunkForced(this.x, this.z, true);
     }
 
     /**
-     * Stops force-loading the chunk and removes it from {@link AtlantisChunkStorage}.
+     * Stops force-loading the chunk and removes it from {@link AtlantisChunkStorage}. If the level is not loaded, it
+     * only removes the chunk from the storage.
      *
      * @return {@code true} if the chunk was force-loaded before
      */
     public boolean unload() {
-        boolean result = this.level.get().setChunkForced(this.x, this.z, false);
+        var level = this.level.get();
+        boolean result = level != null && level.setChunkForced(this.x, this.z, false);
         AtlantisChunkStorage chunks = AtlantisChunkStorage.getInstance();
         boolean changed = chunks.transientChunks().remove(this);
         changed |= chunks.permanentChunks().remove(this);
@@ -86,10 +89,11 @@ public final class AtlantisChunk {
     /**
      * Checks if the level of the chunk force-loads it.
      *
-     * @return {@code true} if the chunk is force-loaded
+     * @return {@code true} if the chunk is force-loaded. {@code false} if the level is not loaded.
      */
     public boolean isForced() {
-        return this.level.get().getForcedChunks().contains(ChunkPos.asLong(this.x, this.z));
+        var level = this.level.get();
+        return level != null && level.getForcedChunks().contains(ChunkPos.asLong(this.x, this.z));
     }
 
     /**
