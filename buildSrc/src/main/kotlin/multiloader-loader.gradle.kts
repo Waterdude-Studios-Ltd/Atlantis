@@ -130,8 +130,14 @@ if (is_atlantis) {
 }
 
 sourceSets.matching { it.name == "gametest" }.configureEach {
-    java.srcDir(commonGametestJava)
-    resources.srcDir(commonGametestResources)
+    tasks.named<JavaCompile>(compileJavaTaskName) {
+        dependsOn(commonGametestJava)
+        source(commonGametestJava)
+    }
+    tasks.named<ProcessResources>(processResourcesTaskName) {
+        dependsOn(commonGametestResources)
+        from(commonGametestResources)
+    }
 }
 
 tasks.withType<ProcessResources>().matching { it.name != "processResources" }.configureEach {
