@@ -8,6 +8,7 @@ import de.waterdu.atlantis.file.AtlantisConfigFinder;
 import de.waterdu.atlantis.file.AtlantisData;
 import de.waterdu.atlantis.file.storage.Storage;
 import de.waterdu.atlantis.level.chunk.AtlantisChunkLoader;
+import de.waterdu.atlantis.level.runtime.RuntimeLevels;
 import de.waterdu.atlantis.level.schematic.Schematics;
 import de.waterdu.atlantis.mod.impl.common.event.EventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.entity.PlayerEventPayload;
@@ -36,9 +37,11 @@ import de.waterdu.atlantis.util.network.NetworkUtils;
 import de.waterdu.atlantis.util.server.ServerUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.ForcedChunksSavedData;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import org.jspecify.annotations.Nullable;
@@ -94,20 +97,30 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     }
 
     /**
-     * Loads the configs, starts the update checks of {@link UpdateChecker}, then fires {@link UEvent#SERVER_STARTING}.
+     * Loads the configs, sets up the runtime levels of the world with {@link RuntimeLevels}, starts the update checks
+     * of {@link UpdateChecker}, then fires {@link UEvent#SERVER_STARTING}.
      */
     default void onServerStarting() {
         TineReloader.onServerStarting();
         AtlantisConfigFinder.init(true);
+        var server = this.server();
+        if (server != null) {
+            RuntimeLevels.onServerStarting(server);
+        }
         UpdateChecker.start();
         this.event(UEvent.SERVER_STARTING).emit(new ServerLifecycleEventPayload.Starting(this.server()));
     }
 
     /**
-     * Sets up the chunk loader, starts packet logging, queues the version check of {@link AtlantisCommand}, fires
+     * Creates the persistent runtime levels again with {@link RuntimeLevels}, sets up the chunk loader, starts packet
+     * logging, queues the version check of {@link AtlantisCommand}, fires
      * {@link UEvent#SERVER_STARTED}, then starts the runtime Tine changes of {@link TineReloader}.
      */
     default void onServerStarted() {
+        var server = this.server();
+        if (server != null) {
+            RuntimeLevels.recreatePersistent(server);
+        }
         AtlantisChunkLoader.setup(Runnable::run);
         Atlantis.listeners().startLoggingPackets();
         AtlantisCommand.scheduleVersionCheck();
@@ -116,32 +129,40 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     }
 
     /**
-     * Fires {@link UEvent#SERVER_TICK_PRE} at the start of a server tick.
+     * Marks the start of the tick for {@link RuntimeLevels}, then fires {@link UEvent#SERVER_TICK_PRE} at the start of
+     * a server tick.
      *
      * @param server the server that ticks
      */
     default void onServerTickPre(MinecraftServer server) {
+        RuntimeLevels.onServerTickPre(server);
         this.event(UEvent.SERVER_TICK_PRE).emit(new ServerTickEventPayload.Pre(server));
     }
 
     /**
-     * Advances the tick counters of {@link TimeUtils}, then fires {@link UEvent#SERVER_TICK_POST} at the end of a
-     * server tick.
+     * Advances the tick counters of {@link TimeUtils}, fires {@link UEvent#SERVER_TICK_POST} at the end of a server
+     * tick, then advances the runtime levels that {@link RuntimeLevels} removes.
      *
      * @param server the server that ticks
      */
     default void onServerTickPost(MinecraftServer server) {
         TimeUtils.tick();
         this.event(UEvent.SERVER_TICK_POST).emit(new ServerTickEventPayload.Post(server));
+        RuntimeLevels.onServerTickPost(server);
     }
 
     /**
-     * Stops the runtime Tine changes of {@link TineReloader}, fires {@link UEvent#SERVER_STOPPING}, then saves the queued data of every config. It waits for the saves up to
+     * Stops the runtime Tine changes of {@link TineReloader}, removes the runtime levels that are not persistent with
+     * {@link RuntimeLevels}, fires {@link UEvent#SERVER_STOPPING}, then saves the queued data of every config. It waits for the saves up to
      * {@link Settings#getShutdownSaveTimeout()} seconds. The storages accept the writes, although the server no
      * longer runs.
      */
     default void onServerStopping() {
         TineReloader.onServerStopping();
+        var stoppingServer = this.server();
+        if (stoppingServer != null) {
+            RuntimeLevels.onServerStopping(stoppingServer);
+        }
         this.event(UEvent.SERVER_STOPPING).emit(new ServerLifecycleEventPayload.Stopping(this.server()));
         Storage.SHUTTING_DOWN.set(true);
         var saves = AtlantisConfig.allInstances().stream().map(AtlantisConfig::asyncSaveInner).toList();
@@ -161,12 +182,14 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     }
 
     /**
-     * Fires {@link UEvent#SERVER_STOPPED}, then resets the server state of the storages for the next server start. On
+     * Fires {@link UEvent#SERVER_STOPPED}, ends the runtime level operations that did not finish, then resets the
+     * server state of the storages for the next server start. On
      * a dedicated server, the game ends after the stop, so the storages also release their resources. On a client,
      * they release them when the game closes.
      */
     default void onServerStopped() {
         this.event(UEvent.SERVER_STOPPED).emit(new ServerLifecycleEventPayload.Stopped(this.server()));
+        RuntimeLevels.onServerStopped();
         Storage.SHUTTING_DOWN.set(false);
         Storage.SERVER_STARTED.set(false);
         if (this.isDedicatedServer()) {
@@ -354,4 +377,39 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
      *     offline checks.
      */
     UPermissionNode<?, Boolean> createBooleanNode(String namespace, String path, Predicate<@Nullable ServerPlayer> defaultResolver);
+
+    /**
+     * Fires the loader's level load event for a level that was added to the server after startup. NeoForge posts
+     * {@code LevelEvent.Load}. Fabric invokes {@code ServerWorldEvents.LOAD}.
+     *
+     * @param level the level that was added to the level map of the server
+     */
+    void fireLevelLoad(ServerLevel level);
+
+    /**
+     * Fires the loader's level unload event for a level that is removed from the server before shutdown. NeoForge
+     * posts {@code LevelEvent.Unload}. Fabric invokes {@code ServerWorldEvents.UNLOAD}.
+     *
+     * @param level the level that is removed from the level map of the server
+     */
+    void fireLevelUnload(ServerLevel level);
+
+    /**
+     * Updates the loader's caches of the level list after the level map of the server changed. NeoForge calls
+     * {@code MinecraftServer.markWorldsDirty}, so that the tick loop sees the change. Fabric does nothing.
+     *
+     * @param server the server whose level map changed
+     */
+    void onLevelsChanged(MinecraftServer server);
+
+    /**
+     * Restores the loader's own persistent forced chunks of a level that was added after startup, as the server does
+     * for its levels at startup. NeoForge calls {@code ForcedChunkManager.reinstatePersistentChunks}. Fabric does
+     * nothing.
+     *
+     * @param level the level that was added
+     * @param data the forced chunk data of the level
+     */
+    void reinstateLoaderForcedChunks(ServerLevel level, ForcedChunksSavedData data);
+
 }
