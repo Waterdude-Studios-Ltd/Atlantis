@@ -23,6 +23,8 @@ import java.util.stream.Collectors;
  */
 public class PluginBridge {
 
+    private static final List<String> SERVER_IMPLEMENTATIONS = List.of("org.bukkit.craftbukkit.CraftServer", "org.bukkit.craftbukkit.v1_21_R1.CraftServer");
+
     private final JavaPlugin plugin;
     private final List<?> loaders;
     private final Map<String, Optional<Class<?>>> classes = new ConcurrentHashMap<>();
@@ -50,6 +52,36 @@ public class PluginBridge {
     }
 
     /**
+     * Checks if the Bukkit server exists. On a hybrid server, it does not exist yet while mods are constructed.
+     *
+     * @return {@code true} if {@link Bukkit#getServer()} is set
+     */
+    public static boolean isServerReady() {
+        return Bukkit.getServer() != null;
+    }
+
+    /**
+     * Checks if a Bukkit server implementation (CraftBukkit) is present, which is the case on a hybrid server. The
+     * Bukkit API alone, as in tests, does not count.
+     *
+     * @return {@code true} if a CraftBukkit server class is present
+     */
+    public static boolean isServerImplementationPresent() {
+        for (var name : SERVER_IMPLEMENTATIONS) {
+            try {
+                Class.forName(name, false, PluginBridge.class.getClassLoader());
+                return true;
+            } catch (ClassNotFoundException | LinkageError e) {
+                // noop
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Checks if the plugin is loaded and enabled. Call this only after the Bukkit server exists.
+     *
+     * @param name the name of the plugin
      * @return {@code true} if the plugin is loaded and enabled
      */
     public static boolean canMake(String name) {

@@ -143,6 +143,15 @@ class ModsTest {
     }
 
     /**
+     * Checks that a plugin extension is not loaded where the Bukkit classes are missing, and that the check does not
+     * throw.
+     */
+    @Test
+    void pluginExtensionIsNotLoadedWithoutBukkit() {
+        assertThat(extension("fake_plugin_check", ModExtension.Priority.LOW, recording("fake_plugin_check")).plugin().build().isPluginAndLoaded()).isFalse();
+    }
+
+    /**
      * Checks that the Vault extension does not activate without Bukkit, so there is no economy delegate.
      *
      * @param loader the test mod loader

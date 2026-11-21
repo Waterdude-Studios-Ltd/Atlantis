@@ -138,16 +138,23 @@ public final class ModExtension {
     }
 
     /**
-     * Checks if the extension is a plugin and the plugin bridge can reach it.
+     * Checks if the extension is a plugin that can be used. While mods bootstrap, the Bukkit server of a hybrid server
+     * does not exist yet and plugins load later, so the extension counts as loaded if a Bukkit server implementation
+     * is present, and its proxy must find the plugin when it is called. After that, the plugin must be loaded and
+     * enabled.
      *
-     * @return {@code true} if the extension is a plugin and {@link PluginBridge#canMake} is {@code true}. If the
-     *     plugin classes cannot be linked, this is {@code false}.
+     * @return {@code true} if the extension is a plugin and, before the Bukkit server exists, a Bukkit server
+     *     implementation is present, or after it exists, {@link PluginBridge#canMake} is {@code true}. If the plugin
+     *     classes cannot be linked, this is {@code false}.
      */
     public boolean isPluginAndLoaded() {
         if (!this.plugin) {
             return false;
         }
         try {
+            if (!PluginBridge.isServerReady()) {
+                return PluginBridge.isServerImplementationPresent();
+            }
             return PluginBridge.canMake(this.modId);
         } catch (LinkageError __) {
             return false;
