@@ -469,6 +469,7 @@ public final class RuntimeLevels {
         if (stopping) {
             throw new RuntimeLevelException(RuntimeLevelException.Reason.SERVER_STOPPING, "The server stops");
         }
+        RuntimeLevels.checkKey(key);
         if (!Settings.get().isRuntimeLevelsEnabled()) {
             throw new RuntimeLevelException(RuntimeLevelException.Reason.DISABLED, "Runtime levels are turned off in the settings");
         }
@@ -499,6 +500,7 @@ public final class RuntimeLevels {
             throw new RuntimeLevelException(RuntimeLevelException.Reason.LIMIT_REACHED, "The maximum of " + Settings.get().getRuntimeLevelsMax() + " runtime levels is reached");
         }
         if (spec.source() instanceof LevelSource.CopyLevel copy) {
+            RuntimeLevels.checkKey(copy.source());
             if (copy.source().equals(key)) {
                 throw new RuntimeLevelException(RuntimeLevelException.Reason.SOURCE_INVALID, "A level cannot be a copy of itself");
             }
@@ -517,6 +519,47 @@ public final class RuntimeLevels {
                 .orElseThrow(() -> new RuntimeLevelException(RuntimeLevelException.Reason.UNKNOWN_DIMENSION_TYPE, "The dimension type " + spec.dimensionType().location() + " is not registered. Declare it at startup with AtlantisLevelRegistry.declareDimensionType or in dimension_types.json."));
         var ownedFolder = RuntimeLevels.checkStoredDefinition(spec);
         return new Prepared(dimensionType, RuntimeLevels.makeGenerator(server, spec), ownedFolder, null);
+    }
+
+    /**
+     * Checks that the path of a level key can be part of a folder path. Each part between slashes must not be empty,
+     * {@code .} or {@code ..}, so that the folder of the level stays in the folder of its namespace.
+     *
+     * @param key the level key
+     * @throws RuntimeLevelException if the key cannot be used
+     */
+    static void checkKey(ResourceKey<Level> key) throws RuntimeLevelException {
+        if (!RuntimeLevels.isValidKey(key.location())) {
+            throw new RuntimeLevelException(RuntimeLevelException.Reason.INVALID_SPEC, "The level key " + key.location() + " has an empty, . or .. part, which cannot be used in a folder path");
+        }
+    }
+
+    /**
+     * Checks if the path of a level key can be part of a folder path. See {@link #checkKey(ResourceKey)}.
+     *
+     * @param location the location of the level key
+     * @return {@code true} if each part of the path is a plain name
+     */
+    static boolean isValidKey(ResourceLocation location) {
+        for (var part : location.getPath().split("/", -1)) {
+            if (part.isEmpty() || part.equals(".") || part.equals("..")) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Checks that a path is inside a folder, after both are made absolute and normalized.
+     *
+     * @param root the folder
+     * @param path the path to check
+     * @throws RuntimeLevelException if the path is not inside the folder
+     */
+    static void requireInside(Path root, Path path) throws RuntimeLevelException {
+        if (!path.toAbsolutePath().normalize().startsWith(root.toAbsolutePath().normalize())) {
+            throw new RuntimeLevelException(RuntimeLevelException.Reason.INVALID_SPEC, "The folder " + path + " is not inside " + root);
+        }
     }
 
     /**
@@ -603,7 +646,8 @@ public final class RuntimeLevels {
      * Creates the persistent levels of the store again. Atlantis calls this when the server has started, on the
      * server thread before the first tick, so that players who log in find their level. A level whose generator or
      * dimension type is missing, or that fails for another reason, is skipped and its definition and files are kept.
-     * A level that expired while the server was stopped is not created, and its definition is removed.
+     * A level that expired while the server was stopped is not created, and its definition is removed. A definition
+     * whose key cannot be used is logged and kept.
      *
      * @param server the server that started
      */
@@ -620,8 +664,8 @@ public final class RuntimeLevels {
                 continue;
             }
             var location = ResourceLocation.tryParse(entry.getKey());
-            if (location == null) {
-                AtlantisLogger.error("The stored runtime level {} has a key that is not valid. Its definition is kept.", entry.getKey());
+            if (location == null || !RuntimeLevels.isValidKey(location)) {
+                AtlantisLogger.error("The stored runtime level {} has a key that is not valid. It is skipped, and its definition is kept.", entry.getKey());
                 continue;
             }
             var key = ResourceKey.create(Registries.DIMENSION, location);
@@ -727,6 +771,8 @@ public final class RuntimeLevels {
         try {
             if (runtime.spec().storage() == StorageMode.PERSISTENT) {
                 var directory = server.storageSource.getDimensionPath(key);
+                RuntimeLevels.requireInside(RuntimeLevels.dimensionsRoot(server), directory);
+                runtime.setCreatedFolder(!Files.exists(directory));
                 if (!ownedFolder && !runtime.spec().reuseExistingFolder() && Files.isDirectory(directory)) {
                     try (var entries = Files.list(directory)) {
                         if (entries.findAny().isPresent()) {
@@ -743,6 +789,7 @@ public final class RuntimeLevels {
                 runtime.setDirectory(directory);
             } else {
                 var root = RuntimeLevels.transientRoot(server).resolve(key.location().getNamespace()).resolve(key.location().getPath() + "-" + UUID.randomUUID());
+                RuntimeLevels.requireInside(RuntimeLevels.transientRoot(server), root);
                 Files.createDirectories(root);
                 var access = LevelStorageSource.createDefault(root).createAccess("level");
                 runtime.setTemporaryStorage(root, access);
@@ -778,8 +825,9 @@ public final class RuntimeLevels {
     }
 
     /**
-     * Copies the chunk data of the source of a level into a staging folder next to the target, checks it, and then
-     * moves it to the target. If any step fails, the staging folder is deleted and the target is not touched.
+     * Copies the chunk data of the source of a level into a staging folder in {@code world/atlantis/staging}, checks
+     * it, and then moves it to the target. If any step fails, the staging folder is deleted and the target is not
+     * touched. Staging folders that a crash leaves behind are deleted at the next start.
      *
      * @param server the server
      * @param runtime the runtime level, whose source is a copy
@@ -789,7 +837,8 @@ public final class RuntimeLevels {
      * @throws IOException if the files cannot be copied
      */
     private static void copyInto(MinecraftServer server, RuntimeLevel runtime, Prepared prepared, Path target) throws RuntimeLevelException, IOException {
-        var staging = target.resolveSibling(target.getFileName() + ".staging-" + UUID.randomUUID());
+        var staging = RuntimeLevels.stagingRoot(server).resolve(UUID.randomUUID().toString());
+        Files.createDirectories(staging.getParent());
         var started = System.nanoTime();
         try {
             String description;
@@ -895,6 +944,9 @@ public final class RuntimeLevels {
             if (runtime.spec().storage() == StorageMode.PERSISTENT && current != null) {
                 current.putDefinition(key.location().toString(), RuntimeLevels.definition(runtime));
             }
+            if (current != null) {
+                current.markCreated(key.location().toString());
+            }
             runtime.setState(RuntimeLevelState.LIVE);
             RuntimeLevels.attachToOwner(runtime, prepared.generator());
         } catch (Throwable e) {
@@ -965,8 +1017,8 @@ public final class RuntimeLevels {
     }
 
     /**
-     * Marks a creation as failed. It closes the temporary storage, deletes the temporary folder, forgets the level in
-     * the store and fails the future.
+     * Marks a creation as failed. It closes the temporary storage, deletes the temporary folder, deletes the folder of
+     * a persistent level if the creation made it, forgets the level in the store and fails the future.
      *
      * @param runtime the runtime level
      * @param future the future of the creation
@@ -978,6 +1030,9 @@ public final class RuntimeLevels {
             MemoryLevels.unregister(runtime.key(), null);
         }
         RuntimeLevels.closeTemporaryStorage(runtime, false);
+        if (runtime.spec().storage() == StorageMode.PERSISTENT && runtime.createdFolder() && runtime.directory() != null) {
+            RuntimeLevels.deleteRecursively(runtime.directory());
+        }
         var current = store;
         if (current != null && runtime.directory() != null) {
             current.forget(runtime.key().location().toString());
@@ -1372,7 +1427,7 @@ public final class RuntimeLevels {
     /**
      * Sets up the runtime levels of a server. Atlantis calls this when the server starts, before any runtime level
      * exists. It loads the store of the world, moves the levels that are still recorded as live (after a crash) to the
-     * removed levels, forgets old removed levels and deletes every temporary folder.
+     * removed levels, forgets old removed levels and deletes every temporary and staging folder.
      *
      * @param server the server that starts
      */
@@ -1392,6 +1447,28 @@ public final class RuntimeLevels {
         if (Files.exists(transientRoot)) {
             AtlantisLogger.info("Deleting the temporary folders of runtime levels in {}", transientRoot);
             RuntimeLevels.deleteRecursively(transientRoot);
+        }
+        RuntimeLevels.deleteRecursively(RuntimeLevels.stagingRoot(server));
+        RuntimeLevels.deleteOldStagingFolders(RuntimeLevels.dimensionsRoot(server));
+    }
+
+    /**
+     * Deletes the staging folders that older versions made next to the level folders, named
+     * {@code <path>.staging-<uuid>}, and that a crash left behind.
+     *
+     * @param dimensions the dimensions folder of the world
+     */
+    private static void deleteOldStagingFolders(Path dimensions) {
+        if (!Files.isDirectory(dimensions)) {
+            return;
+        }
+        try (var paths = Files.walk(dimensions, 5)) {
+            for (var folder : paths.filter(path -> Files.isDirectory(path) && path.getFileName().toString().contains(".staging-")).toList()) {
+                AtlantisLogger.info("Deleting the staging folder {} that an interrupted copy left behind", folder);
+                RuntimeLevels.deleteRecursively(folder);
+            }
+        } catch (IOException | RuntimeException e) {
+            AtlantisLogger.error("Cannot look for old staging folders in " + dimensions, e);
         }
     }
 
@@ -1483,6 +1560,12 @@ public final class RuntimeLevels {
         if (!Files.exists(directory)) {
             return;
         }
+        try {
+            RuntimeLevels.requireInside(RuntimeLevels.dimensionsRoot(server), directory);
+        } catch (RuntimeLevelException e) {
+            AtlantisLogger.error("The files of the runtime level {} are not moved to the trash: {}", key.location(), e.getMessage());
+            return;
+        }
         var target = RuntimeLevels.trashRoot(server).resolve(key.location().getNamespace()).resolve(key.location().getPath() + "-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")));
         try {
             Files.createDirectories(target.getParent());
@@ -1530,7 +1613,7 @@ public final class RuntimeLevels {
      */
     public static List<ResourceKey<Level>> copyableLevels(MinecraftServer server) {
         var result = new ArrayList<ResourceKey<Level>>();
-        var dimensions = server.getWorldPath(LevelResource.ROOT).resolve("dimensions");
+        var dimensions = RuntimeLevels.dimensionsRoot(server);
         if (!Files.isDirectory(dimensions)) {
             return result;
         }
@@ -1540,7 +1623,7 @@ public final class RuntimeLevels {
                     for (var region : paths.filter(path -> path.getFileName().toString().equals("region") && Files.isDirectory(path)).toList()) {
                         var path = namespace.relativize(region.getParent()).toString().replace('\\', '/');
                         var location = ResourceLocation.tryBuild(namespace.getFileName().toString(), path);
-                        if (location == null) {
+                        if (location == null || !RuntimeLevels.isValidKey(location)) {
                             continue;
                         }
                         var key = ResourceKey.create(Registries.DIMENSION, location);
@@ -1554,6 +1637,26 @@ public final class RuntimeLevels {
             AtlantisLogger.error("Cannot list the dimensions folder " + dimensions, e);
         }
         return result;
+    }
+
+    /**
+     * Gets the dimensions folder of the world, which holds the folders of the levels that are not vanilla.
+     *
+     * @param server the server
+     * @return the folder in the world folder
+     */
+    static Path dimensionsRoot(MinecraftServer server) {
+        return server.getWorldPath(LevelResource.ROOT).resolve("dimensions");
+    }
+
+    /**
+     * Gets the folder that holds the staging folders of copies.
+     *
+     * @param server the server
+     * @return the folder in the world folder
+     */
+    static Path stagingRoot(MinecraftServer server) {
+        return server.getWorldPath(LevelResource.ROOT).resolve(WORLD_FOLDER).resolve("staging");
     }
 
     /**
