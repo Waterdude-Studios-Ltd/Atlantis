@@ -50,11 +50,15 @@ public final class OccasionManager {
     }
 
     /**
-     * Forwards the event to all occasions. Each event is registered only once for each priority.
-     * The event handler methods of the builders call this.
+     * Forwards the event to all occasions. Each event is registered only once for each priority. The event handler
+     * methods of the builders call this. {@code LOG_IN} and {@code LOG_OUT} are skipped, because
+     * {@link OccasionListeners} forwards them already.
      */
     public static <Payload extends EventPayload> void registerEventHandlers(UEvent.Priority priority, Key<UEvent<Payload>> event) {
-        if (REGISTERED_HANDLERS.computeIfAbsent(priority, key -> new HashSet<>()).add(event)) {
+        if ((Key<?>) event == UEvent.LOG_IN || (Key<?>) event == UEvent.LOG_OUT) {
+            return;
+        }
+        if (OccasionManager.markRegistered(priority, event)) {
             @SuppressWarnings("unchecked")
             Key<UEvent<EventPayload>> castKey = (Key<UEvent<EventPayload>>) (Key<?>) event;
             Mods.modLoader().event(castKey).listen(priority, payload -> {
@@ -62,6 +66,17 @@ public final class OccasionManager {
                 return InteractionResult.PASS;
             });
         }
+    }
+
+    /**
+     * Records that the event is forwarded at the priority.
+     *
+     * @param priority the priority of the forwarder
+     * @param event the key of the event
+     * @return {@code true} if the event was not forwarded at the priority before
+     */
+    private static synchronized boolean markRegistered(UEvent.Priority priority, Key<?> event) {
+        return REGISTERED_HANDLERS.computeIfAbsent(priority, key -> new HashSet<>()).add(event);
     }
 
     /**
@@ -104,7 +119,11 @@ public final class OccasionManager {
      */
     public static void registerEventHandlers(UEvent.Priority priority, UEvent<?>... events) {
         for (var event : events) {
-            if (REGISTERED_HANDLERS.computeIfAbsent(priority, key -> new HashSet<>()).add(event.eventType())) {
+            Key<?> type = event.eventType();
+            if (type == UEvent.LOG_IN || type == UEvent.LOG_OUT) {
+                continue;
+            }
+            if (OccasionManager.markRegistered(priority, event.eventType())) {
                 @SuppressWarnings("unchecked")
                 UEvent<EventPayload> castEvent = (UEvent<EventPayload>) event;
                 castEvent.listen(priority, payload -> {
