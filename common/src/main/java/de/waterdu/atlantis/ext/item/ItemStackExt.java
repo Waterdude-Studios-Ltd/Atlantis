@@ -2,6 +2,7 @@ package de.waterdu.atlantis.ext.item;
 
 import de.waterdu.atlantis.util.item.ConfigurableItemStack;
 import de.waterdu.atlantis.util.item.NameProvider;
+import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
@@ -79,6 +80,26 @@ public interface ItemStackExt {
      * Removes the {@code null} component type from the component map of this stack.
      */
     default void sanitizeComponents() {}
+
+    /**
+     * Gets the changes to the default components of this stack, also when the stack is empty.
+     * {@link net.minecraft.world.item.ItemStack#getComponentsPatch()} gives an empty patch for an empty stack.
+     *
+     * @return the component patch of this stack
+     */
+    default DataComponentPatch rawComponentsPatch() {
+        return DataComponentPatch.EMPTY;
+    }
+
+    /**
+     * Gets the count of this stack, also when the stack is empty.
+     * {@link net.minecraft.world.item.ItemStack#getCount()} gives 0 for an empty stack.
+     *
+     * @return the count of this stack
+     */
+    default int rawCount() {
+        return 0;
+    }
 
     /**
      * Creates a configurable copy of this stack.

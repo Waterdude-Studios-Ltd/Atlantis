@@ -8,6 +8,7 @@ import de.waterdu.atlantis.util.item.ConfigurableItemStack;
 import de.waterdu.atlantis.util.item.ItemUtils;
 import de.waterdu.atlantis.util.item.NameProvider;
 import net.minecraft.core.component.DataComponentHolder;
+import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.component.PatchedDataComponentMap;
 import net.minecraft.network.chat.Component;
@@ -38,6 +39,9 @@ public abstract class MixinItemStack implements ItemStackExt, DataComponentHolde
     @Shadow
     @Final
     PatchedDataComponentMap components;
+
+    @Shadow
+    private int count;
 
     /**
      * Emits ITEM_NAME and uses the name that the listeners set as the first tooltip line.
@@ -199,6 +203,26 @@ public abstract class MixinItemStack implements ItemStackExt, DataComponentHolde
     @Override
     public void sanitizeComponents() {
         this.components.remove(null);
+    }
+
+    /**
+     * Gets the patch of the component map of this stack, which vanilla hides for an empty stack.
+     *
+     * @return the component patch of this stack
+     */
+    @Override
+    public DataComponentPatch rawComponentsPatch() {
+        return this.components.asPatch();
+    }
+
+    /**
+     * Gets the count field of this stack, which vanilla hides for an empty stack.
+     *
+     * @return the count of this stack
+     */
+    @Override
+    public int rawCount() {
+        return this.count;
     }
 
     /**

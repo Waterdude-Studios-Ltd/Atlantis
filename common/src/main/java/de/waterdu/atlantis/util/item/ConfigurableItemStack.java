@@ -15,7 +15,9 @@ import de.waterdu.atlantis.mod.proxy.delegate.PokemonDelegate;
 import de.waterdu.atlantis.util.java.collection.ArrayUtils;
 import de.waterdu.atlantis.util.java.collection.Pair;
 import de.waterdu.atlantis.util.level.LevelPosition;
+import de.waterdu.atlantis.util.server.ServerUtils;
 import de.waterdu.atlantis.util.text.TextUtils;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.TagParser;
 import net.minecraft.resources.ResourceLocation;
@@ -30,6 +32,7 @@ import net.minecraft.world.level.block.state.BlockState;
 
 import org.jspecify.annotations.Nullable;
 import java.lang.reflect.Type;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Locale;
@@ -40,6 +43,7 @@ import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 
 /**
  * Valid examples:
@@ -53,11 +57,14 @@ import java.util.function.Function;
  */
 public class ConfigurableItemStack {
 
+    private static final Pattern COUNT_WORD = Pattern.compile("x?\\d+");
+    private static final Pattern DAMAGE_WORD = Pattern.compile("#\\d+");
+
     private final String string;
 
-    private ItemStack stack = null;
-    private Item item = null;
-    private Block block = null;
+    private volatile @Nullable Parsed parsed = null;
+    private volatile @Nullable Item item = null;
+    private volatile @Nullable Block block = null;
 
     /**
      * Creates a stack from its string. The string is parsed on the first call to {@link #stack()}.
@@ -139,7 +146,8 @@ public class ConfigurableItemStack {
 
     /**
      * Creates a stack from an item stack. The string holds the item ID, the count if it is more than 1, the damage
-     * if the stack is damaged, and the components as a tag.
+     * if the stack is damaged, and the changes to the default components as a tag. A removed default component is
+     * written as {@code !} followed by its ID.
      *
      * @param stack the item stack
      * @return the new stack
@@ -153,8 +161,9 @@ public class ConfigurableItemStack {
         if (stack.isDamaged()) {
             builder.append(" ").append("damage:").append(stack.getDamageValue());
         }
-        if (!stack.getComponents().isEmpty()) {
-            builder.append(" ").append(DataComponentEncoder.TAG.encode(stack.getComponents()).toString());
+        var patch = stack.getComponentsPatch();
+        if (!patch.isEmpty()) {
+            builder.append(" ").append(DataComponentEncoder.TAG.encodePatch(patch).toString());
         }
         return ConfigurableItemStack.of(builder.toString());
     }
@@ -186,103 +195,151 @@ public class ConfigurableItemStack {
     }
 
     /**
-     * Parses the string on the first call and caches the result. Unknown items become air.
+     * Parses the string on the first call and caches the result for the registries of the running server. When the
+     * registries change, for example in the next singleplayer world, the string is parsed again. The stack is built
+     * fully before it is cached, so other threads never see it half built. Unknown items become air, and a word that
+     * fails is logged and skipped.
      *
      * @return the cached stack. Do not change it. Use {@link #newStack()} to get a copy.
      */
     public ItemStack stack() {
-        if (this.stack == null) {
+        var registries = ServerUtils.registryAccess();
+        var current = this.parsed;
+        if (current == null || current.registries() != registries) {
+            current = new Parsed(this.build(), registries);
+            this.parsed = current;
+        }
+        return current.stack();
+    }
+
+    /**
+     * Builds a new stack from the string.
+     *
+     * @return the new stack
+     */
+    private ItemStack build() {
+        var full = Settings.get().getParsedItemStack(this.string);
+        var args = ConfigurableItemStack.splitWords(full);
+        if (args.length == 0) {
+            return new ItemStack(Items.AIR);
+        }
+        ItemStack stack;
+        var words = args;
+        int start;
+        var preprocessor = Preprocessor.get(args);
+        if (preprocessor != null) {
             try {
-                var full = Settings.get().getParsedItemStack(this.string);
-                var args = this.prepareArgs(full);
-                var preprocessor = Preprocessor.get(args);
-                if (preprocessor != null) {
-                    var result = preprocessor.execute(full, args);
-                    this.stack = result.getA();
-                    this.parse(0, result.getB());
-                } else if (Preprocessor.isDirective(args[0])) {
-                    AtlantisLogger.warn("No loaded mod provides the '{}' item directive, using air for '{}'", args[0], this.string);
-                    this.stack = new ItemStack(Items.AIR);
-                    this.parse(Preprocessor.directiveEnd(args), args);
-                } else {
-                    this.stack = new ItemStack(ItemUtils.item(args[0]).orElse(Items.AIR));
-                    this.parse(1, args);
-                }
-            } catch (CommandSyntaxException e) {
-                AtlantisLogger.error("Failed to parse ConfigurableItemStack: {}", this.string);
+                var result = preprocessor.execute(full, args);
+                stack = result.getA();
+                words = result.getB();
+                start = 0;
+            } catch (RuntimeException e) {
+                AtlantisLogger.error("Failed to apply the item directive {} of '{}': {}", args[0], this.string, e.toString());
+                return new ItemStack(Items.AIR);
             }
+        } else if (Preprocessor.isDirective(args[0])) {
+            AtlantisLogger.warn("No loaded mod provides the '{}' item directive, using air for '{}'", args[0], this.string);
+            stack = new ItemStack(Items.AIR);
+            start = Preprocessor.directiveEnd(args);
+        } else {
+            stack = new ItemStack(ItemUtils.item(args[0]).orElse(Items.AIR));
+            start = 1;
         }
-        return this.stack;
+        for (var i = start; i < words.length; i++) {
+            this.apply(stack, words[i]);
+        }
+        return stack;
     }
 
     /**
-     * Splits the string into words at each space. A space is put before the first opening brace, so the
-     * components always start a new word.
+     * Splits an item string into words at spaces. A component block in braces is one word, also when it has spaces,
+     * and braces in quoted text do not count. A block that follows the item ID with no space is a word of its own.
      *
-     * @param string the string to split
-     * @return the words
+     * @param string the item string
+     * @return the words, without empty words
      */
-    private String[] prepareArgs(String string) {
-        var brace = string.indexOf('{');
-        if (brace < 0) {
-            return string.split(" ");
-        }
-        return (string.substring(0, brace) + " " + string.substring(brace)).split(" ");
-    }
-
-    /**
-     * Applies the words to the cached stack. Words between braces are joined and applied as components. All other
-     * words go to {@link #parseProcessor(String)}.
-     *
-     * @param start the index of the first word to apply
-     * @param args the words
-     * @throws CommandSyntaxException if the components are not a valid tag
-     */
-    private void parse(int start, String... args) throws CommandSyntaxException {
-        var curlyCount = 0;
-        var tag = new StringBuilder();
-
-        for (var i = start; i < args.length; i++) {
-            var arg = args[i];
-            if (arg == null || arg.isEmpty()) {
+    static String[] splitWords(String string) {
+        var words = new ArrayList<String>();
+        var word = new StringBuilder();
+        var depth = 0;
+        var quote = (char) 0;
+        var escaped = false;
+        for (var i = 0; i < string.length(); i++) {
+            var c = string.charAt(i);
+            if (depth > 0) {
+                word.append(c);
+                if (quote != 0) {
+                    if (escaped) {
+                        escaped = false;
+                    } else if (c == '\\') {
+                        escaped = true;
+                    } else if (c == quote) {
+                        quote = 0;
+                    }
+                } else if (c == '"' || c == '\'') {
+                    quote = c;
+                } else if (c == '{') {
+                    depth++;
+                } else if (c == '}' && --depth == 0) {
+                    words.add(word.toString());
+                    word.setLength(0);
+                }
                 continue;
             }
-            if (arg.startsWith("{")) {
-                curlyCount = 1;
+            if (c == ' ') {
+                if (!word.isEmpty()) {
+                    words.add(word.toString());
+                    word.setLength(0);
+                }
+                continue;
             }
-            if (curlyCount > 0) {
-                if (!tag.isEmpty()) {
-                    tag.append(" ");
+            if (c == '{' && (word.isEmpty() || words.isEmpty())) {
+                if (!word.isEmpty()) {
+                    words.add(word.toString());
+                    word.setLength(0);
                 }
-                tag.append(arg);
-                curlyCount += TextUtils.countCharOccurrenceDifference(arg, '{', '}');
-                if (curlyCount == 1) {
-                    this.stack.applyComponents(DataComponentEncoder.TAG.decode(TagParser.parseTag(tag.toString())));
-                    curlyCount = 0;
-                }
+                depth = 1;
+            }
+            word.append(c);
+        }
+        if (!word.isEmpty()) {
+            words.add(word.toString());
+        }
+        return words.toArray(new String[0]);
+    }
+
+    /**
+     * Applies one word to the stack. A word in braces is applied as a component patch. {@code x3} and {@code 3} set
+     * the count, {@code #1} sets the damage, and all other words go to the {@link Processor} with the key before the
+     * first colon, also words that start with {@code x} or {@code #} but are not a count or a damage, such as
+     * {@code x_offset:5}. A word that fails is logged and skipped.
+     *
+     * @param stack the stack to change
+     * @param word the word
+     */
+    private void apply(ItemStack stack, String word) {
+        try {
+            if (word.startsWith("{")) {
+                stack.applyComponents(DataComponentEncoder.TAG.decodePatch(TagParser.parseTag(word)));
+            } else if (COUNT_WORD.matcher(word).matches()) {
+                Processor.COUNT.execute(new String[]{Processor.COUNT_IDENTIFIER, word.startsWith("x") ? word.substring(1) : word}, stack);
+            } else if (DAMAGE_WORD.matcher(word).matches()) {
+                Processor.DAMAGE.execute(new String[]{Processor.DAMAGE_IDENTIFIER, word.substring(1)}, stack);
             } else {
-                this.parseProcessor(arg);
+                Processor.getAndExecute(Processor.split(word), stack);
             }
+        } catch (CommandSyntaxException | RuntimeException e) {
+            AtlantisLogger.warn("Skipped '{}' of the item string '{}': {}", word, this.string, e.getMessage());
         }
     }
 
     /**
-     * Applies one word to the cached stack. {@code x3} and {@code 3} set the count, {@code #1} sets the damage, and
-     * all other words go to the {@link Processor} with the key before the first colon.
+     * Holds a parsed stack and the registries it was parsed with.
      *
-     * @param arg the word
+     * @param stack the parsed stack
+     * @param registries the registries of the server when the stack was parsed
      */
-    private void parseProcessor(String arg) {
-        if (arg.startsWith("x")) {
-            Processor.COUNT.execute(new String[]{Processor.COUNT_IDENTIFIER, arg.substring(1)}, this.stack);
-        } else if (TextUtils.isNumber(arg)) {
-            Processor.COUNT.execute(new String[]{Processor.COUNT_IDENTIFIER, arg}, this.stack);
-        } else if (arg.startsWith("#")) {
-            Processor.DAMAGE.execute(new String[]{Processor.DAMAGE_IDENTIFIER, arg.substring(1)}, this.stack);
-        } else {
-            Processor.getAndExecute(arg.split(":"), this.stack);
-        }
-    }
+    private record Parsed(ItemStack stack, RegistryAccess registries) {}
 
     /**
      * Gets the item of the stack and caches it.
@@ -309,22 +366,24 @@ public class ConfigurableItemStack {
     }
 
     /**
-     * Creates a copy of the cached stack.
+     * Creates a copy of the cached stack. A copy of an empty stack is a new empty stack, not the shared
+     * {@link ItemStack#EMPTY} that {@link ItemStack#copy()} gives, so the caller can change it.
      *
      * @return the copy
      */
     public ItemStack newStack() {
-        return this.stack().copy();
+        var copy = this.stack().copy();
+        return copy == ItemStack.EMPTY ? new ItemStack(Items.AIR) : copy;
     }
 
     /**
-     * Creates a copy of the cached stack with a different count.
+     * Creates a copy of the cached stack with a different count. See {@link #newStack()}.
      *
      * @param count the count of the copy
      * @return the copy
      */
     public ItemStack newStack(int count) {
-        ItemStack newStack = this.stack().copy();
+        var newStack = this.newStack();
         newStack.setCount(count);
         return newStack;
     }
@@ -410,13 +469,13 @@ public class ConfigurableItemStack {
     }
 
     /**
-     * Gets the hash code of the original string.
+     * Gets the hash code of the original string, ignoring case like {@link #equals(Object)}.
      *
      * @return the hash code
      */
     @Override
     public int hashCode() {
-        return this.string.hashCode();
+        return this.string.toLowerCase(Locale.ROOT).hashCode();
     }
 
     /**
@@ -576,10 +635,11 @@ public class ConfigurableItemStack {
     }
 
     /**
-     * Changes the stack for a word in the format {@code key:value}, such as {@code count:3}. The UI processors come
-     * from the Pokémon delegate. They are {@code null} if no delegate supplies them.
+     * Changes the stack for a word in the format {@code key:value}, such as {@code count:3}. The word is split at the
+     * first colon only, so the value can hold colons. The UI processors come from the Pokémon delegate. They are
+     * {@code null} if no delegate supplies them.
      *
-     * @param process gets the word split at each colon, and the stack to change
+     * @param process gets the key and the value of the word, and the stack to change
      */
     public record Processor(BiConsumer<String[], ItemStack> process) {
 
@@ -675,7 +735,7 @@ public class ConfigurableItemStack {
             COUNT = register(COUNT_IDENTIFIER, (kv, s) -> s.setCount(Integer.parseInt(kv[1])));
             DAMAGE = register(DAMAGE_IDENTIFIER, (kv, s) -> s.setDamageValue(Integer.parseInt(kv[1])));
             ENCHANTMENT = register(ENCHANTMENT_IDENTIFIER, (kv, s) -> {
-                var value = String.join(":", Arrays.copyOfRange(kv, 1, kv.length)).toLowerCase(Locale.ROOT);
+                var value = value(kv).toLowerCase(Locale.ROOT);
                 var id = value;
                 var level = 1;
                 var separator = value.lastIndexOf('-');
@@ -690,10 +750,10 @@ public class ConfigurableItemStack {
                 }
             });
             GLOW = register(GLOW_IDENTIFIER, (kv, s) -> ItemUtils.applyGlow(s));
-            TOOLTIP = register(TOOLTIP_IDENTIFIER, (kv, s) -> ItemUtils.setPixelmonTooltip(s, kv[1].replace("_", " ")));
-            NAME = register(NAME_IDENTIFIER, (kv, s) -> ItemUtils.setDisplayName(s, kv[1].replace("_", " ")));
-            MODEL = register(MODEL_IDENTIFIER, (kv, s) -> ItemUtils.setCustomModelData(s, Integer.parseInt(kv[1])));
-            LORE = register(LORE_IDENTIFIER, (kv, s) -> ItemUtils.addDisplayLore(s, kv[1]));
+            TOOLTIP = register(TOOLTIP_IDENTIFIER, (kv, s) -> ItemUtils.setPixelmonTooltip(s, text(value(kv))));
+            NAME = register(NAME_IDENTIFIER, (kv, s) -> ItemUtils.setDisplayName(s, text(value(kv))));
+            MODEL = register(MODEL_IDENTIFIER, (kv, s) -> ItemUtils.setCustomModelData(s, Integer.parseInt(value(kv))));
+            LORE = register(LORE_IDENTIFIER, (kv, s) -> ItemUtils.addDisplayLore(s, text(value(kv))));
 
             var processors = Mods.isDelegatePresent(PokemonDelegate.class) ? Mods.pokemon().makeItemProcessors() : new Processor[0];
             if (processors.length > 0) {
@@ -781,8 +841,8 @@ public class ConfigurableItemStack {
 
         /**
          * @param identifier the key before the first colon, in lower case
-         * @param process gets the argument split at each colon, and the stack to change. The value is at index 1. It is
-         *     empty if the argument has no colon.
+         * @param process gets the key and the value of the word, and the stack to change. The value is at index 1,
+         *     with all its colons. It is empty if the word has no colon. Use {@link #value(String[])} to read it.
          */
         public static Processor register(String identifier, BiConsumer<String[], ItemStack> process) {
             return register(identifier, new Processor(process));
@@ -801,17 +861,55 @@ public class ConfigurableItemStack {
         /**
          * Runs the processor for the key on the stack. If no processor is registered for the key, nothing happens.
          *
-         * @param kv the word split at each colon. If it has only the key, an empty value is added.
+         * @param kv the key and the value of the word
          * @param stack the stack to change
          */
         private static void getAndExecute(String[] kv, ItemStack stack) {
-            if (kv.length == 1) {
-                kv = new String[]{kv[0], ""};
-            }
             var processor = Processor.get(kv);
             if (processor != null) {
                 processor.execute(kv, stack);
             }
+        }
+
+        /**
+         * Splits a word at its first colon.
+         *
+         * @param word the word
+         * @return the key and the value. The value is empty if the word has no colon.
+         */
+        private static String[] split(String word) {
+            var colon = word.indexOf(':');
+            return colon < 0 ? new String[]{word, ""} : new String[]{word.substring(0, colon), word.substring(colon + 1)};
+        }
+
+        /**
+         * Gets the value of a word. Processors that read only index 1 of the array see the same value.
+         *
+         * @param kv the key and the value of the word
+         * @return the value, with all its colons, or an empty string if there is none
+         */
+        public static String value(String[] kv) {
+            return kv.length < 2 ? "" : String.join(":", Arrays.copyOfRange(kv, 1, kv.length));
+        }
+
+        /**
+         * Turns a value into text: {@code _} becomes a space, and {@code \_} becomes {@code _}.
+         *
+         * @param value the value of a word
+         * @return the text
+         */
+        public static String text(String value) {
+            var text = new StringBuilder(value.length());
+            for (var i = 0; i < value.length(); i++) {
+                var c = value.charAt(i);
+                if (c == '\\' && i + 1 < value.length() && value.charAt(i + 1) == '_') {
+                    text.append('_');
+                    i++;
+                } else {
+                    text.append(c == '_' ? ' ' : c);
+                }
+            }
+            return text.toString();
         }
 
         /**
