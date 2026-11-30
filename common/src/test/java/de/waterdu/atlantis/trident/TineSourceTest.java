@@ -174,4 +174,28 @@ public class TineSourceTest {
         assertThat(TineSource.isSafeEntry("a\\b")).isFalse();
         assertThat(TineSource.isSafeEntry("C:/x")).isFalse();
     }
+
+    /**
+     * Checks that entries whose names differ only in case are refused on a file system that ignores case, and are
+     * written as two files on one that does not.
+     *
+     * @param directory a temporary directory
+     * @throws IOException if the probe file cannot be written
+     */
+    @Test
+    void entriesThatDifferOnlyInCaseNeedACaseSensitiveFileSystem(@TempDir Path directory) throws IOException {
+        var target = directory.resolve("live");
+        var source = TineSource.ofEntries(directory, Map.of("a/A.class", MAIN, "a/a.class", MAIN_V2), 1);
+        var probe = Files.createFile(directory.resolve("Probe"));
+        var ignoresCase = Files.exists(directory.resolve("probe"));
+        Files.delete(probe);
+
+        if (ignoresCase) {
+            assertThatThrownBy(() -> source.syncTo(target)).isInstanceOf(UncheckedIOException.class).hasStackTraceContaining("ignores case");
+        } else {
+            source.syncTo(target);
+            assertThat(target.resolve("a/A.class")).hasBinaryContent(MAIN);
+            assertThat(target.resolve("a/a.class")).hasBinaryContent(MAIN_V2);
+        }
+    }
 }
