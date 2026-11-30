@@ -89,7 +89,8 @@ public class AtlantisThreadPool {
     }
 
     /**
-     * Wraps the runnable so that it logs exceptions, if the pool catches errors.
+     * Wraps the runnable so that it logs exceptions, if the pool catches errors. An {@link Error} is logged too, then
+     * thrown again, because the future of a pool task keeps it where nobody reads it.
      *
      * @param runnable the runnable to wrap
      * @return the wrapped runnable, or the same runnable if the pool does not catch errors
@@ -100,9 +101,10 @@ public class AtlantisThreadPool {
                 try {
                     runnable.run();
                 } catch (Exception e) {
-                    AtlantisLogger.error(Atlantis.ERROR_TEXT);
-                    AtlantisLogger.error("Cause: {}", e.getMessage());
-                    AtlantisLogger.debugBuilder().withThrowable(e).log();
+                    AtlantisThreadPool.logFailure(e);
+                } catch (Error e) {
+                    AtlantisThreadPool.logFailure(e);
+                    throw e;
                 }
             };
         } else {
@@ -111,7 +113,24 @@ public class AtlantisThreadPool {
     }
 
     /**
-     * Wraps the callable so that it logs exceptions and gives the fallback, if the pool catches errors.
+     * Logs a failure of a pool task. An {@link Error} is logged with its stack trace at error level, because it is
+     * often a missing class of an unloaded Tine or of an absent mod.
+     *
+     * @param failure the failure
+     */
+    private static void logFailure(Throwable failure) {
+        AtlantisLogger.error(Atlantis.ERROR_TEXT);
+        AtlantisLogger.error("Cause: {}", failure.toString());
+        if (failure instanceof Error) {
+            AtlantisLogger.error("A pool task failed", failure);
+        } else {
+            AtlantisLogger.debugBuilder().withThrowable(failure).log();
+        }
+    }
+
+    /**
+     * Wraps the callable so that it logs exceptions and gives the fallback, if the pool catches errors. An
+     * {@link Error} is logged too, then thrown again.
      *
      * @param <T> the result type
      * @param callable the callable to wrap
@@ -124,9 +143,10 @@ public class AtlantisThreadPool {
                 try {
                     return callable.call();
                 } catch (Exception e) {
-                    AtlantisLogger.error(Atlantis.ERROR_TEXT);
-                    AtlantisLogger.error("Cause: {}", e.getMessage());
-                    AtlantisLogger.debugBuilder().withThrowable(e).log();
+                    AtlantisThreadPool.logFailure(e);
+                } catch (Error e) {
+                    AtlantisThreadPool.logFailure(e);
+                    throw e;
                 }
                 return fallback;
             };
