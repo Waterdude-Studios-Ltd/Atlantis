@@ -90,8 +90,10 @@ options (default `atlantis:void`).
   not at all. For an exact copy, copy a level that is not loaded.
 - **A persistent copy** copies only once. After a restart, or when its Tine creates it again, it uses its own folder,
   even if the source is gone.
+- **An in-memory level** cannot be copied (`SOURCE_INVALID`), because its chunks are never written to disk.
 
-Every copy is staged in a folder next to the target, checked, and only then moved into place:
+Every copy is staged in `world/atlantis/staging/<random>`, checked, and only then moved into place. The staging folder
+is emptied at startup.
 
 - The game version of the chunks (`DataVersion`): newer than the server is refused; older is upgraded as chunks load.
 - The height: up to 16 fully generated chunks are read, and the copy is refused if a section with blocks is outside the
@@ -193,8 +195,10 @@ Other spec options:
 4. Players who are still inside (for example because a plugin cancelled their teleport) are disconnected; they log in
    again at the world spawn.
 5. The loader level-unload event fires, the level is saved (persistent only) and closed.
-6. Files: a transient folder is deleted; a persistent folder is kept, or moved to `world/atlantis/trash/` with
-   `deletingFiles()`. `RuntimeLevels.purgeTrash()` empties the trash.
+6. Files: a transient folder is deleted; a persistent folder is kept, or moved to
+   `world/atlantis/trash/<namespace>/<path>-<time>-<random>` with `deletingFiles()`. `RuntimeLevels.purgeTrash()`
+   empties the trash. If the move fails, the folder stays where it was and the error is logged; the removal still
+   completes.
 7. `RUNTIME_LEVEL_REMOVED` fires.
 
 `RuntimeLevels.evacuate(key)` moves the players out without removing the level.
@@ -203,20 +207,29 @@ Other spec options:
 
 - **Evacuation:** each player's menu is closed, it is dismounted, its Pokémon battle ends, its sent-out Pokémon are
   recalled, and it is teleported to the exit of the level, or to a safe position at the world spawn. Respawn points in
-  a removed level are cleared (an evacuation without removal keeps them).
+  a removed level are cleared (an evacuation without removal keeps them). An exit in a level whose runtime dimension
+  type the player's client does not know yet is not used; the player goes to the world spawn.
 - **Entering:** players cannot enter a level that is being created or removed; they are sent to its exit instead.
   Other entities are kept out.
 - **Logging in:** a player who logged out in a runtime level that has since been removed logs in at the world spawn,
-  not at its old coordinates in the overworld. Atlantis remembers removed levels for
+  not at its old coordinates in the overworld, and without the vehicle it rode. Atlantis remembers removed levels for
   `runtime_levels_removed_key_retention_days`.
 
 ## 7. Restarts and crashes
 
 - **Shutdown:** transient and in-memory levels are removed before the server saves its players, so the players are
   saved at their new position. Persistent levels are saved with the other levels.
-- **Startup:** Atlantis deletes `world/atlantis/transient/`, then creates the persistent levels again on the server
-  thread before the first tick. A level whose generator or dimension type is missing is skipped with a warning; its
-  stored spec and files are kept. A level that expired while the server was stopped is not created again.
+- **Startup:** Atlantis deletes `world/atlantis/transient/` and `world/atlantis/staging/`, then creates the persistent
+  levels again on the server thread before the first tick. A level whose generator or dimension type is missing is
+  skipped with a warning; its stored spec and files are kept. A stored key that is not valid is skipped with an error
+  and kept in the file.
+- **Expiry while stopped:** a persistent level that expired while the server was stopped is not created again, also
+  if a Tine owns it. Its stored spec is removed, and its files are kept (or moved to the trash with
+  `deleteFilesOnExpiry()`). A later `create` with the same key then needs `reuseExistingFolder()` to use the kept
+  folder (`FOLDER_IN_USE` otherwise).
+- **Expiry and the same spec:** when a Tine creates a persistent level again with a spec that matches the stored one,
+  the level keeps the stored expiry time, so a restart or a reload does not extend it.
+- **Pending creations** fail with `SERVER_STOPPING` when the server stops.
 - **Crash:** players who were in transient levels log in at the world spawn, and the next start cleans up.
 - **Stored specs:** creating a persistent level with a key that is stored must use the same generator, arguments,
   dimension type and border (`SPEC_MISMATCH` otherwise, unless `replaceStoredSpec()`). A matching spec uses the stored
@@ -230,7 +243,9 @@ level again in its setup at once. Create levels in a `SERVER_STARTED` listener, 
 server does not exist yet when `@Tine.Barb` runs, and Trident replays `SERVER_STARTED` after a reinit or reload.
 
 - A tied **persistent** level keeps its files and stored spec. Atlantis does not create it again at startup; the
-  Tine's next `create` with the same spec uses its folder.
+  Tine's next `create` with the same spec uses its folder. Its stored spec is not marked removed at startup, so players
+  who logged out in it log in there again once the Tine creates it.
+- A creation that is still running when its Tine is torn down is cancelled and fails with `OWNER_TORN_DOWN`.
 - An untied level (`tiedToOwner(false)`) stays when its Tine is torn down. If its generator comes from a class of the
   Tine, the Tine is marked `restartRequired`, and Trident refuses to reload or unload it.
 - Unlike levels in `levels.json`, runtime levels do not mark a Tine `restartRequired`. Registering a chunk generator
@@ -245,7 +260,7 @@ a copied in-memory level reads its copy from there.
 - Every chunk that becomes fully loaded is pinned with a ticket at the next tick boundary, so its entities stay in
   memory.
 - The level needs a world border. The chunks inside it plus the view distance around it,
-  `(ceil(border / 16) + 2 × viewDistance + 1)²`, must fit the chunk cap (`chunkCap(n)`, default
+  `(ceil(border / 16) + 2 × (viewDistance + 2) + 1)²`, must fit the chunk cap (`chunkCap(n)`, default
   `runtime_levels_memory_default_chunk_cap`). If the level goes over the cap anyway, Atlantis logs an error once,
   fires `RUNTIME_LEVEL_CAP_REACHED` and keeps the chunks; the owner decides what to do.
 - An entity added to a chunk that is not loaded is lost (a normal level would write it to disk). A chunk that becomes
@@ -315,6 +330,7 @@ In `config/atlantis/atlantis.aon`:
 | --- | --- |
 | `world/atlantis/runtime_levels.json` | Live levels, stored specs of persistent levels and removed levels. Written at once on each change. A file that cannot be read is renamed to `.broken-<time>`, never deleted. |
 | `world/atlantis/transient/` | Folders of transient and in-memory levels. Deleted at startup. |
+| `world/atlantis/staging/` | Copies that are not checked yet. Deleted at startup. |
 | `world/atlantis/trash/` | Folders of removed persistent levels whose files were deleted. Emptied by `purge`. |
 | `world/dimensions/<namespace>/<path>` | Folders of persistent levels. |
 | `config/atlantis/dimension_types.json` | Dimension types declared at startup. |
@@ -339,11 +355,12 @@ In `config/atlantis/atlantis.aon`:
 | `NOT_RUNTIME` | The level is not a runtime level. |
 | `FOLDER_IN_USE` | The folder of a persistent level has data that no stored spec owns. |
 | `SPEC_MISMATCH` | A persistent level with this key is stored with a different spec. |
-| `INVALID_SPEC` | For example an in-memory level without a fitting border, or a different dimension type with the same key. |
+| `INVALID_SPEC` | For example an in-memory level without a fitting border, a different dimension type with the same key, or a key with an empty, `.` or `..` path segment. |
 | `SOURCE_LOADED`, `SOURCE_INVALID` | The level to copy is being created or removed, or the source does not exist or cannot be used. |
 | `ARCHIVE_INVALID` | An unsafe entry, no usable layout, or over a limit. |
 | `HEIGHT_MISMATCH`, `DATA_VERSION_NEWER` | The copied chunks do not fit the dimension type, or come from a newer game. |
-| `LOAD_FAILED`, `IO_FAILED` | Building the level, or file work, failed. Everything is rolled back. |
+| `LOAD_FAILED`, `IO_FAILED` | Building the level, or file work, failed. Everything is rolled back, and a persistent folder is deleted only if this creation made it. |
+| `OWNER_TORN_DOWN` | The Tine that creates the level was torn down before the level was live. |
 
 ## 16. Known limits
 
