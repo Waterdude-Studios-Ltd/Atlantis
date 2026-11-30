@@ -26,6 +26,7 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
@@ -50,6 +51,7 @@ public class Flatfile implements Storage {
     private File file;
     private File jsonFile = null;
     private volatile Boolean subdirectories = null;
+    private final Map<UUID, File> lastFiles = new ConcurrentHashMap<>();
     private Config<? extends Configuration> config;
     private final Set<String> deletedFiles = ConcurrentHashMap.newKeySet();
     private volatile boolean readFromJson = false;
@@ -284,6 +286,7 @@ public class Flatfile implements Storage {
     private <T extends Configuration> CompletableFuture<Boolean> writeJson(Config<T> config, T data, String json, long ticket) {
         var result = new CompletableFuture<Boolean>();
         Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "save an instance of " + config.name(), () -> {
+            var moved = new File[1];
             var output = this.resolveFile(config, data);
             var lock = Flatfile.lockOf(output);
             lock.lock();
@@ -315,6 +318,10 @@ public class Flatfile implements Storage {
                 var temp = Flatfile.writeTemp(output, json);
                 if (Flatfile.replace(temp, output)) {
                     SEQUENCER.record(path, ticket);
+                    var previous = this.lastFiles.put(data.uuid(), output.getAbsoluteFile());
+                    if (previous != null && !previous.equals(output.getAbsoluteFile())) {
+                        moved[0] = previous;
+                    }
                     if (isNew) {
                         AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Creating new instance of {} for file {}", config.name(), data.identifier());
                     }
@@ -330,9 +337,35 @@ public class Flatfile implements Storage {
             } finally {
                 lock.unlock();
             }
+            if (moved[0] != null) {
+                this.removeOldFile(config, moved[0]);
+            }
         }));
 
         return result;
+    }
+
+    /**
+     * Removes the old file of an instance that was written to another file, for example after its identifier or its
+     * directory changed. It holds the lock of the old file, and does nothing if an instance in memory uses the file.
+     *
+     * @param config the config of the data
+     * @param old the old file
+     * @param <T> the configuration type
+     */
+    private <T extends Configuration> void removeOldFile(Config<T> config, File old) {
+        var lock = Flatfile.lockOf(old);
+        lock.lock();
+        try {
+            if (!old.isFile() || this.lastFiles.containsValue(old)) {
+                return;
+            }
+            if (Settings.get().isUseErrorBin() ? this.moveToBin(config, old) : this.markAsError(config, old)) {
+                AtlantisLogger.debug("Removed the old file {} of an instance of {}", old.getName(), config.name());
+            }
+        } finally {
+            lock.unlock();
+        }
     }
 
     /**
@@ -471,6 +504,22 @@ public class Flatfile implements Storage {
      */
     @Override
     public <T extends Configuration> CompletableFuture<Boolean> readAll(Config<T> config, File dir, Set<String> names) {
+        return this.readAll(config, dir, names, new HashMap<>());
+    }
+
+    /**
+     * Reads every data file in the directory and its subdirectories, as {@link #readAll(Config, File, Set)} does. If
+     * two files hold an instance with the same UUID, the newer file wins. The cleanup after the read removes the other
+     * file.
+     *
+     * @param config the config to read
+     * @param dir the directory to read
+     * @param names the file names of the instances that were in memory before the read
+     * @param seen the file of each UUID read so far
+     * @param <T> the configuration type
+     * @return a completed future of {@code true}, or of {@code false} if the server is not alive
+     */
+    private <T extends Configuration> CompletableFuture<Boolean> readAll(Config<T> config, File dir, Set<String> names, Map<UUID, File> seen) {
         var result = new CompletableFuture<Boolean>();
         if (!this.isServerAlive()) {
             result.complete(false);
@@ -487,7 +536,14 @@ public class Flatfile implements Storage {
                                      var ir = new InputStreamReader(fs, StandardCharsets.UTF_8);
                                      var br = new BufferedReader(ir)) {
                                     var in = config.gson().fromJson(br, config.classes().getConfigurationClass());
-                                    config.putUnsafe(in, false);
+                                    var uuid = ((Data) in).uuid();
+                                    var earlier = seen.get(uuid);
+                                    var newer = earlier == null || toRead.lastModified() > earlier.lastModified();
+                                    if (newer) {
+                                        seen.put(uuid, toRead);
+                                        this.lastFiles.put(uuid, toRead.getAbsoluteFile());
+                                    }
+                                    config.putUnsafe(in, earlier != null && newer);
                                     if (!names.isEmpty() && !names.contains(config.filename((Data) in))) {
                                         this.writeSpecific(config, in);
                                     }
@@ -500,7 +556,7 @@ public class Flatfile implements Storage {
                         if (!toRead.getName().startsWith(".")) {
                             this.subdirectories = true;
                         }
-                        this.readAll(config, toRead, names);
+                        this.readAll(config, toRead, names, seen);
                     }
                 }
             }
@@ -628,6 +684,9 @@ public class Flatfile implements Storage {
                  var ir = new InputStreamReader(fs, StandardCharsets.UTF_8);
                  var br = new BufferedReader(ir)) {
                 var in = config.gson().fromJson(br, config.classes().getConfigurationClass());
+                if (in instanceof Data data && data.uuid() != null) {
+                    this.lastFiles.put(data.uuid(), file.getAbsoluteFile());
+                }
                 result.complete(in == null ? null : StorageTasks.putAndGetLoaded(config, in));
             } catch (Exception e) {
                 AtlantisLogger.error("Failed to read {} for file {}: {}", config.name(), file.getName(), e.getMessage());
@@ -716,6 +775,7 @@ public class Flatfile implements Storage {
             lock.lock();
             try {
                 var removed = config.evict(data.uuid());
+                this.lastFiles.remove(data.uuid());
                 this.deletedFiles.add(output.getAbsolutePath());
                 SEQUENCER.record(output.getAbsolutePath(), StorageTasks.Sequencer.ticket());
                 this.deleteFile(config, output);
