@@ -1,24 +1,27 @@
 package de.waterdu.atlantis.occasion;
 
-import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.AtlantisLogger;
-import de.waterdu.atlantis.file.auto.FileBackedObject;
-import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.level.runtime.RuntimeLevels;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.collection.Pair;
 import de.waterdu.atlantis.util.level.LevelPosition;
 import de.waterdu.atlantis.util.server.ServerUtils;
+import de.waterdu.atlantis.util.server.WorldFiles;
+import net.minecraft.server.MinecraftServer;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Stores the recovery positions of players that were removed from an occasion while offline. The positions are
- * saved in {@code occasions.json}, and the players are teleported when they log in.
+ * saved in {@code world/atlantis/occasions.json}, so that each world has its own, and the players are teleported when
+ * they log in. An {@code occasions.json} of an older version in the config folder moves to the first world that
+ * starts.
  */
-@FileBackedObject(mod = Atlantis.ID, path = "occasions.json")
-public class OccasionRecovery implements Configuration {
+public class OccasionRecovery {
+
+    private static final String FILE_NAME = "occasions.json";
+    private static volatile OccasionRecovery instance = new OccasionRecovery();
 
     private final Map<PlayerReference, Pair<Integer, LevelPosition>> recovery = new ConcurrentHashMap<>();
 
@@ -30,17 +33,36 @@ public class OccasionRecovery implements Configuration {
     }
 
     /**
-     * @return the loaded recovery store
+     * @return the recovery store of the world that runs, or an empty store that is not saved when no world runs
      */
     protected static OccasionRecovery get() {
-        return Atlantis.CONFIG.get(OccasionRecovery.class);
+        return instance;
+    }
+
+    /**
+     * Reads the recovery positions of the world. Atlantis calls this when the server starts.
+     *
+     * @param server the server that starts
+     */
+    public static void load(MinecraftServer server) {
+        instance = WorldFiles.read(server, FILE_NAME, OccasionRecovery.class, OccasionRecovery::new);
+    }
+
+    /**
+     * Forgets the recovery positions of the world. Atlantis calls this after the server stopped.
+     */
+    public static void unload() {
+        instance = new OccasionRecovery();
     }
 
     /**
      * Saves the recovery store to its file.
      */
     protected static void write() {
-        Atlantis.CONFIG.save(OccasionRecovery.class);
+        var server = ServerUtils.server();
+        if (server != null) {
+            WorldFiles.write(server, FILE_NAME, instance);
+        }
     }
 
     /**
