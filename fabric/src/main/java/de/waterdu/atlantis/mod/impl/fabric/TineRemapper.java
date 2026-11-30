@@ -3,10 +3,13 @@ package de.waterdu.atlantis.mod.impl.fabric;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import de.waterdu.atlantis.Atlantis;
+import de.waterdu.atlantis.trident.TineMetadata;
 import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.trident.TridentLogger;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import net.fabricmc.loader.api.FabricLoader;
+import net.fabricmc.loader.api.ModContainer;
+import net.fabricmc.loader.api.metadata.ModOrigin;
 import net.fabricmc.loader.impl.launch.FabricLauncherBase;
 import net.fabricmc.mappingio.MappingReader;
 import net.fabricmc.mappingio.adapter.MappingSourceNsSwitch;
@@ -28,6 +31,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -41,15 +45,18 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.zip.ZipFile;
 
 /**
- * Remaps Mojang-named Tine jars to intermediary for Fabric production. It caches the remapped jars, the Mojang
- * mappings and the named class path in {@link #CACHE}. It keeps the {@value #MAX_CACHED_TINES} most recently used
- * remapped Tine jars and only the named class path jars of the current versions. Bump {@link #FORMAT} when the output
- * changes.
+ * Remaps Mojang-named Tine jars to intermediary for Fabric production. The class hierarchy for the remap holds
+ * Minecraft and every mod that is not built in, remapped to named once per set of mods, plus the jars of the Tine
+ * dependencies of each Tine. It caches the remapped jars, the Mojang mappings and the named class path in
+ * {@link #CACHE}. It keeps the {@value #MAX_CACHED_TINES} most recently used remapped Tine jars and only the named
+ * class path of the current set of mods. Bump {@link #FORMAT} when the output changes.
  */
 final class TineRemapper {
 
@@ -61,25 +68,32 @@ final class TineRemapper {
     private static final String INTERMEDIARY = "intermediary";
     private static final String INTERMEDIARY_MAPPINGS = "mappings/mappings.tiny";
     private static final String VERSION_MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
-    private static final int FORMAT = 2;
+    private static final int FORMAT = 3;
     private static final int MAX_CACHED_TINES = 32;
+    private static final String MOJANG_LEVEL = "net.minecraft.world.level.Level";
+    private static final String INTERMEDIARY_LEVEL = "net.minecraft.class_1937";
+    private static final String COMPLETE_MARKER = ".complete";
 
     private TineRemapper() {
         ExceptionUtils.throwCannotInstantiateClassException();
     }
 
     /**
-     * Remaps the Tine jars to intermediary if the runtime namespace is intermediary. In other namespaces it returns
-     * the paths unchanged.
+     * Remaps the Tine jars to intermediary if the runtime namespace is intermediary. In a {@code named} runtime with
+     * Mojang names it returns the paths unchanged. A {@code named} runtime with other names, such as a Yarn dev
+     * environment, cannot load Tines, which are compiled against Mojang names.
      *
      * @param paths the jars and directories of the Tines
      * @param configDir the config directory of the loader
      * @return the paths to add to the class path, in the same order
-     * @throws UncheckedIOException if the remapping fails
+     * @throws UncheckedIOException if the remapping fails, or the runtime uses named mappings that are not Mojang's
      */
     static List<Path> remap(List<Path> paths, Path configDir) {
         var namespace = FabricLoader.getInstance().getMappingResolver().getCurrentRuntimeNamespace();
         if (NAMED.equals(namespace)) {
+            if (!TineRemapper.isMojangNamed()) {
+                throw new UncheckedIOException(new IOException("The named mappings of this environment are not Mojang's, for example Yarn, so Tines, which use Mojang names, cannot load"));
+            }
             return paths;
         }
 
@@ -92,6 +106,22 @@ final class TineRemapper {
             return TineRemapper.remapToIntermediary(paths, configDir);
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to remap Tines to intermediary", e);
+        } catch (RuntimeException e) {
+            throw new UncheckedIOException(new IOException("Failed to remap Tines to intermediary: " + e, e));
+        }
+    }
+
+    /**
+     * Checks if the {@code named} namespace of the runtime has Mojang names, by mapping the intermediary name of
+     * {@code Level}.
+     *
+     * @return {@code true} if {@code named} has Mojang names
+     */
+    private static boolean isMojangNamed() {
+        try {
+            return MOJANG_LEVEL.equals(FabricLoader.getInstance().getMappingResolver().mapClassName(INTERMEDIARY, INTERMEDIARY_LEVEL));
+        } catch (RuntimeException e) {
+            return true;
         }
     }
 
@@ -119,24 +149,30 @@ final class TineRemapper {
     private static List<Path> remapToIntermediary(List<Path> paths, Path configDir) throws IOException {
         var minecraft = TineRemapper.minecraftVersion();
         var cache = Files.createDirectories(configDir.resolve(CACHE));
+        var mods = TineRemapper.hierarchyMods();
+        var modSet = TineRemapper.modSet(mods);
         var outputs = new LinkedHashMap<Path, Path>();
         var pending = new LinkedHashMap<Path, Path>();
+        var dependencies = new LinkedHashSet<Path>();
         for (var path : paths) {
             if (Files.isDirectory(path)) {
                 outputs.put(path, path);
                 continue;
             }
-            var output = cache.resolve("tines").resolve(TineRemapper.sha256(path, minecraft) + ".jar");
+            var tineDependencies = TineRemapper.dependencyJars(path, configDir);
+            var output = cache.resolve("tines").resolve(TineRemapper.sha256(path, minecraft, modSet, tineDependencies) + ".jar");
             outputs.put(path, output);
             if (!Files.isRegularFile(output)) {
                 pending.put(path, output);
+                dependencies.addAll(tineDependencies);
             }
         }
 
         if (!pending.isEmpty()) {
             TridentLogger.info("Remapping {} Tine(s) to intermediary", pending.size());
             var mappings = TineRemapper.mappings(cache, minecraft);
-            var classpath = TineRemapper.namedClassPath(cache, minecraft, mappings);
+            var classpath = TineRemapper.namedClassPath(cache, minecraft, modSet, mods, mappings);
+            classpath.addAll(dependencies);
             TineRemapper.run(mappings, NAMED, INTERMEDIARY, pending, classpath, true);
         }
 
@@ -201,53 +237,143 @@ final class TineRemapper {
     }
 
     /**
-     * Builds the hierarchy class path for remapping Tines. It remaps the Minecraft and Atlantis jars from
-     * intermediary to named if they are not in the cache, and adds the other launcher class path entries as they are.
+     * Lists the mods whose classes a Tine can extend: Minecraft and every mod that is not built in, nested mods
+     * included.
+     *
+     * @return the mods, sorted by ID
+     */
+    private static List<ModContainer> hierarchyMods() {
+        var mods = new ArrayList<ModContainer>();
+        for (var container : FabricLoader.getInstance().getAllMods()) {
+            if (container.getMetadata().getId().equals("minecraft") || !FabricTridentHost.isBuiltin(container)) {
+                mods.add(container);
+            }
+        }
+        mods.sort(Comparator.comparing(container -> container.getMetadata().getId()));
+        return mods;
+    }
+
+    /**
+     * Describes the set of mods and their versions, for the cache keys.
+     *
+     * @param mods the mods
+     * @return the IDs and versions of the mods, joined
+     */
+    private static String modSet(List<ModContainer> mods) {
+        var parts = new ArrayList<String>();
+        for (var container : mods) {
+            parts.add(container.getMetadata().getId() + "@" + container.getMetadata().getVersion().getFriendlyString());
+        }
+        return String.join(",", parts);
+    }
+
+    /**
+     * Finds the jars of the Tines that the Tine depends on, in the Tine folder. Their classes are in Mojang names, so
+     * they go on the class path as they are.
+     *
+     * @param jar the jar of the Tine
+     * @param configDir the config directory of the loader
+     * @return the jars of the Tine dependencies that are in the Tine folder
+     */
+    private static List<Path> dependencyJars(Path jar, Path configDir) {
+        Set<String> depends;
+        try (var zip = new ZipFile(jar.toFile())) {
+            var entry = zip.getEntry(TineMetadata.FILE_NAME);
+            if (entry == null) {
+                return List.of();
+            }
+            try (var input = zip.getInputStream(entry)) {
+                depends = TineMetadata.parse(new String(input.readAllBytes(), StandardCharsets.UTF_8)).depends().keySet();
+            }
+        } catch (IOException | RuntimeException e) {
+            return List.of();
+        }
+        if (depends.isEmpty()) {
+            return List.of();
+        }
+        var result = new ArrayList<Path>();
+        try (var files = Files.list(configDir.resolve(Trident.DIRECTORY))) {
+            for (var other : files.filter(path -> path.getFileName().toString().endsWith(".jar")).sorted().toList()) {
+                if (Trident.idOfJar(other).filter(depends::contains).isPresent()) {
+                    result.add(other);
+                }
+            }
+        } catch (IOException e) {
+            TridentLogger.debug("Failed to list the Tine folder: {}", e.toString());
+        }
+        return result;
+    }
+
+    /**
+     * Builds the hierarchy class path for remapping Tines. It remaps Minecraft and every mod that is not built in from
+     * intermediary to named, from the root paths of each mod, so that nested mods work too. The named jars are
+     * cached once per set of mods and versions, and older sets are deleted. The other launcher class path entries
+     * are added as they are.
      *
      * @param cache the cache directory
      * @param minecraft the Minecraft version
+     * @param modSet the IDs and versions of the mods, from {@link #modSet(List)}
+     * @param mods the mods to remap
      * @param mappings the mappings with the named and intermediary namespaces
-     * @return the named Minecraft and Atlantis jars, followed by the libraries
+     * @return the named jars of the mods, followed by the libraries
      * @throws IOException if a file operation or the remapping fails
      */
-    private static List<Path> namedClassPath(Path cache, String minecraft, MemoryMappingTree mappings) throws IOException {
-        var intermediary = new LinkedHashMap<Path, Path>();
-        var sources = new HashSet<Path>();
-        for (var mod : List.of("minecraft", Atlantis.ID)) {
-            var container = FabricLoader.getInstance().getModContainer(mod).orElseThrow();
-            var version = container.getMetadata().getVersion().getFriendlyString();
-            for (var path : container.getOrigin().getPaths()) {
-                sources.add(path.toAbsolutePath());
-                var output = cache.resolve("classpath").resolve(mod + "-" + version + "-" + TineRemapper.sha256(path, minecraft) + ".jar");
-                intermediary.put(path, output);
+    private static List<Path> namedClassPath(Path cache, String minecraft, String modSet, List<ModContainer> mods, MemoryMappingTree mappings) throws IOException {
+        var digest = TineRemapper.digest("SHA-256");
+        digest.update((FORMAT + ":" + minecraft + ":" + Atlantis.VERSION + ":" + modSet).getBytes(StandardCharsets.UTF_8));
+        var directory = cache.resolve("classpath").resolve(HexFormat.of().formatHex(digest.digest()).substring(0, 16));
+
+        var outputs = new LinkedHashMap<Path, Path>();
+        var modPaths = new HashSet<Path>();
+        for (var container : mods) {
+            var roots = container.getRootPaths();
+            for (var i = 0; i < roots.size(); i++) {
+                outputs.put(roots.get(i), directory.resolve(container.getMetadata().getId() + (i == 0 ? "" : "-" + i) + ".jar"));
+            }
+            if (container.getOrigin().getKind() == ModOrigin.Kind.PATH) {
+                container.getOrigin().getPaths().forEach(path -> modPaths.add(path.toAbsolutePath().normalize()));
             }
         }
 
-        var pending = new LinkedHashMap<Path, Path>();
-        intermediary.forEach((input, output) -> {
-            if (!Files.isRegularFile(output)) {
-                pending.put(input, output);
-            }
-        });
-
         var libraries = new ArrayList<Path>();
         for (var path : FabricLauncherBase.getLauncher().getClassPath()) {
-            if (!sources.contains(path.toAbsolutePath()) && Files.exists(path)) {
+            if (path.getFileSystem() == FileSystems.getDefault() && !modPaths.contains(path.toAbsolutePath().normalize()) && Files.exists(path)) {
                 libraries.add(path);
             }
         }
 
-        if (!pending.isEmpty()) {
-            TineRemapper.run(mappings, INTERMEDIARY, NAMED, pending, libraries, false);
+        if (!Files.exists(directory.resolve(COMPLETE_MARKER))) {
+            TridentLogger.info("Remapping {} mod(s) to named for the Tine class hierarchy, once for this set of mods", outputs.size());
+            TineRemapper.run(mappings, INTERMEDIARY, NAMED, outputs, libraries, false);
+            Files.writeString(directory.resolve(COMPLETE_MARKER), modSet);
         }
 
-        var current = new HashSet<Path>();
-        intermediary.values().forEach(output -> current.add(output.toAbsolutePath().normalize()));
-        TineRemapper.prune(cache.resolve("classpath"), current, 0);
+        try (var sets = Files.list(directory.getParent())) {
+            for (var set : sets.toList()) {
+                if (!set.equals(directory)) {
+                    TineRemapper.deleteQuietly(set);
+                }
+            }
+        }
 
-        var classpath = new ArrayList<>(intermediary.values());
+        var classpath = new ArrayList<>(outputs.values());
         classpath.addAll(libraries);
         return classpath;
+    }
+
+    /**
+     * Deletes a file or a folder and everything in it. Failures are logged at debug level.
+     *
+     * @param path the file or folder
+     */
+    private static void deleteQuietly(Path path) {
+        try (var walk = Files.walk(path)) {
+            for (var file : walk.sorted(Comparator.reverseOrder()).toList()) {
+                Files.deleteIfExists(file);
+            }
+        } catch (IOException | RuntimeException e) {
+            TridentLogger.debug("Failed to delete the cached remap output {}: {}", path, e.toString());
+        }
     }
 
     /**
@@ -413,21 +539,38 @@ final class TineRemapper {
     }
 
     /**
-     * Gets the cache key of a jar. It is the SHA-256 of {@link #FORMAT}, the Minecraft version, the Atlantis version
-     * and the jar contents.
+     * Gets the cache key of a remapped Tine jar. It is the SHA-256 of {@link #FORMAT}, the Minecraft version, the
+     * Atlantis version, the set of mods, the jar contents and the contents of the jars of its Tine dependencies, so a
+     * change to any of them remaps the Tine again.
      *
      * @param jar the jar
      * @param minecraft the Minecraft version
+     * @param modSet the IDs and versions of the mods, from {@link #modSet(List)}
+     * @param dependencies the jars of the Tine dependencies
      * @return the hash as lowercase hex
-     * @throws IOException if the jar cannot be read
+     * @throws IOException if a jar cannot be read
      */
-    private static String sha256(Path jar, String minecraft) throws IOException {
+    private static String sha256(Path jar, String minecraft, String modSet, List<Path> dependencies) throws IOException {
         var digest = TineRemapper.digest("SHA-256");
-        digest.update((FORMAT + ":" + minecraft + ":" + Atlantis.VERSION + ":").getBytes(StandardCharsets.UTF_8));
-        try (var input = new DigestInputStream(Files.newInputStream(jar), digest)) {
-            input.transferTo(OutputStream.nullOutputStream());
+        digest.update((FORMAT + ":" + minecraft + ":" + Atlantis.VERSION + ":" + modSet + ":").getBytes(StandardCharsets.UTF_8));
+        for (var path : TineRemapper.prepend(jar, dependencies)) {
+            try (var input = new DigestInputStream(Files.newInputStream(path), digest)) {
+                input.transferTo(OutputStream.nullOutputStream());
+            }
         }
         return HexFormat.of().formatHex(digest.digest());
+    }
+
+    /**
+     * @param first the first element
+     * @param rest the other elements
+     * @return a new list with the first element followed by the others
+     */
+    private static List<Path> prepend(Path first, List<Path> rest) {
+        var list = new ArrayList<Path>(rest.size() + 1);
+        list.add(first);
+        list.addAll(rest);
+        return list;
     }
 
     /**
