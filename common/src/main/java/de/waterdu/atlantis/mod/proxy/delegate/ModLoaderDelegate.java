@@ -347,6 +347,25 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     }
 
     /**
+     * Places the block as the player. It fires {@link UEvent#BLOCK_PLACE} first, and does not place the block if a
+     * listener cancels it. On NeoForge, the block place event fires after the block is set, so that its listeners see
+     * the new block, and the old block is restored if a listener cancels it.
+     *
+     * @param player the player that places the block
+     * @param pos the position of the block
+     * @param state the block state to place
+     * @param flags the update flags of {@code Level.setBlock}
+     * @return {@code true} if the block was placed
+     */
+    default boolean placeBlock(ServerPlayer player, BlockPos pos, BlockState state, int flags) {
+        if (!this.canPlaceBlock(player, pos)) {
+            return false;
+        }
+        player.serverLevel().setBlock(pos, state, flags);
+        return true;
+    }
+
+    /**
      * Fires {@link UEvent#BLOCK_PLACE} and the loader's block place event, if the loader has one.
      *
      * @param player the player that places the block

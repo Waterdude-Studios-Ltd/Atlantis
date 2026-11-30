@@ -394,6 +394,32 @@ public class NeoForgeProxy implements ModLoaderDelegate {
     }
 
     /**
+     * Fires {@link de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent#BLOCK_PLACE}, sets the block, then posts
+     * {@link BlockEvent.EntityPlaceEvent} on {@link NeoForge#EVENT_BUS}, as a player placement does, so that the
+     * listeners see the new block. If a listener cancels the event, the old block is restored.
+     *
+     * @param player the player that places the block
+     * @param pos the position of the block
+     * @param state the block state to place
+     * @param flags the update flags of {@code Level.setBlock}
+     * @return {@code true} if the block was placed
+     */
+    @Override
+    public boolean placeBlock(ServerPlayer player, BlockPos pos, BlockState state, int flags) {
+        if (Mods.events().emitBlockPlace(player, pos).cancelled()) {
+            return false;
+        }
+        var level = player.serverLevel();
+        var snapshot = BlockSnapshot.create(level.dimension(), level, pos, flags);
+        level.setBlock(pos, state, flags);
+        if (EventHooks.onBlockPlace(player, snapshot, Direction.UP)) {
+            snapshot.restore(flags);
+            return false;
+        }
+        return true;
+    }
+
+    /**
      * Fires {@link de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent#BLOCK_PLACE}, then the NeoForge block place
      * event for the block at the position, placed against the upward face.
      *

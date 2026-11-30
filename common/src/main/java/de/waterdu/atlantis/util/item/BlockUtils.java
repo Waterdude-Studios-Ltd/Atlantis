@@ -91,7 +91,8 @@ public final class BlockUtils {
      * Places the block as the player. This sends the change to clients but does not update neighbor blocks.
      *
      * @param ifAir places the block only if the position contains air
-     * @param ignoreChecks skips {@link #canPlaceBlock}. The loader place event still fires.
+     * @param ignoreChecks skips {@link #canPlaceBlock}. The place events still fire, through
+     *     {@code ModLoaderDelegate.placeBlock}.
      * @return {@code true} if the block was placed. Always {@code false} if the player is not a {@link ServerPlayer}.
      */
     public static boolean setBlock(Player player, BlockPos pos, BlockState state, boolean ifAir, boolean ignoreChecks) {
@@ -103,11 +104,7 @@ public final class BlockUtils {
                 }
             }
             if (ignoreChecks || BlockUtils.canPlaceBlock(player, pos)) {
-                if (!Mods.modLoader().canPlaceBlock(serverPlayer, pos)) {
-                    return false;
-                }
-                level.setBlock(pos, state, 2);
-                return true;
+                return Mods.modLoader().placeBlock(serverPlayer, pos, state, 2);
             }
         }
         return false;
