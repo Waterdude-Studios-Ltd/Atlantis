@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 /**
@@ -30,17 +31,16 @@ public abstract class ArgumentCommand {
     private static final String ARGUMENTS = "arguments";
 
     /**
-     * Registers the command with every dispatcher that Atlantis builds, and with the live dispatcher after the server
-     * has started.
+     * Registers the command with every dispatcher that Atlantis builds. After the server has started, when the config
+     * that names the command is loaded, the command is built again on the live dispatcher with
+     * {@link CommandRegistry#refresh}, so the names of the first build are removed and a Tine teardown removes the
+     * nodes of both builds.
      */
     public void register() {
-        CommandRegistry.register(this::register);
+        Consumer<CommandDispatcher<CommandSourceStack>> registrant = this::register;
+        CommandRegistry.register(registrant);
         Mods.modLoader().event(UEvent.SERVER_STARTED).listen(payload -> {
-            var server = payload.server();
-            if (server != null) {
-                this.register(server.getCommands().getDispatcher());
-                server.getPlayerList().getPlayers().forEach(player -> server.getCommands().sendCommands(player));
-            }
+            CommandRegistry.refresh(registrant);
             return InteractionResult.PASS;
         });
     }
