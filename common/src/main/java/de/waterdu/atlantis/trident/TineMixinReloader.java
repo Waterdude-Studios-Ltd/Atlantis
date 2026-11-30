@@ -308,6 +308,22 @@ public final class TineMixinReloader {
     }
 
     /**
+     * Checks if Mixin applied mixins to the class when it loaded, for example a Tine class that another Tine targets
+     * on Fabric.
+     *
+     * @param className the binary name of the class
+     * @return {@code true} if mixins were applied to the class
+     */
+    public static boolean hasAppliedMixins(String className) {
+        try {
+            var info = ClassInfo.fromCache(className.replace('.', '/'));
+            return info != null && !info.getAppliedMixins().isEmpty();
+        } catch (RuntimeException | LinkageError e) {
+            return false;
+        }
+    }
+
+    /**
      * Checks if Mixin has seen a config with the name. Mixin keeps every name that it registered, also of configs that
      * failed later, and refuses to register a name again.
      *
