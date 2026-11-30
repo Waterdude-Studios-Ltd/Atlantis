@@ -26,6 +26,7 @@ import de.waterdu.atlantis.ui.test.TestPage;
 import de.waterdu.atlantis.util.concurrency.Concurrency;
 import de.waterdu.atlantis.util.config.Key;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import de.waterdu.atlantis.util.level.LevelUtils;
 import de.waterdu.atlantis.util.server.BrigadierUtils;
 import de.waterdu.atlantis.util.server.CommandRegistry;
 import de.waterdu.atlantis.util.server.CommandUtils;
@@ -51,6 +52,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -329,8 +331,14 @@ public class AtlantisCommand {
                                     MessageUtils.send(AtlantisCommand.PREFIX.append(ChatFormatting.RED + "There is no level " + ChatFormatting.WHITE + key.location() + ChatFormatting.RED + " that players can enter!"), context.getSource());
                                     return -1;
                                 }
-                                entity.teleportTo(level, entity.getX(), entity.getY(), entity.getZ(), entity.getYRot(), entity.getXRot());
-                                MessageUtils.send(AtlantisCommand.PREFIX.append(ChatFormatting.GRAY + "Teleported to " + ChatFormatting.WHITE + level.dimension().location() + ChatFormatting.GRAY + "."), context.getSource());
+                                var safe = AtlantisCommand.gotoTarget(level, entity.blockPosition());
+                                var target = safe == null ? LevelUtils.clampToLevel(level, entity.blockPosition()) : safe;
+                                boolean sameColumn = target.getX() == entity.getBlockX() && target.getZ() == entity.getBlockZ();
+                                double x = sameColumn ? entity.getX() : target.getX() + 0.5;
+                                double z = sameColumn ? entity.getZ() : target.getZ() + 0.5;
+                                entity.teleportTo(level, x, target.getY(), z, entity.getYRot(), entity.getXRot());
+                                var message = ChatFormatting.GRAY + "Teleported to " + ChatFormatting.WHITE + level.dimension().location() + ChatFormatting.GRAY;
+                                MessageUtils.send(AtlantisCommand.PREFIX.append(message + (safe == null ? ", but no safe position was found." : ".")), context.getSource());
                                 return 0;
                             }
                             return -1;
@@ -341,6 +349,19 @@ public class AtlantisCommand {
         root.then(RuntimeLevelCommand.build());
 
         dispatcher.register(root);
+    }
+
+    /**
+     * Finds where {@code /atlantis goto} puts a player: a safe position in the column of the player, else a safe
+     * position in the column of the spawn of the level.
+     *
+     * @param level the target level
+     * @param from the block position of the player
+     * @return the position of the feet of the player, or {@code null} if neither column has a safe position
+     */
+    private static @Nullable BlockPos gotoTarget(ServerLevel level, BlockPos from) {
+        var safe = LevelUtils.safeStandingPosition(level, from);
+        return safe != null ? safe : LevelUtils.safeStandingPosition(level, level.getSharedSpawnPos());
     }
 
     /**
