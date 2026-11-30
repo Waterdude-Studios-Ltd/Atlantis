@@ -281,8 +281,8 @@ public final class RuntimeLevels {
 
     /**
      * Changes the saved data of a player who logs in, if the player logged out in a removed runtime level. The saved
-     * level becomes the overworld and the player is moved to the world spawn. A respawn point in a removed runtime
-     * level is cleared.
+     * level becomes the overworld and the player is moved to the world spawn, without the vehicle it rode. A respawn
+     * point in a removed runtime level is cleared.
      *
      * @param player the player who logs in, with its saved data already loaded
      * @param saved the saved data of the player
@@ -310,6 +310,7 @@ public final class RuntimeLevels {
         player.moveTo(target.position(), target.yRot(), target.xRot());
         var changed = saved.get().copy();
         changed.putString("Dimension", Level.OVERWORLD.location().toString());
+        changed.remove("RootVehicle");
         AtlantisLogger.info("{} logged out in the removed runtime level {} and logs in at the world spawn", player.getScoreboardName(), location);
         return Optional.of(changed);
     }
