@@ -195,6 +195,8 @@ val generateBuildInfo = tasks.register("generateBuildInfo") {
     val name = commonMod.name
     val version = commonMod.version
     val output = layout.buildDirectory.dir("generated/sources/buildInfo/java")
+    inputs.property("id", id)
+    inputs.property("name", name)
     inputs.property("version", version)
     outputs.dir(output)
     doLast {
