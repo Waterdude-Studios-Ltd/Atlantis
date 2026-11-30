@@ -4,6 +4,7 @@
   "package": "de.waterdu.atlantis.mixin",
   "compatibilityLevel": "JAVA_${javaVersion}",
   "mixins": [
+    "neoforge.MixinNeoForgeLootTable",
     "neoforge.MixinNeoForgeMinecraftServer"
   ],
   "client": [],
