@@ -112,6 +112,22 @@ class FlatfileTest {
     class SingleFile {
 
         /**
+         * Checks that an AON config whose path ends in {@code .json} keeps its own file after a read and a write. The
+         * migration from an old JSON file must not take the config file for the old file and delete it.
+         */
+        @Test
+        void anAonConfigWithAJsonPathKeepsItsFile() {
+            var config = StorageTestConfigs.registerAon(ConfigFixtures.SampleConfiguration.class, "selfref.json", new Flatfile());
+            var file = modDir().resolve("selfref.json");
+
+            assertThat(await(config.write())).isTrue();
+            assertThat(await(config.read())).isTrue();
+            assertThat(await(config.write())).isTrue();
+
+            assertThat(file).exists();
+        }
+
+        /**
          * Checks that a write puts the configuration in its file as JSON.
          */
         @Test
