@@ -11,6 +11,7 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -28,7 +29,8 @@ final class TineMixins {
 
     /**
      * Adds the mixin configs of the Tines, decorates each config with the ID of its Tine, and makes Mixin select
-     * them. If two Tines declare the same config, only the first one gets it.
+     * them. If two Tines declare the same config, only the first one gets it. A config whose name a mod already
+     * registered is skipped with an error that names the mod, and the other configs still apply.
      *
      * @param tines the Tines in load order
      */
@@ -47,34 +49,79 @@ final class TineMixins {
             return;
         }
 
-        owners.keySet().forEach(Mixins::addConfiguration);
+        var existing = TineMixins.existingConfigs();
+        owners.entrySet().removeIf(entry -> {
+            if (!existing.containsKey(entry.getKey())) {
+                return false;
+            }
+            TridentLogger.error("Skipping mixin config {} of Tine {}, the mod {} already registers a mixin config with that name", entry.getKey(), entry.getValue(), existing.get(entry.getKey()));
+            return true;
+        });
 
-        try {
-            TineMixins.decorate(owners);
-        } catch (Throwable e) {
-            TridentLogger.error("Failed to access Mixin's configs, Tine mixins only apply if no other mixin has been applied yet", e);
+        if (owners.isEmpty()) {
             return;
         }
+
+        owners.keySet().forEach(Mixins::addConfiguration);
+        TineMixins.decorate(owners);
 
         TridentLogger.info("Applying {} Tine mixin config(s): {}", owners.size(), String.join(", ", owners.keySet()));
         TineMixins.select();
     }
 
     /**
+     * Lists the mixin configs that are already registered, with the mod that registered each one.
+     *
+     * @return the owning mod of each config name, or {@code another mod} if the config names none
+     */
+    private static Map<String, String> existingConfigs() {
+        var existing = new HashMap<String, String>();
+        for (Object handle : Mixins.getConfigs()) {
+            try {
+                var config = TineMixins.configOf(handle);
+                var owner = config.hasDecoration(MOD_ID_DECORATION) ? String.valueOf((Object) config.getDecoration(MOD_ID_DECORATION)) : "another mod";
+                existing.put(config.getName(), owner);
+            } catch (Throwable e) {
+                TridentLogger.debug("Failed to read a registered mixin config: {}", e.toString());
+            }
+        }
+        return existing;
+    }
+
+    /**
+     * Gets the config of a Mixin config handle.
+     *
+     * @param handle the handle from {@link Mixins#getConfigs()}
+     * @return the config
+     * @throws Throwable if the config of the handle cannot be read
+     */
+    private static IMixinConfig configOf(Object handle) throws Throwable {
+        var type = handle.getClass();
+        return (IMixinConfig) TineMixins.lookup(type).findVirtual(type, "getConfig", MethodType.methodType(IMixinConfig.class)).invoke(handle);
+    }
+
+    /**
      * Decorates each Mixin config of a Tine with the {@code fabric-modId} of its Tine. It logs an error for each
-     * config that it does not find.
+     * config that it does not find or cannot decorate, and goes on with the others.
      *
      * @param owners the IDs of the owning Tines, by config name
-     * @throws Throwable if the config of a Mixin handle cannot be read
      */
-    static void decorate(Map<String, String> owners) throws Throwable {
+    static void decorate(Map<String, String> owners) {
         var found = new HashSet<String>();
         for (Object handle : Mixins.getConfigs()) {
-            var type = handle.getClass();
-            var config = (IMixinConfig) TineMixins.lookup(type).findVirtual(type, "getConfig", MethodType.methodType(IMixinConfig.class)).invoke(handle);
-            var owner = owners.get(config.getName());
-            if (owner != null && found.add(config.getName())) {
-                config.decorate(MOD_ID_DECORATION, owner);
+            String name = null;
+            try {
+                var config = TineMixins.configOf(handle);
+                name = config.getName();
+                var owner = owners.get(name);
+                if (owner != null && found.add(name)) {
+                    config.decorate(MOD_ID_DECORATION, owner);
+                }
+            } catch (Throwable e) {
+                if (name != null) {
+                    found.add(name);
+                }
+                TridentLogger.error("Failed to decorate the mixin config " + (name == null ? "of a Mixin handle" : name + " of Tine " + owners.get(name)), e);
             }
         }
 
