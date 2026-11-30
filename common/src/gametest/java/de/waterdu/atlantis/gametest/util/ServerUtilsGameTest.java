@@ -10,6 +10,7 @@ import de.waterdu.atlantis.util.concurrency.Concurrency;
 import de.waterdu.atlantis.util.concurrency.Task;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.network.NetworkUtils;
+import de.waterdu.atlantis.util.server.Command;
 import de.waterdu.atlantis.util.server.ServerUtils;
 import de.waterdu.atlantis.util.text.MessageUtils;
 import net.minecraft.core.registries.Registries;
@@ -553,5 +554,39 @@ public final class ServerUtilsGameTest {
     private static boolean receivedChat(ServerPlayer player, String text) {
         return GameTestConnections.sent(player).stream()
                 .anyMatch(packet -> packet instanceof ClientboundSystemChatPacket chat && !chat.overlay() && chat.content().getString().equals(text));
+    }
+
+    /**
+     * Checks that the selectors of a {@link Command} resolve from the player as {@code @s}, that a placeholder value
+     * that looks like a selector stays text, and that a selector that fails skips the command.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void commandSelectorsUseThePlayerAndNotPlaceholderValues(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var name = player.getName().getString();
+
+        var self = Command.of("say @s").prepareContext().source(player).defer();
+        var injected = Command.of("say %target%").prepareContext().source(player).placeholder("target", "@a").defer();
+        var failed = Command.of("say @s[type=minecraft:pig,type=minecraft:cow]").prepareContext().source(player).defer();
+
+        helper.assertValueEqual(self.commands(), List.of("say " + name), "commands of @s");
+        helper.assertValueEqual(injected.commands(), List.of("say @a"), "commands of a placeholder value");
+        helper.assertTrue(failed.commands().isEmpty(), "a failed selector still made " + failed.commands());
+        helper.succeed();
+    }
+
+    /**
+     * Checks that {@link ServerUtils#performCommand} runs commands through the server's command path, so that
+     * {@code execute if function} runs instead of throwing an {@link UnsupportedOperationException}.
+     *
+     * @param helper the GameTest helper
+     * @throws CommandSyntaxException if the command does not parse
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void performCommandRunsFunctionCommands(GameTestHelper helper) throws CommandSyntaxException {
+        helper.assertValueEqual(ServerUtils.performCommand("execute if function atlantis_test:missing"), 0, "result of a missing function");
+        helper.succeed();
     }
 }
