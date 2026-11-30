@@ -14,6 +14,19 @@ import java.util.function.Supplier;
 public class PluginClass<T> {
 
     private static final Map<String, PluginClass<?>> CACHE = new ConcurrentHashMap<>();
+    private static final ClassValue<PluginClass<?>> BY_CLASS = new ClassValue<>() {
+
+        /**
+         * Creates the wrapper of a class that has none yet.
+         *
+         * @param type the class
+         * @return the new wrapper
+         */
+        @Override
+        protected PluginClass<?> computeValue(Class<?> type) {
+            return new PluginClass<>(type.getName(), type);
+        }
+    };
 
     private final String name;
     private final Class<T> clazz;
@@ -33,9 +46,42 @@ public class PluginClass<T> {
     }
 
     /**
+     * Wraps the class without a global cache. Its methods and fields are cached in the wrapper.
+     *
+     * @param name the name of the class, used in error messages
+     * @param clazz the class
+     * @param <T> the type of the class
+     * @return a new wrapper of the class
+     */
+    public static <T> PluginClass<T> wrap(String name, Class<T> clazz) {
+        return new PluginClass<>(name, clazz);
+    }
+
+    /**
+     * Gets the wrapper of the class from a cache that is keyed by the class itself, so a reloaded class with the same
+     * name gets its own wrapper.
+     *
+     * @param clazz the class
+     * @param <T> the type of the class
+     * @return the wrapper of the class
+     */
+    @SuppressWarnings("unchecked")
+    public static <T> PluginClass<T> forClass(Class<T> clazz) {
+        return (PluginClass<T>) BY_CLASS.get(clazz);
+    }
+
+    /**
+     * Gets the class from a global cache that is keyed by name.
+     *
      * @param name the key of a global cache. Later calls with the same name return the cached class and do not call the
      *     supplier.
+     * @param clazz gives the class on the first call
+     * @param <T> the type of the class
+     * @return the cached class
+     * @deprecated the cache is keyed by name, so a reloaded plugin, or two plugins that shade a class with the same
+     *     name, get the wrong class. Use {@link #wrap(String, Class)}.
      */
+    @Deprecated
     @SuppressWarnings("unchecked")
     public static <T> PluginClass<T> of(String name, Supplier<Class<T>> clazz) {
         return (PluginClass<T>) CACHE.computeIfAbsent(name, it -> new PluginClass<>(it, clazz.get()));
@@ -58,7 +104,7 @@ public class PluginClass<T> {
      */
     @SuppressWarnings("unchecked")
     public <U> PluginMethod<U> method(String method, Supplier<Method> supplier) {
-        return (PluginMethod<U>) this.methods.computeIfAbsent(method, it -> PluginMethod.of(this.name + "#" + it, supplier));
+        return (PluginMethod<U>) this.methods.computeIfAbsent(method, it -> PluginMethod.wrap(this.name + "#" + it, supplier.get()));
     }
 
     /**
@@ -71,6 +117,6 @@ public class PluginClass<T> {
      */
     @SuppressWarnings("unchecked")
     public <U> PluginField<U> field(String field, Supplier<Field> supplier) {
-        return (PluginField<U>) this.fields.computeIfAbsent(field, it -> PluginField.of(this.name + "#" + it, supplier));
+        return (PluginField<U>) this.fields.computeIfAbsent(field, it -> PluginField.wrap(this.name + "#" + it, supplier.get()));
     }
 }
