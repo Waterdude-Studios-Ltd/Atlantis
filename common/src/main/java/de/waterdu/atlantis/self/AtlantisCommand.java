@@ -54,6 +54,7 @@ import net.minecraft.world.entity.Entity;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -132,10 +133,19 @@ public class AtlantisCommand {
         root.then(Commands.literal("reload")
                 .requires(CommandUtils.ANY_ADMIN_PREDICATE)
                 .executes(context -> {
-                    Atlantis.CONFIG.load(Settings.class);
-                    Atlantis.CONFIG.load(AtlantisPermissionGroup.class);
-                    Atlantis.CONFIG.load(Decorations.class);
-                    MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.GREEN + "Reloaded Atlantis configuration, permissions, and decorations."), context);
+                    var source = context.getSource();
+                    CompletableFuture.allOf(
+                            Atlantis.CONFIG.config(Settings.class).read(),
+                            Atlantis.CONFIG.config(AtlantisPermissionGroup.class).read(),
+                            Atlantis.CONFIG.config(Decorations.class).read()
+                    ).whenCompleteAsync((done, error) -> {
+                        if (error != null) {
+                            MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.RED + "Failed to reload the Atlantis configuration. See the log!"), source);
+                            return;
+                        }
+                        Permissions.rebindGroups();
+                        MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.GREEN + "Reloaded the Atlantis configuration, permissions and decorations."), source);
+                    }, source.getServer());
                     return 0;
                 })
         );
