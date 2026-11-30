@@ -88,8 +88,10 @@ public final class TridentClassLoader extends ClassLoader {
     }
 
     /**
-     * Sets the source of a Tine to its current generation. It also removes the sources of the paths of the source
-     * that {@link #install} added. If the Tine has no source yet, it is added after the other Tines.
+     * Sets the source of a Tine to its current generation. A dev Tine is served from the snapshot of its generation,
+     * so that classes that load later get the bytes that Trident checked, not newer files from disk. It also removes
+     * the sources of the paths of the source that {@link #install} added. If the Tine has no source yet, it is added
+     * after the other Tines.
      *
      * @param container the Tine with its current generation
      */
@@ -99,7 +101,7 @@ public final class TridentClassLoader extends ClassLoader {
             for (var path : container.source().paths()) {
                 updated.remove(PATH_KEY + path);
             }
-            updated.put(container.id(), container.source());
+            updated.put(container.id(), container.source().snapshot());
             this.sources = Collections.unmodifiableMap(updated);
         }
     }

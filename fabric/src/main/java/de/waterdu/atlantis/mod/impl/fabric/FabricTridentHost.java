@@ -87,7 +87,8 @@ public class FabricTridentHost implements TridentHost {
      * Adds the Tines to the Knot class path. Knot can only add paths and the first path wins, so each jar is extracted
      * to the {@value Trident#LIVE_CLASSES} directory next to it, and that directory is added instead. Trident passes
      * jars that are already prepared and copied to the live directory of their Tine. Directories, such as those of
-     * the dev Tine, are added as they are. A path is added only once.
+     * the dev Tine, are not added: {@link #updateClassSource} copies the snapshot of their generation to the live
+     * directory of the Tine, so that Knot never reads newer files than Trident checked. A path is added only once.
      *
      * @param jars the jars and directories of the Tines
      * @return the class loader of Atlantis, which now also loads the Tine classes
@@ -96,11 +97,11 @@ public class FabricTridentHost implements TridentHost {
     public ClassLoader addToClassPath(List<Path> jars) {
         var launcher = FabricLauncherBase.getLauncher();
         for (var path : jars) {
-            var entry = path;
-            if (!Files.isDirectory(path)) {
-                entry = path.resolveSibling(Trident.LIVE_CLASSES);
-                TineSource.of(List.of(path), 1).syncTo(entry);
+            if (Files.isDirectory(path)) {
+                continue;
             }
+            var entry = path.resolveSibling(Trident.LIVE_CLASSES);
+            TineSource.of(List.of(path), 1).syncTo(entry);
             if (CLASS_PATH.add(entry.toAbsolutePath().normalize())) {
                 launcher.addToClassPath(entry);
             }
@@ -121,24 +122,24 @@ public class FabricTridentHost implements TridentHost {
 
     /**
      * Rewrites the {@value Trident#LIVE_CLASSES} directory of the Tine with the bytes of its current generation, so
-     * Knot loads the new bytes for classes that are not loaded yet. Files of removed entries are deleted. A Tine that
-     * loads from directories, such as the dev Tine, is left alone, because Knot reads those directories directly.
+     * Knot loads the new bytes for classes that are not loaded yet. Files of removed entries are deleted. A dev Tine
+     * is written from the snapshot of its generation, and its directory is added to Knot the first time.
      *
      * @param container the Tine with its new generation
      */
     @Override
     public void updateClassSource(TineContainer container) {
-        var source = container.source();
-        if (source.isLive()) {
-            return;
+        var directory = Trident.liveDirectory(this.configDir(), container.id()).resolve(Trident.LIVE_CLASSES);
+        container.source().snapshot().syncTo(directory);
+        if (CLASS_PATH.add(directory.toAbsolutePath().normalize())) {
+            FabricLauncherBase.getLauncher().addToClassPath(directory);
         }
-        source.syncTo(Trident.liveDirectory(this.configDir(), container.id()).resolve(Trident.LIVE_CLASSES));
     }
 
     /**
      * Writes the resource to the {@value #ALIASES} directory of the Tine, and adds that directory to Knot the first
-     * time. Knot reads the dev Tine directories directly, so a generation name cannot go into the
-     * {@value Trident#LIVE_CLASSES} directory alone.
+     * time. Each update of the {@value Trident#LIVE_CLASSES} directory deletes the files that are not entries of the
+     * source, so a generation name cannot go there.
      *
      * @param tineId the ID of the Tine
      * @param name the new name of the resource

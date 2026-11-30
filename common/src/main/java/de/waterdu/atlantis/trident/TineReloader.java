@@ -23,8 +23,10 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -62,6 +64,10 @@ public final class TineReloader {
     private static final Map<String, Result> LAST_RESULTS = new ConcurrentHashMap<>();
     private static final Map<String, Map<String, String>> CONFIG_NAMES = new ConcurrentHashMap<>();
     private static final Map<String, Unloaded> UNLOADED = new ConcurrentHashMap<>();
+    private static final Set<String> USED_CONFIG_NAMES = ConcurrentHashMap.newKeySet();
+    private static final Map<String, Map<String, byte[]>> STALE = new ConcurrentHashMap<>();
+    private static final Map<String, Object> KEPT_STATES = new ConcurrentHashMap<>();
+    private static final Set<CompletableFuture<Result>> SERVER_STEPS = ConcurrentHashMap.newKeySet();
 
     private static volatile Phase phase = Phase.STOPPED;
     private static CompletableFuture<?> queue = CompletableFuture.completedFuture(null);
@@ -79,6 +85,10 @@ public final class TineReloader {
         LAST_RESULTS.clear();
         CONFIG_NAMES.clear();
         UNLOADED.clear();
+        USED_CONFIG_NAMES.clear();
+        STALE.clear();
+        KEPT_STATES.clear();
+        SERVER_STEPS.clear();
         phase = Phase.STOPPED;
         synchronized (QUEUE_LOCK) {
             queue = CompletableFuture.completedFuture(null);
@@ -124,6 +134,18 @@ public final class TineReloader {
     }
 
     /**
+     * Fails the changes whose server-thread step can no longer run, because the server stopped, so that the queue
+     * does not wait on them.
+     */
+    public static void onServerStopped() {
+        phase = Phase.STOPPED;
+        for (var step : List.copyOf(SERVER_STEPS)) {
+            step.completeExceptionally(new Refused("The server stopped before the change was applied"));
+        }
+        SERVER_STEPS.clear();
+    }
+
+    /**
      * @param id the ID of the Tine
      * @return the state of the Tine. A loaded Tine that no change has touched is {@link State#LOADED}.
      */
@@ -151,16 +173,24 @@ public final class TineReloader {
             var current = TineReloader.requireLoaded(id);
             TineReloader.requireHotswapEnabled();
             var next = TineReloader.scanNext(current);
+            var problems = Trident.validateReplacement(next.metadata());
+            if (!problems.isEmpty()) {
+                throw new Refused("Cannot hotswap Tine " + id + ": " + String.join("; ", problems));
+            }
             var change = TineReloader.prepare(current, next);
             return () -> {
                 var log = new Log();
-                if (change.isEmpty()) {
-                    TineReloader.replace(current, next);
-                    return log.success("No class of Tine " + id + " changed");
+                var transaction = new Transaction(id);
+                try {
+                    TineReloader.applyCode(current, next, change, log, transaction);
+                } catch (RuntimeException e) {
+                    transaction.rollback(log);
+                    throw e;
                 }
-                TineReloader.applyCode(current, next, change, log);
                 TineReloader.replace(current, next);
-                return log.success("Hotswapped Tine " + id + ": " + change.summary());
+                return change.isEmpty()
+                        ? log.success("No class of Tine " + id + " changed")
+                        : log.success("Hotswapped Tine " + id + ": " + change.summary());
             };
         });
     }
@@ -211,9 +241,11 @@ public final class TineReloader {
             return () -> {
                 var log = new Log();
                 var states = TineReloader.teardownAll(ids, log);
+                var transaction = new Transaction(id);
                 try {
-                    TineReloader.applyCode(current, next, change, log);
+                    TineReloader.applyCode(current, next, change, log, transaction);
                 } catch (RuntimeException e) {
+                    transaction.rollback(log);
                     log.add("Reload failed, set up again on the old code: " + e.getMessage());
                     TineReloader.initAll(ids, states, log);
                     CommandRegistry.resendCommands();
@@ -247,15 +279,17 @@ public final class TineReloader {
             var change = unloaded == null ? null : TineReloader.prepare(unloaded.container(), container, unloaded.configs());
             return () -> {
                 var log = new Log();
+                var transaction = new Transaction(container.id());
                 Trident.addToClassPath(container);
                 Trident.add(container);
                 try {
                     if (unloaded == null) {
-                        TineReloader.addMixinConfigs(container, log);
+                        TineReloader.addMixinConfigs(container, log, transaction);
                     } else {
-                        TineReloader.applyCode(unloaded.container(), container, change, log);
+                        TineReloader.applyCode(unloaded.container(), container, change, log, transaction);
                     }
                 } catch (RuntimeException e) {
+                    transaction.rollback(log);
                     Trident.remove(container.id());
                     Trident.host().ifPresent(host -> host.removeClassSource(container.id()));
                     if (unloaded == null) {
@@ -275,7 +309,8 @@ public final class TineReloader {
     }
 
     /**
-     * Tears the Tine down and removes it. Its classes stay defined but unused.
+     * Tears the Tine down and removes it. Its classes stay defined but unused. If mixin configs of the Tine stay
+     * applied to loaded targets, its class source stays, so that their handlers can still load Tine classes.
      *
      * @param id the ID of the Tine
      * @return the result
@@ -294,7 +329,11 @@ public final class TineReloader {
                 TineReloader.teardown(current, log);
                 var configs = TineReloader.removeMixinConfigs(current, log);
                 Trident.remove(id);
-                Trident.host().ifPresent(host -> host.removeClassSource(id));
+                if (configs.isEmpty()) {
+                    Trident.host().ifPresent(host -> host.removeClassSource(id));
+                } else {
+                    log.add("The classes of Tine " + id + " stay loadable for its mixins that stay applied");
+                }
                 UNLOADED.put(id, new Unloaded(current, configs));
                 STATES.put(id, State.UNLOADED);
                 CommandRegistry.resendCommands();
@@ -335,7 +374,8 @@ public final class TineReloader {
     }
 
     /**
-     * Runs the step on the server thread between ticks, or at once if no server runs.
+     * Runs the step on the server thread between ticks, or at once if no server runs. If the server stops before the
+     * step runs, {@link #onServerStopped()} fails it.
      *
      * @param step the step
      * @return the result of the step
@@ -346,7 +386,12 @@ public final class TineReloader {
             return CompletableFuture.completedFuture(step.get());
         }
         var future = new CompletableFuture<Result>();
+        SERVER_STEPS.add(future);
+        future.whenComplete((result, error) -> SERVER_STEPS.remove(future));
         server.tell(new TickTask(server.getTickCount(), () -> {
+            if (future.isDone()) {
+                return;
+            }
             try {
                 future.complete(step.get());
             } catch (Throwable e) {
@@ -421,14 +466,20 @@ public final class TineReloader {
     }
 
     /**
-     * Reads the next generation of the Tine from its paths.
+     * Reads the next generation of the Tine from its paths. If the jar of the Tine is gone, it reads the one jar in
+     * the Tine folder whose {@code tine.json} has the ID of the Tine, for example after an update with a new file
+     * name.
      *
      * @param current the current generation
      * @return the next generation
      * @throws Refused if the paths are not a valid Tine or declare another ID
      */
     private static TineContainer scanNext(TineContainer current) {
-        var next = Trident.scanTine(current.paths()).orElseThrow(() -> new Refused("Tine " + current.id() + " could not be read, see the log"));
+        var paths = current.paths();
+        if (!current.source().isLive() && !paths.stream().allMatch(Files::isRegularFile)) {
+            paths = Trident.findJar(current.id()).map(List::of).orElse(paths);
+        }
+        var next = Trident.scanTine(paths).orElseThrow(() -> new Refused("Tine " + current.id() + " could not be read, see the log"));
         if (!next.id().equals(current.id())) {
             throw new Refused("The jar of Tine " + current.id() + " now declares the ID " + next.id());
         }
@@ -457,7 +508,9 @@ public final class TineReloader {
      * @throws Refused if the JVM does not allow a change
      */
     private static CodeChange prepare(TineContainer current, TineContainer next, List<String> registered) {
-        var diff = TineDiff.compute(current.source().snapshot().classBytes(), next.source().snapshot().classBytes());
+        var oldBytes = new HashMap<String, byte[]>(STALE.getOrDefault(current.id(), Map.of()));
+        oldBytes.putAll(current.source().snapshot().classBytes());
+        var diff = TineDiff.compute(oldBytes, next.source().snapshot().classBytes());
         var loaded = TineReloader.loadedClassNames();
         Predicate<String> isLoaded = loaded == null ? name -> true : loaded::contains;
         var plan = TineDiff.plan(diff, TridentInstrumentation.capabilities(), isLoaded);
@@ -476,7 +529,7 @@ public final class TineReloader {
         if (!refusals.isEmpty()) {
             throw new Refused("Cannot change Tine " + current.id() + ", nothing was changed. Restart the server, or fix these: " + String.join("; ", refusals));
         }
-        return new CodeChange(diff, plan, configs);
+        return new CodeChange(diff, plan, configs, Map.copyOf(oldBytes));
     }
 
     /**
@@ -562,80 +615,155 @@ public final class TineReloader {
 
     /**
      * Gives the class source the next generation, redefines the changed loaded classes, then applies the mixin
-     * changes. If a step fails, it puts the classes and the class source of the current generation back.
+     * changes. Each step records how to undo it in the transaction, and the caller rolls the transaction back if a step
+     * fails. After the class source changes, the loaded classes are read and checked again, so that a class that
+     * loaded since the preparation is redefined, or the change is refused.
      *
      * @param current the current generation
      * @param next the next generation
      * @param change the change to apply
      * @param log the log of the change
+     * @param transaction collects the undo steps
      */
-    private static void applyCode(TineContainer current, TineContainer next, CodeChange change, Log log) {
+    private static void applyCode(TineContainer current, TineContainer next, CodeChange change, Log log, Transaction transaction) {
         var host = Trident.host().orElseThrow(() -> new IllegalStateException("Trident has not discovered Tines"));
         Function<String, byte[]> retransform = host::retransformTarget;
+        var names = CONFIG_NAMES.computeIfAbsent(next.id(), __ -> new ConcurrentHashMap<>());
+        var savedNames = Map.copyOf(names);
+        transaction.onUndo(() -> {
+            names.clear();
+            names.putAll(savedNames);
+        });
+
+        transaction.onUndo(() -> host.updateClassSource(current));
         host.updateClassSource(next);
 
-        var classes = TineReloader.loadedClasses(change.plan().redefine());
-        var undo = new LinkedHashMap<Class<?>, byte[]>();
-        try {
-            if (!classes.isEmpty()) {
-                var definitions = new LinkedHashMap<Class<?>, byte[]>();
-                classes.forEach((name, clazz) -> {
-                    definitions.put(clazz, next.source().snapshot().classBytes(name).orElseThrow());
-                    current.source().snapshot().classBytes(name).ifPresent(bytes -> undo.put(clazz, bytes));
-                });
-                var result = TridentInstrumentation.redefine(definitions);
-                if (!result.success()) {
-                    throw new IllegalStateException(result.message(), result.error());
+        var plan = TineReloader.replan(current.id(), change);
+        var classes = TineReloader.loadedClasses(plan.redefine());
+        if (!classes.isEmpty()) {
+            var definitions = new LinkedHashMap<Class<?>, byte[]>();
+            var undo = new LinkedHashMap<Class<?>, byte[]>();
+            classes.forEach((name, clazz) -> {
+                definitions.put(clazz, next.source().snapshot().classBytes(name).orElseThrow());
+                var old = change.oldBytes().get(name);
+                if (old != null) {
+                    undo.put(clazz, old);
                 }
-                log.add("Redefined " + definitions.size() + " class(es)");
+            });
+            var result = TridentInstrumentation.redefine(definitions);
+            if (!result.success()) {
+                throw new IllegalStateException(result.message(), result.error());
             }
-
-            var configs = change.configs();
-            if (!configs.bodies().isEmpty()) {
-                var mixins = TineMixinReloader.reloadBodies(configs.bodies(), retransform);
-                mixins.apply();
-                log.add("Reloaded " + configs.bodies().size() + " mixin(s), retransformed " + mixins.targets().size() + " target(s)");
-            }
-
-            var names = CONFIG_NAMES.computeIfAbsent(next.id(), __ -> new ConcurrentHashMap<>());
-            for (var config : configs.replaced()) {
-                var live = names.getOrDefault(config, config);
-                var name = TineMixinReloader.generationName(config, next.generation());
-                TineReloader.publishConfig(host, next, config, name);
-                var replaced = TineMixinReloader.replaceConfig(next.id(), live, name, retransform);
-                replaced.apply();
-                names.put(config, name);
-                log.add("Replaced mixin config " + live + " with " + name + ", retransformed " + replaced.targets().size() + " target(s)");
-            }
-            for (var config : configs.added()) {
-                var name = TineMixinReloader.generationName(config, next.generation());
-                TineReloader.publishConfig(host, next, config, name);
-                var added = TineMixinReloader.addConfig(next.id(), name, retransform);
-                added.apply();
-                names.put(config, name);
-                log.add("Added mixin config " + name + ", retransformed " + added.targets().size() + " target(s)");
-            }
-            for (var config : configs.removed()) {
-                var live = names.getOrDefault(config, config);
-                var removed = TineMixinReloader.removeConfig(live, retransform);
-                removed.apply();
-                names.remove(config);
-                log.add("Removed mixin config " + live);
-            }
-        } catch (RuntimeException e) {
-            host.updateClassSource(current);
-            if (!undo.isEmpty()) {
-                var result = TridentInstrumentation.redefine(undo);
-                if (!result.success()) {
-                    TridentLogger.error("Failed to restore the classes of Tine " + current.id() + ", restart the server", result.error());
+            transaction.onUndo(() -> {
+                var restored = TridentInstrumentation.redefine(undo);
+                if (!restored.success()) {
+                    throw new IllegalStateException("Failed to restore the classes of Tine " + current.id() + ": " + restored.message(), restored.error());
                 }
-            }
-            throw e;
+            });
+            log.add("Redefined " + definitions.size() + " class(es)");
         }
 
-        if (!change.plan().stale().isEmpty()) {
-            log.add(change.plan().stale().size() + " removed class(es) stay loaded but unused");
+        var configs = change.configs();
+        if (!configs.bodies().isEmpty()) {
+            var mixins = TineMixinReloader.reloadBodies(configs.bodies(), retransform);
+            mixins.apply();
+            transaction.onUndo(() -> mixins.revert(retransform));
+            log.add("Reloaded " + configs.bodies().size() + " mixin(s), retransformed " + mixins.targets().size() + " target(s)");
         }
+
+        for (var config : configs.replaced()) {
+            var live = names.getOrDefault(config, config);
+            var name = TineReloader.nextConfigName(config);
+            TineReloader.publishConfig(host, next, config, name);
+            var replaced = TineMixinReloader.replaceConfig(next.id(), live, name, retransform);
+            replaced.apply();
+            transaction.onUndo(() -> replaced.revert(retransform));
+            names.put(config, name);
+            log.add("Replaced mixin config " + live + " with " + name + ", retransformed " + replaced.targets().size() + " target(s)");
+        }
+        for (var config : configs.added()) {
+            var name = TineReloader.nextConfigName(config);
+            TineReloader.publishConfig(host, next, config, name);
+            var added = TineMixinReloader.addConfig(next.id(), name, retransform);
+            added.apply();
+            transaction.onUndo(() -> added.revert(retransform));
+            names.put(config, name);
+            log.add("Added mixin config " + name + ", retransformed " + added.targets().size() + " target(s)");
+        }
+        for (var config : configs.removed()) {
+            var live = names.getOrDefault(config, config);
+            var removed = TineMixinReloader.removeConfig(live, retransform);
+            removed.apply();
+            transaction.onUndo(() -> removed.revert(retransform));
+            names.remove(config);
+            log.add("Removed mixin config " + live);
+        }
+
+        TineReloader.updateStale(current, next, plan, change);
+        if (!plan.stale().isEmpty()) {
+            log.add(plan.stale().size() + " removed class(es) stay loaded but unused");
+        }
+    }
+
+    /**
+     * Checks the classes again after the class source serves the next generation. A class that loaded since the
+     * preparation is now redefined, or the change is refused if the JVM does not allow its change.
+     *
+     * @param id the ID of the Tine
+     * @param change the prepared change
+     * @return the plan for the classes that are loaded now
+     * @throws Refused if the JVM does not allow the change of a class that loaded since the preparation
+     */
+    private static TineDiff.Plan replan(String id, CodeChange change) {
+        var loaded = TineReloader.loadedClassNames();
+        Predicate<String> isLoaded = loaded == null ? name -> true : loaded::contains;
+        var plan = TineDiff.plan(change.diff(), TridentInstrumentation.capabilities(), isLoaded);
+        if (!plan.allowed()) {
+            var refusals = new ArrayList<String>();
+            plan.refused().forEach(refusal -> refusals.add(refusal.name() + ": " + refusal.reason()));
+            throw new Refused("Cannot change Tine " + id + ", a class loaded while the change was prepared: " + String.join("; ", refusals));
+        }
+        return plan;
+    }
+
+    /**
+     * Records the bytes of the removed classes that stay loaded, so that a later generation that has them again
+     * redefines them, and forgets the classes that the next generation has again.
+     *
+     * @param current the current generation
+     * @param next the next generation
+     * @param plan the plan of the applied change
+     * @param change the applied change
+     */
+    private static void updateStale(TineContainer current, TineContainer next, TineDiff.Plan plan, CodeChange change) {
+        var stale = STALE.computeIfAbsent(current.id(), __ -> new ConcurrentHashMap<>());
+        for (var name : plan.stale()) {
+            var bytes = change.oldBytes().get(name);
+            if (bytes != null) {
+                stale.put(name, bytes);
+            }
+        }
+        stale.keySet().removeIf(name -> next.source().snapshot().classBytes(name).isPresent());
+    }
+
+    /**
+     * Gives a mixin config a name that Mixin has never registered. The first name is the resource name of the config.
+     * Later names have a serial number, such as {@code example.mixins.json@2}. A name is never given twice, because
+     * Mixin keeps every name it registered, also of a change that failed.
+     *
+     * @param config the resource name of the config
+     * @return the name to register the config under
+     */
+    private static String nextConfigName(String config) {
+        var base = TineMixinReloader.baseName(config);
+        var candidate = base;
+        var serial = 1;
+        while (USED_CONFIG_NAMES.contains(candidate) || TineMixinReloader.isNameUsed(candidate)) {
+            serial++;
+            candidate = TineMixinReloader.generationName(base, serial);
+        }
+        USED_CONFIG_NAMES.add(candidate);
+        return candidate;
     }
 
     /**
@@ -665,24 +793,28 @@ public final class TineReloader {
     }
 
     /**
-     * Adds the mixin configs of a Tine that loads at runtime.
+     * Adds the mixin configs of a Tine that loads at runtime. Each added config records its removal in the
+     * transaction, so that a failure of a later config removes the earlier ones.
      *
      * @param container the Tine
      * @param log the log of the change
+     * @param transaction collects the undo steps
      */
-    private static void addMixinConfigs(TineContainer container, Log log) {
+    private static void addMixinConfigs(TineContainer container, Log log, Transaction transaction) {
         if (container.metadata().mixins().isEmpty()) {
             return;
         }
         var host = Trident.host().orElseThrow();
+        Function<String, byte[]> retransform = host::retransformTarget;
         var names = CONFIG_NAMES.computeIfAbsent(container.id(), __ -> new ConcurrentHashMap<>());
         for (var config : container.metadata().mixins()) {
-            var name = container.generation() > 1 ? TineMixinReloader.generationName(config, container.generation()) : config;
+            var name = TineReloader.nextConfigName(config);
             if (!name.equals(config)) {
                 TineReloader.publishConfig(host, container, config, name);
             }
-            var added = TineMixinReloader.addConfig(container.id(), name, host::retransformTarget);
+            var added = TineMixinReloader.addConfig(container.id(), name, retransform);
             added.apply();
+            transaction.onUndo(() -> added.revert(retransform));
             names.put(config, name);
             log.add("Added mixin config " + name + ", retransformed " + added.targets().size() + " target(s)");
         }
@@ -749,7 +881,8 @@ public final class TineReloader {
     }
 
     /**
-     * Sets the Tines up in order. A Tine whose dependency failed stays torn down.
+     * Sets the Tines up in order. A Tine whose dependency failed stays torn down and keeps its state, see
+     * {@link #init}.
      *
      * @param ids the IDs of the Tines in load order
      * @param states the state that each Tine saved, by ID
@@ -760,13 +893,6 @@ public final class TineReloader {
         var failed = new ArrayList<String>();
         for (var id : ids) {
             var container = TineReloader.requireLoaded(id);
-            var blocked = container.metadata().depends().keySet().stream().filter(failed::contains).toList();
-            if (!blocked.isEmpty()) {
-                log.add("Tine " + id + " stays torn down, it depends on " + String.join(", ", blocked));
-                STATES.put(id, State.FAILED);
-                failed.add(id);
-                continue;
-            }
             if (!TineReloader.init(container, states.get(id), log)) {
                 failed.add(id);
             }
@@ -814,15 +940,30 @@ public final class TineReloader {
 
     /**
      * Sets the Tine up: calls its {@link Tine.Barb} and entrypoints, registers its configs, replays the lifecycle
-     * events that it missed and restores its state. If a step fails, it undoes the registrations of the Tine.
+     * events that it missed and restores its state. If a step fails, it undoes the registrations of the Tine. A Tine
+     * whose Tine dependencies are not set up stays torn down. The state of a Tine that stays torn down or fails is
+     * kept for its next setup.
      *
      * @param container the Tine
-     * @param state the state that the Tine saved with {@link Tine.Persist}, or {@code null}
+     * @param persisted the state that the Tine saved with {@link Tine.Persist}, or {@code null} to use a state that
+     *     was kept from an earlier setup that did not run
      * @param log the log of the change
      * @return {@code true} if the Tine is set up
      */
-    private static boolean init(TineContainer container, @Nullable Object state, Log log) {
+    private static boolean init(TineContainer container, @Nullable Object persisted, Log log) {
         var id = container.id();
+        var state = persisted != null ? persisted : KEPT_STATES.remove(id);
+        var blocked = container.metadata().depends().keySet().stream()
+                .filter(dependency -> Trident.container(dependency).isPresent() && TineReloader.state(dependency) != State.LOADED)
+                .toList();
+        if (!blocked.isEmpty()) {
+            if (state != null) {
+                KEPT_STATES.put(id, state);
+            }
+            STATES.put(id, State.FAILED);
+            log.add("Tine " + id + " stays torn down, these Tines it depends on are not set up: " + String.join(", ", blocked));
+            return false;
+        }
         var failures = new ArrayList<Throwable>();
         try {
             TineOwnership.runAs(id, () -> {
@@ -867,6 +1008,9 @@ public final class TineReloader {
 
         TineContext.detach(id).ifPresent(TineContext::teardown);
         TineRegistries.teardownRegistries(id);
+        if (state != null) {
+            KEPT_STATES.put(id, state);
+        }
         STATES.put(id, State.FAILED);
         log.add("Tine " + id + " failed to set up and was torn down: " + failures.getFirst());
         return false;
@@ -1108,8 +1252,10 @@ public final class TineReloader {
      * @param diff the differences of the classes
      * @param plan the classes to redefine and the mixins to apply again
      * @param configs the mixin config changes
+     * @param oldBytes the bytes of the classes before the change, including removed classes that stay loaded, by
+     *     binary name
      */
-    private record CodeChange(TineDiff diff, TineDiff.Plan plan, ConfigChanges configs) {
+    private record CodeChange(TineDiff diff, TineDiff.Plan plan, ConfigChanges configs, Map<String, byte[]> oldBytes) {
 
         /**
          * @return {@code true} if no class, mixin or config changed
@@ -1194,6 +1340,55 @@ public final class TineReloader {
         Result failure(String message) {
             this.messages.add(message);
             return new Result(false, this.messages);
+        }
+    }
+
+    /**
+     * Collects the undo steps of a change, and runs them in reverse order if the change fails. If an undo step fails,
+     * the Tine is marked as needing a restart.
+     */
+    private static final class Transaction {
+
+        private final String tineId;
+        private final ArrayDeque<Runnable> undo = new ArrayDeque<>();
+
+        /**
+         * Creates an empty transaction.
+         *
+         * @param tineId the ID of the Tine that the change is for
+         */
+        private Transaction(String tineId) {
+            this.tineId = tineId;
+        }
+
+        /**
+         * Records how to undo a step that ran, or is about to run.
+         *
+         * @param step the undo step
+         */
+        void onUndo(Runnable step) {
+            this.undo.push(step);
+        }
+
+        /**
+         * Runs the undo steps in reverse order. A step that fails is logged, and the others still run.
+         *
+         * @param log the log of the change
+         */
+        void rollback(Log log) {
+            var failed = 0;
+            while (!this.undo.isEmpty()) {
+                try {
+                    this.undo.pop().run();
+                } catch (RuntimeException | LinkageError e) {
+                    failed++;
+                    TridentLogger.error("Failed to undo a step of the change of Tine " + this.tineId, e);
+                }
+            }
+            if (failed > 0) {
+                TineRegistries.markRestartRequired(this.tineId, "a failed change could not be undone");
+                log.add("Could not undo " + failed + " step(s) of the failed change, Tine " + this.tineId + " needs a restart");
+            }
         }
     }
 
