@@ -23,12 +23,15 @@ import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.Set;
+import java.util.WeakHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Holds the page and the buttons of an open menu. Unless the page is draggable, the slots show the buttons, and a
- * change to a slot opens the page again instead.
+ * Holds the page and the buttons of an open menu, and the button displays that the menu shows. Unless the page is
+ * draggable, the slots show the buttons, and a change to a slot sends the menu again instead.
  */
 public class AtlantisInventoryInternal extends SimpleContainer {
 
@@ -45,6 +48,12 @@ public class AtlantisInventoryInternal extends SimpleContainer {
 
     protected PlayerReference reference;
     protected AtlantisContainerMenuInternal container;
+
+    private volatile ItemStack @Nullable [] displays = null;
+    private Button[] shownButtons = new Button[0];
+    private long[] shownVersions = new long[0];
+    private final AtomicBoolean updating = new AtomicBoolean(false);
+    private final Set<Buttons> previousButtons = Collections.newSetFromMap(new WeakHashMap<>());
 
     /**
      * Creates the inventory with the buttons from {@link Page#addButtons} and the page decorations.
@@ -150,18 +159,133 @@ public class AtlantisInventoryInternal extends SimpleContainer {
 
     /**
      * Runs on the Atlantis thread pool. Calls {@link Page#onUpdate} and the button update tasks, then sends the
-     * display changes.
+     * display changes. Only one update of the inventory runs at a time; a call while an update runs does nothing.
+     *
+     * @param player the player that sees the page
+     * @param container the menu that shows the inventory
      */
     public void onUpdate(ServerPlayer player, AtlantisContainerMenuInternal container) {
+        if (!this.updating.compareAndSet(false, true)) {
+            return;
+        }
+        var tick = player.level().getGameTime();
         Atlantis.THREAD_POOL.submit(() -> {
-            if (this.collector.isUnlocked()) {
-                long tick = player.level().getGameTime();
-                this.buttons = this.page.onUpdate(tick, this.reference, this.buttons);
-                this.buttons.invokeUpdateTasks(tick);
+            try {
+                if (this.collector.isUnlocked()) {
+                    this.setButtons(this.page.onUpdate(tick, this.reference, this.buttons));
+                    this.buttons.invokeUpdateTasks(tick);
+                }
+                container.sendUpdate(this.reference, () -> this.updating.set(false));
+            } catch (RuntimeException | Error e) {
+                this.updating.set(false);
+                throw e;
             }
-            container.updateDisplay(this.reference, false);
-            container.updateDisplayEnqueued(this.reference);
         });
+    }
+
+    /**
+     * Makes the display of each slot that shows a button. Runs on a pool thread. A slot keeps its previous display if
+     * it shows the same button at the same {@link Button#version()}, so viewers that share a button each send its
+     * changes.
+     *
+     * @param player the player that sees the page
+     * @param all {@code true} to make the display of every button again
+     * @return one entry for each page slot, and for a page that is not draggable also for each player inventory
+     *     slot. An entry is {@code null} on a draggable page where no button is, and {@link ItemStack#EMPTY} on other
+     *     pages.
+     */
+    ItemStack[] makeDisplays(PlayerReference player, boolean all) {
+        var previous = this.displays;
+        var count = this.draggable ? this.getContainerSize() : this.buttons.size(true);
+        var result = new ItemStack[count];
+        var shown = new Button[count];
+        var versions = new long[count];
+        for (var i = 0; i < count; i++) {
+            var button = this.buttons.button(i);
+            if (button == null || button.isEmpty()) {
+                result[i] = this.draggable ? null : ItemStack.EMPTY;
+                continue;
+            }
+            shown[i] = button;
+            versions[i] = button.version();
+            var same = !all && previous != null && i < previous.length && previous[i] != null && i < this.shownButtons.length && this.shownButtons[i] == button && this.shownVersions[i] == versions[i];
+            result[i] = same ? previous[i] : button.display(player);
+        }
+        this.shownButtons = shown;
+        this.shownVersions = versions;
+        return result;
+    }
+
+    /**
+     * Makes the first displays of the buttons, before the menu opens.
+     */
+    public void prepareDisplays() {
+        this.displays = this.makeDisplays(this.reference, true);
+    }
+
+    /**
+     * @return the displays that the menu shows, or {@code null} before the first displays are made
+     */
+    ItemStack @Nullable [] displays() {
+        return this.displays;
+    }
+
+    /**
+     * Sets the displays that the menu shows. Call it on the server thread.
+     *
+     * @param displays the displays
+     */
+    void setDisplays(ItemStack[] displays) {
+        this.displays = displays;
+    }
+
+    /**
+     * Gets the display of the button in the slot.
+     *
+     * @param index the index of the slot
+     * @return the display, or {@code null} if the slot shows no button or the displays are not made yet
+     */
+    @Nullable ItemStack display(int index) {
+        var current = this.displays;
+        return current == null || index < 0 || index >= current.length ? null : current[index];
+    }
+
+    /**
+     * Checks if a slot of a draggable page shows a button. Such a slot only shows the button, and players cannot
+     * take or place items there.
+     *
+     * @param index the index of the menu slot
+     * @return {@code true} if the page is draggable and the slot shows a button
+     */
+    public boolean showsButton(int index) {
+        return this.draggable && this.display(index) != null;
+    }
+
+    /**
+     * Runs {@link Page#afterClose} if it did not run yet for this inventory.
+     *
+     * @param player the player that saw the page
+     */
+    void afterCloseOnce(PlayerReference player) {
+        if (!this.closed) {
+            this.closed = true;
+            this.page.afterClose(player);
+        }
+    }
+
+    /**
+     * Checks if the menu of this inventory shows these buttons now, or showed them before an update replaced them.
+     *
+     * @param buttons the buttons
+     * @return {@code true} if the buttons are or were the buttons of this inventory
+     */
+    public boolean shows(Buttons buttons) {
+        if (buttons == this.buttons) {
+            return true;
+        }
+        synchronized (this.previousButtons) {
+            return this.previousButtons.contains(buttons);
+        }
     }
 
     /**
@@ -189,7 +313,8 @@ public class AtlantisInventoryInternal extends SimpleContainer {
     }
 
     /**
-     * Gets the item in the slot. Unless the page is draggable, it gets the display item of the button there.
+     * Gets the item in the slot. Unless the page is draggable, it gets the display of the button there, as the last
+     * update made it.
      *
      * @param index the index of the slot
      * @return the item, or {@link ItemStack#EMPTY} if there is no button
@@ -199,12 +324,12 @@ public class AtlantisInventoryInternal extends SimpleContainer {
         if (this.draggable) {
             return super.getItem(index);
         }
-        var button = this.buttons.button(index);
-        return button == null ? ItemStack.EMPTY : button.display(this.reference);
+        var display = this.display(index);
+        return display == null ? ItemStack.EMPTY : display;
     }
 
     /**
-     * Removes items from the slot if the page is draggable. Otherwise, it opens the page again with the same buttons.
+     * Removes items from the slot if the page is draggable. Otherwise, it sends the menu to the client again.
      *
      * @param index the index of the slot
      * @param count the number of items to remove
@@ -215,13 +340,12 @@ public class AtlantisInventoryInternal extends SimpleContainer {
         if (this.draggable) {
             return super.removeItem(index, count);
         }
-        AtlantisUI.open(this.reference, this.page, this.buttons);
+        this.resetDisplay();
         return ItemStack.EMPTY;
     }
 
     /**
-     * Removes the stack from the slot if the page is draggable. Otherwise, it opens the page again with the same
-     * buttons.
+     * Removes the stack from the slot if the page is draggable. Otherwise, it sends the menu to the client again.
      *
      * @param index the index of the slot
      * @return the removed stack, or {@link ItemStack#EMPTY} if the page is not draggable
@@ -231,12 +355,12 @@ public class AtlantisInventoryInternal extends SimpleContainer {
         if (this.draggable) {
             return super.removeItemNoUpdate(index);
         }
-        AtlantisUI.open(this.reference, this.page, this.buttons);
+        this.resetDisplay();
         return ItemStack.EMPTY;
     }
 
     /**
-     * Sets the item in the slot if the page is draggable. Otherwise, it opens the page again with the same buttons.
+     * Sets the item in the slot if the page is draggable. Otherwise, it sends the menu to the client again.
      *
      * @param index the index of the slot
      * @param stack the item to set
@@ -247,7 +371,16 @@ public class AtlantisInventoryInternal extends SimpleContainer {
             super.setItem(index, stack);
             return;
         }
-        AtlantisUI.open(this.reference, this.page, this.buttons);
+        this.resetDisplay();
+    }
+
+    /**
+     * Marks the whole display of the menu to be sent again, so that the client drops a change it predicted.
+     */
+    private void resetDisplay() {
+        if (this.container != null) {
+            this.container.resetDisplay();
+        }
     }
 
     /**
@@ -264,16 +397,14 @@ public class AtlantisInventoryInternal extends SimpleContainer {
     }
 
     /**
-     * Marks the inventory as changed if the page is draggable. If the menu has no display update marked, it also
-     * calls {@link Page#onChanged}.
+     * Marks the inventory as changed and calls {@link Page#onChanged}, if the page is draggable. Button displays are
+     * never written into the slots, so a change is always a change of a real item.
      */
     @Override
     public void setChanged() {
         if (this.draggable) {
             super.setChanged();
-            if (!this.container.enqueueUpdate) {
-                this.page.onChanged(this.reference, this, false);
-            }
+            this.page.onChanged(this.reference, this, false);
         }
     }
 
@@ -422,6 +553,12 @@ public class AtlantisInventoryInternal extends SimpleContainer {
      * @param buttons the buttons
      */
     public void setButtons(Buttons buttons) {
+        var old = this.buttons;
+        if (old != null && old != buttons) {
+            synchronized (this.previousButtons) {
+                this.previousButtons.add(old);
+            }
+        }
         this.buttons = buttons;
     }
 

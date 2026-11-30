@@ -2,7 +2,6 @@ package de.waterdu.atlantis.ui.internal;
 
 import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.ui.api.Button;
-import de.waterdu.atlantis.ui.api.ButtonUpdateTask;
 import de.waterdu.atlantis.ui.api.PageOptions;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.collection.ArrayUtils;
@@ -13,10 +12,10 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Holds the buttons of an open page. Buttons are put in groups, and each group has one or more pages. Only the
@@ -32,7 +31,6 @@ public class Buttons {
     private final PlayerReference player;
 
     private final Map<Integer, ButtonPageGroup> groups;
-    private final Map<Button, List<ButtonUpdateTask>> updates = new ConcurrentHashMap<>();
 
     private final ButtonPageGroup baseGroup;
     private final Button[] emptyButtons;
@@ -168,17 +166,24 @@ public class Buttons {
     }
 
     /**
-     * Runs the update tasks of each visible button.
+     * Runs the update tasks of the buttons on the current page of each group, as they are placed now. A task that a
+     * button gets later, also from a click handler or {@link de.waterdu.atlantis.ui.api.Page#onUpdate}, runs from the
+     * next update on. The tasks of a button are read from a copy, so a task can end itself. A task that more than one
+     * viewer shares runs at most once for each tick.
      *
-     * @param tick the current game time
+     * @param tick the game time of the update
      */
     public void invokeUpdateTasks(long tick) {
-        var entries = this.updates.entrySet();
-        for (var entry : entries) {
-            for (var task : entry.getValue()) {
-                if (entry.getKey().isVisible(this)) {
-                    task.invoke(entry.getKey(), tick);
-                }
+        var visible = Collections.newSetFromMap(new IdentityHashMap<Button, Boolean>());
+        this.forEachVisibleButton(0, (counter, button, group, page) -> {
+            if (button != null && !button.updateTasks().isEmpty()) {
+                visible.add(button);
+            }
+            return counter + 1;
+        });
+        for (var button : visible) {
+            for (var task : List.copyOf(button.updateTasks())) {
+                task.invokeOnce(button, tick);
             }
         }
     }
@@ -304,17 +309,7 @@ public class Buttons {
      * @param array the container or player inventory array of a page
      */
     private void setButtonInternal(Button button, int index, Button[] array) {
-        var previous = array[index];
-        if (!Objects.equals(button, previous)) {
-            this.updates.remove(previous);
-        }
         array[index] = button;
-        var tasks = array[index].updateTasks();
-        if (tasks.isEmpty()) {
-            this.updates.remove(button);
-        } else {
-            this.updates.put(button, tasks);
-        }
     }
 
     /**
@@ -375,26 +370,31 @@ public class Buttons {
     }
 
     /**
-     * Copies the current pages, and the update tasks of buttons in the same place, from {@code other}.
+     * Copies the current page of each group from {@code other}, clamped to the pages that this object has, and the
+     * state of the update tasks of the buttons in the same place on each page. The tasks themselves are not copied:
+     * the task at each position of a new button gets the counters, delay and values of the task at the same position
+     * of the old button.
+     *
+     * @param other the buttons of the page that is replaced
      */
     public void persist(Buttons other) {
         for (var group : this.groups.values()) {
             var otherGroup = other.group(group.group);
-            if (group.group == otherGroup.group) {
-                group.setCurrentPage(otherGroup.currentPage);
-            }
             if (group.group != otherGroup.group) {
                 continue;
             }
-            group.forEachButton(0, (index, button, g, p) -> {
-                if (button != null && p < otherGroup.pageCount()) {
-                    var otherButton = otherGroup.page(p).getButton(index);
-                    if (button.isSamePlace(otherButton)) {
-                        button.copyUpdateTasks(otherButton);
+            group.setCurrentPage(Math.min(otherGroup.currentPage, group.pageCount() - 1));
+            for (var pageId = 0; pageId < Math.min(group.pageCount(), otherGroup.pageCount()); pageId++) {
+                var page = group.page(pageId);
+                var otherPage = otherGroup.page(pageId);
+                for (var index = 0; index < page.size(); index++) {
+                    var button = page.getButton(index);
+                    var otherButton = otherPage.getButton(index);
+                    if (button != null && button != otherButton && button.isSamePlace(otherButton)) {
+                        button.copyUpdateTaskStates(otherButton);
                     }
                 }
-                return index + 1;
-            });
+            }
         }
     }
 
@@ -676,8 +676,10 @@ public class Buttons {
         }
 
         /**
-         * Creates a page with empty container buttons. If the player is online and the options do not hide the
-         * inventory, the inventory buttons show copies of the player items on all pages.
+         * Creates a page with empty container buttons. In group 0, if the player is online and the options do not
+         * hide the inventory, the inventory buttons show copies of the player items on all pages, at low priority, so
+         * that a button of any group at the same index shows instead. A form factor without the player inventory gets
+         * no inventory buttons.
          *
          * @param group the group of the page
          * @param size the number of container slots
@@ -689,19 +691,24 @@ public class Buttons {
             this.group = group;
             this.page = page;
             this.container = Buttons.makeEmptyButtonArray(size, page);
-            this.inventory = new Button[Inventory.INVENTORY_SIZE];
+            this.inventory = new Button[options.formFactor().hasPlayerInventory() ? Inventory.INVENTORY_SIZE : 0];
+            for (var index = 0; index < this.inventory.length; index++) {
+                this.inventory[index] = Button.emptyButton(index, page);
+            }
+            if (this.inventory.length == 0 || group.group != 0 || options.isInventoryHidden() || player == null) {
+                return;
+            }
             player.entity().ifPresent(entity -> {
                 var i = 0;
                 for (var stack : entity.getInventory().items) {
                     int trueIndex = i < 9 ? i + 27 : i - 9;
-                    if (options.isInventoryHidden() || stack.isEmpty()) {
-                        this.inventory[trueIndex] = Button.emptyButton(trueIndex, page);
-                    } else {
+                    if (!stack.isEmpty()) {
                         this.inventory[trueIndex] = Button.builder()
                                 .item(stack.copy())
                                 .index(trueIndex)
                                 .page(-1)
                                 .stackOverride()
+                                .lowPriority()
                                 .build();
                     }
                     i++;

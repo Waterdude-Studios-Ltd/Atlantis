@@ -15,8 +15,8 @@ import de.waterdu.atlantis.util.text.Text;
 import net.minecraft.world.item.ItemStack;
 
 /**
- * Edits the decorations of a page. A left click paints the brush item into a slot, a middle click clears the slot,
- * and a right click opens the {@link DecorationPalette}.
+ * Edits the decorations of a page. A left click paints the brush item into a slot, a middle click or the drop key
+ * clears the slot, and a right click opens the {@link DecorationPalette}.
  */
 public final class DecorationEditor implements Page {
 
@@ -98,7 +98,8 @@ public final class DecorationEditor implements Page {
 
     /**
      * Opens the palette on a right click. On other clicks in a slot, it paints the brush into the slot, or clears
-     * the slot if the brush is empty or the click is a middle click. Then it opens the editor again.
+     * the slot if the brush is empty, the click is a middle click, or the player pressed the drop key. Then it opens
+     * the editor again.
      *
      * @param player the player that clicked
      * @param index the index of the clicked slot. Negative values change no slot.
@@ -109,7 +110,7 @@ public final class DecorationEditor implements Page {
         if (click.button() == Click.Button.RIGHT) {
             new DecorationPalette(this).open(player);
         } else if (index >= 0) {
-            if (this.brush.isEmpty() || click.button() == Click.Button.MIDDLE) {
+            if (this.brush.isEmpty() || click.button() == Click.Button.MIDDLE || click.style().isThrow()) {
                 this.decorations.decorations().remove(index);
             } else {
                 this.decorations.decorations().put(index, ConfigurableItemStack.of(this.brush.getItem()));
@@ -161,7 +162,7 @@ public final class DecorationEditor implements Page {
         } else if (this.title == 2) {
             return Text.of("Right click to change brush");
         } else {
-            return Text.of("Middle click to clear");
+            return Text.of("Q or middle click to clear");
         }
     }
 }

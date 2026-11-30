@@ -6,7 +6,6 @@ import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.ui.api.AtlantisUI;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
-import net.minecraft.network.protocol.game.ClientboundContainerClosePacket;
 import net.minecraft.world.InteractionResult;
 
 /**
@@ -28,8 +27,9 @@ public class InventoryListener {
     }
 
     /**
-     * Handles the pages in {@link AtlantisUI#FUTURE_OPEN}. A closure marker closes the menu of the player. Other pages
-     * open when the player has no other menu open. Then it updates each open page whose refresh rate is due.
+     * Handles the pages in {@link AtlantisUI#FUTURE_OPEN}. A closure marker closes the Atlantis menu of the player, and
+     * no other menu. Other pages open when the player has no other menu open, with the buttons or inventory that wait
+     * with them. Then it updates each open page whose refresh rate is due.
      *
      * @param event the server tick event
      * @return always {@link InteractionResult#PASS}
@@ -44,17 +44,15 @@ public class InventoryListener {
                 continue;
             }
             if (page.closureMarker()) {
-                var windowId = player.containerMenu == null ? 0 : player.containerMenu.containerId;
-                var closeWindowPacket = new ClientboundContainerClosePacket(windowId);
-                player.closeContainer();
-                player.connection.send(closeWindowPacket);
-                player.getInventory().setChanged();
-                AtlantisUI.FUTURE_OPEN.remove(uuid);
+                AtlantisUI.FUTURE_OPEN.remove(uuid, page);
+                if (player.containerMenu instanceof AtlantisContainerMenuInternal menu) {
+                    menu.setCloseReason(CloseReason.FORCED);
+                    player.closeContainer();
+                }
                 continue;
             }
             if (player.containerMenu == player.inventoryMenu) {
-                AtlantisUI.open(player, page);
-                AtlantisUI.FUTURE_OPEN.remove(uuid);
+                AtlantisUI.openWaiting(player, page);
             }
         }
 
