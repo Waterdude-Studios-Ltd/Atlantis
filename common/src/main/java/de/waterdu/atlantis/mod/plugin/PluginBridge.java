@@ -29,6 +29,7 @@ public class PluginBridge {
 
     private static final List<String> SERVER_IMPLEMENTATIONS = List.of("org.bukkit.craftbukkit.CraftServer", "org.bukkit.craftbukkit.v1_21_R1.CraftServer");
 
+    private final String name;
     private final JavaPlugin plugin;
     private final List<?> loaders;
     private final Map<String, Optional<Class<?>>> classes = new ConcurrentHashMap<>();
@@ -47,6 +48,7 @@ public class PluginBridge {
             throw new IllegalPluginAccessException("No such enabled plugin: " + name);
         }
 
+        this.name = name;
         this.plugin = (JavaPlugin) found;
         var method = JavaPlugin.class.getDeclaredMethod("getPluginLoader");
         method.setAccessible(true);
@@ -127,6 +129,17 @@ public class PluginBridge {
     }
 
     /**
+     * Checks if the plugin of this bridge is still the loaded and enabled plugin with its name. After a plugin is
+     * reloaded, the plugin with the name is a new instance, and the bridge is out of date.
+     *
+     * @return {@code true} if the bridge can be used
+     */
+    public boolean isCurrent() {
+        var current = PluginBridge.findPlugin(this.name);
+        return current == this.plugin && current.isEnabled();
+    }
+
+    /**
      * Searches the class loaders of all plugins and caches the result, also when no loader has the class. A loader
      * that does not have the class is skipped without a message. An error is logged only if no loader has it.
      */
@@ -155,13 +168,7 @@ public class PluginBridge {
     public <T> Optional<PluginField<T>> findField(Class<?> clazz, String field) {
         return Optional.ofNullable((PluginField<T>) this.fields.computeIfAbsent(clazz, k -> new ConcurrentHashMap<>()).computeIfAbsent(field, s -> {
             try {
-                return PluginField.of(clazz.getName() + "#" + s, () -> {
-                    try {
-                        return clazz.getDeclaredField(s);
-                    } catch (NoSuchFieldException e) {
-                        throw new RuntimeException(e);
-                    }
-                });
+                return PluginField.wrap(clazz.getName() + "#" + s, clazz.getDeclaredField(s));
             } catch (Exception e) {
                 AtlantisLogger.error("Failed to find field {} in plugin {}: {}", field, this.plugin, e.getMessage());
                 return null;
@@ -186,13 +193,7 @@ public class PluginBridge {
     public <T> Optional<PluginMethod<T>> findMethod(Class<?> clazz, String identifier, String method, Class<?>... parameters) {
         return Optional.ofNullable((PluginMethod<T>) this.methods.computeIfAbsent(clazz, k -> new ConcurrentHashMap<>()).computeIfAbsent(identifier, s -> {
             try {
-                return PluginMethod.of(clazz.getName() + "#" + identifier, () -> {
-                    try {
-                        return clazz.getDeclaredMethod(method, parameters);
-                    } catch (NoSuchMethodException e) {
-                        throw new RuntimeException(e);
-                    }
-                });
+                return PluginMethod.wrap(clazz.getName() + "#" + identifier, clazz.getDeclaredMethod(method, parameters));
             } catch (Exception e) {
                 AtlantisLogger.error("Failed to find method {} in plugin {}: {}", identifier, this.plugin, e.getMessage());
                 return null;

@@ -104,6 +104,28 @@ class PluginReflectionTest {
     }
 
     /**
+     * Checks that two wrapped classes with the same name, as after a plugin reload, each give the members of their own
+     * class.
+     */
+    @Test
+    void wrappedClassesWithTheSameNameKeepTheirOwnMembers() {
+        var first = PluginClass.wrap("Shaded", Target.class);
+        var second = PluginClass.wrap("Shaded", Other.class);
+
+        PluginMethod<String> firstGreet = first.method("greet", () -> method("greet", String.class));
+        PluginMethod<String> secondGreet = second.method("greet", () -> {
+            try {
+                return Other.class.getDeclaredMethod("greet", String.class);
+            } catch (NoSuchMethodException e) {
+                throw new AssertionError(e);
+            }
+        });
+
+        assertThat(firstGreet.invokeStatic("a")).isEqualTo("hello a");
+        assertThat(secondGreet.invokeStatic("a")).isEqualTo("bye a");
+    }
+
+    /**
      * Gets a declared field of {@link Target}.
      *
      * @param name the name of the field
@@ -131,6 +153,23 @@ class PluginReflectionTest {
             return Target.class.getDeclaredMethod(name, parameters);
         } catch (NoSuchMethodException e) {
             throw new AssertionError(e);
+        }
+    }
+
+    /**
+     * Has a method with the same name as a method of {@link Target}, as a second version of a plugin class would.
+     */
+    @SuppressWarnings("unused")
+    private static final class Other {
+
+        /**
+         * Says goodbye to a name.
+         *
+         * @param name the name
+         * @return {@code bye} and the name, separated by a space
+         */
+        private static String greet(String name) {
+            return "bye " + name;
         }
     }
 
