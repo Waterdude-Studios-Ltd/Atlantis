@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.mod.proxy.delegate;
 
+import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.mod.proxy.ModProxy;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import org.jspecify.annotations.Nullable;
@@ -8,6 +9,7 @@ import java.math.BigDecimal;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Supplier;
 
 /**
  * Gives access to the economy of a mod or plugin. Get the active one with {@code Mods.economy()}.
@@ -52,9 +54,13 @@ public interface EconomyDelegate<Account> extends ModProxy {
     CompletableFuture<Transaction.Result> deposit(PlayerReference player, BigDecimal amount);
 
     /**
-     * Withdraws from the source, then deposits to the destination. If the deposit fails, deposits the amount back to
-     * the source.
+     * Withdraws from the source, then deposits to the destination. If the deposit fails, throws or completes
+     * exceptionally, deposits the amount back to the source. If the refund also fails, the lost amount is logged and
+     * the result is a failure.
      *
+     * @param source the player to withdraw from
+     * @param destination the player to deposit to
+     * @param amount the amount to transfer
      * @return the result records each transaction that happened, including a refund
      */
     default CompletableFuture<Transaction.Result> transfer(PlayerReference source, PlayerReference destination, BigDecimal amount) {
@@ -62,12 +68,52 @@ public interface EconomyDelegate<Account> extends ModProxy {
             if (!withdrawal.successful()) {
                 return CompletableFuture.completedFuture(new Transaction.Result.Failure(withdrawal));
             }
-            return this.deposit(destination, amount).thenCompose(deposit -> {
-                if (deposit.successful()) {
+            return EconomyDelegate.attempt(() -> this.deposit(destination, amount), "deposit to " + destination.uuid()).thenCompose(deposit -> {
+                if (deposit != null && deposit.successful()) {
                     return CompletableFuture.completedFuture(new Transaction.Result.Success(withdrawal).include(deposit));
                 }
-                return this.deposit(source, amount).thenApply(refund -> new Transaction.Result.Failure(withdrawal).include(deposit).include(refund));
+                return EconomyDelegate.attempt(() -> this.deposit(source, amount), "refund to " + source.uuid()).thenApply(refund -> {
+                    Transaction.Result failure = new Transaction.Result.Failure(withdrawal);
+                    if (deposit != null) {
+                        failure.include(deposit);
+                    }
+                    if (refund != null) {
+                        failure.include(refund);
+                    }
+                    if (refund == null || !refund.successful()) {
+                        AtlantisLogger.error("Failed to refund {} to {} after a failed transfer to {}. The amount is lost.", amount, source.uuid(), destination.uuid());
+                    }
+                    return failure;
+                });
             });
+        });
+    }
+
+    /**
+     * Runs an economy operation. An exception that it throws or that its future completes with is logged and gives
+     * {@code null}.
+     *
+     * @param operation the operation to run
+     * @param description what the operation does, for the error message
+     * @return a future of the result, or of {@code null} if the operation failed with an exception
+     */
+    private static CompletableFuture<Transaction.@Nullable Result> attempt(Supplier<CompletableFuture<Transaction.Result>> operation, String description) {
+        CompletableFuture<Transaction.Result> future;
+        try {
+            future = operation.get();
+        } catch (RuntimeException e) {
+            AtlantisLogger.error("Failed to {}: {}", description, e.toString());
+            return CompletableFuture.completedFuture(null);
+        }
+        if (future == null) {
+            return CompletableFuture.completedFuture(null);
+        }
+        return future.handle((result, error) -> {
+            if (error != null) {
+                AtlantisLogger.error("Failed to {}: {}", description, error.toString());
+                return null;
+            }
+            return result;
         });
     }
 
