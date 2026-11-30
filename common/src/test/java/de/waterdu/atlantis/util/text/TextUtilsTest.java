@@ -67,7 +67,7 @@ class TextUtilsTest {
         var component = TextUtils.colorize("&#ff0000Red");
 
         assertThat(component.getString()).isEqualTo("Red");
-        assertThat(colour(component)).isEqualTo(0xff0000);
+        assertThat(colour(segments(component).getFirst())).isEqualTo(0xff0000);
     }
 
     /**
@@ -102,11 +102,101 @@ class TextUtilsTest {
     @Test
     void hexStyles() {
         var component = TextUtils.colorize("&#ff0000[lo]Styled");
+        var styled = segments(component).getFirst();
 
         assertThat(component.getString()).isEqualTo("Styled");
-        assertThat(component.getStyle().isBold()).isTrue();
-        assertThat(component.getStyle().isItalic()).isTrue();
-        assertThat(component.getStyle().isUnderlined()).isFalse();
+        assertThat(styled.getStyle().isBold()).isTrue();
+        assertThat(styled.getStyle().isItalic()).isTrue();
+        assertThat(styled.getStyle().isUnderlined()).isFalse();
+    }
+
+    /**
+     * Checks that brackets after a color code are text unless they hold only style codes, and that {@code \[} and
+     * empty brackets give a literal {@code [}.
+     */
+    @Test
+    void bracketsAfterAColorCodeAreTextUnlessTheyHoldStyles() {
+        assertThat(TextUtils.colorize("&#FFAA00[VIP] Steve").getString()).isEqualTo("[VIP] Steve");
+        assertThat(TextUtils.colorize("&#@FF0000-0000FF[Admin] Bob").getString()).isEqualTo("[Admin] Bob");
+        assertThat(TextUtils.colorize("&#FFAA00\\[lo] Steve").getString()).isEqualTo("[lo] Steve");
+        assertThat(TextUtils.colorize("&#FFAA00[][lo] Steve").getString()).isEqualTo("[lo] Steve");
+        assertThat(segments(TextUtils.colorize("&#FF0000[Admin] Bob")).getFirst().getStyle().isUnderlined()).isFalse();
+    }
+
+    /**
+     * Checks that a gradient with three colors has each color at its place, for any text length, and never throws.
+     */
+    @Test
+    void gradientsWithThreeColorsHitEachColor() {
+        for (var text : List.of("Hello World", "HelloWorld", "AB", "ABC")) {
+            var segments = segments(TextUtils.colorize("&#@FF0000-00FF00-0000FF" + text));
+
+            assertThat(segments).hasSize(text.length());
+            assertThat(colour(segments.getFirst())).isEqualTo(0xFF0000);
+            assertThat(colour(segments.getLast())).isEqualTo(0x0000FF);
+        }
+        var odd = segments(TextUtils.colorize("&#@FF0000-00FF00-0000FFABCDE"));
+        assertThat(colour(odd.get(2))).isEqualTo(0x00FF00);
+    }
+
+    /**
+     * Checks that a one-character gradient has its first color, and that a gradient with one color is a solid color.
+     */
+    @Test
+    void shortGradientsUseTheFirstColor() {
+        assertThat(colour(segments(TextUtils.colorize("&#@ff0000-0000ffA")).getFirst())).isEqualTo(0xff0000);
+        var solid = segments(TextUtils.colorize("&#@00ff00abc"));
+        assertThat(solid).extracting(Component::getString).containsExactly("abc");
+        assertThat(colour(solid.getFirst())).isEqualTo(0x00ff00);
+    }
+
+    /**
+     * Checks that malformed hex and gradient codes are text and never throw.
+     */
+    @Test
+    void malformedCodesAreText() {
+        assertThat(TextUtils.colorize("&#1 Player").getString()).isEqualTo("&#1 Player");
+        assertThat(TextUtils.colorize("&#@FF00").getString()).isEqualTo("&#@FF00");
+        assertThat(TextUtils.colorize("&#@FF0000abc").getString()).isEqualTo("abc");
+        assertThat(TextUtils.colorize("&#@FF0000Hello World").getString()).isEqualTo("Hello World");
+        assertThat(TextUtils.colorize("&#@FF0000xABCDEFghij").getString()).isEqualTo("xABCDEFghij");
+    }
+
+    /**
+     * Checks that a {@code -} after the last color of a gradient is text, unless 6 hex digits follow it, and that
+     * empty brackets end the colors.
+     */
+    @Test
+    void aDashAfterTheLastGradientColorIsText() {
+        assertThat(TextUtils.colorize("&#@FF0000-0000FF-1 lives").getString()).isEqualTo("-1 lives");
+        assertThat(TextUtils.colorize("&#@FF0000-0000FF- Title").getString()).isEqualTo("- Title");
+        assertThat(TextUtils.colorize("&#@FF0000-0000FF-Facade!").getString()).isEqualTo("!");
+        assertThat(TextUtils.colorize("&#@FF0000-0000FF[]-Facade").getString()).isEqualTo("-Facade");
+    }
+
+    /**
+     * Checks that {@code &r} after a leading hex code resets to an empty style.
+     */
+    @Test
+    void resetAfterALeadingHexCodeClearsTheStyle() {
+        var component = TextUtils.colorize("&#FF0000[l]Title&r plain");
+
+        assertThat(component.getStyle().isEmpty()).isTrue();
+        assertThat(component.getSiblings()).hasSize(2);
+        assertThat(component.getSiblings().get(1).getStyle().getColor()).isNull();
+        assertThat(component.getSiblings().get(1).getString()).isEqualTo("§r plain");
+    }
+
+    /**
+     * Checks that a {@code &} that does not start a code is text, that {@code &&} is a literal {@code &}, and that
+     * {@link TextUtils#escape} keeps text as it is.
+     */
+    @Test
+    void ampersandsThatStartNoCodeAreText() {
+        assertThat(TextUtils.colorize("Tom & Jerry").getString()).isEqualTo("Tom & Jerry");
+        assertThat(TextUtils.colorize("AT&&T &&a").getString()).isEqualTo("AT&T &a");
+        assertThat(TextUtils.colorize("trailing &").getString()).isEqualTo("trailing &");
+        assertThat(TextUtils.colorize("&#FF0000" + TextUtils.escape("[lo] &aRock &#1")).getString()).isEqualTo("[lo] &aRock &#1");
     }
 
     /**
@@ -185,6 +275,17 @@ class TextUtilsTest {
         assertThat(TextUtils.format("%1 %2 %1", "a", Component.literal("b")).get()).isEqualTo("a b a");
         assertThat(TextUtils.format(Text.of("%1 of %11"), 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11).get()).isEqualTo("1 of 11");
         assertThat(TextUtils.format("no placeholders").get()).isEqualTo("no placeholders");
+    }
+
+    /**
+     * Checks that {@link TextUtils#format} does not replace placeholders inside the values of arguments, and reads
+     * only as many digits as give an argument.
+     */
+    @Test
+    void formatDoesNotReplaceInsideValues() {
+        assertThat(TextUtils.format("%1: %2", "Bob", "%1").get()).isEqualTo("Bob: %1");
+        assertThat(TextUtils.format("%10%", "a").get()).isEqualTo("a0%");
+        assertThat(TextUtils.format("%3 %0", "a").get()).isEqualTo("%3 %0");
     }
 
     /**

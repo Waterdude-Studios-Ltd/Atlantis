@@ -8,11 +8,10 @@ import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
-import net.minecraft.network.chat.TextColor;
 import net.minecraft.util.Mth;
 import org.apache.commons.lang3.StringUtils;
+import org.jspecify.annotations.Nullable;
 
-import java.awt.Color;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
@@ -76,153 +75,289 @@ public final class TextUtils {
     }
 
     /**
-     * Replaces {@code %1}, {@code %2} and so on with the matching argument.
+     * Replaces {@code %1}, {@code %2} and so on with the matching argument, in one pass from left to right. A value
+     * that holds a placeholder is not changed again, so player text cannot pull in other arguments. A placeholder
+     * number is read with as many digits as give an argument, so {@code %10} is argument 10 if there are 10 arguments,
+     * and argument 1 followed by {@code 0} if not. Color codes in the values still apply; pass player text through
+     * {@link #escape(String)} first.
      *
      * @param in the text that contains the placeholders
      * @param args the values for each placeholder, starting at {@code %1}. Components lose their styling.
      * @return a new {@link Text}
      */
     public static Text format(String in, Object... args) {
-        for (var i = args.length; i > 0; --i) {
-            var arg = args[i-1];
-            if (arg instanceof Component component) {
-                in = in.replace(TextUtils.PLACEHOLDER_CHAR + i, component.getString());
-            } else {
-                in = in.replace(TextUtils.PLACEHOLDER_CHAR + i, String.valueOf(arg));
+        if (args.length == 0) {
+            return Text.of(in);
+        }
+        var out = new StringBuilder(in.length());
+        var i = 0;
+        while (i < in.length()) {
+            var c = in.charAt(i);
+            if (c == '%') {
+                var digits = i + 1;
+                while (digits < in.length() && Character.isDigit(in.charAt(digits))) {
+                    digits++;
+                }
+                var used = TextUtils.argumentEnd(in, i + 1, digits, args.length);
+                if (used > i + 1) {
+                    var arg = args[Integer.parseInt(in.substring(i + 1, used)) - 1];
+                    out.append(arg instanceof Component component ? component.getString() : String.valueOf(arg));
+                    i = used;
+                    continue;
+                }
+            }
+            out.append(c);
+            i++;
+        }
+        return Text.of(out.toString());
+    }
+
+    /**
+     * Finds the longest run of digits from {@code start} that is the number of an argument.
+     *
+     * @param in the text
+     * @param start the index of the first digit
+     * @param end the index after the last digit
+     * @param count the number of arguments
+     * @return the index after the digits of the argument number, or {@code start} if no run is a valid number
+     */
+    private static int argumentEnd(String in, int start, int end, int count) {
+        for (var stop = Math.min(end, start + 9); stop > start; stop--) {
+            var number = Integer.parseInt(in.substring(start, stop));
+            if (number >= 1 && number <= count) {
+                return stop;
             }
         }
-        return Text.of(in);
+        return start;
+    }
+
+    /**
+     * Escapes text so that {@link #colorize(String)} shows it as it is: each {@code &} becomes {@code &&}, and a
+     * {@code [} at the start becomes {@code \[}, so that the text cannot start a style group after a color code.
+     * Use it for text that players can change, such as names, before it is put into a message.
+     *
+     * @param in the text to escape
+     * @return the escaped text
+     */
+    public static String escape(String in) {
+        var escaped = in.replace(TextUtils.COLOR_CHAR, TextUtils.COLOR_CHAR + TextUtils.COLOR_CHAR);
+        return escaped.startsWith("[") ? "\\" + escaped : escaped;
     }
 
     /**
      * Turns a string with color codes into a component. Codes can start with {@code &} or {@code §}.
      * <ul>
-     *     <li>{@code &a}, {@code &l} and the other vanilla codes stay as legacy formatting.</li>
-     *     <li>{@code &#RRGGBB} colors the text up to the next code.</li>
-     *     <li>{@code &#@RRGGBB-RRGGBB[-RRGGBB...]} applies a gradient to the text up to the next code. It must have at least two colors.</li>
-     *     <li>Each hex form can have style codes in brackets after it, for example {@code &#FF0000[lo]}. See {@link #getStyleArray(String)}.</li>
+     *     <li>{@code &a}, {@code &l} and the other vanilla codes ({@code 0-9}, {@code a-f}, {@code k-o} and {@code r},
+     *     in any case) stay as legacy formatting.</li>
+     *     <li>{@code &&} is a literal {@code &}. A {@code &} before any other character is a literal {@code &}.</li>
+     *     <li>{@code &#RRGGBB} colors the text up to the next code. {@code &#} before anything other than 6 hex
+     *     digits is literal text.</li>
+     *     <li>{@code &#@RRGGBB-RRGGBB[-RRGGBB...]} spreads a gradient over the text up to the next code. Each
+     *     {@code -} that is followed by 6 hex digits adds a color; the first other {@code -} is text. With one color,
+     *     the text has that color.</li>
+     *     <li>Directly after a hex or gradient code, brackets that hold only style codes ({@code k}, {@code l},
+     *     {@code m}, {@code n}, {@code o} and {@code r}, in any case), for example {@code &#FF0000[lo]}, set the styles
+     *     of the colored text. See {@link #getStyleArray(String)}. Empty brackets set no styles. Other brackets are
+     *     text, and {@code \[} there is a literal {@code [}.</li>
      * </ul>
+     * The result is an empty component with one child for each part, so {@code §r} resets to an empty style.
      *
      * @param in the string to colorize
-     * @return the colorized component, or an empty component if there is no text
+     * @return the colorized component, which is empty if there is no text
      */
     public static MutableComponent colorize(String in) {
-        in = in.replace(TextUtils.COLOR_CHAR, TextUtils.TRUE_COLOR_CHAR);
-        MutableComponent component = null;
-        var builder = new StringBuilder();
-        var split = in.split(TextUtils.TRUE_COLOR_CHAR, -1);
-        var first = in.startsWith(TextUtils.HEX_PATTERN);
-        var first2 = in.startsWith(TextUtils.TRUE_COLOR_CHAR);
-        for (var s : split) {
-            var str = s;
-            if (str.startsWith(TextUtils.HEX_CHAR)) {
-                str = str.substring(1);
-                if (!first) {
-                    builder.append(s);
-                    first = true;
-                } else {
-                    if (!builder.isEmpty()) {
-                        if (component == null) {
-                            component = Component.literal(builder.toString());
-                        } else {
-                            component.append(Component.literal(builder.toString()));
-                        }
-                        builder = new StringBuilder();
+        var scanner = new ColorScanner(in);
+        scanner.scan();
+        return scanner.root;
+    }
+
+    /**
+     * Reads 6 hex digits as an RGB color.
+     *
+     * @param in the text
+     * @param start the index of the first digit
+     * @return the color, or {@code -1} if there are not 6 hex digits at the index
+     */
+    private static int readHexColor(String in, int start) {
+        if (start + 6 > in.length()) {
+            return -1;
+        }
+        var color = 0;
+        for (var i = start; i < start + 6; i++) {
+            var digit = Character.digit(in.charAt(i), 16);
+            if (digit < 0) {
+                return -1;
+            }
+            color = (color << 4) | digit;
+        }
+        return color;
+    }
+
+    /**
+     * Gets the color of one character of a gradient. The colors are spread evenly over the characters: the first
+     * character has the first color, and the last character has the last color.
+     *
+     * @param colors the colors of the gradient, as RGB values
+     * @param index the index of the character
+     * @param count the number of characters
+     * @return the RGB value of the character
+     */
+    static int gradientColor(int[] colors, int index, int count) {
+        if (colors.length == 1 || count <= 1) {
+            return colors[0];
+        }
+        var scaled = (double) index / (count - 1) * (colors.length - 1);
+        var segment = Math.min((int) Math.floor(scaled), colors.length - 2);
+        var progress = scaled - segment;
+        var from = colors[segment];
+        var to = colors[segment + 1];
+        var color = 0;
+        for (var shift = 16; shift >= 0; shift -= 8) {
+            var a = (from >> shift) & 0xFF;
+            var b = (to >> shift) & 0xFF;
+            var channel = Mth.clamp((int) Math.round(a + (b - a) * progress), 0, 255);
+            color |= channel << shift;
+        }
+        return color;
+    }
+
+    /**
+     * Reads a string with color codes from left to right and builds the children of an empty component. See
+     * {@link #colorize(String)}.
+     */
+    private static final class ColorScanner {
+
+        private static final String LEGACY_CODES = "0123456789abcdefklmnorABCDEFKLMNOR";
+        private static final Pattern STYLE_GROUP = Pattern.compile("[klmnorKLMNOR]*");
+
+        private final String in;
+        private final MutableComponent root = Component.empty();
+        private final StringBuilder text = new StringBuilder();
+        private int @Nullable [] colors;
+        private boolean @Nullable [] styles;
+        private int index;
+
+        /**
+         * Creates a scanner for the string.
+         *
+         * @param in the string with color codes
+         */
+        private ColorScanner(String in) {
+            this.in = in;
+        }
+
+        /**
+         * Reads the whole string and adds its parts to the root.
+         */
+        private void scan() {
+            while (this.index < this.in.length()) {
+                var c = this.in.charAt(this.index);
+                if ((c == '&' || c == '§') && this.index + 1 < this.in.length()) {
+                    var next = this.in.charAt(this.index + 1);
+                    if (c == '&' && next == '&') {
+                        this.text.append('&');
+                        this.index += 2;
+                        continue;
                     }
-                    if (str.startsWith(TextUtils.GRADIENT_CHAR)) {
-                        var pivots = new ArrayList<float[]>();
-                        var index = 7;
-                        var breakNext = false;
-                        while (index < str.length()) {
-                            pivots.add(Color.decode(TextUtils.HEX_CHAR + str.substring(index - 6, index)).getRGBColorComponents(null));
-                            index += 7;
-                            if (breakNext) {
-                                index -= 7;
-                                break;
-                            }
-                            if (index < str.length() && (str.charAt(index) == '@' || str.charAt(index) != '-')) {
-                                breakNext = true;
-                            }
-                        }
-
-                        str = str.substring(index);
-
-                        boolean[] styles;
-                        if (str.startsWith("[") && str.length() >= 3 && str.contains("]")) {
-                            styles = TextUtils.getStyleArray(str.substring(str.indexOf("[") + 1, str.indexOf("]")));
-                            str = str.substring(str.indexOf("]") + 1);
-                        } else {
-                            styles = TextUtils.NO_STYLE;
-                        }
-
-                        var chars = str.toCharArray();
-
-                        if (pivots.size() > 1) {
-                            var perPivot = (chars.length - pivots.size()) / (pivots.size() - 1F);
-                            var bonus = (chars.length - pivots.size()) - (((int) perPivot) * (pivots.size() - 1));
-                            var pivotValue = 0;
-                            var pivot = 1;
-                            var end = pivots.get(1);
-                            var start = pivots.get(0);
-                            for (var c : chars) {
-                                var div = Mth.floor(perPivot) + (bonus > 0 ? 2F : 1F);
-                                var r = (end[0] - start[0]) / div;
-                                var g = (end[1] - start[1]) / div;
-                                var b = (end[2] - start[2]) / div;
-                                var segment = Component.literal(String.valueOf(c));
-                                var color = new Color(start[0] + (r * pivotValue), start[1] + (g * pivotValue), start[2] + (b * pivotValue));
-                                segment.setStyle(segment.getStyle().withColor(color.getRGB()));
-                                TextUtils.applyStyleArray(segment, styles);
-                                if (component == null) {
-                                    component = segment;
-                                } else {
-                                    component.append(segment);
-                                }
-                                pivotValue += 1;
-                                var test = pivotValue - perPivot;
-                                if (((test >= 1 && test <= 2 && bonus-- > 0) || (test >= 0 && test <= 1 && bonus <= 0)) && ++pivot < pivots.size()) {
-                                    start = end;
-                                    end = pivots.get(pivot);
-                                    pivotValue = 0;
-                                }
-                            }
-                        }
-                    } else {
-                        var hex = TextUtils.HEX_CHAR + str.substring(0, 6);
-                        str = str.substring(6);
-                        boolean[] styles;
-                        if (str.startsWith("[") && str.length() >= 3 && str.contains("]")) {
-                            styles = TextUtils.getStyleArray(str.substring(str.indexOf("[") + 1, str.indexOf("]")));
-                            str = str.substring(str.indexOf("]") + 1);
-                        } else {
-                            styles = TextUtils.NO_STYLE;
-                        }
-                        var segment = Component.literal(str);
-                        segment.setStyle(segment.getStyle().withColor(TextColor.parseColor(hex).getOrThrow()));
-                        TextUtils.applyStyleArray(segment, styles);
-                        if (component == null) {
-                            component = segment;
-                        } else {
-                            component.append(segment);
-                        }
+                    if (next == '#' && this.readColorCode()) {
+                        continue;
+                    }
+                    if (LEGACY_CODES.indexOf(next) >= 0) {
+                        this.flush();
+                        this.colors = null;
+                        this.styles = null;
+                        this.text.append('§').append(next);
+                        this.index += 2;
+                        continue;
                     }
                 }
-            } else {
-                if (!str.isEmpty()) {
-                    builder.append(first2 ? TextUtils.TRUE_COLOR_CHAR : "").append(str);
+                this.text.append(c);
+                this.index++;
+            }
+            this.flush();
+        }
+
+        /**
+         * Reads a hex or gradient code at the current index, and the style group after it.
+         *
+         * @return {@code true} if there is a valid code at the index. Then the index is after the code.
+         */
+        private boolean readColorCode() {
+            var position = this.index + 2;
+            var gradient = position < this.in.length() && this.in.charAt(position) == '@';
+            if (gradient) {
+                position++;
+            }
+            var first = TextUtils.readHexColor(this.in, position);
+            if (first < 0) {
+                return false;
+            }
+            var read = new ArrayList<Integer>();
+            read.add(first);
+            position += 6;
+            while (gradient && position < this.in.length() && this.in.charAt(position) == '-') {
+                var color = TextUtils.readHexColor(this.in, position + 1);
+                if (color < 0) {
+                    break;
                 }
-                first = true;
-                first2 = true;
+                read.add(color);
+                position += 7;
+            }
+            this.flush();
+            this.colors = read.stream().mapToInt(Integer::intValue).toArray();
+            this.styles = null;
+            if (this.in.startsWith("\\[", position)) {
+                this.text.append('[');
+                position += 2;
+            } else if (this.in.startsWith("[", position)) {
+                var close = this.in.indexOf(']', position);
+                if (close > 0 && STYLE_GROUP.matcher(this.in.substring(position + 1, close)).matches()) {
+                    var codes = this.in.substring(position + 1, close);
+                    this.styles = codes.isEmpty() ? null : TextUtils.getStyleArray(codes);
+                    position = close + 1;
+                }
+            }
+            this.index = position;
+            return true;
+        }
+
+        /**
+         * Adds the text that was read since the last code to the root, with the current colors and styles.
+         */
+        private void flush() {
+            if (this.text.isEmpty()) {
+                return;
+            }
+            var part = this.text.toString();
+            this.text.setLength(0);
+            if (this.colors == null) {
+                this.root.append(Component.literal(part));
+                return;
+            }
+            if (this.colors.length == 1) {
+                this.root.append(this.styled(part, this.colors[0]));
+                return;
+            }
+            var points = part.codePoints().toArray();
+            for (var i = 0; i < points.length; i++) {
+                this.root.append(this.styled(new String(points, i, 1), TextUtils.gradientColor(this.colors, i, points.length)));
             }
         }
-        if (!builder.isEmpty()) {
-            if (component == null) {
-                component = Component.literal(builder.toString());
-            } else {
-                component.append(Component.literal(builder.toString()));
+
+        /**
+         * Creates a part with a color and the current styles.
+         *
+         * @param part the text of the part
+         * @param color the RGB value of the color
+         * @return the styled part
+         */
+        private MutableComponent styled(String part, int color) {
+            var component = Component.literal(part).withColor(color);
+            if (this.styles != null) {
+                TextUtils.applyStyleArray(component, this.styles);
             }
+            return component;
         }
-        return component == null ? Component.empty() : component;
     }
 
     /**
