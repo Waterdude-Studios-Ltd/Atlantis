@@ -9,6 +9,7 @@ import de.waterdu.atlantis.file.AtlantisConfigFinder;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.entity.PlayerEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.server.ServerLifecycleEventPayload;
+import de.waterdu.atlantis.mod.version.UpdateChecker;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
@@ -335,6 +336,7 @@ public final class TineReloader {
                     log.add("The classes of Tine " + id + " stay loadable for its mixins that stay applied");
                 }
                 UNLOADED.put(id, new Unloaded(current, configs));
+                UpdateChecker.forget(id);
                 STATES.put(id, State.UNLOADED);
                 CommandRegistry.resendCommands();
                 return log.success("Unloaded Tine " + id);
