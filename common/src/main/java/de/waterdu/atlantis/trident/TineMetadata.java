@@ -14,7 +14,8 @@ import java.util.regex.Pattern;
 /**
  * Holds the contents of the {@code tine.json} of a Tine.
  *
- * @param id the ID of the Tine. It may only contain {@code [a-z0-9_.-]}.
+ * @param id the ID of the Tine. It may only contain {@code [a-z0-9_.-]}, and must start with a letter, a digit or
+ *     {@code _}, so that it cannot be {@code .} or {@code ..}.
  * @param version the version of the Tine
  * @param name the display name of the Tine, or the ID if it is not set
  * @param authors the authors of the Tine
@@ -48,7 +49,7 @@ public record TineMetadata(
     public static final String FILE_NAME = "tine.json";
 
     private static final Gson GSON = new Gson();
-    private static final Pattern ID = Pattern.compile("[a-z0-9_.-]+");
+    private static final Pattern ID = Pattern.compile("[a-z0-9_][a-z0-9_.-]*");
 
     /**
      * Creates the metadata. It validates the ID, version and version ranges, and replaces missing values with

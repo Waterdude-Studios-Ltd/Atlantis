@@ -5,6 +5,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -12,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Tests that {@link TineSource} reads jars into memory and directories from disk.
@@ -128,5 +130,48 @@ public class TineSourceTest {
         assertThat(target.resolve("a/Main.class")).hasBinaryContent(MAIN_V2);
         assertThat(target.resolve("tine.json")).exists();
         assertThat(target.resolve("a/old")).doesNotExist();
+    }
+
+    /**
+     * Checks that a jar with an entry that leaves the jar folder is refused.
+     *
+     * @param directory a temporary directory
+     * @throws IOException if the jar cannot be written
+     */
+    @Test
+    void aJarEntryThatLeavesTheFolderIsRefused(@TempDir Path directory) throws IOException {
+        var jar = TridentTest.jar(directory, "evil.jar", """
+                {"id": "evil", "version": "1.0.0"}
+                """, Map.of("../../mods/x.jar", MAIN));
+
+        assertThatThrownBy(() -> TineSource.of(List.of(jar), 1)).isInstanceOf(UncheckedIOException.class);
+    }
+
+    /**
+     * Checks that a sync refuses an entry that would leave the target folder, and writes nothing there.
+     *
+     * @param directory a temporary directory
+     */
+    @Test
+    void aSyncRefusesEntriesThatLeaveTheFolder(@TempDir Path directory) {
+        var target = directory.resolve("live");
+        var source = TineSource.ofEntries(directory, Map.of("../outside.class", MAIN), 1);
+
+        assertThatThrownBy(() -> source.syncTo(target)).isInstanceOf(UncheckedIOException.class);
+        assertThat(directory.resolve("outside.class")).doesNotExist();
+    }
+
+    /**
+     * Checks which entry names can be paths inside a folder.
+     */
+    @Test
+    void onlyRelativeEntryNamesAreSafe() {
+        assertThat(TineSource.isSafeEntry("a/Main.class")).isTrue();
+        assertThat(TineSource.isSafeEntry("../x")).isFalse();
+        assertThat(TineSource.isSafeEntry("a/../../x")).isFalse();
+        assertThat(TineSource.isSafeEntry("/abs/x")).isFalse();
+        assertThat(TineSource.isSafeEntry("a//b")).isFalse();
+        assertThat(TineSource.isSafeEntry("a\\b")).isFalse();
+        assertThat(TineSource.isSafeEntry("C:/x")).isFalse();
     }
 }

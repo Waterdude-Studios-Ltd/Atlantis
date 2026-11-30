@@ -148,9 +148,7 @@ public class FabricTridentHost implements TridentHost {
     public void publishResource(String tineId, String name, byte[] bytes) {
         var directory = Trident.liveDirectory(this.configDir(), tineId).resolve(ALIASES);
         try {
-            var file = directory.resolve(name);
-            Files.createDirectories(file.getParent());
-            Files.write(file, bytes);
+            TineSource.writeAtomically(TineSource.resolveContained(directory, name), bytes);
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to write resource " + name + " of Tine " + tineId, e);
         }

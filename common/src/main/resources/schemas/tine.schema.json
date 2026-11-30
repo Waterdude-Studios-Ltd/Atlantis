@@ -13,7 +13,7 @@
     "id": {
       "description": "Unique mod ID. Must not clash with any other Tine or modloader mod.",
       "type": "string",
-      "pattern": "^[a-z0-9_.-]+$"
+      "pattern": "^[a-z0-9_][a-z0-9_.-]*$"
     },
     "version": {
       "description": "Semantic version of the Tine, e.g. 1.0.0 or 1.2.0-beta.1.",
