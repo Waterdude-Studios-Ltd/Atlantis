@@ -584,6 +584,19 @@ public final class RuntimeLevels {
     }
 
     /**
+     * Checks if a level is a persistent runtime level that is stored but not loaded now, so that it can be created
+     * again later.
+     *
+     * @param key the level key
+     * @return {@code true} if the store has a definition for the level and the server has no level with the key
+     */
+    public static boolean isStoredPersistent(ResourceKey<Level> key) {
+        var current = store;
+        var server = ServerUtils.server();
+        return current != null && server != null && server.getLevel(key) == null && current.definition(key.location().toString()) != null;
+    }
+
+    /**
      * Checks if the path of a level key can be part of a folder path. See {@link #checkKey(ResourceKey)}.
      *
      * @param location the location of the level key

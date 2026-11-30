@@ -1,11 +1,14 @@
 package de.waterdu.atlantis.occasion;
 
 import de.waterdu.atlantis.Atlantis;
+import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.file.auto.FileBackedObject;
 import de.waterdu.atlantis.file.datatypes.Configuration;
+import de.waterdu.atlantis.level.runtime.RuntimeLevels;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.collection.Pair;
 import de.waterdu.atlantis.util.level.LevelPosition;
+import de.waterdu.atlantis.util.server.ServerUtils;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -50,6 +53,29 @@ public class OccasionRecovery implements Configuration {
     protected static void add(PlayerReference reference, int moment, LevelPosition recovery) {
         get().recovery.put(reference, Pair.of(moment, recovery));
         write();
+    }
+
+    /**
+     * Teleports an online player to the recovery position. If its level is not loaded and it is a persistent runtime
+     * level that is created again later, the entry is kept for the next login. Otherwise the player goes to the world
+     * spawn, so that no recovery is lost silently.
+     *
+     * @param reference the player
+     * @param moment the index of the moment that the player was in, or {@code -1}
+     * @param recovery the position to teleport the player to
+     */
+    protected static void restore(PlayerReference reference, int moment, LevelPosition recovery) {
+        if (recovery.tryTeleport(reference)) {
+            return;
+        }
+        var key = recovery.levelKey();
+        if (RuntimeLevels.isStoredPersistent(key)) {
+            AtlantisLogger.info("The recovery level {} of {} is not loaded yet, the recovery is kept for the next login", key.location(), reference.name());
+            OccasionRecovery.add(reference, moment, recovery);
+            return;
+        }
+        AtlantisLogger.warn("The recovery level {} of {} is not loaded, the player goes to the world spawn", key.location(), reference.name());
+        ServerUtils.spawnPoint().teleport(reference);
     }
 
     /**
