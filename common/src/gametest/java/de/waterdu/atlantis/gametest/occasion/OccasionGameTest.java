@@ -388,6 +388,45 @@ public final class OccasionGameTest {
     }
 
     /**
+     * Checks that inserting a moment before the current moment of a running occasion keeps the current moment.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void insertingAMomentKeepsTheCurrentMoment(GameTestHelper helper) {
+        var occasion = Occasion.builder().newMoment().build().newMoment().build().build();
+        occasion.incrementMoment();
+        var current = occasion.currentMoment();
+
+        occasion.addMoment(0, Moment.create(occasion));
+
+        helper.assertTrue(occasion.currentMoment() == current, "the current moment changed");
+        occasion.complete();
+        helper.succeed();
+    }
+
+    /**
+     * Checks that going back to a moment starts it again with a tick count of 0.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void goingBackToAMomentStartsItAgain(GameTestHelper helper) {
+        var occasion = Occasion.builder().newMoment().duration(5).build().newMoment().build().build();
+        var first = occasion.moment(0);
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(first.currentTick() > 5, "the first moment did not tick"))
+                .thenExecute(() -> {
+                    occasion.gotoMoment(1);
+                    occasion.gotoMoment(0);
+                    helper.assertValueEqual(first.currentTick(), 0L, "tick of the moment after going back to it");
+                    helper.assertFalse(first.exceededDuration(), "the moment is over at once");
+                    occasion.complete();
+                })
+                .thenSucceed();
+    }
+
+    /**
      * Checks that the teardown of the Tine that built an occasion stops the occasion, and that the event forwarder it
      * added belongs to no Tine.
      *
