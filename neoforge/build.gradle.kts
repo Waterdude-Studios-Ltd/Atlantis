@@ -28,8 +28,7 @@ dependencies {
         "com.github.ben-manes.caffeine:caffeine:3.2.4",
         "io.github.classgraph:classgraph:4.8.197",
         "com.zaxxer:HikariCP:4.0.3",
-        "com.mysql:mysql-connector-j:8.1.0",
-        "com.google.protobuf:protobuf-java:3.19.4",
+        "com.mysql:mysql-connector-j:${property("mysql_version")}",
         "io.lettuce:lettuce-core:6.2.3.RELEASE",
         "io.projectreactor:reactor-core:3.4.27",
         "org.reactivestreams:reactive-streams:1.0.4",
@@ -37,11 +36,13 @@ dependencies {
         val dependency = implementation(library) {
             exclude(group = "io.netty")
             exclude(group = "org.slf4j")
+            exclude(group = "com.google.protobuf")
         }
         jarJar(dependency!!)
         "additionalRuntimeClasspath"(library) {
             exclude(group = "io.netty")
             exclude(group = "org.slf4j")
+            exclude(group = "com.google.protobuf")
         }
     }
 }

@@ -99,7 +99,7 @@ dependencies {
     if (is_atlantis) {
         compileOnly("io.netty:netty-all:4.1.86.Final")
         compileOnly("com.zaxxer:HikariCP:4.0.3")
-        compileOnly("mysql:mysql-connector-java:8.0.29")
+        compileOnly("com.mysql:mysql-connector-j:${property("mysql_version")}")
         compileOnly("io.lettuce:lettuce-core:6.2.3.RELEASE")
         compileOnly("com.github.ben-manes.caffeine:caffeine:3.2.4")
         compileOnly("io.github.classgraph:classgraph:4.8.197")
@@ -110,7 +110,7 @@ dependencies {
 
         listOf(
             "com.zaxxer:HikariCP:4.0.3",
-            "mysql:mysql-connector-java:8.0.29",
+            "com.mysql:mysql-connector-j:${property("mysql_version")}",
             "io.lettuce:lettuce-core:6.2.3.RELEASE",
             "com.github.ben-manes.caffeine:caffeine:3.2.4",
             "io.github.classgraph:classgraph:4.8.197",
