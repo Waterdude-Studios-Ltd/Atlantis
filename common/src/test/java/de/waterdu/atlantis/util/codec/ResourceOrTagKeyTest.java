@@ -133,4 +133,17 @@ class ResourceOrTagKeyTest {
         assertThat(fromTagKey).isEqualTo("\"#minecraft:logs\"");
         assertThat(parsed.provideContext(Registries.ITEM).asTagKey()).isEqualTo(ItemTags.LOGS);
     }
+
+    /**
+     * Checks that a key that is not a valid resource location matches nothing and has no key with a {@code null}
+     * location.
+     */
+    @Test
+    void anInvalidKeyMatchesNothing() {
+        var key = ResourceOrTagKey.<Item>create("minecraft:diamond sword", Registries.ITEM);
+
+        assertThat(key.asResourceKey()).isNull();
+        assertThat(key.asTagKey()).isNull();
+        assertThat(key.is(Items.DIAMOND_SWORD)).isFalse();
+    }
 }
