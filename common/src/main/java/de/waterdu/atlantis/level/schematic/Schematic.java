@@ -275,7 +275,8 @@ public class Schematic {
     }
 
     /**
-     * Places the blocks in steps on the server thread. Each step places {@code blocksPerStep} blocks.
+     * Places the blocks in steps on the server thread. Each step places {@code blocksPerStep} blocks, at least one,
+     * and the steps are at least one tick apart. The placement stops if the level is removed.
      *
      * @param level the level to place the blocks in
      * @param origin the lowest corner of the schematic, before the offset
@@ -283,20 +284,24 @@ public class Schematic {
      * @param blocksPerStep the number of blocks to place in each step
      * @param ticksPerStep the delay between steps, in ticks
      * @param applyOffset adds {@link #offset()} to the origin
-     * @return a future that completes on the server thread after the last block is placed. The history is also added to
-     *     {@link Schematics}.
+     * @return a future that completes on the server thread after the last block is placed, or fails if the level is
+     *     removed or a step throws. The history is added to {@link Schematics} only after the last block.
      */
     public CompletableFuture<SchematicHistory> placeAsync(ServerLevel level, BlockPos origin, boolean ignoreAir, int blocksPerStep, int ticksPerStep, boolean applyOffset) {
         var start = this.applyOffset(origin, applyOffset);
         var future = new CompletableFuture<SchematicHistory>();
         var history = new SchematicHistory(level);
         this.tryPrepare();
-        var millisPerStep = 50 * ticksPerStep;
+        var stepSize = Math.max(1, blocksPerStep);
+        var millisPerStep = 50L * Math.max(1, ticksPerStep);
         Concurrency.async(() -> {
             var queue = new ConcurrentLinkedQueue<>(this.preparedSchematic.entrySet());
             Atlantis.THREAD_POOL.repeatUntilComplete(() -> {
+                if (future.isDone()) {
+                    return true;
+                }
                 var toPlace = new ArrayList<Map.Entry<BlockPos, Pair<SchematicBlock, SchematicBlockEntity>>>();
-                for (var i = 0; i < blocksPerStep; i++) {
+                for (var i = 0; i < stepSize; i++) {
                     var entry = queue.poll();
                     if (entry != null) {
                         toPlace.add(entry);
@@ -304,12 +309,20 @@ public class Schematic {
                 }
                 var done = queue.isEmpty();
                 Concurrency.sync(() -> {
-                    for (var entry : toPlace) {
-                        this.placeMapEntry(level, start, entry, ignoreAir, history);
-                    }
-                    if (done) {
-                        Schematics.offerHistory(history);
-                        future.complete(history);
+                    try {
+                        if (level.getServer().getLevel(level.dimension()) != level) {
+                            future.completeExceptionally(new IllegalStateException("The level " + level.dimension().location() + " was removed while schematic " + this.name + " was placed"));
+                            return;
+                        }
+                        for (var entry : toPlace) {
+                            this.placeMapEntry(level, start, entry, ignoreAir, history);
+                        }
+                        if (done) {
+                            Schematics.offerHistory(history);
+                            future.complete(history);
+                        }
+                    } catch (RuntimeException e) {
+                        future.completeExceptionally(e);
                     }
                 });
                 return done;
