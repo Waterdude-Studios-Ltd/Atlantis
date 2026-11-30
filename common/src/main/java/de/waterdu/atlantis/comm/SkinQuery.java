@@ -55,7 +55,7 @@ public class SkinQuery implements Query<Skin> {
         var signature = "";
         try {
             var addr = "https://sessionserver.mojang.com/session/minecraft/profile/" + this.uuid.toString().replace("-", "") + "?unsigned=false";
-            try (var input = new InputStreamReader(URI.create(addr).toURL().openStream()); var reader = new BufferedReader(input)) {
+            try (var input = new InputStreamReader(MojangAPI.open(URI.create(addr))); var reader = new BufferedReader(input)) {
                 var obj = JsonParser.parseReader(reader).getAsJsonObject();
                 var properties = obj.get("properties").getAsJsonArray();
                 var value = "";

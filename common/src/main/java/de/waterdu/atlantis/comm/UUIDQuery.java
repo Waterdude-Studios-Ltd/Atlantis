@@ -53,7 +53,7 @@ public class UUIDQuery implements Query<UUID> {
         UUID uuid = null;
         try {
             var addr = "https://api.mojang.com/users/profiles/minecraft/" + this.name;
-            try (var input = new InputStreamReader(URI.create(addr).toURL().openStream()); var reader = new BufferedReader(input)) {
+            try (var input = new InputStreamReader(MojangAPI.open(URI.create(addr))); var reader = new BufferedReader(input)) {
                 uuid = UUIDUtils.fromString(JsonParser.parseReader(reader).getAsJsonObject().get("id").getAsString());
             }
         } catch (Exception e) {

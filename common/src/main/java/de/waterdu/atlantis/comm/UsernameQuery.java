@@ -52,7 +52,7 @@ public class UsernameQuery implements Query<String> {
         var name = "";
         try {
             var addr = "https://sessionserver.mojang.com/session/minecraft/profile/" + this.uuid.toString().replace("-", "") + "?unsigned=false";
-            try (var input = new InputStreamReader(URI.create(addr).toURL().openStream()); var reader = new BufferedReader(input)) {
+            try (var input = new InputStreamReader(MojangAPI.open(URI.create(addr))); var reader = new BufferedReader(input)) {
                 name = JsonParser.parseReader(reader).getAsJsonObject().get("name").getAsString();
             }
         } catch (Exception e) {
