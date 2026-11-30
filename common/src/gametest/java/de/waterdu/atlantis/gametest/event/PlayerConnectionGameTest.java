@@ -136,4 +136,25 @@ public final class PlayerConnectionGameTest {
             return InteractionResult.PASS;
         });
     }
+
+    /**
+     * Checks that a joining player fires ENTITY_JOIN_LEVEL, on both loaders.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void playersFireEntityJoinLevel(GameTestHelper helper) {
+        var joined = ConcurrentHashMap.<Player>newKeySet();
+        Mods.modLoader().event(UEvent.ENTITY_JOIN_LEVEL).listen(payload -> {
+            if (payload.entity() instanceof Player player) {
+                joined.add(player);
+            }
+            return InteractionResult.PASS;
+        });
+
+        var player = GameTestPlayers.mock(helper);
+
+        helper.assertTrue(joined.contains(player), "ENTITY_JOIN_LEVEL did not fire for the player");
+        helper.succeed();
+    }
 }

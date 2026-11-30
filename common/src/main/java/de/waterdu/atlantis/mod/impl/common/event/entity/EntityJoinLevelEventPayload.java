@@ -8,8 +8,10 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 
 /**
- * Fires when an entity is added to a server level. The entity can be new or loaded from disk. If you cancel the event,
- * the entity stays out of the level. If the entity was loaded from disk, it is then dropped when its chunk is saved.
+ * Fires when an entity is added to a server level. The entity can be new or loaded from disk. Players fire it at login,
+ * respawn and dimension change. If you cancel the event, the entity stays out of the level. If the entity was loaded
+ * from disk, it is then dropped when its chunk is saved. A player cannot be kept out, so canceling for a player does
+ * nothing.
  */
 public class EntityJoinLevelEventPayload implements EventPayload, Cancellable {
 
