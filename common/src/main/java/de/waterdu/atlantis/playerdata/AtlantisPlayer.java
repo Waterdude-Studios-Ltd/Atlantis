@@ -78,8 +78,8 @@ public class AtlantisPlayer implements PlayerData {
     }
 
     /**
-     * Updates the UUID, the name and the last login time, then saves. Looks up the skin in the background when the
-     * previous login was more than three hours ago.
+     * Updates the UUID, the name and the last login time, then saves. Looks up the skin in the background when
+     * {@link #shouldFetchSkin(long)} allows it.
      *
      * @param player the player that logged in
      */
@@ -87,8 +87,10 @@ public class AtlantisPlayer implements PlayerData {
     public void onLogin(ServerPlayer player) {
         this.uuid = player.getUUID();
         this.name = player.getName().getString();
-        if (this.setLastLogin() > 10800000L) {
-            this.fetchSkin(System.currentTimeMillis());
+        this.setLastLogin();
+        var time = System.currentTimeMillis();
+        if (this.shouldFetchSkin(time)) {
+            this.fetchSkin(time);
         }
         this.save();
     }
