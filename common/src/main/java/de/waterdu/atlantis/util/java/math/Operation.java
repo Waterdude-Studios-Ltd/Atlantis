@@ -1,5 +1,7 @@
 package de.waterdu.atlantis.util.java.math;
 
+import de.waterdu.atlantis.util.java.RandomUtils;
+
 import java.util.Map;
 
 /**
@@ -7,18 +9,37 @@ import java.util.Map;
  */
 public class Operation {
 
+    private static final String RANDOM = "RAND";
+
     private Operator operator;
     private double value = 0;
     private String variable = "";
+    private boolean negate;
 
     /**
+     * Creates an operation with a positive second value.
+     *
+     * @param operator the operator
      * @param value a number, or the name of a variable
      */
     public Operation(Operator operator, String value) {
+        this(operator, value, false);
+    }
+
+    /**
+     * Creates an operation.
+     *
+     * @param operator the operator
+     * @param value a number, or the name of a variable. {@code RAND}, in any case, is a random value from 0 to 1 if no
+     *     variable has that name.
+     * @param negate {@code true} to use the negative of the second value
+     */
+    public Operation(Operator operator, String value, boolean negate) {
         this.operator = operator;
+        this.negate = negate;
         try {
             this.value = Double.parseDouble(value);
-        } catch (Exception e) {
+        } catch (NumberFormatException e) {
             this.variable = value;
         }
     }
@@ -72,6 +93,22 @@ public class Operation {
     }
 
     /**
+     * @return {@code true} if the operation uses the negative of its second value
+     */
+    public boolean negate() {
+        return this.negate;
+    }
+
+    /**
+     * Sets if the operation uses the negative of its second value.
+     *
+     * @param negate {@code true} to use the negative
+     */
+    public void setNegate(boolean negate) {
+        this.negate = negate;
+    }
+
+    /**
      * Applies the operator to the input and the value or variable of this operation.
      *
      * @param input the current value
@@ -80,11 +117,13 @@ public class Operation {
      * @throws IllegalArgumentException if the operation uses a variable that is not known
      */
     public double calculate(double input, Map<String, Double> variables) {
-        return this.operator.calculate(input, this.input(variables));
+        var second = this.input(variables);
+        return this.operator.calculate(input, this.negate ? -second : second);
     }
 
     /**
      * Gets the second value of the operation. This is the value of the variable if one is set, otherwise the number.
+     * {@code RAND} that is not a known variable is a random value from 0 to 1.
      *
      * @param variables the known variables, by name
      * @return the second value
@@ -96,6 +135,9 @@ public class Operation {
         }
         var value = variables.get(this.variable);
         if (value == null) {
+            if (this.variable.equalsIgnoreCase(RANDOM)) {
+                return RandomUtils.getRandom().nextDouble();
+            }
             throw new IllegalArgumentException("Unknown variable: " + this.variable);
         }
         return value;
