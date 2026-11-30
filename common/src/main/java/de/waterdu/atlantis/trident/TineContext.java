@@ -92,6 +92,20 @@ public final class TineContext {
     }
 
     /**
+     * Records the undo action in the context of the Tine that owns the class. It does nothing if no Tine owns the
+     * class. Use it for caches keyed by a class, so that a teardown removes the classes of the Tine.
+     *
+     * @param clazz the class whose owner gets the undo action
+     * @param undo the action that undoes the registration
+     * @return the ID of the owning Tine, or an empty optional if no Tine owns the class
+     */
+    public static Optional<String> recordForOwnerOf(Class<?> clazz, Runnable undo) {
+        var owner = TineOwnership.ownerOf(clazz);
+        owner.ifPresent(id -> TineContext.of(id).record(undo));
+        return owner;
+    }
+
+    /**
      * @return the ID of the Tine
      */
     public String tineId() {

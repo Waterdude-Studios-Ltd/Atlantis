@@ -2,6 +2,7 @@ package de.waterdu.atlantis.file;
 
 import com.google.common.annotations.VisibleForTesting;
 import de.waterdu.atlantis.file.datatypes.Configuration;
+import de.waterdu.atlantis.trident.TineContext;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -54,7 +55,17 @@ public class ConfigurationHolder<C extends Configuration> {
      */
     @SuppressWarnings("unchecked")
     public static <C extends Configuration> ConfigurationHolder<C> of(String modId, Class<C> type) {
-        return (ConfigurationHolder<C>) HOLDERS.computeIfAbsent(type, c -> new ConfigurationHolder<>(modId, (Class<C>) c));
+        var existing = (ConfigurationHolder<C>) HOLDERS.get(type);
+        if (existing != null) {
+            return existing;
+        }
+        var created = new ConfigurationHolder<>(modId, type);
+        var kept = (ConfigurationHolder<C>) HOLDERS.putIfAbsent(type, created);
+        if (kept != null) {
+            return kept;
+        }
+        TineContext.recordForOwnerOf(type, () -> HOLDERS.remove(type, created));
+        return created;
     }
 
     /**

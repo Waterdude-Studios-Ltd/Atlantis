@@ -8,11 +8,14 @@ import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import de.waterdu.atlantis.test.MockServers;
 import de.waterdu.atlantis.test.TestModLoader;
+import de.waterdu.atlantis.trident.TineContext;
+import de.waterdu.atlantis.trident.TineOwnership;
 import net.minecraft.world.InteractionResult;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.time.Duration;
 import java.util.UUID;
@@ -33,6 +36,23 @@ class LeaderboardTest {
     private static final UUID A = new UUID(0, 1);
     private static final UUID B = new UUID(0, 2);
     private static final UUID C = new UUID(0, 3);
+
+    /**
+     * Checks that the teardown of the Tine that owns the data class removes the leaderboard, so that
+     * {@link Leaderboard#recalculateAll(boolean)} no longer sorts it.
+     *
+     * @throws NoSuchMethodException if the getter is not found
+     */
+    @Test
+    void aTineTeardownRemovesItsLeaderboards() throws NoSuchMethodException {
+        TineOwnership.register("leaderboardtine", List.of(Score.class.getName()));
+        var leaderboard = Leaderboard.create("leaderboardtine", Score.class, "points", Integer.class, false);
+        assertThat(Leaderboard.ALL_LEADERBOARDS).containsValue(leaderboard);
+
+        TineContext.of("leaderboardtine").teardown();
+
+        assertThat(Leaderboard.ALL_LEADERBOARDS).doesNotContainValue(leaderboard);
+    }
 
     /**
      * Checks that a new entry is queued and not ranked, but still counts as on the leaderboard.

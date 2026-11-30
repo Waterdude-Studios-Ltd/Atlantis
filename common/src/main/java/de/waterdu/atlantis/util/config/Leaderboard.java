@@ -18,6 +18,7 @@ import de.waterdu.atlantis.file.datatypes.Data;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.meta.LeaderboardEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
+import de.waterdu.atlantis.trident.TineContext;
 import de.waterdu.atlantis.util.concurrency.Concurrency;
 import de.waterdu.atlantis.util.text.TextUtils;
 
@@ -141,7 +142,9 @@ public class Leaderboard<T extends Data, V extends Comparable<V>> {
             String owner, Class<T> dataClass, String getter, Class<V> valueClass, boolean reverse
     ) throws NoSuchMethodException {
         var leaderboard = new Leaderboard<>(owner, dataClass, getter, valueClass, reverse);
-        Leaderboard.ALL_LEADERBOARDS.put(leaderboard.toString(), leaderboard);
+        var key = leaderboard.toString();
+        Leaderboard.ALL_LEADERBOARDS.put(key, leaderboard);
+        TineContext.recordForOwnerOf(dataClass, () -> Leaderboard.ALL_LEADERBOARDS.remove(key, leaderboard));
         return leaderboard;
     }
 
