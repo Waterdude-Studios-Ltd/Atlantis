@@ -195,14 +195,15 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
 
     /**
      * Fires {@link UEvent#SERVER_STOPPED}, ends the runtime level operations and the runtime Tine changes that did not
-     * finish, then resets the server state of the storages for the next server start. On a dedicated server, the game
-     * ends after the stop, so the storages also release their resources. On a client, they release them when the game
-     * closes.
+     * finish, forgets the occasions, then resets the server state of the storages for the next server start. On a
+     * dedicated server, the game ends after the stop, so the storages also release their resources. On a client, they
+     * release them when the game closes.
      */
     default void onServerStopped() {
         this.event(UEvent.SERVER_STOPPED).emit(new ServerLifecycleEventPayload.Stopped(this.server()));
         RuntimeLevels.onServerStopped();
         TineReloader.onServerStopped();
+        OccasionManager.onServerStopped();
         Storage.SHUTTING_DOWN.set(false);
         Storage.SERVER_STARTED.set(false);
         if (this.isDedicatedServer()) {
