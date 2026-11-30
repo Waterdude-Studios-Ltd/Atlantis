@@ -206,8 +206,9 @@ public class AtlantisPlayer implements PlayerData {
     }
 
     /**
-     * Checks if a new skin lookup can start. A skin that was never looked up is looked up now. After a lookup, a
-     * missing skin waits {@link Settings#getMissingSkinRetrySeconds()}, and a skin that exists waits
+     * Checks if a new skin lookup can start. A skin that was never looked up, or that an older version stored without
+     * its original value, is looked up now. After a lookup, a missing skin waits
+     * {@link Settings#getMissingSkinRetrySeconds()}, and a skin that exists waits
      * {@link Settings#getSkinRefetchGapSeconds()}, so that a lookup that keeps failing does not send a request for
      * each call.
      *
@@ -218,7 +219,7 @@ public class AtlantisPlayer implements PlayerData {
         if (this.uuid() == null) {
             return false;
         }
-        if (this.lastSkinFetch == -1) {
+        if (this.lastSkinFetch == -1 || this.skinObject.isRebuilt()) {
             return true;
         }
         var gap = this.skinObject.hasSkin() ? Settings.get().getSkinRefetchGapSeconds() : Settings.get().getMissingSkinRetrySeconds();
