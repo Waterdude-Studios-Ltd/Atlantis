@@ -16,6 +16,7 @@ import net.minecraft.world.entity.player.Player;
 import org.jspecify.annotations.Nullable;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
@@ -107,11 +108,59 @@ public class Moment extends EventHandler<Moment> {
     public void removePlayer(PlayerReference player) {
         this.onPlayerRemoved.get().accept(player, this);
         this.onPlayerChanged.get().accept(player, this);
-        player.entity().ifPresent(entity -> {
-            this.updateBossBar(bar -> bar.removePlayer(entity));
-            this.updateIndividualBossBar(player, bar -> bar.removePlayer(entity));
-            this.removeIndividualBossBar(player);
-        });
+        this.hideFrom(player.uuid());
+        this.removeIndividualBossBar(player);
+    }
+
+    /**
+     * Removes every player object with the UUID from the boss bars of this moment, also a player object from before a
+     * relog.
+     *
+     * @param uuid the UUID of the player
+     */
+    public void hideFrom(UUID uuid) {
+        var shared = this.header.get();
+        if (shared != null) {
+            Moment.removeFromBar(shared, uuid);
+        }
+        for (var individual : this.individualHeaders.values()) {
+            Moment.removeFromBar(individual, uuid);
+        }
+    }
+
+    /**
+     * Shows the boss bars of this moment to a member who logged in again, with the new player object.
+     *
+     * @param reference the member
+     */
+    public void rejoin(PlayerReference reference) {
+        var entity = reference.entity().orElse(null);
+        if (entity == null) {
+            return;
+        }
+        this.hideFrom(entity.getUUID());
+        var shared = this.header.get();
+        if (shared != null) {
+            shared.addPlayer(entity);
+        }
+        var individual = this.individualHeaders.get(reference);
+        if (individual != null) {
+            individual.addPlayer(entity);
+        }
+    }
+
+    /**
+     * Removes every player object with the UUID from the boss bar.
+     *
+     * @param bar the boss bar
+     * @param uuid the UUID of the player
+     */
+    private static void removeFromBar(ServerBossEvent bar, UUID uuid) {
+        for (var player : List.copyOf(bar.getPlayers())) {
+            if (player.getUUID().equals(uuid)) {
+                bar.removePlayer(player);
+            }
+        }
     }
 
     /**
