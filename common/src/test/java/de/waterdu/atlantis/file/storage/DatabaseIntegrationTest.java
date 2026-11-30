@@ -125,6 +125,44 @@ class DatabaseIntegrationTest {
     }
 
     /**
+     * Checks that a {@code null} field with the JSON encoder in a column that cannot hold {@code NULL} is written, and
+     * reads back as {@code null}.
+     *
+     * @throws Exception if a storage operation fails
+     */
+    @Test
+    void aNullJsonFieldInANotNullColumnRoundTrips() throws Exception {
+        var config = this.register(explicit());
+        var record = record("NullTags");
+        record.tags = null;
+
+        assertThat(await(config.storage().writeSpecific(config, record))).isTrue();
+        config.clearAll();
+        var read = (Record) await(config.storage().readFromUUID(config, record.uuid()));
+
+        assertThat(read.tags).isNull();
+    }
+
+    /**
+     * Counts the rows of the table of the config with the given UUID.
+     *
+     * @param config the config whose table to count
+     * @param uuid the UUID to count
+     * @return the number of rows
+     * @throws SQLException if the query fails
+     */
+    private static int count(Config<?> config, String uuid) throws SQLException {
+        var database = (Database) config.storage();
+        var table = Objects.requireNonNull(database.queries()).selectAll.substring("SELECT * FROM ".length());
+        try (var connection = database.connection(); var statement = connection.createStatement()) {
+            try (var rs = statement.executeQuery("SELECT COUNT(*) FROM " + table + " WHERE `uuid` = '" + uuid + "'")) {
+                rs.next();
+                return rs.getInt(1);
+            }
+        }
+    }
+
+    /**
      * Checks that a column that fails to decode does not stop a full read. The other rows and columns still load.
      *
      * @throws Exception if a storage operation fails
