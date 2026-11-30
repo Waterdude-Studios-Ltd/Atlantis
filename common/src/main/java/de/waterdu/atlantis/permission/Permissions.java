@@ -77,6 +77,15 @@ public final class Permissions {
     }
 
     /**
+     * Makes the nodes of the permission groups again from the groups that are in memory now, for example after
+     * {@code /atlantis reload} read them again. Call it on the server thread. Nodes are matched by name, so a group
+     * whose node was registered at startup keeps working on NeoForge, and a new node uses its default value there.
+     */
+    public static void rebindGroups() {
+        Permissions.buildNodes(node -> {});
+    }
+
+    /**
      * Makes a node for each group. Groups with the same node share the node of the first group, and a warning names
      * both groups, because NeoForge refuses to register a node twice.
      *
