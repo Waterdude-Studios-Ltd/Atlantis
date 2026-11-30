@@ -121,21 +121,26 @@ public sealed interface ResettableLazy<T> extends Supplier<T> permits Resettable
         }
 
         /**
-         * Gets the value. If there is no value yet, it calls the supplier while it holds the lock.
+         * Gets the value. If there is no value yet, it calls the supplier while it holds the lock. The value is read
+         * once, so a {@link #reset()} from another thread cannot make this return {@code null}.
          *
          * @return the value, or {@code null} if the supplier returned {@code null}
          */
         @Nullable
         @Override
         public T get() {
-            if (this.instance.get() == null) {
-                synchronized (this.lock) {
-                    if (this.instance.get() == null) {
-                        this.instance.set(this.supplier.get());
-                    }
-                }
+            var value = this.instance.get();
+            if (value != null) {
+                return value;
             }
-            return this.instance.get();
+            synchronized (this.lock) {
+                value = this.instance.get();
+                if (value == null) {
+                    value = this.supplier.get();
+                    this.instance.set(value);
+                }
+                return value;
+            }
         }
 
         /**
