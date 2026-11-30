@@ -40,6 +40,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerConfigurationPacketListenerImpl;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.util.valueproviders.ConstantInt;
+import net.minecraft.util.valueproviders.UniformInt;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.Biomes;
@@ -1077,7 +1078,7 @@ public final class RuntimeLevelGameTest {
      * @return the dimension type
      */
     private static DimensionType testDimensionType() {
-        return new DimensionType(OptionalLong.of(18000L), false, false, false, false, 1.0, true, false, -32, 288, 288, BlockTags.INFINIBURN_OVERWORLD, BuiltinDimensionTypes.OVERWORLD_EFFECTS, 0.25F, new DimensionType.MonsterSettings(false, false, ConstantInt.ZERO, 0));
+        return new DimensionType(OptionalLong.of(18000L), false, false, false, false, 1.0, true, false, -32, 288, 288, BlockTags.INFINIBURN_OVERWORLD, BuiltinDimensionTypes.OVERWORLD_EFFECTS, 0.25F, new DimensionType.MonsterSettings(false, false, UniformInt.of(0, 7), 0));
     }
 
     /**

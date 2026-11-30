@@ -47,6 +47,7 @@ public final class RuntimeDimensionTypes {
     private static final AtomicInteger GENERATION = new AtomicInteger();
     private static final Map<ResourceKey<DimensionType>, Integer> ADDED = new ConcurrentHashMap<>();
     private static final Map<UUID, Integer> PLAYERS = new ConcurrentHashMap<>();
+    private static final Map<UUID, Integer> SENT = new ConcurrentHashMap<>();
     private static final Map<UUID, Pending> PENDING = new ConcurrentHashMap<>();
     private static final Map<UUID, Long> LAST_RECONFIGURATION = new ConcurrentHashMap<>();
     private static final Map<UUID, ResourceKey<Level>> PLACED = new ConcurrentHashMap<>();
@@ -68,7 +69,7 @@ public final class RuntimeDimensionTypes {
     }
 
     /**
-     * Adds a dimension type to the running server. If a type with the key exists and is equal, it is used. The type
+     * Adds a dimension type to the running server. If a type with the key exists and encodes the same, it is used. The type
      * is also stored in {@code dimension_types.json}, so that it is declared at the next start.
      *
      * @param key the key of the dimension type
@@ -101,14 +102,15 @@ public final class RuntimeDimensionTypes {
      * @param type the dimension type
      * @return the holder of the type
      * @throws RuntimeLevelException if runtime dimension types are off, the server is a hybrid server, a different
-     *     type has the key, or the registry refuses the type
+     *     type has the key, or the registry refuses the type. The registry maps values by identity, so a type
+     *     instance that is registered under another key is registered as a copy.
      */
     static Holder<DimensionType> addNow(MinecraftServer server, ResourceLocation key, DimensionType type) throws RuntimeLevelException {
         var resourceKey = ResourceKey.create(Registries.DIMENSION_TYPE, key);
         var registry = server.registryAccess().registryOrThrow(Registries.DIMENSION_TYPE);
         var existing = registry.getHolder(resourceKey);
         if (existing.isPresent()) {
-            if (existing.get().value().equals(type)) {
+            if (DimensionTypeDeclarations.sameType(existing.get().value(), type)) {
                 return existing.get();
             }
             throw new RuntimeLevelException(RuntimeLevelException.Reason.INVALID_SPEC, "A different dimension type with the key " + key + " exists");
@@ -125,8 +127,9 @@ public final class RuntimeDimensionTypes {
         var accessor = (MixinMappedRegistry) mapped;
         Holder<DimensionType> holder;
         try {
+            var value = registry.getResourceKey(type).isPresent() ? DimensionTypeDeclarations.copyOf(type) : type;
             accessor.atlantis$setFrozen(false);
-            holder = mapped.register(resourceKey, type, new RegistrationInfo(Optional.empty(), Lifecycle.stable()));
+            holder = mapped.register(resourceKey, value, new RegistrationInfo(Optional.empty(), Lifecycle.stable()));
         } catch (RuntimeException e) {
             throw new RuntimeLevelException(RuntimeLevelException.Reason.LOAD_FAILED, "Cannot add the dimension type " + key + ": " + e.getMessage(), e);
         } finally {
@@ -246,14 +249,25 @@ public final class RuntimeDimensionTypes {
     }
 
     /**
-     * Records that the client of a player has every current dimension type, and fires
-     * {@link UEvent#RUNTIME_LEVEL_RECONFIGURE_POST} for a player who was placed after a reconfiguration. Atlantis
+     * Records the dimension types that a client gets. Atlantis calls this on the server thread when it sends the
+     * registries to a player in configuration.
+     *
+     * @param uuid the UUID of the player
+     */
+    public static void onRegistriesSent(UUID uuid) {
+        SENT.put(uuid, GENERATION.get());
+    }
+
+    /**
+     * Records the dimension types that the client of a player has, from the time the registries were sent to it, and
+     * fires {@link UEvent#RUNTIME_LEVEL_RECONFIGURE_POST} for a player who was placed after a reconfiguration. Atlantis
      * calls this when a player logs in, which includes the end of a reconfiguration.
      *
      * @param player the player
      */
     public static void onPlayerLogin(ServerPlayer player) {
-        PLAYERS.put(player.getUUID(), GENERATION.get());
+        var sent = SENT.remove(player.getUUID());
+        PLAYERS.put(player.getUUID(), sent != null ? sent : GENERATION.get());
         var target = PLACED.remove(player.getUUID());
         if (target != null) {
             Mods.modLoader().event(UEvent.RUNTIME_LEVEL_RECONFIGURE_POST).emit(new DimensionTypeReconfigureEventPayload.Post(player, target));
@@ -316,6 +330,7 @@ public final class RuntimeDimensionTypes {
     static void clear() {
         ADDED.clear();
         PLAYERS.clear();
+        SENT.clear();
         PENDING.clear();
         LAST_RECONFIGURATION.clear();
         PLACED.clear();
