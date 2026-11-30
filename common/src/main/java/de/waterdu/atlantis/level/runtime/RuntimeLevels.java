@@ -506,6 +506,9 @@ public final class RuntimeLevels {
                 throw new RuntimeLevelException(RuntimeLevelException.Reason.SOURCE_INVALID, "A level cannot be a copy of itself");
             }
             var sourceRuntime = LEVELS.get(copy.source());
+            if (sourceRuntime != null && sourceRuntime.spec().storage() == StorageMode.MEMORY) {
+                throw new RuntimeLevelException(RuntimeLevelException.Reason.SOURCE_INVALID, "The runtime level " + copy.source().location() + " is kept in memory and has no files, so it cannot be copied");
+            }
             if (sourceRuntime != null && sourceRuntime.state() != RuntimeLevelState.LIVE) {
                 throw new RuntimeLevelException(RuntimeLevelException.Reason.SOURCE_LOADED, "The runtime level " + copy.source().location() + " is " + sourceRuntime.state().name().toLowerCase(Locale.ROOT) + ", so it cannot be copied now");
             }
