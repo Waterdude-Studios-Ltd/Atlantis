@@ -82,7 +82,7 @@ public final class AtlantisConfigFinder {
             }
 
             BACKUP_INSTANCES.clear();
-            BACKUP_INSTANCES.putAll(INSTANCES);
+            AtlantisConfigFinder.copyInto(INSTANCES, BACKUP_INSTANCES);
         }
     }
 
@@ -104,7 +104,21 @@ public final class AtlantisConfigFinder {
      */
     public static void restoreFromBackup() {
         INSTANCES.clear();
-        INSTANCES.putAll(BACKUP_INSTANCES);
+        AtlantisConfigFinder.copyInto(BACKUP_INSTANCES, INSTANCES);
+    }
+
+    /**
+     * Copies each list of found classes into the target, so that a later change to one map does not change the
+     * other.
+     *
+     * @param source the map to copy from
+     * @param target the map to copy into
+     */
+    private static void copyInto(
+            Map<String, List<ConfigurationInstance<? extends Configuration>>> source,
+            Map<String, List<ConfigurationInstance<? extends Configuration>>> target
+    ) {
+        source.forEach((mod, instances) -> target.put(mod, new ArrayList<>(instances)));
     }
 
     /**
@@ -169,7 +183,8 @@ public final class AtlantisConfigFinder {
     /**
      * Creates the default instance of the class and adds it to the found classes of its mod. The storage comes from
      * the provider method in the properties if one is set, or else from the storage class. If the storage fails to
-     * create, {@link Flatfile} is used. Logs an error if the class has no public zero-argument constructor.
+     * create, {@link Flatfile} is used. Logs an error if the class has no public zero-argument constructor. Does
+     * nothing if the class is already found for its mod.
      *
      * @param properties the file properties from the annotation
      * @param clazz the configuration class
@@ -205,8 +220,12 @@ public final class AtlantisConfigFinder {
             };
         }
 
+        var found = AtlantisConfigFinder.INSTANCES.computeIfAbsent(properties.mod(), ___ -> new ArrayList<>());
+        if (found.stream().anyMatch(instance -> instance.clazz() == clazz)) {
+            return;
+        }
         try {
-            AtlantisConfigFinder.INSTANCES.computeIfAbsent(properties.mod(), ___ -> new ArrayList<>()).add(
+            found.add(
                     new ConfigurationInstance<>(properties.order(), properties.path(), clazz, storageSupplier, properties.force(), properties.i18n(), properties.aon())
             );
         } catch (InstantiationException | IllegalAccessException | InvocationTargetException | NoSuchMethodException e) {
