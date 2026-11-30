@@ -62,7 +62,6 @@ public final class PlayerReference {
     private final Lazy<Optional<UUID>> uuid;
     private final ResettableLazy<Optional<String>> name;
     private final ResettableLazy<Optional<ServerPlayer>> entity;
-    private final Map<Class<?>, PlayerData> data;
     private volatile @Nullable ServerPlayer known;
 
     /**
@@ -88,7 +87,6 @@ public final class PlayerReference {
             Concurrency.sync(() -> future.complete(ServerUtils.player(uuid)));
             return future.join();
         });
-        this.data = new HashMap<>();
     }
 
     /**
@@ -217,24 +215,16 @@ public final class PlayerReference {
     }
 
     /**
-     * Loads the data of the player from the mod. The reference keeps the data after it loads, and later calls return
-     * it without a new load.
+     * Loads the data of the player from the mod. The reference keeps no copy, so each call gets the instance that the
+     * config holds now, also after the config evicted and loaded the data again.
      *
      * @param modId the ID of the mod that owns the data
      * @param type the class of the data
      * @param <T> the type of the data
      * @return a future of the data
      */
-    @SuppressWarnings("unchecked")
     public <T extends PlayerData> CompletableFuture<T> data(String modId, Class<T> type) {
-        if (this.data.containsKey(type)) {
-            return CompletableFuture.completedFuture((T)this.data.get(type));
-        }
-        return AtlantisConfigProxy.of(modId).get(type, this.uuid()).whenComplete((data, err) -> {
-            if (data != null) {
-                this.data.put(type, data);
-            }
-        });
+        return AtlantisConfigProxy.of(modId).get(type, this.uuid());
     }
 
     /**
@@ -252,11 +242,7 @@ public final class PlayerReference {
      * @param <T> the type of the data
      * @return the data
      */
-    @SuppressWarnings("unchecked")
     public <T extends PlayerData> T dataNow(String modId, Class<T> type) {
-        if (this.data.containsKey(type)) {
-            return (T) this.data.get(type);
-        }
         return this.data(modId, type).join();
     }
 
