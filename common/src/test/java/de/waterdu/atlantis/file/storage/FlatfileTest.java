@@ -641,6 +641,27 @@ class FlatfileTest {
         }
 
         /**
+         * Checks that a read by UUID still finds a file in a subdirectory that a write created after an earlier read
+         * found no subdirectories.
+         *
+         * @throws InterruptedException if the wait for the write is interrupted
+         */
+        @Test
+        void readFromUuidFindsAFileInASubdirectoryCreatedLater() throws InterruptedException {
+            var config = StorageTestConfigs.register(ConfigFixtures.SampleGroupedData.class, "lategroupeddata", new Flatfile());
+            assertThat(await(config.storage().readFromUUID(config, UUID.randomUUID()))).isNull();
+            var data = new ConfigFixtures.SampleGroupedData();
+            data.value = 8;
+            await(config.storage().writeSpecific(config, data));
+            config.evict(data.uuid());
+
+            var read = await(config.storage().readFromUUID(config, data.uuid()));
+
+            assertThat(read).isNotNull();
+            assertThat(StorageTestConfigs.value(read)).isEqualTo(8);
+        }
+
+        /**
          * Checks that a read by name finds an instance whose file is named after its UUID.
          *
          * @throws InterruptedException if the wait for the write is interrupted

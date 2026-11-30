@@ -49,6 +49,7 @@ public class Flatfile implements Storage {
 
     private File file;
     private File jsonFile = null;
+    private volatile Boolean subdirectories = null;
     private Config<? extends Configuration> config;
     private final Set<String> deletedFiles = ConcurrentHashMap.newKeySet();
     private volatile boolean readFromJson = false;
@@ -301,6 +302,9 @@ public class Flatfile implements Storage {
                     }
                     this.deletedFiles.remove(path);
                 }
+                if (!output.getParentFile().getAbsoluteFile().equals(this.file.getAbsoluteFile())) {
+                    this.subdirectories = true;
+                }
                 if (!output.getParentFile().exists()) {
                     if (output.getParentFile().mkdirs()) {
                         AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Creating new directories for {}", config.name());
@@ -493,6 +497,9 @@ public class Flatfile implements Storage {
                             AtlantisLogger.error("Failed to read {} for file {}: {}", config.name(), toRead.getName(), e.getMessage());
                         }
                     } else if (toRead.isDirectory()) {
+                        if (!toRead.getName().startsWith(".")) {
+                            this.subdirectories = true;
+                        }
                         this.readAll(config, toRead, names);
                     }
                 }
@@ -611,7 +618,8 @@ public class Flatfile implements Storage {
     private <T extends Configuration> CompletableFuture<T> readOne(Config<T> config, String baseName) {
         var result = new CompletableFuture<T>();
         StorageTasks.guarded(result, null, "read an instance of " + config.name(), () -> {
-            var file = Flatfile.findDataFile(this.file, baseName + config.dataFileExtension());
+            var name = baseName + config.dataFileExtension();
+            var file = this.hasSubdirectories() ? Flatfile.findDataFile(this.file, name) : Flatfile.directFile(this.file, name);
             if (file == null) {
                 result.complete(null);
                 return;
@@ -628,6 +636,34 @@ public class Flatfile implements Storage {
             }
         }).run();
         return result;
+    }
+
+    /**
+     * Checks if the data directory has subdirectories that a read must search. The first call looks at the directory.
+     * Later calls use the result, which reads and writes into subdirectories update.
+     *
+     * @return {@code true} if the data directory has a subdirectory that is not hidden
+     */
+    private boolean hasSubdirectories() {
+        var known = this.subdirectories;
+        if (known == null) {
+            var children = this.file.listFiles(child -> child.isDirectory() && !child.getName().startsWith("."));
+            known = children != null && children.length > 0;
+            this.subdirectories = known;
+        }
+        return known;
+    }
+
+    /**
+     * Gets the file with the given name directly in the directory.
+     *
+     * @param dir the directory
+     * @param name the file name
+     * @return the file, or {@code null} if there is none
+     */
+    private static File directFile(File dir, String name) {
+        var direct = new File(dir, name);
+        return direct.isFile() ? direct : null;
     }
 
     /**
