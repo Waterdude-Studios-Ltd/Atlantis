@@ -6,6 +6,7 @@ import de.waterdu.atlantis.mod.proxy.delegate.ModLoaderDelegate;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEventBus;
 import de.waterdu.atlantis.mod.wrapper.modloader.permission.UPermissionNode;
 import de.waterdu.atlantis.permission.Permissions;
+import de.waterdu.atlantis.util.bootstrap.AnnotationScanner;
 import de.waterdu.atlantis.util.server.CommandRegistry;
 import io.github.classgraph.ClassGraph;
 import net.fabricmc.api.EnvType;
@@ -45,6 +46,8 @@ import java.util.function.Predicate;
  * Implements {@link ModLoaderDelegate} on Fabric. It connects the Fabric API events to the hooks of the delegate.
  */
 public class FabricProxy extends FabricTridentHost implements ModLoaderDelegate {
+
+    private static final String LOOM_GENERATED = "fabric-loom:generated";
 
     private volatile @Nullable MinecraftServer server;
 
@@ -125,8 +128,10 @@ public class FabricProxy extends FabricTridentHost implements ModLoaderDelegate 
     }
 
     /**
-     * Scans the paths of each mod that is not built in with ClassGraph, because a plain classpath scan does not see
-     * mods that Knot loads. Minecraft, Mojang and Fabric packages are not scanned.
+     * Scans the paths of each mod that is not built in, because a plain classpath scan does not see mods that Knot
+     * loads. Mods on the default file system are scanned with ClassGraph. Mods nested in another jar have roots in a
+     * zip file system, which ClassGraph cannot read, so {@link AnnotationScanner} reads them. Libraries that Loom
+     * wraps as nested mods are skipped. Minecraft, Mojang and Fabric packages are not scanned.
      *
      * @param annotations the annotations to find
      * @return the binary names of the annotated classes, keyed by annotation. Each annotation has an entry, which can
@@ -135,13 +140,16 @@ public class FabricProxy extends FabricTridentHost implements ModLoaderDelegate 
     @Override
     public Map<Class<? extends Annotation>, List<String>> scanAnnotatedClasses(Collection<Class<? extends Annotation>> annotations) {
         var paths = new LinkedHashSet<Path>();
+        var nestedRoots = new LinkedHashSet<Path>();
         for (var mod : FabricLoader.getInstance().getAllMods()) {
-            if (FabricTridentHost.isBuiltin(mod)) {
+            if (FabricTridentHost.isBuiltin(mod) || mod.getMetadata().containsCustomValue(LOOM_GENERATED)) {
                 continue;
             }
             for (var root : mod.getRootPaths()) {
                 if (root.getFileSystem() == FileSystems.getDefault()) {
                     paths.add(root);
+                } else {
+                    nestedRoots.add(root);
                 }
             }
             if (mod.getOrigin().getKind() == ModOrigin.Kind.PATH) {
@@ -160,6 +168,16 @@ public class FabricProxy extends FabricTridentHost implements ModLoaderDelegate 
             for (var annotation : annotations) {
                 classes.put(annotation, new ArrayList<>(scan.getClassesWithAnnotation(annotation.getName()).getNames()));
             }
+        }
+        if (!nestedRoots.isEmpty()) {
+            AnnotationScanner.scan(nestedRoots, annotations).forEach((annotation, names) -> {
+                var found = classes.computeIfAbsent(annotation, __ -> new ArrayList<>());
+                for (var name : names) {
+                    if (!found.contains(name)) {
+                        found.add(name);
+                    }
+                }
+            });
         }
         return classes;
     }
