@@ -326,6 +326,7 @@ class TinePlugin : Plugin<Project> {
             recommended.set(settings.recommended)
             minecraft.set(settings.minecraft)
             force.set(flag("force"))
+            newFile.set(flag("newUpdateJson"))
             outputDirectory.set(layout.buildDirectory.dir(UPDATES_DIR))
         }
 
@@ -334,6 +335,7 @@ class TinePlugin : Plugin<Project> {
             description = "Uploads the Tine's update JSON over SFTP."
             updates.set(generate.flatMap { it.outputDirectory })
             remotePath.set(sftp("path", "updatesPath"))
+            force.set(flag("force"))
             host.set(sftp("host"))
             port.set(sftp("port").orElse("22").map(String::toInt))
             user.set(sftp("user"))

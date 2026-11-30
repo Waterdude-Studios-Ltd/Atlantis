@@ -9,6 +9,7 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
+import java.security.MessageDigest
 
 /**
  * A release to merge into an update JSON.
@@ -116,6 +117,14 @@ object UpdateJson {
         val existing = current?.toString() ?: return candidate
         return if (VersionOrder.compare(candidate, existing) >= 0) candidate else existing
     }
+
+    /**
+     * Gets the SHA-1 of a text, as lowercase hex.
+     *
+     * @param text the text
+     * @return the SHA-1
+     */
+    fun sha1(text: String): String = MessageDigest.getInstance("SHA-1").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
 
     /**
      * Writes an update JSON as indented text.

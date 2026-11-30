@@ -46,6 +46,7 @@ val generateUpdateJson = tasks.register<GenerateUpdateJson>("generateUpdateJson"
     recommended = providers.gradleProperty("recommended").map { it != "false" }.orElse(modVersion.map(UpdateJson::isRecommendedByDefault))
     minecraft = listOf(publishMinecraft)
     force = flag("force")
+    newFile = flag("newUpdateJson")
     outputDirectory = layout.buildDirectory.dir("updates")
 }
 
@@ -73,6 +74,7 @@ val uploadUpdateJson = tasks.register<UploadUpdateJson>("uploadUpdateJson") {
     connection()
     updates = generateUpdateJson.flatMap { it.outputDirectory }
     remotePath = providers.gradleProperty("waterdude.sftp.updatesPath")
+    force = flag("force")
 }
 
 tasks.register("publishToMavenRemote") {

@@ -98,6 +98,15 @@ class UpdateJsonTest {
     }
 
     /**
+     * Checks that the SHA-1 is the lowercase hex of the UTF-8 text.
+     */
+    @Test
+    fun hashesText() {
+        assertEquals("da39a3ee5e6b4b0d3255bfef95601890afd80709", UpdateJson.sha1(""))
+        assertEquals("a9993e364706816aba3e25717850c26c9cd0d89d", UpdateJson.sha1("abc"))
+    }
+
+    /**
      * Checks the default of the recommended flag.
      */
     @Test
