@@ -69,6 +69,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -104,6 +105,7 @@ public final class RuntimeLevels {
     private static volatile @Nullable RuntimeLevelStore store;
     private static volatile boolean stopping;
     private static volatile boolean insideTick;
+    private static final Set<CompletableFuture<RuntimeLevel>> CREATIONS = ConcurrentHashMap.newKeySet();
 
     private static final long DRAIN_NOW_LIMIT_MILLIS = 2000L;
 
@@ -130,6 +132,8 @@ public final class RuntimeLevels {
             future.completeExceptionally(new RuntimeLevelException(RuntimeLevelException.Reason.SERVER_NOT_RUNNING, "No server runs"));
             return future;
         }
+        CREATIONS.add(future);
+        future.whenComplete((level, error) -> CREATIONS.remove(future));
         if (!RuntimeLevels.queue(server, () -> RuntimeLevels.beginCreate(server, spec, owner, tineOwner, future))) {
             future.completeExceptionally(new RuntimeLevelException(RuntimeLevelException.Reason.SERVER_STOPPING, "The server stops"));
         }
@@ -1552,10 +1556,14 @@ public final class RuntimeLevels {
     }
 
     /**
-     * Fails the operations that could not finish before the server stopped and forgets the store. Atlantis calls
-     * this after the server stopped.
+     * Fails the operations that could not finish before the server stopped, creations included, and forgets the
+     * store. Atlantis calls this after the server stopped.
      */
     public static void onServerStopped() {
+        for (var creation : List.copyOf(CREATIONS)) {
+            creation.completeExceptionally(new RuntimeLevelException(RuntimeLevelException.Reason.SERVER_STOPPING, "The server stopped"));
+        }
+        CREATIONS.clear();
         for (var runtime : List.copyOf(LEVELS.values())) {
             var removal = runtime.removal();
             if (removal != null) {
