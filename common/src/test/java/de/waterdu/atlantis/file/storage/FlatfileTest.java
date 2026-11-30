@@ -662,6 +662,49 @@ class FlatfileTest {
         }
 
         /**
+         * Checks that a write of an instance that moved to another file removes its old file, so that the next start
+         * cannot read the old state.
+         *
+         * @throws InterruptedException if the wait for a write is interrupted
+         */
+        @Test
+        void aMovedInstanceRemovesItsOldFile() throws InterruptedException {
+            var config = StorageTestConfigs.register(ConfigFixtures.MovableData.class, "movable", new Flatfile());
+            var data = new ConfigFixtures.MovableData();
+            await(config.storage().writeSpecific(config, data));
+            var first = modDir().resolve("movable/first/" + data.uuid() + ".json");
+            assertThat(first).exists();
+
+            data.folder = "second";
+            await(config.storage().writeSpecific(config, data));
+
+            assertThat(modDir().resolve("movable/second/" + data.uuid() + ".json")).exists();
+            awaitUntil("the old file is removed", () -> !Files.exists(first));
+        }
+
+        /**
+         * Checks that a full read keeps the newer of two files that hold the same instance.
+         *
+         * @throws Exception if a file cannot be written or a wait fails
+         */
+        @Test
+        void aReadKeepsTheNewerOfTwoFilesWithTheSameUuid() throws Exception {
+            var config = StorageTestConfigs.register(ConfigFixtures.MovableData.class, "duplicated", new Flatfile());
+            var data = new ConfigFixtures.MovableData();
+            data.value = 1;
+            await(config.storage().writeSpecific(config, data));
+            var older = modDir().resolve("duplicated/first/" + data.uuid() + ".json");
+            var newer = Files.createDirectories(modDir().resolve("duplicated/second")).resolve(data.uuid() + ".json");
+            Files.writeString(newer, read(older).replace("\"value\": 1", "\"value\": 2").replace("\"folder\": \"first\"", "\"folder\": \"second\""));
+            Files.setLastModifiedTime(older, FileTime.fromMillis(1_000_000L));
+            Files.setLastModifiedTime(newer, FileTime.fromMillis(2_000_000L));
+
+            assertThat(await(config.read())).isTrue();
+
+            assertThat(StorageTestConfigs.value(config.now(data.uuid()))).isEqualTo(2);
+        }
+
+        /**
          * Checks that a read by name finds an instance whose file is named after its UUID.
          *
          * @throws InterruptedException if the wait for the write is interrupted
