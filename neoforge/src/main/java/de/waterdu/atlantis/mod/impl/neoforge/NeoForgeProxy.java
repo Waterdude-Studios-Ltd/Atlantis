@@ -88,6 +88,8 @@ public class NeoForgeProxy implements ModLoaderDelegate {
     private final NeoForgeEventBus neoForgeEventBus;
 
     private final Set<PermissionNode<?>> registeredNodes = new HashSet<>();
+    private final Set<PermissionNode<?>> handlerNodes = new HashSet<>();
+    private volatile boolean nodesGathered = false;
 
     /**
      * Creates the proxy with wrappers for the mod event bus and {@link NeoForge#EVENT_BUS}.
@@ -134,7 +136,7 @@ public class NeoForgeProxy implements ModLoaderDelegate {
         NeoForge.EVENT_BUS.addListener(ServerStoppedEvent.class, __ -> this.onServerStopped());
         NeoForge.EVENT_BUS.addListener(ServerTickEvent.Pre.class, it -> this.onServerTickPre(it.getServer()));
         NeoForge.EVENT_BUS.addListener(ServerTickEvent.Post.class, it -> this.onServerTickPost(it.getServer()));
-        NeoForge.EVENT_BUS.addListener(PermissionGatherEvent.Nodes.class, it -> Permissions.buildNodes(node -> it.addNodes(((NeoForgePermissionNode<?>) node).dereference())));
+        NeoForge.EVENT_BUS.addListener(PermissionGatherEvent.Nodes.class, this::gatherPermissionNodes);
         NeoForge.EVENT_BUS.addListener(PermissionGatherEvent.Handler.class, this::registerPermissionHandler);
 
         Atlantis.listeners();
@@ -158,6 +160,21 @@ public class NeoForgeProxy implements ModLoaderDelegate {
     }
 
     /**
+     * Registers a node for each permission group and records the registered nodes, so that nodes made later can be
+     * detected.
+     *
+     * @param event the event that gathers the permission nodes
+     */
+    private void gatherPermissionNodes(PermissionGatherEvent.Nodes event) {
+        Permissions.buildNodes(node -> {
+            var neoForgeNode = ((NeoForgePermissionNode<?>) node).dereference();
+            event.addNodes(neoForgeNode);
+            this.registeredNodes.add(neoForgeNode);
+        });
+        this.nodesGathered = true;
+    }
+
+    /**
      * Adds the Atlantis permission handler. The handler stores the registered nodes and gives the value of the default
      * resolver of each node.
      *
@@ -165,7 +182,7 @@ public class NeoForgeProxy implements ModLoaderDelegate {
      */
     private void registerPermissionHandler(PermissionGatherEvent.Handler event) {
         event.addPermissionHandler(Permissions.ATLANTIS_PERMISSIONS_HANDLER, nodes -> {
-            this.registeredNodes.addAll(nodes);
+            this.handlerNodes.addAll(nodes);
             return new IPermissionHandler() {
                 @Override
                 public @NonNull ResourceLocation getIdentifier() {
@@ -174,7 +191,7 @@ public class NeoForgeProxy implements ModLoaderDelegate {
 
                 @Override
                 public @NonNull Set<PermissionNode<?>> getRegisteredNodes() {
-                    return NeoForgeProxy.this.registeredNodes;
+                    return NeoForgeProxy.this.handlerNodes;
                 }
 
                 @Override
@@ -517,8 +534,8 @@ public class NeoForgeProxy implements ModLoaderDelegate {
      */
     @Override
     public UPermissionNode<?, Boolean> createBooleanNode(String namespace, String path, Predicate<@Nullable ServerPlayer> defaultResolver) {
-        if (!this.registeredNodes.isEmpty()) {
-            TineOwnership.callerTine().ifPresent(owner -> TridentLogger.warn("Tine {} created the permission node {}.{} after the permission nodes were registered. NeoForge cannot register it, so it uses its default value", owner, namespace, path));
+        if (this.nodesGathered) {
+            TineOwnership.callerTine().ifPresent(owner -> TridentLogger.warn("Tine {} created the permission node {}.{} after the permission nodes were registered. NeoForge cannot register it, so each check of it uses its default value", owner, namespace, path));
         }
         return new NeoForgePermissionNode<>(new PermissionNode<>(
                 namespace,
