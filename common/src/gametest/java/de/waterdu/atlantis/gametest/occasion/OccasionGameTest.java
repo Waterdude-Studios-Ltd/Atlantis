@@ -3,6 +3,9 @@ package de.waterdu.atlantis.gametest.occasion;
 import com.mojang.authlib.GameProfile;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.gametest.GameTestPlayers;
+import de.waterdu.atlantis.mod.Mods;
+import de.waterdu.atlantis.mod.impl.common.event.entity.PlayerEventPayload;
+import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.occasion.Moment;
 import de.waterdu.atlantis.occasion.Occasion;
 import de.waterdu.atlantis.occasion.OccasionManager;
@@ -333,6 +336,29 @@ public final class OccasionGameTest {
         } finally {
             GameTestPlayers.logOut(rejoined);
         }
+        helper.succeed();
+    }
+
+    /**
+     * Checks that an occasion's {@code LOG_IN} handler runs once for each login of a member.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void aLoginHandlerRunsOncePerLogin(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var logins = new AtomicInteger();
+        var occasion = Occasion.builder()
+                .recoveryPosition(position(helper, new BlockPos(1, 2, 1)))
+                .eventHandler(UEvent.LOG_IN, (event, handler) -> logins.incrementAndGet(), PlayerEventPayload::player)
+                .newMoment().build()
+                .build();
+        occasion.addMembers(player);
+
+        Mods.modLoader().event(UEvent.LOG_IN).emit(new PlayerEventPayload.LogIn(player));
+
+        helper.assertValueEqual(logins.get(), 1, "LOG_IN handler calls");
+        occasion.complete();
         helper.succeed();
     }
 
