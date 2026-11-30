@@ -129,7 +129,8 @@ final class LevelEvacuator {
 
     /**
      * Finds where a player goes. It uses the exit function of the spec. If there is none, if it fails, or if its
-     * level is not loaded, is the same level or does not accept players, it uses the world spawn.
+     * level is not loaded, is the same level, does not accept players or has a runtime dimension type that the client
+     * of the player does not have, it uses the world spawn.
      *
      * @param runtime the runtime level that the player leaves
      * @param player the player
@@ -141,7 +142,7 @@ final class LevelEvacuator {
             try {
                 var position = exit.apply(player);
                 var level = position == null ? null : position.level();
-                if (level != null && !level.dimension().equals(runtime.key()) && RuntimeLevels.acceptsPlayers(level.dimension())) {
+                if (level != null && !level.dimension().equals(runtime.key()) && RuntimeLevels.acceptsPlayers(level.dimension()) && RuntimeDimensionTypes.knows(player, level.dimensionTypeRegistration())) {
                     return new Target(level, new Vec3(position.x(), position.y(), position.z()), position.yRot(), position.xRot());
                 }
                 AtlantisLogger.warn("The exit of {} for {} is not usable. The player goes to the world spawn.", runtime.key().location(), player.getScoreboardName());
