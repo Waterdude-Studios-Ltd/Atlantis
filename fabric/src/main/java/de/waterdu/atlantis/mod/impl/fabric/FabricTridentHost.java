@@ -84,6 +84,18 @@ public class FabricTridentHost implements TridentHost {
     }
 
     /**
+     * Gets the version of any mod that Fabric Loader knows, including built-in mods such as {@code minecraft} and
+     * {@code java}, nested mods and Fabric API modules, which {@link #mods()} leaves out.
+     *
+     * @param modId the ID of the mod
+     * @return the version of the mod, or {@code null} if no mod with the ID is loaded
+     */
+    @Override
+    public @Nullable String modVersion(String modId) {
+        return FabricLoader.getInstance().getModContainer(modId).map(container -> container.getMetadata().getVersion().getFriendlyString()).orElse(null);
+    }
+
+    /**
      * Adds the Tines to the Knot class path. Knot can only add paths and the first path wins, so each jar is extracted
      * to the {@value Trident#LIVE_CLASSES} directory next to it, and that directory is added instead. Trident passes
      * jars that are already prepared and copied to the live directory of their Tine. Directories, such as those of

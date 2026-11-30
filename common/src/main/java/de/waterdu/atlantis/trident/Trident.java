@@ -855,7 +855,7 @@ public final class Trident {
             var id = dependency.getKey();
             var range = VersionRange.parse(dependency.getValue());
             var tine = tines.get(id);
-            var version = tine != null ? tine.version() : versions.get(id);
+            var version = tine != null ? tine.version() : versions.containsKey(id) ? versions.get(id) : loader.modVersion(id);
             if (version == null) {
                 if (range.isAny() && loader.isModLoaded(id)) {
                     continue;
