@@ -434,7 +434,7 @@ public class Occasion extends EventHandler<Occasion> {
     private void removePlayer(@Nullable Moment moment, PlayerReference player) {
         this.memberSet.remove(player);
         this.logouts.remove(player);
-        OccasionManager.removePlayer(player);
+        OccasionManager.removePlayer(player, this);
         var recovery = this.recoveryPosition(player);
         if (player.entity().isPresent()) {
             recovery.teleport(player);

@@ -147,7 +147,7 @@ public final class OccasionManager {
         OCCASIONS.remove(occasion);
         UUID_MAP.remove(occasion.uuid());
         for (var reference : occasion.membersDirect()) {
-            OccasionManager.removePlayer(reference);
+            OccasionManager.removePlayer(reference, occasion);
         }
     }
 
@@ -187,12 +187,13 @@ public final class OccasionManager {
     }
 
     /**
-     * Removes the record of the occasion of the player.
+     * Removes the record of the occasion of the player, if it is this occasion. A later occasion of the player stays.
      *
      * @param reference the player
+     * @param occasion the occasion that the player leaves
      */
-    static void removePlayer(PlayerReference reference) {
-        PLAYER_MAP.remove(reference);
+    static void removePlayer(PlayerReference reference, Occasion occasion) {
+        PLAYER_MAP.remove(reference, occasion);
     }
 
     /**
@@ -204,7 +205,7 @@ public final class OccasionManager {
             if (occasion.tick()) {
                 UUID_MAP.remove(occasion.uuid());
                 for (var reference : occasion.membersDirect()) {
-                    OccasionManager.removePlayer(reference);
+                    OccasionManager.removePlayer(reference, occasion);
                 }
                 return true;
             }
