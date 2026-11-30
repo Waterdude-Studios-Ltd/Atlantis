@@ -420,7 +420,7 @@ public final class AtlantisConfig {
         try {
             var result = config.read(true).get();
             if (!result) {
-                config.write();
+                config.writeAfterRead();
             }
             config.remapLang();
             return (T) config.get();
@@ -443,7 +443,7 @@ public final class AtlantisConfig {
         configs.sort(Comparator.comparingInt(config -> config.order().ordinal()));
         for (final var config : configs) {
             if (!config.isPlayerData() || config.shouldForceLoad()) {
-                config.read(true).whenComplete((r, err) -> config.runTask(() -> config.write()));
+                config.read(true).whenComplete((r, err) -> config.runTask(config::writeAfterRead));
             }
         }
         if (instance.readyLock.tryLock()) {
@@ -771,7 +771,8 @@ public final class AtlantisConfig {
     }
 
     /**
-     * Writes the whole config on {@link Atlantis#THREAD_POOL}.
+     * Writes the whole config. The data is serialized on the calling thread, and the storage writes it on
+     * {@link Atlantis#THREAD_POOL}.
      *
      * @param mod the mod ID
      * @param clazz the configuration class
@@ -779,7 +780,7 @@ public final class AtlantisConfig {
      */
     @ApiStatus.Internal
     static <T extends Configuration> void save(final String mod, final Class<? extends T> clazz) {
-        Atlantis.THREAD_POOL.submit(() -> AtlantisConfig.of(mod).<T>config(clazz.getCanonicalName()).write());
+        AtlantisConfig.of(mod).<T>config(clazz.getCanonicalName()).write();
     }
 
     /**
@@ -795,8 +796,8 @@ public final class AtlantisConfig {
     }
 
     /**
-     * Writes the instance with {@link Config#write(Configuration, boolean)}. Player data is written on the current
-     * thread, and other types on {@link Atlantis#THREAD_POOL}.
+     * Writes the instance with {@link Config#write(Configuration, boolean)}. It is serialized on the calling thread,
+     * and the storage writes it on {@link Atlantis#THREAD_POOL}.
      *
      * @param mod the mod ID
      * @param data the instance to write
@@ -805,12 +806,7 @@ public final class AtlantisConfig {
      */
     @ApiStatus.Internal
     static <T extends Configuration> void save(final String mod, final T data, final boolean immediate) {
-        Runnable writeTask = () -> AtlantisConfig.of(mod).<T>config(data.getClass().getName()).write(data, immediate);
-        if (data instanceof PlayerData) {
-            writeTask.run();
-        } else {
-            Atlantis.THREAD_POOL.submit(writeTask);
-        }
+        AtlantisConfig.of(mod).<T>config(data.getClass().getName()).write(data, immediate);
     }
 
     /**
@@ -829,20 +825,19 @@ public final class AtlantisConfig {
     }
 
     /**
-     * Writes each config of the mod that matches the type, on {@link Atlantis#THREAD_POOL}.
+     * Writes each config of the mod that matches the type. The data is serialized on the calling thread, and the
+     * storages write it on {@link Atlantis#THREAD_POOL}.
      *
      * @param mod the mod ID
      * @param type selects the configs to write
      */
     @ApiStatus.Internal
     static void saveAll(final String mod, final DataType type) {
-        Atlantis.THREAD_POOL.submit(() -> {
-            for (var config : AtlantisConfig.of(mod).configs.values()) {
-                if (type.isValid(config)) {
-                    config.write();
-                }
+        for (var config : AtlantisConfig.of(mod).configs.values()) {
+            if (type.isValid(config)) {
+                config.write();
             }
-        });
+        }
     }
 
     /**

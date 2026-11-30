@@ -47,6 +47,60 @@ class StorageTasksTest {
     }
 
     /**
+     * Checks that tickets taken later are higher.
+     */
+    @Test
+    void ticketsIncrease() {
+        var first = StorageTasks.Sequencer.ticket();
+        var second = StorageTasks.Sequencer.ticket();
+
+        assertThat(second).isGreaterThan(first);
+    }
+
+    /**
+     * Checks that a write of a key that has no record is never stale.
+     */
+    @Test
+    void aKeyWithoutARecordIsNotStale() {
+        var sequencer = new StorageTasks.Sequencer();
+
+        assertThat(sequencer.isStale("key", StorageTasks.Sequencer.ticket())).isFalse();
+    }
+
+    /**
+     * Checks that a write whose ticket is older than the recorded one is stale, and a newer one is not.
+     */
+    @Test
+    void anOlderTicketIsStaleAfterANewerRecord() {
+        var sequencer = new StorageTasks.Sequencer();
+        var older = StorageTasks.Sequencer.ticket();
+        var recorded = StorageTasks.Sequencer.ticket();
+        var newer = StorageTasks.Sequencer.ticket();
+
+        sequencer.record("key", recorded);
+
+        assertThat(sequencer.isStale("key", older)).isTrue();
+        assertThat(sequencer.isStale("key", recorded)).isFalse();
+        assertThat(sequencer.isStale("key", newer)).isFalse();
+        assertThat(sequencer.isStale("other", older)).isFalse();
+    }
+
+    /**
+     * Checks that a record of an older ticket does not lower the recorded ticket.
+     */
+    @Test
+    void anOlderRecordDoesNotLowerTheLatestTicket() {
+        var sequencer = new StorageTasks.Sequencer();
+        var older = StorageTasks.Sequencer.ticket();
+        var newer = StorageTasks.Sequencer.ticket();
+
+        sequencer.record("key", newer);
+        sequencer.record("key", older);
+
+        assertThat(sequencer.isStale("key", older)).isTrue();
+    }
+
+    /**
      * Checks that the fallback does not replace a result that the task already set.
      */
     @Test

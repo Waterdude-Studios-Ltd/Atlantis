@@ -348,7 +348,7 @@ public final class AtlantisConfigFinder {
                 AtlantisConfig.register(mod, instance.path, instance.clazz, instance.instance, instance.storage.get(), instance.force, instance.i18n, instance.aon, instance.order);
                 var config = parent.configs.get(instance.clazz.getCanonicalName());
                 if (config != null && (!config.isPlayerData() || config.shouldForceLoad())) {
-                    config.read(true).whenComplete((result, error) -> config.runTask(() -> config.write()));
+                    config.read(true).whenComplete((result, error) -> config.runTask(config::writeAfterRead));
                 }
             }
         }
@@ -356,11 +356,45 @@ public final class AtlantisConfigFinder {
     }
 
     /**
+     * Logs the player data of the removed configs that could not be saved, then releases the storages of the removed
+     * configs that no registered config uses.
+     *
+     * @param tineId the ID of the Tine
+     * @param removed the configs that were removed
+     */
+    private static void releaseStorages(String tineId, List<Config<? extends Configuration>> removed) {
+        for (var config : removed) {
+            var unsaved = config.queuedSaves();
+            if (!unsaved.isEmpty()) {
+                TridentLogger.error("Cannot save {} instances of {} of Tine {}: {}", unsaved.size(), config.name(), tineId, unsaved);
+            }
+        }
+
+        var inUse = Collections.newSetFromMap(new IdentityHashMap<Storage, Boolean>());
+        for (var parent : AtlantisConfig.allInstances()) {
+            for (var config : parent.configs.values()) {
+                inUse.add(config.storage());
+            }
+        }
+        var destructed = Collections.newSetFromMap(new IdentityHashMap<Storage, Boolean>());
+        for (var config : removed) {
+            if (!inUse.contains(config.storage()) && destructed.add(config.storage())) {
+                try {
+                    config.destruct();
+                } catch (RuntimeException e) {
+                    TridentLogger.error("Cannot release the storage of " + config.name() + " of Tine " + tineId, e);
+                }
+            }
+        }
+    }
+
+    /**
      * Saves and removes the configs of the Tine. A config belongs to the Tine if the {@code mod} of its annotation is
      * the ID of the Tine, or if the Tine owns its class. It writes the data and the queued player data, and waits for
-     * the writes. It does not write plain configurations, so that changes to their files stay for the next load.
-     * Then it releases the storages that no other config uses, and removes the configs from the found classes and
-     * from the backup. The mod with the ID of the Tine becomes not ready.
+     * the writes, at most ten seconds. The queued player data is written at once on the calling thread, without a
+     * hand-off to the server thread. It does not write plain configurations, so that changes to their files stay for
+     * the next load. Then it releases the storages that no other config uses, after the writes end, and removes the
+     * configs from the found classes and from the backup. The mod with the ID of the Tine becomes not ready.
      *
      * @param tineId the ID of the Tine
      * @return the number of registered configs that were removed
@@ -382,7 +416,7 @@ public final class AtlantisConfigFinder {
         for (var config : removed) {
             try {
                 if (config.isPlayerData()) {
-                    saves.add(config.asyncSave());
+                    saves.add(config.flushNow());
                 } else if (config.isData()) {
                     saves.add(config.write());
                 }
@@ -390,29 +424,24 @@ public final class AtlantisConfigFinder {
                 TridentLogger.error("Cannot save " + config.name() + " of Tine " + tineId, e);
             }
         }
+        var allSaves = CompletableFuture.allOf(saves.toArray(CompletableFuture[]::new));
+        var finished = false;
         try {
-            CompletableFuture.allOf(saves.toArray(CompletableFuture[]::new)).get(SAVE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            allSaves.get(SAVE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            finished = true;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-        } catch (ExecutionException | TimeoutException e) {
+        } catch (ExecutionException e) {
+            finished = true;
             TridentLogger.error("Cannot save all configs of Tine " + tineId, e);
+        } catch (TimeoutException e) {
+            TridentLogger.error("The saves of the configs of Tine " + tineId + " take longer than " + SAVE_TIMEOUT_SECONDS + " seconds. Their storages are released when the saves end.", e);
         }
 
-        var inUse = Collections.newSetFromMap(new IdentityHashMap<Storage, Boolean>());
-        for (var parent : AtlantisConfig.allInstances()) {
-            for (var config : parent.configs.values()) {
-                inUse.add(config.storage());
-            }
-        }
-        var destructed = Collections.newSetFromMap(new IdentityHashMap<Storage, Boolean>());
-        for (var config : removed) {
-            if (!inUse.contains(config.storage()) && destructed.add(config.storage())) {
-                try {
-                    config.destruct();
-                } catch (RuntimeException e) {
-                    TridentLogger.error("Cannot release the storage of " + config.name() + " of Tine " + tineId, e);
-                }
-            }
+        if (finished) {
+            AtlantisConfigFinder.releaseStorages(tineId, removed);
+        } else {
+            allSaves.whenComplete((done, error) -> AtlantisConfigFinder.releaseStorages(tineId, removed));
         }
 
         AtlantisConfigFinder.removeFound(tineId, INSTANCES);

@@ -4,8 +4,6 @@ import com.google.gson.Gson;
 import de.waterdu.atlantis.file.ClassHolder;
 import de.waterdu.atlantis.file.Config;
 import de.waterdu.atlantis.file.datatypes.Configuration;
-import de.waterdu.atlantis.file.datatypes.Data;
-import de.waterdu.atlantis.file.datatypes.NamedData;
 
 import java.io.File;
 import java.util.Set;
@@ -108,6 +106,16 @@ public class Volatile implements Storage {
     }
 
     /**
+     * Returns {@code false}, because this storage cannot read back an instance that was evicted from memory.
+     *
+     * @return {@code false}
+     */
+    @Override
+    public boolean canReadBack() {
+        return false;
+    }
+
+    /**
      * Reads nothing.
      *
      * @param config the config of the data
@@ -148,11 +156,7 @@ public class Volatile implements Storage {
             result.complete(null);
             return result;
         }
-        var removed = config.uuidDataMap().remove(data.uuid());
-        config.filenameDataMap().remove(config.filename((Data) data));
-        if (data instanceof NamedData namedData) {
-            config.nameDataMap().remove(namedData.name());
-        }
+        var removed = config.evict(data.uuid());
         result.complete(removed);
         return result;
     }

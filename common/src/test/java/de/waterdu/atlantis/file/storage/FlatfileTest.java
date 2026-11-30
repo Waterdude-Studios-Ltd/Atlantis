@@ -344,6 +344,32 @@ class FlatfileTest {
         }
 
         /**
+         * Checks that a full write, whose snapshot is older than a later specific write, does not replace the newer
+         * file when its delayed write runs last.
+         *
+         * @throws InterruptedException if the wait for a write is interrupted
+         */
+        @Test
+        void anOldFullWriteDoesNotReplaceANewerWrite() throws InterruptedException {
+            var delay = Settings.get().getDataSaveDelay();
+            Settings.get().setDataSaveDelay(500);
+            try {
+                var config = StorageTestConfigs.data(new Flatfile());
+                var data = StorageTestConfigs.newData(1);
+                config.put(data);
+
+                var full = config.storage().write(config);
+                data.value = 2;
+                assertThat(await(config.storage().writeSpecific(config, data))).isTrue();
+
+                assertThat(await(full)).isTrue();
+                assertThat(read(file(data.uuid().toString()))).contains("\"value\": 2");
+            } finally {
+                Settings.get().setDataSaveDelay(delay);
+            }
+        }
+
+        /**
          * Checks that concurrent writes of the same instance all succeed, one after the other, and leave a valid file
          * and no temporary files.
          *
@@ -805,6 +831,28 @@ class FlatfileTest {
             awaitScheduledTasks();
             assertThat(dir().resolve(first.uuid() + ".json")).exists();
             assertThat(dir().resolve(second.uuid() + ".json")).exists();
+        }
+
+        /**
+         * Checks that a file that reads, but whose instance is not in memory, stays after the cleanup. Its instance can
+         * have been evicted, or a put listener can have kept it out.
+         *
+         * @throws Exception if a file cannot be written or a wait fails
+         */
+        @Test
+        void readableFilesOfInstancesNotInMemoryAreKept() throws Exception {
+            var config = StorageTestConfigs.data(new Flatfile());
+            var outside = StorageTestConfigs.newData(7);
+            await(config.storage().writeSpecific(config, outside));
+            config.addPutListener(data -> data.uuid().equals(outside.uuid()));
+            Files.writeString(dir().resolve("corrupt.json"), "{\"value\": \"oops\"}");
+
+            assertThat(await(config.read())).isTrue();
+
+            awaitUntil("the cleanup has run", () -> Files.exists(dir().resolve("corrupt.json.invalid")));
+            awaitScheduledTasks();
+            assertThat(config.uuidDataMap()).doesNotContainKey(outside.uuid());
+            assertThat(dir().resolve(outside.uuid() + ".json")).exists();
         }
 
         /**

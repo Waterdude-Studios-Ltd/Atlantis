@@ -141,7 +141,7 @@ public final class AtlantisConfigProxy {
             try {
                 var result = config.read(true).get();
                 if (!result) {
-                    config.write();
+                    config.writeAfterRead();
                 }
                 config.remapLang();
                 return config.get();
@@ -489,13 +489,14 @@ public final class AtlantisConfigProxy {
         }
 
         /**
-         * Writes the whole config on {@link Atlantis#THREAD_POOL}.
+         * Writes the whole config. The data is serialized on the calling thread, and the storage writes it on
+         * {@link Atlantis#THREAD_POOL}.
          *
          * @param clazz the configuration class
          * @param <T> the configuration type
          */
         public  <T extends Configuration> void save(final Class<T> clazz) {
-            Atlantis.THREAD_POOL.submit(() -> this.internal().config(this.canonicalName(clazz)).write());
+            this.internal().config(this.canonicalName(clazz)).write();
         }
 
         /**
@@ -510,18 +511,14 @@ public final class AtlantisConfigProxy {
         }
 
         /**
-         * Other data always writes on {@link Atlantis#THREAD_POOL}.
+         * Writes the instance. It is serialized on the calling thread, and the storage writes it on
+         * {@link Atlantis#THREAD_POOL}. Other data always writes now.
          *
          * @param immediate writes player data now. If not set, player data waits for the async autosave or for the
          *     player to log out.
          */
         public <T extends Configuration> void save(final T data, final boolean immediate) {
-            Runnable writeTask = () -> this.internal().config(this.canonicalName(data.getClass())).write(data, immediate);
-            if (data instanceof PlayerData) {
-                writeTask.run();
-            } else {
-                Atlantis.THREAD_POOL.submit(writeTask);
-            }
+            this.internal().config(this.canonicalName(data.getClass())).write(data, immediate);
         }
 
         /**
@@ -534,12 +531,13 @@ public final class AtlantisConfigProxy {
         }
 
         /**
-         * Writes each config of the mod that matches the type, on {@link Atlantis#THREAD_POOL}.
+         * Writes each config of the mod that matches the type. The data is serialized on the calling thread, and the
+         * storages write it on {@link Atlantis#THREAD_POOL}.
          *
          * @param type selects the configs to write
          */
         public void saveAll(final DataType type) {
-            Atlantis.THREAD_POOL.submit(() -> this.forEachConfig(type, Config::write));
+            this.forEachConfig(type, Config::write);
         }
 
         /**

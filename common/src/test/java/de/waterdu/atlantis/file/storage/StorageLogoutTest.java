@@ -14,38 +14,47 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.util.UUID;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static de.waterdu.atlantis.file.StorageTestConfigs.await;
 import static de.waterdu.atlantis.file.StorageTestConfigs.awaitUntil;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * Tests how {@link Storage#onPlayerLeave} saves and evicts the data of a player that logs out.
+ * Tests how player data is saved and evicted when players log out and join, with {@link Config#logout} and
+ * {@link Config#login}.
  */
 @MinecraftBootstrapped
 @ExtendWith(AtlantisTestEnvironment.class)
 class StorageLogoutTest {
 
     private Settings.EvictionMode previousEviction;
+    private long previousDelay;
 
     /**
-     * Makes every config evict player data at logout.
+     * Makes every config evict player data at logout, and shortens the delay of queued saves.
      */
     @BeforeEach
     void evictAlways() {
         this.previousEviction = Settings.get().getPlayerDataEvictionAlgorithm();
+        this.previousDelay = Settings.get().getDataSaveDelay();
         Settings.get().setPlayerDataEvictionAlgorithm(Settings.EvictionMode.ALWAYS);
+        Settings.get().setDataSaveDelay(20);
     }
 
     /**
-     * Restores the eviction setting.
+     * Restores the eviction setting and the save delay.
      */
     @AfterEach
     void restoreEviction() {
         Settings.get().setPlayerDataEvictionAlgorithm(this.previousEviction);
+        Settings.get().setDataSaveDelay(this.previousDelay);
     }
 
     /**
@@ -83,6 +92,144 @@ class StorageLogoutTest {
     }
 
     /**
+     * Checks that a logout writes the data even when nothing queued it, because the logout callback can change it.
+     */
+    @Test
+    void aLogoutAlwaysWritesTheData() {
+        var storage = new WriteResults(true);
+        var config = StorageTestConfigs.register(SamplePlayerData.class, "players", storage);
+        var data = new SamplePlayerData(UUID.randomUUID());
+        config.put(data);
+
+        assertThat(await(config.logout(player(data.uuid())))).isTrue();
+
+        assertThat(storage.writes).hasValue(1);
+    }
+
+    /**
+     * Checks that a join keeps data in memory that waits for a save, so that the next save does not write an older
+     * copy from storage.
+     */
+    @Test
+    void aJoinKeepsDataThatWaitsForASave() {
+        var config = StorageTestConfigs.register(SamplePlayerData.class, "players", new WriteResults(true));
+        var data = new SamplePlayerData(UUID.randomUUID());
+        config.put(data);
+        config.write(data);
+
+        config.login(player(data.uuid()));
+
+        assertThat(config.uuidDataMap().get(data.uuid())).isSameAs(data);
+    }
+
+    /**
+     * Checks that a join after a failed logout write keeps the data in memory.
+     */
+    @Test
+    void aJoinAfterAFailedLogoutWriteKeepsTheData() {
+        var config = StorageTestConfigs.register(SamplePlayerData.class, "players", new WriteResults(false));
+        var data = new SamplePlayerData(UUID.randomUUID());
+        config.put(data);
+        await(config.logout(player(data.uuid())));
+
+        config.login(player(data.uuid()));
+
+        assertThat(config.uuidDataMap().get(data.uuid())).isSameAs(data);
+    }
+
+    /**
+     * Checks that a join evicts clean data, so that it is read from storage again.
+     */
+    @Test
+    void aJoinEvictsCleanData() {
+        var config = StorageTestConfigs.register(SamplePlayerData.class, "players", new WriteResults(true));
+        var data = new SamplePlayerData(UUID.randomUUID());
+        config.put(data);
+
+        config.login(player(data.uuid()));
+
+        assertThat(config.uuidDataMap()).doesNotContainKey(data.uuid());
+    }
+
+    /**
+     * Checks that a logout while a queued save waits keeps the data in memory until that save has ended, and that
+     * both saves write it.
+     */
+    @Test
+    void aLogoutDuringAQueuedSaveKeepsTheDataUntilTheSaveEnds() {
+        var storage = new ControlledWrites();
+        var config = StorageTestConfigs.register(SamplePlayerData.class, "players", storage);
+        var data = new SamplePlayerData(UUID.randomUUID());
+        config.put(data);
+        config.write(data);
+        var save = config.asyncSave();
+
+        config.logout(player(data.uuid()));
+        storage.completeNext(true);
+
+        assertThat(config.uuidDataMap().get(data.uuid())).isSameAs(data);
+        storage.completeNext(true);
+        assertThat(await(save)).isTrue();
+        awaitUntil("the data is evicted", () -> !config.uuidDataMap().containsKey(data.uuid()));
+    }
+
+    /**
+     * Checks that a join while the logout write runs keeps the data of the new session in memory.
+     */
+    @Test
+    void aJoinDuringTheLogoutWriteKeepsTheData() {
+        var storage = new ControlledWrites();
+        var config = StorageTestConfigs.register(SamplePlayerData.class, "players", storage);
+        var data = new SamplePlayerData(UUID.randomUUID());
+        config.put(data);
+
+        var logout = config.logout(player(data.uuid()));
+        config.login(player(data.uuid()));
+        storage.completeNext(true);
+
+        assertThat(await(logout)).isTrue();
+        assertThat(config.uuidDataMap().get(data.uuid())).isSameAs(data);
+    }
+
+    /**
+     * Checks that a change that is queued while the logout write runs is saved before the data is evicted.
+     */
+    @Test
+    void aChangeQueuedDuringTheLogoutWriteIsSavedBeforeEviction() {
+        var storage = new ControlledWrites();
+        var config = StorageTestConfigs.register(SamplePlayerData.class, "players", storage);
+        var data = new SamplePlayerData(UUID.randomUUID());
+        config.put(data);
+
+        var logout = config.logout(player(data.uuid()));
+        config.write(data);
+        storage.completeNext(true);
+        assertThat(await(logout)).isTrue();
+
+        assertThat(config.uuidDataMap().get(data.uuid())).isSameAs(data);
+        var save = config.asyncSave();
+        storage.completeNext(true);
+        assertThat(await(save)).isTrue();
+        awaitUntil("the data is evicted", () -> !config.uuidDataMap().containsKey(data.uuid()));
+        assertThat(storage.writes).hasValue(2);
+    }
+
+    /**
+     * Checks that the eviction setting does not evict from a storage that cannot read the data back.
+     */
+    @Test
+    void dataIsNotEvictedFromAStorageThatCannotReadItBack() {
+        var config = StorageTestConfigs.register(SamplePlayerData.class, "players", new Volatile());
+        var data = new SamplePlayerData(UUID.randomUUID());
+        config.put(data);
+
+        await(config.logout(player(data.uuid())));
+        config.login(player(data.uuid()));
+
+        assertThat(config.uuidDataMap().get(data.uuid())).isSameAs(data);
+    }
+
+    /**
      * Creates a mocked player with the given UUID.
      *
      * @param uuid the UUID of the player
@@ -95,7 +242,7 @@ class StorageLogoutTest {
     }
 
     /**
-     * Keeps data in memory, and completes every specific write with a fixed result.
+     * Keeps data in memory, can read it back, and completes every specific write with a fixed result.
      */
     static class WriteResults extends Volatile {
 
@@ -123,6 +270,67 @@ class StorageLogoutTest {
         public <T extends Configuration> CompletableFuture<Boolean> writeSpecific(Config<T> config, T data) {
             this.writes.incrementAndGet();
             return CompletableFuture.completedFuture(this.result);
+        }
+
+        /**
+         * Returns {@code true}, so that the eviction setting applies to this storage.
+         *
+         * @return {@code true}
+         */
+        @Override
+        public boolean canReadBack() {
+            return true;
+        }
+    }
+
+    /**
+     * Keeps data in memory, can read it back, and gives specific writes that the test completes.
+     */
+    static class ControlledWrites extends Volatile {
+
+        private final BlockingQueue<CompletableFuture<Boolean>> pending = new LinkedBlockingQueue<>();
+        private final AtomicInteger writes = new AtomicInteger();
+
+        /**
+         * Counts the write and returns a future that {@link #completeNext} completes.
+         *
+         * @param config the config of the data
+         * @param data the data instance to write
+         * @param <T> the configuration type
+         * @return a future that the test completes
+         */
+        @Override
+        public <T extends Configuration> CompletableFuture<Boolean> writeSpecific(Config<T> config, T data) {
+            this.writes.incrementAndGet();
+            var write = new CompletableFuture<Boolean>();
+            this.pending.add(write);
+            return write;
+        }
+
+        /**
+         * Returns {@code true}, so that the eviction setting applies to this storage.
+         *
+         * @return {@code true}
+         */
+        @Override
+        public boolean canReadBack() {
+            return true;
+        }
+
+        /**
+         * Waits for the next specific write, then completes it.
+         *
+         * @param result the result of the write
+         */
+        void completeNext(boolean result) {
+            try {
+                var write = this.pending.poll(5, TimeUnit.SECONDS);
+                assertThat(write).as("a write was started").isNotNull();
+                write.complete(result);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(e);
+            }
         }
     }
 }
