@@ -58,25 +58,27 @@ public final class AtlantisChunk {
     }
 
     /**
-     * Force-loads the chunk. Does not add it to {@link AtlantisChunkStorage}, so it does not stay loaded after a restart.
-     * Use {@link AtlantisChunkLoader#load(AtlantisChunk, boolean)} to store it.
+     * Force-loads the chunk with a ticket of this mod and owner. Does not add it to {@link AtlantisChunkStorage}, so it
+     * does not stay loaded after a restart. Use {@link AtlantisChunkLoader#load(AtlantisChunk, boolean)} to store it.
      *
-     * @return {@code true} if the chunk was not force-loaded before. {@code false} if the level is not loaded.
+     * @return {@code true} if this mod and owner did not force-load the chunk before. {@code false} if the level is not
+     *     loaded.
      */
     public boolean load() {
         var level = this.level.get();
-        return level != null && level.setChunkForced(this.x, this.z, true);
+        return level != null && AtlantisChunkTickets.add(level, this.x, this.z, this.ticketOwner());
     }
 
     /**
-     * Stops force-loading the chunk and removes it from {@link AtlantisChunkStorage}. If the level is not loaded, it
+     * Stops force-loading the chunk for this mod and owner, and removes it from {@link AtlantisChunkStorage}. Other
+     * owners that force-load the same chunk, and {@code /forceload}, keep it loaded. If the level is not loaded, it
      * only removes the chunk from the storage.
      *
-     * @return {@code true} if the chunk was force-loaded before
+     * @return {@code true} if this mod and owner force-loaded the chunk before
      */
     public boolean unload() {
         var level = this.level.get();
-        boolean result = level != null && level.setChunkForced(this.x, this.z, false);
+        boolean result = level != null && AtlantisChunkTickets.remove(level, this.x, this.z, this.ticketOwner());
         AtlantisChunkStorage chunks = AtlantisChunkStorage.getInstance();
         boolean changed = chunks.transientChunks().remove(this);
         changed |= chunks.permanentChunks().remove(this);
@@ -87,13 +89,29 @@ public final class AtlantisChunk {
     }
 
     /**
-     * Checks if the level of the chunk force-loads it.
+     * Checks if this mod and owner force-load the chunk.
      *
-     * @return {@code true} if the chunk is force-loaded. {@code false} if the level is not loaded.
+     * @return {@code true} if the chunk has the ticket of this mod and owner
      */
     public boolean isForced() {
+        return AtlantisChunkTickets.has(this.level.key(), this.x, this.z, this.ticketOwner());
+    }
+
+    /**
+     * Stops force-loading the chunk for this mod and owner, but keeps it in {@link AtlantisChunkStorage}.
+     *
+     * @return {@code true} if this mod and owner force-loaded the chunk before
+     */
+    boolean release() {
         var level = this.level.get();
-        return level != null && level.getForcedChunks().contains(ChunkPos.asLong(this.x, this.z));
+        return level != null && AtlantisChunkTickets.remove(level, this.x, this.z, this.ticketOwner());
+    }
+
+    /**
+     * @return the owner of the ticket of this chunk, from the mod ID and the owner UUID
+     */
+    private String ticketOwner() {
+        return this.modId + "/" + this.owner;
     }
 
     /**

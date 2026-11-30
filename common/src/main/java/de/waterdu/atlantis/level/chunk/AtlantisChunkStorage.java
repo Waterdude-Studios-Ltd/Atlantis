@@ -18,6 +18,7 @@ public final class AtlantisChunkStorage {
 
     private Set<AtlantisChunk> permanentChunks = new HashSet<>();
     private Set<AtlantisChunk> transientChunks = new HashSet<>();
+    private boolean vanillaForcingCleared;
 
     /**
      * @return the permanent chunks
@@ -106,5 +107,21 @@ public final class AtlantisChunkStorage {
         if (server != null && this == instance) {
             WorldFiles.write(server, FILE_NAME, this);
         }
+    }
+
+    /**
+     * Checks if the chunks were forced with the vanilla flag by an older version, which must be cleared once.
+     *
+     * @return {@code true} if the vanilla flags of the stored chunks were cleared
+     */
+    boolean vanillaForcingCleared() {
+        return this.vanillaForcingCleared;
+    }
+
+    /**
+     * Records that the vanilla flags of the stored chunks were cleared.
+     */
+    void markVanillaForcingCleared() {
+        this.vanillaForcingCleared = true;
     }
 }
