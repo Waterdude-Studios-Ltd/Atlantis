@@ -222,6 +222,41 @@ public class Database implements Storage {
                 throw e;
             }
             this.addMissingColumns(config, connection);
+            this.requireUniqueUuid(config, connection);
+        }
+    }
+
+    /**
+     * Makes sure that the table has a unique index on the {@code uuid} column alone, which the insert needs to update
+     * a row instead of adding a second one. If there is none, it adds one. A table that already has rows with the
+     * same UUID cannot get the index, and the registration fails.
+     *
+     * @param config the config that uses this storage
+     * @param connection the connection to use
+     * @param <T> the configuration type
+     * @throws SQLException if the index cannot be read or added, or the table has rows with the same UUID
+     */
+    private <T extends Configuration> void requireUniqueUuid(Config<T> config, Connection connection) throws SQLException {
+        try (var stmt = this.prepareStatement(connection, Queries.SELECT_UNIQUE_UUID_INDEX, List.of(this.queries.database, this.queries.table))) {
+            try (var rs = stmt.executeQuery()) {
+                if (rs.next()) {
+                    return;
+                }
+            }
+        }
+        try (var stmt = this.createStatement(connection)) {
+            try (var rs = stmt.executeQuery(this.queries.selectDuplicateUuid)) {
+                if (rs.next()) {
+                    throw new SQLException("The table of " + config.name() + " has no unique index on uuid, and it has more than one row with the UUID " + rs.getString(1) + ". Remove the extra rows, then start the server again.");
+                }
+            }
+        }
+        try (var stmt = this.createStatement(connection)) {
+            stmt.execute(this.queries.addUniqueUuid(this.schema));
+            AtlantisLogger.info("Added a unique index on uuid to the table of {}", config.name());
+        } catch (SQLException e) {
+            AtlantisLogger.error("Failed to add a unique index on uuid to the table of {}: {}", config.name(), e.getMessage());
+            throw e;
         }
     }
 
@@ -815,6 +850,7 @@ public class Database implements Storage {
     public static final class Queries {
 
         static final String SELECT_COLUMNS = "SELECT COLUMN_NAME, IS_NULLABLE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?";
+        static final String SELECT_UNIQUE_UUID_INDEX = "SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND NON_UNIQUE = 0 GROUP BY INDEX_NAME HAVING COUNT(*) = 1 AND LOWER(MAX(COLUMN_NAME)) = 'uuid'";
 
         public final String database;
         public final String table;
@@ -825,6 +861,7 @@ public class Database implements Storage {
         public final String deleteElementUUID;
         public final String selectElementName;
         public final String selectAll;
+        public final String selectDuplicateUuid;
 
         /**
          * Completes every query for the database and the schema.
@@ -876,6 +913,24 @@ public class Database implements Storage {
             this.deleteElementUUID = "DELETE FROM " + table + " WHERE " + Queries.quote("uuid") + " = ?";
             this.selectElementName = "SELECT * FROM " + table + " WHERE " + Queries.quote("name") + " = ?";
             this.selectAll = "SELECT * FROM " + table;
+            this.selectDuplicateUuid = "SELECT " + Queries.quote("uuid") + " FROM " + table + " GROUP BY " + Queries.quote("uuid") + " HAVING COUNT(*) > 1 LIMIT 1";
+        }
+
+        /**
+         * Creates the statement that adds a unique index on the {@code uuid} column. Text and blob columns get an index
+         * on their first 36 characters, which hold the whole UUID.
+         *
+         * @param schema the schema of the table
+         * @return the statement
+         */
+        public String addUniqueUuid(Schema schema) {
+            var column = Queries.quote("uuid");
+            for (var element : schema.elements) {
+                if (element.name.equals("uuid") && (element.type.contains("TEXT") || element.type.contains("BLOB"))) {
+                    column = column + "(36)";
+                }
+            }
+            return "ALTER TABLE " + this.qualifiedTable() + " ADD UNIQUE (" + column + ")";
         }
 
         /**

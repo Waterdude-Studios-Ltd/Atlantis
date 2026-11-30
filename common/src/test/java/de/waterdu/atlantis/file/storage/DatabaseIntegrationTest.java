@@ -144,6 +144,54 @@ class DatabaseIntegrationTest {
     }
 
     /**
+     * Checks that a table without a unique index on {@code uuid} gets one, so that a second write of a record updates
+     * its row instead of adding another one.
+     *
+     * @throws Exception if a storage operation fails
+     */
+    @Test
+    void aTableWithoutAUniqueUuidGetsOne() throws Exception {
+        var table = "nokey_" + TABLES.incrementAndGet();
+        var old = StorageTestConfigs.register(Record.class, table, explicit().storage("atlantis_test_" + table));
+        execute(old, "ALTER TABLE %s DROP PRIMARY KEY");
+        old.storage().destruct(old);
+
+        var config = StorageTestConfigs.register(Record.class, table, explicit().storage("atlantis_test_" + table));
+        assertThat(config).as("config registered (see the log for the database error)").isNotNull();
+        this.configs.add(config);
+        var record = record("Twice");
+        assertThat(await(config.storage().writeSpecific(config, record))).isTrue();
+        record.level = 99;
+        assertThat(await(config.storage().writeSpecific(config, record))).isTrue();
+
+        assertThat(count(config, record.uuid().toString())).isEqualTo(1);
+    }
+
+    /**
+     * Checks that a table without a unique index on {@code uuid} and with two rows that have the same UUID stops the
+     * registration, because the index cannot be added. The config that was registered before stays, and the rows do
+     * not change.
+     *
+     * @throws Exception if a storage operation fails
+     */
+    @Test
+    void aTableWithDuplicateUuidsStopsTheRegistration() throws Exception {
+        var table = "duplicates_" + TABLES.incrementAndGet();
+        var old = StorageTestConfigs.register(Record.class, table, explicit().storage("atlantis_test_" + table));
+        var record = record("First");
+        assertThat(await(old.storage().writeSpecific(old, record))).isTrue();
+        execute(old, "ALTER TABLE %s DROP PRIMARY KEY");
+        execute(old, "ALTER TABLE %s DROP INDEX `name`");
+        execute(old, "INSERT INTO %1$s SELECT * FROM %1$s WHERE `uuid` = '" + record.uuid() + "'");
+
+        var registered = StorageTestConfigs.register(Record.class, table, explicit().storage("atlantis_test_" + table));
+
+        assertThat(registered).isSameAs(old);
+        assertThat(count(old, record.uuid().toString())).isEqualTo(2);
+        old.storage().destruct(old);
+    }
+
+    /**
      * Counts the rows of the table of the config with the given UUID.
      *
      * @param config the config whose table to count
