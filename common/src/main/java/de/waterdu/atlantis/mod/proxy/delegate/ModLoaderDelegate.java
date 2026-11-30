@@ -200,8 +200,8 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
 
     /**
      * Fires {@link UEvent#SERVER_STOPPED}, ends the runtime level operations and the runtime Tine changes that did not
-     * finish, forgets the occasions and the files of the world, then resets the server state of the storages for the
-     * next server start. On a dedicated server, the game ends after the stop, so the storages also
+     * finish, forgets the occasions, the chunk tickets and the files of the world, then resets the server state of the
+     * storages for the next server start. On a dedicated server, the game ends after the stop, so the storages also
      * release their resources. On a client, they release them when the game closes.
      */
     default void onServerStopped() {
@@ -209,6 +209,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         RuntimeLevels.onServerStopped();
         TineReloader.onServerStopped();
         OccasionManager.onServerStopped();
+        AtlantisChunkLoader.onServerStopped();
         AtlantisChunkStorage.unload();
         OccasionRecovery.unload();
         Storage.SHUTTING_DOWN.set(false);
