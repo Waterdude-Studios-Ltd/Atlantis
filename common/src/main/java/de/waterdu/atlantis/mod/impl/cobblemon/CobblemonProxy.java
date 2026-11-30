@@ -1,30 +1,34 @@
 package de.waterdu.atlantis.mod.impl.cobblemon;
 
 import com.cobblemon.mod.common.Cobblemon;
+import com.cobblemon.mod.common.CobblemonNetwork;
 import com.cobblemon.mod.common.api.abilities.Abilities;
 import com.cobblemon.mod.common.api.abilities.AbilityTemplate;
+import com.cobblemon.mod.common.api.battles.model.PokemonBattle;
 import com.cobblemon.mod.common.api.moves.MoveTemplate;
 import com.cobblemon.mod.common.api.moves.Moves;
 import com.cobblemon.mod.common.api.moves.categories.DamageCategories;
+import com.cobblemon.mod.common.api.npc.NPCClasses;
+import com.cobblemon.mod.common.api.npc.configuration.interaction.NoneNPCInteractionConfiguration;
 import com.cobblemon.mod.common.api.pokeball.PokeBalls;
 import com.cobblemon.mod.common.api.pokemon.Natures;
 import com.cobblemon.mod.common.api.pokemon.PokemonProperties;
 import com.cobblemon.mod.common.api.pokemon.PokemonSpecies;
 import com.cobblemon.mod.common.api.storage.PokemonStoreManager;
-import com.cobblemon.mod.common.api.types.ElementalTypes;
-import com.cobblemon.mod.common.api.types.tera.TeraTypes;
-import com.cobblemon.mod.common.api.npc.NPCClasses;
-import com.cobblemon.mod.common.api.npc.configuration.interaction.NoneNPCInteractionConfiguration;
 import com.cobblemon.mod.common.api.storage.party.NPCPartyStore;
 import com.cobblemon.mod.common.api.storage.party.PartyStore;
+import com.cobblemon.mod.common.api.storage.player.PlayerInstancedDataStoreTypes;
+import com.cobblemon.mod.common.api.types.ElementalTypes;
+import com.cobblemon.mod.common.api.types.tera.TeraTypes;
+import com.cobblemon.mod.common.battles.BattleBuilder;
 import com.cobblemon.mod.common.battles.BattleFormat;
+import com.cobblemon.mod.common.battles.BattleRegistry;
 import com.cobblemon.mod.common.battles.BattleStartResult;
 import com.cobblemon.mod.common.battles.ErroredBattleStart;
-import com.cobblemon.mod.common.entity.npc.NPCEntity;
-import com.cobblemon.mod.common.battles.BattleBuilder;
-import com.cobblemon.mod.common.battles.BattleRegistry;
 import com.cobblemon.mod.common.battles.SuccessfulBattleStart;
+import com.cobblemon.mod.common.entity.npc.NPCEntity;
 import com.cobblemon.mod.common.entity.pokemon.PokemonEntity;
+import com.cobblemon.mod.common.net.messages.client.SetClientPlayerDataPacket;
 import com.cobblemon.mod.common.pokeball.PokeBall;
 import com.cobblemon.mod.common.pokemon.Gender;
 import com.cobblemon.mod.common.pokemon.Pokemon;
@@ -32,6 +36,7 @@ import com.cobblemon.mod.common.pokemon.Species;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonPrimitive;
+import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.mod.impl.cobblemon.event.CobblemonEventBridge;
 import de.waterdu.atlantis.mod.impl.cobblemon.wrapper.pokemon.battle.CobblemonBattle;
@@ -67,6 +72,7 @@ import de.waterdu.atlantis.util.config.Configurable;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.server.ServerUtils;
 import de.waterdu.atlantis.util.text.TextUtils;
+import kotlin.Unit;
 import net.minecraft.ResourceLocationException;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
@@ -82,8 +88,10 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Implements {@link PokemonDelegate} with Cobblemon.
@@ -92,6 +100,8 @@ public class CobblemonProxy implements PokemonDelegate {
 
     private static final String FALLBACK_SPECIES = "bulbasaur";
     private static final List<String> TRAINER_AIS = List.of("0", "1", "2", "3", "4", "5");
+    private static final ResourceLocation TRAINER_CLASS = ResourceLocation.fromNamespaceAndPath(Atlantis.ID, "trainer");
+    private static final Set<UUID> NO_EXPERIENCE_BATTLES = ConcurrentHashMap.newKeySet();
 
     /**
      * Registers the Cobblemon event handlers with {@link CobblemonEventBridge#register()}.
@@ -181,14 +191,17 @@ public class CobblemonProxy implements PokemonDelegate {
     }
 
     /**
-     * Sets if the player selected a starter, in the Cobblemon player data.
+     * Sets if the player selected a starter, in the Cobblemon player data, and sends the data to the player if they
+     * are online, as Cobblemon's own restart command does.
      *
      * @param player the player
      * @param chosen {@code true} to mark the starter as selected
      */
     @Override
     public void setChosenStarter(PlayerReference player, boolean chosen) {
-        Cobblemon.INSTANCE.getPlayerDataManager().getGenericData(player.uuid()).setStarterSelected(chosen);
+        var data = Cobblemon.INSTANCE.getPlayerDataManager().getGenericData(player.uuid());
+        data.setStarterSelected(chosen);
+        player.entity().ifPresent(entity -> CobblemonNetwork.INSTANCE.sendPacket(entity, new SetClientPlayerDataPacket(PlayerInstancedDataStoreTypes.INSTANCE.getGENERAL(), data.toClientData(), false)));
     }
 
     /**
@@ -622,15 +635,23 @@ public class CobblemonProxy implements PokemonDelegate {
     public CompletableFuture<@Nullable UBattle<?>> startPlayerBattle(ServerPlayer player1, @Nullable List<? extends UPokemon<?>> team1, ServerPlayer player2, @Nullable List<? extends UPokemon<?>> team2, BattleSettings settings) {
         var party1 = this.battleParty(player1, team1, settings);
         var party2 = this.battleParty(player2, team2, settings);
-        var result = BattleBuilder.INSTANCE.pvp1v1(player1, player2, null, null, this.battleFormat(settings), this.cloneParties(settings), settings.fullHeal(),
-                player -> player.getUUID().equals(player1.getUUID()) ? party1 : party2);
+        BattleStartResult result;
+        try {
+            result = BattleBuilder.INSTANCE.pvp1v1(player1, player2, null, null, this.battleFormat(settings), this.cloneParties(settings), settings.fullHeal(),
+                    player -> player.getUUID().equals(player1.getUUID()) ? party1.store() : party2.store());
+        } finally {
+            party1.restore().run();
+            party2.restore().run();
+        }
+        this.trackExperience(result, settings);
         return CompletableFuture.completedFuture(this.battle(result, player1, player2));
     }
 
     /**
-     * Starts a battle between the player and the trainer. The future is already complete. Sets the team of the trainer
-     * to healed copies of its team, trimmed to the team size and lowered to the level cap. Sets the skill of the NPC
-     * from the trainer AI.
+     * Starts a battle between the player and the trainer. The future is already complete. The trainer battles with
+     * healed copies of its team, trimmed to the team size and lowered to the level cap, from a party that is put back
+     * as soon as the battle started, so the party of the NPC does not change. The skill of the NPC comes from the
+     * trainer AI during the battle and is put back when the battle ends.
      *
      * @param player the player
      * @param team the team of the player, or {@code null} for their party
@@ -646,27 +667,50 @@ public class CobblemonProxy implements PokemonDelegate {
             return CompletableFuture.completedFuture(null);
         }
         var npc = cobblemonTrainer.dereference();
-        var trainerTeam = new ArrayList<UPokemon<?>>();
+        var temporary = new NPCPartyStore(npc);
+        var slot = 0;
         for (var pokemon : cobblemonTrainer.team()) {
+            if (slot >= Math.min(settings.teamSize(), 6)) {
+                break;
+            }
             var copy = pokemon.copy();
             if (settings.hasLevelCap() && !settings.raiseToCap() && copy.level() > settings.levelCap()) {
                 copy.setLevel(settings.levelCap());
             }
             copy.heal();
-            trainerTeam.add(copy);
+            temporary.set(slot++, CobblemonPokemon.unwrap(copy));
         }
-        cobblemonTrainer.setTeam(trainerTeam.subList(0, Math.min(trainerTeam.size(), settings.teamSize())));
+        var oldSkill = npc.getSkill();
         var skill = this.skill(trainerSettings.ai());
         if (skill != null) {
             npc.setSkill(skill);
         }
-        var result = BattleBuilder.INSTANCE.pvn(player, npc, null, this.battleFormat(settings), this.cloneParties(settings), settings.fullHeal(), this.battleParty(player, team, settings));
+        var original = npc.getParty();
+        var party = this.battleParty(player, team, settings);
+        BattleStartResult result;
+        try {
+            npc.setParty(temporary);
+            result = BattleBuilder.INSTANCE.pvn(player, npc, null, this.battleFormat(settings), this.cloneParties(settings), settings.fullHeal(), party.store());
+        } finally {
+            npc.setParty(original);
+            party.restore().run();
+        }
+        if (result instanceof SuccessfulBattleStart start) {
+            start.getBattle().getOnEndHandlers().add(battle -> {
+                npc.setSkill(oldSkill);
+                return Unit.INSTANCE;
+            });
+        } else {
+            npc.setSkill(oldSkill);
+        }
+        this.trackExperience(result, settings);
         return CompletableFuture.completedFuture(this.battle(result, player));
     }
 
     /**
-     * Spawns a persistent NPC with the dummy NPC class and an empty party. The NPC cannot move, despawn or take
-     * damage, and has no interaction.
+     * Spawns a persistent NPC with the NPC class {@code atlantis:trainer}, which Atlantis ships as data, and an empty
+     * party. The NPC cannot move, despawn or take damage, and has no interaction. A registered class keeps these after
+     * the NPC is saved and loaded again.
      *
      * @param level the level to spawn in
      * @param position the position of the NPC
@@ -677,9 +721,13 @@ public class CobblemonProxy implements PokemonDelegate {
     @Override
     public CobblemonTrainer spawnTrainer(ServerLevel level, Vec3 position, float yaw, Component name) {
         var npc = new NPCEntity(level);
-        var npcClass = NPCClasses.INSTANCE.dummy();
-        npcClass.setCanDespawn(false);
-        npcClass.setInteraction(new NoneNPCInteractionConfiguration());
+        var npcClass = NPCClasses.getByIdentifier(TRAINER_CLASS);
+        if (npcClass == null) {
+            AtlantisLogger.warn("The NPC class {} is not loaded, the trainer uses Cobblemon's dummy class", TRAINER_CLASS);
+            npcClass = NPCClasses.INSTANCE.dummy();
+            npcClass.setCanDespawn(false);
+            npcClass.setInteraction(new NoneNPCInteractionConfiguration());
+        }
         npc.setNpc(npcClass);
         npc.moveTo(position.x, position.y, position.z, yaw, 0F);
         npc.setYHeadRot(yaw);
@@ -765,14 +813,42 @@ public class CobblemonProxy implements PokemonDelegate {
     }
 
     /**
-     * Checks if the battle must use copies of the parties. This is so when the settings clone the teams or give no
-     * experience.
+     * Checks if Cobblemon must clone the parties when it builds the battle teams. This is so when the settings clone
+     * the teams, or raise the Pokémon to the level cap, because Cobblemon changes the level of the Pokémon it adjusts.
+     * A cap that lowers levels makes copies in {@link #battleParty}.
      *
      * @param settings the battle settings
      * @return {@code true} if the battle must clone the parties
      */
     private boolean cloneParties(BattleSettings settings) {
-        return settings.cloneTeams() || !settings.experience();
+        return settings.cloneTeams() || (settings.hasLevelCap() && settings.raiseToCap());
+    }
+
+    /**
+     * Stops the battle from giving experience if the settings give none, until the battle ends.
+     *
+     * @param result the result of the battle start
+     * @param settings the battle settings
+     */
+    private void trackExperience(BattleStartResult result, BattleSettings settings) {
+        if (!settings.experience() && result instanceof SuccessfulBattleStart start) {
+            var id = start.getBattle().getBattleId();
+            NO_EXPERIENCE_BATTLES.add(id);
+            start.getBattle().getOnEndHandlers().add(battle -> {
+                NO_EXPERIENCE_BATTLES.remove(id);
+                return Unit.INSTANCE;
+            });
+        }
+    }
+
+    /**
+     * Checks if a battle gives experience.
+     *
+     * @param battle the battle
+     * @return {@code false} if Atlantis started the battle with settings that give no experience
+     */
+    public static boolean givesExperience(PokemonBattle battle) {
+        return !NO_EXPERIENCE_BATTLES.contains(battle.getBattleId());
     }
 
     /**
@@ -799,10 +875,17 @@ public class CobblemonProxy implements PokemonDelegate {
     }
 
     /**
-     * The party that a player battles with. This is their real party when no change is necessary. Otherwise, it is a
-     * store of copies, trimmed to the team size and lowered to the level cap.
+     * Makes the party that a player battles with. This is their real party when no change is necessary. A team or a
+     * team size makes a temporary store: with the real Pokémon, whose store places are put back by
+     * {@link BattleParty#restore()} after the battle started, or with copies when the teams are cloned or a level cap
+     * lowers a level.
+     *
+     * @param player the player
+     * @param team the team of the player, or {@code null} for their party
+     * @param settings the battle settings
+     * @return the party and the action that puts the store places of the real Pokémon back
      */
-    private PartyStore battleParty(ServerPlayer player, @Nullable List<? extends UPokemon<?>> team, BattleSettings settings) {
+    private BattleParty battleParty(ServerPlayer player, @Nullable List<? extends UPokemon<?>> team, BattleSettings settings) {
         var party = Cobblemon.INSTANCE.getStorage().getParty(player);
         var members = new ArrayList<UPokemon<?>>();
         if (team == null) {
@@ -814,18 +897,36 @@ public class CobblemonProxy implements PokemonDelegate {
         }
         var capped = settings.hasLevelCap() && !settings.raiseToCap() && members.stream().anyMatch(pokemon -> pokemon.level() > settings.levelCap());
         if (team == null && !capped && members.size() <= settings.teamSize()) {
-            return party;
+            return new BattleParty(party, () -> {});
         }
+        var copies = capped || settings.cloneTeams();
         var store = new PartyStore(UUID.randomUUID());
+        var restores = new ArrayList<Runnable>();
         for (var slot = 0; slot < Math.min(members.size(), Math.min(settings.teamSize(), 6)); slot++) {
-            var copy = members.get(slot).copy();
-            if (capped && copy.level() > settings.levelCap()) {
-                copy.setLevel(settings.levelCap());
+            Pokemon pokemon;
+            if (copies) {
+                var copy = members.get(slot).copy();
+                if (capped && copy.level() > settings.levelCap()) {
+                    copy.setLevel(settings.levelCap());
+                }
+                pokemon = CobblemonPokemon.unwrap(copy);
+            } else {
+                pokemon = CobblemonPokemon.unwrap(members.get(slot));
+                var coordinates = pokemon.getStoreCoordinates().get();
+                restores.add(() -> pokemon.getStoreCoordinates().set(coordinates));
             }
-            store.set(slot, CobblemonPokemon.unwrap(copy));
+            store.set(slot, pokemon);
         }
-        return store;
+        return new BattleParty(store, () -> restores.forEach(Runnable::run));
     }
+
+    /**
+     * Holds the party that a player battles with.
+     *
+     * @param store the party store
+     * @param restore puts the store places of the real Pokémon in a temporary store back
+     */
+    private record BattleParty(PartyStore store, Runnable restore) {}
 
     /**
      * Wraps the battle of a successful start. If the start failed with an error, sends the error to each player.
