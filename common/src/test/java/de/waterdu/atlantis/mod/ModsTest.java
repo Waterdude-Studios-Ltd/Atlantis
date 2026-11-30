@@ -216,6 +216,50 @@ class ModsTest {
     }
 
     /**
+     * Checks that an extension whose setup fails is deactivated, that the extensions after it still activate, and that
+     * an extension with a lower priority then supplies the delegate.
+     *
+     * @param loader the test mod loader
+     */
+    @Test
+    void aFailingSetupDeactivatesTheExtensionAndKeepsActivatingOthers(TestModLoader loader) {
+        var fallback = mock(PokemonDelegate.class);
+        extension("broken", ModExtension.Priority.HIGH, () -> new ModProxy() {
+            @Override
+            public void setup() {
+                throw new NoSuchMethodError("missing");
+            }
+        }).delegates(PokemonDelegate.class).build();
+        extension("fallback", ModExtension.Priority.NORMAL, () -> fallback).delegates(PokemonDelegate.class).build();
+        extension("later", ModExtension.Priority.LOW, recording("later")).build();
+        loader.loadMod("broken").loadMod("fallback").loadMod("later");
+
+        bootstrap(loader);
+
+        assertThat(Mods.isPresent("broken")).isFalse();
+        assertThat(Mods.<PokemonDelegate>pokemon()).isSameAs(fallback);
+        assertThat(SETUPS).contains("later");
+    }
+
+    /**
+     * Checks that an extension whose proxy cannot be created is deactivated and gives no delegate.
+     *
+     * @param loader the test mod loader
+     */
+    @Test
+    void aFailingConstructorDeactivatesTheExtension(TestModLoader loader) {
+        extension("unconstructable", ModExtension.Priority.HIGH, () -> {
+            throw new IllegalStateException("broken");
+        }).delegates(PokemonDelegate.class).build();
+        loader.loadMod("unconstructable");
+
+        bootstrap(loader);
+
+        assertThat(Mods.isPresent("unconstructable")).isFalse();
+        assertThat(Mods.isDelegatePresent(PokemonDelegate.class)).isFalse();
+    }
+
+    /**
      * Checks that, within one priority, the extension that registered first supplies a shared delegate, whatever the
      * hash order of the mod IDs, and that two Pokémon delegates are logged as an error.
      *
