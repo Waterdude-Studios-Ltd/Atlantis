@@ -7,11 +7,13 @@ import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import de.waterdu.atlantis.util.placeholder.impl.NoProvider;
 import de.waterdu.atlantis.util.placeholder.impl.PlaceholderProvider;
 import de.waterdu.atlantis.util.text.Text;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.world.InteractionResult;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -118,6 +120,143 @@ class AtlantisPlaceholderProxyTest {
         bootstrap.invoke(null);
 
         assertThat(seen).containsExactly(first);
+    }
+
+    /**
+     * Checks that an extension that is registered before a provider is selected reaches the provider when it is
+     * selected, and only once.
+     */
+    @Test
+    void registrationsBeforeTheSelectionAreReplayed() {
+        AtlantisPlaceholderProxy.register("atlantis_test", "early", new Named(), String.class);
+        var provider = new Upper();
+
+        AtlantisPlaceholderProxy.setProvider(provider);
+        AtlantisPlaceholderProxy.setProvider(provider);
+
+        assertThat(provider.registered).containsExactly("atlantis_test:early");
+    }
+
+    /**
+     * Checks that a {@link UUID} context that has the static type {@code Object} reaches the UUID method of the
+     * provider.
+     */
+    @Test
+    void aUuidContextReachesTheUuidMethod() {
+        AtlantisPlaceholderProxy.setProvider(new Routing());
+        Object context = UUID.randomUUID();
+
+        assertThat(AtlantisPlaceholderProxy.replace(context, Text.of("x")).get()).isEqualTo("uuid");
+        assertThat(AtlantisPlaceholderProxy.replace((Object) "player", Text.of("x")).get()).isEqualTo("object");
+    }
+
+    /**
+     * Checks that {@link Text#withValue} keeps the raw and translatable flags.
+     */
+    @Test
+    void withValueKeepsTheFlags() {
+        var raw = Text.of("&aold").raw().withValue("&anew");
+        var translatable = Text.of("key.old").translatable().withValue("key.new");
+
+        assertThat(raw.compile().getString()).isEqualTo("&anew");
+        assertThat(translatable.compile().getContents()).isInstanceOf(TranslatableContents.class);
+    }
+
+    /**
+     * A placeholder extension that matches nothing.
+     */
+    private static final class Named implements AtlantisPlaceholderExtension<String> {
+
+        /**
+         * @return the name {@code early}
+         */
+        @Override
+        public String name() {
+            return "early";
+        }
+
+        /**
+         * @return the priority 0
+         */
+        @Override
+        public int priority() {
+            return 0;
+        }
+
+        /**
+         * @return no description
+         */
+        @Override
+        public List<String> description() {
+            return List.of();
+        }
+
+        /**
+         * @return no examples
+         */
+        @Override
+        public List<String> examples() {
+            return List.of();
+        }
+
+        /**
+         * @param object the context object
+         * @param placeholder the placeholder
+         * @return {@code false}
+         */
+        @Override
+        public boolean matches(String object, String placeholder) {
+            return false;
+        }
+
+        /**
+         * @param object the context object
+         * @param placeholder the placeholder
+         * @return an empty value
+         */
+        @Override
+        public String parse(String object, String placeholder) {
+            return "";
+        }
+    }
+
+    /**
+     * Tells which replace method was called.
+     */
+    private static final class Routing implements PlaceholderProvider {
+
+        /**
+         * Ignores the registration.
+         *
+         * @param <T> the type of the context object
+         * @param id the ID of the placeholder group
+         * @param name the name of the placeholder group
+         * @param extension the extension to register
+         * @param type the class of the context object
+         */
+        @Override
+        public <T> void register(String id, String name, AtlantisPlaceholderExtension<T> extension, Class<T> type) {}
+
+        /**
+         * @param <T> the type of the context object
+         * @param object the context object
+         * @param text the text
+         * @return the text {@code object}
+         */
+        @Override
+        public <T> Text replace(T object, Text text) {
+            return Text.of("object");
+        }
+
+        /**
+         * @param uuid the UUID of the player
+         * @param text the text
+         * @return the text {@code uuid}
+         */
+        @Override
+        public Text replace(UUID uuid, Text text) {
+            return Text.of("uuid");
+        }
     }
 
     /**

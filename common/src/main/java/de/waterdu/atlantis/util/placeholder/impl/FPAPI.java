@@ -50,11 +50,11 @@ public class FPAPI implements PlaceholderProvider {
      * @param <T> the type of the context object
      * @param object the context object that the placeholders read from
      * @param text the text that contains the placeholders
-     * @return a new text with the placeholders replaced
+     * @return a new text with the placeholders replaced and the raw and translatable flags of {@code text}
      */
     @Override
     public <T> Text replace(T object, Text text) {
-        return Text.of(UtilPlaceholder.replaceIdentifiers(object, text.get()));
+        return text.withValue(UtilPlaceholder.replaceIdentifiers(object, text.get()));
     }
 
     /**
@@ -62,11 +62,11 @@ public class FPAPI implements PlaceholderProvider {
      *
      * @param uuid the UUID of the player
      * @param text the text that contains the placeholders
-     * @return a new text with the placeholders replaced
+     * @return a new text with the placeholders replaced and the raw and translatable flags of {@code text}
      */
     @Override
     public Text replace(UUID uuid, Text text) {
-        return Text.of(UtilPlaceholder.replaceIdentifiers(uuid, text.get()));
+        return text.withValue(UtilPlaceholder.replaceIdentifiers(uuid, text.get()));
     }
 
     /**

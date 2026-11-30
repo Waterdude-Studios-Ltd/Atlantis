@@ -13,7 +13,10 @@ import de.waterdu.atlantis.util.placeholder.impl.NoProvider;
 import de.waterdu.atlantis.util.placeholder.impl.PlaceholderProvider;
 import de.waterdu.atlantis.util.text.Text;
 
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
@@ -27,10 +30,11 @@ public final class AtlantisPlaceholderProxy {
 
     private static final AtomicReference<PlaceholderProvider> PROVIDER = new AtomicReference<>(NoProvider.INSTANCE);
     private static final List<PlaceholderProvider> PROVIDERS = new CopyOnWriteArrayList<>();
+    private static final List<Registration<?>> REGISTRATIONS = new CopyOnWriteArrayList<>();
 
     static {
         if (ReflectionUtils.doesClassExist("com.envyful.papi.forge.ForgePlaceholderAPI")) {
-            AtlantisPlaceholderProxy.addPlaceholderProvider(new FPAPI());
+            AtlantisPlaceholderProxy.PROVIDERS.add(new FPAPI());
         }
     }
 
@@ -58,10 +62,14 @@ public final class AtlantisPlaceholderProxy {
     public static void resetForTesting() {
         AtlantisPlaceholderProxy.PROVIDER.set(NoProvider.INSTANCE);
         AtlantisPlaceholderProxy.PROVIDERS.clear();
+        AtlantisPlaceholderProxy.REGISTRATIONS.clear();
     }
 
     /**
-     * Atlantis uses only the first provider. It selects the provider at bootstrap, so add providers before that.
+     * Atlantis uses only the first provider. It selects the provider at bootstrap, so add providers before that. The
+     * calling Tine owns the provider, and its teardown removes the provider.
+     *
+     * @param provider the provider to add
      */
     public static void addPlaceholderProvider(PlaceholderProvider provider) {
         AtlantisPlaceholderProxy.PROVIDERS.add(provider);
@@ -76,39 +84,73 @@ public final class AtlantisPlaceholderProxy {
      */
     private static void removeProvider(PlaceholderProvider provider) {
         AtlantisPlaceholderProxy.PROVIDERS.remove(provider);
-        if (AtlantisPlaceholderProxy.PROVIDER.get() == provider) {
-            AtlantisPlaceholderProxy.PROVIDER.set(AtlantisPlaceholderProxy.PROVIDERS.isEmpty() ? NoProvider.INSTANCE : AtlantisPlaceholderProxy.PROVIDERS.getFirst());
+        var next = AtlantisPlaceholderProxy.PROVIDERS.isEmpty() ? NoProvider.INSTANCE : AtlantisPlaceholderProxy.PROVIDERS.getFirst();
+        if (AtlantisPlaceholderProxy.PROVIDER.compareAndSet(provider, next)) {
+            AtlantisPlaceholderProxy.replayRegistrations(next);
         }
     }
 
     /**
-     * Listeners of the placeholder provider event can replace the provider.
-     * Extensions that are registered with the old provider are not moved.
+     * Listeners of the placeholder provider event can replace the provider. The extensions that were registered
+     * before are registered with the new provider too, so extensions that Tines register in their barbs, before the
+     * provider is selected, are kept.
+     *
+     * @param provider the provider to select
      */
     public static void setProvider(PlaceholderProvider provider) {
         var selected = Mods.events().emitSetPlaceholderProvider(provider).provider();
         var previous = AtlantisPlaceholderProxy.PROVIDER.getAndSet(selected);
-        TineOwnership.ownerOfObject(selected).or(TineOwnership::callerTine).ifPresent(owner -> TineContext.of(owner).record(() -> AtlantisPlaceholderProxy.PROVIDER.compareAndSet(selected, previous)));
+        AtlantisPlaceholderProxy.replayRegistrations(selected);
+        TineOwnership.ownerOfObject(selected).or(TineOwnership::callerTine).ifPresent(owner -> TineContext.of(owner).record(() -> {
+            if (AtlantisPlaceholderProxy.PROVIDER.compareAndSet(selected, previous)) {
+                AtlantisPlaceholderProxy.replayRegistrations(previous);
+            }
+        }));
     }
 
     /**
-     * Registers the extension with the current provider. Without a placeholder mod, this does nothing.
-     * Register extensions after bootstrap, because Atlantis selects the provider then.
+     * Registers each kept extension with the provider, if it is not registered with it yet.
+     *
+     * @param provider the provider
+     */
+    private static void replayRegistrations(PlaceholderProvider provider) {
+        for (var registration : AtlantisPlaceholderProxy.REGISTRATIONS) {
+            registration.registerWith(provider);
+        }
+    }
+
+    /**
+     * Registers the extension with the current provider, and keeps it, so that a provider that is selected later gets
+     * it too. Without a placeholder mod, the extension is only kept.
+     *
+     * @param <T> the type of the context object
+     * @param id the ID of the placeholder manager
+     * @param name the name of the placeholder manager
+     * @param extension the extension to register
+     * @param type the class of the context object
      */
     public static <T> void register(String id, String name, AtlantisPlaceholderExtension<T> extension, Class<T> type) {
         var owner = extension == null ? TineOwnership.callerTine() : TineOwnership.callerTine().or(() -> TineOwnership.ownerOfObject(extension));
         if (owner.isEmpty()) {
-            AtlantisPlaceholderProxy.PROVIDER.get().register(id, name, extension, type);
+            var registration = new Registration<>(id, name, extension, type);
+            AtlantisPlaceholderProxy.REGISTRATIONS.add(registration);
+            registration.registerWith(AtlantisPlaceholderProxy.PROVIDER.get());
             return;
         }
 
         var bound = new TineBoundExtension<>(extension);
-        AtlantisPlaceholderProxy.PROVIDER.get().register(id, name, bound, type);
-        TineContext.of(owner.get()).record(bound::release);
+        var registration = new Registration<>(id, name, bound, type);
+        AtlantisPlaceholderProxy.REGISTRATIONS.add(registration);
+        registration.registerWith(AtlantisPlaceholderProxy.PROVIDER.get());
+        TineContext.of(owner.get()).record(() -> {
+            bound.release();
+            AtlantisPlaceholderProxy.REGISTRATIONS.remove(registration);
+        });
     }
 
     /**
-     * Replaces the placeholders in the text with the current provider.
+     * Replaces the placeholders in the text with the current provider. A {@link UUID} context is passed to
+     * {@link #replace(UUID, Text)}, so that the provider resolves it to a player.
      *
      * @param <T> the type of the context object
      * @param context the context object that the placeholders read from
@@ -116,6 +158,9 @@ public final class AtlantisPlaceholderProxy {
      * @return the text with the placeholders replaced
      */
     public static <T> Text replace(T context, Text text) {
+        if (context instanceof UUID uuid) {
+            return AtlantisPlaceholderProxy.replace(uuid, text);
+        }
         return AtlantisPlaceholderProxy.PROVIDER.get().replace(context, text);
     }
 
@@ -128,6 +173,42 @@ public final class AtlantisPlaceholderProxy {
      */
     public static Text replace(UUID uuid, Text text) {
         return AtlantisPlaceholderProxy.PROVIDER.get().replace(uuid, text);
+    }
+
+    /**
+     * Holds one registered extension and the providers it is registered with.
+     *
+     * @param id the ID of the placeholder manager
+     * @param name the name of the placeholder manager
+     * @param extension the extension
+     * @param type the class of the context object
+     * @param registeredWith the providers that have the extension, compared by identity
+     * @param <T> the type of the context object
+     */
+    private record Registration<T>(String id, String name, AtlantisPlaceholderExtension<T> extension, Class<T> type, Set<PlaceholderProvider> registeredWith) {
+
+        /**
+         * Creates a registration that no provider has yet.
+         *
+         * @param id the ID of the placeholder manager
+         * @param name the name of the placeholder manager
+         * @param extension the extension
+         * @param type the class of the context object
+         */
+        private Registration(String id, String name, AtlantisPlaceholderExtension<T> extension, Class<T> type) {
+            this(id, name, extension, type, Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>())));
+        }
+
+        /**
+         * Registers the extension with the provider, if the provider does not have it yet.
+         *
+         * @param provider the provider
+         */
+        private void registerWith(PlaceholderProvider provider) {
+            if (this.registeredWith.add(provider)) {
+                provider.register(this.id, this.name, this.extension, this.type);
+            }
+        }
     }
 
     /**
