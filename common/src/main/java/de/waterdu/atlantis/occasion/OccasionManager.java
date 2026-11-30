@@ -5,6 +5,8 @@ import de.waterdu.atlantis.Settings;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.EventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
+import de.waterdu.atlantis.trident.TineContext;
+import de.waterdu.atlantis.trident.TineOwnership;
 import de.waterdu.atlantis.util.config.Key;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
@@ -51,8 +53,8 @@ public final class OccasionManager {
 
     /**
      * Forwards the event to all occasions. Each event is registered only once for each priority. The event handler
-     * methods of the builders call this. {@code LOG_IN} and {@code LOG_OUT} are skipped, because
-     * {@link OccasionListeners} forwards them already.
+     * methods of the builders call this. The forwarder belongs to no Tine, because all occasions share it.
+     * {@code LOG_IN} and {@code LOG_OUT} are skipped, because {@link OccasionListeners} forwards them already.
      */
     public static <Payload extends EventPayload> void registerEventHandlers(UEvent.Priority priority, Key<UEvent<Payload>> event) {
         if ((Key<?>) event == UEvent.LOG_IN || (Key<?>) event == UEvent.LOG_OUT) {
@@ -61,10 +63,10 @@ public final class OccasionManager {
         if (OccasionManager.markRegistered(priority, event)) {
             @SuppressWarnings("unchecked")
             Key<UEvent<EventPayload>> castKey = (Key<UEvent<EventPayload>>) (Key<?>) event;
-            Mods.modLoader().event(castKey).listen(priority, payload -> {
+            TineOwnership.runUnowned(() -> Mods.modLoader().event(castKey).listen(priority, payload -> {
                 handleEvent(payload);
                 return InteractionResult.PASS;
-            });
+            }));
         }
     }
 
@@ -126,10 +128,10 @@ public final class OccasionManager {
             if (OccasionManager.markRegistered(priority, event.eventType())) {
                 @SuppressWarnings("unchecked")
                 UEvent<EventPayload> castEvent = (UEvent<EventPayload>) event;
-                castEvent.listen(priority, payload -> {
+                TineOwnership.runUnowned(() -> castEvent.listen(priority, payload -> {
                     handleEvent(payload);
                     return InteractionResult.PASS;
-                });
+                }));
             }
         }
     }
@@ -146,7 +148,8 @@ public final class OccasionManager {
     }
 
     /**
-     * Registers the occasion so that it ticks and gets events.
+     * Registers the occasion so that it ticks and gets events. If a Tine builds it, the teardown of the Tine stops
+     * it.
      *
      * @param occasion the occasion to add
      * @return the occasion
@@ -154,7 +157,28 @@ public final class OccasionManager {
     static Occasion add(Occasion occasion) {
         OCCASIONS.add(occasion);
         UUID_MAP.put(occasion.uuid(), occasion);
+        TineOwnership.callerTine().ifPresent(tine -> TineContext.of(tine).record(() -> OccasionManager.discard(occasion)));
         return occasion;
+    }
+
+    /**
+     * Stops an occasion at once, for example because the Tine that built it is torn down. Its members are not
+     * teleported, and no callback runs. The boss bars of its current moment are hidden.
+     *
+     * @param occasion the occasion to stop
+     */
+    static void discard(Occasion occasion) {
+        if (!OCCASIONS.remove(occasion)) {
+            return;
+        }
+        UUID_MAP.remove(occasion.uuid(), occasion);
+        for (var reference : occasion.membersDirect()) {
+            OccasionManager.removePlayer(reference, occasion);
+        }
+        var moment = occasion.currentMoment();
+        if (moment != null) {
+            moment.reset();
+        }
     }
 
     /**

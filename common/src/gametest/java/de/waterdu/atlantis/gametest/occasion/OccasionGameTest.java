@@ -5,10 +5,13 @@ import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.gametest.GameTestPlayers;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.entity.PlayerEventPayload;
+import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.occasion.Moment;
 import de.waterdu.atlantis.occasion.Occasion;
 import de.waterdu.atlantis.occasion.OccasionManager;
+import de.waterdu.atlantis.trident.TineContext;
+import de.waterdu.atlantis.trident.TineOwnership;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.level.ConfigurableLevel;
 import de.waterdu.atlantis.util.level.LevelPosition;
@@ -381,6 +384,27 @@ public final class OccasionGameTest {
         helper.assertTrue(OccasionManager.getFor(reference) == second, "the record of the second occasion was lost");
         second.complete();
         first.complete();
+        helper.succeed();
+    }
+
+    /**
+     * Checks that the teardown of the Tine that built an occasion stops the occasion, and that the event forwarder it
+     * added belongs to no Tine.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void aTineTeardownStopsItsOccasionsOnly(GameTestHelper helper) {
+        var tine = "occasion_tine_" + UUID.randomUUID().toString().substring(0, 8);
+        var occasion = TineOwnership.runAs(tine, () -> Occasion.builder()
+                .eventHandler(UEvent.SERVER_TICK_PRE, (event, handler) -> {}, null)
+                .newMoment().build()
+                .build());
+
+        helper.assertValueEqual(ListenerEvent.countAllOwnedBy(tine), 0, "listeners owned by the Tine");
+        TineContext.detach(tine).ifPresent(TineContext::teardown);
+
+        helper.assertTrue(OccasionManager.getFor(occasion.uuid()) == null, "the occasion of the Tine still runs");
         helper.succeed();
     }
 

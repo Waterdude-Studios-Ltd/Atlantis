@@ -196,6 +196,18 @@ public final class TineOwnership {
     }
 
     /**
+     * Runs the task with no Tine as the caller of this thread. See {@link #runUnowned(Supplier)}.
+     *
+     * @param task the task to run
+     */
+    public static void runUnowned(Runnable task) {
+        TineOwnership.runUnowned(() -> {
+            task.run();
+            return null;
+        });
+    }
+
+    /**
      * Runs the task with the Tine as the caller of this thread.
      *
      * @param tineId the ID of the Tine
