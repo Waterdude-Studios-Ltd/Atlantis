@@ -20,7 +20,6 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.TickTask;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.dimension.DimensionType;
@@ -84,13 +83,13 @@ public final class RuntimeDimensionTypes {
             future.completeExceptionally(new RuntimeLevelException(RuntimeLevelException.Reason.SERVER_NOT_RUNNING, "No server runs"));
             return future;
         }
-        server.tell(new TickTask(server.getTickCount(), () -> {
+        RuntimeLevels.betweenTicks(server, () -> {
             try {
                 future.complete(RuntimeDimensionTypes.addNow(server, key, type));
             } catch (RuntimeLevelException e) {
                 future.completeExceptionally(e);
             }
-        }));
+        });
         return future;
     }
 
@@ -178,7 +177,7 @@ public final class RuntimeDimensionTypes {
         }
         var server = player.server;
         var pending = new Pending(target.dimension(), transition.pos(), transition.yRot(), transition.xRot(), System.currentTimeMillis());
-        server.tell(new TickTask(server.getTickCount(), () -> RuntimeDimensionTypes.reconfigure(player, pending)));
+        RuntimeLevels.betweenTicks(server, () -> RuntimeDimensionTypes.reconfigure(player, pending));
         return new DimensionTransition(player.serverLevel(), player.position(), Vec3.ZERO, player.getYRot(), player.getXRot(), DimensionTransition.DO_NOTHING);
     }
 
