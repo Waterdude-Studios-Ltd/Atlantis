@@ -13,6 +13,8 @@ import java.time.Instant;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatNoException;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Tests the stored definitions of persistent levels in {@link RuntimeLevelStore} and how {@link RuntimeLevels}
@@ -59,6 +61,23 @@ class RuntimeLevelDefinitionTest {
 
         assertThat(store.definition("test:a")).isEqualTo(DEFINITION);
         assertThat(store.isRemoved("test:a")).isTrue();
+    }
+
+    /**
+     * Checks that level keys with an empty, {@code .} or {@code ..} path part are refused, and that a path outside a
+     * folder is refused.
+     *
+     * @param dir a temporary directory
+     */
+    @Test
+    void keysAndFoldersThatLeaveTheirFolderAreRefused(@TempDir Path dir) {
+        assertThat(RuntimeLevels.isValidKey(ResourceLocation.fromNamespaceAndPath("test", "a/b"))).isTrue();
+        assertThat(RuntimeLevels.isValidKey(ResourceLocation.fromNamespaceAndPath("test", "../x"))).isFalse();
+        assertThat(RuntimeLevels.isValidKey(ResourceLocation.fromNamespaceAndPath("test", "a/./b"))).isFalse();
+        assertThat(RuntimeLevels.isValidKey(ResourceLocation.fromNamespaceAndPath("test", "a//b"))).isFalse();
+        assertThat(RuntimeLevels.isValidKey(ResourceLocation.fromNamespaceAndPath("test", "a/"))).isFalse();
+        assertThatThrownBy(() -> RuntimeLevels.requireInside(dir.resolve("dimensions"), dir.resolve("dimensions/test/../../world"))).isInstanceOf(RuntimeLevelException.class);
+        assertThatNoException().isThrownBy(() -> RuntimeLevels.requireInside(dir.resolve("dimensions"), dir.resolve("dimensions/test/a")));
     }
 
     /**

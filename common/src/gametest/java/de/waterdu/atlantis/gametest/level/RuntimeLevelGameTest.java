@@ -293,6 +293,30 @@ public final class RuntimeLevelGameTest {
     }
 
     /**
+     * Checks that a level key or a copy source with a {@code ..} part is refused, so that no folder outside the
+     * dimensions folder is used.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void refusesKeysThatLeaveTheirFolder(GameTestHelper helper) {
+        var server = helper.getLevel().getServer();
+        var escaping = RuntimeLevelSpec.builder(AtlantisGameTests.NAMESPACE, "rt_escape/../../..").generator(AtlantisLevelRegistry.SUPERFLAT_CHUNK_GENERATOR).storage(StorageMode.PERSISTENT).build();
+        var escapingSource = spec("escaping_source").copyOf(ResourceKey.create(Registries.DIMENSION, ResourceLocation.fromNamespaceAndPath(AtlantisGameTests.NAMESPACE, "../.."))).build();
+        var key = RuntimeLevels.create(escaping);
+        var source = RuntimeLevels.create(escapingSource);
+
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(key.isDone() && source.isDone(), "not done"))
+                .thenExecute(() -> {
+                    helper.assertTrue(failure(helper, key) == RuntimeLevelException.Reason.INVALID_SPEC, "key with .. not refused");
+                    helper.assertTrue(failure(helper, source) == RuntimeLevelException.Reason.INVALID_SPEC, "copy source with .. not refused");
+                    helper.assertTrue(server.getLevel(escaping.key()) == null, "level with .. was added");
+                })
+                .thenSucceed();
+    }
+
+    /**
      * Checks that a persistent level writes to the dimension folder of the world and keeps its files after removal.
      *
      * @param helper the helper of the running test
@@ -725,10 +749,16 @@ public final class RuntimeLevelGameTest {
             helper.startSequence()
                     .thenWaitUntil(() -> helper.assertTrue(created.isDone(), "copy not created"))
                     .thenExecute(() -> {
-                        var level = result(helper, created).level();
+                        var runtime = result(helper, created);
+                        var level = runtime.level();
                         helper.assertTrue(level.getBlockState(new BlockPos(1, -59, 1)).is(Blocks.GOLD_BLOCK), "copied block missing");
                         helper.assertTrue(level.getBlockState(new BlockPos(1, -62, 1)).is(Blocks.STONE), "copied floor missing");
                         helper.assertTrue(level.getBlockState(new BlockPos(1600, -62, 1600)).isAir(), "chunk outside the copy is not void");
+                        try (var siblings = Files.list(runtime.directory().getParent())) {
+                            helper.assertTrue(siblings.noneMatch(path -> path.getFileName().toString().contains(".staging-")), "staging folder next to the level");
+                        } catch (IOException e) {
+                            throw new IllegalStateException(e);
+                        }
                         removed.set(RuntimeLevels.remove(spec.key()));
                     })
                     .thenWaitUntil(() -> helper.assertTrue(removed.get() != null && removed.get().isDone(), "copy not removed"))

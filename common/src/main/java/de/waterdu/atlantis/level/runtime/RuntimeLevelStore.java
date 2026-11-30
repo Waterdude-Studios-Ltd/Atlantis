@@ -181,7 +181,8 @@ final class RuntimeLevelStore {
     }
 
     /**
-     * Records a level as live and forgets an earlier removal of its key.
+     * Records a level as live while it is created. An earlier removal of its key stays recorded until
+     * {@link #markCreated(String)}, so that a failed creation does not forget it.
      *
      * @param key the level id
      * @param storage the storage mode of the level
@@ -189,8 +190,18 @@ final class RuntimeLevelStore {
      */
     synchronized void markLive(String key, StorageMode storage, Path directory) {
         this.live.put(key, new Live(storage, directory.toString(), System.currentTimeMillis()));
-        this.removed.remove(key);
         this.save();
+    }
+
+    /**
+     * Forgets an earlier removal of a key after a level with the key was created.
+     *
+     * @param key the level id
+     */
+    synchronized void markCreated(String key) {
+        if (this.removed.remove(key) != null) {
+            this.save();
+        }
     }
 
     /**

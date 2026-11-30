@@ -32,6 +32,7 @@ public final class RuntimeLevel {
     private RemoveOptions removeOptions = RemoveOptions.defaults();
     private @Nullable CompletableFuture<Void> removal;
     private int drainTicks;
+    private boolean createdFolder;
 
     /**
      * Creates the handle in the {@link RuntimeLevelState#PREPARING} state.
@@ -100,6 +101,24 @@ public final class RuntimeLevel {
      */
     public @Nullable Instant expiresAt() {
         return this.expiresAt;
+    }
+
+    /**
+     * Checks if the creation of this persistent level made its folder, so that a failed creation deletes it.
+     *
+     * @return {@code true} if the folder did not exist before the creation
+     */
+    boolean createdFolder() {
+        return this.createdFolder;
+    }
+
+    /**
+     * Records whether the creation of this persistent level made its folder.
+     *
+     * @param createdFolder {@code true} if the folder did not exist before the creation
+     */
+    void setCreatedFolder(boolean createdFolder) {
+        this.createdFolder = createdFolder;
     }
 
     /**
