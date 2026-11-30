@@ -202,20 +202,22 @@ public final class BlockUtils {
     }
 
     /**
-     * Removes the block without drops, then calls {@link Block#destroy} if the block was removed.
+     * Removes the block as a player who mines it does: it calls {@link Block#playerWillDestroy}, which emits the
+     * destroy game event, angers piglins, keeps the contents of a creative shulker box and removes the other half of a
+     * door or tall plant, then removes the block without drops, then calls {@link Block#destroy} if it was removed.
      *
      * @param level the level of the block
-     * @param player the player who breaks the block. It is not used.
+     * @param player the player who breaks the block
      * @param pos the position of the block
      * @param canHarvest if the player can harvest the block. It is not used.
      * @return {@code true} if the block was removed
      */
     private static boolean removeBlock0(Level level, Player player, BlockPos pos, boolean canHarvest) {
-        BlockState state = level.getBlockState(pos);
-        // Mojang 1.21.1: onDestroyedByPlayer is NeoForge-only; use removeBlock + destroy.
-        boolean removed = level.removeBlock(pos, false);
+        var state = level.getBlockState(pos);
+        var destroyed = state.getBlock().playerWillDestroy(level, pos, state, player);
+        var removed = level.removeBlock(pos, false);
         if (removed) {
-            state.getBlock().destroy(level, pos, state);
+            destroyed.getBlock().destroy(level, pos, destroyed);
         }
         return removed;
     }
