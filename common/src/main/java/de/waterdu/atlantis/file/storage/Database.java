@@ -50,6 +50,7 @@ public class Database implements Storage {
     private HikariDataSource hikari;
     private Schema schema;
     private @Nullable Queries queries;
+    private volatile Set<String> nullableColumns = Set.of();
 
     /**
      * @param properties data source properties in the form {@code key=value}
@@ -236,13 +237,24 @@ public class Database implements Storage {
      */
     private <T extends Configuration> void addMissingColumns(Config<T> config, Connection connection) throws SQLException {
         var existing = new HashSet<String>();
+        var nullable = new HashSet<String>();
         try (var stmt = this.prepareStatement(connection, Queries.SELECT_COLUMNS, List.of(this.queries.database, this.queries.table))) {
             try (var rs = stmt.executeQuery()) {
                 while (rs.next()) {
-                    existing.add(rs.getString(1).toLowerCase());
+                    var name = rs.getString(1).toLowerCase();
+                    existing.add(name);
+                    if ("YES".equalsIgnoreCase(rs.getString(2))) {
+                        nullable.add(name);
+                    }
                 }
             }
         }
+        for (var element : this.schema.elements) {
+            if (!existing.contains(element.name)) {
+                nullable.add(element.name);
+            }
+        }
+        this.nullableColumns = Set.copyOf(nullable);
         for (var element : this.schema.elements) {
             if (!existing.contains(element.name)) {
                 try (var stmt = this.createStatement(connection)) {
@@ -320,7 +332,7 @@ public class Database implements Storage {
             return result;
         }
         var ticket = StorageTasks.Sequencer.ticket();
-        var values = StorageTasks.snapshot(() -> this.queries.values(config, data, this.schema), "an instance of " + config.name());
+        var values = StorageTasks.snapshot(() -> this.queries.values(config, data, this.schema, this.nullableColumns), "an instance of " + config.name());
         if (values == null) {
             result.complete(false);
             return result;
@@ -802,7 +814,7 @@ public class Database implements Storage {
      */
     public static final class Queries {
 
-        static final String SELECT_COLUMNS = "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?";
+        static final String SELECT_COLUMNS = "SELECT COLUMN_NAME, IS_NULLABLE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?";
 
         public final String database;
         public final String table;
@@ -912,9 +924,8 @@ public class Database implements Storage {
         }
 
         /**
-         * Encodes the field values of the data for the parameters of {@link #insertElement}, in order.
-         * Auto-increment columns are skipped. A {@code null} field gives a {@code null} value, which is stored as SQL
-         * {@code NULL}.
+         * Encodes the field values of the data for the parameters of {@link #insertElement}, in order, with the
+         * nullability that the schema declares. See {@link #values(Config, Object, Schema, Set)}.
          *
          * @param config the config of the data
          * @param data the data instance
@@ -922,12 +933,43 @@ public class Database implements Storage {
          * @param <T> the configuration type
          * @return the encoded values
          * @throws IllegalStateException if a field cannot be read
+         * @throws IllegalArgumentException if a field is {@code null}, its column cannot hold {@code NULL} and its
+         *     encoder is not the JSON encoder
          */
         public <T extends Configuration> List<@Nullable String> values(Config<T> config, Object data, Schema schema) {
+            return this.values(config, data, schema, null);
+        }
+
+        /**
+         * Encodes the field values of the data for the parameters of {@link #insertElement}, in order.
+         * Auto-increment columns are skipped. A {@code null} field gives a {@code null} value, which is stored as SQL
+         * {@code NULL}, if its column can hold {@code NULL}. If it cannot, a field with the JSON encoder gives the
+         * text {@code null}, which reads back as {@code null}, and any other field fails the write.
+         *
+         * @param config the config of the data
+         * @param data the data instance
+         * @param schema the schema of the table
+         * @param nullableColumns the columns of the table that can hold {@code NULL}, or {@code null} to use the
+         *     nullability that the schema declares
+         * @param <T> the configuration type
+         * @return the encoded values
+         * @throws IllegalStateException if a field cannot be read
+         * @throws IllegalArgumentException if a field is {@code null}, its column cannot hold {@code NULL} and its
+         *     encoder is not the JSON encoder
+         */
+        public <T extends Configuration> List<@Nullable String> values(Config<T> config, Object data, Schema schema, @Nullable Set<String> nullableColumns) {
             var values = new ArrayList<@Nullable String>();
             for (var element : schema.elements) {
                 if (!element.autoIncrement) {
-                    values.add(Queries.encode(element, config, data));
+                    var value = Queries.encode(element, config, data);
+                    var nullable = nullableColumns != null ? nullableColumns.contains(element.name) : !element.notNull;
+                    if (value == null && !nullable) {
+                        if (element.encoder != DatabaseEncoders.getEncoder(DatabaseEncoders.Defaults.JSON).orElse(null)) {
+                            throw new IllegalArgumentException("Field " + element.name + " of " + config.name() + " is null, but its column cannot hold NULL");
+                        }
+                        value = "null";
+                    }
+                    values.add(value);
                 }
             }
             return values;
