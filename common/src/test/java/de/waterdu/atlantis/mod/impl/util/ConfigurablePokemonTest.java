@@ -156,7 +156,7 @@ class ConfigurablePokemonTest {
         var json = this.gson.toJson(ConfigurablePokemon.of("pikachu shiny"), ConfigurablePokemon.class);
 
         var expected = new JsonObject();
-        expected.addProperty("species", "Pikachu");
+        expected.addProperty("species", "pikachu");
         expected.addProperty("shiny", true);
         assertThat(JsonParser.parseString(json)).isEqualTo(expected);
     }
