@@ -9,6 +9,7 @@ import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.Internal
 import org.gradle.work.DisableCachingByDefault
 import java.io.File
+import java.util.UUID
 
 /**
  * Base for tasks that work on a server over SFTP with password authentication. The server's host key must already be
@@ -121,4 +122,40 @@ fun ChannelSftp.list(path: String): List<ChannelSftp.LsEntry> = try {
     ls(path).filterIsInstance<ChannelSftp.LsEntry>().filter { it.filename != "." && it.filename != ".." }
 } catch (e: SftpException) {
     if (e.id == ChannelSftp.SSH_FX_NO_SUCH_FILE) emptyList() else throw e
+}
+
+/**
+ * Uploads a file so that its URL never shows part of it: the file goes to a temporary name in the same directory,
+ * then replaces the target. If the connection drops during the upload, only the temporary file is left.
+ *
+ * @param local the local file
+ * @param target the remote path of the file
+ */
+fun ChannelSftp.putAtomic(local: String, target: String) {
+    val suffix = UUID.randomUUID().toString().take(8)
+    val temporary = "$target.part-$suffix"
+    put(local, temporary)
+    val old = "$target.old-$suffix"
+    var moved = false
+    try {
+        rename(target, old)
+        moved = true
+    } catch (e: SftpException) {
+        if (e.id != ChannelSftp.SSH_FX_NO_SUCH_FILE) {
+            rm(temporary)
+            throw e
+        }
+    }
+    try {
+        rename(temporary, target)
+    } catch (e: SftpException) {
+        if (moved) {
+            rename(old, target)
+        }
+        rm(temporary)
+        throw e
+    }
+    if (moved) {
+        rm(old)
+    }
 }

@@ -64,8 +64,9 @@ object UpdateJson {
 
     /**
      * Merges [release] into [existing]. For each Minecraft version of the release, the merge adds the changelog as the
-     * first entry, sets `<mc>-latest` and, if the release is recommended, sets `<mc>-recommended`. The merge keeps all
-     * other entries.
+     * first entry, sets `<mc>-latest` and, if the release is recommended, sets `<mc>-recommended`, but never to a
+     * version lower than the one there (see [VersionOrder]), so a hotfix of an older line does not move them back. The
+     * merge keeps all other entries.
      *
      * @param existing the current entries of the update JSON
      * @param release the release to merge in
@@ -85,9 +86,9 @@ object UpdateJson {
         val promos = LinkedHashMap<String, Any?>()
         (existing[PROMOS] as? Map<*, *>)?.forEach { (key, value) -> promos[key.toString()] = value }
         for (mc in release.minecraft) {
-            promos["$mc-latest"] = release.version
+            promos["$mc-latest"] = higher(promos["$mc-latest"], release.version)
             if (release.recommended) {
-                promos["$mc-recommended"] = release.version
+                promos["$mc-recommended"] = higher(promos["$mc-recommended"], release.version)
             }
         }
 
@@ -102,6 +103,18 @@ object UpdateJson {
             merged[mc] = changes
         }
         return merged
+    }
+
+    /**
+     * Gets the higher of a promoted version and a new version.
+     *
+     * @param current the promoted version, or `null` if there is none
+     * @param candidate the new version
+     * @return the higher version
+     */
+    private fun higher(current: Any?, candidate: String): String {
+        val existing = current?.toString() ?: return candidate
+        return if (VersionOrder.compare(candidate, existing) >= 0) candidate else existing
     }
 
     /**

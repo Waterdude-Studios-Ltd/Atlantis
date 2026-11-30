@@ -86,6 +86,18 @@ class UpdateJsonTest {
     }
 
     /**
+     * Checks that a hotfix of an older line adds its changelog but does not move the promos back.
+     */
+    @Test
+    fun keepsHigherPromosForOlderHotfix() {
+        val merged = UpdateJson.merge(existing, release("9.0.1", recommended = true), force = false)
+
+        assertEquals("Changelog for 9.0.1", entries(merged, "1.21.1")["9.0.1"])
+        assertEquals("9.1.0", entries(merged, "promos")["1.21.1-latest"])
+        assertEquals("9.1.0", entries(merged, "promos")["1.21.1-recommended"])
+    }
+
+    /**
      * Checks the default of the recommended flag.
      */
     @Test
