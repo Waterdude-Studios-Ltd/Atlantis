@@ -5,6 +5,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Clearable;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -23,7 +24,7 @@ public class SchematicHistory {
 
     private final ServerLevel level;
     private final Deque<PreviousState> history = new ConcurrentLinkedDeque<>();
-    private final Set<LevelChunk> chunks = Sets.newConcurrentHashSet();
+    private final Set<ChunkPos> chunks = Sets.newConcurrentHashSet();
 
     /**
      * Creates an empty history.
@@ -44,8 +45,8 @@ public class SchematicHistory {
     }
 
     /**
-     * Adds a block as the newest entry and records its chunk. The block entity is saved as NBT now, so that later
-     * changes to it do not change the history.
+     * Adds a block as the newest entry and records the position of its chunk. The block entity is saved as NBT now, so
+     * that later changes to it do not change the history.
      *
      * @param state the block state to restore
      * @param blockEntity the block entity to restore, or {@code null} for none
@@ -54,7 +55,7 @@ public class SchematicHistory {
     public void store(BlockState state, @Nullable BlockEntity blockEntity, BlockPos pos) {
         var tag = blockEntity == null ? null : blockEntity.saveWithFullMetadata(this.level.registryAccess());
         this.history.offerLast(new PreviousState(state, tag, pos));
-        this.chunks.add(this.level.getChunkAt(pos));
+        this.chunks.add(new ChunkPos(pos));
     }
 
     /**
@@ -78,11 +79,23 @@ public class SchematicHistory {
     }
 
     /**
-     * Runs the action for every chunk that has a stored block.
+     * Runs the action for every chunk that has a stored block. The history keeps only the positions of the chunks, so
+     * this loads each chunk.
      *
      * @param forEach the action, which gets the level and the chunk
      */
     public void forEachChunk(BiConsumer<ServerLevel, LevelChunk> forEach) {
+        for (var chunk : this.chunks) {
+            forEach.accept(this.level, this.level.getChunk(chunk.x, chunk.z));
+        }
+    }
+
+    /**
+     * Runs the action for the position of every chunk that has a stored block, without loading the chunks.
+     *
+     * @param forEach the action, which gets the level and the position of the chunk
+     */
+    public void forEachChunkPos(BiConsumer<ServerLevel, ChunkPos> forEach) {
         for (var chunk : this.chunks) {
             forEach.accept(this.level, chunk);
         }
