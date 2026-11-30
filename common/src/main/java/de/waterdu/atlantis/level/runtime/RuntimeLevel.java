@@ -20,7 +20,7 @@ public final class RuntimeLevel {
     private final String owner;
     private final @Nullable String tineOwner;
     private final Instant created;
-    private final @Nullable Instant expiresAt;
+    private @Nullable Instant expiresAt;
     private volatile RuntimeLevelState state = RuntimeLevelState.PREPARING;
 
     private @Nullable Path directory;
@@ -101,6 +101,16 @@ public final class RuntimeLevel {
      */
     public @Nullable Instant expiresAt() {
         return this.expiresAt;
+    }
+
+    /**
+     * Replaces the time of expiry with the stored time of an earlier creation of the same persistent level, so that
+     * the expiry counts from the first creation and goes on while the server is stopped.
+     *
+     * @param expiresAt the stored time of expiry
+     */
+    void inheritExpiry(Instant expiresAt) {
+        this.expiresAt = expiresAt;
     }
 
     /**

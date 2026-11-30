@@ -70,8 +70,9 @@ final class RuntimeLevelStore {
      * @param expiresAt the time when the level expires, in milliseconds since the epoch, or {@code null} for never
      * @param deleteFilesOnExpiry {@code true} to move the files of the level to the trash when it expires
      * @param autoRecreate {@code true} to create the level again when the server starts
+     * @param tiedToOwner {@code true} if the level is removed with the Tine that owns it
      */
-    record Definition(String generator, List<String> args, String dimensionType, @Nullable Double worldBorderSize, String owner, @Nullable Long expiresAt, boolean deleteFilesOnExpiry, boolean autoRecreate) {
+    record Definition(String generator, List<String> args, String dimensionType, @Nullable Double worldBorderSize, String owner, @Nullable Long expiresAt, boolean deleteFilesOnExpiry, boolean autoRecreate, boolean tiedToOwner) {
 
         /**
          * Creates the definition with a copy of the arguments.
@@ -84,6 +85,7 @@ final class RuntimeLevelStore {
          * @param expiresAt the time when the level expires, in milliseconds since the epoch, or {@code null}
          * @param deleteFilesOnExpiry {@code true} to move the files of the level to the trash when it expires
          * @param autoRecreate {@code true} to create the level again when the server starts
+         * @param tiedToOwner {@code true} if the level is removed with the Tine that owns it
          */
         Definition {
             args = List.copyOf(args);
@@ -110,11 +112,13 @@ final class RuntimeLevelStore {
             }
             json.addProperty("delete_files_on_expiry", this.deleteFilesOnExpiry);
             json.addProperty("auto_recreate", this.autoRecreate);
+            json.addProperty("tied_to_owner", this.tiedToOwner);
             return json;
         }
 
         /**
-         * Reads a definition from JSON.
+         * Reads a definition from JSON. A definition that was written before {@code tied_to_owner} existed is tied to
+         * its owner if it is not created again at startup.
          *
          * @param json the JSON object of the definition
          * @return the definition
@@ -122,6 +126,7 @@ final class RuntimeLevelStore {
         static Definition fromJson(JsonObject json) {
             var args = new ArrayList<String>();
             json.getAsJsonArray("args").forEach(arg -> args.add(arg.getAsString()));
+            var autoRecreate = !json.has("auto_recreate") || json.get("auto_recreate").getAsBoolean();
             return new Definition(
                     json.get("generator").getAsString(),
                     args,
@@ -130,7 +135,8 @@ final class RuntimeLevelStore {
                     json.get("owner").getAsString(),
                     json.has("expires_at") ? json.get("expires_at").getAsLong() : null,
                     json.has("delete_files_on_expiry") && json.get("delete_files_on_expiry").getAsBoolean(),
-                    !json.has("auto_recreate") || json.get("auto_recreate").getAsBoolean()
+                    autoRecreate,
+                    json.has("tied_to_owner") ? json.get("tied_to_owner").getAsBoolean() : !autoRecreate
             );
         }
     }
@@ -298,8 +304,8 @@ final class RuntimeLevelStore {
 
     /**
      * Moves every level that is still recorded as live to the removed levels. The server calls this when it starts,
-     * because no runtime level is live at that time. Persistent levels that are created again leave the removed
-     * levels when they become live.
+     * because no runtime level is live at that time. A persistent level that still has a definition is not moved,
+     * because it stays live at a normal stop and is created again.
      *
      * @return the number of levels that were moved and are not persistent, which shows that the server did not stop
      *     normally
@@ -310,7 +316,11 @@ final class RuntimeLevelStore {
         }
         var count = (int) this.live.values().stream().filter(live -> live.storage().isTemporary()).count();
         var now = System.currentTimeMillis();
-        this.live.keySet().forEach(key -> this.removed.put(key, now));
+        this.live.forEach((key, live) -> {
+            if (live.storage() != StorageMode.PERSISTENT || !this.persistent.containsKey(key)) {
+                this.removed.put(key, now);
+            }
+        });
         this.live.clear();
         this.save();
         return count;
