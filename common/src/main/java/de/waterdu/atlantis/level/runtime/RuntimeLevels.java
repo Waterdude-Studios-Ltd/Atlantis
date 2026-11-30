@@ -393,6 +393,10 @@ public final class RuntimeLevels {
             future.completeExceptionally(e);
             return;
         }
+        if (tineOwner != null) {
+            TineContext.of(tineOwner).record(() -> RuntimeLevels.cancelForOwner(runtime));
+            runtime.markTeardownRecorded();
+        }
         CompletableFuture.runAsync(() -> RuntimeLevels.prepareFiles(server, runtime, prepared), IO).whenComplete((ignored, error) -> {
             if (error != null) {
                 var exception = RuntimeLevels.asException(error, RuntimeLevelException.Reason.IO_FAILED, "Cannot prepare the files of " + spec.key().location());
@@ -930,6 +934,9 @@ public final class RuntimeLevels {
             if (stopping) {
                 throw new RuntimeLevelException(RuntimeLevelException.Reason.SERVER_STOPPING, "The server stops");
             }
+            if (runtime.isCancelled()) {
+                throw new RuntimeLevelException(RuntimeLevelException.Reason.OWNER_TORN_DOWN, "The Tine " + runtime.tineOwner() + " was torn down before " + key.location() + " was added");
+            }
             if (server.getLevel(key) != null) {
                 throw new RuntimeLevelException(RuntimeLevelException.Reason.KEY_IN_USE, "A level with the key " + key.location() + " was added in the meantime");
             }
@@ -1171,13 +1178,33 @@ public final class RuntimeLevels {
             return;
         }
         if (runtime.spec().tiedToOwner()) {
-            TineContext.of(tine).record(() -> RuntimeLevels.removeForOwner(runtime));
+            if (!runtime.teardownRecorded()) {
+                TineContext.of(tine).record(() -> RuntimeLevels.removeForOwner(runtime));
+            }
             return;
         }
         var usesTineClasses = tine.equals(TineOwnership.ownerOfObject(generator).orElse(null))
                 || (runtime.spec().source() instanceof LevelSource.GeneratorSupplier supplier && tine.equals(TineOwnership.ownerOfObject(supplier.factory()).orElse(null)));
         if (usesTineClasses) {
             TineRegistries.markRestartRequired(tine, "keeps the runtime level " + runtime.key().location() + ", which uses its classes");
+        }
+    }
+
+    /**
+     * Runs when the Tine that creates or owns a level is torn down. A creation that has not finished is cancelled, so
+     * that it fails with {@link RuntimeLevelException.Reason#OWNER_TORN_DOWN} and nothing is added. A live level that
+     * is tied to the Tine is removed with {@link #removeForOwner(RuntimeLevel)}.
+     *
+     * @param runtime the runtime level
+     */
+    private static void cancelForOwner(RuntimeLevel runtime) {
+        var state = runtime.state();
+        if (state == RuntimeLevelState.PREPARING || state == RuntimeLevelState.LOADING) {
+            runtime.cancel();
+            return;
+        }
+        if (runtime.spec().tiedToOwner()) {
+            RuntimeLevels.removeForOwner(runtime);
         }
     }
 
