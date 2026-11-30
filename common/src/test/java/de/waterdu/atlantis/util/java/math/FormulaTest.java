@@ -58,6 +58,11 @@ class FormulaTest {
             "x = 4 * 5    | 20",
             "x=-5+3       | -2",
             "x=+5-3       | 2",
+            "x=5*-2       | -10",
+            "x=10/-4      | -2.5",
+            "x=3--2       | 5",
+            "x=1e-3*2     | 0.002",
+            "x=2E3+1      | 2001",
     })
     void arithmetic(String line, double expected) {
         assertThat(evaluate(line)).isCloseTo(expected, within(1e-9));
@@ -222,5 +227,43 @@ class FormulaTest {
 
         assertThat(formula.process(Map.of())).containsEntry("x", 4.0);
         assertThat(gson.toJson(formula)).isEqualTo("[\"a=2\",\"x=a*a\"]");
+    }
+
+    /**
+     * Checks that a default variable with the name of a constant replaces the constant.
+     */
+    @Test
+    void defaultVariablesReplaceConstants() {
+        assertThat(evaluate("x=e*2", Map.of("e", 5.0))).isEqualTo(10.0);
+        assertThat(evaluate("x=e*2")).isCloseTo(2 * Math.E, within(1e-12));
+    }
+
+    /**
+     * Checks that {@code RAND} keeps its place in the chain and that names that contain {@code rand} are kept.
+     */
+    @Test
+    void randIsAnOrdinaryOperand() {
+        for (var i = 0; i < 100; i++) {
+            assertThat(evaluate("x=10-RAND")).isBetween(9.0, 10.0);
+        }
+        assertThat(evaluate("x=brand*2", Map.of("brand", 3.0))).isEqualTo(6.0);
+        assertThat(evaluate("x=rand", Map.of("rand", 7.0))).isEqualTo(7.0);
+    }
+
+    /**
+     * Checks that a name that is assigned twice is calculated at each of its places.
+     */
+    @Test
+    void aNameAssignedTwiceIsCalculatedInOrder() {
+        assertThat(Formula.of("x=1", "y=x*2", "x=y+1").process(Map.of())).containsEntry("x", 3.0).containsEntry("y", 2.0);
+    }
+
+    /**
+     * Checks that characters that are not operands or operators fail with a clear message.
+     */
+    @Test
+    void unknownCharactersFail() {
+        assertThatIllegalArgumentException().isThrownBy(() -> evaluate("x=1+$")).withMessageContaining("position");
+        assertThatIllegalArgumentException().isThrownBy(() -> evaluate("x=1+")).withMessageContaining("position");
     }
 }
