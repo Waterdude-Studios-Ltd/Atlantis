@@ -18,16 +18,24 @@ For Tine basics, read the [`tine-example`](../../tine-example) README first.
 
 | Level | What it does | Needs |
 | --- | --- | --- |
-| **hotswap** | Redefines the changed classes in place. No Tine code runs. Objects, listeners and static fields stay as they are. | The agent and `trident.hotswap.enabled` |
+| **hotswap** | Redefines the changed classes in place. No Tine code runs. Objects, listeners and static fields stay as they are. | The agent and hotswap turned on ([§4](#4-settings)) |
 | **reinit** | Tears the Tine down and initializes it again on the classes that are already loaded. Does not read a new jar. | `"reloadable": true` (or `--force`) |
-| **reload** | Teardown, then redefines the classes from the new jar or dev directories, then initializes the Tine again. | The agent, `trident.hotswap.enabled` and `"reloadable": true` (or `--force`) |
+| **reload** | Teardown, then redefines the classes from the new jar or dev directories, then initializes the Tine again. | The agent, hotswap turned on and `"reloadable": true` (or `--force`) |
 
 Reinit and reload also act on every Tine that depends on the Tine, directly or not. Teardown runs in reverse dependency
 order and init runs in dependency order. All steps that change the game run on the server thread between ticks.
 
 Before Trident changes anything, it compares the new classes with the loaded ones. If one change is not allowed on this
 JVM (see [§2](#2-what-a-jvm-allows)), Trident refuses the whole change, lists the classes and members that caused it,
-and changes nothing. If a redefinition fails, Trident restores the old classes and reinitializes the Tine on them.
+and changes nothing.
+
+Trident applies a change as one transaction. Each step that ran (the class source, the class redefinitions, each mixin
+step) records how to undo it. If a step fails, Trident undoes the steps that ran, in reverse order, and initializes the
+Tine again on the old classes. If an undo step also fails, the Tine is marked `restartRequired`.
+
+Classes that load after a change come from the generation that Trident applied, never from newer files on disk. This
+is also true for a dev Tine (`atlantis.trident.dev`): after a refused change, classes that load later still get the
+old bytes.
 
 ## 2. What a JVM allows
 
@@ -46,13 +54,15 @@ only. On a production server, expect body changes and reinit only.
 | Mixin: new or removed `@Unique` member, `@Shadow` changes | No (restart) | Yes |
 | Mixin: new or removed `@Accessor`/`@Invoker` mixin, new interface on the target | No (restart) | Yes |
 | Mixin: new or removed mixin class, changed `@Mixin` targets or priority | No (restart) | Yes |
-| New mixin config | Only for targets that are not loaded yet | Yes |
+| New or removed mixin config in a hotswap or reload | No (restart) | Yes |
+| Mixin config of a new Tine (`load`) | Only for targets that are not loaded yet | Only for targets that are not loaded yet |
 
 Static initializers do not run again when a class is redefined. New static fields start at `null`, `0` or `false`.
 
 Some registrations cannot be undone at runtime: registry injection, startup dimensions (`levels.json`) and item or block
-registration. A Tine that uses them is marked `restartRequired`. Trident refuses to reload or unload it, and reinit skips
-the registry step. Levels created with `RuntimeLevels` are removed with their Tine instead; see
+registration. A Tine that uses them is marked `restartRequired`. Trident refuses to reload or unload it. Reinit is still
+allowed, but what the Tine registered stays registered, and the registry events do not fire again, so the Tine must not
+expect to register it a second time. Levels created with `RuntimeLevels` are removed with their Tine instead; see
 [Runtime levels](RUNTIME_LEVELS.md#8-tines).
 
 On NeoForge, a permission node can only be registered at startup. A node that a reload adds falls back to the default
@@ -91,17 +101,16 @@ reinit is available.
 
 ## 4. Settings
 
-Set these as system properties (`-D<name>=<value>`):
+Set these in `config/atlantis/atlantis.aon`. A system property (`-D<name>=<value>`) overrides the file.
 
-| Property | Default | What it does |
-| --- | --- | --- |
-| `atlantis.trident.hotswap.enabled` | `false` | Allows `hotswap`, `reload`, `load` and `unload`. Reinit is always available for reloadable Tines. |
-| `atlantis.trident.watch` | `false` | Watches the Trident directory and the dev Tine paths (`atlantis.trident.dev`), and acts when files change. Changes are debounced until writes stop. |
-| `atlantis.trident.watch.action` | `hotswap` | What the watcher does on a change: `hotswap`, `reload` or `notify` (log only). |
-| `atlantis.trident.dev` | none | One extra Tine, as paths joined by the path separator, for example its classes and resources directories. |
-
-`atlantis.aon` holds the same settings under `trident.hotswap.enabled`, `trident.watch`, `trident.watch.action` and
-`trident.reload.replayLogins`.
+| `atlantis.aon` key | System property | Default | What it does |
+| --- | --- | --- | --- |
+| `tridentHotswapEnabled` | `atlantis.trident.hotswap.enabled` | `false` | Allows `hotswap`, `reload`, `load` and `unload`. Reinit is always available for reloadable Tines. |
+| `tridentHotswapAttach` | `atlantis.trident.hotswap.attach` | `false` | Attaches the Atlantis agent with a helper process when the server did not start with `-javaagent`. |
+| `tridentWatch` | `atlantis.trident.watch` | `AUTO` | Watches the Trident directory and the dev Tine paths, and acts when files change. Changes are debounced until writes stop. `AUTO` watches only when `atlantis.trident.dev` is set; `ON` and `OFF` (`true` and `false` as a property) always or never watch. |
+| `tridentWatchAction` | `atlantis.trident.watch.action` | `HOTSWAP` | What the watcher does on a change: `HOTSWAP`, `RELOAD` or `NOTIFY` (log only). |
+| `tridentReloadReplayLogins` | `atlantis.trident.reload.replayLogins` | `true` | Replays the login event of each online player to a Tine after a reinit or reload. A Tine can turn this off with `reloadReplaysLogins`. |
+| none | `atlantis.trident.dev` | none | One extra Tine, as paths joined by the path separator, for example its classes and resources directories. |
 
 ## 5. Commands
 
@@ -117,10 +126,15 @@ Long steps run off the server thread and send progress messages.
 | `reload <id> [--force]` | Teardown, redefinition from the new jar or dev directories, then init. |
 | `load <file>` | Loads a new Tine jar from the Trident directory. |
 | `unload <id>` | Tears the Tine down and removes it. Refused if a loaded Tine depends on it. Its classes stay defined, and on a stock JVM its mixins stay applied to loaded targets. A later `load` of the same Tine is its next generation: Trident redefines its loaded classes and keeps the mixin configs that are still registered, so the same limits as a reload apply. |
+| `result <number>` | Shows if a change is still running, finished or failed, with its messages. |
 | `gc` | Runs the leak check now. |
 
 `--force` lets Trident reinit or reload a Tine that is not `reloadable`. Use it only when you know that the Tine can
 be torn down safely.
+
+Each change (`hotswap`, `reinit`, `reload`, `load`, `unload`) gets a number, which its first message shows. The outcome
+is sent when the change completes, on a later tick. A source that only gets the messages that a command sends while it
+runs, such as RCON, reads the outcome with `result <number>`. Atlantis keeps the results of the last 64 changes.
 
 ## 6. Writing a reloadable Tine
 
@@ -202,15 +216,15 @@ public final class ExampleTine {
 
 The persisted state may only hold JDK, Minecraft or Atlantis types, never the Tine's own classes.
 
-If init fails, the Tine goes into the `FAILED` state. Trident undoes its partial registrations and logs the cause.
-Tines that depend on it stay torn down.
+If init fails, the Tine goes into the `FAILED` state. If its `@Tine.Barb` ran, Trident calls `@Tine.Unbarb`, then
+undoes its partial registrations and logs the cause. Tines that depend on it stay torn down; Trident sets a Tine up
+only when all the Tines that it depends on are loaded.
 
 ## 7. Leak check
 
-After a teardown, Trident keeps weak references to the Tine's old objects: its `TineContext`, captured instances such
-as listener lambdas, and the classes that should become unused. After the next garbage collection, Trident logs a
-warning for each object that is still alive, and names the registry that holds it when it can tell. `/atlantis trident
-gc` runs the check at once.
+After a teardown, Trident keeps a weak reference to the Tine's old `TineContext`, which holds the registrations of that
+generation. After the next garbage collection, Trident logs a warning if the context is still alive. The warning does
+not name the holder; use a heap dump to find it. `/atlantis trident gc` runs the check at once.
 
 Common holders:
 
@@ -234,8 +248,9 @@ Workflow:
 1. Start the Tine Server run (`./gradlew runServer`, or the IntelliJ run configuration, in debug mode for IDE HotSwap).
 2. Change the code, then compile: `./gradlew classes`, or Build → Recompile in IntelliJ. The watcher sees the new
    classes and applies them with its action (`hotswap` by default). With the watcher on, compiling is enough.
-3. For a full reload, run `./gradlew tineReload`. It compiles the Tine and sends `atlantis trident reload <id>` over
-   RCON. `--action=hotswap` and `--action=reinit` send those commands instead, and `--force` adds `--force`.
+3. For a full reload, run `./gradlew tineReload`. It compiles the Tine, sends `atlantis trident reload <id>` over RCON,
+   and waits for the result with `atlantis trident result <number>`. The task fails if the change fails.
+   `--action=hotswap` and `--action=reinit` send those commands instead, and `--force` adds `--force`.
 
 Configure it in `build.gradle.kts`:
 
