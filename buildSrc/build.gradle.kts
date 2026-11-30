@@ -1,7 +1,11 @@
+import java.util.Properties
+
 plugins {
     `kotlin-dsl`
     kotlin("jvm") version "2.2.0"
 }
+
+val loomVersion: String = Properties().apply { file("../gradle.properties").reader().use { load(it) } }.getProperty("build.loom")
 
 repositories {
     mavenCentral()
@@ -14,7 +18,7 @@ repositories {
 
 dependencies {
     implementation("dev.kikugie:stonecutter:0.7")
-    implementation("net.fabricmc:fabric-loom:1.11-SNAPSHOT")
+    implementation("net.fabricmc:fabric-loom:$loomVersion")
     implementation("net.neoforged.moddev:net.neoforged.moddev.gradle.plugin:2.0.107")
     implementation("org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.20-Beta1")
     implementation("com.github.mwiede:jsch:0.2.16")
