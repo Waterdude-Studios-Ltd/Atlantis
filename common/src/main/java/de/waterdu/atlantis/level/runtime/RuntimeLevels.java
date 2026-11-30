@@ -69,11 +69,13 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Queue;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -105,6 +107,7 @@ public final class RuntimeLevels {
     private static volatile @Nullable RuntimeLevelStore store;
     private static volatile boolean stopping;
     private static volatile boolean insideTick;
+    private static final Queue<Runnable> DEFERRED = new ConcurrentLinkedQueue<>();
     private static final Set<CompletableFuture<RuntimeLevel>> CREATIONS = ConcurrentHashMap.newKeySet();
 
     private static final long DRAIN_NOW_LIMIT_MILLIS = 2000L;
@@ -360,8 +363,8 @@ public final class RuntimeLevels {
     }
 
     /**
-     * Queues a task to run on the server thread between two ticks. The server runs the task even if the caller is on
-     * the server thread, so that the level map never changes while the server iterates over it.
+     * Queues a task that runs on the server thread between two ticks. A task that the server runs inside a tick, for
+     * example while a command blocks the server thread with {@code managedBlock}, waits until the end of that tick.
      *
      * @param server the server
      * @param task the task
@@ -371,8 +374,39 @@ public final class RuntimeLevels {
         if (stopping || !server.isRunning()) {
             return false;
         }
-        server.tell(new TickTask(server.getTickCount(), task));
+        RuntimeLevels.betweenTicks(server, task);
         return true;
+    }
+
+    /**
+     * Runs a task on the server thread between two ticks. If the server runs it inside a tick, it waits until the
+     * end of that tick.
+     *
+     * @param server the server
+     * @param task the task
+     */
+    static void betweenTicks(MinecraftServer server, Runnable task) {
+        server.tell(new TickTask(server.getTickCount(), () -> {
+            if (insideTick) {
+                DEFERRED.add(task);
+            } else {
+                task.run();
+            }
+        }));
+    }
+
+    /**
+     * Runs the tasks that waited for the end of a tick.
+     */
+    private static void runDeferred() {
+        Runnable task;
+        while ((task = DEFERRED.poll()) != null) {
+            try {
+                task.run();
+            } catch (RuntimeException e) {
+                AtlantisLogger.error("A runtime level task failed", e);
+            }
+        }
     }
 
     /**
@@ -1280,6 +1314,7 @@ public final class RuntimeLevels {
      */
     public static void onServerTickPost(MinecraftServer server) {
         insideTick = false;
+        RuntimeLevels.runDeferred();
         MemoryLevels.applyPins(server);
         if (server.getTickCount() % 20 == 0) {
             RuntimeLevels.removeExpired(server);
@@ -1574,6 +1609,7 @@ public final class RuntimeLevels {
             creation.completeExceptionally(new RuntimeLevelException(RuntimeLevelException.Reason.SERVER_STOPPING, "The server stopped"));
         }
         CREATIONS.clear();
+        DEFERRED.clear();
         for (var runtime : List.copyOf(LEVELS.values())) {
             var removal = runtime.removal();
             if (removal != null) {
