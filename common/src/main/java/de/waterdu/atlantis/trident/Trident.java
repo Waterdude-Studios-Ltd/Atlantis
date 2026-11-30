@@ -538,6 +538,20 @@ public final class Trident {
     }
 
     /**
+     * Reads the bundled resources of a Tine whose names start with the prefix, from its current generation. This works
+     * the same on both loaders. Walking the resources of a Tine as a {@link Path}, for example from
+     * {@code getResource("data/")}, is not supported: Fabric serves them from an extracted folder, and NeoForge from
+     * memory, where folders have no URL.
+     *
+     * @param id the ID of the Tine
+     * @param prefix the start of the resource names, such as {@code data/example/}
+     * @return the bytes of each resource, by name, or an empty map if the Tine is not loaded
+     */
+    public static Map<String, byte[]> resources(String id, String prefix) {
+        return Trident.container(id).map(container -> container.source().snapshot().entriesUnder(prefix)).orElse(Map.of());
+    }
+
+    /**
      * Finds the jar in the Tine folder whose {@code tine.json} has the ID, for example after the jar of a loaded Tine
      * was replaced by a jar with another file name.
      *

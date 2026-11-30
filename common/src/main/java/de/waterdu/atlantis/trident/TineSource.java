@@ -196,6 +196,23 @@ public final class TineSource {
     }
 
     /**
+     * Reads every entry whose name starts with the prefix, such as every file under {@code data/example/}.
+     *
+     * @param prefix the start of the entry names, with {@code /} as separator
+     * @return the bytes of each entry, by entry name, sorted by name
+     */
+    public Map<String, byte[]> entriesUnder(String prefix) {
+        var normalized = TineSource.normalize(prefix);
+        var result = new TreeMap<String, byte[]>();
+        for (var name : this.entries()) {
+            if (name.startsWith(normalized)) {
+                this.read(name).ifPresent(bytes -> result.put(name, bytes));
+            }
+        }
+        return result;
+    }
+
+    /**
      * Gets the URLs of an entry in every root that has it.
      *
      * @param entry the name of the entry, with {@code /} as separator
