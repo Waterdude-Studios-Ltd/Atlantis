@@ -942,7 +942,8 @@ public final class TineReloader {
 
     /**
      * Sets the Tine up: calls its {@link Tine.Barb} and entrypoints, registers its configs, replays the lifecycle
-     * events that it missed and restores its state. If a step fails, it undoes the registrations of the Tine. A Tine
+     * events that it missed and restores its state. If a step fails, it calls {@link Tine.Unbarb} if the barb ran, and
+     * undoes the registrations of the Tine. A Tine
      * whose Tine dependencies are not set up stays torn down. The state of a Tine that stays torn down or fails is
      * kept for its next setup.
      *
@@ -967,10 +968,12 @@ public final class TineReloader {
             return false;
         }
         var failures = new ArrayList<Throwable>();
+        var main = TineReloader.mainClass(container);
+        var barbRan = new boolean[1];
         try {
             TineOwnership.runAs(id, () -> {
-                var main = TineReloader.mainClass(container);
                 if (main != null) {
+                    barbRan[0] = true;
                     Bootstrapper.invokeStatic(main, Tine.Barb.class, failures);
                 }
 
@@ -1008,6 +1011,11 @@ public final class TineReloader {
             return true;
         }
 
+        if (barbRan[0]) {
+            var unbarbFailures = new ArrayList<Throwable>();
+            TineOwnership.runAs(id, () -> Bootstrapper.invokeStatic(main, Tine.Unbarb.class, unbarbFailures));
+            unbarbFailures.forEach(failure -> log.add("@Tine.Unbarb of " + id + " failed: " + failure));
+        }
         TineContext.detach(id).ifPresent(TineContext::teardown);
         TineRegistries.teardownRegistries(id);
         if (state != null) {
