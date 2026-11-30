@@ -52,6 +52,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.io.File;
 import java.lang.reflect.Type;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
@@ -925,6 +926,28 @@ public final class AtlantisConfig {
         for (var config : AtlantisConfig.PLAYER_CONFIGS) {
             config.storage().onPlayerLeave(config, player);
         }
+    }
+
+    /**
+     * Writes the queued player data of every config of every mod now with {@link Config#flushNow()}, then waits for
+     * the writes of player data that already run, such as the writes at logout.
+     *
+     * @return a future that completes after every write ends, with {@code true} if every write was successful
+     */
+    public static CompletableFuture<Boolean> flushAll() {
+        var configs = new ArrayList<Config<?>>();
+        for (var instance : AtlantisConfig.INSTANCES.values()) {
+            configs.addAll(instance.configs.values());
+        }
+        var saves = new ArrayList<CompletableFuture<Boolean>>();
+        for (var config : configs) {
+            saves.add(config.flushNow());
+        }
+        for (var config : configs) {
+            saves.add(config.awaitWrites());
+        }
+        return CompletableFuture.allOf(saves.toArray(CompletableFuture[]::new))
+                .thenApply(done -> saves.stream().allMatch(CompletableFuture::join));
     }
 
     /**

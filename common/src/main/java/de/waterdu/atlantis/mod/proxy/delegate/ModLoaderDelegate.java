@@ -51,7 +51,6 @@ import java.nio.file.Path;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -86,7 +85,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
 
         OccasionManager.register();
 
-        Runtime.getRuntime().addShutdownHook(new Thread(AtlantisConfig::destructAll, "Atlantis Storage Shutdown"));
+        Runtime.getRuntime().addShutdownHook(new Thread(ServerSession::onJvmShutdown, "Atlantis Storage Shutdown"));
 
         enqueue.accept(() -> PageOptions.FormFactor.createDefaults(ServerUtils.registryAccess()));
 
@@ -95,9 +94,11 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
 
     /**
      * Loads the configs, sets up the runtime levels of the world with {@link RuntimeLevels}, starts the update checks
-     * of {@link UpdateChecker}, then fires {@link UEvent#SERVER_STARTING}.
+     * of {@link UpdateChecker}, then fires {@link UEvent#SERVER_STARTING}. From now on, the JVM shutdown hook waits
+     * for {@link #onServerStopped()} before it releases the storages.
      */
     default void onServerStarting() {
+        ServerSession.markStarting();
         TineReloader.onServerStarting();
         AtlantisConfigFinder.init(true);
         var server = this.server();
@@ -149,24 +150,38 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     }
 
     /**
-     * Stops the runtime Tine changes of {@link TineReloader}, removes the runtime levels that are not persistent with
-     * {@link RuntimeLevels}, fires {@link UEvent#SERVER_STOPPING}, then saves the queued data of every config. It waits for the saves up to
-     * {@link Settings#getShutdownSaveTimeout()} seconds. The storages accept the writes, although the server no
-     * longer runs.
+     * Runs once when the server stops, before the levels and the players are saved. It stops the runtime Tine changes
+     * of {@link TineReloader}, fires {@link UEvent#SERVER_STOPPING}, and runs {@link #onPlayerLogout(ServerPlayer)}
+     * for each player that is still online, so that the logout callbacks and writes run before the storages close.
+     * Then it removes the runtime levels that are not persistent with {@link RuntimeLevels}, and writes the queued
+     * data of every config. It waits for the writes, the logout writes included, up to
+     * {@link Settings#getShutdownSaveTimeout()} seconds. The storages accept the writes, although the server no longer
+     * runs. Further calls before the next start do nothing, so a loader can call it from more than one hook.
      */
     default void onServerStopping() {
+        if (!ServerSession.beginStopping()) {
+            return;
+        }
         TineReloader.onServerStopping();
         var stoppingServer = this.server();
+        this.event(UEvent.SERVER_STOPPING).emit(new ServerLifecycleEventPayload.Stopping(stoppingServer));
+        Storage.SHUTTING_DOWN.set(true);
+        var playerList = stoppingServer != null ? stoppingServer.getPlayerList() : null;
+        if (playerList != null) {
+            for (var player : List.copyOf(playerList.getPlayers())) {
+                try {
+                    this.onPlayerLogout(player);
+                } catch (RuntimeException e) {
+                    AtlantisLogger.error("Failed to log out {} while the server stopped: {}", player.getGameProfile().getName(), e.toString());
+                }
+            }
+        }
         if (stoppingServer != null) {
             RuntimeLevels.onServerStopping(stoppingServer);
         }
-        this.event(UEvent.SERVER_STOPPING).emit(new ServerLifecycleEventPayload.Stopping(this.server()));
-        Storage.SHUTTING_DOWN.set(true);
-        var saves = AtlantisConfig.allInstances().stream().map(AtlantisConfig::asyncSaveInner).toList();
         var timeout = Settings.get().getShutdownSaveTimeout();
         try {
-            CompletableFuture.allOf(saves.toArray(CompletableFuture[]::new)).get(timeout, TimeUnit.SECONDS);
-            if (!saves.stream().allMatch(CompletableFuture::join)) {
+            if (!AtlantisConfig.flushAll().get(timeout, TimeUnit.SECONDS)) {
                 AtlantisLogger.error("Some data failed to save while the server stopped");
             }
         } catch (TimeoutException e) {
@@ -192,15 +207,19 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         if (this.isDedicatedServer()) {
             AtlantisConfig.destructAll();
         }
+        ServerSession.markStopped();
     }
 
     /**
      * Caches the name and address of the player, resets its {@link PlayerReference} and tells the player data storages
-     * that it joined. Sends the update notice if Atlantis is outdated, then fires {@link UEvent#LOG_IN}.
+     * that it joined. Sends the update notice if Atlantis is outdated, then fires {@link UEvent#LOG_IN}. On both
+     * loaders, it runs on the server thread at the end of {@code PlayerList.placeNewPlayer}, when the player is in the
+     * player list and in its level. A reconfiguration logs the player out and in again.
      *
      * @param player the player that logged in
      */
     default void onPlayerLogin(ServerPlayer player) {
+        ServerSession.login(player.getUUID());
         UUIDNameCache.add(player);
         PlayerReference.getSafely(player).ifPresent(reference -> reference.reset(player));
         AtlantisConfig.onPlayerJoin(player);
@@ -230,11 +249,17 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
 
     /**
      * Tells the player data storages that the player left, clears its {@link PlayerReference}, then fires
-     * {@link UEvent#LOG_OUT}.
+     * {@link UEvent#LOG_OUT}. On both loaders, it runs on the server thread at the start of
+     * {@code PlayerList.remove}, when the player is still in its level. For the players that are online when the
+     * server stops, {@link #onServerStopping()} runs it. It does nothing for a player that is not logged in, so each
+     * login has one logout.
      *
      * @param player the player that logged out
      */
     default void onPlayerLogout(ServerPlayer player) {
+        if (!ServerSession.logout(player.getUUID())) {
+            return;
+        }
         AtlantisConfig.onPlayerLeave(player);
         PlayerReference.getSafely(player).ifPresent(PlayerReference::reset);
         RuntimeDimensionTypes.onPlayerLogout(player);
