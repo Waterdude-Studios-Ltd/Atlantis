@@ -303,12 +303,16 @@ public final class RuntimeLevelGameTest {
     public static void aStructureGridPlacesItsStructure(GameTestHelper helper) {
         var spec = RuntimeLevelSpec.builder(AtlantisGameTests.NAMESPACE, "rt_grid_" + UUID.randomUUID().toString().substring(0, 8))
                 .generator(AtlantisLevelRegistry.VOID_STRUCTURE_GRID_CHUNK_GENERATOR, "4", "minecraft:igloo").build();
+        var zero = RuntimeLevelSpec.builder(AtlantisGameTests.NAMESPACE, "rt_grid_zero_" + UUID.randomUUID().toString().substring(0, 8))
+                .generator(AtlantisLevelRegistry.VOID_STRUCTURE_GRID_CHUNK_GENERATOR, "0", "minecraft:igloo").build();
         var created = RuntimeLevels.create(spec);
+        var refused = RuntimeLevels.create(zero);
         var removed = new AtomicReference<CompletableFuture<Void>>();
 
         helper.startSequence()
-                .thenWaitUntil(() -> helper.assertTrue(created.isDone(), "not done"))
+                .thenWaitUntil(() -> helper.assertTrue(created.isDone() && refused.isDone(), "not done"))
                 .thenExecute(() -> {
+                    helper.assertTrue(failure(helper, refused) == RuntimeLevelException.Reason.GENERATOR_FAILED, "offset 0 not refused");
                     var level = result(helper, created).level();
                     var igloo = level.registryAccess().registryOrThrow(Registries.STRUCTURE).get(ResourceLocation.withDefaultNamespace("igloo"));
                     var chunk = level.getChunk(0, 0);

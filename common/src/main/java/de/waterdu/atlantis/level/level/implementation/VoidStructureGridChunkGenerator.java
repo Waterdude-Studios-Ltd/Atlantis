@@ -34,9 +34,13 @@ public class VoidStructureGridChunkGenerator extends AtlantisChunkGenerator {
      * @param chunkOffset the distance in chunks between two structures
      * @param structure the key of the structure, parsed as a {@link ResourceLocation}
      * @param biomes the biome registry info, used to get the void biome
+     * @throws IllegalArgumentException if the offset is less than 1
      */
     public VoidStructureGridChunkGenerator(int chunkOffset, String structure, RegistryOps.RegistryInfo<Biome> biomes) {
         super(new FlatLevelGeneratorSettings(Optional.empty(), biomes.getter().getOrThrow(Biomes.THE_VOID), new ArrayList<>()));
+        if (chunkOffset < 1) {
+            throw new IllegalArgumentException("The chunk offset of structure_grid must be at least 1, not " + chunkOffset);
+        }
         this.structureKey = ResourceLocation.parse(structure);
         this.chunkOffset = chunkOffset;
     }
