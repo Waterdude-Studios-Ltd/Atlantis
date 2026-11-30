@@ -95,7 +95,10 @@ public class Flatfile implements Storage {
                 AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Creating new directory for {}", config.name());
             }
             if (config.isAON()) {
-                this.jsonFile = new File(parent, Flatfile.withoutExtension(this.file.getName()) + FileExtensions.JSON);
+                var json = new File(parent, Flatfile.withoutExtension(this.file.getName()) + FileExtensions.JSON);
+                if (!json.getAbsoluteFile().equals(this.file.getAbsoluteFile())) {
+                    this.jsonFile = json;
+                }
             }
         }
     }
@@ -224,7 +227,7 @@ public class Flatfile implements Storage {
             }
             if (config.isAON() && this.readFromJson) {
                 this.readFromJson = false;
-                if (this.jsonFile.exists() && this.jsonFile.delete()) {
+                if (this.jsonFile != null && this.jsonFile.exists() && this.jsonFile.delete()) {
                     AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Deleted old JSON file of {}", config.name());
                 }
             }
@@ -414,7 +417,7 @@ public class Flatfile implements Storage {
             Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "read " + config.name(), () -> {
                 var written = false;
                 var newFile = this.file;
-                var fromJson = config.isAON() && this.jsonFile.exists();
+                var fromJson = config.isAON() && this.jsonFile != null && this.jsonFile.exists();
                 try {
                     if (fromJson) {
                         newFile = this.jsonFile;
