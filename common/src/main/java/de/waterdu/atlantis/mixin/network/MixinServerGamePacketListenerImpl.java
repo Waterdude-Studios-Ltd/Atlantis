@@ -27,7 +27,16 @@ public abstract class MixinServerGamePacketListenerImpl {
     public ServerPlayer player;
 
     /**
-     * Emits CHAT. If a listener cancels it, the message is not broadcast.
+     * Counts the chat message for the spam check, and kicks the player if they send too many.
+     */
+    @Shadow
+    private void detectRateSpam() {
+        throw new AssertionError();
+    }
+
+    /**
+     * Emits CHAT. If a listener cancels it, the message is not broadcast, but it still counts for the vanilla spam
+     * check, so a muted player cannot flood the chat.
      *
      * @param message the validated chat message
      * @param ci the callback info
@@ -35,6 +44,7 @@ public abstract class MixinServerGamePacketListenerImpl {
     @Inject(method = "broadcastChatMessage", at = @At("HEAD"), cancellable = true)
     private void atlantis$emitChat(PlayerChatMessage message, CallbackInfo ci) {
         if (Mods.events().emitChat(this.player, message)) {
+            this.detectRateSpam();
             ci.cancel();
         }
     }
