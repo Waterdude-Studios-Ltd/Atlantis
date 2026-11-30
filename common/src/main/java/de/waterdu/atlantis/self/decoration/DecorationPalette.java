@@ -94,6 +94,17 @@ public record DecorationPalette(DecorationEditor parent) implements Page {
     }
 
     /**
+     * Saves the decorations and maps them, as the editor does, because the admin can leave the editor through the
+     * palette.
+     *
+     * @param player the admin who closed the palette
+     */
+    @Override
+    public void afterClose(PlayerReference player) {
+        this.parent.afterClose(player);
+    }
+
+    /**
      * Adds a button for an item. A left click opens the editor with the item as the brush. A right click pins or
      * unpins the item in {@link Settings} and opens the palette again.
      *

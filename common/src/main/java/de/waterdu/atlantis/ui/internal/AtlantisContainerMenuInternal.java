@@ -1,7 +1,6 @@
 package de.waterdu.atlantis.ui.internal;
 
 import de.waterdu.atlantis.Atlantis;
-import de.waterdu.atlantis.ext.player.PlayerExt;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.meta.PageEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
@@ -11,7 +10,6 @@ import de.waterdu.atlantis.ui.api.Click;
 import de.waterdu.atlantis.util.concurrency.Concurrency;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import net.minecraft.core.NonNullList;
-import net.minecraft.network.protocol.game.ClientboundContainerClosePacket;
 import net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
@@ -23,11 +21,14 @@ import org.jspecify.annotations.NonNull;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Shows an Atlantis page as a container menu. Clicks go to the page buttons. Unless the page is draggable, players
- * cannot move items, and the player inventory slots also show page buttons.
+ * cannot move items, and the player inventory slots also show page buttons. On a draggable page, the slots that hold
+ * a button only show it; players cannot take or place items there.
+ * <p>
+ * The menu is read and changed only on the server thread. It leaves through the vanilla close path, and
+ * {@link #removed} acts on the {@link CloseReason} that was set before.
  */
 public class AtlantisContainerMenuInternal extends AbstractContainerMenu implements AtlantisContainerMenu {
 
@@ -42,23 +43,23 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
 
     protected final AtlantisInventoryInternal inventory;
     protected Click previousClick = null;
-    protected boolean enqueueUpdate = false;
-    protected final AtomicInteger updates = new AtomicInteger(0);
-    protected boolean changingPage = false;
-    protected boolean forceAll = false;
+    protected volatile boolean forceAll = false;
+    private CloseReason closeReason = CloseReason.PLAYER;
 
     /**
      * Creates the menu and adds its slots. A draggable page uses the real player inventory slots. Other pages use
-     * page slots in their place.
+     * page slots in their place. A form factor without the player inventory, such as a lectern, gets only its
+     * container slots.
      *
      * @param inventory the page inventory
      * @param player the player that opens the menu
+     * @param containerId the container ID of the menu, which must differ from the ID of the previous menu
      */
-    public AtlantisContainerMenuInternal(AtlantisInventoryInternal inventory, Player player) {
-        super(inventory.options().formFactor().getType(inventory.options()), 1);
+    public AtlantisContainerMenuInternal(AtlantisInventoryInternal inventory, Player player, int containerId) {
+        super(inventory.options().formFactor().getType(inventory.options()), containerId);
 
         var playerInventory = player.getInventory();
-        
+
         this.inventory = inventory;
         inventory.setContainer(this);
         inventory.startOpen(player);
@@ -95,6 +96,9 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
         } else {
             for (var j = 0; j < this.inventory.getContainerSize(); ++j) {
                 this.addSlot(new AtlantisSlotInternal(this.inventory, draggable ? j : slot++, 0, 0));
+            }
+            if (!inventory.options().formFactor().hasPlayerInventory()) {
+                return;
             }
 
             for (var y = 0; y < 3; ++y) {
@@ -148,6 +152,22 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
     }
 
     /**
+     * Sets why the menu closes next. Set it on the server thread, just before the menu closes.
+     *
+     * @param closeReason the reason
+     */
+    public void setCloseReason(CloseReason closeReason) {
+        this.closeReason = closeReason;
+    }
+
+    /**
+     * @return why the menu closes next. {@link CloseReason#PLAYER} unless Atlantis set another reason.
+     */
+    public CloseReason closeReason() {
+        return this.closeReason;
+    }
+
+    /**
      * Checks if the player can still use the menu.
      *
      * @param playerIn the player
@@ -159,8 +179,8 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
     }
 
     /**
-     * Moves the stack between the page and the player inventory if the page is draggable. Otherwise, it resets the
-     * display and moves nothing.
+     * Moves the stack between the page and the player inventory if the page is draggable. A slot that shows a button
+     * moves nothing. On other pages, it resets the display and moves nothing.
      *
      * @param player the player that moves the stack
      * @param index the index of the clicked slot
@@ -169,6 +189,9 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
     @Override
     public @NonNull ItemStack quickMoveStack(@NonNull Player player, int index) {
         if (this.inventory.isDraggable()) {
+            if (this.inventory.showsButton(index)) {
+                return ItemStack.EMPTY;
+            }
             var stackCopy = ItemStack.EMPTY;
             var slot = this.slots.get(index);
             if (slot.hasItem()) {
@@ -194,40 +217,45 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
     }
 
     /**
-     * Makes a {@link Click} and sends it to the button in the slot. A draggable page also runs the vanilla click
-     * logic. Other pages reset the client state instead.
+     * Makes a {@link Click} and sends it to the button in the slot. Runs on the server thread. A draggable page also
+     * runs the vanilla click logic, except a creative middle click on a slot that shows a button. Other pages reset
+     * the client state instead. Only a normal click outside the screen runs the outside-screen button; drags that
+     * start or end outside the screen do not.
      *
      * @param slot the index of the clicked slot, or {@link #OUTSIDE_SCREEN_INDEX}
-     * @param dragType the mouse button or drag state that vanilla sends
+     * @param dragType the mouse button, hotbar key or drag state that vanilla sends
      * @param clickTypeIn the type of click
      * @param player the player that clicks
      */
     @Override
     public void clicked(int slot, int dragType, @NonNull ClickType clickTypeIn, @NonNull Player player) {
-        if (player instanceof ServerPlayer serverPlayer) {
+        if (!(player instanceof ServerPlayer serverPlayer)) {
+            return;
+        }
+        if (slot != OUTSIDE_SCREEN_INDEX || clickTypeIn == ClickType.PICKUP) {
             var button = this.resolveButton(slot);
-
+            var group = this.inventory.group(button.group());
             var click = Click.make(
                     this.inventory.player(),
                     this.inventory.buttons(),
                     slot,
-                    button.page(),
+                    group.currentPageId(),
                     button.group(),
-                    Click.Button.get(dragType),
+                    Click.Button.get(dragType, clickTypeIn),
                     Click.Style.get(clickTypeIn),
                     this.previousClick
             );
             this.previousClick = click;
-
-            if (this.inventory.isDraggable()) {
-                this.doButtonClick(slot, button, click);
-                super.clicked(slot, dragType, clickTypeIn, player);
-                return;
-            }
-
-            this.resetClientState(serverPlayer);
-            this.doButtonClick(slot, button, click);
+            this.pressButton(slot, button, click);
         }
+
+        if (this.inventory.isDraggable()) {
+            if (clickTypeIn != ClickType.CLONE || !this.inventory.showsButton(slot)) {
+                super.clicked(slot, dragType, clickTypeIn, player);
+            }
+            return;
+        }
+        this.resetClientState(serverPlayer);
     }
 
     /**
@@ -241,43 +269,50 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
     }
 
     /**
-     * Clears the carried item on the client and marks the whole display for an update.
+     * Clears the carried item on the client and sends the menu contents again, because the client predicted the
+     * click.
      *
      * @param serverPlayer the player to reset
      */
     private void resetClientState(ServerPlayer serverPlayer) {
-        serverPlayer.connection.send(new ClientboundContainerSetSlotPacket(-1, 1, 0, ItemStack.EMPTY));
-        this.resetDisplay();
+        serverPlayer.connection.send(new ClientboundContainerSetSlotPacket(-1, this.incrementStateId(), 0, ItemStack.EMPTY));
+        this.sendAllDataToRemote();
     }
 
     /**
-     * Handles the click on {@link Atlantis#THREAD_POOL}. If the button has presses left and the player is not in
-     * {@link AtlantisUI#LOCKED}, it emits {@link UEvent#PRESS_PAGE}. If no listener cancels the event, the page and
-     * the button receive the click. Then the player is locked until the next display update.
+     * Uses the click on the server thread: if the player is not in {@link AtlantisUI#LOCKED} and the button has
+     * presses left, it uses a press and locks the player until the next display update. Then, on
+     * {@link Atlantis#THREAD_POOL}, it emits {@link UEvent#PRESS_PAGE}, and if no listener cancels it, the page and
+     * the button receive the click. Two clicks in the same tick cannot both pass, and a locked player uses no press.
      *
      * @param slot the index of the clicked slot
      * @param button the clicked button
      * @param click the click
      */
-    private void doButtonClick(final int slot, final Button button, final Click click) {
+    private void pressButton(final int slot, final Button button, final Click click) {
+        var player = this.inventory.player();
+        if (AtlantisUI.LOCKED.contains(player.uuid())) {
+            return;
+        }
+        if (button.presses() != Integer.MIN_VALUE && button.presses() <= 0) {
+            return;
+        }
+        if (button.presses() > 0) {
+            button.changePresses(-1);
+        }
+        AtlantisUI.LOCKED.add(player.uuid());
+        var page = this.inventory.page();
         Atlantis.THREAD_POOL.submit(() -> {
-            if (button.presses() == Integer.MIN_VALUE || button.presses() > 0) {
-                if (button.presses() > 0) {
-                    button.changePresses(-1);
-                }
-                if (!AtlantisUI.LOCKED.contains(this.inventory.player().uuid())) {
-                    if (!Mods.modLoader().event(UEvent.PRESS_PAGE).emit(new PageEventPayload.Press(this.inventory.player(), this.inventory.page(), button, click)).cancelled()) {
-                        Concurrency.sync(() -> this.inventory.page().onButtonClick(this.inventory.player(), slot, click));
-                        button.performOnClick(button.isAsync(), this.inventory.page, click);
-                    }
-                    AtlantisUI.LOCKED.add(this.inventory.player().uuid());
-                }
+            if (!Mods.modLoader().event(UEvent.PRESS_PAGE).emit(new PageEventPayload.Press(player, page, button, click)).cancelled()) {
+                Concurrency.sync(() -> page.onButtonClick(player, slot, click));
+                button.performOnClick(button.isAsync(), page, click);
             }
         });
     }
 
     /**
-     * Moves the stack into the slot range with the vanilla logic, but only if the page is draggable.
+     * Moves the stack into the slot range with the vanilla logic, but only if the page is draggable. Slots that show
+     * a button are skipped.
      *
      * @param stack the stack to move
      * @param start the first slot index of the range
@@ -287,10 +322,31 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
      */
     @Override
     protected boolean moveItemStackTo(@NonNull ItemStack stack, int start, int end, boolean backwards) {
-        if (this.inventory.isDraggable()) {
-            return super.moveItemStackTo(stack, start, end, backwards);
+        if (!this.inventory.isDraggable()) {
+            return false;
         }
-        return false;
+        var moved = false;
+        var runStart = backwards ? end : start;
+        if (backwards) {
+            for (var index = end - 1; index >= start - 1; index--) {
+                if (index < start || this.inventory.showsButton(index)) {
+                    if (runStart > index + 1) {
+                        moved |= super.moveItemStackTo(stack, index + 1, runStart, true);
+                    }
+                    runStart = index;
+                }
+            }
+        } else {
+            for (var index = start; index <= end; index++) {
+                if (index == end || this.inventory.showsButton(index)) {
+                    if (index > runStart) {
+                        moved |= super.moveItemStackTo(stack, runStart, index, false);
+                    }
+                    runStart = index + 1;
+                }
+            }
+        }
+        return moved;
     }
 
     /**
@@ -298,52 +354,59 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
      *
      * @param stack the stack that the player collects
      * @param slotIn the slot to collect from
-     * @return the vanilla result if the page is draggable, otherwise {@code false}
+     * @return the vanilla result if the page is draggable and the slot shows no button, otherwise {@code false}
      */
     @Override
     public boolean canTakeItemForPickAll(@NonNull ItemStack stack, @NonNull Slot slotIn) {
-        if (this.inventory.isDraggable()) {
+        if (this.inventory.isDraggable() && !this.inventory.showsButton(slotIn.index)) {
             return super.canTakeItemForPickAll(stack, slotIn);
         }
         return false;
     }
 
     /**
-     * Closes the menu and puts the player back in their inventory menu. If the page refuses to close, or a listener
-     * cancels {@link UEvent#DESTRUCT_PAGE}, the page opens again. A page change does not count as a close.
+     * Runs the close hooks for the {@link CloseReason} that was set. Vanilla calls this from its close path, and then
+     * puts the player back in their inventory menu.
+     * <ul>
+     *     <li>{@link CloseReason#REPLACED}: no hooks run.</li>
+     *     <li>{@link CloseReason#FORCED}, also for a player that disconnected: {@link de.waterdu.atlantis.ui.api.Page#onClose}
+     *     and {@link UEvent#DESTRUCT_PAGE} run but cannot refuse, then {@code afterClose} runs once.</li>
+     *     <li>{@link CloseReason#PLAYER}: if the page refuses with {@code onClose}, or a listener cancels
+     *     {@link UEvent#DESTRUCT_PAGE}, the same inventory opens again on the next tick. Otherwise {@code afterClose}
+     *     runs once.</li>
+     * </ul>
+     * A draggable page gets {@code onChanged} with {@code closed} set, unless it opens again. The client gets the
+     * real contents of the player inventory again, because the page showed buttons there.
      *
      * @param playerIn the player that closes the menu
      */
     @Override
     public void removed(@NonNull Player playerIn) {
-        if (playerIn instanceof ServerPlayer player) {
-            var reference = PlayerReference.get(player);
-            super.removed(playerIn);
+        super.removed(playerIn);
+        if (!(playerIn instanceof ServerPlayer player)) {
             this.inventory.stopOpen(playerIn);
-            player.connection.send(new ClientboundContainerClosePacket(player.containerMenu.containerId));
-            player.setContainerCounter(0);
-            player.containerMenu = player.inventoryMenu;
-            player.containerMenu.broadcastChanges();
-            ((PlayerExt) player).initMenu(player.containerMenu);
-
-            if (this.inventory.isDraggable()) {
-                if (!this.inventory.isClosed()) {
-                    this.inventory.page().afterClose(reference);
-                    this.inventory.setClosed(true);
-                }
-                return;
+            return;
+        }
+        if (!this.inventory.isDraggable()) {
+            player.inventoryMenu.sendAllDataToRemote();
+        }
+        var reason = player.hasDisconnected() ? CloseReason.FORCED : this.closeReason;
+        var reference = PlayerReference.get(player);
+        var page = this.inventory.page();
+        switch (reason) {
+            case REPLACED -> this.inventory.stopOpen(player);
+            case FORCED -> {
+                page.onClose(reference);
+                Mods.modLoader().event(UEvent.DESTRUCT_PAGE).emit(new PageEventPayload.Destruct(reference, page));
+                this.inventory.stopOpen(player);
+                this.inventory.afterCloseOnce(reference);
             }
-
-            if (this.changingPage) {
-                this.changingPage = false;
-            } else {
-                if (!this.inventory.page().onClose(reference) || Mods.modLoader().event(UEvent.DESTRUCT_PAGE).emit(new PageEventPayload.Destruct(reference, this.inventory.page())).cancelled()) {
-                    AtlantisUI.open(player, this.inventory.page(), this.inventory.buttons(), true);
+            case PLAYER -> {
+                if (!page.onClose(reference) || Mods.modLoader().event(UEvent.DESTRUCT_PAGE).emit(new PageEventPayload.Destruct(reference, page)).cancelled()) {
+                    AtlantisUI.reopen(player, this.inventory);
                 } else {
-                    if (!this.inventory.isClosed()) {
-                        this.inventory.page().afterClose(reference);
-                        this.inventory.setClosed(true);
-                    }
+                    this.inventory.stopOpen(player);
+                    this.inventory.afterCloseOnce(reference);
                 }
             }
         }
@@ -367,11 +430,11 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
      * Checks if a drag can put items in the slot.
      *
      * @param slot the slot
-     * @return the vanilla result if the page is draggable, otherwise {@code false}
+     * @return the vanilla result if the page is draggable and the slot shows no button, otherwise {@code false}
      */
     @Override
     public boolean canDragTo(@NonNull Slot slot) {
-        if (this.inventory.isDraggable()) {
+        if (this.inventory.isDraggable() && !this.inventory.showsButton(slot.index)) {
             return super.canDragTo(slot);
         }
         return false;
@@ -394,59 +457,59 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
     }
 
     /**
-     * Marks the display for an update. The next page update sends it.
+     * Marks the whole display to be sent again by the next update. The next update always sends the buttons that
+     * changed.
      *
      * @param player not used
      * @param forceAll {@code true} sends the whole menu again, instead of only the changed buttons
      */
+    @Override
     public void updateDisplay(PlayerReference player, boolean forceAll) {
-        this.enqueueUpdate = true;
-        this.forceAll = this.forceAll || forceAll;
+        if (forceAll) {
+            this.forceAll = true;
+        }
     }
 
     /**
-     * Sends the update that {@link #updateDisplay(PlayerReference, boolean)} marked, and removes the player from
-     * {@link AtlantisUI#LOCKED}. A draggable page only receives its buttons on the first call.
+     * Makes the button displays on the calling thread, which is a pool thread, then sends them on the server thread,
+     * but only if this menu is still the open menu of the player. The send also removes the player from
+     * {@link AtlantisUI#LOCKED}. On a draggable page, the vanilla sync sends the slots that show buttons.
+     *
+     * @param player the player that sees the page
+     * @param onDone runs on the server thread when the update ends, also if nothing is sent
      */
-    public void updateDisplayEnqueued(PlayerReference player) {
+    void sendUpdate(PlayerReference player, Runnable onDone) {
         var entity = player.entityDirect();
         if (entity == null) {
+            onDone.run();
             return;
         }
-
-        if (this.inventory.isDraggable()) {
-            if (this.updates.getAndIncrement() == 0) {
-                for (var i = 0; i < this.inventory.buttons().size(true); i++) {
-                    var button = this.inventory.buttons().button(i);
-                    var display = button.isEmpty() ? ItemStack.EMPTY : button.display(player);
-                    this.inventory.buttons().setButton(i, button.group(), button.page(), button);
-                    this.setItem(i, this.getStateId(), display);
+        var force = this.forceAll;
+        this.forceAll = false;
+        var previous = this.inventory.displays();
+        var next = this.inventory.makeDisplays(player, force);
+        Concurrency.sync(() -> {
+            try {
+                if (entity.containerMenu != this) {
+                    return;
                 }
-                this.forceAll = false;
-            }
-            this.enqueueUpdate = false;
-            AtlantisUI.LOCKED.remove(player.uuid());
-        } else {
-            Atlantis.THREAD_POOL.submit(() -> {
-                if (this.enqueueUpdate) {
-                    for (var i = 0; i < this.inventory.buttons().size(true); i++) {
-                        var button = this.inventory.buttons().button(i);
-                        if (this.forceAll || (button != null && button.isChanged())) {
-                            button.markClean();
-                            if (!this.forceAll) {
-                                entity.connection.send(new ClientboundContainerSetSlotPacket(this.containerId, this.getStateId(), i, button.isEmpty() ? ItemStack.EMPTY : button.display(player)));
-                            }
+                this.inventory.setDisplays(next);
+                if (this.inventory.isDraggable()) {
+                    this.broadcastChanges();
+                } else if (force) {
+                    this.sendAllDataToRemote();
+                } else {
+                    for (var i = 0; i < next.length; i++) {
+                        if (previous == null || i >= previous.length || next[i] != previous[i]) {
+                            entity.connection.send(new ClientboundContainerSetSlotPacket(this.containerId, this.incrementStateId(), i, next[i]));
                         }
                     }
-                    if (this.forceAll) {
-                        this.forceAll = false;
-                        entity.initMenu(this);
-                    }
-                    this.enqueueUpdate = false;
-                    AtlantisUI.LOCKED.remove(player.uuid());
                 }
-            });
-        }
+                AtlantisUI.LOCKED.remove(player.uuid());
+            } finally {
+                onDone.run();
+            }
+        });
     }
 
     /**

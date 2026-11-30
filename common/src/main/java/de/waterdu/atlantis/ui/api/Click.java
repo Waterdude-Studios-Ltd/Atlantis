@@ -4,6 +4,7 @@ import de.waterdu.atlantis.Settings;
 import de.waterdu.atlantis.ui.internal.Buttons;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ClickType;
 import org.jspecify.annotations.Nullable;
 
@@ -198,10 +199,11 @@ public record Click(
     }
 
     /**
-     * Closes the page of the player.
+     * Closes the page of the player that this click was made on, if it is still open. Another page that opened in
+     * the meantime stays open.
      */
     public void closePage() {
-        AtlantisUI.close(this.player);
+        AtlantisUI.close(this.player.entityDirect(), this.buttons);
     }
 
     /**
@@ -246,13 +248,13 @@ public record Click(
     }
 
     /**
-     * Goes to the next page of a pagination group.
+     * Goes to the next page of a pagination group, on the server thread, if the page of this click is still open.
      *
      * @param group the pagination group to change
      * @param looped whether to loop around after the last page
      */
     public void next(int group, boolean looped) {
-        AtlantisUI.nextPage(this.player, group, looped);
+        AtlantisUI.withPage(this.player, this.buttons, menu -> AtlantisUI.changePage(menu, group, 1, looped));
     }
 
     /**
@@ -265,13 +267,14 @@ public record Click(
     }
 
     /**
-     * Goes to the previous page of a pagination group.
+     * Goes to the previous page of a pagination group, on the server thread, if the page of this click is still
+     * open.
      *
      * @param group the pagination group to change
      * @param looped whether to loop around before the first page
      */
     public void previous(int group, boolean looped) {
-        AtlantisUI.prevPage(this.player, group, looped);
+        AtlantisUI.withPage(this.player, this.buttons, menu -> AtlantisUI.changePage(menu, group, -1, looped));
     }
 
     /**
@@ -284,13 +287,13 @@ public record Click(
     }
 
     /**
-     * Sets the page of a pagination group.
+     * Sets the page of a pagination group, on the server thread, if the page of this click is still open.
      *
      * @param group the pagination group to change
      * @param page the page to go to
      */
     public void setPage(int group, int page) {
-        AtlantisUI.setPage(this.player, group, page);
+        AtlantisUI.withPage(this.player, this.buttons, menu -> AtlantisUI.setPage(menu, group, page));
     }
 
     /**
@@ -304,14 +307,15 @@ public record Click(
     }
 
     /**
-     * Changes the page of a pagination group by a number of pages.
+     * Changes the page of a pagination group by a number of pages, on the server thread, if the page of this click
+     * is still open.
      *
      * @param group the pagination group to change
      * @param change the number of pages to change
      * @param looped whether to loop around at the ends
      */
     public void change(int group, int change, boolean looped) {
-        AtlantisUI.changePage(this.player, group, change, looped);
+        AtlantisUI.withPage(this.player, this.buttons, menu -> AtlantisUI.changePage(menu, group, change, looped));
     }
 
     /**
@@ -397,6 +401,25 @@ public record Click(
         }
 
         /**
+         * Gets the mouse button of a click from the button number that vanilla sends, which means something else for
+         * each click type. A normal or shift click sends the mouse button, a middle click is a clone, and a drag sends
+         * its mouse button in a packed value. A hotbar key and a drop key are not mouse buttons.
+         *
+         * @param dragType the button number that vanilla sends
+         * @param type the type of the click
+         * @return the mouse button, or {@link #UNKNOWN} for a hotbar key, a drop key or an unknown click
+         */
+        public static Button get(int dragType, ClickType type) {
+            return switch (type) {
+                case PICKUP, QUICK_MOVE -> Button.get(dragType);
+                case CLONE -> Button.MIDDLE;
+                case PICKUP_ALL -> Button.LEFT;
+                case QUICK_CRAFT -> Button.get(AbstractContainerMenu.getQuickcraftType(dragType));
+                case SWAP, THROW -> Button.UNKNOWN;
+            };
+        }
+
+        /**
          * @return {@code true} if this is {@link #LEFT}
          */
         public boolean isLeft() {
@@ -433,9 +456,10 @@ public record Click(
         NORMAL,
         SHIFT,
         DRAG,
-        UNKNOWN;
+        UNKNOWN,
+        THROW;
 
-        private static final Style[] VALUES_AND_NULL = new Style[]{NORMAL, SHIFT, DRAG, UNKNOWN, null};
+        private static final Style[] VALUES_AND_NULL = new Style[]{NORMAL, SHIFT, DRAG, UNKNOWN, THROW, null};
 
         /**
          * Returns a shared array. Do not change it. The last element is null.
@@ -449,7 +473,8 @@ public record Click(
          *
          * @param type the click type
          * @return {@link #NORMAL} for {@code PICKUP} and {@code CLONE}, {@link #SHIFT} for {@code QUICK_MOVE},
-         *     {@link #DRAG} for {@code QUICK_CRAFT}, or {@link #UNKNOWN} for other types
+         *     {@link #DRAG} for {@code QUICK_CRAFT}, {@link #THROW} for the drop key, or {@link #UNKNOWN} for other
+         *     types
          */
         public static Style get(ClickType type) {
             if (type == ClickType.CLONE || type == ClickType.PICKUP) {
@@ -458,6 +483,8 @@ public record Click(
                 return Style.SHIFT;
             } else if (type == ClickType.QUICK_CRAFT) {
                 return Style.DRAG;
+            } else if (type == ClickType.THROW) {
+                return Style.THROW;
             }
             return Style.UNKNOWN;
         }
@@ -488,6 +515,13 @@ public record Click(
          */
         public boolean isUnknown() {
             return this == UNKNOWN;
+        }
+
+        /**
+         * @return {@code true} if this is {@link #THROW}
+         */
+        public boolean isThrow() {
+            return this == THROW;
         }
     }
 

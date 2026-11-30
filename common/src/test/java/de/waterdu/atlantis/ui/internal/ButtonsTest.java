@@ -37,20 +37,91 @@ class ButtonsTest {
     }
 
     /**
-     * Checks that {@link Buttons#persist} copies the update tasks of a button to the button in the same place.
+     * Checks that {@link Buttons#persist} copies the state of the update tasks of a button to the button in the same
+     * place, keeps the tasks of the new button, and does so on every page.
      */
     @Test
-    void persistCopiesTheUpdateTasksOfTheButtonInTheSamePlace() {
+    void persistCopiesTaskStatesOnEveryPage() {
         var previous = new Buttons(PageOptions.defaults(), 27, 1, null);
-        var withTask = Button.builder().index(5).updateTask((button, tick, self) -> {}).build();
-        var task = withTask.updateTasks().getFirst();
-        previous.setButton(5, withTask);
+        var old = Button.builder().index(5).page(1).updateTask((button, tick, self) -> {}).build();
+        old.updateTasks().getFirst().put(0, "counted");
+        previous.setButton(5, 0, 1, old);
         var next = new Buttons(PageOptions.defaults(), 27, 1, null);
-        next.setButton(5, Button.builder().index(5).build());
+        var fresh = Button.builder().index(5).page(1).updateTask((button, tick, self) -> {}).build();
+        var task = fresh.updateTasks().getFirst();
+        next.setButton(5, 0, 1, fresh);
 
         next.persist(previous);
 
-        assertThat(next.button(5).updateTasks()).containsExactly(task);
-        assertThat(next.button(4).updateTasks()).isEmpty();
+        assertThat(fresh.updateTasks()).containsExactly(task);
+        assertThat(task.<String>getOrDefault(0, "none")).isEqualTo("counted");
+    }
+
+    /**
+     * Checks that {@link Buttons#persist} keeps the current page within the pages of the new buttons.
+     */
+    @Test
+    void persistClampsTheCurrentPage() {
+        var previous = new Buttons(PageOptions.defaults(), 27, 1, null);
+        previous.setButton(0, 0, 5, Button.builder().index(0).page(5).build());
+        previous.group(0).setCurrentPage(5);
+        var next = new Buttons(PageOptions.defaults(), 27, 1, null);
+        next.setButton(0, 0, 1, Button.builder().index(0).page(1).build());
+
+        next.persist(previous);
+
+        assertThat(next.group(0).currentPageId()).isEqualTo(1);
+    }
+
+    /**
+     * Checks that a task can end itself while it runs, that a task added after the button was placed runs, and that a
+     * task runs once for each tick, also when two viewers share it.
+     */
+    @Test
+    void updateTasksRunOncePerTickAndCanEndThemselves() {
+        var runs = new java.util.concurrent.atomic.AtomicInteger();
+        var button = Button.builder().index(0).updateTask(1, 0, (b, tick, self) -> self.end(b)).build();
+        var first = new Buttons(PageOptions.defaults(), 27, 1, null);
+        var second = new Buttons(PageOptions.defaults(), 27, 1, null);
+        first.setButton(0, button);
+        second.setButton(0, button);
+        button.addUpdateTask(new ButtonUpdateTaskProbe(runs));
+
+        first.invokeUpdateTasks(1);
+        second.invokeUpdateTasks(1);
+        first.invokeUpdateTasks(2);
+
+        assertThat(runs).hasValue(2);
+        assertThat(button.updateTasks()).hasSize(1);
+    }
+
+    /**
+     * Counts its runs.
+     */
+    private static final class ButtonUpdateTaskProbe extends de.waterdu.atlantis.ui.api.ButtonUpdateTask {
+
+        /**
+         * Creates a task that runs on each tick and counts its runs.
+         *
+         * @param runs the counter
+         */
+        private ButtonUpdateTaskProbe(java.util.concurrent.atomic.AtomicInteger runs) {
+            super(1, 0, (button, tick, self) -> runs.incrementAndGet());
+        }
+    }
+
+    /**
+     * Checks that a button of group 1 at an inventory index shows instead of the copy of the player item that group
+     * 0 has there.
+     */
+    @Test
+    void anotherGroupsButtonShowsOverTheInventoryCopy() {
+        var buttons = new Buttons(PageOptions.defaults(), 27, 2, null);
+        var copy = Button.builder().index(30).page(-1).lowPriority().build();
+        var group1 = Button.builder().index(30).group(1).build();
+        buttons.setButton(30, 0, 0, copy);
+        buttons.setButton(30, 1, 0, group1);
+
+        assertThat(buttons.button(30)).isSameAs(group1);
     }
 }

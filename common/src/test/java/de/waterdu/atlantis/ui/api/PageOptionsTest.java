@@ -40,13 +40,14 @@ class PageOptionsTest {
     }
 
     /**
-     * Checks that the chest menu type matches the number of rows, and that a row count out of range gives 9x3.
+     * Checks that the chest menu type matches the number of rows, and that a row count out of range is clamped to 1 or
+     * 6 rows.
      *
      * @param rows the number of rows
      * @param size the expected menu size, such as {@code 9x3}
      */
     @ParameterizedTest
-    @CsvSource({"1, 9x1", "2, 9x2", "3, 9x3", "4, 9x4", "5, 9x5", "6, 9x6", "0, 9x3", "7, 9x3"})
+    @CsvSource({"1, 9x1", "2, 9x2", "3, 9x3", "4, 9x4", "5, 9x5", "6, 9x6", "0, 9x1", "7, 9x6"})
     void chestMenuTypeFollowsTheRows(int rows, String size) {
         var options = PageOptions.builder().rows(rows).build();
         var expected = switch (size) {
@@ -164,5 +165,19 @@ class PageOptionsTest {
         builder.rows(6);
 
         assertThat(options.hashCode()).isNotEqualTo(before).isEqualTo(PageOptions.builder().rows(6).build().hashCode());
+    }
+
+    /**
+     * Checks that a number of rows outside 1 to 6 is clamped, and that the smithing table and the lectern have the
+     * slots of their vanilla menus.
+     */
+    @Test
+    void rowsAreClampedAndSlotCountsMatchVanilla() {
+        assertThat(PageOptions.builder().rows(0).build().rows()).isEqualTo(1);
+        assertThat(PageOptions.builder().rows(-2).build().rows()).isEqualTo(1);
+        assertThat(PageOptions.builder().rows(9).build().rows()).isEqualTo(6);
+        assertThat(PageOptions.FormFactor.SMITHING_TABLE.slots()).isEqualTo(4);
+        assertThat(PageOptions.FormFactor.LECTERN.slots()).isEqualTo(1);
+        assertThat(PageOptions.FormFactor.LECTERN.hasPlayerInventory()).isFalse();
     }
 }
