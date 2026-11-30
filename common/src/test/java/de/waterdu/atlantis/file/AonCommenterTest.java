@@ -40,6 +40,18 @@ class AonCommenterTest {
     }
 
     /**
+     * Checks that a file that an editor saved with a byte order mark and leading blank lines reads back as JSON.
+     */
+    @Test
+    void aByteOrderMarkAndLeadingBlankLinesAreIgnored() {
+        var commented = AonCommenter.comment(this.aon, GSON.toJson(new Small()), Small.class);
+
+        var json = AonCommenter.uncomment(this.aon, "\uFEFF\n\n" + commented, Small.class);
+
+        assertThat(JsonParser.parseString(json).getAsJsonObject().get("max_players").getAsInt()).isEqualTo(10);
+    }
+
+    /**
      * Checks that commenting writes the root comment with its indents, the field comments and AON keys.
      */
     @Test
