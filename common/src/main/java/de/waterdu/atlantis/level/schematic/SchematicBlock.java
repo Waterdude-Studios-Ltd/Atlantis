@@ -5,7 +5,7 @@ import net.minecraft.commands.arguments.blocks.BlockInput;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
-import net.minecraft.core.registries.Registries;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Clearable;
 import net.minecraft.world.level.block.Block;
@@ -20,7 +20,7 @@ import java.util.HashSet;
  */
 public class SchematicBlock {
 
-    private static final HolderLookup<Block> LOOKUP = Registries.BLOCK.registryFromRegistryKey().asLookup();
+    private static final HolderLookup<Block> LOOKUP = BuiltInRegistries.BLOCK.asLookup();
 
     private final BlockInput input;
 

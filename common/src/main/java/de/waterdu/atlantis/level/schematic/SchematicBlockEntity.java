@@ -2,7 +2,7 @@ package de.waterdu.atlantis.level.schematic;
 
 import de.waterdu.atlantis.AtlantisLogger;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.registries.Registries;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
@@ -37,7 +37,7 @@ public class SchematicBlockEntity {
         var id = tag.getString(ID_TAG);
         try {
             tempTag = tag;
-            tempType = Registries.BLOCK_ENTITY_TYPE.registryFromRegistryKey().get(ResourceLocation.parse(id));
+            tempType = BuiltInRegistries.BLOCK_ENTITY_TYPE.get(ResourceLocation.parse(id));
             var posArray = tag.getIntArray(POSITION_TAG);
             if (posArray.length == 3) {
                 tempPosition = new BlockPos(posArray[0], posArray[1], posArray[2]);

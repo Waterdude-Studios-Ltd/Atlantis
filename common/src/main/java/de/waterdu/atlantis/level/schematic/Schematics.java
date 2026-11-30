@@ -58,9 +58,9 @@ public final class Schematics {
         Atlantis.THREAD_POOL.submit(() -> {
             try {
                 var name = file.getName().substring(0, file.getName().lastIndexOf("."));
-                LOADED_SCHEMATICS.put(name, new Schematic(name, NbtIo.readCompressed(file.toPath(), NbtAccounter.unlimitedHeap())));
+                LOADED_SCHEMATICS.put(name, Schematic.read(name, NbtIo.readCompressed(file.toPath(), NbtAccounter.unlimitedHeap())));
                 AtlantisLogger.info("Loaded schematic from file {}", file.getName());
-            } catch (IOException e) {
+            } catch (IOException | RuntimeException e) {
                 AtlantisLogger.error("Failed to load schematic from file {}, exception: {}", file.getName(), e);
             }
         });
