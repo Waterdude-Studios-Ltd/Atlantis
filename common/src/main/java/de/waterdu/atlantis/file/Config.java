@@ -947,6 +947,17 @@ public class Config<T extends Configuration> {
     }
 
     /**
+     * Gets a future of the writes of player data that wait or run now, for example the writes at logout.
+     *
+     * @return a future that completes after these writes end, with {@code true} if every write was successful
+     */
+    public CompletableFuture<Boolean> awaitWrites() {
+        var writes = List.copyOf(this.writesInFlight);
+        return CompletableFuture.allOf(writes.toArray(CompletableFuture[]::new))
+                .thenApply(done -> writes.stream().allMatch(CompletableFuture::join));
+    }
+
+    /**
      * Gets the UUIDs of the player data that waits for a save, for example after a failed write.
      *
      * @return a copy of the queued UUIDs
