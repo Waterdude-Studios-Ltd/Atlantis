@@ -673,6 +673,11 @@ public class Flatfile implements Storage {
      */
     private <T extends Configuration> CompletableFuture<T> readOne(Config<T> config, String baseName) {
         var result = new CompletableFuture<T>();
+        if (!Flatfile.isSafeName(baseName)) {
+            AtlantisLogger.warn("Refused to read {} from the file name \"{}\", which cannot be used in a file path", config.name(), baseName);
+            result.complete(null);
+            return result;
+        }
         StorageTasks.guarded(result, null, "read an instance of " + config.name(), () -> {
             var name = baseName + config.dataFileExtension();
             var file = this.hasSubdirectories() ? Flatfile.findDataFile(this.file, name) : Flatfile.directFile(this.file, name);
@@ -857,18 +862,51 @@ public class Flatfile implements Storage {
      * @return the file of the instance
      */
     private <T extends Configuration> File resolveFile(Config<T> config, Configuration data) {
+        var identifier = data.identifier();
+        Flatfile.requireSafeName(identifier, "identifier", config);
         String directory = data.dir();
         if (directory.isEmpty()) {
-            return new File(this.file, data.identifier() + config.dataFileExtension());
+            return new File(this.file, identifier + config.dataFileExtension());
         } else {
+            var segments = directory.split("/");
+            for (String subdir : segments) {
+                Flatfile.requireSafeName(subdir, "directory", config);
+            }
             File file = this.file;
-            for (String subdir : directory.split("/")) {
+            for (String subdir : segments) {
                 file = new File(file, subdir);
                 if (file.mkdir()) {
                     AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Creating new directory {} for {}", subdir, config.name());
                 }
             }
-            return new File(file, data.identifier() + config.dataFileExtension());
+            return new File(file, identifier + config.dataFileExtension());
+        }
+    }
+
+    /**
+     * Checks that a name from data can be one part of a path in the data directory. It must not be empty, must not
+     * be {@code .} or {@code ..}, and must not contain a path separator, a drive colon or a null character, so that
+     * the path cannot leave the data directory.
+     *
+     * @param name the name of a file or directory
+     * @return {@code true} if the name is safe
+     */
+    static boolean isSafeName(String name) {
+        return name != null && !name.isEmpty() && !name.equals(".") && !name.equals("..")
+                && name.indexOf('/') < 0 && name.indexOf('\\') < 0 && name.indexOf(':') < 0 && name.indexOf('\0') < 0;
+    }
+
+    /**
+     * Throws if a name from data cannot be one part of a path in the data directory. See {@link #isSafeName(String)}.
+     *
+     * @param name the name of a file or directory
+     * @param kind what the name is, for the error message
+     * @param config the config of the data, for the error message
+     * @throws IllegalArgumentException if the name is not safe
+     */
+    private static void requireSafeName(String name, String kind, Config<?> config) {
+        if (!Flatfile.isSafeName(name)) {
+            throw new IllegalArgumentException("The " + kind + " \"" + name + "\" of an instance of " + config.name() + " cannot be used in a file path");
         }
     }
 

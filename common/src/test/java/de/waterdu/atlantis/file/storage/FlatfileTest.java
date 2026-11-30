@@ -683,6 +683,54 @@ class FlatfileTest {
         }
 
         /**
+         * Checks that a write of an instance whose directory leaves the data directory fails and writes no file.
+         *
+         * @throws InterruptedException if the wait for the write is interrupted
+         */
+        @Test
+        void aDirectoryThatLeavesTheDataDirectoryIsRefused() throws InterruptedException {
+            var config = StorageTestConfigs.register(ConfigFixtures.MovableData.class, "contained", new Flatfile());
+            var data = new ConfigFixtures.MovableData();
+            data.folder = "../escaped";
+
+            assertThat(await(config.storage().writeSpecific(config, data))).isFalse();
+
+            assertThat(modDir().resolve("escaped/" + data.uuid() + ".json")).doesNotExist();
+        }
+
+        /**
+         * Checks that a read by a name that leaves the data directory reads nothing.
+         *
+         * @throws IOException if the file outside the data directory cannot be written
+         */
+        @Test
+        void aReadByANameThatLeavesTheDataDirectoryReadsNothing() throws IOException {
+            var config = StorageTestConfigs.data(new Flatfile());
+            var data = StorageTestConfigs.newData(3);
+            Files.createDirectories(dir());
+            Files.writeString(dir().resolveSibling("outside.json"), "{\"uuid\": \"" + data.uuid() + "\", \"value\": 3}");
+
+            assertThat(await(config.storage().readFromName(config, "../outside"))).isNull();
+        }
+
+        /**
+         * Checks which names can be one part of a path in the data directory.
+         */
+        @Test
+        void onlyPlainNamesAreSafe() {
+            assertThat(Flatfile.isSafeName("player")).isTrue();
+            assertThat(Flatfile.isSafeName("a.b-c_d")).isTrue();
+            assertThat(Flatfile.isSafeName("")).isFalse();
+            assertThat(Flatfile.isSafeName(".")).isFalse();
+            assertThat(Flatfile.isSafeName("..")).isFalse();
+            assertThat(Flatfile.isSafeName("a/b")).isFalse();
+            assertThat(Flatfile.isSafeName("a\\b")).isFalse();
+            assertThat(Flatfile.isSafeName("C:")).isFalse();
+            assertThat(Flatfile.isSafeName("a\0b")).isFalse();
+            assertThat(Flatfile.isSafeName(null)).isFalse();
+        }
+
+        /**
          * Checks that a full read keeps the newer of two files that hold the same instance.
          *
          * @throws Exception if a file cannot be written or a wait fails
