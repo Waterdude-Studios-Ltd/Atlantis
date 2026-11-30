@@ -152,6 +152,43 @@ java {
     withSourcesJar()
 }
 
+val agentTestJar = tasks.register<Jar>("agentTestJar") {
+    description = "Builds a jar with only the Atlantis agent, for the agent tests."
+    archiveBaseName.set("atlantis-agent-test")
+    destinationDirectory.set(layout.buildDirectory.dir("agent-test"))
+    from(sourceSets["main"].output) {
+        include("de/waterdu/atlantis/agent/**")
+    }
+    manifest {
+        attributes(
+            "Premain-Class" to "de.waterdu.atlantis.agent.AtlantisAgent",
+            "Agent-Class" to "de.waterdu.atlantis.agent.AtlantisAgent",
+            "Can-Redefine-Classes" to "true",
+            "Can-Retransform-Classes" to "true"
+        )
+    }
+}
+
+tasks.named<Test>("test") {
+    useJUnitPlatform {
+        excludeTags("integration", "agent")
+    }
+}
+
+tasks.register<Test>("agentTest") {
+    description = "Runs tests tagged 'agent' with the Atlantis agent loaded, to compare TineDiff with real class redefinition."
+    group = "verification"
+    val test = tasks.named<Test>("test").get()
+    testClassesDirs = test.testClassesDirs
+    classpath = test.classpath
+    dependsOn(agentTestJar)
+    val agent = agentTestJar.flatMap { it.archiveFile }
+    jvmArgumentProviders.add(CommandLineArgumentProvider { listOf("-javaagent:" + agent.get().asFile.absolutePath) })
+    useJUnitPlatform {
+        includeTags("agent")
+    }
+}
+
 val generateBuildInfo = tasks.register("generateBuildInfo") {
     description = "Generates `BuildInfo` which provides constants to the built mod"
     val id = commonMod.id
