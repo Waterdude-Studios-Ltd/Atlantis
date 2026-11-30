@@ -42,8 +42,9 @@ public class VoidStructureGridChunkGenerator extends AtlantisChunkGenerator {
     }
 
     /**
-     * Starts the structure in the chunk if both chunk coordinates are multiples of the offset. It gets the structure
-     * from the registry the first time. If the structure cannot start, it logs an error.
+     * Generates the structure and stores its start in the chunk if both chunk coordinates are multiples of the offset,
+     * as vanilla does for its structures. It gets the structure from the registry the first time. A structure that has
+     * no valid start in the chunk, for example because its pieces do not fit, is skipped.
      *
      * @param registryAccess the registry access, used to get the structure
      * @param structureState the structure state of the chunk generator
@@ -57,15 +58,19 @@ public class VoidStructureGridChunkGenerator extends AtlantisChunkGenerator {
             this.structure = registryAccess.registryOrThrow(Registries.STRUCTURE).get(this.structureKey);
         }
 
+        if (this.structure == null) {
+            AtlantisLogger.error("The structure {} of a structure grid is not registered", this.structureKey);
+            return;
+        }
+
         var pos = chunk.getPos();
         if (pos.x % this.chunkOffset == 0 && pos.z % this.chunkOffset == 0) {
-            var sectionPos = SectionPos.of(pos.getWorldPosition());
-            var start = structureManager.getStartForStructure(sectionPos, this.structure, chunk);
-            if (start == null) {
-                AtlantisLogger.error("Failed to place structure {} in AtlantisLevel", this.structureKey.toString());
+            var start = this.structure.generate(registryAccess, this, this.getBiomeSource(), structureState.randomState(), structureTemplateManager, structureState.getLevelSeed(), pos, 0, chunk, biome -> true);
+            if (!start.isValid()) {
+                AtlantisLogger.debug("The structure {} has no valid start in chunk {}", this.structureKey, pos);
                 return;
             }
-            structureManager.setStartForStructure(sectionPos, this.structure, start, chunk);
+            structureManager.setStartForStructure(SectionPos.bottomOf(chunk), this.structure, start, chunk);
         }
     }
 }

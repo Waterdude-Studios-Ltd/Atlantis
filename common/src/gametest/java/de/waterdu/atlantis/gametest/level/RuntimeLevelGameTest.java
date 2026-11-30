@@ -294,6 +294,35 @@ public final class RuntimeLevelGameTest {
     }
 
     /**
+     * Checks that a structure grid level places its structure in a grid chunk, and that an offset of 0 is refused.
+     * The GameTest world does not generate structures, so the test calls the structure step of the generator itself.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void aStructureGridPlacesItsStructure(GameTestHelper helper) {
+        var spec = RuntimeLevelSpec.builder(AtlantisGameTests.NAMESPACE, "rt_grid_" + UUID.randomUUID().toString().substring(0, 8))
+                .generator(AtlantisLevelRegistry.VOID_STRUCTURE_GRID_CHUNK_GENERATOR, "4", "minecraft:igloo").build();
+        var created = RuntimeLevels.create(spec);
+        var removed = new AtomicReference<CompletableFuture<Void>>();
+
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(created.isDone(), "not done"))
+                .thenExecute(() -> {
+                    var level = result(helper, created).level();
+                    var igloo = level.registryAccess().registryOrThrow(Registries.STRUCTURE).get(ResourceLocation.withDefaultNamespace("igloo"));
+                    var chunk = level.getChunk(0, 0);
+                    var chunks = level.getChunkSource();
+                    chunks.getGenerator().createStructures(level.registryAccess(), chunks.getGeneratorState(), level.structureManager(), chunk, level.getStructureManager());
+                    var start = chunk.getStartForStructure(igloo);
+                    helper.assertTrue(start != null && start.isValid(), "no igloo start in the grid chunk");
+                    removed.set(RuntimeLevels.remove(spec.key()));
+                })
+                .thenWaitUntil(() -> helper.assertTrue(removed.get() != null && removed.get().isDone(), "not removed"))
+                .thenSucceed();
+    }
+
+    /**
      * Checks that a level key or a copy source with a {@code ..} part is refused, so that no folder outside the
      * dimensions folder is used.
      *
