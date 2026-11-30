@@ -12,8 +12,10 @@ import java.net.URISyntaxException;
 import java.net.URL;
 import java.net.URLConnection;
 import java.net.URLStreamHandler;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -276,7 +278,8 @@ public final class TineSource {
 
     /**
      * Makes the directory hold exactly the entries of the source. It writes only the files whose bytes changed, and
-     * deletes the files that the source does not have.
+     * deletes the files that the source does not have. Each file is written to a temporary file and then moved into
+     * place, so that a class loader never reads a partial file.
      *
      * @param directory the directory to write to. It is created if it does not exist.
      * @throws UncheckedIOException if a file operation fails
@@ -288,24 +291,85 @@ public final class TineSource {
             var existing = TineSource.listFiles(directory);
             for (var name : existing) {
                 if (!entries.contains(name)) {
-                    Files.delete(directory.resolve(name));
+                    Files.delete(TineSource.resolveContained(directory, name));
                 }
             }
 
             for (var name : entries) {
                 var bytes = this.read(name).orElseThrow();
-                var file = directory.resolve(name);
+                var file = TineSource.resolveContained(directory, name);
                 if (existing.contains(name) && Files.size(file) == bytes.length && Arrays.equals(Files.readAllBytes(file), bytes)) {
                     continue;
                 }
-                Files.createDirectories(file.getParent());
-                Files.write(file, bytes);
+                TineSource.writeAtomically(file, bytes);
             }
 
             TineSource.deleteEmptyDirectories(directory);
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to write the Tine to " + directory, e);
         }
+    }
+
+    /**
+     * Resolves an entry name in a directory. The name must not be absolute and must not have an empty, {@code .} or
+     * {@code ..} part, so that the file stays inside the directory.
+     *
+     * @param directory the directory
+     * @param name the name of the entry
+     * @return the file of the entry
+     * @throws IOException if the name would leave the directory
+     */
+    public static Path resolveContained(Path directory, String name) throws IOException {
+        if (!TineSource.isSafeEntry(name)) {
+            throw new IOException("The entry name " + name + " would leave " + directory);
+        }
+        var root = directory.toAbsolutePath().normalize();
+        var file = root.resolve(name).normalize();
+        if (!file.startsWith(root) || file.equals(root)) {
+            throw new IOException("The entry name " + name + " would leave " + directory);
+        }
+        return file;
+    }
+
+    /**
+     * Writes the bytes to a temporary file next to the file, then moves it over the file in one step.
+     *
+     * @param file the file to write
+     * @param bytes the bytes to write
+     * @throws IOException if the file cannot be written
+     */
+    public static void writeAtomically(Path file, byte[] bytes) throws IOException {
+        Files.createDirectories(file.getParent());
+        var temporary = Files.createTempFile(file.getParent(), file.getFileName().toString() + ".", ".tmp");
+        try {
+            Files.write(temporary, bytes);
+            try {
+                Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(temporary);
+        }
+    }
+
+    /**
+     * Checks that an entry name is a relative path whose parts are not empty, {@code .} or {@code ..}, and that has no
+     * backslash or colon.
+     *
+     * @param name the name of the entry
+     * @return {@code true} if the name can be a path inside a directory
+     */
+    static boolean isSafeEntry(String name) {
+        if (name.isEmpty() || name.startsWith("/") || name.indexOf('\\') >= 0 || name.indexOf(':') >= 0) {
+            return false;
+        }
+        for (var part : name.split("/", -1)) {
+            if (part.isEmpty() || part.equals(".") || part.equals("..")) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -379,14 +443,19 @@ public final class TineSource {
      *
      * @param jar the jar
      * @return the bytes by entry name
-     * @throws UncheckedIOException if the jar cannot be read
+     * @throws UncheckedIOException if the jar cannot be read, or an entry name is absolute or has an empty, {@code .}
+     *     or {@code ..} part
      */
     private static Map<String, byte[]> readJar(Path jar) {
         var entries = new TreeMap<String, byte[]>();
         try (var input = new ZipInputStream(Files.newInputStream(jar))) {
             for (var entry = input.getNextEntry(); entry != null; entry = input.getNextEntry()) {
                 if (!entry.isDirectory()) {
-                    entries.putIfAbsent(TineSource.normalize(entry.getName()), input.readAllBytes());
+                    var name = TineSource.normalize(entry.getName());
+                    if (!TineSource.isSafeEntry(name)) {
+                        throw new IOException("The entry name " + entry.getName() + " is not a relative path inside the jar");
+                    }
+                    entries.putIfAbsent(name, input.readAllBytes());
                 }
             }
         } catch (IOException e) {

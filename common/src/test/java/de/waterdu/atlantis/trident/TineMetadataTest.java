@@ -8,7 +8,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * Tests the {@code updates_url} of {@link TineMetadata}.
+ * Tests the ID and the {@code updates_url} of {@link TineMetadata}.
  */
 class TineMetadataTest {
 
@@ -39,5 +39,17 @@ class TineMetadataTest {
         assertThatThrownBy(() -> TineMetadata.parse("{\"id\": \"example\", \"version\": \"1.0.0\", \"updates_url\": \"" + url + "\"}"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("updates_url");
+    }
+
+    /**
+     * Checks that an ID that could be a relative path, such as {@code .} or {@code ..}, is rejected.
+     *
+     * @param id the ID that is not valid
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {".", "..", ".hidden", "-dash"})
+    void rejectsIdsThatStartWithADotOrDash(String id) {
+        assertThatThrownBy(() -> TineMetadata.parse("{\"id\": \"" + id + "\", \"version\": \"1.0.0\"}"))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 }
