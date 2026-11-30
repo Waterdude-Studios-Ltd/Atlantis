@@ -16,9 +16,14 @@ import org.jspecify.annotations.Nullable;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
@@ -40,6 +45,8 @@ public class WeightedSet<T> implements Set<T> {
     private final Map<T, Double> weightMap;
     private double maxWeight;
     private double defaultElementWeight;
+    private final List<T> readOrder = new ArrayList<>();
+    private final Set<T> unselectable = Collections.newSetFromMap(new IdentityHashMap<>());
 
     /**
      * Creates an empty set. The default element weight is 1.
@@ -69,13 +76,16 @@ public class WeightedSet<T> implements Set<T> {
     }
 
     /**
-     * Removes all elements and sets the total weight to 0.
+     * Removes all elements and sets the total weight to 0. The elements that a read kept but could not select are also
+     * removed.
      */
     @Override
     public void clear() {
         this.treeMap.clear();
         this.weightMap.clear();
         this.maxWeight = 0;
+        this.readOrder.clear();
+        this.unselectable.clear();
     }
 
     /**
@@ -134,10 +144,11 @@ public class WeightedSet<T> implements Set<T> {
     }
 
     /**
-     * @return the chance as a percentage, without the percent sign and without trailing zeros
+     * @return the chance as a percentage with a period as the decimal separator, without the percent sign and without
+     *     trailing zeros
      */
     public String getChanceString(T element, int decimalPlaces) {
-        var value = String.format("%." + decimalPlaces + "f", this.getChance(element) * 100.0);
+        var value = String.format(Locale.ROOT, "%." + decimalPlaces + "f", this.getChance(element) * 100.0);
         while (value.endsWith(".0")) {
             value = value.substring(0, value.length() - 2);
         }
@@ -305,6 +316,32 @@ public class WeightedSet<T> implements Set<T> {
     }
 
     /**
+     * Gives the elements that a save writes: the elements that were read, in their order, where they are still in the
+     * set or could not be selected, then the elements that were added later.
+     *
+     * @return the elements to write
+     */
+    private List<T> elementsToWrite() {
+        var current = new LinkedHashMap<T, T>();
+        for (var element : this.treeMap.values()) {
+            current.put(element, element);
+        }
+        var result = new ArrayList<T>();
+        for (var element : this.readOrder) {
+            if (this.unselectable.contains(element)) {
+                result.add(element);
+                continue;
+            }
+            var live = current.remove(element);
+            if (live != null) {
+                result.add(live);
+            }
+        }
+        result.addAll(current.keySet());
+        return result;
+    }
+
+    /**
      * Removes the element and calculates the weights of the other elements again.
      *
      * @param element the element to remove
@@ -437,7 +474,9 @@ public class WeightedSet<T> implements Set<T> {
         }
 
         /**
-         * Reads a JSON array into a new set. Each element gets its weight from the weight function.
+         * Reads a JSON array into a new set. Each element gets its weight from the weight function. An element that the
+         * set cannot select, because its weight is 0 or less or it is a duplicate, is kept, so that a save writes it
+         * back.
          *
          * @param json the JSON array
          * @param typeOfT the type to read
@@ -450,13 +489,17 @@ public class WeightedSet<T> implements Set<T> {
             var array = json.getAsJsonArray();
             for (var element : array) {
                 var object = context.<T>deserialize(element, this.type);
-                set.add(this.weightFunction.apply(object), object);
+                set.readOrder.add(object);
+                if (!set.add(this.weightFunction.apply(object), object)) {
+                    set.unselectable.add(object);
+                }
             }
             return set;
         }
 
         /**
-         * Writes the elements of the set to a JSON array, without the weights.
+         * Writes the elements of the set to a JSON array, without the weights. Elements that were read keep their
+         * order, and the elements that the set could not select are written back.
          *
          * @param src the set to write
          * @param typeOfSrc the type of the set
@@ -466,7 +509,7 @@ public class WeightedSet<T> implements Set<T> {
         @Override
         public JsonElement serialize(WeightedSet<T> src, Type typeOfSrc, JsonSerializationContext context) {
             var array = new JsonArray();
-            for (var object : src) {
+            for (var object : src.elementsToWrite()) {
                 array.add(context.serialize(object, this.type));
             }
             return array;
