@@ -387,6 +387,7 @@ public final class RuntimeLevels {
             if (LEVELS.putIfAbsent(spec.key(), runtime) != null) {
                 throw new RuntimeLevelException(RuntimeLevelException.Reason.BUSY, "Another operation for " + spec.key().location() + " is in progress");
             }
+            RuntimeLevels.inheritStoredExpiry(runtime, prepared);
         } catch (RuntimeLevelException e) {
             AtlantisLogger.warn("Refused to create the runtime level {}: {} ({})", spec.key().location(), e.getMessage(), e.reason());
             future.completeExceptionally(e);
@@ -563,6 +564,25 @@ public final class RuntimeLevels {
     }
 
     /**
+     * Uses the stored time of expiry for a persistent level whose spec matches its stored definition, so that its
+     * expiry counts from its first creation. Nothing changes if the spec has no expiry or replaces the definition.
+     *
+     * @param runtime the runtime level
+     * @param prepared the resolved values of the checks
+     */
+    private static void inheritStoredExpiry(RuntimeLevel runtime, Prepared prepared) {
+        var current = store;
+        var spec = runtime.spec();
+        if (current == null || !prepared.ownedFolder() || spec.replaceStoredSpec() || runtime.expiresAt() == null) {
+            return;
+        }
+        var stored = current.definition(spec.key().location().toString());
+        if (stored != null && stored.expiresAt() != null && RuntimeLevels.matchesDefinition(stored, spec)) {
+            runtime.inheritExpiry(Instant.ofEpochMilli(stored.expiresAt()));
+        }
+    }
+
+    /**
      * Checks a spec against the stored definition of a persistent level with the same key.
      *
      * @param spec the spec
@@ -613,7 +633,7 @@ public final class RuntimeLevels {
         var generator = (LevelSource.Generator) spec.source().generatorSource();
         var expiresAt = runtime.expiresAt();
         var autoRecreate = runtime.tineOwner() == null || !spec.tiedToOwner();
-        return new RuntimeLevelStore.Definition(generator.key().toString(), generator.args(), spec.dimensionType().location().toString(), spec.worldBorderSize(), runtime.owner(), expiresAt == null ? null : expiresAt.toEpochMilli(), spec.deleteFilesOnExpiry(), autoRecreate);
+        return new RuntimeLevelStore.Definition(generator.key().toString(), generator.args(), spec.dimensionType().location().toString(), spec.worldBorderSize(), runtime.owner(), expiresAt == null ? null : expiresAt.toEpochMilli(), spec.deleteFilesOnExpiry(), autoRecreate, spec.tiedToOwner());
     }
 
     /**
@@ -629,7 +649,8 @@ public final class RuntimeLevels {
                 .generator(ResourceLocation.parse(definition.generator()), definition.args().toArray(String[]::new))
                 .dimensionType(definition.dimensionType())
                 .storage(StorageMode.PERSISTENT)
-                .owner(definition.owner());
+                .owner(definition.owner())
+                .tiedToOwner(definition.tiedToOwner());
         if (definition.worldBorderSize() != null) {
             builder.worldBorder(definition.worldBorderSize());
         }
@@ -646,8 +667,8 @@ public final class RuntimeLevels {
      * Creates the persistent levels of the store again. Atlantis calls this when the server has started, on the
      * server thread before the first tick, so that players who log in find their level. A level whose generator or
      * dimension type is missing, or that fails for another reason, is skipped and its definition and files are kept.
-     * A level that expired while the server was stopped is not created, and its definition is removed. A definition
-     * whose key cannot be used is logged and kept.
+     * A level that expired while the server was stopped is not created, and its definition is removed, also if its
+     * Tine creates it. A definition whose key cannot be used is logged and kept.
      *
      * @param server the server that started
      */
@@ -660,9 +681,6 @@ public final class RuntimeLevels {
         var recreated = 0;
         for (var entry : current.definitions().entrySet()) {
             var definition = entry.getValue();
-            if (!definition.autoRecreate()) {
-                continue;
-            }
             var location = ResourceLocation.tryParse(entry.getKey());
             if (location == null || !RuntimeLevels.isValidKey(location)) {
                 AtlantisLogger.error("The stored runtime level {} has a key that is not valid. It is skipped, and its definition is kept.", entry.getKey());
@@ -676,6 +694,9 @@ public final class RuntimeLevels {
                 if (definition.deleteFilesOnExpiry()) {
                     RuntimeLevels.moveToTrash(server, key, server.storageSource.getDimensionPath(key));
                 }
+                continue;
+            }
+            if (!definition.autoRecreate()) {
                 continue;
             }
             try {
@@ -706,6 +727,7 @@ public final class RuntimeLevels {
         if (LEVELS.putIfAbsent(spec.key(), runtime) != null) {
             throw new RuntimeLevelException(RuntimeLevelException.Reason.BUSY, "Another operation for " + spec.key().location() + " is in progress");
         }
+        RuntimeLevels.inheritStoredExpiry(runtime, prepared);
         var future = new CompletableFuture<RuntimeLevel>();
         try {
             RuntimeLevels.prepareFiles(server, runtime, prepared);
