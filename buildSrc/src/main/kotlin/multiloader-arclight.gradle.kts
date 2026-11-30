@@ -4,6 +4,8 @@ import java.net.URI
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Base64
 import java.util.zip.ZipFile
 
 /**
@@ -137,18 +139,29 @@ val prepareArclightServer = tasks.register("prepareArclightServer") {
         seedArclightInstaller(arclightJar.get().asFile, runDir, arclightLoader)
 
         runDir.resolve("eula.txt").writeText("eula=true\n")
-        val properties = runDir.resolve("server.properties")
-        if (!properties.exists()) {
-            properties.writeText(
-                """
-                online-mode=false
-                enable-rcon=true
-                rcon.port=25575
-                rcon.password=atlantis
-                motd=Atlantis Arclight ($arclightLoader)
-                """.trimIndent() + "\n"
-            )
+        val passwordFile = runDir.resolve("rcon.password")
+        if (!passwordFile.isFile) {
+            val bytes = ByteArray(18).also { SecureRandom().nextBytes(it) }
+            passwordFile.writeText(Base64.getUrlEncoder().withoutPadding().encodeToString(bytes))
         }
+        val properties = runDir.resolve("server.properties")
+        val values = linkedMapOf(
+            "online-mode" to "false",
+            "server-ip" to "127.0.0.1",
+            "enable-rcon" to "true",
+            "rcon.port" to "25575",
+            "rcon.password" to passwordFile.readText().trim(),
+            "motd" to "Atlantis Arclight ($arclightLoader)"
+        )
+        val lines = if (properties.exists()) properties.readLines().toMutableList() else mutableListOf()
+        for ((key, value) in values) {
+            val index = lines.indexOfFirst { it.substringBefore('=').trim() == key }
+            when {
+                index < 0 -> lines.add("$key=$value")
+                key == "server-ip" || key == "rcon.password" -> lines[index] = "$key=$value"
+            }
+        }
+        properties.writeText(lines.joinToString("\n") + "\n")
     }
 }
 
