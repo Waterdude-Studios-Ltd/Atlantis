@@ -182,6 +182,16 @@ public final class OccasionManager {
     }
 
     /**
+     * Forgets every occasion and member. Atlantis calls this when the server stops, so that the occasions of one world
+     * do not run in the next one.
+     */
+    public static void onServerStopped() {
+        OCCASIONS.clear();
+        UUID_MAP.clear();
+        PLAYER_MAP.clear();
+    }
+
+    /**
      * Unregisters the occasion and removes the player mapping of each of its members.
      *
      * @param occasion the occasion to remove
