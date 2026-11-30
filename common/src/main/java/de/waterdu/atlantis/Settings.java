@@ -1334,9 +1334,13 @@ public class Settings implements Configuration {
         ;
 
         /**
-         * @return {@code true} if the config's cached player data is evicted when players join and leave
+         * @return {@code true} if the config's cached player data is evicted when players join and leave. Never for a
+         *     storage that cannot read evicted data back.
          */
         public boolean passes(Config<?> config) {
+            if (!config.storage().canReadBack()) {
+                return false;
+            }
             return switch (this) {
                 case ALWAYS -> true;
                 case DATABASE -> config.storage() instanceof Database;

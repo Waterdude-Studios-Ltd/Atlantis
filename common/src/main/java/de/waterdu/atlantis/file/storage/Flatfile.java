@@ -45,6 +45,7 @@ public class Flatfile implements Storage {
     private static final String BACKUP_EXT = ".backup";
     private static final String TEMP_EXT = ".temp";
     private static final Map<String, ReentrantLock> FILE_LOCKS = new ConcurrentHashMap<>();
+    private static final StorageTasks.Sequencer SEQUENCER = new StorageTasks.Sequencer();
 
     private File file;
     private File jsonFile = null;
@@ -139,12 +140,13 @@ public class Flatfile implements Storage {
         if (config.container().isData()) {
             this.writeAll(config, result);
         } else {
+            var ticket = StorageTasks.Sequencer.ticket();
             var json = StorageTasks.snapshot(() -> AonCommenter.comment(config, config.gson().toJson(config.container().get()), config.classes().getConfigurationClass()), config.name());
             if (json == null) {
                 result.complete(false);
                 return result;
             }
-            Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "save " + config.name(), () -> this.writeSingle(config, json, result)));
+            Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "save " + config.name(), () -> this.writeSingle(config, json, ticket, result)));
         }
         return result;
     }
@@ -164,13 +166,14 @@ public class Flatfile implements Storage {
             if (out != null) {
                 var write = new CompletableFuture<Boolean>();
                 writes.add(write);
+                var ticket = StorageTasks.Sequencer.ticket();
                 var json = StorageTasks.snapshot(() -> config.gson().toJson(out), "an instance of " + config.name());
                 if (json == null) {
                     write.complete(false);
                     continue;
                 }
                 Atlantis.THREAD_POOL.schedule(StorageTasks.guarded(write, false, "save an instance of " + config.name(), () ->
-                        this.writeJson(config, out, json).whenComplete((written, err) -> write.complete(Boolean.TRUE.equals(written)))
+                        this.writeJson(config, out, json, ticket).whenComplete((written, err) -> write.complete(Boolean.TRUE.equals(written)))
                 ), delay);
                 delay += Settings.get().getDataSaveDelay();
             }
@@ -190,16 +193,24 @@ public class Flatfile implements Storage {
     /**
      * Writes the configuration to a new temporary file, with comments for AON configs, then moves it over the file of
      * the configuration. A failed write keeps the old file. If the last read of an AON config came from its old JSON
-     * file, it deletes the JSON file after the write.
+     * file, it deletes the JSON file after the write. A write of an older snapshot than the last write is skipped.
      *
      * @param config the config to write
-     * @param result completes with {@code true} if the write was successful
+     * @param json the serialized configuration
+     * @param ticket the ticket from {@link StorageTasks.Sequencer#ticket()}, taken before the snapshot
+     * @param result completes with {@code true} if the write was successful or skipped
      * @param <T> the configuration type
      */
-    private <T extends Configuration> void writeSingle(Config<T> config, String json, CompletableFuture<Boolean> result) {
+    private <T extends Configuration> void writeSingle(Config<T> config, String json, long ticket, CompletableFuture<Boolean> result) {
         var lock = Flatfile.lockOf(this.file);
         lock.lock();
         try {
+            var key = this.file.getAbsolutePath();
+            if (SEQUENCER.isStale(key, ticket)) {
+                AtlantisLogger.debug("Skipped an old snapshot of {}, a newer one is already saved", config.name());
+                result.complete(true);
+                return;
+            }
             var isNew = !this.file.exists();
             var temp = Flatfile.writeTemp(this.file, json);
             if (!Flatfile.replace(temp, this.file)) {
@@ -217,6 +228,7 @@ public class Flatfile implements Storage {
                     AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Deleted old JSON file of {}", config.name());
                 }
             }
+            SEQUENCER.record(key, ticket);
             AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully saved {}", config.name());
             config.remapLang();
             result.complete(true);
@@ -231,8 +243,9 @@ public class Flatfile implements Storage {
     /**
      * Serializes the data instance on the calling thread, then writes it to a new temporary file on
      * {@link Atlantis#THREAD_POOL} and moves it over the file of the instance. Writes of the same file wait for each
-     * other, so they cannot change or delete the temporary file of another write. After a {@link #delete}, it does
-     * not write the instance again unless the instance is back in memory.
+     * other, so they cannot change or delete the temporary file of another write. A write of an older snapshot than
+     * the last write or delete of the file is skipped. After a {@link #delete}, it does not write the instance again
+     * unless the instance is back in memory.
      *
      * @param config the config of the data
      * @param data the data instance to write
@@ -244,11 +257,12 @@ public class Flatfile implements Storage {
         if (!this.isServerAlive()) {
             return CompletableFuture.completedFuture(false);
         }
+        var ticket = StorageTasks.Sequencer.ticket();
         var json = StorageTasks.snapshot(() -> config.gson().toJson(data), "an instance of " + config.name());
         if (json == null) {
             return CompletableFuture.completedFuture(false);
         }
-        return this.writeJson(config, data, json);
+        return this.writeJson(config, data, json, ticket);
     }
 
     /**
@@ -258,10 +272,12 @@ public class Flatfile implements Storage {
      * @param config the config of the data
      * @param data the data instance, which gives the file
      * @param json the serialized data instance
+     * @param ticket the ticket from {@link StorageTasks.Sequencer#ticket()}, taken before the snapshot
      * @param <T> the configuration type
-     * @return a future of {@code true} if the write was successful, or of {@code false} if it failed
+     * @return a future of {@code true} if the write was successful or skipped as old, or of {@code false} if it
+     *     failed
      */
-    private <T extends Configuration> CompletableFuture<Boolean> writeJson(Config<T> config, T data, String json) {
+    private <T extends Configuration> CompletableFuture<Boolean> writeJson(Config<T> config, T data, String json, long ticket) {
         var result = new CompletableFuture<Boolean>();
         Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "save an instance of " + config.name(), () -> {
             var output = this.resolveFile(config, data);
@@ -269,6 +285,11 @@ public class Flatfile implements Storage {
             lock.lock();
             try {
                 var path = output.getAbsolutePath();
+                if (SEQUENCER.isStale(path, ticket)) {
+                    AtlantisLogger.debug("Skipped an old snapshot of {} for file {}, a newer one is already saved", config.name(), data.identifier());
+                    result.complete(true);
+                    return;
+                }
                 if (this.deletedFiles.contains(path)) {
                     if (config.uuidDataMap().get(data.uuid()) != data) {
                         AtlantisLogger.debug("Skipped the save of deleted instance of {} for file {}", config.name(), data.identifier());
@@ -286,6 +307,7 @@ public class Flatfile implements Storage {
                 var isNew = !output.exists();
                 var temp = Flatfile.writeTemp(output, json);
                 if (Flatfile.replace(temp, output)) {
+                    SEQUENCER.record(path, ticket);
                     if (isNew) {
                         AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Creating new instance of {} for file {}", config.name(), data.identifier());
                     }
@@ -654,12 +676,9 @@ public class Flatfile implements Storage {
             var lock = Flatfile.lockOf(output);
             lock.lock();
             try {
-                var removed = config.uuidDataMap().remove(data.uuid());
-                config.filenameDataMap().remove(config.filename((Data) data));
-                if (data instanceof NamedData namedData) {
-                    config.nameDataMap().remove(namedData.name());
-                }
+                var removed = config.evict(data.uuid());
                 this.deletedFiles.add(output.getAbsolutePath());
+                SEQUENCER.record(output.getAbsolutePath(), StorageTasks.Sequencer.ticket());
                 this.deleteFile(config, output);
                 result.complete(removed);
             } catch (Exception e) {
@@ -755,10 +774,11 @@ public class Flatfile implements Storage {
     }
 
     /**
-     * Goes through the directory and its subdirectories to remove the data files of instances that are not in
-     * memory. It moves them to the error bin or marks them as invalid. Only files with the data file extension of
-     * the config are removed. Hidden files and temporary files stay. Each removal checks again that no instance in
-     * memory uses the file name.
+     * Goes through the directory and its subdirectories to remove data files that cannot be read, and stale copies of
+     * instances that are in memory under another file name, for example after a rename. It moves them to the error
+     * bin or marks them as invalid. Only files with the data file extension of the config are removed. Hidden files
+     * and temporary files stay. A file that reads but whose instance is not in memory stays, because the instance can
+     * have been evicted. Each removal checks again that no instance in memory uses the file name.
      *
      * @param config the config of the data
      * @param file the directory to clean
@@ -790,7 +810,7 @@ public class Flatfile implements Storage {
                 var name = f.getName();
                 if (f.isFile() && !name.startsWith(".") && name.endsWith(extension) && !loaded.contains(name)) {
                     Atlantis.THREAD_POOL.schedule(() -> {
-                        if (!this.isServerAlive() || !f.isFile() || Flatfile.loadedFileNames(config).contains(name)) {
+                        if (!this.isServerAlive() || !f.isFile() || Flatfile.loadedFileNames(config).contains(name) || !Flatfile.isRemovable(config, f)) {
                             return;
                         }
                         if (useBin ? this.moveToBin(config, f) : this.markAsError(config, f)) {
@@ -804,6 +824,29 @@ public class Flatfile implements Storage {
                 }
             }
         }
+    }
+
+    /**
+     * Checks if the cleanup can remove the file. It can if the file cannot be read, or if it holds an instance whose
+     * UUID is in memory under another file name.
+     *
+     * @param config the config of the data
+     * @param file the data file
+     * @param <T> the configuration type
+     * @return {@code false} if the file reads and its instance is not in memory
+     */
+    private static <T extends Configuration> boolean isRemovable(Config<T> config, File file) {
+        Object read;
+        try (var reader = Files.newBufferedReader(file.toPath(), StandardCharsets.UTF_8)) {
+            read = config.gson().fromJson(reader, config.classes().getConfigurationClass());
+        } catch (Exception e) {
+            return true;
+        }
+        if (!(read instanceof Data data) || data.uuid() == null) {
+            return true;
+        }
+        var loaded = config.uuidDataMap().get(data.uuid());
+        return loaded != null && !config.filename((Data) loaded).equals(file.getName());
     }
 
     /**

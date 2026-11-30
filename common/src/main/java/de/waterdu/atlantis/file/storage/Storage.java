@@ -2,8 +2,6 @@ package de.waterdu.atlantis.file.storage;
 
 import com.google.gson.Gson;
 import de.waterdu.atlantis.AtlantisLogger;
-import de.waterdu.atlantis.Settings;
-import de.waterdu.atlantis.file.AtlantisConfigProxy;
 import de.waterdu.atlantis.file.ClassHolder;
 import de.waterdu.atlantis.file.Config;
 import de.waterdu.atlantis.file.datatypes.Configuration;
@@ -169,7 +167,9 @@ public interface Storage {
 
     /**
      * Gets the player data of the joining player, or creates and saves new data if there is none. If other code put
-     * data for the player in the meantime, it keeps that data. Then it runs the login callback of the config. The eviction setting can first remove old data of the player from memory.
+     * data for the player in the meantime, it keeps that data. Then it runs the login callback of the config. With
+     * {@link Config#login(Player)}, a pending eviction of the data is cancelled, and the eviction setting can first
+     * remove the data from memory if it has no unsaved changes.
      *
      * @param config the config of the player data
      * @param player the player that joins
@@ -177,16 +177,13 @@ public interface Storage {
      */
     @SuppressWarnings("unchecked")
     default <T extends Configuration> void onPlayerJoin(Config<T> config, ServerPlayer player) {
-        if (Settings.get().getPlayerDataEvictionAlgorithm().passes(config)) {
-            config.evict(player);
-        }
-
         var clazz = config.classes().<T>playerDataClass();
         if (clazz == null) {
             return;
         }
+        config.login(player);
 
-        AtlantisConfigProxy.of(config.owner()).get(clazz, player.getUUID()).whenComplete((data, err) -> {
+        config.get(player.getUUID()).whenComplete((data, err) -> {
             if (data == null) {
                 var constructor = config.classes().playerDataConstructor();
                 if (constructor != null) {
@@ -208,45 +205,40 @@ public interface Storage {
     }
 
     /**
-     * Runs the logout callback of the config for the data of the leaving player. It writes the data if it waits for
-     * an asynchronous save. After a successful write, the eviction setting can remove the data from memory. After a
-     * failed write, the data stays in memory and waits for the next asynchronous save.
+     * Runs the logout callback of the config for the data of the leaving player and writes the data, with
+     * {@link Config#logout(ServerPlayer)}. After the write, the eviction setting can remove the data from memory,
+     * unless it is queued for a save again, a save of it waits or runs, or the player joins first. After a failed
+     * write, the data stays in memory and waits for the next asynchronous save.
      *
      * @param config the config of the player data
      * @param player the player that leaves
      * @param <T> the configuration type
      */
     default <T extends Configuration> void onPlayerLeave(Config<T> config, ServerPlayer player) {
-        var clazz = config.classes().<T>playerDataClass();
-        if (clazz == null) {
-            return;
+        if (config.classes().playerDataClass() != null) {
+            config.logout(player);
         }
+    }
 
-        AtlantisConfigProxy.of(config.owner()).get(clazz, player.getUUID()).whenComplete((data, err) -> {
-            if (data != null) {
-                config.classes().invokeLogoutCallback(config, (PlayerData) data, player);
-                if (config.markSaved(data.uuid())) {
-                    try {
-                        this.writeSpecific(config, data).whenComplete((result, err2) -> {
-                            if (Boolean.TRUE.equals(result) && err2 == null) {
-                                if (Settings.get().getPlayerDataEvictionAlgorithm().passes(config)) {
-                                    config.evict(data);
-                                }
-                            } else {
-                                AtlantisLogger.error("Failed to save instance of {} called {} with UUID {} at logout. It stays in memory and waits for the next save.", config.name(), data.identifier(), data.uuid());
-                                config.write(data);
-                            }
-                        });
-                    } catch (InterruptedException e) {
-                        AtlantisLogger.error("Failed to save instance of {} called {} with UUID {}: {}", config.name(), data.identifier(), data.uuid(), e.getMessage());
-                    }
-                } else {
-                    if (Settings.get().getPlayerDataEvictionAlgorithm().passes(config)) {
-                        config.evict(data);
-                    }
-                }
-            }
-        });
+    /**
+     * Checks if a config writes its storage after it reads it, so that the files get new fields and defaults. A
+     * storage that shares its data with other servers returns {@code false}, because the write would replace their
+     * data with this server's defaults.
+     *
+     * @return {@code true} if configs write after a read
+     */
+    default boolean writeAfterRead() {
+        return true;
+    }
+
+    /**
+     * Checks if the storage can read back an instance that was evicted from memory. The eviction setting does not
+     * evict player data from storages that cannot.
+     *
+     * @return {@code true} if a read after an eviction gives back the stored instance
+     */
+    default boolean canReadBack() {
+        return true;
     }
 
     /**

@@ -6,7 +6,11 @@ import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.file.datatypes.Data;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 
 /**
@@ -58,6 +62,61 @@ final class StorageTasks {
             AtlantisLogger.error("Failed to serialize {}: {}", description, e.toString());
             AtlantisLogger.debugBuilder().withThrowable(e).log();
             return null;
+        }
+    }
+
+    /**
+     * Orders the writes of each key, such as a file or a database row. A write takes a ticket with {@link #ticket()}
+     * just before it takes its snapshot. A write whose ticket is older than the last write or delete of its key is
+     * skipped, so a slow write of an old snapshot cannot replace a newer one or bring back deleted data. The caller
+     * holds the lock of the key around {@link #isStale} and {@link #record}.
+     */
+    static final class Sequencer {
+
+        private static final AtomicLong TICKETS = new AtomicLong();
+
+        private final Map<String, Long> latest = new ConcurrentHashMap<>();
+        private final Map<String, ReentrantLock> locks = new ConcurrentHashMap<>();
+
+        /**
+         * Takes the next ticket. Tickets taken later are higher.
+         *
+         * @return the ticket
+         */
+        static long ticket() {
+            return TICKETS.incrementAndGet();
+        }
+
+        /**
+         * Gets the lock of the key. Storages that have no lock of their own for the key use this one.
+         *
+         * @param key the key
+         * @return the lock of the key
+         */
+        ReentrantLock lockOf(String key) {
+            return this.locks.computeIfAbsent(key, unused -> new ReentrantLock());
+        }
+
+        /**
+         * Checks if a newer write or a delete of the key has already happened.
+         *
+         * @param key the key
+         * @param ticket the ticket of the write
+         * @return {@code true} if the write must be skipped
+         */
+        boolean isStale(String key, long ticket) {
+            var last = this.latest.get(key);
+            return last != null && ticket < last;
+        }
+
+        /**
+         * Records a successful write or a delete of the key.
+         *
+         * @param key the key
+         * @param ticket the ticket of the write or delete
+         */
+        void record(String key, long ticket) {
+            this.latest.merge(key, ticket, Math::max);
         }
     }
 

@@ -20,6 +20,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static de.waterdu.atlantis.file.ConfigTestSupport.await;
 import static de.waterdu.atlantis.file.ConfigTestSupport.register;
@@ -61,6 +63,44 @@ class ConfigTest {
         assertThat(config.putIfAbsent(second)).isSameAs(first);
 
         assertThat(config.uuidDataMap().get(first.uuid())).isSameAs(first);
+    }
+
+    /**
+     * Checks that a write after a read does nothing for a storage that does not write after reads, such as Redis.
+     */
+    @Test
+    void writeAfterReadRespectsTheStorage() {
+        var writes = new AtomicInteger();
+        var storage = new Volatile() {
+
+            /**
+             * Counts the write.
+             *
+             * @param config the config to write
+             * @param <T> the configuration type
+             * @return a future of {@code true}
+             */
+            @Override
+            public <T extends Configuration> CompletableFuture<Boolean> write(Config<T> config) {
+                writes.incrementAndGet();
+                return CompletableFuture.completedFuture(true);
+            }
+
+            /**
+             * Returns {@code false}, as Redis does.
+             *
+             * @return {@code false}
+             */
+            @Override
+            public boolean writeAfterRead() {
+                return false;
+            }
+        };
+        var config = register(SampleConfiguration.class, storage);
+
+        assertThat(await(config.writeAfterRead())).isTrue();
+
+        assertThat(writes).hasValue(0);
     }
 
     /**
@@ -184,6 +224,75 @@ class ConfigTest {
             config.put(data);
 
             config.evict(data);
+
+            assertThat(config.all()).isEmpty();
+            assertThat(config.uuidDataMap()).isEmpty();
+            assertThat(config.filenameDataMap()).isEmpty();
+        }
+
+        /**
+         * Checks that a forced put of another instance with the same UUID replaces the old instance in
+         * {@code all()} as well as in the maps.
+         */
+        @Test
+        void forcedPutReplacesTheInstanceEverywhere() {
+            Config<SampleData> config = register(SampleData.class, new Volatile());
+            var uuid = UUID.randomUUID();
+            var first = new SampleData(uuid, 1);
+            var second = new SampleData(uuid, 2);
+            config.put(first);
+
+            config.put(second);
+
+            assertThat(config.all()).singleElement().isSameAs(second);
+            assertThat(config.uuidDataMap().get(uuid)).isSameAs(second);
+            assertThat(config.filenameDataMap().get(config.filename(second))).isSameAs(second);
+        }
+
+        /**
+         * Checks that a forced put of a renamed instance removes the name of the old instance.
+         */
+        @Test
+        void forcedPutOfARenamedInstanceForgetsTheOldName() {
+            Config<SampleNamedData> config = register(SampleNamedData.class, new Volatile());
+            var uuid = UUID.randomUUID();
+            config.put(new SampleNamedData(uuid, "old"));
+
+            config.put(new SampleNamedData(uuid, "new"));
+
+            assertThat(config.nameDataMap()).containsOnlyKeys("new");
+        }
+
+        /**
+         * Checks that eviction of an instance that is no longer in memory keeps the instance that replaced it, for
+         * example the data of a later session.
+         */
+        @Test
+        void evictKeepsANewerInstanceWithTheSameUuid() {
+            Config<SampleData> config = register(SampleData.class, new Volatile());
+            var uuid = UUID.randomUUID();
+            var first = new SampleData(uuid, 1);
+            var second = new SampleData(uuid, 2);
+            config.put(first);
+            config.put(second);
+
+            config.evict(first);
+
+            assertThat(config.now(uuid)).isSameAs(second);
+            assertThat(config.all()).singleElement().isSameAs(second);
+            assertThat(config.filenameDataMap()).containsValue(second);
+        }
+
+        /**
+         * Checks that eviction by UUID removes whichever instance is in memory.
+         */
+        @Test
+        void evictByUuidForgetsTheInstanceInMemory() {
+            Config<SampleData> config = register(SampleData.class, new Volatile());
+            var data = new SampleData(UUID.randomUUID(), 1);
+            config.put(data);
+
+            config.evict(data.uuid());
 
             assertThat(config.all()).isEmpty();
             assertThat(config.uuidDataMap()).isEmpty();

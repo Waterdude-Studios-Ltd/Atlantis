@@ -8,6 +8,7 @@ import de.waterdu.atlantis.file.ConfigFixtures.SampleAon;
 import de.waterdu.atlantis.file.ConfigFixtures.SampleConfiguration;
 import de.waterdu.atlantis.file.ConfigFixtures.SampleData;
 import de.waterdu.atlantis.file.ConfigFixtures.SampleLang;
+import de.waterdu.atlantis.file.ConfigFixtures.SamplePlayerData;
 import de.waterdu.atlantis.file.ConfigFixtures.VolatileConfiguration;
 import de.waterdu.atlantis.file.auto.BasicConfiguration;
 import de.waterdu.atlantis.file.auto.BasicData;
@@ -22,17 +23,27 @@ import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import de.waterdu.atlantis.test.TestModLoader;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.InteractionResult;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static de.waterdu.atlantis.file.ConfigTestSupport.awaitContent;
 import static de.waterdu.atlantis.file.ConfigTestSupport.awaitUntil;
 import static de.waterdu.atlantis.file.ConfigTestSupport.modDir;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * Tests {@link AtlantisConfigFinder}.
@@ -244,6 +255,47 @@ class AtlantisConfigFinderTest {
         AtlantisConfigFinder.init(true);
 
         assertThat(registered).containsExactly(SampleConfiguration.class, SampleConfiguration.class, SampleConfiguration.class);
+    }
+
+    /**
+     * Checks that the teardown of a Tine writes its queued player data at once, without a hand-off to the server
+     * thread, which waits for the teardown.
+     *
+     * @param loader the test mod loader
+     */
+    @Test
+    void unregisteringATineWritesQueuedDataWithoutTheServerThread(TestModLoader loader) {
+        var server = mock(MinecraftServer.class);
+        when(server.isRunning()).thenReturn(true);
+        loader.server(server);
+        var writes = new AtomicInteger();
+        var storage = new Volatile() {
+
+            /**
+             * Counts the write and completes it at once.
+             *
+             * @param config the config of the data
+             * @param data the data instance to write
+             * @param <T> the configuration type
+             * @return a future of {@code true}
+             */
+            @Override
+            public <T extends Configuration> CompletableFuture<Boolean> writeSpecific(Config<T> config, T data) {
+                writes.incrementAndGet();
+                return CompletableFuture.completedFuture(true);
+            }
+        };
+        var config = StorageTestConfigs.registerFor("teardowntine", SamplePlayerData.class, "players", storage);
+        var data = new SamplePlayerData(UUID.randomUUID());
+        config.put(data);
+        config.write(data);
+        var start = System.nanoTime();
+
+        AtlantisConfigFinder.unregisterTine("teardowntine");
+
+        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(5));
+        assertThat(writes).hasValue(1);
+        verify(server, never()).execute(any());
     }
 
     /**

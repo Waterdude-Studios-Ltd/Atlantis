@@ -15,7 +15,6 @@ import de.waterdu.atlantis.file.DatabaseSerializable;
 import de.waterdu.atlantis.file.FieldHolder;
 import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.file.datatypes.Data;
-import de.waterdu.atlantis.file.datatypes.NamedData;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.text.TextUtils;
 import org.jspecify.annotations.Nullable;
@@ -47,6 +46,7 @@ public class Database implements Storage {
 
 
     private final HikariConfig config;
+    private final StorageTasks.Sequencer sequencer = new StorageTasks.Sequencer();
     private HikariDataSource hikari;
     private Schema schema;
     private @Nullable Queries queries;
@@ -303,12 +303,14 @@ public class Database implements Storage {
 
     /**
      * Inserts the data instance into the table, or updates the row if the key already exists. The query and its
-     * values are created on the calling thread, and the query runs on {@link Atlantis#THREAD_POOL}.
+     * values are created on the calling thread, and the query runs on {@link Atlantis#THREAD_POOL}. Writes and deletes
+     * of the same row run one at a time, and a write of an older snapshot than the last write or delete of the row is
+     * skipped.
      *
      * @param config the config of the data
      * @param data the data instance to write
      * @param <T> the configuration type
-     * @return a future of {@code true} if the query was successful
+     * @return a future of {@code true} if the query was successful or the write was skipped as old
      */
     @Override
     public <T extends Configuration> CompletableFuture<Boolean> writeSpecific(Config<T> config, T data) {
@@ -317,23 +319,46 @@ public class Database implements Storage {
             result.complete(false);
             return result;
         }
+        var ticket = StorageTasks.Sequencer.ticket();
         var values = StorageTasks.snapshot(() -> this.queries.values(config, data, this.schema), "an instance of " + config.name());
         if (values == null) {
             result.complete(false);
             return result;
         }
+        var key = Database.rowKey(config, data.uuid());
         Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "save an instance of " + config.name(), () -> {
+            var lock = this.sequencer.lockOf(key);
+            lock.lock();
             try (var connection = this.connection()) {
+                if (this.sequencer.isStale(key, ticket)) {
+                    AtlantisLogger.debug("Skipped an old snapshot of {} for row {}, a newer one or a delete came first", config.name(), data.uuid());
+                    result.complete(true);
+                    return;
+                }
                 try (var stmt = this.prepareStatement(connection, this.queries.insertElement, values)) {
                     stmt.execute();
+                    this.sequencer.record(key, ticket);
                     result.complete(true);
                 }
             } catch (SQLException | IllegalArgumentException e) {
                 AtlantisLogger.error("SQL error in writeSpecific on {}: {}", config.name(), e.getMessage());
                 result.complete(false);
+            } finally {
+                lock.unlock();
             }
         }));
         return result;
+    }
+
+    /**
+     * Gets the key of a row for the write order.
+     *
+     * @param config the config of the data
+     * @param uuid the UUID of the row
+     * @return the key
+     */
+    private static String rowKey(Config<?> config, UUID uuid) {
+        return config.name() + "/" + uuid;
     }
 
     /**
@@ -549,22 +574,22 @@ public class Database implements Storage {
             result.complete(null);
             return result;
         }
+        var key = Database.rowKey(config, uuid);
         Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, null, "delete an instance of " + config.name(), () -> {
+            var lock = this.sequencer.lockOf(key);
+            lock.lock();
             try (var connection = this.connection()) {
                 try (var stmt = this.prepareStatement(connection, this.queries.deleteElementUUID, List.of(uuid.toString()))) {
                     stmt.execute();
-                    T removed = config.uuidDataMap().remove(uuid);
-                    if (removed != null) {
-                        config.filenameDataMap().remove(config.filename((Data) removed));
-                        if (removed instanceof NamedData namedData) {
-                            config.nameDataMap().remove(namedData.name());
-                        }
-                    }
+                    this.sequencer.record(key, StorageTasks.Sequencer.ticket());
+                    T removed = config.evict(uuid);
                     result.complete(removed);
                 }
             } catch (SQLException e) {
                 AtlantisLogger.error("SQL error in deleteFromUUID on {}: {}", config.name(), e.getMessage());
                 result.complete(null);
+            } finally {
+                lock.unlock();
             }
         }));
         return result;
