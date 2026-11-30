@@ -127,6 +127,17 @@ if (is_atlantis) {
             )
         }
     }
+
+    if (providers.gradleProperty("gameTestAgent").map { it != "false" }.getOrElse(false)) {
+        val agentJar = tasks.named<Jar>("agentJar")
+        tasks.withType<JavaExec>().matching { it.name == "runGameTest" || it.name == "runGameTestServer" }.configureEach {
+            dependsOn(agentJar)
+            val agent = agentJar.flatMap { it.archiveFile }
+            jvmArgumentProviders.add(CommandLineArgumentProvider {
+                listOf("-javaagent:" + agent.get().asFile.absolutePath, "-XX:+IgnoreUnrecognizedVMOptions", "-XX:+AllowEnhancedClassRedefinition")
+            })
+        }
+    }
 }
 
 sourceSets.matching { it.name == "gametest" }.configureEach {
