@@ -13,6 +13,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.server.players.ServerOpListEntry;
 
 import java.util.UUID;
 
@@ -20,6 +21,8 @@ import java.util.UUID;
  * Mock players whose connection accepts writes from any thread.
  */
 public final class GameTestPlayers {
+
+    private static final int OPERATOR_LEVEL = 4;
 
     /**
      * Prevents instantiation.
@@ -57,6 +60,19 @@ public final class GameTestPlayers {
         new SynchronizedEmbeddedChannel(connection);
         server.getPlayerList().placeNewPlayer(connection, player, cookie);
         return player;
+    }
+
+    /**
+     * Makes the player an operator of level 4, as on a dedicated server with the default {@code op-permission-level}.
+     * {@code PlayerList.op} cannot be used, because the GameTest server gives operators level 0.
+     *
+     * @param player the player to make an operator
+     */
+    public static void op(ServerPlayer player) {
+        var list = player.server.getPlayerList();
+        var profile = player.getGameProfile();
+        list.getOps().add(new ServerOpListEntry(profile, OPERATOR_LEVEL, list.getOps().canBypassPlayerLimit(profile)));
+        list.sendPlayerPermissionLevel(player);
     }
 
     /**

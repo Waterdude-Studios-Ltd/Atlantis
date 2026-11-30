@@ -502,7 +502,7 @@ public final class ServerUtilsGameTest {
         var operator = GameTestPlayers.mock(helper);
         var player = GameTestPlayers.mock(helper);
         var list = helper.getLevel().getServer().getPlayerList();
-        list.op(operator.getGameProfile());
+        GameTestPlayers.op(operator);
         try {
             GameTestConnections.sent(operator);
             GameTestConnections.sent(player);

@@ -164,7 +164,7 @@ public final class PermissionsGameTest {
     private static void op(GameTestHelper helper, ServerPlayer player, boolean op) {
         var list = helper.getLevel().getServer().getPlayerList();
         if (op) {
-            list.op(player.getGameProfile());
+            GameTestPlayers.op(player);
         } else {
             list.deop(player.getGameProfile());
         }

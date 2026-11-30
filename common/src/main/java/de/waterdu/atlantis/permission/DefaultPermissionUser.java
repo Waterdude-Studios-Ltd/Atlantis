@@ -34,4 +34,16 @@ public enum DefaultPermissionUser {
     public boolean test(@Nullable ServerPlayer player) {
         return this.test.test(player);
     }
+
+    /**
+     * Checks if the player has the node by default, for a group with a permission level. An operator needs at least
+     * that level, from the operator list.
+     *
+     * @param player the player to check, or {@code null} for an offline check
+     * @param permissionLevel the permission level of the group
+     * @return {@code true} if the player has the node
+     */
+    public boolean test(@Nullable ServerPlayer player, int permissionLevel) {
+        return this == OP ? Permissions.isOperator(player, permissionLevel) : this.test(player);
+    }
 }

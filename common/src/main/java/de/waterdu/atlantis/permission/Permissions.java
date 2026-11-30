@@ -120,6 +120,18 @@ public final class Permissions {
      *     when no server runs or the player is {@code null}.
      */
     public static boolean isOperator(@Nullable Player player) {
+        return Permissions.isOperator(player, 1);
+    }
+
+    /**
+     * Checks if the player is an operator with at least the permission level.
+     *
+     * @param player the player
+     * @param permissionLevel the lowest operator level that counts
+     * @return {@code true} if the player is on the operator list with at least the level, or is in creative mode in
+     *     singleplayer. {@code false} when no server runs or the player is {@code null}.
+     */
+    public static boolean isOperator(@Nullable Player player, int permissionLevel) {
         if (player == null) {
             return false;
         }
@@ -128,7 +140,8 @@ public final class Permissions {
         if (list == null) {
             return false;
         }
-        return list.getOps().get(player.getGameProfile()) != null || (server != null && server.isSingleplayer() && player.isCreative());
+        var entry = list.getOps().get(player.getGameProfile());
+        return (entry != null && entry.getLevel() >= permissionLevel) || (server != null && server.isSingleplayer() && player.isCreative());
     }
 
     /**
