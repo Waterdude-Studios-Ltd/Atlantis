@@ -5,6 +5,7 @@ import de.waterdu.atlantis.mod.object.ModObjectKey;
 import de.waterdu.atlantis.mod.wrapper.modloader.permission.UPermissionNode;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.server.permission.PermissionAPI;
+import net.neoforged.neoforge.server.permission.exceptions.UnregisteredPermissionException;
 import net.neoforged.neoforge.server.permission.nodes.PermissionNode;
 
 /**
@@ -34,13 +35,19 @@ public class NeoForgePermissionNode<Type> extends UPermissionNode<PermissionNode
     }
 
     /**
-     * Gets the value of the node for the player from {@link PermissionAPI}.
+     * Gets the value of the node for the player from {@link PermissionAPI}. A node that was made after the permission
+     * nodes were registered, for example by a Tine that loaded later, is not known to {@link PermissionAPI}, so its
+     * default resolver gives the value.
      *
      * @param player the player
      * @return the value of the node for the player
      */
     @Override
     public Type get(ServerPlayer player) {
-        return PermissionAPI.getPermission(player, this.dereference());
+        try {
+            return PermissionAPI.getPermission(player, this.dereference());
+        } catch (UnregisteredPermissionException e) {
+            return this.dereference().getDefaultResolver().resolve(player, player.getUUID());
+        }
     }
 }
