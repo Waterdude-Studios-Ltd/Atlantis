@@ -183,4 +183,14 @@ class RangeTest {
         assertThatThrownBy(() -> this.gson.fromJson("\"5\"", Range.TypeAdapter.INTEGER.type())).isInstanceOf(JsonParseException.class);
         assertThatThrownBy(() -> this.gson.fromJson("\"1-2-3\"", Range.TypeAdapter.INTEGER.type())).isInstanceOf(JsonParseException.class);
     }
+
+    /**
+     * Checks that the steps end at a maximum of {@link Long#MAX_VALUE}.
+     */
+    @Test
+    void forEachEndsAtTheLargestLong() {
+        var values = Range.longRange(Long.MAX_VALUE - 2, Long.MAX_VALUE).toList(value -> value);
+
+        assertThat(values).containsExactly(Long.MAX_VALUE - 2, Long.MAX_VALUE - 1, Long.MAX_VALUE);
+    }
 }
