@@ -308,6 +308,22 @@ public final class TineMixinReloader {
     }
 
     /**
+     * Checks if Mixin has seen a config with the name. Mixin keeps every name that it registered, also of configs that
+     * failed later, and refuses to register a name again.
+     *
+     * @param name the name of the config
+     * @return {@code true} if the name cannot be used for a new config
+     */
+    public static boolean isNameUsed(String name) {
+        for (var config : Mixins.getConfigs()) {
+            if (config.getName().equals(name)) {
+                return true;
+            }
+        }
+        return TineMixinReloader.access().findConfig(name).isPresent();
+    }
+
+    /**
      * Creates the name of a generation of a mixin config, for example {@code example.mixins.json@3}.
      *
      * @param config the resource name of the config in the Tine
@@ -704,6 +720,32 @@ public final class TineMixinReloader {
          */
         public void discard() {
             this.undo.run();
+        }
+
+        /**
+         * Undoes an applied change: restores the state of Mixin before the change, then builds the targets again and
+         * redefines them, so that they lose the changed mixins.
+         *
+         * @param retransformTarget builds the bytes of a loaded target with the current mixins
+         * @throws IllegalStateException if a target cannot be built or the JVM refuses the redefinition
+         */
+        public void revert(Function<String, byte[]> retransformTarget) {
+            this.undo.run();
+            if (this.targets.isEmpty()) {
+                return;
+            }
+
+            var names = new ArrayList<String>(this.targets.size());
+            this.targets.keySet().forEach(type -> names.add(type.getName()));
+            var bytes = TineMixinReloader.build(names, retransformTarget);
+            var instrumentation = TridentInstrumentation.get().orElseThrow(() -> new IllegalStateException("The Atlantis agent is not loaded, " + RESTART_REQUIRED));
+            var definitions = new ArrayList<ClassDefinition>(bytes.size());
+            bytes.forEach((type, value) -> definitions.add(new ClassDefinition(type, value)));
+            try {
+                instrumentation.redefineClasses(definitions.toArray(ClassDefinition[]::new));
+            } catch (Throwable e) {
+                throw TineMixinReloader.failure("The JVM refused to restore the targets of mixin config " + this.config, e);
+            }
         }
     }
 

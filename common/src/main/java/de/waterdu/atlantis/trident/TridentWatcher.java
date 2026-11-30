@@ -19,7 +19,9 @@ import java.nio.file.WatchKey;
 import java.nio.file.WatchService;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -291,17 +293,33 @@ public final class TridentWatcher {
             devChanged = false;
         }
 
+        var changed = new LinkedHashMap<String, TineContainer>();
+        var sources = new HashMap<String, String>();
         for (var jar : jars) {
             var tine = TridentWatcher.tineOfJar(jar);
             var exists = Files.isRegularFile(jar);
             if (tine.isPresent() && exists) {
-                TridentWatcher.changed(tine.get(), jar.getFileName().toString());
+                changed.put(tine.get().id(), tine.get());
+                sources.put(tine.get().id(), jar.getFileName().toString());
             } else if (tine.isPresent()) {
-                TridentLogger.info("Jar {} of Tine {} was removed. Run '/atlantis trident unload {}' to remove the Tine.", jar.getFileName(), tine.get().id(), tine.get().id());
+                var replacement = Trident.findJar(tine.get().id());
+                if (replacement.isPresent()) {
+                    changed.put(tine.get().id(), tine.get());
+                    sources.put(tine.get().id(), jar.getFileName() + " -> " + replacement.get().getFileName());
+                } else {
+                    TridentLogger.info("Jar {} of Tine {} was removed. Run '/atlantis trident unload {}' to remove the Tine.", jar.getFileName(), tine.get().id(), tine.get().id());
+                }
             } else if (exists) {
-                TridentWatcher.added(jar);
+                var loaded = Trident.idOfJar(jar).flatMap(Trident::container);
+                if (loaded.isPresent()) {
+                    changed.put(loaded.get().id(), loaded.get());
+                    sources.putIfAbsent(loaded.get().id(), "new jar " + jar.getFileName());
+                } else {
+                    TridentWatcher.added(jar);
+                }
             }
         }
+        changed.forEach((id, tine) -> TridentWatcher.changed(tine, sources.get(id)));
 
         if (dev) {
             var tine = TridentWatcher.devTine();

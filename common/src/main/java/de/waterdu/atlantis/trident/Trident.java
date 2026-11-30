@@ -17,6 +17,7 @@ import java.io.UncheckedIOException;
 import java.lang.annotation.Annotation;
 import java.net.MalformedURLException;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -36,6 +37,7 @@ import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.zip.ZipFile;
 
 /**
  * Atlantis has NeoForge and Fabric proxies. Thus, mods that depend on Atlantis do not strictly need to know about
@@ -469,6 +471,44 @@ public final class Trident {
                     TridentLogger.error("Failed to load main class " + mainClass + " of Tine " + tine.id(), e);
                 }
             });
+        }
+    }
+
+    /**
+     * Finds the jar in the Tine folder whose {@code tine.json} has the ID, for example after the jar of a loaded Tine
+     * was replaced by a jar with another file name.
+     *
+     * @param id the ID of the Tine
+     * @return the jar, or an empty optional if no jar or more than one jar has the ID
+     */
+    public static Optional<Path> findJar(String id) {
+        var found = new ArrayList<Path>();
+        for (var jar : Trident.jars(Trident.requireHost().configDir().resolve(DIRECTORY))) {
+            if (Trident.idOfJar(jar).filter(id::equals).isPresent()) {
+                found.add(jar);
+            }
+        }
+        return found.size() == 1 ? Optional.of(found.getFirst()) : Optional.empty();
+    }
+
+    /**
+     * Reads the ID from the {@code tine.json} of a jar, without scanning or loading it.
+     *
+     * @param jar the jar
+     * @return the ID, or an empty optional if the jar has no valid {@code tine.json}
+     */
+    public static Optional<String> idOfJar(Path jar) {
+        try (var zip = new ZipFile(jar.toFile())) {
+            var entry = zip.getEntry(TineMetadata.FILE_NAME);
+            if (entry == null) {
+                return Optional.empty();
+            }
+            try (var input = zip.getInputStream(entry)) {
+                return Optional.of(TineMetadata.parse(new String(input.readAllBytes(), StandardCharsets.UTF_8)).id());
+            }
+        } catch (IOException | RuntimeException e) {
+            TridentLogger.debug("Failed to read the ID of {}: {}", jar.getFileName(), e.toString());
+            return Optional.empty();
         }
     }
 
