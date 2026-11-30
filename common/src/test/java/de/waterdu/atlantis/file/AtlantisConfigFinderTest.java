@@ -13,6 +13,7 @@ import de.waterdu.atlantis.file.auto.BasicConfiguration;
 import de.waterdu.atlantis.file.auto.BasicData;
 import de.waterdu.atlantis.file.auto.FileBackedObject;
 import de.waterdu.atlantis.file.auto.I18nFile;
+import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.file.storage.Flatfile;
 import de.waterdu.atlantis.file.storage.Volatile;
 import de.waterdu.atlantis.mod.Mods;
@@ -218,6 +219,31 @@ class AtlantisConfigFinderTest {
         AtlantisConfigFinder.restoreFromBackup();
         AtlantisConfigFinder.init(true);
         assertThat(registered).containsExactly(SampleConfiguration.class, SampleConfiguration.class);
+    }
+
+    /**
+     * Checks that a class that is registered again, as {@code forcedImmediate} does, is not added a second time, and
+     * that the backup keeps one entry for it.
+     *
+     * @param loader the test mod loader
+     */
+    @Test
+    void registeringAFoundClassAgainDoesNotDuplicateIt(TestModLoader loader) {
+        loader.annotated(BasicConfiguration.class, SampleConfiguration.class);
+        var registered = recordRegistrations();
+        var annotation = SampleConfiguration.class.getAnnotation(BasicConfiguration.class);
+        Bootstrapper.bootstrap(loader);
+        AtlantisConfigFinder.find();
+
+        AtlantisConfigFinder.tryRegister(annotation, SampleConfiguration.class);
+        AtlantisConfigFinder.init(true);
+        AtlantisConfigFinder.restoreFromBackup();
+        AtlantisConfigFinder.tryRegister(annotation, SampleConfiguration.class);
+        AtlantisConfigFinder.init(true);
+        AtlantisConfigFinder.restoreFromBackup();
+        AtlantisConfigFinder.init(true);
+
+        assertThat(registered).containsExactly(SampleConfiguration.class, SampleConfiguration.class, SampleConfiguration.class);
     }
 
     /**
