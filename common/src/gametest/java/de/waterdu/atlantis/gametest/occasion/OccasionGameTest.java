@@ -337,6 +337,28 @@ public final class OccasionGameTest {
     }
 
     /**
+     * Checks that leaving one occasion keeps the record of a second occasion of the player.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void leavingOneOccasionKeepsTheOther(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var reference = PlayerReference.get(player);
+        var first = Occasion.builder().recoveryPosition(position(helper, new BlockPos(1, 2, 1))).newMoment().build().build();
+        var second = Occasion.builder().recoveryPosition(position(helper, new BlockPos(1, 2, 1))).newMoment().build().build();
+        first.addMembers(player);
+        second.addMembers(player);
+
+        first.removeMember(player);
+
+        helper.assertTrue(OccasionManager.getFor(reference) == second, "the record of the second occasion was lost");
+        second.complete();
+        first.complete();
+        helper.succeed();
+    }
+
+    /**
      * Creates a level position at the center of a block in the test structure.
      *
      * @param helper the GameTest helper
