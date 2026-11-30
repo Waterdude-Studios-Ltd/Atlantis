@@ -123,7 +123,10 @@ public final class BattleSettings {
 
     /**
      * Seconds that the players have to select their team in the mod's team selection screen, or {@link #NONE} to skip
-     * the screen.
+     * the screen. Pixelmon gets the time in its {@code TEAM_SELECT} battle context; whether its client shows a timer
+     * depends on Pixelmon, so on Pixelmon treat a value above 0 mainly as turning the screen on.
+     *
+     * @return the time in seconds, or {@link #NONE}
      */
     public int teamSelectTime() {
         return this.teamSelectTime;
