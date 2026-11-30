@@ -10,6 +10,8 @@ import de.waterdu.atlantis.util.java.collection.UnaryMap;
 import de.waterdu.atlantis.util.java.collection.UnaryPair;
 import de.waterdu.atlantis.util.text.TextUtils;
 
+import java.util.regex.Pattern;
+
 /**
  * Converts Pokémon spec strings to JSON objects and back. Each spec part becomes one key, and the first part is stored
  * under {@code species}.
@@ -52,19 +54,24 @@ public class PokemonSpecificationSerializer {
     }
 
     /**
-     * Converts a spec string to a JSON object. The first part is the species, and its name is looked up with the
-     * Pokémon delegate. A part without a value becomes {@code true}, or {@code false} if it starts with {@code !}.
+     * Converts a spec string to a JSON object. If the first part is the name of a species, it is written as the ID of
+     * the species, which has no spaces. Each other part is split at its first delimiter only. A part without a value
+     * becomes {@code true}, or {@code false} if it starts with {@code !}. An empty spec gives an empty object.
      *
      * @param spec the spec string, with parts separated by spaces
      * @return the JSON object
      */
     public static JsonObject serialize(String spec) {
-        var split = spec.split(" ");
+        var trimmed = spec.trim();
+        if (trimmed.isEmpty()) {
+            return new JsonObject();
+        }
+        var split = trimmed.split(" +");
         var map = UnaryMap.<String>create(split.length);
         for (var i = 0; i < split.length; i++) {
-            var pair = split[i].split(delimiter());
-            if (i == 0) {
-                map.put(SPECIES_SPEC, Mods.pokemon().species(pair[0]).name());
+            var pair = split[i].split(Pattern.quote(delimiter()), 2);
+            if (i == 0 && pair.length == 1 && Mods.pokemon().hasSpecies(pair[0])) {
+                map.put(SPECIES_SPEC, Mods.pokemon().species(pair[0]).id());
             } else {
                 map.put(pair[0], pair.length == 1 ? "" : pair[1]);
             }

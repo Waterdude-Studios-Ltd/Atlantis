@@ -36,7 +36,7 @@ class PokemonSpecificationSerializerTest {
         var json = PokemonSpecificationSerializer.serialize("pikachu shiny !egg lvl:5 iv:0.5 ability:static");
 
         assertThat(json).isEqualTo(JsonParser.parseString("""
-                {"species": "Pikachu", "shiny": true, "egg": false, "lvl": 5, "iv": 0.5, "ability": "static"}
+                {"species": "pikachu", "shiny": true, "egg": false, "lvl": 5, "iv": 0.5, "ability": "static"}
                 """));
     }
 
@@ -48,15 +48,25 @@ class PokemonSpecificationSerializerTest {
         var json = PokemonSpecificationSerializer.serialize("pikachu lvl:5");
 
         assertThat(json.get("lvl").toString()).isEqualTo("5");
-        assertThat(PokemonSpecificationSerializer.deserialize(json).originalSpec()).isEqualTo("Pikachu lvl:5");
+        assertThat(PokemonSpecificationSerializer.deserialize(json).originalSpec()).isEqualTo("pikachu lvl:5");
     }
 
     /**
-     * Checks that the serializer gets the species name from the Pokémon delegate.
+     * Checks that the serializer writes the species as its ID from the Pokémon delegate, which has no spaces, so the
+     * spec reads back as one part.
      */
     @Test
-    void speciesIsNormalisedThroughTheDelegate() {
-        assertThat(PokemonSpecificationSerializer.serialize("PIKACHU").get("species").getAsString()).isEqualTo("Pikachu");
+    void speciesIsWrittenAsItsId() {
+        assertThat(PokemonSpecificationSerializer.serialize("PIKACHU").get("species").getAsString()).isEqualTo("pikachu");
+    }
+
+    /**
+     * Checks that an empty spec gives an empty object, and that a value with the delimiter keeps the rest of it.
+     */
+    @Test
+    void emptySpecsStayEmptyAndValuesKeepTheirDelimiters() {
+        assertThat(PokemonSpecificationSerializer.serialize(" ").size()).isZero();
+        assertThat(PokemonSpecificationSerializer.serialize("pikachu helditem:minecraft:apple").get("helditem").getAsString()).isEqualTo("minecraft:apple");
     }
 
     /**
