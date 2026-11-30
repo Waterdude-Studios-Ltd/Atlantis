@@ -118,6 +118,23 @@ class ConfigurableTest {
     }
 
     /**
+     * Checks that a value read from JSON is written back unchanged, even when it cannot be resolved now, for example
+     * the ID of an item of a mod that is not installed. The serializer is not called, so it cannot write a fallback
+     * value or fail on a missing value.
+     */
+    @Test
+    void aValueReadFromJsonIsWrittenBackUnchanged() {
+        var builder = new GsonBuilder();
+        Configurable.registerContext(builder, String.class, (json, context) -> null, (src, context) -> new JsonPrimitive(src.toLowerCase()));
+        var gson = builder.create();
+
+        Configurable<String> parsed = gson.fromJson("\"othermod:missing_item\"", configurableOf(String.class));
+
+        assertThat(parsed.get()).isNull();
+        assertThat(gson.toJson(parsed, configurableOf(String.class))).isEqualTo("\"othermod:missing_item\"");
+    }
+
+    /**
      * Checks that a custom deserializer runs only once, on the first get, and that the custom serializer writes the
      * value.
      */
