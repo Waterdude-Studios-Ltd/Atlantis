@@ -7,18 +7,18 @@ import com.google.gson.JsonParseException;
 import com.google.gson.JsonPrimitive;
 import com.google.gson.JsonSerializationContext;
 import com.google.gson.JsonSerializer;
-import de.waterdu.atlantis.util.java.interfaces.Lazy;
 
 import java.lang.reflect.Type;
 import java.text.DecimalFormat;
 
 /**
- * Holds a decimal pattern and the {@link DecimalFormat} for it. The format is created on first use.
+ * Holds a decimal pattern and the {@link DecimalFormat} for it. Each thread gets its own format on first use, because
+ * {@link DecimalFormat} is not thread-safe.
  */
 public class DecimalPattern {
 
     private final String pattern;
-    private final Lazy<DecimalFormat> formatter;
+    private final ThreadLocal<DecimalFormat> formatter;
 
     /**
      * Creates a pattern.
@@ -27,7 +27,7 @@ public class DecimalPattern {
      */
     private DecimalPattern(String pattern) {
         this.pattern = pattern;
-        this.formatter = Lazy.of(() -> new DecimalFormat(pattern));
+        this.formatter = ThreadLocal.withInitial(() -> new DecimalFormat(pattern));
     }
 
     /**
@@ -61,7 +61,8 @@ public class DecimalPattern {
     }
 
     /**
-     * @return the formatter that {@link #format(double)} uses. It is shared, so do not modify it.
+     * @return the formatter that {@link #format(double)} uses on this thread. Do not modify it or give it to another
+     *     thread.
      */
     public DecimalFormat formatter() {
         return this.formatter.get();
