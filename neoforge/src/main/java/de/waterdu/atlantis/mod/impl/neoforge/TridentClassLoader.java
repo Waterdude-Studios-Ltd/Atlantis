@@ -40,6 +40,7 @@ public final class TridentClassLoader extends ClassLoader {
     private final Object lock = new Object();
     private final Map<Path, ProtectionDomain> domains = new ConcurrentHashMap<>();
     private volatile Map<String, TineSource> sources = Map.of();
+    private volatile boolean fallbackInstalled;
 
     /**
      * Creates the loader. Use {@link #install}.
@@ -77,6 +78,7 @@ public final class TridentClassLoader extends ClassLoader {
                 loader = new TridentClassLoader(parent);
                 if (parent instanceof ModuleClassLoader moduleClassLoader) {
                     moduleClassLoader.setFallbackClassLoader(new Fallback(loader, Launcher.class.getClassLoader()));
+                    loader.fallbackInstalled = true;
                 } else {
                     TridentLogger.warn("Atlantis was not loaded by a module classloader, other mods won't be able to resolve Tine classes");
                 }
@@ -134,6 +136,25 @@ public final class TridentClassLoader extends ClassLoader {
             }
             this.sources = Collections.unmodifiableMap(updated);
         }
+    }
+
+    /**
+     * Loads a class. When this loader is the fallback of the module class loader, it asks the module class loader
+     * without taking its own lock. The module class loader asks the fallback for Tine classes, which takes the lock of
+     * this loader, so every thread takes the locks in the same order and two threads that load the same Tine class
+     * cannot deadlock.
+     *
+     * @param name the binary name of the class
+     * @param resolve {@code true} to link the class
+     * @return the loaded class
+     * @throws ClassNotFoundException if no loader has the class
+     */
+    @Override
+    protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+        if (this.fallbackInstalled) {
+            return this.getParent().loadClass(name);
+        }
+        return super.loadClass(name, resolve);
     }
 
     /**
