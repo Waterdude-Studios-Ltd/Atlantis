@@ -182,6 +182,53 @@ class EconomyDelegateTest {
     }
 
     /**
+     * Checks that a transfer gives the money back to the source when the deposit throws.
+     */
+    @Test
+    void throwingDepositIsRefunded() {
+        this.economy.balances.put(this.source, BigDecimal.valueOf(100));
+        this.economy.throwingDeposits.add(this.destination);
+
+        var result = this.economy.transfer(this.source, this.destination, BigDecimal.valueOf(30)).join();
+
+        assertThat(result).isInstanceOf(Transaction.Result.Failure.class);
+        assertThat(this.economy.balance(this.source).join()).isEqualByComparingTo("100");
+        assertThat(result.transactions()).containsExactly(
+                new Transaction(this.source, BigDecimal.valueOf(-30)),
+                new Transaction(this.source, BigDecimal.valueOf(30))
+        );
+    }
+
+    /**
+     * Checks that a transfer gives the money back to the source when the deposit completes exceptionally.
+     */
+    @Test
+    void exceptionalDepositIsRefunded() {
+        this.economy.balances.put(this.source, BigDecimal.valueOf(100));
+        this.economy.failingDeposits.add(this.destination);
+
+        var result = this.economy.transfer(this.source, this.destination, BigDecimal.valueOf(30)).join();
+
+        assertThat(result).isInstanceOf(Transaction.Result.Failure.class);
+        assertThat(this.economy.balance(this.source).join()).isEqualByComparingTo("100");
+    }
+
+    /**
+     * Checks that a transfer whose deposit and refund both throw still completes with a failure.
+     */
+    @Test
+    void aThrowingRefundGivesAFailure() {
+        this.economy.balances.put(this.source, BigDecimal.valueOf(100));
+        this.economy.throwingDeposits.add(this.destination);
+        this.economy.throwingDeposits.add(this.source);
+
+        var result = this.economy.transfer(this.source, this.destination, BigDecimal.valueOf(30)).join();
+
+        assertThat(result).isInstanceOf(Transaction.Result.Failure.class);
+        assertThat(result.transactions()).containsExactly(new Transaction(this.source, BigDecimal.valueOf(-30)));
+    }
+
+    /**
      * An economy that keeps balances in memory. Tests can make deposits to some players fail or give an ignore
      * result.
      */
@@ -190,6 +237,8 @@ class EconomyDelegateTest {
         private final Map<PlayerReference, BigDecimal> balances = new HashMap<>();
         private final Set<PlayerReference> rejectDeposits = new HashSet<>();
         private final Set<PlayerReference> ignoreDeposits = new HashSet<>();
+        private final Set<PlayerReference> throwingDeposits = new HashSet<>();
+        private final Set<PlayerReference> failingDeposits = new HashSet<>();
 
         /**
          * Gets the balance of the player as the account.
@@ -243,16 +292,23 @@ class EconomyDelegateTest {
         }
 
         /**
-         * Adds the amount to the balance of the player, unless the test makes deposits to the player fail or give an
-         * ignore result.
+         * Adds the amount to the balance of the player, unless the test makes deposits to the player throw, complete
+         * exceptionally, fail or give an ignore result.
          *
          * @param player the player
          * @param amount the amount to add
          * @return a completed future with a success result that records the amount, a failure result or an ignore
-         *     result
+         *     result, or a future that completes exceptionally
+         * @throws IllegalStateException if the test makes deposits to the player throw
          */
         @Override
         public CompletableFuture<Transaction.Result> deposit(PlayerReference player, BigDecimal amount) {
+            if (this.throwingDeposits.contains(player)) {
+                throw new IllegalStateException("no account");
+            }
+            if (this.failingDeposits.contains(player)) {
+                return CompletableFuture.failedFuture(new IllegalStateException("no account"));
+            }
             if (this.ignoreDeposits.contains(player)) {
                 return CompletableFuture.completedFuture(new Transaction.Result.Ignore());
             }
