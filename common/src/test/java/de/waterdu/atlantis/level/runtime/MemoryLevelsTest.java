@@ -57,13 +57,14 @@ class MemoryLevelsTest {
     }
 
     /**
-     * Checks the estimate of the chunks that an in-memory level can load.
+     * Checks the estimate of the chunks that an in-memory level can load, which counts the view distance plus 2 around
+     * the border.
      */
     @Test
     void estimateCountsTheViewDistanceAroundTheBorder() {
-        assertThat(MemoryLevels.estimateChunks(64, 0)).isEqualTo(25);
-        assertThat(MemoryLevels.estimateChunks(64, 10)).isEqualTo(25L * 25);
-        assertThat(MemoryLevels.estimateChunks(65, 0)).isEqualTo(36);
+        assertThat(MemoryLevels.estimateChunks(64, 0)).isEqualTo(81);
+        assertThat(MemoryLevels.estimateChunks(64, 10)).isEqualTo(29L * 29);
+        assertThat(MemoryLevels.estimateChunks(65, 0)).isEqualTo(100);
     }
 
     /**
