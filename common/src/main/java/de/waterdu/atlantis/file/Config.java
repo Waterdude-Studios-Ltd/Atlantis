@@ -32,7 +32,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
@@ -71,7 +70,7 @@ public class Config<T extends Configuration> {
 
     private final LoadOrder order;
 
-    private final List<Consumer<Collection<T>>> scheduledTasks = new ArrayList<>();
+    private final PendingTasks<Collection<T>> scheduledTasks = new PendingTasks<>();
 
     private final Set<UUID> filesToSave = Sets.newConcurrentHashSet();
     private final Map<UUID, CompletableFuture<Boolean>> savesInProgress = new ConcurrentHashMap<>();
@@ -249,43 +248,12 @@ public class Config<T extends Configuration> {
 
     /**
      * Runs the task now if the configs of the mod are ready. If not, the task runs on {@link Atlantis#THREAD_POOL} when
-     * they are ready.
+     * they are ready. A waiting task that throws is logged and does not stop the other waiting tasks.
+     *
+     * @param task the task to run
      */
     public void runTask(final Runnable task) {
-        Consumer<Collection<T>> consumer = all -> task.run();
-        if (this.parent.ready.get() && this.lock.tryLock()) {
-            this.lock.unlock();
-            task.run();
-        } else {
-            if (this.scheduledTasks.isEmpty()) {
-                var delay = Settings.get().getScheduledTaskDelay();
-                this.scheduledTasks.add(consumer);
-                Atlantis.THREAD_POOL.repeatUntilComplete(() -> {
-                    if (this.parent.ready.get() && this.lock.tryLock(delay, TimeUnit.MILLISECONDS)) {
-                        this.lock.unlock();
-                        final var all = this.all();
-                        for (var scheduledTask : this.scheduledTasks) {
-                            scheduledTask.accept(all);
-                        }
-                        this.scheduledTasks.clear();
-                        return true;
-                    } else {
-                        return false;
-                    }
-                }, delay);
-            } else {
-                this.scheduledTasks.add(consumer);
-            }
-        }
-    }
-
-    /**
-     * Adds a task that runs when the configs of the mod are ready. This does not start the scheduler.
-     *
-     * @param consumer receives a copy of all instances
-     */
-    private void addScheduledTask(final Consumer<Collection<T>> consumer) {
-        this.scheduledTasks.add(consumer);
+        this.runTask(all -> task.run());
     }
 
     /**
@@ -320,35 +288,12 @@ public class Config<T extends Configuration> {
 
     /**
      * Runs the task now if the configs of the mod are ready. If not, the task runs on {@link Atlantis#THREAD_POOL} when
-     * they are ready.
+     * they are ready. A waiting task that throws is logged and does not stop the other waiting tasks.
      *
      * @param task receives a copy of all instances
      */
     public void runTask(final Consumer<Collection<T>> task) {
-        if (this.parent.ready.get() && this.lock.tryLock()) {
-            this.lock.unlock();
-            task.accept(this.all());
-        } else {
-            if (this.scheduledTasks.isEmpty()) {
-                var delay = Settings.get().getScheduledTaskDelay();
-                this.addScheduledTask(task);
-                Atlantis.THREAD_POOL.repeatUntilComplete(() -> {
-                    if (this.parent.ready.get() && this.lock.tryLock(delay, TimeUnit.MILLISECONDS)) {
-                        this.lock.unlock();
-                        final var all = this.all();
-                        for (var scheduledTask : this.scheduledTasks) {
-                            scheduledTask.accept(all);
-                        }
-                        this.scheduledTasks.clear();
-                        return true;
-                    } else {
-                        return false;
-                    }
-                }, delay);
-            } else {
-                this.addScheduledTask(task);
-            }
-        }
+        this.scheduledTasks.submit(this.parent.ready::get, this::all, task, this.name());
     }
 
     /**

@@ -7,7 +7,6 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.AtlantisLogger;
-import de.waterdu.atlantis.Settings;
 import de.waterdu.atlantis.file.auto.LoadOrder;
 import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.file.datatypes.Data;
@@ -53,7 +52,6 @@ import org.jspecify.annotations.Nullable;
 
 import java.io.File;
 import java.lang.reflect.Type;
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
@@ -67,7 +65,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
@@ -132,10 +129,9 @@ public final class AtlantisConfig {
     private final List<Customizer> customizers = new CopyOnWriteArrayList<>();
     private Gson gson = null;
 
-    private final Lock lock = new ReentrantLock(true);
     private final Lock readyLock = new ReentrantLock(true);
 
-    private final List<Runnable> scheduledTasks = new ArrayList<>();
+    private final PendingTasks<Void> scheduledTasks = new PendingTasks<>();
 
     AtomicBoolean ready = new AtomicBoolean(false);
 
@@ -958,34 +954,13 @@ public final class AtlantisConfig {
 
     /**
      * Runs the task now if the configs of the mod are ready. If not, schedules it. The scheduled tasks run on
-     * {@link Atlantis#THREAD_POOL} when the configs are ready, in the order that they were added.
+     * {@link Atlantis#THREAD_POOL} when the configs are ready, in the order that they were added. A scheduled task
+     * that throws is logged and does not stop the others.
      *
      * @param task the task to run
      */
     void enqueue(final Runnable task) {
-        if (this.ready.get() && this.lock.tryLock()) {
-            this.lock.unlock();
-            task.run();
-        } else {
-            if (this.scheduledTasks.isEmpty()) {
-                var delay = Settings.get().getScheduledTaskDelay();
-                this.scheduledTasks.add(task);
-                Atlantis.THREAD_POOL.repeatUntilComplete(() -> {
-                    if (this.ready.get() && this.lock.tryLock(delay, TimeUnit.MILLISECONDS)) {
-                        this.lock.unlock();
-                        for (var scheduledTask : this.scheduledTasks) {
-                            scheduledTask.run();
-                        }
-                        this.scheduledTasks.clear();
-                        return true;
-                    } else {
-                        return false;
-                    }
-                }, delay);
-            } else {
-                this.scheduledTasks.add(task);
-            }
-        }
+        this.scheduledTasks.submit(this.ready::get, () -> null, unused -> task.run(), "a mod");
     }
 
     /**
