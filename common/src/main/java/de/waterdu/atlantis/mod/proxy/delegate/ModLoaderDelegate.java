@@ -8,6 +8,7 @@ import de.waterdu.atlantis.file.AtlantisConfigFinder;
 import de.waterdu.atlantis.file.AtlantisData;
 import de.waterdu.atlantis.file.storage.Storage;
 import de.waterdu.atlantis.level.chunk.AtlantisChunkLoader;
+import de.waterdu.atlantis.level.chunk.AtlantisChunkStorage;
 import de.waterdu.atlantis.level.runtime.RuntimeDimensionTypes;
 import de.waterdu.atlantis.level.runtime.RuntimeLevels;
 import de.waterdu.atlantis.level.schematic.Schematics;
@@ -23,6 +24,7 @@ import de.waterdu.atlantis.mod.wrapper.modloader.event.UEventBus;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
 import de.waterdu.atlantis.mod.wrapper.modloader.permission.UPermissionNode;
 import de.waterdu.atlantis.occasion.OccasionManager;
+import de.waterdu.atlantis.occasion.OccasionRecovery;
 import de.waterdu.atlantis.playerdata.UUIDNameCache;
 import de.waterdu.atlantis.self.AtlantisCommand;
 import de.waterdu.atlantis.trident.TineReloader;
@@ -93,9 +95,10 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     }
 
     /**
-     * Loads the configs, sets up the runtime levels of the world with {@link RuntimeLevels}, starts the update checks
-     * of {@link UpdateChecker}, then fires {@link UEvent#SERVER_STARTING}. From now on, the JVM shutdown hook waits
-     * for {@link #onServerStopped()} before it releases the storages.
+     * Loads the configs, reads the chunks and occasion recoveries of the world, sets up the runtime levels of the world
+     * with {@link RuntimeLevels}, starts the update checks of {@link UpdateChecker}, then fires
+     * {@link UEvent#SERVER_STARTING}. From now on, the JVM shutdown hook waits for {@link #onServerStopped()} before it
+     * releases the storages.
      */
     default void onServerStarting() {
         ServerSession.markStarting();
@@ -103,6 +106,8 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         AtlantisConfigFinder.init(true);
         var server = this.server();
         if (server != null) {
+            AtlantisChunkStorage.load(server);
+            OccasionRecovery.load(server);
             RuntimeLevels.onServerStarting(server);
         }
         UpdateChecker.start();
@@ -195,15 +200,17 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
 
     /**
      * Fires {@link UEvent#SERVER_STOPPED}, ends the runtime level operations and the runtime Tine changes that did not
-     * finish, forgets the occasions, then resets the server state of the storages for the next server start. On a
-     * dedicated server, the game ends after the stop, so the storages also release their resources. On a client, they
-     * release them when the game closes.
+     * finish, forgets the occasions and the files of the world, then resets the server state of the storages for the
+     * next server start. On a dedicated server, the game ends after the stop, so the storages also
+     * release their resources. On a client, they release them when the game closes.
      */
     default void onServerStopped() {
         this.event(UEvent.SERVER_STOPPED).emit(new ServerLifecycleEventPayload.Stopped(this.server()));
         RuntimeLevels.onServerStopped();
         TineReloader.onServerStopped();
         OccasionManager.onServerStopped();
+        AtlantisChunkStorage.unload();
+        OccasionRecovery.unload();
         Storage.SHUTTING_DOWN.set(false);
         Storage.SERVER_STARTED.set(false);
         if (this.isDedicatedServer()) {
