@@ -28,7 +28,6 @@ import de.waterdu.atlantis.self.AtlantisCommand;
 import de.waterdu.atlantis.trident.TineReloader;
 import de.waterdu.atlantis.trident.TridentHost;
 import de.waterdu.atlantis.ui.api.AtlantisUI;
-import de.waterdu.atlantis.ui.api.Decorations;
 import de.waterdu.atlantis.ui.api.PageOptions;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
 import de.waterdu.atlantis.util.config.Key;
@@ -89,10 +88,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
 
         Runtime.getRuntime().addShutdownHook(new Thread(AtlantisConfig::destructAll, "Atlantis Storage Shutdown"));
 
-        enqueue.accept(() -> {
-            PageOptions.FormFactor.createDefaults(ServerUtils.registryAccess());
-            Atlantis.CONFIG.config(Decorations.class).addAfterLoadTask(AtlantisData::mapDecorations);
-        });
+        enqueue.accept(() -> PageOptions.FormFactor.createDefaults(ServerUtils.registryAccess()));
 
         AtlantisLogger.info("Welcome to Atlantis " + Atlantis.VERSION);
     }
