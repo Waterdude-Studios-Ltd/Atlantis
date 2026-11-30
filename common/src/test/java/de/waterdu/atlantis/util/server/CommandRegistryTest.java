@@ -134,4 +134,22 @@ class CommandRegistryTest {
 
         assertThat(order.toString()).endsWith("ab");
     }
+
+    /**
+     * Checks that a registrant of a Tine that adds a subcommand under an existing command records that subcommand,
+     * and not the existing command.
+     */
+    @Test
+    void subcommandsUnderExistingCommandsAreRecorded() {
+        var parent = freshName();
+        var child = freshName();
+        var dispatcher = new CommandDispatcher<CommandSourceStack>();
+        dispatcher.register(LiteralArgumentBuilder.<CommandSourceStack>literal(parent).executes(context -> 1));
+        TineOwnership.runAs("tine_c", () -> CommandRegistry.register(d -> d.register(LiteralArgumentBuilder.<CommandSourceStack>literal(parent).then(LiteralArgumentBuilder.<CommandSourceStack>literal(child).executes(context -> 2)))));
+
+        CommandRegistry.registerAll(dispatcher);
+
+        assertThat(CommandRegistry.nodesOwnedBy("tine_c")).containsExactly(parent + " " + child);
+        CommandRegistry.unregisterAll("tine_c");
+    }
 }
