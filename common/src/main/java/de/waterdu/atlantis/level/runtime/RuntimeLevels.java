@@ -422,17 +422,19 @@ public final class RuntimeLevels {
      * @param generator the chunk generator
      * @param ownedFolder {@code true} if the store has a definition for the level, so its folder belongs to it
      * @param live the saved state of a loaded level to copy, or {@code null} if the source is not a loaded level
+     * @param liveRuntime the runtime level of a loaded source, or {@code null} if the source is not a runtime level
      */
-    private record Prepared(Holder<DimensionType> dimensionType, ChunkGenerator generator, boolean ownedFolder, LiveLevelCopy.@Nullable Source live) {
+    private record Prepared(Holder<DimensionType> dimensionType, ChunkGenerator generator, boolean ownedFolder, LiveLevelCopy.@Nullable Source live, @Nullable RuntimeLevel liveRuntime) {
 
         /**
          * Copies these values with the saved state of a loaded level to copy.
          *
          * @param live the saved state of the loaded level
+         * @param liveRuntime the runtime level of the source, or {@code null} if the source is not a runtime level
          * @return the new values
          */
-        Prepared withLive(LiveLevelCopy.Source live) {
-            return new Prepared(this.dimensionType, this.generator, this.ownedFolder, live);
+        Prepared withLive(LiveLevelCopy.Source live, @Nullable RuntimeLevel liveRuntime) {
+            return new Prepared(this.dimensionType, this.generator, this.ownedFolder, live, liveRuntime);
         }
     }
 
@@ -458,7 +460,7 @@ public final class RuntimeLevels {
         var sourceRuntime = LEVELS.get(copy.source());
         var folder = sourceRuntime != null && sourceRuntime.directory() != null ? sourceRuntime.directory() : server.storageSource.getDimensionPath(copy.source());
         try {
-            return prepared.withLive(LiveLevelCopy.snapshot(level, folder, copy.options().includeData()));
+            return prepared.withLive(LiveLevelCopy.snapshot(level, folder, copy.options().includeData()), sourceRuntime);
         } catch (IOException e) {
             throw new RuntimeLevelException(RuntimeLevelException.Reason.IO_FAILED, "Cannot read the saved data of the level " + copy.source().location() + ": " + e.getMessage(), e);
         }
@@ -530,7 +532,7 @@ public final class RuntimeLevels {
         var dimensionType = server.registryAccess().registryOrThrow(Registries.DIMENSION_TYPE).getHolder(spec.dimensionType())
                 .orElseThrow(() -> new RuntimeLevelException(RuntimeLevelException.Reason.UNKNOWN_DIMENSION_TYPE, "The dimension type " + spec.dimensionType().location() + " is not registered. Declare it at startup with AtlantisLevelRegistry.declareDimensionType or in dimension_types.json."));
         var ownedFolder = RuntimeLevels.checkStoredDefinition(spec);
-        return new Prepared(dimensionType, RuntimeLevels.makeGenerator(server, spec), ownedFolder, null);
+        return new Prepared(dimensionType, RuntimeLevels.makeGenerator(server, spec), ownedFolder, null, null);
     }
 
     /**
@@ -859,7 +861,8 @@ public final class RuntimeLevels {
 
     /**
      * Copies the chunk data of the source of a level into a staging folder in {@code world/atlantis/staging}, checks
-     * it, and then moves it to the target. If any step fails, the staging folder is deleted and the target is not
+     * it, and then moves it to the target. It runs on the file thread, so it reads the runtime levels and never the
+     * levels of the server. If any step fails, the staging folder is deleted and the target is not
      * touched. Staging folders that a crash leaves behind are deleted at the next start.
      *
      * @param server the server
@@ -880,10 +883,12 @@ public final class RuntimeLevels {
                 var live = prepared.live();
                 description = "The loaded level " + copy.source().location();
                 allowHeightMismatch = copy.options().allowHeightMismatch();
-                LiveLevelCopy.copy(live, staging, () -> !stopping && server.getLevel(copy.source()) == live.level());
+                var liveRuntime = prepared.liveRuntime();
+                LiveLevelCopy.copy(live, staging, () -> !stopping && (liveRuntime == null || liveRuntime.level() == live.level()));
             } else if (runtime.spec().source() instanceof LevelSource.CopyLevel copy) {
                 var from = server.storageSource.getDimensionPath(copy.source());
-                if (server.getLevel(copy.source()) != null) {
+                var sourceRuntime = LEVELS.get(copy.source());
+                if (sourceRuntime != null && sourceRuntime.state().isLoaded()) {
                     throw new RuntimeLevelException(RuntimeLevelException.Reason.SOURCE_LOADED, "The level " + copy.source().location() + " was loaded while the copy was prepared");
                 }
                 if (!Files.isDirectory(from.resolve("region"))) {
