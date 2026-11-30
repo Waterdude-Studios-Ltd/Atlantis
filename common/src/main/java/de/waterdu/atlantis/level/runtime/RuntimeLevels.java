@@ -1401,16 +1401,20 @@ public final class RuntimeLevels {
         }
         var trash = runtime.spec().storage() == StorageMode.PERSISTENT && runtime.directory() != null
                 && ((reason == RemoveReason.REQUESTED && runtime.removeOptions().deleteFiles()) || (reason == RemoveReason.EXPIRED && runtime.spec().deleteFilesOnExpiry()));
-        if (trash) {
-            var directory = runtime.directory();
-            IO.execute(() -> RuntimeLevels.moveToTrash(server, key, directory));
-        }
         runtime.setState(RuntimeLevelState.REMOVED);
         LEVELS.remove(key, runtime);
         AtlantisLogger.info("Removed the runtime level {} ({})", key.location(), reason);
         RuntimeLevels.emit(UEvent.RUNTIME_LEVEL_REMOVED, new RuntimeLevelEventPayload.Removed(runtime, reason));
         var removal = runtime.removal();
-        if (removal != null) {
+        if (trash) {
+            var directory = runtime.directory();
+            IO.execute(() -> {
+                runtime.setTrashedTo(RuntimeLevels.moveToTrash(server, key, directory));
+                if (removal != null) {
+                    removal.complete(null);
+                }
+            });
+        } else if (removal != null) {
             removal.complete(null);
         }
     }
@@ -1615,29 +1619,34 @@ public final class RuntimeLevels {
     }
 
     /**
-     * Moves the folder of a removed persistent level to the trash. A failure is logged and the folder stays.
+     * Moves the folder of a removed persistent level to the trash, under a name with the time and a random part. A
+     * failure is logged and the folder stays.
      *
      * @param server the server
      * @param key the key of the level
      * @param directory the folder of the level
+     * @return the folder in the trash, or {@code null} if nothing was moved
      */
-    private static void moveToTrash(MinecraftServer server, ResourceKey<Level> key, Path directory) {
+    private static @Nullable Path moveToTrash(MinecraftServer server, ResourceKey<Level> key, Path directory) {
         if (!Files.exists(directory)) {
-            return;
+            return null;
         }
         try {
             RuntimeLevels.requireInside(RuntimeLevels.dimensionsRoot(server), directory);
         } catch (RuntimeLevelException e) {
             AtlantisLogger.error("The files of the runtime level {} are not moved to the trash: {}", key.location(), e.getMessage());
-            return;
+            return null;
         }
-        var target = RuntimeLevels.trashRoot(server).resolve(key.location().getNamespace()).resolve(key.location().getPath() + "-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")));
+        var name = key.location().getPath() + "-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")) + "-" + UUID.randomUUID().toString().substring(0, 8);
+        var target = RuntimeLevels.trashRoot(server).resolve(key.location().getNamespace()).resolve(name);
         try {
             Files.createDirectories(target.getParent());
             Files.move(directory, target);
             AtlantisLogger.info("Moved the files of the runtime level {} to {}", key.location(), target);
+            return target;
         } catch (IOException e) {
             AtlantisLogger.error("Cannot move the files of the runtime level " + key.location() + " to the trash. They stay at " + directory, e);
+            return null;
         }
     }
 
