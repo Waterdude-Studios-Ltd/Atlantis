@@ -48,7 +48,7 @@ public final class OccasionListeners {
         }
 
         if (recover) {
-            recovery.getB().teleport(reference);
+            OccasionRecovery.restore(reference, recovery.getA(), recovery.getB());
         } else {
             OccasionManager.handleEvent(event);
         }

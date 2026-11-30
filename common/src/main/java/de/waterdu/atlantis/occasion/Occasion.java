@@ -445,7 +445,7 @@ public class Occasion extends EventHandler<Occasion> {
         OccasionManager.removePlayer(player, this);
         var recovery = this.recoveryPosition(player);
         if (player.entity().isPresent()) {
-            recovery.teleport(player);
+            OccasionRecovery.restore(player, -1, recovery);
         } else {
             OccasionRecovery.add(player, -1, recovery);
         }
