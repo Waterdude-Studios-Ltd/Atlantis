@@ -25,7 +25,8 @@ import java.util.concurrent.TimeUnit;
 // WorldEdit's repository: https://github.com/EngineHub/WorldEdit/
 
 /**
- * Holds a Sponge schematic that is read from NBT, and places its blocks in a level.
+ * Holds a Sponge schematic that is read from NBT, and places its blocks in a level. The block data is checked when the
+ * schematic is read, so a corrupt file fails to load instead of placing in part.
  */
 public class Schematic {
 
@@ -46,7 +47,7 @@ public class Schematic {
     private final int paletteMax;
     private final Map<Integer, SchematicBlock> palette = new Int2ObjectOpenHashMap<>();
 
-    private byte[] blockData;
+    private int[] indices;
     private final Map<BlockPos, SchematicBlockEntity> blockEntities = new Object2ObjectOpenHashMap<>();
 
     private final Vector3i dimensions;
@@ -59,10 +60,24 @@ public class Schematic {
     private final Map<BlockPos, Pair<SchematicBlock, SchematicBlockEntity>> preparedSchematic = new LinkedHashMap<>();
 
     /**
-     * Reads the palette, block data, block entities, dimensions, offsets and metadata from the tag.
+     * Reads a schematic from the root tag of its file, and checks its block data.
      *
      * @param name the id of the schematic
      * @param schematicTag the root tag of the schematic file
+     * @return the schematic
+     * @throws IllegalArgumentException if the block data is corrupt
+     */
+    public static Schematic read(String name, CompoundTag schematicTag) {
+        return new Schematic(name, schematicTag);
+    }
+
+    /**
+     * Reads the palette, block data, block entities, dimensions, offsets and metadata from the tag. The block data is
+     * decoded once to check it.
+     *
+     * @param name the id of the schematic
+     * @param schematicTag the root tag of the schematic file
+     * @throws IllegalArgumentException if the block data is corrupt
      */
     protected Schematic(String name, CompoundTag schematicTag) {
         this.name = name;
@@ -71,14 +86,13 @@ public class Schematic {
         for (var paletteKey : paletteTag.getAllKeys()) {
             this.palette.put(paletteTag.getInt(paletteKey), new SchematicBlock(name, paletteKey));
         }
-        this.blockData = schematicTag.getByteArray(BLOCK_DATA_TAG);
         for (var blockEntityTag : schematicTag.getList(BLOCK_ENTITIES_TAG, Tag.TAG_COMPOUND)) {
             var blockEntity = SchematicBlockEntity.fromTag(name, (CompoundTag) blockEntityTag);
             if (blockEntity != null) {
                 this.blockEntities.put(blockEntity.position(), blockEntity);
             }
         }
-        this.dimensions = new Vector3i(schematicTag.getShort(WIDTH_TAG), schematicTag.getShort(HEIGHT_TAG), schematicTag.getShort(LENGTH_TAG));
+        this.dimensions = new Vector3i(schematicTag.getShort(WIDTH_TAG) & 0xFFFF, schematicTag.getShort(HEIGHT_TAG) & 0xFFFF, schematicTag.getShort(LENGTH_TAG) & 0xFFFF);
         var offsetsData = schematicTag.getIntArray(OFFSETS_TAG);
         if (offsetsData.length == 3) {
             this.offsets = new Vector3i(offsetsData[0], offsetsData[1], offsetsData[2]);
@@ -88,6 +102,49 @@ public class Schematic {
         this.version = schematicTag.getInt(VERSION_TAG);
         this.dataVersion = schematicTag.getInt(DATA_VERSION_TAG);
         this.metadata = schematicTag.getCompound(METADATA_TAG);
+        this.indices = this.decode(schematicTag.getByteArray(BLOCK_DATA_TAG));
+    }
+
+    /**
+     * Decodes the varint block data into one palette index for each position, and checks it: it must hold exactly one
+     * index for each block of the dimensions, and each index must be in the palette.
+     *
+     * @param blockData the encoded block data
+     * @return the palette index of each position, in the order of the file
+     * @throws IllegalArgumentException if the block data is corrupt
+     */
+    private int[] decode(byte[] blockData) {
+        var size = (long) this.dimensions.x() * this.dimensions.y() * this.dimensions.z();
+        if (size > Integer.MAX_VALUE) {
+            throw new IllegalArgumentException("Corrupt schematic " + this.name + ": it is too large");
+        }
+        var result = new int[(int) size];
+        var index = 0;
+        var i = 0;
+        while (i < blockData.length) {
+            var value = 0;
+            var length = 0;
+            while (true) {
+                if (i >= blockData.length || length > 4) {
+                    throw new IllegalArgumentException("Corrupt schematic " + this.name + ": a block index is cut off or too long");
+                }
+                value |= (blockData[i] & 127) << (length++ * 7);
+                if ((blockData[i++] & 128) != 128) {
+                    break;
+                }
+            }
+            if (index >= result.length) {
+                throw new IllegalArgumentException("Corrupt schematic " + this.name + ": it has more blocks than its size of " + this.dimensions.x() + "x" + this.dimensions.y() + "x" + this.dimensions.z());
+            }
+            if (!this.palette.containsKey(value)) {
+                throw new IllegalArgumentException("Corrupt schematic " + this.name + ": block index " + value + " is not in the palette");
+            }
+            result[index++] = value;
+        }
+        if (index != result.length) {
+            throw new IllegalArgumentException("Corrupt schematic " + this.name + ": it has " + index + " blocks, but its size needs " + result.length);
+        }
+        return result;
     }
 
     /**
@@ -108,40 +165,18 @@ public class Schematic {
     }
 
     /**
-     * Decodes the block data into the list of blocks to place. The place methods call this when needed.
-     * Throws {@link IllegalArgumentException} when the block data is corrupt.
+     * Turns the decoded block data into the list of blocks to place. The place methods call this when needed. The
+     * block data was checked when the schematic was read, so this does not fail.
      */
-    public void prepare() throws IllegalArgumentException {
-        var index = 0;
-        var i = 0;
-        int value;
-        int intLen;
-
+    public void prepare() {
         var width = this.dimensions.x();
         var length = this.dimensions.z();
-
-        while (i < this.blockData.length) {
-            value = 0;
-            intLen = 0;
-
-            while (true) {
-                value |= (this.blockData[i] & 127) << (intLen++ * 7);
-                if (intLen > 5) {
-                    throw new IllegalArgumentException("Corrupt schematic: " + this.name);
-                }
-                if ((this.blockData[i] & 128) != 128) {
-                    i++;
-                    break;
-                }
-                i++;
-            }
+        for (var index = 0; index < this.indices.length; index++) {
             var y = index / (width * length);
             var z = (index % (width * length)) / width;
             var x = (index % (width * length)) % width;
-            var state = this.palette.get(value);
             var pos = new BlockPos(x, y, z);
-            this.preparedSchematic.put(pos, Pair.of(state, this.blockEntities.get(pos)));
-            index++;
+            this.preparedSchematic.put(pos, Pair.of(this.palette.get(this.indices[index]), this.blockEntities.get(pos)));
         }
     }
 
@@ -152,7 +187,7 @@ public class Schematic {
     public void clean() {
         this.palette.clear();
         this.blockEntities.clear();
-        this.blockData = new byte[0];
+        this.indices = new int[0];
         this.metadata = null;
     }
 
@@ -326,18 +361,13 @@ public class Schematic {
     }
 
     /**
-     * Calls {@link #prepare()} if no blocks are prepared yet, then {@link #clean()} if the settings enable it. Logs an
-     * error if the block data is corrupt.
+     * Calls {@link #prepare()} if no blocks are prepared yet, then {@link #clean()} if the settings enable it.
      */
     private void tryPrepare() {
         if (this.preparedSchematic.isEmpty()) {
-            try {
-                this.prepare();
-                if (Settings.get().isCleanSchematicsAfterPrepare()) {
-                    this.clean();
-                }
-            } catch (IllegalArgumentException e) {
-                AtlantisLogger.error("Failed to prepare schematic: " + this.name);
+            this.prepare();
+            if (Settings.get().isCleanSchematicsAfterPrepare()) {
+                this.clean();
             }
         }
     }
