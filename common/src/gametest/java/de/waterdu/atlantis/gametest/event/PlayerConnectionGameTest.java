@@ -5,6 +5,7 @@ import de.waterdu.atlantis.gametest.GameTestPlayers;
 import de.waterdu.atlantis.mixin.network.MixinServerCommonPacketListenerImpl;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
+import de.waterdu.atlantis.util.entity.PersistentDataHolder;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.InteractionResult;
@@ -155,6 +156,23 @@ public final class PlayerConnectionGameTest {
         var player = GameTestPlayers.mock(helper);
 
         helper.assertTrue(joined.contains(player), "ENTITY_JOIN_LEVEL did not fire for the player");
+        helper.succeed();
+    }
+
+    /**
+     * Checks that the Atlantis persistent data of a player is copied to the new player object of a respawn.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void persistentDataSurvivesARespawn(GameTestHelper helper) {
+        var old = GameTestPlayers.mock(helper);
+        var respawned = GameTestPlayers.mock(helper);
+        ((PersistentDataHolder) old).atlantis$persistentData().putInt("atlantis_test", 7);
+
+        respawned.restoreFrom(old, false);
+
+        helper.assertValueEqual(((PersistentDataHolder) respawned).atlantis$persistentData().getInt("atlantis_test"), 7, "persistent value after the respawn");
         helper.succeed();
     }
 }
