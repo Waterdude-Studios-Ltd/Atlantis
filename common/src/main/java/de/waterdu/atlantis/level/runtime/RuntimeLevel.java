@@ -33,6 +33,8 @@ public final class RuntimeLevel {
     private @Nullable CompletableFuture<Void> removal;
     private int drainTicks;
     private boolean createdFolder;
+    private volatile boolean cancelled;
+    private boolean teardownRecorded;
 
     /**
      * Creates the handle in the {@link RuntimeLevelState#PREPARING} state.
@@ -129,6 +131,38 @@ public final class RuntimeLevel {
      */
     void setCreatedFolder(boolean createdFolder) {
         this.createdFolder = createdFolder;
+    }
+
+    /**
+     * Checks if the teardown of the Tine that owns this level was recorded when its creation began.
+     *
+     * @return {@code true} if the teardown is recorded
+     */
+    boolean teardownRecorded() {
+        return this.teardownRecorded;
+    }
+
+    /**
+     * Records that the teardown of the Tine that owns this level is recorded in its context.
+     */
+    void markTeardownRecorded() {
+        this.teardownRecorded = true;
+    }
+
+    /**
+     * Cancels a creation that has not finished, for example because its Tine was torn down.
+     */
+    void cancel() {
+        this.cancelled = true;
+    }
+
+    /**
+     * Checks if the creation was cancelled.
+     *
+     * @return {@code true} if the creation was cancelled
+     */
+    boolean isCancelled() {
+        return this.cancelled;
     }
 
     /**
