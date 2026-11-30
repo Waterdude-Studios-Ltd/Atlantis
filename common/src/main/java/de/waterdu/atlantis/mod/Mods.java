@@ -15,6 +15,7 @@ import de.waterdu.atlantis.util.bootstrap.Bootstrapped;
 import de.waterdu.atlantis.util.bootstrap.Entrypoint;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 
+import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -194,12 +195,15 @@ public final class Mods {
 
     /**
      * Activates the extension and gives it each delegate that no other active extension gives. Calls
-     * {@link ModProxy#setup()} if the extension is not a mod loader.
+     * {@link ModProxy#setup()} if the extension is not a mod loader. If the proxy cannot be created or set up, for
+     * example because the version of the mod does not match, the error is logged and the extension is deactivated, so
+     * that an extension with a lower priority can give its delegates.
      *
      * @param extension the extension to activate
      */
     private static void activate(ModExtension extension) {
         ACTIVE.put(extension.modId(), extension);
+        var taken = new ArrayList<Class<? extends ModProxy>>();
         for (var delegate : extension.delegateProxies()) {
             if (ACTIVE_BY_DELEGATE.containsKey(delegate)) {
                 if (delegate == PokemonDelegate.class) {
@@ -209,10 +213,20 @@ public final class Mods {
                 }
             } else {
                 ACTIVE_BY_DELEGATE.put(delegate, extension);
+                taken.add(delegate);
             }
         }
         if (!extension.modLoader()) {
-            extension.proxy(ACTIVE_LOADER).setup();
+            try {
+                extension.proxy(ACTIVE_LOADER).setup();
+            } catch (RuntimeException | LinkageError e) {
+                AtlantisLogger.error("Failed to set up the integration with {}, so it is turned off: {}", extension.modId(), e.toString());
+                AtlantisLogger.debugBuilder().withThrowable(e).log();
+                ACTIVE.remove(extension.modId(), extension);
+                for (var delegate : taken) {
+                    ACTIVE_BY_DELEGATE.remove(delegate, extension);
+                }
+            }
         }
     }
 
