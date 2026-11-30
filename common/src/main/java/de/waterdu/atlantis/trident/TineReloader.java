@@ -617,8 +617,9 @@ public final class TineReloader {
 
     /**
      * Gives the class source the next generation, redefines the changed loaded classes, then applies the mixin
-     * changes. Each step records how to undo it in the transaction, and the caller rolls the transaction back if a step
-     * fails. After the class source changes, the loaded classes are read and checked again, so that a class that
+     * changes. A class that has mixins applied, such as a Tine class that another Tine targets on Fabric, is built
+     * again with {@link TridentHost#retransformTarget}, so that it keeps its mixins. Each step records how to undo it
+     * in the transaction, and the caller rolls the transaction back if a step fails. After the class source changes, the loaded classes are read and checked again, so that a class that
      * loaded since the preparation is redefined, or the change is refused.
      *
      * @param current the current generation
@@ -645,11 +646,17 @@ public final class TineReloader {
         if (!classes.isEmpty()) {
             var definitions = new LinkedHashMap<Class<?>, byte[]>();
             var undo = new LinkedHashMap<Class<?>, byte[]>();
+            var mixinTargets = new LinkedHashMap<String, Class<?>>();
             classes.forEach((name, clazz) -> {
-                definitions.put(clazz, next.source().snapshot().classBytes(name).orElseThrow());
-                var old = change.oldBytes().get(name);
-                if (old != null) {
-                    undo.put(clazz, old);
+                if (TineMixinReloader.hasAppliedMixins(name)) {
+                    mixinTargets.put(name, clazz);
+                    definitions.put(clazz, retransform.apply(name));
+                } else {
+                    definitions.put(clazz, next.source().snapshot().classBytes(name).orElseThrow());
+                    var old = change.oldBytes().get(name);
+                    if (old != null) {
+                        undo.put(clazz, old);
+                    }
                 }
             });
             var result = TridentInstrumentation.redefine(definitions);
@@ -657,7 +664,12 @@ public final class TineReloader {
                 throw new IllegalStateException(result.message(), result.error());
             }
             transaction.onUndo(() -> {
-                var restored = TridentInstrumentation.redefine(undo);
+                var restore = new LinkedHashMap<>(undo);
+                if (!mixinTargets.isEmpty()) {
+                    host.updateClassSource(current);
+                    mixinTargets.forEach((name, clazz) -> restore.put(clazz, retransform.apply(name)));
+                }
+                var restored = TridentInstrumentation.redefine(restore);
                 if (!restored.success()) {
                     throw new IllegalStateException("Failed to restore the classes of Tine " + current.id() + ": " + restored.message(), restored.error());
                 }
