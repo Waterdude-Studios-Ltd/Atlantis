@@ -60,10 +60,15 @@ public final class AtlantisListeners {
     }
 
     /**
-     * Starts to log intercepted packets at the level that {@link Settings} sets.
+     * Starts to log intercepted packets at the level that {@link Settings} sets. The logger is made once, so a later
+     * server start only reads the level again.
      */
     public void startLoggingPackets() {
-        this.packetLogger = new PacketLogger();
+        if (this.packetLogger == null) {
+            this.packetLogger = new PacketLogger();
+        } else {
+            this.packetLogger.logLevel.set(Settings.get().getLogPackets());
+        }
     }
 
     /**
