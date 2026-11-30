@@ -51,7 +51,7 @@ abstract class SftpTask : DefaultTask() {
     abstract val dryRun: Property<Boolean>
 
     /**
-     * Opens an SFTP session, runs [action] with it and closes the session.
+     * Opens an SFTP session, runs [action] with it and closes the session, also when the SFTP channel fails to open.
      *
      * @param action the action to run with the connected channel
      * @return the result of [action]
@@ -65,12 +65,13 @@ abstract class SftpTask : DefaultTask() {
             setConfig("PreferredAuthentications", "password")
             connect(TIMEOUT)
         }
-        val sftp = session.openChannel("sftp") as ChannelSftp
-        sftp.connect(TIMEOUT)
+        var sftp: ChannelSftp? = null
         try {
+            sftp = session.openChannel("sftp") as ChannelSftp
+            sftp.connect(TIMEOUT)
             return action(sftp)
         } finally {
-            sftp.disconnect()
+            sftp?.disconnect()
             session.disconnect()
         }
     }
