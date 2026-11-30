@@ -20,8 +20,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -288,6 +290,7 @@ public final class TineSource {
         try {
             Files.createDirectories(directory);
             var entries = this.entries();
+            TineSource.requireDistinctFileNames(directory, entries);
             var existing = TineSource.listFiles(directory);
             for (var name : existing) {
                 if (!entries.contains(name)) {
@@ -307,6 +310,48 @@ public final class TineSource {
             TineSource.deleteEmptyDirectories(directory);
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to write the Tine to " + directory, e);
+        }
+    }
+
+    /**
+     * Checks that entries whose names differ only in case can be separate files in the directory. On a file system
+     * that ignores case, such as NTFS or the default APFS, they would overwrite each other.
+     *
+     * @param directory the directory to write to
+     * @param entries the names of the entries
+     * @throws IOException if the file system ignores case and two entries differ only in case
+     */
+    private static void requireDistinctFileNames(Path directory, Set<String> entries) throws IOException {
+        var seen = new HashMap<String, String>();
+        var collisions = new ArrayList<String>();
+        for (var name : entries) {
+            var other = seen.putIfAbsent(name.toLowerCase(Locale.ROOT), name);
+            if (other != null) {
+                collisions.add(other + " and " + name);
+            }
+        }
+        if (collisions.isEmpty() || !TineSource.ignoresCase(directory)) {
+            return;
+        }
+        throw new IOException("The file system of " + directory + " ignores case, so these entries cannot be extracted: " + String.join(", ", collisions)
+                + ". Use a case-sensitive file system, or NeoForge, which reads Tines from memory.");
+    }
+
+    /**
+     * Checks if the file system of the directory ignores case, by writing a probe file and looking it up in another
+     * case.
+     *
+     * @param directory the directory
+     * @return {@code true} if the file system ignores case
+     * @throws IOException if the probe file cannot be written
+     */
+    private static boolean ignoresCase(Path directory) throws IOException {
+        var probe = Files.createTempFile(directory, "CaseProbe", ".tmp");
+        try {
+            var name = probe.getFileName().toString();
+            return Files.exists(probe.resolveSibling(name.toLowerCase(Locale.ROOT))) && Files.exists(probe.resolveSibling(name.toUpperCase(Locale.ROOT)));
+        } finally {
+            Files.deleteIfExists(probe);
         }
     }
 

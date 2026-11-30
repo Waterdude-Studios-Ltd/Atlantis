@@ -137,6 +137,17 @@ public class FabricTridentHost implements TridentHost {
     }
 
     /**
+     * Empties the {@value Trident#LIVE_CLASSES} directory of the Tine, so that Knot no longer finds its classes that
+     * are not loaded. The directory stays on the Knot class path, because Knot cannot remove a path.
+     *
+     * @param tineId the ID of the Tine
+     */
+    @Override
+    public void removeClassSource(String tineId) {
+        TineSource.empty(1).syncTo(Trident.liveDirectory(this.configDir(), tineId).resolve(Trident.LIVE_CLASSES));
+    }
+
+    /**
      * Writes the resource to the {@value #ALIASES} directory of the Tine, and adds that directory to Knot the first
      * time. Each update of the {@value Trident#LIVE_CLASSES} directory deletes the files that are not entries of the
      * source, so a generation name cannot go there.

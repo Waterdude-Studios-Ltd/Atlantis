@@ -285,8 +285,8 @@ final class TineRemapper {
                 var output = entry.getValue();
                 Files.createDirectories(output.getParent());
 
-                var temporary = output.resolveSibling(output.getFileName() + ".tmp");
-                Files.deleteIfExists(temporary);
+                var temporary = Files.createTempFile(output.getParent(), output.getFileName().toString(), ".tmp");
+                Files.delete(temporary);
 
                 try (var consumer = new OutputConsumerPath.Builder(temporary).assumeArchive(true).build()) {
                     consumer.addNonClassFiles(entry.getKey(), NonClassCopyMode.FIX_META_INF, remapper);
@@ -378,7 +378,7 @@ final class TineRemapper {
                 throw new IOException("Mojang mappings for " + minecraft + " have SHA-1 " + actual + ", expected " + expected);
             }
 
-            var temporary = file.resolveSibling(file.getFileName() + ".tmp");
+            var temporary = Files.createTempFile(file.getParent(), file.getFileName().toString(), ".tmp");
             Files.write(temporary, bytes);
             Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
             return file;
