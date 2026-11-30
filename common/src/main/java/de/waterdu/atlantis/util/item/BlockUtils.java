@@ -180,7 +180,7 @@ public final class BlockUtils {
                     } else {
                         ItemStack itemstack = player.getMainHandItem();
                         ItemStack itemstack1 = itemstack.copy();
-                        boolean flag1 = player.hasCorrectToolForDrops(state) || Mods.modLoader().canHarvest(serverPlayer, pos, state);
+                        boolean flag1 = Mods.modLoader().canHarvest(serverPlayer, pos, state);
                         itemstack.mineBlock(level, state, pos, player);
                         if (itemstack.isEmpty() && !itemstack1.isEmpty()) {
                             Mods.modLoader().onPlayerDestroyItem(serverPlayer, itemstack1, InteractionHand.MAIN_HAND);

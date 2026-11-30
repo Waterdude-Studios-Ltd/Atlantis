@@ -465,7 +465,8 @@ public class NeoForgeProxy implements ModLoaderDelegate {
     }
 
     /**
-     * Runs the NeoForge harvest check, whose listeners can change the result.
+     * Asks the block whether the player can harvest it. The block asks the NeoForge harvest check, whose listeners can
+     * change the result in both directions.
      *
      * @param player the player that breaks the block
      * @param pos the position of the block
@@ -474,7 +475,7 @@ public class NeoForgeProxy implements ModLoaderDelegate {
      */
     @Override
     public boolean canHarvest(ServerPlayer player, BlockPos pos, BlockState state) {
-        return EventHooks.doPlayerHarvestCheck(player, state, player.serverLevel(), pos);
+        return state.canHarvestBlock(player.serverLevel(), pos, player);
     }
 
     /**

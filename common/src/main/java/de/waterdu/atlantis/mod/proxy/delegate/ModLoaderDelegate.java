@@ -392,8 +392,12 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     void afterBlockBreak(ServerPlayer player, BlockPos pos, BlockState state, @Nullable BlockEntity blockEntity);
 
     /**
-     * On NeoForge, listeners of the harvest check event can change the result.
+     * Checks if the block drops items when the player breaks it. On NeoForge, the block and the listeners of the
+     * harvest check event can change the result in both directions.
      *
+     * @param player the player that breaks the block
+     * @param pos the position of the block
+     * @param state the state of the block
      * @return {@code true} if the block drops items when the player breaks it
      */
     boolean canHarvest(ServerPlayer player, BlockPos pos, BlockState state);
