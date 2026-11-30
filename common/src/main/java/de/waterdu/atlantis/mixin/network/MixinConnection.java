@@ -8,6 +8,8 @@ import net.minecraft.network.Connection;
 import net.minecraft.network.PacketListener;
 import net.minecraft.network.PacketSendListener;
 import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientGamePacketListener;
+import net.minecraft.network.protocol.game.ClientboundBundlePacket;
 import net.minecraft.server.network.ServerPlayerConnection;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
@@ -17,6 +19,8 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+import java.util.ArrayList;
 
 /**
  * Emits INTERCEPT_PACKET for packets that a player connection sends or handles. Listeners can change or cancel the
@@ -56,10 +60,12 @@ public abstract class MixinConnection {
     }
 
     /**
-     * Stops the send if the packet is {@link CancelledPacket#INSTANCE}.
+     * Stops the send if the packet is {@link CancelledPacket#INSTANCE}. The listener of the send still gets
+     * {@link PacketSendListener#onSuccess()}, as for a sent packet, because callers such as a disconnect close the
+     * channel in it.
      *
      * @param packet the packet to send
-     * @param listener the listener for the send result
+     * @param listener the listener for the send result, or {@code null}
      * @param flush {@code true} to flush the channel
      * @param ci the callback info
      */
@@ -71,6 +77,9 @@ public abstract class MixinConnection {
     public void onDoSendPacket(Packet<?> packet, PacketSendListener listener, boolean flush, CallbackInfo ci) {
         if (atlantis$isPacketCancelled(packet)) {
             ci.cancel();
+            if (listener != null) {
+                listener.onSuccess();
+            }
         }
     }
 
@@ -78,7 +87,8 @@ public abstract class MixinConnection {
      * Emits INTERCEPT_PACKET for this connection if its listener is a player connection.
      *
      * @param packet the packet
-     * @return the changed packet, {@link CancelledPacket#INSTANCE} if a listener canceled it, or the same packet
+     * @return the changed packet, {@link CancelledPacket#INSTANCE} if a listener canceled it, or the same packet. A
+     *     bundle is also checked packet by packet.
      */
     @Unique
     private Packet<?> atlantis$interceptPacket(Packet<?> packet) {
@@ -87,10 +97,43 @@ public abstract class MixinConnection {
             if (event.cancelled()) {
                 return CancelledPacket.INSTANCE;
             } else if (event.isPacketChanged()) {
-                return event.packet();
+                packet = event.packet();
+            }
+            if (packet instanceof ClientboundBundlePacket bundle) {
+                return this.atlantis$interceptBundle(spc, bundle);
             }
         }
         return packet;
+    }
+
+    /**
+     * Emits INTERCEPT_PACKET for each packet of a bundle, such as the packets that start to track an entity, and
+     * makes the bundle again from the packets that are left. A bundle with no packets left is canceled.
+     *
+     * @param connection the player connection
+     * @param bundle the bundle
+     * @return the same bundle if no packet changed, a new bundle, or {@link CancelledPacket#INSTANCE}
+     */
+    @Unique
+    @SuppressWarnings("unchecked")
+    private Packet<?> atlantis$interceptBundle(ServerPlayerConnection connection, ClientboundBundlePacket bundle) {
+        var packets = new ArrayList<Packet<? super ClientGamePacketListener>>();
+        var changed = false;
+        for (var sub : bundle.subPackets()) {
+            var event = Mods.modLoader().event(UEvent.INTERCEPT_PACKET).emit(new PacketInterceptEventPayload((Connection) (Object) this, connection.getPlayer(), sub));
+            if (event.cancelled()) {
+                changed = true;
+            } else if (event.isPacketChanged()) {
+                changed = true;
+                packets.add((Packet<? super ClientGamePacketListener>) event.packet());
+            } else {
+                packets.add(sub);
+            }
+        }
+        if (!changed) {
+            return bundle;
+        }
+        return packets.isEmpty() ? CancelledPacket.INSTANCE : new ClientboundBundlePacket(packets);
     }
 
     /**
