@@ -241,4 +241,35 @@ class WeightedSetTest {
         assertThat(set.getWeight("a")).isEqualTo(1);
         assertThat(set.weight()).isEqualTo(2);
     }
+
+    /**
+     * Checks that the type adapter keeps elements with a weight of 0 and duplicates, which the set cannot select, and
+     * writes them back in their order.
+     */
+    @Test
+    void typeAdapterKeepsElementsThatCannotBeSelected() {
+        var type = WeightedSet.TypeAdapter.typeOf(Item.class);
+        Gson gson = new GsonBuilder().registerTypeAdapter(type, new WeightedSet.TypeAdapter<>(Item.class)).create();
+        var json = "[{\"name\":\"a\",\"weight\":1.0},{\"name\":\"off\",\"weight\":0.0},{\"name\":\"a\",\"weight\":1.0},{\"name\":\"b\",\"weight\":2.0}]";
+
+        WeightedSet<Item> set = gson.fromJson(json, type);
+
+        assertThat(set.weight()).isEqualTo(3);
+        assertThat(set.contains(new Item("off", 0))).isFalse();
+        assertThat(gson.toJson(set, type)).isEqualTo(json);
+    }
+
+    /**
+     * Checks that the chance text uses a period as the decimal separator in every locale.
+     */
+    @Test
+    void chanceStringIgnoresTheDefaultLocale() {
+        Locale.setDefault(Locale.GERMANY);
+        var set = new WeightedSet<String>();
+        set.add(1, "a");
+        set.add(7, "b");
+
+        assertThat(set.getChanceString("a", 2)).isEqualTo("12.5");
+        assertThat(set.getChanceString("b", 2)).isEqualTo("87.5");
+    }
 }
