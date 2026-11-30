@@ -25,7 +25,7 @@ class VersionRangeTest {
         assertThat(Version.parse("0.116.6+1.21.1")).contains(new Version(0, 116, 6));
         assertThat(Version.parse("1.0.0-beta.2")).contains(new Version(1, 0, 0, List.of("beta", "2")));
         assertThat(Version.parse("not a version")).isEmpty();
-        assertThat(Version.parse("1.2.3.4")).isEmpty();
+        assertThat(Version.parse("1.2.3.4")).contains(new Version(1, 2, 3, List.of(4), List.of()));
     }
 
     /**
@@ -93,5 +93,19 @@ class VersionRangeTest {
     @Test
     void rejectsInvalidRanges() {
         assertThatThrownBy(() -> VersionRange.parse(">=banana")).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    /**
+     * Checks that versions with more than three numbers parse, compare by every number and work in ranges.
+     */
+    @Test
+    void versionsWithMoreThanThreeNumbersWork() {
+        assertThat(Version.parse("19.21.0.247")).contains(new Version(19, 21, 0, List.of(247), List.of()));
+        assertThat(Version.parse("1.2.3.0")).contains(new Version(1, 2, 3));
+        assertThat(Version.parse("19.21.0.247").orElseThrow()).isGreaterThan(Version.parse("19.21.0.30").orElseThrow());
+        assertThat(Version.parse("19.21.0.247").orElseThrow()).isGreaterThan(Version.parse("19.21.0").orElseThrow());
+        assertThat(Version.parse("19.21.0.247").orElseThrow().toString()).isEqualTo("19.21.0.247");
+        assertThat(VersionRange.parse(">=19.0.0").test("19.21.0.247")).isTrue();
+        assertThat(VersionRange.parse(">=19.21.0.300").test("19.21.0.247")).isFalse();
     }
 }

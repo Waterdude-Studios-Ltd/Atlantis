@@ -7,6 +7,7 @@ import de.waterdu.atlantis.util.bootstrap.Bootstrapped;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
 import de.waterdu.atlantis.util.bootstrap.Entrypoint;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import de.waterdu.atlantis.util.java.version.Version;
 import de.waterdu.atlantis.util.java.version.VersionRange;
 import io.github.classgraph.ClassGraph;
 import org.jspecify.annotations.Nullable;
@@ -863,11 +864,27 @@ public final class Trident {
                 return "it depends on " + id + " " + dependency.getValue() + " which is not installed";
             }
 
-            if (!range.test(version)) {
+            if (!range.test(version) && !Trident.testWithoutPrefix(range, version)) {
                 return "it depends on " + id + " " + dependency.getValue() + " but " + version + " is installed";
             }
         }
         return null;
+    }
+
+    /**
+     * Tests the version of a loader mod without a version prefix, such as the Minecraft version in
+     * {@code 1.21.1-3.2.0}, which many NeoForge mods put first.
+     *
+     * @param range the version range
+     * @param version the version of the mod
+     * @return {@code true} if the version has a prefix and the rest of it is in the range
+     */
+    static boolean testWithoutPrefix(VersionRange range, String version) {
+        var dash = version.indexOf('-');
+        if (dash <= 0 || version.substring(0, dash).indexOf('.') < 0 || Version.parse(version.substring(0, dash)).isEmpty()) {
+            return false;
+        }
+        return range.test(version.substring(dash + 1));
     }
 
     /**

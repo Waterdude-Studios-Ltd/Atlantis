@@ -2,33 +2,55 @@ package de.waterdu.atlantis.util.java.version;
 
 import org.jspecify.annotations.NonNull;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
 /**
- * Holds a semantic version with a major, minor and patch number and optional pre-release identifiers.
+ * Holds a version with a major, minor and patch number, optional further numbers, and optional pre-release
+ * identifiers. It reads semantic versions and versions with more than three numbers, such as {@code 19.21.0.247}.
  *
  * @param major the major number
  * @param minor the minor number
  * @param patch the patch number
+ * @param extra the numbers after the patch number, or an empty list if there are none
  * @param preRelease the pre-release identifiers, or an empty list for a release
  */
-public record Version(int major, int minor, int patch, List<String> preRelease) implements Comparable<Version> {
+public record Version(int major, int minor, int patch, List<Integer> extra, List<String> preRelease) implements Comparable<Version> {
 
-    private static final Pattern PATTERN = Pattern.compile("v?(\\d+)(?:\\.(\\d+))?(?:\\.(\\d+))?(?:-([0-9A-Za-z.-]+))?(?:\\+[0-9A-Za-z.-]+)?");
+    private static final Pattern PATTERN = Pattern.compile("v?(\\d+)(?:\\.(\\d+))?(?:\\.(\\d+))?((?:\\.\\d+)*)(?:-([0-9A-Za-z.-]+))?(?:\\+[0-9A-Za-z.-]+)?");
     private static final Pattern NUMERIC = Pattern.compile("\\d+");
 
     /**
-     * Creates a version with an immutable copy of the pre-release identifiers.
+     * Creates a version with immutable copies of the further numbers and the pre-release identifiers. Trailing zeros
+     * of the further numbers are dropped, so {@code 1.2.3.0} equals {@code 1.2.3}.
+     *
+     * @param major the major number
+     * @param minor the minor number
+     * @param patch the patch number
+     * @param extra the numbers after the patch number, or an empty list if there are none
+     * @param preRelease the pre-release identifiers, or an empty list for a release
+     */
+    public Version {
+        var trimmed = new ArrayList<>(extra);
+        while (!trimmed.isEmpty() && trimmed.getLast() == 0) {
+            trimmed.removeLast();
+        }
+        extra = List.copyOf(trimmed);
+        preRelease = List.copyOf(preRelease);
+    }
+
+    /**
+     * Creates a version with no numbers after the patch number.
      *
      * @param major the major number
      * @param minor the minor number
      * @param patch the patch number
      * @param preRelease the pre-release identifiers, or an empty list for a release
      */
-    public Version {
-        preRelease = List.copyOf(preRelease);
+    public Version(int major, int minor, int patch, List<String> preRelease) {
+        this(major, minor, patch, List.of(), preRelease);
     }
 
     /**
@@ -43,8 +65,8 @@ public record Version(int major, int minor, int patch, List<String> preRelease) 
     }
 
     /**
-     * Parses versions such as {@code 1}, {@code v1.2} or {@code 1.2.3-beta.1+build}. A missing minor or patch value is
-     * 0. Build metadata is ignored.
+     * Parses versions such as {@code 1}, {@code v1.2}, {@code 1.2.3-beta.1+build} or {@code 19.21.0.247}. A missing
+     * minor or patch value is 0. Build metadata is ignored.
      *
      * @return an empty {@link Optional} if the text is not a valid version
      */
@@ -54,11 +76,18 @@ public record Version(int major, int minor, int patch, List<String> preRelease) 
             return Optional.empty();
         }
         try {
+            var extra = new ArrayList<Integer>();
+            if (!matcher.group(4).isEmpty()) {
+                for (var part : matcher.group(4).substring(1).split("\\.")) {
+                    extra.add(Integer.parseInt(part));
+                }
+            }
             return Optional.of(new Version(
                     Integer.parseInt(matcher.group(1)),
                     matcher.group(2) == null ? 0 : Integer.parseInt(matcher.group(2)),
                     matcher.group(3) == null ? 0 : Integer.parseInt(matcher.group(3)),
-                    matcher.group(4) == null ? List.of() : List.of(matcher.group(4).split("\\."))
+                    extra,
+                    matcher.group(5) == null ? List.of() : List.of(matcher.group(5).split("\\."))
             ));
         } catch (NumberFormatException e) {
             return Optional.empty();
@@ -66,8 +95,8 @@ public record Version(int major, int minor, int patch, List<String> preRelease) 
     }
 
     /**
-     * Compares the major, minor and patch numbers in order. A release is greater than a pre-release of the same
-     * numbers. Pre-release identifiers compare one by one, and a longer list is greater if all shared identifiers are
+     * Compares the major, minor and patch numbers, then the further numbers, in order. A missing further number is
+     * 0. A release is greater than a pre-release of the same numbers. Pre-release identifiers compare one by one, and a longer list is greater if all shared identifiers are
      * equal.
      *
      * @param other the version to compare with
@@ -82,6 +111,9 @@ public record Version(int major, int minor, int patch, List<String> preRelease) 
         }
         if (result == 0) {
             result = Integer.compare(this.patch, other.patch);
+        }
+        for (var i = 0; result == 0 && i < Math.max(this.extra.size(), other.extra.size()); i++) {
+            result = Integer.compare(i < this.extra.size() ? this.extra.get(i) : 0, i < other.extra.size() ? other.extra.get(i) : 0);
         }
         if (result != 0) {
             return result;
@@ -127,12 +159,13 @@ public record Version(int major, int minor, int patch, List<String> preRelease) 
     }
 
     /**
-     * @return the version as {@code major.minor.patch}, followed by {@code -} and the pre-release identifiers joined
-     *     by {@code .} if there are any
+     * @return the version as {@code major.minor.patch} and the further numbers, followed by {@code -} and the
+     *     pre-release identifiers joined by {@code .} if there are any
      */
     @Override
     public @NonNull String toString() {
-        var version = this.major + "." + this.minor + "." + this.patch;
-        return this.preRelease.isEmpty() ? version : version + "-" + String.join(".", this.preRelease);
+        var version = new StringBuilder(this.major + "." + this.minor + "." + this.patch);
+        this.extra.forEach(part -> version.append('.').append(part));
+        return this.preRelease.isEmpty() ? version.toString() : version + "-" + String.join(".", this.preRelease);
     }
 }
