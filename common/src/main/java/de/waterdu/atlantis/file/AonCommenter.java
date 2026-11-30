@@ -68,6 +68,7 @@ public final class AonCommenter {
         if (!config.isAON()) {
             return json;
         }
+        json = AonCommenter.stripLeading(json);
         if (AonCommenter.NOT_COMMENTED.contains(type)) {
             return json;
         }
@@ -96,6 +97,21 @@ public final class AonCommenter {
         }
         builder.append("}");
         return builder.toString();
+    }
+
+    /**
+     * Removes a byte order mark and whitespace from the start of the text. Some editors save UTF-8 files with a byte
+     * order mark, which {@link String#trim()} does not remove.
+     *
+     * @param text the text of a file
+     * @return the text without a leading byte order mark or whitespace
+     */
+    private static String stripLeading(String text) {
+        var start = 0;
+        while (start < text.length() && (text.charAt(start) == '\uFEFF' || Character.isWhitespace(text.charAt(start)))) {
+            start++;
+        }
+        return text.substring(start);
     }
 
     /**
