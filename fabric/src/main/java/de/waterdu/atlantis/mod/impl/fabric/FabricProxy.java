@@ -17,7 +17,6 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerWorldEvents;
 import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.loader.api.metadata.ModOrigin;
 import net.minecraft.core.BlockPos;
@@ -51,7 +50,7 @@ public class FabricProxy extends FabricTridentHost implements ModLoaderDelegate 
 
     /**
      * Registers the command, server lifecycle, tick and player listeners, runs the default setup, then runs
-     * {@code init} directly.
+     * {@code init} directly. The login and logout hooks run from {@code MixinFabricPlayerList}.
      */
     @Override
     public void setup() {
@@ -72,8 +71,6 @@ public class FabricProxy extends FabricTridentHost implements ModLoaderDelegate 
         ServerTickEvents.START_SERVER_TICK.register(this::onServerTickPre);
         ServerTickEvents.END_SERVER_TICK.register(this::onServerTickPost);
 
-        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> this.onPlayerLogin(handler.player));
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> this.onPlayerLogout(handler.player));
         ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> this.onPlayerRespawn(newPlayer));
         ServerEntityWorldChangeEvents.AFTER_PLAYER_CHANGE_WORLD.register((player, origin, destination) -> this.onPlayerChangeDimension(player));
 
