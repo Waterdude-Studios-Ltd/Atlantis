@@ -23,7 +23,7 @@ repositories {
 }
 
 dependencies {
-    implementation("net.fabricmc:fabric-loom:1.11-SNAPSHOT")
+    implementation("net.fabricmc:fabric-loom:${atlantis("build.loom")}")
     implementation("com.github.mwiede:jsch:0.2.16")
 
     testImplementation(platform("org.junit:junit-bom:5.11.4"))
