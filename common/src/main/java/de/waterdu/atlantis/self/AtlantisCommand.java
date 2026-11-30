@@ -32,6 +32,7 @@ import de.waterdu.atlantis.util.server.CommandUtils;
 import de.waterdu.atlantis.util.server.ServerUtils;
 import de.waterdu.atlantis.util.text.MessageUtils;
 import de.waterdu.atlantis.util.text.Text;
+import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -181,9 +182,17 @@ public class AtlantisCommand {
             return 1;
         }));
         schematics.then(Commands.literal("reload").executes(context -> {
-            Schematics.loadAll();
-            MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.GREEN + "Reloaded schematics."), context);
-            return Schematics.ids().size();
+            var source = context.getSource();
+            Schematics.reload().whenCompleteAsync((result, error) -> {
+                if (error != null) {
+                    MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.RED + "Failed to reload schematics!"), source);
+                } else if (result.failed() > 0) {
+                    MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.RED + "Reloaded " + ChatFormatting.WHITE + TextUtils.count(result.loaded(), "schematic", "schematics") + ChatFormatting.RED + ", but " + ChatFormatting.WHITE + result.failed() + ChatFormatting.RED + (result.failed() == 1 ? " file" : " files") + " could not be read. See the log!"), source);
+                } else {
+                    MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.GREEN + "Reloaded " + ChatFormatting.WHITE + TextUtils.count(result.loaded(), "schematic", "schematics") + ChatFormatting.GREEN + "."), source);
+                }
+            }, source.getServer());
+            return 1;
         }));
         schematics.then(Commands.literal("place")
                 .then(Commands.argument("schematic", StringArgumentType.string()).suggests(BrigadierUtils.suggest(Schematics.ids(), SuggestionsBuilder::suggest))
