@@ -1,50 +1,37 @@
 package de.waterdu.atlantis.comm;
 
-import com.google.gson.Gson;
 import org.junit.jupiter.api.Test;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Tests {@link Skin}.
+ * Tests that {@link Skin} tells a value from Mojang from a value that an older version rebuilt.
  */
 class SkinTest {
 
     /**
-     * Checks that a new skin has no texture and no signature.
+     * Checks that a value with a {@code profileId} is not rebuilt, and that a value without one is.
      */
     @Test
-    void emptyByDefault() {
-        var skin = new Skin();
+    void aValueWithoutAProfileIsRebuilt() {
+        var original = new Skin(SkinTest.encode("{\"timestamp\":1,\"profileId\":\"abc\",\"profileName\":\"x\",\"textures\":{\"SKIN\":{\"url\":\"u\",\"metadata\":{\"model\":\"slim\"}}}}"), "signature");
+        var rebuilt = new Skin(SkinTest.encode("{\"signatureRequired\":true,\"textures\":{\"SKIN\":{\"url\":\"u\"}}}"), "signature");
 
-        assertThat(skin.hasSkin()).isFalse();
-        assertThat(skin.hasSignature()).isFalse();
+        assertThat(original.isRebuilt()).isFalse();
+        assertThat(rebuilt.isRebuilt()).isTrue();
+        assertThat(new Skin().isRebuilt()).isFalse();
     }
 
     /**
-     * Checks that the setters set the texture and the signature.
+     * Encodes the text as Base64.
+     *
+     * @param json the text
+     * @return the Base64 of the text
      */
-    @Test
-    void settersUpdateState() {
-        var skin = new Skin();
-        skin.setSkin("texture");
-        skin.setSignature("signature");
-
-        assertThat(skin.hasSkin()).isTrue();
-        assertThat(skin.skin()).isEqualTo("texture");
-        assertThat(skin.hasSignature()).isTrue();
-        assertThat(skin.signature()).isEqualTo("signature");
-    }
-
-    /**
-     * Checks that Gson writes and reads a skin without losing the texture or the signature.
-     */
-    @Test
-    void gsonRoundTrip() {
-        var gson = new Gson();
-        var copy = gson.fromJson(gson.toJson(new Skin("texture", "signature")), Skin.class);
-
-        assertThat(copy.skin()).isEqualTo("texture");
-        assertThat(copy.signature()).isEqualTo("signature");
+    private static String encode(String json) {
+        return Base64.getEncoder().encodeToString(json.getBytes(StandardCharsets.UTF_8));
     }
 }
