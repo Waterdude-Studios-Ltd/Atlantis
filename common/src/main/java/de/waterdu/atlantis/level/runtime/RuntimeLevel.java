@@ -35,6 +35,7 @@ public final class RuntimeLevel {
     private boolean createdFolder;
     private volatile boolean cancelled;
     private boolean teardownRecorded;
+    private volatile @Nullable Path trashedTo;
 
     /**
      * Creates the handle in the {@link RuntimeLevelState#PREPARING} state.
@@ -163,6 +164,24 @@ public final class RuntimeLevel {
      */
     boolean isCancelled() {
         return this.cancelled;
+    }
+
+    /**
+     * Gets the folder in the trash that the files of this level were moved to when it was removed.
+     *
+     * @return the folder in the trash, or {@code null} if the files were not moved to the trash
+     */
+    public @Nullable Path trashedTo() {
+        return this.trashedTo;
+    }
+
+    /**
+     * Records the folder in the trash that the files of this level were moved to.
+     *
+     * @param trashedTo the folder in the trash, or {@code null} if the move failed
+     */
+    void setTrashedTo(@Nullable Path trashedTo) {
+        this.trashedTo = trashedTo;
     }
 
     /**
