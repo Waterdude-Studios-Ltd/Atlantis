@@ -117,6 +117,7 @@ dependencies {
             "org.apache.maven:maven-artifact:3.8.5",
         ).forEach { testImplementation(it) }
 
+        testImplementation("org.spigotmc:spigot-api:${commonMod.mc}-R0.1-SNAPSHOT") { isTransitive = false }
         testImplementation("org.spongepowered:mixin:0.8.5")
         testImplementation("org.ow2.asm:asm-tree:9.6")
         testImplementation("io.github.llamalad7:mixinextras-common:0.4.1")
