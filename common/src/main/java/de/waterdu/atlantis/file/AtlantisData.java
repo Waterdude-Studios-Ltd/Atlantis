@@ -1,8 +1,11 @@
 package de.waterdu.atlantis.file;
 
+import com.google.common.annotations.VisibleForTesting;
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.Settings;
+import de.waterdu.atlantis.mod.Mods;
+import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.playerdata.AtlantisPlayer;
 import de.waterdu.atlantis.self.AtlantisCommand;
 import de.waterdu.atlantis.ui.api.Decorations;
@@ -11,6 +14,7 @@ import de.waterdu.atlantis.ui.internal.FontUtils;
 import de.waterdu.atlantis.util.config.Leaderboard;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -28,7 +32,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class AtlantisData {
 
     private static final AtomicBoolean REGISTERED = new AtomicBoolean(false);
-    private static final Map<Class<? extends Page>, Decorations> MAPPED_DECORATIONS = new HashMap<>();
+    private static volatile Map<Class<? extends Page>, Decorations> mappedDecorations = Map.of();
 
     private AtlantisData() {
         ExceptionUtils.throwCannotInstantiateClassException();
@@ -37,9 +41,11 @@ public final class AtlantisData {
     /**
      * Registers the configs of Atlantis and loads the fonts. Runs only once. When the configs are ready, sets the
      * thread pool size, schedules the async autosave and the leaderboard recalculation, and maps the decorations.
+     * The decorations are mapped again after each read of the {@link Decorations} config.
      */
     public static void register() {
         if (!AtlantisData.REGISTERED.get()) {
+            AtlantisData.listenForDecorationReads();
             AtlantisConfigFinder.init(false);
 
             Atlantis.CONFIG.enqueue(() -> {
@@ -75,6 +81,19 @@ public final class AtlantisData {
     }
 
     /**
+     * Maps the decorations again after each read of the {@link Decorations} config.
+     */
+    @VisibleForTesting
+    static void listenForDecorationReads() {
+        Mods.modLoader().event(UEvent.READ_CONFIG).listen(payload -> {
+            if (Decorations.class.equals(payload.config().classes().getConfigurationClass())) {
+                AtlantisData.mapDecorations();
+            }
+            return InteractionResult.PASS;
+        });
+    }
+
+    /**
      * Gets the thread count to use when the settings do not set one.
      *
      * @param atlantisMods the number of mods that use Atlantis
@@ -85,29 +104,31 @@ public final class AtlantisData {
     }
 
     /**
-     * Maps each {@link Decorations} config to the page class that it is for. Replaces the old mapping.
+     * Maps each {@link Decorations} config to the page class that it is for. The new mapping replaces the old one in
+     * one step, so a page that opens during the mapping sees the old or the new mapping, never an empty one.
      */
     public static void mapDecorations() {
-        AtlantisData.MAPPED_DECORATIONS.clear();
+        var mapping = new HashMap<Class<? extends Page>, Decorations>();
         for (var def : Atlantis.CONFIG.all(Decorations.class)) {
             if (def.pageClass() != null) {
-                AtlantisData.MAPPED_DECORATIONS.put(def.pageClass(), def);
+                mapping.put(def.pageClass(), def);
             }
         }
+        AtlantisData.mappedDecorations = Map.copyOf(mapping);
     }
 
     /**
      * @return {@code null} if no decorations are set for the class of the page
      */
     public static Decorations decorations(Page page) {
-        return AtlantisData.MAPPED_DECORATIONS.get(page.getClass());
+        return AtlantisData.mappedDecorations.get(page.getClass());
     }
 
     /**
      * @return {@code null} if no decorations are set for the class
      */
     public static Decorations decorations(Class<? extends Page> page) {
-        return AtlantisData.MAPPED_DECORATIONS.get(page);
+        return AtlantisData.mappedDecorations.get(page);
     }
 
     /**
