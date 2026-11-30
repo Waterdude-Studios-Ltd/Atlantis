@@ -28,7 +28,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -425,21 +424,19 @@ public class Redis implements Storage {
             result.complete(null);
             return result;
         }
-        Atlantis.THREAD_POOL.submit(() -> {
-            try {
-                var now = System.currentTimeMillis();
-                this.timestamps.merge(data.uuid(), now, Math::max);
-                var removed = config.uuidDataMap().get(data.uuid());
-                config.evict(removed != null ? removed : data);
-                if (sendMessage) {
-                    this.publish(Message.DEL.prepare(this, data.uuid()) + " " + now);
-                }
-                result.complete(removed);
-            } catch (Exception e) {
-                AtlantisLogger.error("Failed to remove {} for file {}: {}", config.name(), data.identifier(), e.getMessage());
-                result.complete(null);
+        if (data == null) {
+            result.complete(null);
+            return result;
+        }
+        Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, null, "delete an instance of " + config.name(), () -> {
+            var now = System.currentTimeMillis();
+            this.timestamps.merge(data.uuid(), now, Math::max);
+            var removed = config.evict(data.uuid());
+            if (sendMessage) {
+                this.publish(Message.DEL.prepare(this, data.uuid()) + " " + now);
             }
-        });
+            result.complete(removed);
+        }));
         return result;
     }
 
@@ -457,8 +454,9 @@ public class Redis implements Storage {
     }
 
     /**
-     * Deletes the data instance with the given UUID with {@link #delete(Config, Configuration, boolean)}. The
-     * instance must already be loaded.
+     * Deletes the data instance with the given UUID with {@link #delete(Config, Configuration, boolean)}. If the
+     * instance is not in memory, it still records the time of the delete and sends the {@code DEL} message, so that
+     * the other servers remove their copies, and the future completes with {@code null}.
      *
      * @param config the config of the data
      * @param uuid the UUID of the instance
@@ -472,13 +470,18 @@ public class Redis implements Storage {
             result.complete(null);
             return result;
         }
-        var data = config.get(uuid);
-        if (data != null && data.isDone()) {
-            try {
-                return this.delete(config, data.get(), sendMessage);
-            } catch (ExecutionException | InterruptedException ignored) {}
+        var data = config.uuidDataMap().get(uuid);
+        if (data != null) {
+            return this.delete(config, data, sendMessage);
         }
-        result.complete(null);
+        Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, null, "delete an instance of " + config.name(), () -> {
+            var now = System.currentTimeMillis();
+            this.timestamps.merge(uuid, now, Math::max);
+            if (sendMessage) {
+                this.publish(Message.DEL.prepare(this, uuid) + " " + now);
+            }
+            result.complete(null);
+        }));
         return result;
     }
 
