@@ -250,7 +250,8 @@ public final class TridentCommand {
     }
 
     /**
-     * Sends the result of a change to the source.
+     * Sends the result of a change to the source. The last message, which is the outcome, is the colored headline,
+     * and the steps before it follow as bullets.
      *
      * @param source the source that started the change
      * @param name the name of the change
@@ -272,14 +273,10 @@ public final class TridentCommand {
             TridentCommand.send(source, color + (result.success() ? "Finished " : "Failed to ") + name + ".");
             return;
         }
-        var first = true;
-        for (var message : result.messages()) {
-            if (first) {
-                TridentCommand.send(source, color + message);
-                first = false;
-            } else {
-                MessageUtils.send(ChatFormatting.GRAY + " - " + ChatFormatting.WHITE + message, source);
-            }
+        var messages = result.messages();
+        TridentCommand.send(source, color + messages.getLast());
+        for (var message : messages.subList(0, messages.size() - 1)) {
+            MessageUtils.send(ChatFormatting.GRAY + " - " + ChatFormatting.WHITE + message, source);
         }
     }
 
