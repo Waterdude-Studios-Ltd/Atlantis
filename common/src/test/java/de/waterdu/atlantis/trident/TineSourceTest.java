@@ -198,4 +198,16 @@ public class TineSourceTest {
             assertThat(target.resolve("a/a.class")).hasBinaryContent(MAIN_V2);
         }
     }
+
+    /**
+     * Checks that the entries under a prefix are read, and that other entries are not.
+     *
+     * @param directory a temporary directory
+     */
+    @Test
+    void readsEntriesUnderAPrefix(@TempDir Path directory) {
+        var source = TineSource.ofEntries(directory, Map.of("data/a/one.json", MAIN, "data/a/two.json", MAIN_V2, "data/b/three.json", MAIN), 1);
+
+        assertThat(source.entriesUnder("data/a/")).containsOnlyKeys("data/a/one.json", "data/a/two.json");
+    }
 }
