@@ -121,14 +121,28 @@ public final class AtlantisData {
      * @return {@code null} if no decorations are set for the class of the page
      */
     public static Decorations decorations(Page page) {
-        return AtlantisData.mappedDecorations.get(page.getClass());
+        return AtlantisData.decorations(page.getClass());
     }
 
     /**
+     * Gets the decorations of a page class. If the mapping has none, for example for a Tine that was loaded after the
+     * last mapping, the loaded decorations are searched, and a match is mapped.
+     *
+     * @param page the page class
      * @return {@code null} if no decorations are set for the class
      */
     public static Decorations decorations(Class<? extends Page> page) {
-        return AtlantisData.mappedDecorations.get(page);
+        var mapped = AtlantisData.mappedDecorations.get(page);
+        if (mapped != null) {
+            return mapped;
+        }
+        for (var def : Atlantis.CONFIG.all(Decorations.class)) {
+            if (def.pageClass() == page) {
+                AtlantisData.mapDecorations();
+                return def;
+            }
+        }
+        return null;
     }
 
     /**
