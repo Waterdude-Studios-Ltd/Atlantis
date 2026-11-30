@@ -27,6 +27,30 @@ class SchematicTest {
     }
 
     /**
+     * Checks that a version 3 schematic, with its data in a {@code Schematic} and a {@code Blocks} compound, reads.
+     */
+    @Test
+    void readsVersionThree() {
+        var blocks = new CompoundTag();
+        blocks.put("Palette", SchematicTest.palette());
+        blocks.putByteArray("Data", new byte[] {1, 0});
+        var schematic = new CompoundTag();
+        schematic.putInt("Version", 3);
+        schematic.putInt("DataVersion", SchematicFixer.currentDataVersion());
+        schematic.putShort("Width", (short) 2);
+        schematic.putShort("Height", (short) 1);
+        schematic.putShort("Length", (short) 1);
+        schematic.put("Blocks", blocks);
+        var root = new CompoundTag();
+        root.put("Schematic", schematic);
+
+        var read = Schematic.read("v3", root);
+
+        read.prepare();
+        assertThat(read.name()).isEqualTo("v3");
+    }
+
+    /**
      * Checks that block data with fewer blocks than the size, or an index that is not in the palette, fails to read.
      */
     @Test
@@ -34,6 +58,26 @@ class SchematicTest {
         assertThatIllegalArgumentException().isThrownBy(() -> Schematic.read("short", SchematicTest.version2(new byte[] {0}))).withMessageContaining("Corrupt schematic");
         assertThatIllegalArgumentException().isThrownBy(() -> Schematic.read("unknown", SchematicTest.version2(new byte[] {0, 7}))).withMessageContaining("not in the palette");
         assertThatIllegalArgumentException().isThrownBy(() -> Schematic.read("cut", SchematicTest.version2(new byte[] {0, (byte) 0x80}))).withMessageContaining("Corrupt schematic");
+    }
+
+    /**
+     * Checks that an unknown version fails to read.
+     */
+    @Test
+    void anUnknownVersionFailsToRead() {
+        var tag = SchematicTest.version2(new byte[] {0, 1});
+        tag.putInt("Version", 9);
+
+        assertThatIllegalArgumentException().isThrownBy(() -> Schematic.read("future", tag)).withMessageContaining("version 9");
+    }
+
+    /**
+     * Checks that a block state from before 1.20.3 is updated with the DataFixer.
+     */
+    @Test
+    void oldBlockStatesAreUpdated() {
+        assertThat(SchematicFixer.fixBlockState("minecraft:grass", 3465)).isEqualTo("minecraft:short_grass");
+        assertThat(SchematicFixer.fixBlockState("minecraft:stone", SchematicFixer.currentDataVersion())).isEqualTo("minecraft:stone");
     }
 
     /**
@@ -45,6 +89,7 @@ class SchematicTest {
     private static CompoundTag version2(byte[] blockData) {
         var tag = new CompoundTag();
         tag.putInt("Version", 2);
+        tag.putInt("DataVersion", SchematicFixer.currentDataVersion());
         tag.putShort("Width", (short) 2);
         tag.putShort("Height", (short) 1);
         tag.putShort("Length", (short) 1);

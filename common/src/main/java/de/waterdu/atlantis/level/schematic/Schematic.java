@@ -9,6 +9,7 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
 import org.joml.Vector3i;
@@ -25,8 +26,9 @@ import java.util.concurrent.TimeUnit;
 // WorldEdit's repository: https://github.com/EngineHub/WorldEdit/
 
 /**
- * Holds a Sponge schematic that is read from NBT, and places its blocks in a level. The block data is checked when the
- * schematic is read, so a corrupt file fails to load instead of placing in part.
+ * Holds a Sponge schematic of version 1, 2 or 3 that is read from NBT, and places its blocks in a level. Block states
+ * and block entities of schematics from older game versions are updated with the DataFixer of Minecraft. The block
+ * data is checked when the schematic is read, so a corrupt file fails to load instead of placing in part.
  */
 public class Schematic {
 
@@ -41,6 +43,11 @@ public class Schematic {
     private static final String BLOCK_DATA_TAG = "BlockData";
     private static final String BLOCK_ENTITIES_TAG = "BlockEntities";
     private static final String OFFSETS_TAG = "Offset";
+    private static final String SCHEMATIC_TAG = "Schematic";
+    private static final String BLOCKS_TAG = "Blocks";
+    private static final String DATA_TAG = "Data";
+    private static final String TILE_ENTITIES_TAG = "TileEntities";
+    private static final int V1_DATA_VERSION = 1631;
 
     private final String name;
 
@@ -60,49 +67,68 @@ public class Schematic {
     private final Map<BlockPos, Pair<SchematicBlock, SchematicBlockEntity>> preparedSchematic = new LinkedHashMap<>();
 
     /**
-     * Reads a schematic from the root tag of its file, and checks its block data.
+     * Reads a schematic of any supported version from the root tag of its file, and checks its block data.
      *
      * @param name the id of the schematic
      * @param schematicTag the root tag of the schematic file
      * @return the schematic
-     * @throws IllegalArgumentException if the block data is corrupt
+     * @throws IllegalArgumentException if the version is not supported or the block data is corrupt
      */
     public static Schematic read(String name, CompoundTag schematicTag) {
         return new Schematic(name, schematicTag);
     }
 
     /**
-     * Reads the palette, block data, block entities, dimensions, offsets and metadata from the tag. The block data is
-     * decoded once to check it.
+     * Reads the palette, block data, block entities, dimensions, offsets and metadata from the tag. Version 3 keeps
+     * them in a {@code Schematic} compound, with the blocks in a {@code Blocks} compound. Version 1 has no data
+     * version and is read as 1.13.2. The block data is decoded once to check it.
      *
      * @param name the id of the schematic
      * @param schematicTag the root tag of the schematic file
-     * @throws IllegalArgumentException if the block data is corrupt
+     * @throws IllegalArgumentException if the version is not supported or the block data is corrupt
      */
     protected Schematic(String name, CompoundTag schematicTag) {
         this.name = name;
-        this.paletteMax = schematicTag.getInt(PALETTE_MAX_TAG);
-        var paletteTag = schematicTag.getCompound(PALETTE_TAG);
-        for (var paletteKey : paletteTag.getAllKeys()) {
-            this.palette.put(paletteTag.getInt(paletteKey), new SchematicBlock(name, paletteKey));
+        var tag = schematicTag.contains(SCHEMATIC_TAG, Tag.TAG_COMPOUND) ? schematicTag.getCompound(SCHEMATIC_TAG) : schematicTag;
+        var declared = tag.getInt(VERSION_TAG);
+        this.version = declared == 0 && tag.contains(PALETTE_TAG, Tag.TAG_COMPOUND) ? 2 : declared;
+        this.dataVersion = tag.contains(DATA_VERSION_TAG) ? tag.getInt(DATA_VERSION_TAG) : V1_DATA_VERSION;
+
+        CompoundTag paletteTag;
+        byte[] blockData;
+        ListTag entityTags;
+        if (this.version == 3) {
+            var blocks = tag.getCompound(BLOCKS_TAG);
+            paletteTag = blocks.getCompound(PALETTE_TAG);
+            blockData = blocks.getByteArray(DATA_TAG);
+            entityTags = blocks.getList(BLOCK_ENTITIES_TAG, Tag.TAG_COMPOUND);
+        } else if (this.version == 1 || this.version == 2) {
+            paletteTag = tag.getCompound(PALETTE_TAG);
+            blockData = tag.getByteArray(BLOCK_DATA_TAG);
+            entityTags = tag.getList(this.version == 1 ? TILE_ENTITIES_TAG : BLOCK_ENTITIES_TAG, Tag.TAG_COMPOUND);
+        } else {
+            throw new IllegalArgumentException("Schematic " + name + " has the version " + declared + ", only Sponge versions 1 to 3 are supported");
         }
-        for (var blockEntityTag : schematicTag.getList(BLOCK_ENTITIES_TAG, Tag.TAG_COMPOUND)) {
-            var blockEntity = SchematicBlockEntity.fromTag(name, (CompoundTag) blockEntityTag);
+
+        for (var paletteKey : paletteTag.getAllKeys()) {
+            this.palette.put(paletteTag.getInt(paletteKey), new SchematicBlock(name, SchematicFixer.fixBlockState(paletteKey, this.dataVersion)));
+        }
+        this.paletteMax = tag.contains(PALETTE_MAX_TAG) ? tag.getInt(PALETTE_MAX_TAG) : this.palette.size();
+        for (var blockEntityTag : entityTags) {
+            var blockEntity = SchematicBlockEntity.fromTag(name, (CompoundTag) blockEntityTag, this.version == 3, this.dataVersion);
             if (blockEntity != null) {
                 this.blockEntities.put(blockEntity.position(), blockEntity);
             }
         }
-        this.dimensions = new Vector3i(schematicTag.getShort(WIDTH_TAG) & 0xFFFF, schematicTag.getShort(HEIGHT_TAG) & 0xFFFF, schematicTag.getShort(LENGTH_TAG) & 0xFFFF);
-        var offsetsData = schematicTag.getIntArray(OFFSETS_TAG);
+        this.dimensions = new Vector3i(tag.getShort(WIDTH_TAG) & 0xFFFF, tag.getShort(HEIGHT_TAG) & 0xFFFF, tag.getShort(LENGTH_TAG) & 0xFFFF);
+        var offsetsData = tag.getIntArray(OFFSETS_TAG);
         if (offsetsData.length == 3) {
             this.offsets = new Vector3i(offsetsData[0], offsetsData[1], offsetsData[2]);
         } else {
             this.offsets = new Vector3i(0, 0, 0);
         }
-        this.version = schematicTag.getInt(VERSION_TAG);
-        this.dataVersion = schematicTag.getInt(DATA_VERSION_TAG);
-        this.metadata = schematicTag.getCompound(METADATA_TAG);
-        this.indices = this.decode(schematicTag.getByteArray(BLOCK_DATA_TAG));
+        this.metadata = tag.getCompound(METADATA_TAG);
+        this.indices = this.decode(blockData);
     }
 
     /**
