@@ -4,6 +4,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonPrimitive;
 import com.pixelmonmod.api.Flags;
 import com.pixelmonmod.pixelmon.Pixelmon;
+import com.pixelmonmod.pixelmon.api.pokemon.ExperienceGroup;
 import com.pixelmonmod.pixelmon.api.pokemon.Nature;
 import com.pixelmonmod.pixelmon.api.pokemon.Pokemon;
 import com.pixelmonmod.pixelmon.api.pokemon.PokemonFactory;
@@ -241,7 +242,19 @@ public class PixelmonPokemon extends UPokemon<Pokemon> {
     @Override
     public int experience() {
         var pokemon = this.dereference();
-        return pokemon.getForm().getExperienceGroup().getExpForLevel(pokemon.getPokemonLevel()) + pokemon.getExperience();
+        return PixelmonPokemon.levelBase(pokemon.getForm().getExperienceGroup(), pokemon.getPokemonLevel()) + pokemon.getExperience();
+    }
+
+    /**
+     * Gets the total experience at the start of a level, as Pixelmon counts it: level 1 starts at 0, and each other
+     * level at the experience of its group for that level.
+     *
+     * @param group the experience group
+     * @param level the level
+     * @return the total experience at the start of the level
+     */
+    private static int levelBase(ExperienceGroup group, int level) {
+        return level <= 1 ? 0 : group.getExpForLevel(level);
     }
 
     /**
@@ -254,19 +267,21 @@ public class PixelmonPokemon extends UPokemon<Pokemon> {
         var pokemon = this.dereference();
         var group = pokemon.getForm().getExperienceGroup();
         var level = 1;
-        while (level < MAX_LEVEL_SEARCH && group.getExpForLevel(level + 1) <= experience) {
+        while (level < MAX_LEVEL_SEARCH && PixelmonPokemon.levelBase(group, level + 1) <= experience) {
             level++;
         }
         pokemon.setLevel(level);
-        pokemon.setExperience(Math.max(0, experience - group.getExpForLevel(level)));
+        pokemon.setExperience(Math.max(0, experience - PixelmonPokemon.levelBase(group, level)));
     }
 
     /**
-     * @return the experience that the Pokémon needs to reach the next level
+     * @return the experience that the Pokémon still needs to reach the next level. Pixelmon gives the whole span of
+     *     the level, so the experience in the level is taken off.
      */
     @Override
     public int experienceToNextLevel() {
-        return this.dereference().getExperienceToLevelUp();
+        var pokemon = this.dereference();
+        return Math.max(0, pokemon.getExperienceToLevelUp() - pokemon.getExperience());
     }
 
     /**
@@ -371,21 +386,22 @@ public class PixelmonPokemon extends UPokemon<Pokemon> {
     }
 
     /**
-     * @return the item that the Pokémon holds
+     * @return a copy of the item that the Pokémon holds, as on Cobblemon, so changes to it do not change the Pokémon
      */
     @Override
     public ItemStack heldItem() {
-        return this.dereference().getHeldItem();
+        return this.dereference().getHeldItem().copy();
     }
 
     /**
-     * Sets the item that the Pokémon holds.
+     * Sets the item that the Pokémon holds to a copy of one of the item, as on Cobblemon, so the caller can change or
+     * shrink its stack after.
      *
      * @param item the item for the Pokémon to hold
      */
     @Override
     public void setHeldItem(ItemStack item) {
-        this.dereference().setHeldItem(item);
+        this.dereference().setHeldItem(item.isEmpty() ? ItemStack.EMPTY : item.copyWithCount(1));
     }
 
     /**
