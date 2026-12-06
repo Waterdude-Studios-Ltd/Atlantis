@@ -290,7 +290,7 @@ Removal reasons: `REQUESTED`, `EXPIRED`, `OWNER_TEARDOWN`, `SHUTDOWN`.
 
 ## 12. Commands
 
-All need the permission `atlantis.level.manage` or operator level 4. They only act on runtime levels.
+All need the permission `atlantis.level.manage` (default: op level 4). They only act on runtime levels.
 
 | Command | Effect |
 | --- | --- |

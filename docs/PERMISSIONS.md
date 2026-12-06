@@ -1,0 +1,104 @@
+# Permissions
+
+Every permission in Atlantis is a node of its own, such as `atlantis.command.reload`. Atlantis checks each node
+through the permission system of the platform, so a permission mod such as LuckPerms can grant or deny it. When no
+permission mod sets a node, the default of the node decides.
+
+## 1. For server admins
+
+- Grant and deny nodes with your permission mod, for example `/lp user Steve permission set atlantis.command.reload true`.
+- `/atlantis permissions [owner]` lists the known nodes with their defaults and the mods or Tines that use them.
+- Without a permission mod, the defaults apply:
+
+| Default | Who has the node |
+|---|---|
+| `ALL` | everyone |
+| `MODERATOR`, `GAMEMASTER`, `ADMIN`, `OWNER` | operators of level 1, 2, 3 or 4 and higher |
+| `NONE` | nobody |
+
+- The server console has every node. Command blocks have level 2, functions have `function-permission-level`, and
+  other entities have their own permission level.
+- Older versions of Atlantis used permission groups in `config/atlantis/permissions/`. Atlantis does not read them
+  anymore. Grant the nodes with a permission mod instead.
+
+### Platforms
+
+| Platform | How nodes are checked |
+|---|---|
+| NeoForge | NeoForge's `PermissionAPI`. Atlantis registers the known nodes when the server starts, so LuckPerms lists them in its tab completion. A node that becomes known later works too, but LuckPerms does not suggest it. |
+| Fabric | fabric-permissions-api. |
+| Arclight | Arclight passes the checks to Bukkit (`compat.forward-permission`, on by default). Atlantis registers each node as a Bukkit permission with its default. Bukkit has no operator levels, so every operator default becomes Bukkit's `op` there. Atlantis checks the level itself: an operator below the level of the default only has the node if a plugin gives it to them. Arclight does not pass checks of offline players to Bukkit, so the default decides for them. |
+
+### Atlantis' nodes
+
+| Node | Default | Allows |
+|---|---|---|
+| `atlantis.command` | `ALL` | `/atlantis` |
+| `atlantis.command.<subcommand>` | `GAMEMASTER` | `mods`, `reload`, `permissions`, `logpages`, `schematics`, `decorate`, `testpage`, `levelinfo` and `goto` |
+| `atlantis.notify.updates` | `GAMEMASTER` | the list of outdated mods at login |
+| `atlantis.trident.manage` | `OWNER` | `/atlantis trident` |
+| `atlantis.level.manage` | `OWNER` | `/atlantis level` |
+
+## 2. For mod and Tine authors
+
+### Checking a node
+
+Give the default at the check:
+
+```java
+if (Permissions.check(source, "example.command.reset", PermissionDefault.GAMEMASTER)) {
+    // ...
+}
+
+player.hasPermission("example.feature", PermissionDefault.ALL);
+CommandUtils.requires("example.command", PermissionDefault.ALL);
+```
+
+- `Permissions.check` takes a `ServerPlayer`, `Player`, `CommandSourceStack`, `CommandSource` or `PlayerReference`.
+- `Permissions.checkOffline(uuid, node, default)` checks a player who may be offline. On NeoForge with LuckPerms, it
+  only knows players that LuckPerms has loaded.
+- `hasPermission(node)` without a default uses the known default of the node, or `GAMEMASTER` if it has none.
+- A node is lowercase segments of letters, digits, `_` and `-`, joined by dots. Start it with your mod ID.
+
+### Registering nodes
+
+Apply the Gradle plugin `de.waterdu.atlantis.permissions`. The Tine plugin applies it for you.
+
+```kotlin
+plugins {
+    id("de.waterdu.atlantis.permissions") version "<atlantis version>"
+}
+```
+
+- The plugin's `generatePermissionManifest` task reads the compiled classes and writes
+  `META-INF/atlantis/permissions.json` into the jar. Atlantis reads it at startup.
+- It finds every constant node passed to a check method (`check`, `checkOffline`, `hasPermission`, `permission`,
+  `requires`, `requiresPlayer`, `sendToAllWithPerm` or `declare`), with the default of the check. Java constants and
+  Kotlin `const val` count as constants.
+- The build fails if a node is not valid, or if two checks give one node different defaults.
+- A check whose node comes from a parameter of its method is a wrapper and is skipped.
+- A check whose node is built at runtime is listed at the end of the task. Run with `--info` to see each one.
+
+### Nodes that are not known at compile time
+
+Return them from a `@DynamicPermissions` method. It must be static, take no parameters, and return a
+`Collection<String>` or a `Map<String, PermissionDefault>`:
+
+```java
+@DynamicPermissions(PermissionDefault.GAMEMASTER)
+static List<String> gateNodes() {
+    return Gates.get().nodes();
+}
+```
+
+- Atlantis calls it when the server starts, after the configs of the mod are read, and again after
+  `/atlantis reload` or a reload of the Tine.
+- In Kotlin, put the function at the top level or add `@JvmStatic`.
+- Without the Gradle plugin, call `Permissions.declare(node, default)` from an `@Entrypoint` instead.
+
+A node that is neither in the manifest nor declared still works, with the default of the check. It is only missing
+from `/atlantis permissions` and from the tab completion of LuckPerms on NeoForge.
+
+### Tines
+
+The nodes of a Tine come from the manifest in its jar. A reload replaces them, and a teardown removes them.
