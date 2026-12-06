@@ -382,7 +382,6 @@ public class AtlantisInventoryInternal extends SimpleContainer {
             super.setItem(index, stack);
             return;
         }
-
         this.resetDisplay();
     }
 

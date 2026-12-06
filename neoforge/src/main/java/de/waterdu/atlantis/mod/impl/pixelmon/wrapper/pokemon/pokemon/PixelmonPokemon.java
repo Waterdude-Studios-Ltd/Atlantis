@@ -80,7 +80,6 @@ public class PixelmonPokemon extends UPokemon<Pokemon> {
         if (pokemon.dereference() instanceof Pokemon it) {
             return it;
         }
-
         throw new IllegalArgumentException("Not a Pixelmon Pokémon: " + pokemon);
     }
 
