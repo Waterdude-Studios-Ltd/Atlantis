@@ -524,7 +524,6 @@ public final class TineMixinReloader {
         if (MixinEnvironment.getCurrentEnvironment().getActiveTransformer() instanceof IMixinTransformer transformer) {
             return transformer;
         }
-
         throw new IllegalStateException("There is no active Mixin transformer, " + RESTART_REQUIRED);
     }
 
@@ -655,7 +654,6 @@ public final class TineMixinReloader {
         if (cause instanceof VirtualMachineError error) {
             throw error;
         }
-
         return new IllegalStateException(message + ", " + RESTART_REQUIRED + ": " + cause, cause);
     }
 

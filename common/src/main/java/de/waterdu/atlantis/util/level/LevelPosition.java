@@ -211,7 +211,6 @@ public class LevelPosition {
         if (reference == null) {
             return;
         }
-
         this.teleport(reference.entity());
     }
 

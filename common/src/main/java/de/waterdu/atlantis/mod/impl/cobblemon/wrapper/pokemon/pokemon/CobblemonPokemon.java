@@ -79,7 +79,6 @@ public class CobblemonPokemon extends UPokemon<Pokemon> {
         if (pokemon.dereference() instanceof Pokemon it) {
             return it;
         }
-
         throw new IllegalArgumentException("Not a Cobblemon Pokémon: " + pokemon);
     }
 

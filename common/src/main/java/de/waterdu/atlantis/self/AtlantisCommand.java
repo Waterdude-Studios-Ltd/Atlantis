@@ -385,7 +385,6 @@ public class AtlantisCommand {
         if (!AtlantisCommand.SCHEDULED.compareAndSet(false, true)) {
             return;
         }
-
         Atlantis.THREAD_POOL.schedule(() -> UpdateChecker.all()
                 .completeOnTimeout(null, AtlantisCommand.VERSION_CHECK_DELAY_SECONDS, TimeUnit.SECONDS)
                 .thenRunAsync(AtlantisCommand::buildModList, Atlantis.THREAD_POOL.getPool()), AtlantisCommand.VERSION_CHECK_DELAY_SECONDS, TimeUnit.SECONDS);
