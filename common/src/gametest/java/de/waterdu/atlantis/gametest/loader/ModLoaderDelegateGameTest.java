@@ -1,9 +1,12 @@
 package de.waterdu.atlantis.gametest.loader;
 
+import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.gametest.GameTestPlayers;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionStatus;
+import de.waterdu.atlantis.permission.PermissionDefault;
+import de.waterdu.atlantis.permission.PermissionRegistry;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapped;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -122,15 +125,30 @@ public final class ModLoaderDelegateGameTest {
     }
 
     /**
-     * Checks that a boolean permission node has the namespace and the path, separated by {@code .}, as its key.
+     * Checks that the loader gives the default of a node that no permission mod sets.
      *
      * @param helper the helper of the running test
      */
     @AtlantisGameTest
-    public static void createBooleanNodeHasItsKey(GameTestHelper helper) {
-        var node = Mods.modLoader().createBooleanNode("atlantis_test", "node", player -> true);
+    public static void checkPermissionUsesTheDefault(GameTestHelper helper) {
+        var loader = Mods.modLoader();
+        var player = GameTestPlayers.mock(helper);
 
-        helper.assertValueEqual(node.key(), "atlantis_test.node", "node key");
+        helper.assertTrue(loader.checkPermission(player, "atlantis_test.loader", PermissionDefault.ALL), "ALL");
+        helper.assertFalse(loader.checkPermission(player, "atlantis_test.loader", PermissionDefault.NONE), "NONE");
+        helper.succeed();
+    }
+
+    /**
+     * Checks that the loader finds the permission manifest of Atlantis among the resources of the mods.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void readModResourcesFindsTheAtlantisManifest(GameTestHelper helper) {
+        var manifests = Mods.modLoader().readModResources(PermissionRegistry.MANIFEST);
+
+        helper.assertTrue(manifests.containsKey(Atlantis.ID), "no manifest for atlantis in " + manifests.keySet());
         helper.succeed();
     }
 }

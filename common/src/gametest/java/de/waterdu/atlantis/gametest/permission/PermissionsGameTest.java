@@ -2,20 +2,22 @@ package de.waterdu.atlantis.gametest.permission;
 
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.gametest.GameTestPlayers;
-import de.waterdu.atlantis.mod.Mods;
-import de.waterdu.atlantis.permission.DefaultPermissionUser;
+import de.waterdu.atlantis.permission.PermissionDefault;
+import de.waterdu.atlantis.permission.PermissionRegistry;
 import de.waterdu.atlantis.permission.Permissions;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerPlayer;
 
+import java.util.UUID;
+
 /**
- * The default groups of Atlantis: The "user" group (everyone, permission level 0) grants *.user.+. The "admin" group
- * (operators, level 2) grants *.admin.+.
+ * Checks permission nodes through the loader. No permission mod runs in the GameTest server, so each node has the value
+ * of its default. Nodes in the {@code atlantis_test} namespace are not registered on NeoForge, so they also check the
+ * path for nodes that the {@code PermissionAPI} does not know.
  */
 public final class PermissionsGameTest {
 
-    private static final String USER_NODE = Permissions.buildNode("atlantis_test", "command", false);
-    private static final String ADMIN_NODE = Permissions.buildNode("atlantis_test", "command", true);
+    private static final String NODE = "atlantis_test.node";
 
     /**
      * Prevents instantiation.
@@ -23,39 +25,38 @@ public final class PermissionsGameTest {
     private PermissionsGameTest() {}
 
     /**
-     * Checks that a player who is not an operator has the user node but not the admin node.
+     * Checks that a player who is not an operator has only the nodes that everyone has by default.
      *
      * @param helper the GameTest helper
      */
     @AtlantisGameTest
-    public static void playersHaveUserPermissions(GameTestHelper helper) {
+    public static void playersHaveTheDefaultsForEveryone(GameTestHelper helper) {
         var player = GameTestPlayers.mock(helper);
 
         helper.assertFalse(Permissions.isOperator(player), "isOperator");
-        helper.assertTrue(Permissions.hasPermission(player, USER_NODE), "user node");
-        helper.assertFalse(Permissions.hasPermission(player, ADMIN_NODE), "admin node");
-        helper.assertTrue(Permissions.canUse(player, Permissions.USER), "canUse(atlantis.user)");
-        helper.assertTrue(Permissions.canUseCommand(player, "atlantis_test", "command", false), "canUseCommand(user)");
-        helper.assertFalse(Permissions.canUseCommand(player, "atlantis_test", "command", true), "canUseCommand(admin)");
-        helper.assertTrue(player.hasPermission(USER_NODE), "PlayerExt user node");
-        helper.assertFalse(player.hasPermission(ADMIN_NODE), "PlayerExt admin node");
+        helper.assertTrue(Permissions.check(player, NODE, PermissionDefault.ALL), "ALL");
+        helper.assertFalse(Permissions.check(player, NODE, PermissionDefault.MODERATOR), "MODERATOR");
+        helper.assertFalse(Permissions.check(player, NODE, PermissionDefault.NONE), "NONE");
+        helper.assertTrue(player.hasPermission(NODE, PermissionDefault.ALL), "PermissionsExt ALL");
+        helper.assertFalse(player.hasPermission(NODE, PermissionDefault.GAMEMASTER), "PermissionsExt GAMEMASTER");
         helper.succeed();
     }
 
     /**
-     * Checks that an operator has both the admin node and the user node.
+     * Checks that an operator of level 4 has the nodes of every operator level, but not a node that nobody has by
+     * default.
      *
      * @param helper the GameTest helper
      */
     @AtlantisGameTest
-    public static void operatorsHaveAdminPermissions(GameTestHelper helper) {
+    public static void operatorsHaveTheOperatorDefaults(GameTestHelper helper) {
         var player = GameTestPlayers.mock(helper);
         op(helper, player, true);
         try {
             helper.assertTrue(Permissions.isOperator(player), "isOperator");
-            helper.assertTrue(Permissions.hasPermission(player, ADMIN_NODE), "admin node");
-            helper.assertTrue(Permissions.hasPermission(player, USER_NODE), "user node");
-            helper.assertTrue(Permissions.canUseCommand(player, "atlantis_test", "command", true), "canUseCommand(admin)");
+            helper.assertTrue(Permissions.check(player, NODE, PermissionDefault.GAMEMASTER), "GAMEMASTER");
+            helper.assertTrue(Permissions.check(player, NODE, PermissionDefault.OWNER), "OWNER");
+            helper.assertFalse(Permissions.check(player, NODE, PermissionDefault.NONE), "NONE");
         } finally {
             op(helper, player, false);
         }
@@ -64,80 +65,49 @@ public final class PermissionsGameTest {
     }
 
     /**
-     * Checks that {@link DefaultPermissionUser#ALL}, {@link DefaultPermissionUser#NONE} and
-     * {@link DefaultPermissionUser#OP} match the correct players, also for an offline check without a player.
+     * Checks that the loader read the permission manifest of Atlantis, so that its nodes are known with their defaults,
+     * and that a check without a default uses the known default.
      *
      * @param helper the GameTest helper
      */
     @AtlantisGameTest
-    public static void defaultPermissionUsers(GameTestHelper helper) {
+    public static void atlantisNodesAreKnown(GameTestHelper helper) {
         var player = GameTestPlayers.mock(helper);
-        var operator = GameTestPlayers.mock(helper);
-        op(helper, operator, true);
+
+        helper.assertValueEqual(Permissions.fallback("atlantis.command"), PermissionDefault.ALL, "default of atlantis.command");
+        helper.assertValueEqual(Permissions.fallback("atlantis.command.reload"), PermissionDefault.GAMEMASTER, "default of atlantis.command.reload");
+        helper.assertValueEqual(Permissions.fallback("atlantis.trident.manage"), PermissionDefault.OWNER, "default of atlantis.trident.manage");
+        helper.assertTrue(PermissionRegistry.find("atlantis.level.manage").map(node -> node.owners().contains("atlantis")).orElse(false), "owner of atlantis.level.manage");
+        helper.assertTrue(Permissions.hasPermission(player, "atlantis.command"), "atlantis.command for a player");
+        helper.assertFalse(Permissions.hasPermission(player, "atlantis.command.reload"), "atlantis.command.reload for a player");
+        helper.succeed();
+    }
+
+    /**
+     * Checks that a declared node is known with its default, and that a check without a default uses it.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest
+    public static void declaredNodesAreKnown(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var node = "atlantis_test.declared";
         try {
-            helper.assertTrue(DefaultPermissionUser.ALL.test(player), "ALL");
-            helper.assertFalse(DefaultPermissionUser.NONE.test(operator), "NONE");
-            helper.assertFalse(DefaultPermissionUser.OP.test(player), "OP for a player");
-            helper.assertTrue(DefaultPermissionUser.OP.test(operator), "OP for an operator");
-            helper.assertFalse(DefaultPermissionUser.OP.test(null), "OP for an offline check");
-            helper.assertTrue(DefaultPermissionUser.ALL.test(null), "ALL for an offline check");
+            helper.assertTrue(Permissions.declare(node, PermissionDefault.ALL), "declare");
+            helper.assertFalse(Permissions.declare("Not A Node", PermissionDefault.ALL), "declare an invalid node");
+            helper.assertValueEqual(Permissions.fallback(node), PermissionDefault.ALL, "declared default");
+            helper.assertTrue(player.hasPermission(node), "declared node for a player");
         } finally {
-            op(helper, operator, false);
+            PermissionRegistry.remove(PermissionRegistry.DECLARED);
         }
 
         helper.succeed();
     }
 
     /**
-     * Checks that the user and admin group nodes exist and that the loader resolves them for players and operators.
-     *
-     * @param helper the GameTest helper
-     */
-    @AtlantisGameTest
-    public static void groupNodesResolveThroughTheLoader(GameTestHelper helper) {
-        var player = GameTestPlayers.mock(helper);
-        var operator = GameTestPlayers.mock(helper);
-        op(helper, operator, true);
-        try {
-            helper.assertTrue(Permissions.USER_GROUP_NODE != null && Permissions.ADMIN_GROUP_NODE != null, "group nodes were not built");
-            helper.assertValueEqual(Permissions.USER_GROUP_NODE.get(player), Boolean.TRUE, "user group node");
-            helper.assertValueEqual(Permissions.ADMIN_GROUP_NODE.get(player), Boolean.FALSE, "admin group node for a player");
-            helper.assertValueEqual(Permissions.ADMIN_GROUP_NODE.get(operator), Boolean.TRUE, "admin group node for an operator");
-            helper.assertValueEqual(player.hasPermission(Permissions.USER_GROUP_NODE), Boolean.TRUE, "PlayerExt node");
-        } finally {
-            op(helper, operator, false);
-        }
-
-        helper.succeed();
-    }
-
-    /**
-     * Checks that a node created after startup throws on NeoForge, and resolves through its default resolver on
-     * Fabric.
-     *
-     * @param helper the GameTest helper
-     */
-    @AtlantisGameTest
-    public static void newNodesResolveOnlyOnFabric(GameTestHelper helper) {
-        var player = GameTestPlayers.mock(helper);
-        var node = Mods.modLoader().createBooleanNode("atlantis_test", "unregistered", it -> it == player);
-
-        if (Mods.isPresent(Mods.NEOFORGE_ID)) {
-            try {
-                node.get(player);
-                helper.fail("NeoForge resolved an unregistered node");
-            } catch (RuntimeException expected) {
-            }
-        } else {
-            helper.assertValueEqual(node.get(player), Boolean.TRUE, "default resolver");
-        }
-
-        helper.succeed();
-    }
-
-    /**
-     * Checks the permissions of a player command source and of the console. The console has every permission, also
-     * those that no group matches. Node checks on the console must return {@code null}.
+     * Checks the permissions of a player command source, of the console and of a function. The console has every
+     * permission, also one that nobody has by default. A function runs as the server with a lower permission level, so
+     * the default decides.
      *
      * @param helper the GameTest helper
      */
@@ -148,14 +118,34 @@ public final class PermissionsGameTest {
         var playerSource = player.createCommandSourceStack();
         var console = server.createCommandSourceStack();
 
-        helper.assertTrue(playerSource.hasPermission(USER_NODE), "player source user node");
-        helper.assertFalse(playerSource.hasPermission(ADMIN_NODE), "player source admin node");
-        helper.assertValueEqual(playerSource.hasPermission(Permissions.USER_GROUP_NODE), Boolean.TRUE, "player source group node");
-        helper.assertTrue(console.hasPermission(ADMIN_NODE), "console admin node");
-        helper.assertTrue(console.hasPermission("gametest.no_group.node"), "console node outside every group");
-        helper.assertFalse(playerSource.hasPermission("gametest.no_group.node"), "player source node outside every group");
-        helper.assertTrue(console.<Boolean>hasPermission(Permissions.USER_GROUP_NODE) == null, "console node checks must return null");
+        helper.assertTrue(playerSource.hasPermission(NODE, PermissionDefault.ALL), "player source ALL");
+        helper.assertFalse(playerSource.hasPermission(NODE, PermissionDefault.GAMEMASTER), "player source GAMEMASTER");
+        helper.assertTrue(console.hasPermission(NODE, PermissionDefault.NONE), "console NONE");
+        helper.assertTrue(Permissions.check(server, NODE, PermissionDefault.NONE), "server NONE");
+
+        var function = console.withPermission(2);
+        helper.assertTrue(function.hasPermission(NODE, PermissionDefault.GAMEMASTER), "function GAMEMASTER");
+        helper.assertFalse(function.hasPermission(NODE, PermissionDefault.OWNER), "function OWNER");
+        helper.assertFalse(function.hasPermission(NODE, PermissionDefault.NONE), "function NONE");
         helper.succeed();
+    }
+
+    /**
+     * Checks that an offline check of a player who never joined uses the default for a player without operator level.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest
+    public static void offlineChecksUseTheDefault(GameTestHelper helper) {
+        var uuid = UUID.randomUUID();
+        var everyone = Permissions.checkOffline(uuid, NODE, PermissionDefault.ALL);
+        var operators = Permissions.checkOffline(uuid, NODE, PermissionDefault.GAMEMASTER);
+
+        helper.succeedWhen(() -> {
+            helper.assertTrue(everyone.isDone() && operators.isDone(), "the offline checks did not complete");
+            helper.assertValueEqual(everyone.join(), Boolean.TRUE, "ALL");
+            helper.assertValueEqual(operators.join(), Boolean.FALSE, "GAMEMASTER");
+        });
     }
 
     /**

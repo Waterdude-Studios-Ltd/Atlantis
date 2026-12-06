@@ -1,126 +1,216 @@
 package de.waterdu.atlantis.permission;
 
-import com.google.common.annotations.VisibleForTesting;
-import de.waterdu.atlantis.Atlantis;
-import de.waterdu.atlantis.AtlantisLogger;
-import de.waterdu.atlantis.mod.wrapper.modloader.permission.UPermissionNode;
+import de.waterdu.atlantis.mod.Mods;
+import de.waterdu.atlantis.trident.TineOwnership;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.server.ServerUtils;
 import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.BaseCommandBlock;
 import org.jspecify.annotations.Nullable;
+
 import java.util.Collection;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
-import java.util.Map;
-import java.util.function.Consumer;
-import java.util.function.Predicate;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 /**
- * Checks string permissions against the Atlantis permission groups and their loader permission nodes.
+ * Checks permission nodes through the permission system of the platform: NeoForge's {@code PermissionAPI} or
+ * fabric-permissions-api. When no permission mod sets a node, the default of the check
+ * decides. Players are checked through the platform. Other sources are checked against the default with their permission
+ * level: command blocks have level 2, functions have the function permission level, and other entities have their own
+ * level. The server console has every permission.
  */
 public final class Permissions {
 
-    public static final ResourceLocation ATLANTIS_PERMISSIONS_HANDLER = ResourceLocation.fromNamespaceAndPath(Atlantis.ID, "permissions");
-
-    /**
-     * null until {@link #buildNodes(Consumer)} runs.
-     */
-    public static UPermissionNode<?, Boolean> USER_GROUP_NODE;
-    /**
-     * null until {@link #buildNodes(Consumer)} runs.
-     */
-    public static UPermissionNode<?, Boolean> ADMIN_GROUP_NODE;
-
-    public static final String USER_GROUP_NAME = "user";
-    public static final String ADMIN_GROUP_NAME = "admin";
-
-    public static final String USER = Atlantis.ID + "." + USER_GROUP_NAME;
-    public static final String ADMIN = Atlantis.ID + "." + ADMIN_GROUP_NAME;
-
-    private static final Map<AtlantisPermissionGroup, UPermissionNode<?, Boolean>> groups = new HashMap<>();
+    private static final int CONSOLE_LEVEL = 4;
 
     private Permissions() {
         ExceptionUtils.throwCannotInstantiateClassException();
     }
 
     /**
-     * Makes a node for each permission group and gives it to {@code sink}. Makes the default groups first if there are
-     * no groups. Groups with the same node share the node of the first group, which {@code sink} gets once, and a
-     * warning names both groups. The loaders call this.
+     * Checks if the player has the permission node.
      *
-     * @param sink receives each node once
+     * @param player the player to check
+     * @param node the permission node
+     * @param fallback the value when no permission mod sets the node
+     * @return {@code true} if the player has the node
      */
-    public static void buildNodes(Consumer<UPermissionNode<?, Boolean>> sink) {
-        if (Atlantis.CONFIG.isEmpty(AtlantisPermissionGroup.class)) {
-            Permissions.makeDefaultGroups();
-        }
-
-        groups.clear();
-        groups.putAll(Permissions.makeNodes(Atlantis.CONFIG.all(AtlantisPermissionGroup.class), sink));
-
-        for (var entry : groups.entrySet()) {
-            var group = entry.getKey();
-            var node = entry.getValue();
-            if (group.name().equalsIgnoreCase(USER_GROUP_NAME)) {
-                USER_GROUP_NODE = node;
-            } else if (group.name().equalsIgnoreCase(ADMIN_GROUP_NAME)) {
-                ADMIN_GROUP_NODE = node;
-            }
-        }
+    public static boolean check(ServerPlayer player, String node, PermissionDefault fallback) {
+        return Mods.modLoader().checkPermission(player, node, fallback);
     }
 
     /**
-     * Makes the nodes of the permission groups again from the groups that are in memory now, for example after
-     * {@code /atlantis reload} read them again. Call it on the server thread. Nodes are matched by name, so a group
-     * whose node was registered at startup keeps working on NeoForge, and a new node uses its default value there.
-     */
-    public static void rebindGroups() {
-        Permissions.buildNodes(node -> {});
-    }
-
-    /**
-     * Makes a node for each group. Groups with the same node share the node of the first group, and a warning names
-     * both groups, because NeoForge refuses to register a node twice.
+     * Checks if the player has the permission node, with {@link #check(ServerPlayer, String, PermissionDefault)}.
      *
-     * @param groups the permission groups
-     * @param sink receives each node once
-     * @return the node of each group, in the order of the groups
+     * @param player the player to check
+     * @param node the permission node
+     * @param fallback the value when no permission mod sets the node
+     * @return {@code true} if the player has the node. Always {@code true} for players that are not server players.
      */
-    @VisibleForTesting
-    static Map<AtlantisPermissionGroup, UPermissionNode<?, Boolean>> makeNodes(Collection<AtlantisPermissionGroup> groups, Consumer<UPermissionNode<?, Boolean>> sink) {
-        var nodes = new LinkedHashMap<AtlantisPermissionGroup, UPermissionNode<?, Boolean>>();
-        var byKey = new HashMap<String, AtlantisPermissionGroup>();
-        for (var group : groups) {
-            var node = group.makeNode();
-            var first = byKey.putIfAbsent(node.key(), group);
-            if (first != null) {
-                AtlantisLogger.warn("The permission groups {} and {} have the same node {}. Both use the node of {}.", first.name(), group.name(), node.key(), first.name());
-                node = nodes.get(first);
-            } else {
-                sink.accept(node);
-            }
-
-            nodes.put(group, node);
-        }
-        return nodes;
+    public static boolean check(Player player, String node, PermissionDefault fallback) {
+        return !(player instanceof ServerPlayer serverPlayer) || Permissions.check(serverPlayer, node, fallback);
     }
 
     /**
-     * Adds and saves the {@code user} group, which all players have by default, and the {@code admin} group, which
-     * operators have by default.
+     * Checks if the command source has the permission node. Players are checked with
+     * {@link #check(ServerPlayer, String, PermissionDefault)}.
+     *
+     * @param source the command source to check
+     * @param node the permission node
+     * @param fallback the value when no permission mod sets the node. Sources that are not players are checked against
+     *     it with their permission level.
+     * @return {@code true} if the source has the node. Always {@code true} for the server console, which is the server
+     *     as a source with permission level 4. A function also runs as the server, but with the function permission
+     *     level, so it is checked against the default.
      */
-    public static void makeDefaultGroups() {
-        Atlantis.CONFIG.put(new AtlantisPermissionGroup(USER_GROUP_NAME, USER_GROUP_NAME, DefaultPermissionUser.ALL, 0, "*." + USER_GROUP_NAME + ".+"));
-        Atlantis.CONFIG.put(new AtlantisPermissionGroup(ADMIN_GROUP_NAME, ADMIN_GROUP_NAME, DefaultPermissionUser.OP, 2, "*." + ADMIN_GROUP_NAME + ".+"));
-        Atlantis.CONFIG.save(AtlantisPermissionGroup.class);
+    public static boolean check(CommandSourceStack source, String node, PermissionDefault fallback) {
+        if (source.getEntity() instanceof ServerPlayer player) {
+            return Permissions.check(player, node, fallback);
+        }
+
+        if (source.source instanceof MinecraftServer && source.hasPermission(CONSOLE_LEVEL)) {
+            return true;
+        }
+
+        return fallback.test(source);
+    }
+
+    /**
+     * Checks if the command source has the permission node. Players are checked with
+     * {@link #check(ServerPlayer, String, PermissionDefault)}.
+     *
+     * @param source the command source to check
+     * @param node the permission node
+     * @param fallback the value when no permission mod sets the node. Other entities are checked against it with their
+     *     permission level, command blocks with level 2.
+     * @return {@code true} if the source has the node. Always {@code true} for the server, always {@code false} for
+     *     other sources.
+     */
+    public static boolean check(CommandSource source, String node, PermissionDefault fallback) {
+        return switch (source) {
+            case ServerPlayer player -> Permissions.check(player, node, fallback);
+            case Entity entity -> fallback == PermissionDefault.ALL || (fallback != PermissionDefault.NONE && entity.hasPermissions(fallback.level()));
+            case BaseCommandBlock ignored -> fallback.test(2);
+            case MinecraftServer ignored -> true;
+            default -> false;
+        };
+    }
+
+    /**
+     * Checks if the player has the permission node, with {@link #check(Player, String, PermissionDefault)}.
+     *
+     * @param player the player to check
+     * @param node the permission node
+     * @param fallback the value when no permission mod sets the node
+     * @return {@code true} if the player has the node. {@code false} when the player is offline.
+     */
+    public static boolean check(PlayerReference player, String node, PermissionDefault fallback) {
+        return player.entity().map(entity -> Permissions.check(entity, node, fallback)).orElse(false);
+    }
+
+    /**
+     * Checks if a player who may be offline has the permission node. NeoForge with LuckPerms only knows players that
+     * LuckPerms has loaded. Arclight does not pass offline checks to Bukkit, so the default decides there.
+     *
+     * @param uuid the UUID of the player
+     * @param node the permission node
+     * @param fallback the value when no permission mod sets the node
+     * @return a future that completes with {@code true} if the player has the node. Without a server, it completes
+     *     with the default for a player without operator level.
+     */
+    public static CompletableFuture<Boolean> checkOffline(UUID uuid, String node, PermissionDefault fallback) {
+        var server = ServerUtils.server();
+        if (server == null) {
+            return CompletableFuture.completedFuture(fallback == PermissionDefault.ALL);
+        }
+
+        var online = server.getPlayerList().getPlayer(uuid);
+        if (online != null) {
+            return CompletableFuture.completedFuture(Permissions.check(online, node, fallback));
+        }
+
+        return Mods.modLoader().checkOfflinePermission(server, uuid, node, fallback);
+    }
+
+    /**
+     * Checks the permission node with its known default. See {@link #fallback(String)}.
+     *
+     * @param player the player to check
+     * @param node the permission node
+     * @return {@code true} if the player has the node. Always {@code true} for players that are not server players.
+     */
+    public static boolean hasPermission(Player player, String node) {
+        return Permissions.check(player, node, Permissions.fallback(node));
+    }
+
+    /**
+     * Checks the permission node with its known default. See {@link #fallback(String)}.
+     *
+     * @param source the command source to check
+     * @param node the permission node
+     * @return {@code true} if the source has the node
+     */
+    public static boolean hasPermission(CommandSourceStack source, String node) {
+        return Permissions.check(source, node, Permissions.fallback(node));
+    }
+
+    /**
+     * Checks the permission node with its known default. See {@link #fallback(String)}.
+     *
+     * @param source the command source to check
+     * @param node the permission node
+     * @return {@code true} if the source has the node
+     */
+    public static boolean hasPermission(CommandSource source, String node) {
+        return Permissions.check(source, node, Permissions.fallback(node));
+    }
+
+    /**
+     * Checks the permission node with its known default. See {@link #fallback(String)}.
+     *
+     * @param player the player to check
+     * @param node the permission node
+     * @return {@code true} if the player has the node. {@code false} when the player is offline.
+     */
+    public static boolean hasPermission(PlayerReference player, String node) {
+        return Permissions.check(player, node, Permissions.fallback(node));
+    }
+
+    /**
+     * Gets the default of a node from the permission manifests, the {@link DynamicPermissions} providers and
+     * {@link #declare}.
+     *
+     * @param node the permission node
+     * @return the known default, or {@link PermissionDefault#GAMEMASTER} if the node has none
+     */
+    public static PermissionDefault fallback(String node) {
+        return PermissionRegistry.find(node).map(PermissionRegistry.Node::fallback).orElse(PermissionDefault.GAMEMASTER);
+    }
+
+    /**
+     * Adds a node that is not known at compile time, for example from a config. A node that is added before the
+     * server starts is registered on NeoForge, so that permission mods can list it. A node of a Tine is removed when the
+     * Tine is torn down.
+     *
+     * @param node the permission node
+     * @param fallback the default of the node
+     * @return {@code true} if the node was added. {@code false} if it is not valid.
+     */
+    public static boolean declare(String node, PermissionDefault fallback) {
+        return PermissionRegistry.declare(TineOwnership.callerTine().orElse(PermissionRegistry.DECLARED), node, fallback);
+    }
+
+    /**
+     * @return the known nodes, sorted by name
+     */
+    public static Collection<PermissionRegistry.Node> nodes() {
+        return PermissionRegistry.nodes();
     }
 
     /**
@@ -155,241 +245,5 @@ public final class Permissions {
 
         var entry = list.getOps().get(player.getGameProfile());
         return (entry != null && entry.getLevel() >= permissionLevel) || (server != null && server.isSingleplayer() && player.isCreative());
-    }
-
-    /**
-     * @param node the permission to check. The patterns of the permission groups match it.
-     * @return {@code true} if a group matches the permission and the player has the node of that group. Always
-     *     {@code true} for players that are not server players.
-     */
-    public static boolean hasPermission(Player player, String node) {
-        if (player instanceof ServerPlayer serverPlayer) {
-            for (var entry : groups.entrySet()) {
-                if (entry.getKey().hasPermission(node) && Boolean.TRUE.equals(entry.getValue().get(serverPlayer))) {
-                    return true;
-                }
-            }
-        } else {
-            // client
-            return true;
-        }
-        return false;
-    }
-
-    /**
-     * Server players are checked with {@link #hasPermission(Player, String)}. Other entities and command blocks are checked
-     * against the permission level of the matching groups. Command blocks have level 2.
-     *
-     * @return always {@code true} for the server. Always {@code false} for sources that are not entities, command
-     *     blocks or the server.
-     */
-    public static boolean hasPermission(CommandSource source, String node) {
-        if (source instanceof Entity entity) {
-            if (entity instanceof ServerPlayer serverPlayer) {
-                return hasPermission(serverPlayer, node);
-            } else {
-                return hasPermission(entity::hasPermissions, node);
-            }
-        } else if (source instanceof BaseCommandBlock) {
-            return hasPermission(level -> level <= 2, node);
-        } else return source instanceof MinecraftServer;
-    }
-
-    /**
-     * Players are checked with {@link #hasPermission(Player, String)}. The server console has every permission, as in
-     * {@link #hasPermission(CommandSource, String)}. Other sources are checked against the permission level of the
-     * matching groups.
-     */
-    public static boolean hasPermission(CommandSourceStack source, String node) {
-        if (source.isPlayer()) {
-            return hasPermission(source.getPlayer(), node);
-        } else if (source.source instanceof MinecraftServer) {
-            return true;
-        } else {
-            for (var entry : groups.entrySet()) {
-                if (entry.getKey().hasPermission(node) && source.hasPermission(entry.getKey().permissionLevel())) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    /**
-     * @return {@code false} when the player is offline
-     */
-    public static boolean hasPermission(PlayerReference player, String node) {
-        return player.entity().map(entity -> Permissions.hasPermission(entity, node)).orElse(false);
-    }
-
-    /**
-     * @param permissionLevel tests the permission level of each group that matches the permission
-     * @return {@code true} if the test passes for one of those groups
-     */
-    public static boolean hasPermission(Predicate<Integer> permissionLevel, String node) {
-        for (var entry : groups.entrySet()) {
-            if (entry.getKey().hasPermission(node) && permissionLevel.test(entry.getKey().permissionLevel())) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * Checks the permission with {@link #hasPermission(Player, String)}.
-     *
-     * @param player the player to check
-     * @param node the permission to check
-     * @return {@code true} if the player has the permission
-     */
-    public static boolean canUse(Player player, String node) {
-        return Permissions.hasPermission(player, node);
-    }
-
-    /**
-     * Checks the permission with {@link #hasPermission(Player, String)}.
-     *
-     * @param node the permission to check
-     * @param player the player to check
-     * @return {@code true} if the player has the permission
-     */
-    public static boolean canUse(String node, Player player) {
-        return Permissions.hasPermission(player, node);
-    }
-
-    /**
-     * Checks the permission with {@link #hasPermission(Player, String)}.
-     *
-     * @param node the permission to check
-     * @param player the player to check
-     * @return {@code true} if the player has the permission
-     */
-    public static boolean hasPermission(String node, Player player) {
-        return Permissions.hasPermission(player, node);
-    }
-
-    /**
-     * Checks the permission with {@link #hasPermission(CommandSourceStack, String)}.
-     *
-     * @param source the command source to check
-     * @param node the permission to check
-     * @return {@code true} if the source has the permission
-     */
-    public static boolean canUse(CommandSourceStack source, String node) {
-        return Permissions.hasPermission(source, node);
-    }
-
-    /**
-     * Checks the permission with {@link #hasPermission(CommandSourceStack, String)}.
-     *
-     * @param node the permission to check
-     * @param source the command source to check
-     * @return {@code true} if the source has the permission
-     */
-    public static boolean canUse(String node, CommandSourceStack source) {
-        return Permissions.hasPermission(source, node);
-    }
-
-    /**
-     * Checks the permission with {@link #hasPermission(CommandSourceStack, String)}.
-     *
-     * @param node the permission to check
-     * @param source the command source to check
-     * @return {@code true} if the source has the permission
-     */
-    public static boolean hasPermission(String node, CommandSourceStack source) {
-        return Permissions.hasPermission(source, node);
-    }
-
-    /**
-     * Checks the permission with {@link #hasPermission(PlayerReference, String)}.
-     *
-     * @param player the player to check
-     * @param node the permission to check
-     * @return {@code true} if the player has the permission. {@code false} when the player is offline.
-     */
-    public static boolean canUse(PlayerReference player, String node) {
-        return Permissions.hasPermission(player, node);
-    }
-
-    /**
-     * Checks the permission with {@link #hasPermission(PlayerReference, String)}.
-     *
-     * @param node the permission to check
-     * @param player the player to check
-     * @return {@code true} if the player has the permission. {@code false} when the player is offline.
-     */
-    public static boolean canUse(String node, PlayerReference player) {
-        return Permissions.hasPermission(player, node);
-    }
-
-    /**
-     * Checks the permission with {@link #hasPermission(PlayerReference, String)}.
-     *
-     * @param node the permission to check
-     * @param player the player to check
-     * @return {@code true} if the player has the permission. {@code false} when the player is offline.
-     */
-    public static boolean hasPermission(String node, PlayerReference player) {
-        return Permissions.hasPermission(player, node);
-    }
-
-    /**
-     * Checks if the player has the permission node of the command. See
-     * {@link #buildNode(String, String, boolean, String...)}.
-     *
-     * @param sender the player to check
-     * @param domain the first segment of the node, usually the mod ID
-     * @param command the name of the command
-     * @param isAdmin {@code true} for an {@code admin} node, {@code false} for a {@code user} node
-     * @param qualifiers the segments to add after the command
-     * @return {@code true} if the player has the permission
-     */
-    public static boolean canUseCommand(Player sender, String domain, String command, boolean isAdmin, String... qualifiers) {
-        return Permissions.canUse(Permissions.buildNode(domain, command, isAdmin, qualifiers), sender);
-    }
-
-    /**
-     * Checks if the command source has the permission node of the command. See
-     * {@link #buildNode(String, String, boolean, String...)}.
-     *
-     * @param sender the command source to check
-     * @param domain the first segment of the node, usually the mod ID
-     * @param command the name of the command
-     * @param isAdmin {@code true} for an {@code admin} node, {@code false} for a {@code user} node
-     * @param qualifiers the segments to add after the command
-     * @return {@code true} if the source has the permission
-     */
-    public static boolean canUseCommand(CommandSourceStack sender, String domain, String command, boolean isAdmin, String... qualifiers) {
-        return Permissions.canUse(Permissions.buildNode(domain, command, isAdmin, qualifiers), sender);
-    }
-
-    /**
-     * Builds a {@code user} permission node for the command.
-     *
-     * @param domain the first segment of the node, usually the mod ID
-     * @param command the name of the command
-     * @param qualifiers the segments to add after the command
-     * @return {@code <domain>.user.<command>}, followed by each qualifier after a dot
-     */
-    public static String buildNode(String domain, String command, String... qualifiers) {
-        return Permissions.buildNode(domain, command, false, qualifiers);
-    }
-
-    /**
-     * @return {@code <domain>.admin.<command>} or {@code <domain>.user.<command>},
-     *     followed by each qualifier after a dot
-     */
-    public static String buildNode(String domain, String command, boolean isAdmin, String... qualifiers) {
-        var builder = new StringBuilder();
-        builder.append(domain).append(".").append(isAdmin ? ADMIN_GROUP_NAME : USER_GROUP_NAME).append(".").append(command);
-
-        if (qualifiers != null) {
-            for (var qualifier : qualifiers) {
-                builder.append(".").append(qualifier);
-            }
-        }
-
-        return builder.toString();
     }
 }

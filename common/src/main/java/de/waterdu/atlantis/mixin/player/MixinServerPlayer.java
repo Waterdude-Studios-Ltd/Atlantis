@@ -2,7 +2,7 @@ package de.waterdu.atlantis.mixin.player;
 
 import com.mojang.authlib.GameProfile;
 import de.waterdu.atlantis.file.AtlantisData;
-import de.waterdu.atlantis.mod.wrapper.modloader.permission.UPermissionNode;
+import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.permission.Permissions;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.util.entity.PersistentDataHolder;
@@ -88,10 +88,10 @@ public abstract class MixinServerPlayer extends Player {
     }
 
     /**
-     * Checks if this player has the permission, with {@link Permissions#hasPermission}.
+     * Checks the permission node with {@link Permissions#hasPermission(net.minecraft.world.entity.player.Player, String)}.
      *
-     * @param node the permission string
-     * @return {@code true} if the player has the permission
+     * @param node the permission node
+     * @return {@code true} if the player has the node
      */
     @Override
     public boolean hasPermission(String node) {
@@ -99,15 +99,15 @@ public abstract class MixinServerPlayer extends Player {
     }
 
     /**
-     * Gets the value of the permission node for this player.
+     * Checks the permission node with {@link Permissions#check(ServerPlayer, String, PermissionDefault)}.
      *
      * @param node the permission node
-     * @param <T> the type of the node value
-     * @return the value of the node for this player
+     * @param fallback the value when no permission mod sets the node
+     * @return {@code true} if the player has the node
      */
     @Override
-    public <T> T hasPermission(UPermissionNode<?, T> node) {
-        return node.get((ServerPlayer) (Object) this);
+    public boolean hasPermission(String node, PermissionDefault fallback) {
+        return Permissions.check((ServerPlayer) (Object) this, node, fallback);
     }
 
     /**

@@ -1,11 +1,10 @@
 package de.waterdu.atlantis.mod.impl.fabric;
 
+import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.mod.Mods;
-import de.waterdu.atlantis.mod.impl.fabric.modloader.permission.FabricPermissionNode;
 import de.waterdu.atlantis.mod.proxy.delegate.ModLoaderDelegate;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEventBus;
-import de.waterdu.atlantis.mod.wrapper.modloader.permission.UPermissionNode;
-import de.waterdu.atlantis.permission.Permissions;
+import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.util.bootstrap.AnnotationScanner;
 import de.waterdu.atlantis.util.server.CommandRegistry;
 import io.github.classgraph.ClassGraph;
@@ -31,16 +30,20 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import org.jspecify.annotations.Nullable;
 
+import java.io.IOException;
 import java.lang.annotation.Annotation;
+import java.nio.file.Files;
 import java.nio.file.FileSystems;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Predicate;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * Implements {@link ModLoaderDelegate} on Fabric. It connects the Fabric API events to the hooks of the delegate.
@@ -62,7 +65,6 @@ public class FabricProxy extends FabricTridentHost implements ModLoaderDelegate 
         ServerLifecycleEvents.SERVER_STARTING.register(it -> {
             this.server = it;
             this.onServerStarting();
-            Permissions.buildNodes(__ -> {});
         });
 
         ServerLifecycleEvents.SERVER_STARTED.register(__ -> this.onServerStarted());
@@ -271,17 +273,61 @@ public class FabricProxy extends FabricTridentHost implements ModLoaderDelegate 
     }
 
     /**
-     * Creates a {@link FabricPermissionNode} with the key {@code namespace.path}.
+     * Checks the node with fabric-permissions-api, which asks the permission mod.
      *
-     * @param namespace the namespace of the node
-     * @param path the path of the node
-     * @param defaultResolver gives the value when no permission handler sets one. The player can be {@code null} for
-     *     offline checks.
-     * @return the new node
+     * @param player the player to check
+     * @param node the permission node
+     * @param fallback the value when no permission mod sets the node
+     * @return {@code true} if the player has the node
      */
     @Override
-    public UPermissionNode<?, Boolean> createBooleanNode(String namespace, String path, Predicate<@Nullable ServerPlayer> defaultResolver) {
-        return new FabricPermissionNode(new FabricPermissionNode.Node(namespace + "." + path, defaultResolver));
+    public boolean checkPermission(ServerPlayer player, String node, PermissionDefault fallback) {
+        return me.lucko.fabric.api.permissions.v0.Permissions.check(player, node, fallback.test(player));
+    }
+
+    /**
+     * Checks the node of an offline player with fabric-permissions-api. The default is checked against the operator
+     * level of the profile of the player.
+     *
+     * @param server the running server
+     * @param uuid the UUID of the player
+     * @param node the permission node
+     * @param fallback the value when no permission mod sets the node
+     * @return a future that completes with {@code true} if the player has the node
+     */
+    @Override
+    public CompletableFuture<Boolean> checkOfflinePermission(MinecraftServer server, UUID uuid, String node, PermissionDefault fallback) {
+        var cache = server.getProfileCache();
+        var profile = cache == null ? null : cache.get(uuid).orElse(null);
+        var value = fallback == PermissionDefault.ALL || (profile != null && fallback.test(server.getProfilePermissions(profile)));
+        return me.lucko.fabric.api.permissions.v0.Permissions.check(uuid, node, value);
+    }
+
+    /**
+     * Reads the resource from each mod with {@code ModContainer.findPath}. Mods that are nested in another mod are
+     * included.
+     *
+     * @param path the path of the resource in the jar
+     * @return the bytes of the resource by the ID of each mod that has it
+     */
+    @Override
+    public Map<String, byte[]> readModResources(String path) {
+        var resources = new LinkedHashMap<String, byte[]>();
+        for (var mod : FabricLoader.getInstance().getAllMods()) {
+            var resource = mod.findPath(path).filter(Files::isRegularFile);
+            if (resource.isEmpty()) {
+                continue;
+            }
+
+            var id = mod.getMetadata().getId();
+            try {
+                resources.put(id, Files.readAllBytes(resource.get()));
+            } catch (IOException e) {
+                AtlantisLogger.error("Cannot read {} of {}: {}", path, id, e.toString());
+            }
+        }
+
+        return resources;
     }
 
     /**

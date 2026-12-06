@@ -4,7 +4,7 @@ import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.gametest.GameTestConnections;
 import de.waterdu.atlantis.gametest.GameTestPlayers;
-import de.waterdu.atlantis.permission.Permissions;
+import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.playerdata.AtlantisPlayer;
 import de.waterdu.atlantis.util.concurrency.Concurrency;
 import de.waterdu.atlantis.util.concurrency.Task;
@@ -43,8 +43,8 @@ public final class ServerUtilsGameTest {
 
     private static final String BATCH = "atlantis_server";
     private static final int TIMEOUT = 100000;
-    private static final String USER_NODE = Permissions.buildNode("atlantis_test", "command", false);
-    private static final String ADMIN_NODE = Permissions.buildNode("atlantis_test", "command", true);
+    private static final String USER_NODE = "atlantis_test.command.user";
+    private static final String ADMIN_NODE = "atlantis_test.command.admin";
 
     /**
      * Prevents instantiation.
@@ -361,7 +361,8 @@ public final class ServerUtilsGameTest {
     }
 
     /**
-     * Checks that a {@link PlayerReference} of a mock player has the user node and does not have the admin node.
+     * Checks that a {@link PlayerReference} of a mock player has a node that everyone has by default, and does not have
+     * a node that operators have by default.
      *
      * @param helper the GameTest helper
      */
@@ -370,8 +371,8 @@ public final class ServerUtilsGameTest {
         var player = GameTestPlayers.mock(helper);
         var reference = PlayerReference.get(player);
 
-        helper.assertTrue(reference.permission(USER_NODE), "user node");
-        helper.assertFalse(reference.permission(ADMIN_NODE), "admin node");
+        helper.assertTrue(reference.permission(USER_NODE, PermissionDefault.ALL), "user node");
+        helper.assertFalse(reference.permission(ADMIN_NODE, PermissionDefault.GAMEMASTER), "admin node");
         helper.succeed();
     }
 
@@ -431,7 +432,7 @@ public final class ServerUtilsGameTest {
         helper.assertTrue(PlayerReference.get(player.getUUID()) == reference, "reference was not kept");
         helper.assertTrue(reference.entityDirect() == null, "entityDirect() returned the logged out player");
         helper.assertTrue(reference.entity().isEmpty(), "entity() is present after logout");
-        helper.assertFalse(reference.permission(USER_NODE), "permission after logout");
+        helper.assertFalse(reference.permission(USER_NODE, PermissionDefault.ALL), "permission after logout");
         reference.send("after logout");
         helper.succeed();
     }
@@ -510,7 +511,7 @@ public final class ServerUtilsGameTest {
             GameTestConnections.sent(operator);
             GameTestConnections.sent(player);
 
-            MessageUtils.sendToAllWithPerm("admin broadcast", ADMIN_NODE);
+            MessageUtils.sendToAllWithPerm("admin broadcast", ADMIN_NODE, PermissionDefault.GAMEMASTER);
 
             helper.assertTrue(receivedChat(operator, "admin broadcast"), "operator did not receive");
             helper.assertFalse(receivedChat(player, "admin broadcast"), "non-operator received");

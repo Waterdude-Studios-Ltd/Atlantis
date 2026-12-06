@@ -14,6 +14,7 @@ import de.waterdu.atlantis.file.AtlantisConfig;
 import de.waterdu.atlantis.file.AtlantisConfigProxy;
 import de.waterdu.atlantis.file.AtlantisData;
 import de.waterdu.atlantis.file.datatypes.PlayerData;
+import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.permission.Permissions;
 import de.waterdu.atlantis.playerdata.AtlantisPlayer;
 import de.waterdu.atlantis.playerdata.UUIDNameCache;
@@ -409,6 +410,17 @@ public final class PlayerReference {
      */
     public boolean permission(String permission) {
         return Permissions.hasPermission(this, permission);
+    }
+
+    /**
+     * Checks the permission with {@link Permissions#check(PlayerReference, String, PermissionDefault)}.
+     *
+     * @param permission the permission node
+     * @param fallback the value when no permission mod sets the node
+     * @return {@code true} if the player has the permission. {@code false} when the player is offline.
+     */
+    public boolean permission(String permission, PermissionDefault fallback) {
+        return Permissions.check(this, permission, fallback);
     }
 
     /**

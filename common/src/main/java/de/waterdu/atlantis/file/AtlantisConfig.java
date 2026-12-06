@@ -20,7 +20,6 @@ import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.meta.ConfigEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.meta.GatherTypeAdaptersEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
-import de.waterdu.atlantis.permission.AtlantisPermission;
 import de.waterdu.atlantis.trident.TineOwnership;
 import de.waterdu.atlantis.ui.api.Layout;
 import de.waterdu.atlantis.ui.api.LayoutGroup;
@@ -108,7 +107,6 @@ public final class AtlantisConfig {
         TYPE_ADAPTERS.put(DatabaseSettings.class, new DatabaseSettings.TypeAdapter());
         TYPE_ADAPTERS.put(DatabaseSettings.URL.class, new DatabaseSettings.TypeAdapter());
         TYPE_ADAPTERS.put(DatabaseSettings.Explicit.class, new DatabaseSettings.TypeAdapter());
-        TYPE_ADAPTERS.put(AtlantisPermission.class, new AtlantisPermission.TypeAdapter());
         TYPE_ADAPTERS.put(Message.class, new Message.TypeAdapter());
         TYPE_ADAPTERS.put(Timezone.class, new Timezone.TypeAdapter());
         TYPE_ADAPTERS.put(Leaderboard.class, new Leaderboard.TypeAdapter());
@@ -137,6 +135,8 @@ public final class AtlantisConfig {
     private final PendingTasks<Void> scheduledTasks = new PendingTasks<>();
 
     AtomicBoolean ready = new AtomicBoolean(false);
+
+    private volatile CompletableFuture<Void> reads = CompletableFuture.completedFuture(null);
 
     final Map<String, Config<? extends Configuration>> configs = new ConcurrentHashMap<>();
     private File dir;
@@ -457,11 +457,14 @@ public final class AtlantisConfig {
         var configs = Lists.newArrayList(instance.configs.values());
         configs.sort(Comparator.comparingInt(config -> config.order().ordinal()));
 
+        var reads = new ArrayList<CompletableFuture<?>>();
         for (final var config : configs) {
             if (!config.isPlayerData() || config.shouldForceLoad()) {
-                config.read(true).whenComplete((r, err) -> config.runTask(config::writeAfterRead));
+                reads.add(config.read(true).whenComplete((r, err) -> config.runTask(config::writeAfterRead)));
             }
         }
+
+        instance.reads = CompletableFuture.allOf(reads.toArray(CompletableFuture[]::new));
 
         if (instance.readyLock.tryLock()) {
             instance.ready.set(true);
@@ -490,6 +493,18 @@ public final class AtlantisConfig {
      */
     public boolean ready() {
         return this.ready.get();
+    }
+
+    /**
+     * Gets the reads that the last registration of the configs of a mod started.
+     *
+     * @param mod the mod ID
+     * @return a future that completes when the configs of the mod are read. It completes at once if the mod has no
+     *     configs.
+     */
+    public static CompletableFuture<Void> reads(String mod) {
+        var instance = AtlantisConfig.INSTANCES.get(mod);
+        return instance == null ? CompletableFuture.completedFuture(null) : instance.reads;
     }
 
     /**

@@ -22,9 +22,10 @@ import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEventBus;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
-import de.waterdu.atlantis.mod.wrapper.modloader.permission.UPermissionNode;
 import de.waterdu.atlantis.occasion.OccasionManager;
 import de.waterdu.atlantis.occasion.OccasionRecovery;
+import de.waterdu.atlantis.permission.PermissionDefault;
+import de.waterdu.atlantis.permission.PermissionRegistry;
 import de.waterdu.atlantis.playerdata.UUIDNameCache;
 import de.waterdu.atlantis.self.AtlantisCommand;
 import de.waterdu.atlantis.trident.TineReloader;
@@ -53,11 +54,12 @@ import java.nio.file.Path;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
-import java.util.function.Predicate;
 
 /**
  * Gives common code access to everything that is specific to the mod loader. Get it with {@code Mods.modLoader()}.
@@ -78,6 +80,9 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
      * @param enqueue runs a task on the main thread after parallel mod setup. On Fabric, it runs the task at once.
      */
     default void init(Object event, Consumer<Runnable> enqueue) {
+        this.readModResources(PermissionRegistry.MANIFEST).forEach((mod, manifest) -> PermissionRegistry.load(mod, manifest, ModLoaderDelegate.class.getClassLoader()));
+        PermissionRegistry.noteRemovedGroups(this.configDir());
+
         AtlantisCommand.setup();
 
         AtlantisUI.register();
@@ -104,6 +109,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         ServerSession.markStarting();
         TineReloader.onServerStarting();
         AtlantisConfigFinder.init(true);
+        PermissionRegistry.runProviders();
         var server = this.server();
         if (server != null) {
             AtlantisChunkStorage.load(server);
@@ -437,12 +443,37 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     void onPlayerDestroyItem(ServerPlayer player, ItemStack stack, InteractionHand hand);
 
     /**
-     * Creates a node with the key {@code namespace.path}.
+     * Checks a permission node of an online player through the permission system of the loader. NeoForge asks its
+     * {@code PermissionAPI}, or its active permission handler for a node that was not registered when the server
+     * started. Fabric asks fabric-permissions-api.
      *
-     * @param defaultResolver gives the value when no permission handler sets one. The player can be {@code null} for
-     *     offline checks.
+     * @param player the player to check
+     * @param node the permission node
+     * @param fallback the value when no permission mod sets the node
+     * @return {@code true} if the player has the node
      */
-    UPermissionNode<?, Boolean> createBooleanNode(String namespace, String path, Predicate<@Nullable ServerPlayer> defaultResolver);
+    boolean checkPermission(ServerPlayer player, String node, PermissionDefault fallback);
+
+    /**
+     * Checks a permission node of an offline player through the permission system of the loader.
+     *
+     * @param server the running server
+     * @param uuid the UUID of the player
+     * @param node the permission node
+     * @param fallback the value when no permission mod sets the node. Its operator level is compared with the
+     *     operator level of the player's profile.
+     * @return a future that completes with {@code true} if the player has the node
+     */
+    CompletableFuture<Boolean> checkOfflinePermission(MinecraftServer server, UUID uuid, String node, PermissionDefault fallback);
+
+    /**
+     * Reads a resource from the jar of each loaded mod. Tines are not included.
+     *
+     * @param path the path of the resource in the jar
+     * @return the bytes of the resource by the ID of each mod that has it. A jar with more than one mod uses the ID of
+     *     its first mod.
+     */
+    Map<String, byte[]> readModResources(String path);
 
     /**
      * Fires the loader's level load event for a level that was added to the server after startup. NeoForge posts

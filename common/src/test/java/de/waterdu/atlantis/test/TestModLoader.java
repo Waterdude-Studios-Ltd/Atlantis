@@ -1,10 +1,9 @@
 package de.waterdu.atlantis.test;
 
-import de.waterdu.atlantis.mod.object.ModObjectKey;
 import de.waterdu.atlantis.mod.proxy.delegate.ModLoaderDelegate;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEventBus;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
-import de.waterdu.atlantis.mod.wrapper.modloader.permission.UPermissionNode;
+import de.waterdu.atlantis.permission.PermissionDefault;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -25,15 +24,14 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.Predicate;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * A {@link ModLoaderDelegate} for JUnit tests. It has no server unless a test provides one. Tests control the loaded
  * mods and the classes that the annotation scan reports. Block hooks allow everything.
  */
 public final class TestModLoader implements ModLoaderDelegate {
-
-    private static final ModObjectKey NODE_TYPE = new ModObjectKey("atlantis_test", "permission_node");
 
     private final Path configDir;
     private @Nullable MinecraftServer server;
@@ -261,27 +259,41 @@ public final class TestModLoader implements ModLoaderDelegate {
     public void onPlayerDestroyItem(ServerPlayer player, ItemStack stack, InteractionHand hand) {}
 
     /**
-     * Creates a permission node with the key {@code namespace.path}. The node always uses the default resolver.
+     * Checks the default of the node, because the test loader has no permission system.
      *
-     * @param namespace the namespace of the node
-     * @param path the path of the node
-     * @param defaultResolver gets the value of the node for a player
-     * @return the permission node
+     * @param player the player to check
+     * @param node the permission node
+     * @param fallback the value of the node
+     * @return the value of the default for the player
      */
     @Override
-    public UPermissionNode<?, Boolean> createBooleanNode(String namespace, String path, Predicate<@Nullable ServerPlayer> defaultResolver) {
-        var key = namespace + "." + path;
-        return new UPermissionNode<>(NODE_TYPE, key) {
-            @Override
-            public String key() {
-                return key;
-            }
+    public boolean checkPermission(ServerPlayer player, String node, PermissionDefault fallback) {
+        return fallback.test(player);
+    }
 
-            @Override
-            public Boolean get(ServerPlayer player) {
-                return defaultResolver.test(player);
-            }
-        };
+    /**
+     * Checks the default of the node for a player without operator level.
+     *
+     * @param server the running server
+     * @param uuid the UUID of the player
+     * @param node the permission node
+     * @param fallback the value of the node
+     * @return a completed future with {@code true} only for {@link PermissionDefault#ALL}
+     */
+    @Override
+    public CompletableFuture<Boolean> checkOfflinePermission(MinecraftServer server, UUID uuid, String node, PermissionDefault fallback) {
+        return CompletableFuture.completedFuture(fallback == PermissionDefault.ALL);
+    }
+
+    /**
+     * Finds no resources, because the test loader has no mods.
+     *
+     * @param path the path of the resource
+     * @return an empty map
+     */
+    @Override
+    public Map<String, byte[]> readModResources(String path) {
+        return Map.of();
     }
 
     /**
