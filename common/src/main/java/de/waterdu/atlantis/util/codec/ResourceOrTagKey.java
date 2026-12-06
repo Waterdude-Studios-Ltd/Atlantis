@@ -133,6 +133,7 @@ public final class ResourceOrTagKey<T> {
             AtlantisLogger.warn("{} is not a valid {} for the registry {}, so it matches nothing", this.key, tag ? "tag" : "resource location", this.registry.location());
             return;
         }
+
         if (tag) {
             this.tagKey = TagKey.create(this.registry, location);
         } else {
@@ -192,10 +193,12 @@ public final class ResourceOrTagKey<T> {
         if (this.either != null) {
             return this.either;
         }
+
         var made = this.resourceKey != null ? Either.<ResourceKey<T>, TagKey<T>>left(this.resourceKey) : Either.<ResourceKey<T>, TagKey<T>>right(this.tagKey);
         if (this.resourceKey != null || this.tagKey != null) {
             this.either = made;
         }
+
         return made;
     }
 
@@ -210,16 +213,20 @@ public final class ResourceOrTagKey<T> {
     @SuppressWarnings("unchecked")
     public boolean is(T instance) {
         this.checkContextProvided();
+
         if (this.registry == null) {
             return false;
         }
+
         var registry = (Registry<T>) BuiltInRegistries.REGISTRY.get(this.registry.location());
         if (registry == null) {
             registry = ServerUtils.registryAccess().registry(this.registry).orElse(null);
         }
+
         if (registry == null) {
             return false;
         }
+
         return this.is(registry.wrapAsHolder(instance));
     }
 

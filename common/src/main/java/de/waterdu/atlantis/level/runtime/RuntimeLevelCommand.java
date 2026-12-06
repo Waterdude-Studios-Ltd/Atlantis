@@ -179,11 +179,13 @@ public final class RuntimeLevelCommand {
         var source = context.getSource();
         var all = RuntimeLevels.all();
         RuntimeLevelCommand.send(source, ChatFormatting.AQUA + "Runtime levels: " + ChatFormatting.WHITE + all.size());
+
         for (var runtime : all) {
             var level = runtime.level();
             var details = level == null ? "" : ChatFormatting.GRAY + ", " + TextUtils.count(level.players().size(), "player", "players") + ", " + TextUtils.count(level.getChunkSource().getLoadedChunksCount(), "chunk", "chunks");
             MessageUtils.send(ChatFormatting.GRAY + " - " + ChatFormatting.WHITE + runtime.key().location() + ChatFormatting.GRAY + " (" + runtime.spec().storage().name().toLowerCase() + ", " + runtime.state().name().toLowerCase() + ", owner " + runtime.owner() + ")" + details, source);
         }
+
         return all.size();
     }
 
@@ -223,6 +225,7 @@ public final class RuntimeLevelCommand {
             RuntimeLevelCommand.send(context.getSource(), ChatFormatting.RED + "The archive must be the name of a " + ChatFormatting.WHITE + ".zip" + ChatFormatting.RED + " file in " + ChatFormatting.WHITE + RuntimeLevelCommand.archiveFolderName() + ChatFormatting.RED + "!");
             return 0;
         }
+
         var archive = RuntimeLevels.archiveFolder().resolve(name);
         return RuntimeLevelCommand.submit(context, builder -> builder.copyOfArchive(archive, dimension, CopyOptions.defaults()));
     }
@@ -249,6 +252,7 @@ public final class RuntimeLevelCommand {
                 return 0;
             }
         }
+
         var builder = RuntimeLevelSpec.builder(key.getNamespace(), key.getPath())
                 .dimensionType(ResourceKey.create(Registries.DIMENSION_TYPE, ResourceLocationArgument.getId(context, "dimensionType")))
                 .storage(storage)
@@ -256,6 +260,7 @@ public final class RuntimeLevelCommand {
         if (storage == StorageMode.MEMORY) {
             builder.worldBorder(MEMORY_BORDER);
         }
+
         source.accept(builder);
         var spec = builder.build();
         RuntimeLevelCommand.send(sender, ChatFormatting.GRAY + "Creating " + ChatFormatting.WHITE + key + ChatFormatting.GRAY + "...");
@@ -266,6 +271,7 @@ public final class RuntimeLevelCommand {
                 RuntimeLevelCommand.send(sender, ChatFormatting.GREEN + "Created " + ChatFormatting.WHITE + key + ChatFormatting.GRAY + " (" + storageName + ")" + ChatFormatting.GREEN + ".");
             }
         });
+
         return 1;
     }
 
@@ -343,6 +349,7 @@ public final class RuntimeLevelCommand {
                 RuntimeLevelCommand.send(source, ChatFormatting.RED + "Removed " + ChatFormatting.WHITE + key.location() + ChatFormatting.RED + ", but its files could not be moved to the trash! They stay in " + ChatFormatting.WHITE + runtime.directory() + ChatFormatting.RED + "!");
             }
         }, source.getServer());
+
         return 1;
     }
 
@@ -397,6 +404,7 @@ public final class RuntimeLevelCommand {
         var y = Math.max(level.getHeight(Heightmap.Types.MOTION_BLOCKING, 0, 0), level.getMinBuildHeight() + 1);
         player.teleportTo(level, 0.5, y, 0.5, player.getYRot(), player.getXRot());
         RuntimeLevelCommand.send(source, ChatFormatting.GRAY + "Teleported " + ChatFormatting.WHITE + player.getScoreboardName() + ChatFormatting.GRAY + " to " + ChatFormatting.WHITE + key.location() + ChatFormatting.GRAY + ".");
+
         return 1;
     }
 
@@ -414,6 +422,7 @@ public final class RuntimeLevelCommand {
             RuntimeLevelCommand.send(source, ChatFormatting.RED + "There is no runtime level " + ChatFormatting.WHITE + key.location() + ChatFormatting.RED + "!");
             return 0;
         }
+
         var spec = runtime.spec();
         RuntimeLevelCommand.send(source, ChatFormatting.AQUA + "" + ChatFormatting.BOLD + "Runtime Level: " + ChatFormatting.WHITE + key.location());
         RuntimeLevelCommand.line(source, "State", runtime.state().name().toLowerCase(Locale.ROOT));
@@ -433,10 +442,12 @@ public final class RuntimeLevelCommand {
             if (bukkitWorld != null) {
                 RuntimeLevelCommand.line(source, "Bukkit world", bukkitWorld);
             }
+
             if (spec.storage() == StorageMode.MEMORY) {
                 RuntimeLevelCommand.line(source, "Chunks in memory", MemoryLevels.pinnedChunks(key) + " of " + (spec.chunkCap() == null ? "the default cap" : spec.chunkCap()));
             }
         }
+
         return 1;
     }
 
@@ -519,9 +530,11 @@ public final class RuntimeLevelCommand {
         while (text.endsWith(".") || text.endsWith("!")) {
             text = text.substring(0, text.length() - 1);
         }
+
         if (cause instanceof RuntimeLevelException exception) {
             text += " (" + exception.reason() + ")";
         }
+
         return text + "!";
     }
 

@@ -45,9 +45,11 @@ class LevelCopierTest {
         try (var out = new ZipOutputStream(Files.newOutputStream(file))) {
             for (var entry : entries.entrySet()) {
                 out.putNextEntry(new ZipEntry(entry.getKey()));
+
                 if (entry.getValue() != null) {
                     out.write(entry.getValue().getBytes(StandardCharsets.UTF_8));
                 }
+
                 out.closeEntry();
             }
         }
@@ -68,8 +70,10 @@ class LevelCopierTest {
         for (var y : stoneSections) {
             sections.add(section(y, "minecraft:stone"));
         }
+
         sections.add(section(30, "minecraft:air"));
         tag.put("sections", sections);
+
         return tag;
     }
 
@@ -90,6 +94,7 @@ class LevelCopierTest {
         var states = new CompoundTag();
         states.put("palette", palette);
         section.put("block_states", states);
+
         return section;
     }
 
@@ -103,6 +108,7 @@ class LevelCopierTest {
     private static void writeChunk(Path dimension, CompoundTag tag) throws IOException {
         var region = dimension.resolve("region");
         Files.createDirectories(region);
+
         try (var file = new RegionFile(new RegionStorageInfo("test", Level.OVERWORLD, "chunk"), region.resolve("r.0.0.mca"), region, false);
              var out = file.getChunkDataOutputStream(new ChunkPos(0, 0))) {
             NbtIo.write(tag, out);

@@ -189,13 +189,16 @@ public class AtlantisPage implements Page {
         if (rows == null && displayName == null) {
             return this.options;
         }
+
         var builder = this.options.toBuilder();
         if (rows != null) {
             builder.rows(rows);
         }
+
         if (displayName != null) {
             builder.title(displayName);
         }
+
         return builder.build();
     }
 
@@ -209,6 +212,7 @@ public class AtlantisPage implements Page {
     @Override
     public void addButtons(PlayerReference player, ButtonCollector collector) {
         collector.collect(this.buttons);
+
         for (var function : this.buttonFuncs) {
             collector.collect(function.apply(player));
         }

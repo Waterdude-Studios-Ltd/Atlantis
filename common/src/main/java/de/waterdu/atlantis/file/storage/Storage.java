@@ -181,6 +181,7 @@ public interface Storage {
         if (clazz == null) {
             return;
         }
+
         config.login(player);
 
         config.get(player.getUUID()).whenComplete((data, err) -> {

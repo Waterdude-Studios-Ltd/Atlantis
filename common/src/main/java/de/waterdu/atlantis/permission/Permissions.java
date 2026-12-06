@@ -65,6 +65,7 @@ public final class Permissions {
 
         groups.clear();
         groups.putAll(Permissions.makeNodes(Atlantis.CONFIG.all(AtlantisPermissionGroup.class), sink));
+
         for (var entry : groups.entrySet()) {
             var group = entry.getKey();
             var node = entry.getValue();
@@ -106,6 +107,7 @@ public final class Permissions {
             } else {
                 sink.accept(node);
             }
+
             nodes.put(group, node);
         }
         return nodes;
@@ -144,11 +146,13 @@ public final class Permissions {
         if (player == null) {
             return false;
         }
+
         var server = ServerUtils.server();
         var list = ServerUtils.playerList();
         if (list == null) {
             return false;
         }
+
         var entry = list.getOps().get(player.getGameProfile());
         return (entry != null && entry.getLevel() >= permissionLevel) || (server != null && server.isSingleplayer() && player.isCreative());
     }
@@ -379,11 +383,13 @@ public final class Permissions {
     public static String buildNode(String domain, String command, boolean isAdmin, String... qualifiers) {
         var builder = new StringBuilder();
         builder.append(domain).append(".").append(isAdmin ? ADMIN_GROUP_NAME : USER_GROUP_NAME).append(".").append(command);
+
         if (qualifiers != null) {
             for (var qualifier : qualifiers) {
                 builder.append(".").append(qualifier);
             }
         }
+
         return builder.toString();
     }
 }

@@ -212,6 +212,7 @@ class RedisIntegrationTest {
                     }
                 }
             });
+
             counter.sync().subscribe(StorageTestConfigs.MOD + ":" + channel);
 
             var joining = this.register(RedisLateJoiner.class, channel);
@@ -332,6 +333,7 @@ class RedisIntegrationTest {
         var config = StorageTestConfigs.register(clazz, channel, redis);
         assertThat(config).as("config registered").isNotNull();
         this.configs.add(config);
+
         return config;
     }
 }

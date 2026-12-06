@@ -123,9 +123,11 @@ public class PageOptions {
         if (this == obj) {
             return true;
         }
+
         if (!(obj instanceof PageOptions other)) {
             return false;
         }
+
         return this.rows == other.rows
                 && this.draggable == other.draggable
                 && this.refreshRate == other.refreshRate
@@ -149,6 +151,7 @@ public class PageOptions {
         builder.options.refreshRate = this.refreshRate;
         builder.options.inventoryHidden = this.inventoryHidden;
         builder.options.outsideScreenClick = this.outsideScreenClick;
+
         return builder;
     }
 
@@ -198,6 +201,7 @@ public class PageOptions {
             if (clamped != rows) {
                 AtlantisLogger.warn("A page cannot have {} rows, it has {} instead", rows, clamped);
             }
+
             this.options.rows = clamped;
             return this;
         }
@@ -353,6 +357,7 @@ public class PageOptions {
                 case 6 -> MenuType.GENERIC_9x6;
                 default -> MenuType.GENERIC_9x3;
             });
+
             FormFactor.FURNACE = FormFactor.create(3, false, options -> MenuType.FURNACE);
             FormFactor.ENCHANTING_TABLE = FormFactor.create(2, false, options -> MenuType.ENCHANTMENT);
             FormFactor.VILLAGER_TRADE = FormFactor.create(3, false, options -> MenuType.MERCHANT);

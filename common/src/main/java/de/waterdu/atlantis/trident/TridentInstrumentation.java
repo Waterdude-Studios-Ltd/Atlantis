@@ -68,6 +68,7 @@ public final class TridentInstrumentation {
         } catch (ReflectiveOperationException | LinkageError | SecurityException ignored) {
             return Optional.empty();
         }
+
         return Optional.empty();
     }
 
@@ -212,6 +213,7 @@ public final class TridentInstrumentation {
         if (jar.isEmpty()) {
             return Result.failure("Could not find Atlantis' jar file. Launch with -javaagent instead", null);
         }
+
         return TridentInstrumentation.attach(jar.get(), timeout);
     }
 

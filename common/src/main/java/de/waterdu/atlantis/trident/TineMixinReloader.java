@@ -400,6 +400,7 @@ public final class TineMixinReloader {
             var selected = access.findConfig(config).orElseThrow(() -> new IllegalStateException("Mixin did not select mixin config " + config + ", see the Mixin errors in the log"));
             var missing = access.declaredMixins(loaded);
             access.mixins(selected).forEach(mixin -> missing.remove(mixin.getClassName()));
+
             if (!missing.isEmpty()) {
                 throw new IllegalStateException("Mixin did not prepare the mixin classes " + String.join(", ", missing) + " of mixin config " + config + ", another mixin config declares them or see the Mixin errors in the log");
             }
@@ -718,6 +719,7 @@ public final class TineMixinReloader {
 
             var definitions = new ArrayList<ClassDefinition>(this.targets.size());
             this.targets.forEach((type, bytes) -> definitions.add(new ClassDefinition(type, bytes)));
+
             try {
                 instrumentation.redefineClasses(definitions.toArray(ClassDefinition[]::new));
             } catch (Throwable e) {
@@ -747,6 +749,7 @@ public final class TineMixinReloader {
          */
         public void revert(Function<String, byte[]> retransformTarget) {
             this.undo.run();
+
             if (this.targets.isEmpty()) {
                 return;
             }
@@ -757,6 +760,7 @@ public final class TineMixinReloader {
             var instrumentation = TridentInstrumentation.get().orElseThrow(() -> new IllegalStateException("The Atlantis agent is not loaded, " + RESTART_REQUIRED));
             var definitions = new ArrayList<ClassDefinition>(bytes.size());
             bytes.forEach((type, value) -> definitions.add(new ClassDefinition(type, value)));
+
             try {
                 instrumentation.redefineClasses(definitions.toArray(ClassDefinition[]::new));
             } catch (Throwable e) {
@@ -905,6 +909,7 @@ public final class TineMixinReloader {
                 var side = MixinEnvironment.getCurrentEnvironment().getSide();
                 var getters = new ArrayList<MethodHandle>();
                 getters.add(this.declaredMixinsGetters.get(0));
+
                 if (side == MixinEnvironment.Side.CLIENT) {
                     getters.add(this.declaredMixinsGetters.get(1));
                 } else if (side == MixinEnvironment.Side.SERVER) {

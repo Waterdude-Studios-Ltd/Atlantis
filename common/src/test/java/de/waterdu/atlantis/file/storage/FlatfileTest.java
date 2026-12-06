@@ -156,7 +156,9 @@ class FlatfileTest {
             for (var write : writes) {
                 assertThat(await(write)).isTrue();
             }
+
             assertThat(read(file())).contains("\"number\": 1", "\"text\": \"default\"");
+
             try (var files = Files.list(modDir())) {
                 assertThat(files.map(path -> path.getFileName().toString())).noneMatch(name -> name.endsWith(".temp"));
             }
@@ -404,7 +406,9 @@ class FlatfileTest {
             for (var write : writes) {
                 assertThat(await(write)).isTrue();
             }
+
             assertThat(read(file(data.uuid().toString()))).contains("\"value\": 0");
+
             try (var files = Files.list(dir())) {
                 assertThat(files.map(path -> path.getFileName().toString())).noneMatch(name -> name.endsWith(".temp"));
             }

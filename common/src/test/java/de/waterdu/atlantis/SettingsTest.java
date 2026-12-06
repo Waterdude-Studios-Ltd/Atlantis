@@ -61,6 +61,7 @@ class SettingsTest {
         while (!(Files.exists(file) && Files.readString(file).contains("Atlantis global settings")) && System.currentTimeMillis() < deadline) {
             Thread.sleep(10);
         }
+
         assertThat(Files.readString(file)).contains("# Atlantis global settings");
     }
 
@@ -79,10 +80,12 @@ class SettingsTest {
             if (comment == null || Modifier.isStatic(field.getModifiers())) {
                 continue;
             }
+
             var stated = Arrays.stream(comment.value()).filter(line -> line.startsWith("Default: ")).map(line -> line.substring("Default: ".length())).findFirst();
             if (stated.isEmpty()) {
                 continue;
             }
+
             field.setAccessible(true);
             var value = field.get(defaults);
             if (value instanceof Number || value instanceof Boolean || value instanceof String || value instanceof Enum<?>) {

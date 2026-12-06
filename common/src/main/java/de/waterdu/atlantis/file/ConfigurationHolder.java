@@ -59,11 +59,13 @@ public class ConfigurationHolder<C extends Configuration> {
         if (existing != null) {
             return existing;
         }
+
         var created = new ConfigurationHolder<>(modId, type);
         var kept = (ConfigurationHolder<C>) HOLDERS.putIfAbsent(type, created);
         if (kept != null) {
             return kept;
         }
+
         TineContext.recordForOwnerOf(type, () -> HOLDERS.remove(type, created));
         return created;
     }
@@ -92,11 +94,13 @@ public class ConfigurationHolder<C extends Configuration> {
         if (cached != null) {
             return cached;
         }
+
         var seen = this.version.get();
         var fetched = this.supplier.get();
         if (fetched != null && this.version.get() == seen) {
             this.value = fetched;
         }
+
         return fetched;
     }
 

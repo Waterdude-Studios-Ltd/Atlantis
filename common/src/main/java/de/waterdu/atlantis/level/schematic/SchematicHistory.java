@@ -121,20 +121,24 @@ public class SchematicHistory {
             if (restoredState.isAir()) {
                 restoredState = this.state;
             }
+
             Clearable.tryClear(level.getBlockEntity(this.pos));
             level.setBlock(this.pos, restoredState, 2);
+
             if (this.blockEntity == null) {
                 if (!restoredState.hasBlockEntity()) {
                     level.removeBlockEntity(this.pos);
                 }
                 return;
             }
+
             var current = level.getBlockEntity(this.pos);
             if (current != null) {
                 current.loadWithComponents(this.blockEntity, level.registryAccess());
                 current.setChanged();
                 return;
             }
+
             var restored = BlockEntity.loadStatic(this.pos, restoredState, this.blockEntity, level.registryAccess());
             if (restored != null) {
                 level.setBlockEntity(restored);

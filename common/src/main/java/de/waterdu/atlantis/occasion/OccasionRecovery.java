@@ -90,12 +90,14 @@ public class OccasionRecovery {
         if (recovery.tryTeleport(reference)) {
             return;
         }
+
         var key = recovery.levelKey();
         if (RuntimeLevels.isStoredPersistent(key)) {
             AtlantisLogger.info("The recovery level {} of {} is not loaded yet, the recovery is kept for the next login", key.location(), reference.name());
             OccasionRecovery.add(reference, moment, recovery);
             return;
         }
+
         AtlantisLogger.warn("The recovery level {} of {} is not loaded, the player goes to the world spawn", key.location(), reference.name());
         ServerUtils.spawnPoint().teleport(reference);
     }

@@ -42,9 +42,11 @@ final class SchematicFixer {
         if (dataVersion <= 0 || dataVersion >= SchematicFixer.currentDataVersion()) {
             return state;
         }
+
         var tag = new CompoundTag();
         var bracket = state.indexOf('[');
         tag.putString("Name", bracket < 0 ? state : state.substring(0, bracket));
+
         if (bracket >= 0 && state.endsWith("]")) {
             var properties = new CompoundTag();
             for (var property : state.substring(bracket + 1, state.length() - 1).split(",")) {
@@ -53,18 +55,22 @@ final class SchematicFixer {
                     properties.putString(property.substring(0, equals).trim(), property.substring(equals + 1).trim());
                 }
             }
+
             tag.put("Properties", properties);
         }
+
         var fixed = (CompoundTag) SchematicFixer.update(References.BLOCK_STATE, tag, dataVersion);
         var name = fixed.getString("Name");
         if (!fixed.contains("Properties", Tag.TAG_COMPOUND) || fixed.getCompound("Properties").isEmpty()) {
             return name;
         }
+
         var sorted = new TreeMap<String, String>();
         var properties = fixed.getCompound("Properties");
         for (var key : properties.getAllKeys()) {
             sorted.put(key, properties.getString(key));
         }
+
         var parts = new ArrayList<String>();
         sorted.forEach((key, value) -> parts.add(key + "=" + value));
         return name + "[" + String.join(",", parts) + "]";

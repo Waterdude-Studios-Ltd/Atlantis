@@ -242,9 +242,11 @@ public abstract class RedisSettings {
                 object.addProperty("username", explicit.username);
                 object.addProperty("password", explicit.password);
             }
+
             if (!src.properties.isEmpty()) {
                 object.add("properties", context.serialize(src.properties));
             }
+
             return object;
         }
     }

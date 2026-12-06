@@ -82,6 +82,7 @@ public final class ProcessorUtils {
         } else {
             split = splitTemp;
         }
+
         try {
             var first = Integer.parseInt(split[0].trim());
             var second = Integer.parseInt(split[1].trim());
@@ -110,6 +111,7 @@ public final class ProcessorUtils {
         } else {
             split = splitTemp;
         }
+
         try {
             var first = Float.parseFloat(split[0].trim());
             var second = Float.parseFloat(split[1].trim());
@@ -131,6 +133,7 @@ public final class ProcessorUtils {
             } else {
                 value = Integer.parseInt(kv[1]) / 255F;
             }
+
             ItemUtils.tag(s, c -> c.putFloat(tag, value));
         } catch (NumberFormatException e) {
             AtlantisLogger.warn(INVALID_PROCESSOR_ERROR, processor, kv[1]);
@@ -147,6 +150,7 @@ public final class ProcessorUtils {
             if (hex.length() != 6 && hex.length() != 8) {
                 throw new NumberFormatException("Expected 6 or 8 hexadecimal digits");
             }
+
             var value = Long.parseLong(hex, 16);
             var alpha = hex.length() == 8 ? ((value >> 24) & 0xFF) / 255F : 1F;
             var red = ((value >> 16) & 0xFF) / 255F;

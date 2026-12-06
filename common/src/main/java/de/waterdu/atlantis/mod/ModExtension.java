@@ -151,6 +151,7 @@ public final class ModExtension {
         if (!this.plugin) {
             return false;
         }
+
         try {
             if (!PluginBridge.isServerReady()) {
                 return PluginBridge.isServerImplementationPresent();
@@ -293,6 +294,7 @@ public final class ModExtension {
          */
         public Builder proxy(Loader loader, Supplier<? extends ModProxy> proxy) {
             this.addedProxy = true;
+
             switch (loader) {
                 case ALL -> {
                     for (var it : Loader.values()) {
@@ -309,6 +311,7 @@ public final class ModExtension {
                     if (this.supportedLoaders.isEmpty() && this.mainClass == null) {
                         this.mainClass("org.bukkit.Bukkit");
                     }
+
                     this.proxy(Loader.NEOFORGE_AND_FABRIC, proxy);
                     this.proxies.put(loader, Lazy.of(proxy));
                     this.supportedLoaders.add(loader);
@@ -318,6 +321,7 @@ public final class ModExtension {
                     this.supportedLoaders.add(loader);
                 }
             }
+
             return this;
         }
 

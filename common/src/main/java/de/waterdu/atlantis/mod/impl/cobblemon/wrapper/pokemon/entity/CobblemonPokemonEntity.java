@@ -66,6 +66,7 @@ public class CobblemonPokemonEntity extends UPokemonEntity<PokemonEntity> {
         if (id == null) {
             return null;
         }
+
         var battle = BattleRegistry.getBattle(id);
         return battle == null ? null : new CobblemonBattle(battle);
     }

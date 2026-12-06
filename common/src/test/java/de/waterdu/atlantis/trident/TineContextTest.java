@@ -137,6 +137,7 @@ class TineContextTest {
         var interrupted = new CountDownLatch(1);
         var thread = context.thread("tine-test", () -> {
             started.countDown();
+
             try {
                 Thread.sleep(TimeUnit.MINUTES.toMillis(1));
             } catch (InterruptedException e) {

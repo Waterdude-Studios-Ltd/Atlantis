@@ -119,6 +119,7 @@ public class VaultProxy implements EconomyDelegate<OfflinePlayer> {
         if (server == null) {
             return CompletableFuture.failedFuture(new IllegalStateException("Vault economy used without a running server"));
         }
+
         Executor executor = server.isSameThread() ? Runnable::run : server;
         return CompletableFuture.supplyAsync(() -> action.apply(Economy.find()), executor);
     }
@@ -143,15 +144,18 @@ public class VaultProxy implements EconomyDelegate<OfflinePlayer> {
             if (!Bukkit.getPluginManager().isPluginEnabled(VAULT)) {
                 throw new IllegalStateException("Vault is not enabled");
             }
+
             var bridge = PluginBridgeFactory.make(VAULT);
             if (bridge == null) {
                 throw new IllegalStateException("Bridge is not initialized");
             }
+
             var type = bridge.findClass(VAULT_ECONOMY_CLASSPATH).orElseThrow(() -> new IllegalStateException("Vault's economy API was not found"));
             var registration = Bukkit.getServicesManager().getRegistration(type);
             if (registration == null) {
                 throw new IllegalStateException("No economy plugin is registered with Vault");
             }
+
             return new Economy(bridge, type, registration.getProvider());
         }
 

@@ -162,6 +162,7 @@ public class LevelPosition {
         if (entity == null) {
             return null;
         }
+
         entity.absMoveTo(this.x(), this.y(), this.z(), this.yRot(), this.xRot());
         return entity;
     }
@@ -210,6 +211,7 @@ public class LevelPosition {
         if (reference == null) {
             return;
         }
+
         this.teleport(reference.entity());
     }
 
@@ -264,9 +266,11 @@ public class LevelPosition {
         if (this == obj) {
             return true;
         }
+
         if (!(obj instanceof LevelPosition other)) {
             return false;
         }
+
         return this.level.equals(other.level) && this.position.equals(other.position);
     }
 
@@ -302,6 +306,7 @@ public class LevelPosition {
             JsonObject object = new JsonObject();
             object.add("level", context.serialize(src.level));
             object.add("position", context.serialize(src.position));
+
             return object;
         }
     }

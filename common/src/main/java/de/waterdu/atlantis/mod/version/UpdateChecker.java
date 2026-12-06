@@ -68,6 +68,7 @@ public final class UpdateChecker {
             if (previous != null) {
                 UpdateChecker.RESULTS.remove(modId);
             }
+
             var current = UpdateChecker.context;
             if (current != null) {
                 UpdateChecker.check(current, target);
@@ -163,6 +164,7 @@ public final class UpdateChecker {
                 status = VersionStatus.UP_TO_DATE;
             } else if (diff < 0) {
                 status = VersionStatus.AHEAD;
+
                 if (lat != null) {
                     var latest = new ComparableVersion(lat);
                     if (installed.compareTo(latest) < 0) {
@@ -190,6 +192,7 @@ public final class UpdateChecker {
                 ordered.add(version);
             }
         }
+
         ordered.sort(null);
 
         var changes = new LinkedHashMap<String, String>();
@@ -297,6 +300,7 @@ public final class UpdateChecker {
                 return new String(body.readAllBytes(), StandardCharsets.UTF_8);
             }
         }
+
         throw new IOException("Too many redirects while fetching " + uri);
     }
 

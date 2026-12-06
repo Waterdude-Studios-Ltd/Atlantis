@@ -190,11 +190,14 @@ public final class Trident {
         var live = configDir.resolve(LIVE);
         try {
             Files.createDirectories(live);
+
             if (sessionLock == null) {
                 var channel = FileChannel.open(live.resolve(SESSION + LOCK_SUFFIX), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
                 sessionLock = channel.tryLock();
             }
+
             Trident.deleteRecursively(live.resolve(SESSION));
+
             try (var entries = Files.list(live)) {
                 for (var folder : entries.filter(Files::isDirectory).toList()) {
                     var name = folder.getFileName().toString();
@@ -219,11 +222,13 @@ public final class Trident {
         if (!Files.exists(lockFile)) {
             return false;
         }
+
         try (var channel = FileChannel.open(lockFile, StandardOpenOption.WRITE)) {
             var lock = channel.tryLock();
             if (lock == null) {
                 return true;
             }
+
             lock.release();
             return false;
         } catch (OverlappingFileLockException | IOException e) {
@@ -302,6 +307,7 @@ public final class Trident {
                 others.put(other, container.metadata());
             }
         });
+
         var problem = Trident.findUnmetDependency(host, metadata, others, Trident.versions(host));
         if (problem != null) {
             problems.add(problem);
@@ -320,6 +326,7 @@ public final class Trident {
                 problems.add("Tine " + dependent + " depends on " + id + " " + range + " but the new version is " + metadata.version());
             }
         }
+
         return problems;
     }
 
@@ -355,6 +362,7 @@ public final class Trident {
         if (problem != null) {
             problems.add(problem);
         }
+
         return problems;
     }
 
@@ -369,10 +377,12 @@ public final class Trident {
         var found = new LinkedHashSet<String>();
         var reached = new HashSet<String>();
         reached.add(id);
+
         for (var container : tines.values()) {
             if (container.id().equals(id)) {
                 continue;
             }
+
             for (var dependency : container.metadata().depends().keySet()) {
                 if (reached.contains(dependency)) {
                     found.add(container.id());
@@ -381,6 +391,7 @@ public final class Trident {
                 }
             }
         }
+
         return List.copyOf(found);
     }
 
@@ -396,6 +407,7 @@ public final class Trident {
             if (tines.containsKey(container.id())) {
                 throw new IllegalStateException("Tine " + container.id() + " is already loaded");
             }
+
             var updated = new ArrayList<>(tines.values());
             updated.add(container);
             tines = Trident.order(updated);
@@ -416,10 +428,12 @@ public final class Trident {
             if (!tines.containsKey(container.id())) {
                 throw new IllegalStateException("Tine " + container.id() + " is not loaded");
             }
+
             var updated = new ArrayList<TineContainer>();
             for (var current : tines.values()) {
                 updated.add(current.id().equals(container.id()) ? container : current);
             }
+
             tines = Trident.order(updated);
             TineOwnership.register(container.id(), container.classNames());
         }
@@ -438,6 +452,7 @@ public final class Trident {
             if (current == null) {
                 return Optional.empty();
             }
+
             var updated = new LinkedHashMap<>(tines);
             updated.remove(id);
             tines = Collections.unmodifiableMap(updated);
@@ -504,6 +519,7 @@ public final class Trident {
             tines = Collections.unmodifiableMap(containers);
             containers.values().forEach(container -> TineOwnership.register(container.id(), container.classNames()));
         }
+
         TineMixins.register(containers.values());
 
         TridentLogger.info("Loaded {} Tine(s): {}", containers.size(), containers.values().stream()
@@ -580,6 +596,7 @@ public final class Trident {
             if (entry == null) {
                 return Optional.empty();
             }
+
             try (var input = zip.getInputStream(entry)) {
                 return Optional.of(TineMetadata.parse(new String(input.readAllBytes(), StandardCharsets.UTF_8)).id());
             }
@@ -598,6 +615,7 @@ public final class Trident {
     private static List<Path> jars(Path directory) {
         try {
             Files.createDirectories(directory);
+
             try (var files = Files.list(directory)) {
                 return files.filter(path -> Files.isRegularFile(path) && path.getFileName().toString().endsWith(".jar")).sorted().toList();
             }
@@ -702,6 +720,7 @@ public final class Trident {
             if (scan == null) {
                 return null;
             }
+
             try {
                 return scan.toContainer(paths, TineSource.of(paths, 1));
             } catch (RuntimeException e) {
@@ -730,6 +749,7 @@ public final class Trident {
             if (!Files.isRegularFile(shadow)) {
                 Files.move(staged, shadow, StandardCopyOption.REPLACE_EXISTING);
             }
+
             return scan.toContainer(paths, TineSource.of(List.of(shadow), 1));
         } catch (IOException | RuntimeException e) {
             TridentLogger.error("Skipping " + first.getFileName() + ", it could not be read", e);
@@ -800,6 +820,7 @@ public final class Trident {
         var changed = true;
         while (changed) {
             changed = false;
+
             for (var iterator = remaining.values().iterator(); iterator.hasNext(); ) {
                 var metadata = iterator.next().metadata();
                 var others = new HashMap<String, TineMetadata>();
@@ -827,7 +848,9 @@ public final class Trident {
                     count++;
                 }
             }
+
             waitingOn.put(id, count);
+
             if (count == 0) {
                 ready.add(candidate);
             }
@@ -837,6 +860,7 @@ public final class Trident {
         while (!ready.isEmpty()) {
             var candidate = ready.poll();
             ordered.add(candidate);
+
             for (var dependent : dependents.getOrDefault(candidate.id(), List.of())) {
                 if (waitingOn.merge(dependent, -1, Integer::sum) == 0) {
                     ready.add(remaining.get(dependent));
@@ -947,7 +971,9 @@ public final class Trident {
                     count++;
                 }
             }
+
             waitingOn.put(container.id(), count);
+
             if (count == 0) {
                 ready.add(container);
             }
@@ -957,6 +983,7 @@ public final class Trident {
         while (!ready.isEmpty()) {
             var container = ready.poll();
             ordered.put(container.id(), container);
+
             for (var dependent : dependents.getOrDefault(container.id(), List.of())) {
                 if (waitingOn.merge(dependent.id(), -1, Integer::sum) == 0) {
                     ready.add(dependent);
@@ -967,6 +994,7 @@ public final class Trident {
         for (var container : containers) {
             ordered.putIfAbsent(container.id(), container);
         }
+
         return Collections.unmodifiableMap(ordered);
     }
 
@@ -991,6 +1019,7 @@ public final class Trident {
         if (!Files.exists(directory)) {
             return;
         }
+
         try (var files = Files.walk(directory)) {
             for (var path : files.sorted(Comparator.reverseOrder()).toList()) {
                 Files.deleteIfExists(path);

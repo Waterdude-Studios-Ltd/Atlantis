@@ -55,9 +55,11 @@ public final class DeferredModEventBus {
      */
     public void setBus(UEventBus<?, ?> bus) {
         this.bus = bus;
+
         for (var listener : this.toRegister) {
             this.bus.register(listener);
         }
+
         this.toRegister.clear();
     }
 

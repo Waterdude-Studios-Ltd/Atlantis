@@ -187,6 +187,7 @@ class TextTest {
         var component = Text.of("&#ff0000Red &#00ff00Green").compileWithEvent(ClickEvent.Action.RUN_COMMAND, "/x");
 
         assertThat(component.getStyle().getClickEvent()).isNotNull();
+
         for (var sibling : component.getSiblings()) {
             assertThat(sibling.getStyle().getClickEvent()).isEqualTo(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/x"));
         }

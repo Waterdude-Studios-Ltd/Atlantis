@@ -79,10 +79,12 @@ public final class ServerUtils {
         if (server == null) {
             return orElse;
         }
+
         var result = getter.apply(server);
         if (result == null) {
             return orElse;
         }
+
         return result;
     }
 
@@ -189,6 +191,7 @@ public final class ServerUtils {
                 }
             }
         }
+
         if (!players.isEmpty()) {
             success.accept(players);
         } else {
@@ -219,6 +222,7 @@ public final class ServerUtils {
         if (server == null) {
             return 0;
         }
+
         var result = new AtomicInteger();
         var source = server.createCommandSourceStack().withCallback((success, value) -> {
             if (success) {
@@ -230,6 +234,7 @@ public final class ServerUtils {
         var parse = commands.getDispatcher().parse(text, source);
         Commands.validateParseResults(parse);
         commands.performCommand(parse, text);
+
         return result.get();
     }
 

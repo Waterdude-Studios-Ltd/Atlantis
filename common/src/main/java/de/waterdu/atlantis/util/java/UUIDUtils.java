@@ -57,9 +57,11 @@ public final class UUIDUtils {
         for (var i = 0; i < 8; i++) {
             msb = (msb << 8) | (randomBytes[i] & 0xff);
         }
+
         for (var i = 8; i < 16; i++) {
             lsb = (lsb << 8) | (randomBytes[i] & 0xff);
         }
+
         return new UUID(msb, lsb);
     }
 }

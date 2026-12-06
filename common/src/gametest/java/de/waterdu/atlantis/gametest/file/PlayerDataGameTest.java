@@ -48,6 +48,7 @@ public final class PlayerDataGameTest {
         } finally {
             GameTestPlayers.logOut(player);
         }
+
         helper.succeed();
     }
 

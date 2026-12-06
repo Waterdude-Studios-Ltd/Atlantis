@@ -48,6 +48,7 @@ public final class PageKeyValidator extends AbstractProcessor {
             } else if (page != null && !types.isAssignable(types.erasure(element.asType()), types.erasure(page.asType()))) {
                 messager.printMessage(Diagnostic.Kind.ERROR, "page key must be on a class that implements " + PAGE, element);
             }
+
             if (!KEY.matcher(element.getAnnotation(PageKey.class).value()).matches()) {
                 messager.printMessage(Diagnostic.Kind.ERROR, "page key must be a resource location with a namespace, for example atlantis:test", element);
             }

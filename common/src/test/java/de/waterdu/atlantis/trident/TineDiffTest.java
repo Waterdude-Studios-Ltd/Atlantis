@@ -91,16 +91,20 @@ class TineDiffTest {
         var writer = new ClassWriter(ClassWriter.COMPUTE_MAXS | ClassWriter.COMPUTE_FRAMES);
         writer.visit(Opcodes.V21, spec.access() | Opcodes.ACC_SUPER, NAME.replace('.', '/'), null, "java/lang/Object",
                 spec.interfaces().toArray(String[]::new));
+
         if (!spec.mixinTargets().isEmpty()) {
             var annotation = writer.visitAnnotation(TineDiff.MIXIN_DESCRIPTOR, false);
             var values = annotation.visitArray("value");
             for (var target : spec.mixinTargets()) {
                 values.visit(null, Type.getObjectType(target));
             }
+
             values.visitEnd();
+
             if (spec.priority() >= 0) {
                 annotation.visit("priority", spec.priority());
             }
+
             annotation.visitEnd();
         }
 
@@ -113,6 +117,7 @@ class TineDiffTest {
             method.visitMaxs(0, 0);
             method.visitEnd();
         });
+
         writer.visitEnd();
         return writer.toByteArray();
     }

@@ -57,6 +57,7 @@ public abstract class MixinServerGamePacketListenerImplReconfigure {
         if (!RuntimeDimensionTypes.isReconfiguring(this.player.getUUID())) {
             return;
         }
+
         var listener = ((MixinServerCommonPacketListenerImpl) (Object) this).atlantis$getConnection().getPacketListener();
         if (listener instanceof ServerConfigurationPacketListenerImpl configuration) {
             configuration.startConfiguration();

@@ -31,20 +31,26 @@ public final class AtlantisChunkLoader {
                 for (var chunk : chunks.permanentChunks()) {
                     AtlantisChunkLoader.clearVanillaForcing(chunk);
                 }
+
                 for (var chunk : chunks.transientChunks()) {
                     AtlantisChunkLoader.clearVanillaForcing(chunk);
                 }
+
                 chunks.markVanillaForcingCleared();
             }
+
             for (var chunk : List.copyOf(chunks.transientChunks())) {
                 chunk.unload();
             }
+
             chunks.transientChunks().clear();
+
             for (var chunk : chunks.permanentChunks()) {
                 if (chunk.level().get() != null) {
                     chunk.load();
                 }
             }
+
             chunks.save();
         });
     }
@@ -103,17 +109,21 @@ public final class AtlantisChunkLoader {
                 released++;
             }
         }
+
         for (var chunk : List.copyOf(chunks.permanentChunks())) {
             if (!chunk.level().key().equals(level)) {
                 continue;
             }
+
             if (forgetPermanent) {
                 chunk.unload();
             } else {
                 chunk.release();
             }
+
             released++;
         }
+
         AtlantisChunkTickets.forget(level);
         return released;
     }
@@ -137,6 +147,7 @@ public final class AtlantisChunkLoader {
     public static AtlantisChunk load(AtlantisChunk chunk, boolean permanent) {
         chunk.load();
         AtlantisChunkStorage.getInstance().addChunk(chunk, permanent);
+
         return chunk;
     }
 

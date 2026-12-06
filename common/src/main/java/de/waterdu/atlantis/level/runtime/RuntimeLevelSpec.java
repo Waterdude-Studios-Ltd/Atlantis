@@ -399,6 +399,7 @@ public final class RuntimeLevelSpec {
             if (!(size > 0)) {
                 throw new IllegalArgumentException("The world border size must be positive: " + size);
             }
+
             this.worldBorderSize = size;
             return this;
         }
@@ -416,6 +417,7 @@ public final class RuntimeLevelSpec {
             if (duration.isNegative() || duration.isZero()) {
                 throw new IllegalArgumentException("The expiry must be positive: " + duration);
             }
+
             this.expireAfter = duration;
             this.expireAt = null;
             return this;
@@ -495,6 +497,7 @@ public final class RuntimeLevelSpec {
             if (chunkCap <= 0) {
                 throw new IllegalArgumentException("The chunk cap must be positive: " + chunkCap);
             }
+
             this.chunkCap = chunkCap;
             return this;
         }

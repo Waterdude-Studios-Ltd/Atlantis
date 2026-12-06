@@ -64,6 +64,7 @@ dependencies {
     if (arclightEconomy == "impactor") {
         arclightMods(commonMod.modrinth("impactor", "${commonMod.impactor}+${commonMod.mc}-${if (arclightLoader == "fabric") "Fabric" else "Neoforge"}"))
     }
+
     if (arclightLoader == "fabric") {
         arclightMods("net.fabricmc.fabric-api:fabric-api:${commonMod.dep("fabric_api")}+${commonMod.mc}")
     }
@@ -97,6 +98,7 @@ fun seedArclightInstaller(arclightJar: File, runDir: File, loader: String) {
     if (target.isFile && sha1(target).equals(hash.toString(), ignoreCase = true)) {
         return
     }
+
     target.parentFile.mkdirs()
     val partial = File(target.parentFile, "${target.name}.part")
     val connection = URI(url).toURL().openConnection().apply {
@@ -144,6 +146,7 @@ val prepareArclightServer = tasks.register("prepareArclightServer") {
             val bytes = ByteArray(18).also { SecureRandom().nextBytes(it) }
             passwordFile.writeText(Base64.getUrlEncoder().withoutPadding().encodeToString(bytes))
         }
+
         val properties = runDir.resolve("server.properties")
         val values = linkedMapOf(
             "online-mode" to "false",
@@ -161,6 +164,7 @@ val prepareArclightServer = tasks.register("prepareArclightServer") {
                 key == "server-ip" || key == "rcon.password" -> lines[index] = "$key=$value"
             }
         }
+
         properties.writeText(lines.joinToString("\n") + "\n")
     }
 }

@@ -178,6 +178,7 @@ public final class PixelmonEventBridge {
                 event.setCanceled(true);
                 return;
             }
+
             emit(UEvent.POKEMON_RECEIVED, new ReceivedEventPayload(event, event.getPlayer().getUUID(), event.getPlayer(), pokemon(event.getPokemon()), event.getCause()));
         });
         bus.addListener(PixelmonDeletedEvent.class, event -> {

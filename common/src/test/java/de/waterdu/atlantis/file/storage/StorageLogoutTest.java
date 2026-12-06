@@ -304,6 +304,7 @@ class StorageLogoutTest {
             this.writes.incrementAndGet();
             var write = new CompletableFuture<Boolean>();
             this.pending.add(write);
+
             return write;
         }
 

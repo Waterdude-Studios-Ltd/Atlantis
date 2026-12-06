@@ -37,11 +37,13 @@ public class SchematicBlock {
             if (result.blockState() == null) {
                 throw new NullPointerException("Null BlockState in schematic: " + block);
             }
+
             inputTemp = new BlockInput(result.blockState(), result.properties().keySet(), result. nbt());
         } catch (Exception e) {
             AtlantisLogger.warn("Invalid block in schematic " + schematic + ": " + block);
             inputTemp = new BlockInput(Blocks.AIR.defaultBlockState(), new HashSet<>(), null);
         }
+
         this.input = inputTemp;
     }
 
@@ -62,12 +64,15 @@ public class SchematicBlock {
         if (state.isAir()) {
             state = this.input.getState();
         }
+
         if (ignoreAir && state.isAir()) {
             return;
         }
+
         history.store(level.getBlockState(pos), level.getBlockEntity(pos), pos);
         Clearable.tryClear(level.getBlockEntity(pos));
         level.setBlock(pos, state, 2);
+
         if (blockEntity != null && level.getBlockState(pos) == state) {
             blockEntity.place(level, pos, state);
         }

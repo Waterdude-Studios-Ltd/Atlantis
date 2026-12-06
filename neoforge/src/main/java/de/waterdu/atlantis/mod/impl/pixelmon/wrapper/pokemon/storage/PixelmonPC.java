@@ -92,11 +92,13 @@ public class PixelmonPC extends UPC<PCStorage, PixelmonPokemon> {
         if (!this.isLoaded()) {
             return false;
         }
+
         var pc = this.dereference();
         var position = pc.getPosition(PixelmonPokemon.unwrap(pokemon));
         if (position == null) {
             return false;
         }
+
         pc.set(position, null);
         return true;
     }
@@ -137,6 +139,7 @@ public class PixelmonPC extends UPC<PCStorage, PixelmonPokemon> {
         if (!this.isLoaded()) {
             return null;
         }
+
         var old = this.get(box, slot);
         this.dereference().set(box, slot, pokemon == null ? null : PixelmonPokemon.unwrap(pokemon));
         return old;

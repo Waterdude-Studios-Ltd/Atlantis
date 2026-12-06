@@ -63,8 +63,10 @@ class UpdateCheckerTest {
             } else {
                 exchange.sendResponseHeaders(404, -1);
             }
+
             exchange.close();
         });
+
         this.server.start();
     }
 
@@ -106,6 +108,7 @@ class UpdateCheckerTest {
         if (!recommended.isEmpty()) {
             promos.put(MC + UpdateJson.RECOMMENDED_SUFFIX, recommended);
         }
+
         if (!latest.isEmpty()) {
             promos.put(MC + UpdateJson.LATEST_SUFFIX, latest);
         }

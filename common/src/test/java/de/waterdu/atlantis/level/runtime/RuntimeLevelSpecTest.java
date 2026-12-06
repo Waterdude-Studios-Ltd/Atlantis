@@ -73,11 +73,13 @@ class RuntimeLevelSpecTest {
     @Test
     void states() {
         assertThat(RuntimeLevelState.LIVE.acceptsPlayers()).isTrue();
+
         for (var state : RuntimeLevelState.values()) {
             if (state != RuntimeLevelState.LIVE) {
                 assertThat(state.acceptsPlayers()).as(state.name()).isFalse();
             }
         }
+
         assertThat(RuntimeLevelState.DRAINING.isLoaded()).isTrue();
         assertThat(RuntimeLevelState.PREPARING.isLoaded()).isFalse();
         assertThat(RuntimeLevelState.REMOVED.isLoaded()).isFalse();

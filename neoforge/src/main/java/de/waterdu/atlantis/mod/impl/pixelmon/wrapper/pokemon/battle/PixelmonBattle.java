@@ -98,6 +98,7 @@ public class PixelmonBattle extends UBattle<BattleController> {
         for (var participant : this.dereference().participants()) {
             results.put(participant, participant.team == side ? BattleResults.DEFEAT : BattleResults.VICTORY);
         }
+
         this.dereference().endBattle(BattleEndCause.FORFEIT, results);
     }
 

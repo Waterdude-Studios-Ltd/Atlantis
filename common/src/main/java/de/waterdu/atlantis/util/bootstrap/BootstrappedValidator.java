@@ -45,10 +45,12 @@ public final class BootstrappedValidator extends AbstractProcessor {
             if (!method.getModifiers().contains(Modifier.STATIC) || !method.getParameters().isEmpty() || method.getReturnType().getKind() != TypeKind.VOID) {
                 messager.printMessage(Diagnostic.Kind.ERROR, "entrypoint must be a static ()V method", method);
             }
+
             if (method.getEnclosingElement().getAnnotation(Bootstrapped.class) == null) {
                 messager.printMessage(Diagnostic.Kind.ERROR, "entrypoint must be declared in a bootstrapped class", method);
             }
         }
+
         for (var element : roundEnv.getElementsAnnotatedWith(Bootstrapped.class)) {
             var hasEntrypoint = false;
             for (var member : element.getEnclosedElements()) {
@@ -57,10 +59,12 @@ public final class BootstrappedValidator extends AbstractProcessor {
                     break;
                 }
             }
+
             if (!hasEntrypoint) {
                 messager.printMessage(Diagnostic.Kind.WARNING, "bootstrapped class has no @Entrypoint method", element);
             }
         }
+
         return true;
     }
 }

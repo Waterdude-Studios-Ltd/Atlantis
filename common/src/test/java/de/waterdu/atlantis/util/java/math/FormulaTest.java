@@ -246,6 +246,7 @@ class FormulaTest {
         for (var i = 0; i < 100; i++) {
             assertThat(evaluate("x=10-RAND")).isBetween(9.0, 10.0);
         }
+
         assertThat(evaluate("x=brand*2", Map.of("brand", 3.0))).isEqualTo(6.0);
         assertThat(evaluate("x=rand", Map.of("rand", 7.0))).isEqualTo(7.0);
     }

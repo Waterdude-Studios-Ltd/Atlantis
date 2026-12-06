@@ -34,6 +34,7 @@ public abstract class MixinLivingEntity {
     private void atlantis$emitActuallyHurt(CombatTracker tracker, DamageSource source, float damage, Operation<Void> original, @Share("reduction") LocalFloatRef reduction) {
         var applied = Mods.events().emitActuallyHurt((LivingEntity) (Object) this, source, damage);
         reduction.set(damage - applied);
+
         if (applied != 0F) {
             original.call(tracker, source, applied);
         }

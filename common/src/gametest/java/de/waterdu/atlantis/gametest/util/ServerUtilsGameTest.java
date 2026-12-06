@@ -100,11 +100,13 @@ public final class ServerUtilsGameTest {
 
         helper.assertValueEqual(ServerUtils.performCommand("time query gametime"), gameTime, "command result");
         helper.assertValueEqual(ServerUtils.performCommand("time query %1", "gametime"), gameTime, "formatted command result");
+
         try {
             ServerUtils.performCommand("atlantis_test_no_such_command");
             helper.fail("an unknown command did not throw");
         } catch (CommandSyntaxException expected) {
         }
+
         helper.succeed();
     }
 
@@ -515,6 +517,7 @@ public final class ServerUtilsGameTest {
         } finally {
             list.deop(operator.getGameProfile());
         }
+
         helper.succeed();
     }
 

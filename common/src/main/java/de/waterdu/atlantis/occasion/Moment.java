@@ -123,6 +123,7 @@ public class Moment extends EventHandler<Moment> {
         if (shared != null) {
             Moment.removeFromBar(shared, uuid);
         }
+
         for (var individual : this.individualHeaders.values()) {
             Moment.removeFromBar(individual, uuid);
         }
@@ -138,11 +139,13 @@ public class Moment extends EventHandler<Moment> {
         if (entity == null) {
             return;
         }
+
         this.hideFrom(entity.getUUID());
         var shared = this.header.get();
         if (shared != null) {
             shared.addPlayer(entity);
         }
+
         var individual = this.individualHeaders.get(reference);
         if (individual != null) {
             individual.addPlayer(entity);
@@ -195,10 +198,13 @@ public class Moment extends EventHandler<Moment> {
         if (globalHeader != null) {
             globalHeader.removeAllPlayers();
         }
+
         this.header.set(null);
+
         for (var individualHeader : this.individualHeaders.values()) {
             individualHeader.removeAllPlayers();
         }
+
         this.individualHeaders.clear();
     }
 
@@ -211,6 +217,7 @@ public class Moment extends EventHandler<Moment> {
             this.header.set(new ServerBossEvent(Component.literal(""), BossEvent.BossBarColor.WHITE, BossEvent.BossBarOverlay.PROGRESS));
             this.occasion().forEachMember(player -> player.entity().ifPresent(entity -> this.header.get().addPlayer(entity)));
         }
+
         consumer.accept(this.header.get());
     }
 
@@ -269,6 +276,7 @@ public class Moment extends EventHandler<Moment> {
                 this.occasion().removeMember(reference);
             }
         }
+
         this.onTick.get().accept(this.currentTick(), this);
     }
 
@@ -355,6 +363,7 @@ public class Moment extends EventHandler<Moment> {
         ) {
             this.moment.addEventHandler(event, handler, playerGetter);
             OccasionManager.registerEventHandlers(event);
+
             return this;
         }
 

@@ -73,6 +73,7 @@ public class SkinQuery implements Query<Skin> {
             this.pd.setSkinObject(skin);
             this.pd.save();
         }
+
         this.result.complete(skin);
     }
 

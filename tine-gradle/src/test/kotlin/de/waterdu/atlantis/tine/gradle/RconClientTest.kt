@@ -97,6 +97,7 @@ class RconClientTest {
         input.readFully(header)
         val body = ByteArray(ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN).int)
         input.readFully(body)
+
         return RconClient.decode(body)
     }
 }

@@ -48,6 +48,7 @@ public class DatabaseSerializableValidator extends AbstractProcessor {
         var messager = this.processingEnv.getMessager();
         var types = this.processingEnv.getTypeUtils();
         outer:
+
         for (var element : roundEnv.getElementsAnnotatedWith(DatabaseSerializable.class)) {
             var annotation = element.getAnnotation(DatabaseSerializable.class);
             var type = annotation.type();
@@ -62,11 +63,13 @@ public class DatabaseSerializableValidator extends AbstractProcessor {
                                 continue outer;
                             }
                         }
+
                         messager.printMessage(Diagnostic.Kind.ERROR, "Unsupported SQL type " + type + " for JVM type " + javaType, element);
                     }
                 } catch (NullPointerException ignored) {}
             }
         }
+
         return true;
     }
 
@@ -82,11 +85,13 @@ public class DatabaseSerializableValidator extends AbstractProcessor {
         if (defaults == null) {
             return null;
         }
+
         for (var field : defaults.getEnclosedElements()) {
             if (field instanceof VariableElement variable && variable.getConstantValue() instanceof String value && value.equalsIgnoreCase(type)) {
                 return this.getClassArrayValueFromAnnotation(field, AllowedTypes.class, "value");
             }
         }
+
         return null;
     }
 

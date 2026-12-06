@@ -62,8 +62,10 @@ public abstract class MixinServerGamePacketListenerImpl {
         if (entity == null) {
             return;
         }
+
         var reader = new ActionReader();
         packet.dispatch(reader);
+
         if (reader.action() != null && Mods.events().emitInteractEntity(this.player, entity, reader.action(), reader.hand())) {
             ci.cancel();
         }

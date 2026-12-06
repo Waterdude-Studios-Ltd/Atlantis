@@ -79,10 +79,12 @@ public final class PlayerReference {
             if (known != null && !known.isRemoved()) {
                 return Optional.of(known);
             }
+
             var server = ServerUtils.server();
             if (server == null || server.isSameThread()) {
                 return ServerUtils.player(uuid);
             }
+
             var future = new CompletableFuture<Optional<ServerPlayer>>();
             Concurrency.sync(() -> future.complete(ServerUtils.player(uuid)));
             return future.join();
@@ -110,9 +112,11 @@ public final class PlayerReference {
                 return Optional.empty();
             }
         }
+
         if (Util.NIL_UUID.equals(uuid)) {
             return Optional.empty();
         }
+
         return PlayerReference.REFERENCES.computeIfAbsent(uuid, key -> new PlayerReference(key).optional());
     }
 
@@ -140,21 +144,27 @@ public final class PlayerReference {
         if (playerLike instanceof Optional<?> optional) {
             return optional.map(this::is).orElse(false);
         }
+
         if (playerLike instanceof PlayerReference) {
             return this.equals(playerLike);
         }
+
         if (playerLike instanceof UUID) {
             return this.uuid().equals(playerLike);
         }
+
         if (playerLike instanceof String) {
             return this.name().equals(playerLike);
         }
+
         if (playerLike instanceof Player player) {
             return this.uuid().equals(player.getUUID());
         }
+
         if (playerLike instanceof PlayerData playerData) {
             return this.uuid().equals(playerData.uuid());
         }
+
         return false;
     }
 
@@ -451,9 +461,11 @@ public final class PlayerReference {
         if (this == obj) {
             return true;
         }
+
         if (!(obj instanceof PlayerReference)) {
             return false;
         }
+
         return this.uuid().equals(((PlayerReference) obj).uuid());
     }
 

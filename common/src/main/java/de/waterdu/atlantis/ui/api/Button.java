@@ -187,6 +187,7 @@ public class Button {
                 this.lore.add(Text.of(line));
             }
         }
+
         this.item = item;
         this.index = index;
         this.stackOverride = false;
@@ -324,6 +325,7 @@ public class Button {
     public Button markDirty() {
         this.changed = true;
         this.version.incrementAndGet();
+
         return this;
     }
 
@@ -456,11 +458,13 @@ public class Button {
      */
     public <T> Button setLore(T lore) {
         this.clearLore();
+
         if (lore != null) {
             for (var line : TextUtils.asString(lore).split("\\n")) {
                 this.lore.add(Text.of(line));
             }
         }
+
         return this.markDirty();
     }
 
@@ -473,11 +477,13 @@ public class Button {
      */
     public <T> Button setLore(List<T> lore) {
         this.clearLore();
+
         if (lore != null) {
             for (var line : lore) {
                 this.lore.add(TextUtils.asText(line));
             }
         }
+
         return this.markDirty();
     }
 
@@ -546,6 +552,7 @@ public class Button {
     public Button clearDirectLore() {
         this.setupDirectLore();
         this.directLore.clear();
+
         return this.markDirty();
     }
 
@@ -558,6 +565,7 @@ public class Button {
     public Button setDirectLore(Component lore) {
         this.clearDirectLore();
         this.directLore.add(lore);
+
         return this.markDirty();
     }
 
@@ -566,9 +574,11 @@ public class Button {
      */
     public Button setDirectLore(List<Component> lore) {
         this.clearDirectLore();
+
         if (lore != null) {
             this.directLore.addAll(lore);
         }
+
         return this.markDirty();
     }
 
@@ -580,9 +590,11 @@ public class Button {
      */
     public Button addDirectLore(Component... lore) {
         this.setupDirectLore();
+
         if (lore != null) {
             this.directLore.addAll(Arrays.asList(lore));
         }
+
         return this.markDirty();
     }
 
@@ -595,6 +607,7 @@ public class Button {
     public Button addDirectLoreLine(Component line) {
         this.setupDirectLore();
         this.directLore.add(line);
+
         return this.markDirty();
     }
 
@@ -729,6 +742,7 @@ public class Button {
     public Button setOnClick(Consumer<Click> onClick) {
         this.onClickTasks.clear();
         this.onClickTasks.add(new OnClickTask(onClick));
+
         return this.markDirty();
     }
 
@@ -741,6 +755,7 @@ public class Button {
     public Button setOnClick(BiConsumer<Page, Click> onClick) {
         this.onClickTasks.clear();
         this.onClickTasks.add(new OnClickTask(onClick));
+
         return this.markDirty();
     }
 
@@ -1019,6 +1034,7 @@ public class Button {
         if (changed) {
             this.version.incrementAndGet();
         }
+
         return this;
     }
 
@@ -1130,6 +1146,7 @@ public class Button {
     public Button copyUpdateTasks(Button button) {
         this.updateTasks.clear();
         this.updateTasks.addAll(button.updateTasks);
+
         return this.markDirty();
     }
 
@@ -1183,9 +1200,11 @@ public class Button {
         if (this == obj) {
             return true;
         }
+
         if (!(obj instanceof Button)) {
             return false;
         }
+
         return this.uuid.equals(((Button) obj).uuid);
     }
 
@@ -1311,11 +1330,13 @@ public class Button {
          */
         public <T> Builder lore(T lore) {
             this.clearLore();
+
             if (lore != null) {
                 for (String line : TextUtils.asString(lore).split("\\n")) {
                     this.button.lore.add(Text.of(line));
                 }
             }
+
             return this;
         }
 
@@ -1328,11 +1349,13 @@ public class Button {
          */
         public <T> Builder lore(List<T> lore) {
             this.clearLore();
+
             if (lore != null) {
                 for (T line : lore) {
                     this.button.lore.add(TextUtils.asText(line));
                 }
             }
+
             return this;
         }
 
@@ -1387,6 +1410,7 @@ public class Button {
         public Builder clearDirectLore() {
             this.button.setupDirectLore();
             this.button.directLore.clear();
+
             return this;
         }
 
@@ -1398,9 +1422,11 @@ public class Button {
          */
         public Builder directLore(Component lore) {
             this.clearDirectLore();
+
             if (lore != null) {
                 this.button.directLore.add(lore);
             }
+
             return this;
         }
 
@@ -1409,9 +1435,11 @@ public class Button {
          */
         public Builder directLore(List<Component> lore) {
             this.clearDirectLore();
+
             if (lore != null) {
                 this.button.directLore.addAll(lore);
             }
+
             return this;
         }
         
@@ -1434,6 +1462,7 @@ public class Button {
         public Builder directLoreLine(Component line) {
             this.button.setupDirectLore();
             this.button.directLore.add(line);
+
             return this;
         }
 
@@ -2289,6 +2318,7 @@ public class Button {
         var button = Button.emptyButton(index);
         button.setPage(page);
         button.setGroup(group);
+
         return button;
     }
 }

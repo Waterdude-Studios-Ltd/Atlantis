@@ -80,9 +80,11 @@ public final class TimeUtils {
         if (hours > 0) {
             builder.append(formatter.apply(hours == 1 ? "hour" : "hours", hours)).append(", ");
         }
+
         if (minutes > 0) {
             builder.append(formatter.apply(minutes == 1 ? "minute" : "minutes", minutes)).append(", ");
         }
+
         builder.append(formatter.apply(seconds == 1 ? "second" : "seconds", seconds));
         return builder.toString();
     }

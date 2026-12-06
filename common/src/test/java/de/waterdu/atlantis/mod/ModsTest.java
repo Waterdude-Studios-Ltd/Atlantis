@@ -251,6 +251,7 @@ class ModsTest {
         extension("unconstructable", ModExtension.Priority.HIGH, () -> {
             throw new IllegalStateException("broken");
         }).delegates(PokemonDelegate.class).build();
+
         loader.loadMod("unconstructable");
 
         bootstrap(loader);

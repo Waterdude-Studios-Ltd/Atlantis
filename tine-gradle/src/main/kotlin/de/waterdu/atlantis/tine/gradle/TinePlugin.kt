@@ -96,6 +96,7 @@ class TinePlugin : Plugin<Project> {
         extensions.configure<JavaPluginExtension> {
             toolchain.languageVersion.set(JavaLanguageVersion.of(versions.java))
         }
+
         tasks.withType<JavaCompile>().configureEach {
             options.encoding = "UTF-8"
             options.release.set(versions.java)
@@ -151,6 +152,7 @@ class TinePlugin : Plugin<Project> {
             archiveClassifier.set("")
             destinationDirectory.set(layout.buildDirectory.dir("libs"))
         }
+
         tasks.matching { it.name == "remapJar" || it.name == "remapSourcesJar" }.configureEach {
             enabled = false
         }
@@ -192,6 +194,7 @@ class TinePlugin : Plugin<Project> {
                     val password = existing.firstOrNull { it.startsWith("${TineReload.RCON_PASSWORD}=") }?.substringAfter('=')?.trim()?.takeIf { it.isNotEmpty() } ?: generatePassword()
                     added += listOf("${TineReload.ENABLE_RCON}=true", "${TineReload.RCON_PORT}=${rconPort.get()}", "${TineReload.RCON_PASSWORD}=$password")
                 }
+
                 val lines = existing.filterNot { line -> managed.any { line.startsWith("$it=") } }
                 properties.writeText((lines + added).joinToString("\n", postfix = "\n"))
             }
@@ -215,6 +218,7 @@ class TinePlugin : Plugin<Project> {
             ideConfigGenerated(true)
             programArgs("--quickPlayMultiplayer", "localhost:${serverPort(serverDir.file(SERVER_PROPERTIES).asFile)}")
         }
+
         loom.runs.named("server") {
             server()
             configName = "Tine Server"
@@ -264,8 +268,10 @@ class TinePlugin : Plugin<Project> {
             if (agent != null) {
                 vmArg("-javaagent:${agent.absolutePath}")
             }
+
             vmArgs("-D$HOTSWAP_PROPERTY=true", "-D$WATCH_PROPERTY=${hotswap.watch.get()}")
             hotswap.watchAction.orNull?.let { vmArg("-D$WATCH_ACTION_PROPERTY=$it") }
+
             if (jbr) {
                 vmArgs("-XX:+IgnoreUnrecognizedVMOptions", "-XX:+AllowEnhancedClassRedefinition")
             }
@@ -304,6 +310,7 @@ class TinePlugin : Plugin<Project> {
             logger.warn("${jar.name} has no $PREMAIN_CLASS, so the Tine Server run can't load Atlantis' agent. Use a newer Atlantis to hotswap")
             return null
         }
+
         return jar
     }
 

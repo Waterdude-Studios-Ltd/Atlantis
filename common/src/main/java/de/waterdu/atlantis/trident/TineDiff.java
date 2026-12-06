@@ -87,6 +87,7 @@ public record TineDiff(Set<String> added, Set<String> removed, Map<String, Class
                 } else {
                     added.add(name);
                 }
+
                 continue;
             }
 
@@ -282,6 +283,7 @@ public record TineDiff(Set<String> added, Set<String> removed, Map<String, Class
                 }
             }
         }
+
         return List.copyOf(targets);
     }
 
@@ -333,6 +335,7 @@ public record TineDiff(Set<String> added, Set<String> removed, Map<String, Class
         var kind = differences.isEmpty() ? MixinChange.Kind.BODY_ONLY : MixinChange.Kind.STRUCTURAL;
         var targets = new TreeSet<>(oldTargets);
         targets.addAll(newTargets);
+
         return new MixinChange(name, kind, differences, List.copyOf(targets));
     }
 
@@ -358,11 +361,13 @@ public record TineDiff(Set<String> added, Set<String> removed, Map<String, Class
                 differences.add("added interface " + name);
             }
         }
+
         for (var name : oldInterfaces) {
             if (!newInterfaces.contains(name)) {
                 differences.add("removed interface " + name);
             }
         }
+
         var oldInterfaceOrder = Objects.requireNonNullElse(oldNode.interfaces, List.<String>of());
         var newInterfaceOrder = Objects.requireNonNullElse(newNode.interfaces, List.<String>of());
         if (oldInterfaces.equals(newInterfaces) && !oldInterfaceOrder.equals(newInterfaceOrder)) {
@@ -409,11 +414,13 @@ public record TineDiff(Set<String> added, Set<String> removed, Map<String, Class
                         + TineDiff.access(field.access & ~IGNORED_MEMBER_ACCESS));
             }
         }
+
         for (var entry : oldFields.entrySet()) {
             if (!newFields.containsKey(entry.getKey())) {
                 differences.add("removed field " + entry.getValue().name + " " + entry.getValue().desc);
             }
         }
+
         var oldFieldOrder = oldFields.keySet().stream().filter(newFields::containsKey).toList();
         var newFieldOrder = newFields.keySet().stream().filter(oldFields::containsKey).toList();
         if (!oldFieldOrder.equals(newFieldOrder)) {
@@ -433,11 +440,13 @@ public record TineDiff(Set<String> added, Set<String> removed, Map<String, Class
                         + TineDiff.access(method.access & ~IGNORED_MEMBER_ACCESS));
             }
         }
+
         for (var name : oldMethods.keySet()) {
             if (!newMethods.containsKey(name)) {
                 differences.add("removed method " + name);
             }
         }
+
         return differences;
     }
 
@@ -516,9 +525,11 @@ public record TineDiff(Set<String> added, Set<String> removed, Map<String, Class
                 remaining &= ~bit;
             }
         }
+
         if (remaining != 0) {
             parts.add("0x" + Integer.toHexString(remaining));
         }
+
         return parts.isEmpty() ? "package-private" : String.join(" ", parts);
     }
 

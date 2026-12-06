@@ -69,6 +69,7 @@ public class FabricTridentHost implements TridentHost {
             if (FabricTridentHost.isBuiltin(mod) || mod.getContainingMod().isPresent() || mod.getMetadata().containsCustomValue(FABRIC_API_MODULE)) {
                 continue;
             }
+
             var metadata = mod.getMetadata();
             mods.add(new ModInfo(
                     metadata.getId(),
@@ -79,6 +80,7 @@ public class FabricTridentHost implements TridentHost {
                     UpdateChecker.track(metadata.getId(), metadata.getVersion().getFriendlyString(), FabricTridentHost.updatesUrl(metadata))
             ));
         }
+
         mods.addAll(Trident.mods());
         return mods;
     }
@@ -112,8 +114,10 @@ public class FabricTridentHost implements TridentHost {
             if (Files.isDirectory(path)) {
                 continue;
             }
+
             var entry = path.resolveSibling(Trident.LIVE_CLASSES);
             TineSource.of(List.of(path), 1).syncTo(entry);
+
             if (CLASS_PATH.add(entry.toAbsolutePath().normalize())) {
                 launcher.addToClassPath(entry);
             }
@@ -143,6 +147,7 @@ public class FabricTridentHost implements TridentHost {
     public void updateClassSource(TineContainer container) {
         var directory = Trident.liveDirectory(this.configDir(), container.id()).resolve(Trident.LIVE_CLASSES);
         container.source().snapshot().syncTo(directory);
+
         if (CLASS_PATH.add(directory.toAbsolutePath().normalize())) {
             FabricLauncherBase.getLauncher().addToClassPath(directory);
         }
@@ -176,6 +181,7 @@ public class FabricTridentHost implements TridentHost {
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to write resource " + name + " of Tine " + tineId, e);
         }
+
         if (CLASS_PATH.add(directory.toAbsolutePath().normalize())) {
             FabricLauncherBase.getLauncher().addToClassPath(directory);
         }

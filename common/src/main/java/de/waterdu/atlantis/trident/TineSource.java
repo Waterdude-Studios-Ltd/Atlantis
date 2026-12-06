@@ -168,6 +168,7 @@ public final class TineSource {
         for (var root : this.roots) {
             roots.add(root.entries() != null ? root : new Root(root.path(), root.baseline(), null));
         }
+
         return new TineSource(roots, this.generation, this.previous);
     }
 
@@ -321,6 +322,7 @@ public final class TineSource {
                 if (existing.contains(name) && Files.size(file) == bytes.length && Arrays.equals(Files.readAllBytes(file), bytes)) {
                     continue;
                 }
+
                 TineSource.writeAtomically(file, bytes);
             }
 
@@ -347,9 +349,11 @@ public final class TineSource {
                 collisions.add(other + " and " + name);
             }
         }
+
         if (collisions.isEmpty() || !TineSource.ignoresCase(directory)) {
             return;
         }
+
         throw new IOException("The file system of " + directory + " ignores case, so these entries cannot be extracted: " + String.join(", ", collisions)
                 + ". Use a case-sensitive file system, or NeoForge, which reads Tines from memory.");
     }
@@ -385,11 +389,13 @@ public final class TineSource {
         if (!TineSource.isSafeEntry(name)) {
             throw new IOException("The entry name " + name + " would leave " + directory);
         }
+
         var root = directory.toAbsolutePath().normalize();
         var file = root.resolve(name).normalize();
         if (!file.startsWith(root) || file.equals(root)) {
             throw new IOException("The entry name " + name + " would leave " + directory);
         }
+
         return file;
     }
 
@@ -405,6 +411,7 @@ public final class TineSource {
         var temporary = Files.createTempFile(file.getParent(), file.getFileName().toString() + ".", ".tmp");
         try {
             Files.write(temporary, bytes);
+
             try {
                 Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
             } catch (AtomicMoveNotSupportedException e) {
@@ -426,11 +433,13 @@ public final class TineSource {
         if (name.isEmpty() || name.startsWith("/") || name.indexOf('\\') >= 0 || name.indexOf(':') >= 0) {
             return false;
         }
+
         for (var part : name.split("/", -1)) {
             if (part.isEmpty() || part.equals(".") || part.equals("..")) {
                 return false;
             }
         }
+
         return true;
     }
 
@@ -517,6 +526,7 @@ public final class TineSource {
                     if (!TineSource.isSafeEntry(name)) {
                         throw new IOException("The entry name " + entry.getName() + " is not a relative path inside the jar");
                     }
+
                     entries.putIfAbsent(name, input.readAllBytes());
                 }
             }
@@ -557,9 +567,11 @@ public final class TineSource {
         if (!Files.isDirectory(directory)) {
             return names;
         }
+
         try (var files = Files.walk(directory)) {
             files.filter(Files::isRegularFile).forEach(file -> names.add(TineSource.relativeName(directory, file)));
         }
+
         return names;
     }
 
@@ -574,6 +586,7 @@ public final class TineSource {
         try (var files = Files.walk(directory)) {
             directories = files.filter(path -> Files.isDirectory(path) && !path.equals(directory)).sorted(Comparator.reverseOrder()).toList();
         }
+
         for (var path : directories) {
             try (var children = Files.list(path)) {
                 if (children.findAny().isEmpty()) {
@@ -628,6 +641,7 @@ public final class TineSource {
             if (this.entries != null) {
                 return this.entries.get(entry).clone();
             }
+
             try {
                 return Files.readAllBytes(this.path.resolve(entry));
             } catch (IOException e) {
@@ -643,6 +657,7 @@ public final class TineSource {
             if (this.entries != null) {
                 return this.entries.keySet();
             }
+
             try {
                 return TineSource.listFiles(this.path);
             } catch (IOException e) {
@@ -661,6 +676,7 @@ public final class TineSource {
                 if (this.entries == null) {
                     return this.path.resolve(entry).toUri().toURL();
                 }
+
                 var bytes = this.entries.get(entry);
                 var uri = new URI(SCHEME, null, "/" + generation + "/" + entry, null);
                 return URL.of(uri, new BytesHandler(bytes));

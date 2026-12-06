@@ -44,6 +44,7 @@ public final class DecorationEditor implements Page {
             Atlantis.CONFIG.put(Decorations.class, decorations);
             decorations.save();
         }
+
         this.decorations = decorations;
         this.ticker = 0;
     }
@@ -115,6 +116,7 @@ public final class DecorationEditor implements Page {
             } else {
                 this.decorations.decorations().put(index, ConfigurableItemStack.of(this.brush.getItem()));
             }
+
             this.decorations.setChanged();
             this.open(player);
         }
@@ -134,6 +136,7 @@ public final class DecorationEditor implements Page {
         if (this.ticker > 45) {
             AtlantisUI.open(player, new DecorationEditor(this.clazz, this.name, this.brush, this.title + 1, this.decorations, 0));
         }
+
         return buttons;
     }
 

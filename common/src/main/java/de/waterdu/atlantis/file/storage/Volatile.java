@@ -156,6 +156,7 @@ public class Volatile implements Storage {
             result.complete(null);
             return result;
         }
+
         var removed = config.evict(data.uuid());
         result.complete(removed);
         return result;
@@ -177,12 +178,14 @@ public class Volatile implements Storage {
             result.complete(null);
             return result;
         }
+
         var data = config.get(uuid);
         if (data != null && data.isDone()) {
             try {
                 return this.delete(config, data.get());
             } catch (ExecutionException | InterruptedException ignored) {}
         }
+
         result.complete(null);
         return result;
     }
@@ -202,10 +205,12 @@ public class Volatile implements Storage {
             result.complete(null);
             return result;
         }
+
         var data = config.get(name);
         if (data != null) {
             return this.delete(config, data);
         }
+
         result.complete(null);
         return result;
     }

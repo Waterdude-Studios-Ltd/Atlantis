@@ -36,23 +36,29 @@ final class PendingTasks<A> {
             task.accept(value.get());
             return;
         }
+
         synchronized (this) {
             this.tasks.add(task);
+
             if (this.scheduled) {
                 return;
             }
+
             this.scheduled = true;
         }
+
         Atlantis.THREAD_POOL.repeatUntilComplete(() -> {
             if (!ready.getAsBoolean()) {
                 return false;
             }
+
             List<Consumer<A>> due;
             synchronized (this) {
                 due = new ArrayList<>(this.tasks);
                 this.tasks.clear();
                 this.scheduled = false;
             }
+
             var argument = value.get();
             for (var waiting : due) {
                 try {
@@ -62,6 +68,7 @@ final class PendingTasks<A> {
                     AtlantisLogger.debugBuilder().withThrowable(e).log();
                 }
             }
+
             return true;
         }, Settings.get().getScheduledTaskDelay());
     }

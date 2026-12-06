@@ -89,6 +89,7 @@ public final class TextUtils {
         if (args.length == 0) {
             return Text.of(in);
         }
+
         var out = new StringBuilder(in.length());
         var i = 0;
         while (i < in.length()) {
@@ -98,6 +99,7 @@ public final class TextUtils {
                 while (digits < in.length() && Character.isDigit(in.charAt(digits))) {
                     digits++;
                 }
+
                 var used = TextUtils.argumentEnd(in, i + 1, digits, args.length);
                 if (used > i + 1) {
                     var arg = args[Integer.parseInt(in.substring(i + 1, used)) - 1];
@@ -106,9 +108,11 @@ public final class TextUtils {
                     continue;
                 }
             }
+
             out.append(c);
             i++;
         }
+
         return Text.of(out.toString());
     }
 
@@ -182,14 +186,17 @@ public final class TextUtils {
         if (start + 6 > in.length()) {
             return -1;
         }
+
         var color = 0;
         for (var i = start; i < start + 6; i++) {
             var digit = Character.digit(in.charAt(i), 16);
             if (digit < 0) {
                 return -1;
             }
+
             color = (color << 4) | digit;
         }
+
         return color;
     }
 
@@ -206,6 +213,7 @@ public final class TextUtils {
         if (colors.length == 1 || count <= 1) {
             return colors[0];
         }
+
         var scaled = (double) index / (count - 1) * (colors.length - 1);
         var segment = Math.min((int) Math.floor(scaled), colors.length - 2);
         var progress = scaled - segment;
@@ -218,6 +226,7 @@ public final class TextUtils {
             var channel = Mth.clamp((int) Math.round(a + (b - a) * progress), 0, 255);
             color |= channel << shift;
         }
+
         return color;
     }
 
@@ -259,9 +268,11 @@ public final class TextUtils {
                         this.index += 2;
                         continue;
                     }
+
                     if (next == '#' && this.readColorCode()) {
                         continue;
                     }
+
                     if (LEGACY_CODES.indexOf(next) >= 0) {
                         this.flush();
                         this.colors = null;
@@ -271,9 +282,11 @@ public final class TextUtils {
                         continue;
                     }
                 }
+
                 this.text.append(c);
                 this.index++;
             }
+
             this.flush();
         }
 
@@ -288,10 +301,12 @@ public final class TextUtils {
             if (gradient) {
                 position++;
             }
+
             var first = TextUtils.readHexColor(this.in, position);
             if (first < 0) {
                 return false;
             }
+
             var read = new ArrayList<Integer>();
             read.add(first);
             position += 6;
@@ -300,12 +315,15 @@ public final class TextUtils {
                 if (color < 0) {
                     break;
                 }
+
                 read.add(color);
                 position += 7;
             }
+
             this.flush();
             this.colors = read.stream().mapToInt(Integer::intValue).toArray();
             this.styles = null;
+
             if (this.in.startsWith("\\[", position)) {
                 this.text.append('[');
                 position += 2;
@@ -317,6 +335,7 @@ public final class TextUtils {
                     position = close + 1;
                 }
             }
+
             this.index = position;
             return true;
         }
@@ -328,16 +347,20 @@ public final class TextUtils {
             if (this.text.isEmpty()) {
                 return;
             }
+
             var part = this.text.toString();
             this.text.setLength(0);
+
             if (this.colors == null) {
                 this.root.append(Component.literal(part));
                 return;
             }
+
             if (this.colors.length == 1) {
                 this.root.append(this.styled(part, this.colors[0]));
                 return;
             }
+
             var points = part.codePoints().toArray();
             for (var i = 0; i < points.length; i++) {
                 this.root.append(this.styled(new String(points, i, 1), TextUtils.gradientColor(this.colors, i, points.length)));
@@ -425,9 +448,11 @@ public final class TextUtils {
             if (i >= end) {
                 break;
             }
+
             if (!builder.isEmpty()) {
                 builder.append(delimiter);
             }
+
             builder.append(strings[i]);
         }
         return builder.toString();
@@ -448,6 +473,7 @@ public final class TextUtils {
             if (!builder.isEmpty()) {
                 builder.append(delimiter);
             }
+
             if (i == exceptIndex) {
                 builder.append(exceptString);
             } else {
@@ -476,9 +502,11 @@ public final class TextUtils {
         for (var c : codes.toCharArray()) {
             chars.add(c);
         }
+
         if (chars.contains('R') || chars.contains('r')) {
             return TextUtils.NO_STYLE;
         }
+
         return new boolean[]{
                 chars.contains('K') || chars.contains('k'),
                 chars.contains('L') || chars.contains('l'),
@@ -501,6 +529,7 @@ public final class TextUtils {
                 TextUtils.applyStyleArray(component, style);
             }
         }
+
         text.setStyle(text.getStyle().withObfuscated(style[0]).withBold(style[1]).withStrikethrough(style[2]).withUnderlined(style[3]).withItalic(style[4]));
     }
 
@@ -635,6 +664,7 @@ public final class TextUtils {
         var join = new String[a1.length + a2.length];
         System.arraycopy(a1, 0, join, 0, a1.length);
         System.arraycopy(a2, 0, join, a1.length, a2.length);
+
         return join;
     }
 
@@ -720,6 +750,7 @@ public final class TextUtils {
             if (!builder.isEmpty()) {
                 builder.append(" ");
             }
+
             var capitalize = first || !doNotCapitalize.contains(word);
             builder.append(capitalize ? StringUtils.capitalize(word) : word);
             first = false;
@@ -734,11 +765,13 @@ public final class TextUtils {
      */
     public static MutableComponent applyClickEvent(MutableComponent text, ClickEvent event) {
         text.setStyle(text.getStyle().withClickEvent(event));
+
         for (var component : text.getSiblings()) {
             if (component instanceof MutableComponent sibling) {
                 sibling.setStyle(sibling.getStyle().withClickEvent(event));
             }
         }
+
         return text;
     }
 
@@ -749,11 +782,13 @@ public final class TextUtils {
      */
     public static MutableComponent applyHoverEvent(MutableComponent text, HoverEvent event) {
         text.setStyle(text.getStyle().withHoverEvent(event));
+
         for (var component : text.getSiblings()) {
             if (component instanceof MutableComponent sibling) {
                 sibling.setStyle(sibling.getStyle().withHoverEvent(event));
             }
         }
+
         return text;
     }
 

@@ -111,12 +111,14 @@ public record TineMetadata(
             if (e.getCause() instanceof IllegalArgumentException cause) {
                 throw cause;
             }
+
             throw e;
         }
 
         if (metadata == null) {
             throw new IllegalArgumentException(FILE_NAME + " is empty");
         }
+
         return metadata;
     }
 

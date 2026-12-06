@@ -107,6 +107,7 @@ public class SimpleCodec<T> {
     public SimpleCodec<T> withField(String name, Class<?> type) {
         this.types.put(name, type);
         this.fetchField(name);
+
         return this;
     }
 
@@ -120,6 +121,7 @@ public class SimpleCodec<T> {
     public SimpleCodec<T> withArray(String name, Class<?> type) {
         this.types.put(name, type.arrayType());
         this.fetchField(name);
+
         return this;
     }
 
@@ -133,6 +135,7 @@ public class SimpleCodec<T> {
     public SimpleCodec<T> withList(String name, Class<?> type) {
         this.types.put(name, TypeToken.getParameterized(List.class, type).getType());
         this.fetchField(name);
+
         return this;
     }
 
@@ -146,6 +149,7 @@ public class SimpleCodec<T> {
     public SimpleCodec<T> withSet(String name, Class<?> type) {
         this.types.put(name, TypeToken.getParameterized(Set.class, type).getType());
         this.fetchField(name);
+
         return this;
     }
 
@@ -160,6 +164,7 @@ public class SimpleCodec<T> {
     public SimpleCodec<T> withMap(String name, Class<?> keyType, Class<?> valueType) {
         this.types.put(name, TypeToken.getParameterized(Map.class, keyType, valueType).getType());
         this.fetchField(name);
+
         return this;
     }
 
@@ -170,6 +175,7 @@ public class SimpleCodec<T> {
     public SimpleCodec<T> with(String name, Type type) {
         this.types.put(name, type);
         this.fetchField(name);
+
         return this;
     }
 
@@ -209,6 +215,7 @@ public class SimpleCodec<T> {
             if (!object.has(entry.getKey())) {
                 continue;
             }
+
             try {
                 entry.getValue().set(newInstance, context.deserialize(object.get(entry.getKey()), this.types.get(entry.getKey())));
             } catch (IllegalAccessException ignored) {

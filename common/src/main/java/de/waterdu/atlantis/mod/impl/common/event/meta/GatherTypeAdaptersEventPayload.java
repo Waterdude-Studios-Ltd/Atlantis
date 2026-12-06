@@ -47,6 +47,7 @@ public class GatherTypeAdaptersEventPayload implements EventPayload {
         if ((typeAdapterPairs.length & 1) == 1) {
             throw new IllegalArgumentException("Odd number of objects passed to paired varargs");
         }
+
         for (var i = 0; i < typeAdapterPairs.length; i += 2) {
             this.addTypeAdapter((Type) typeAdapterPairs[i], typeAdapterPairs[i + 1]);
         }

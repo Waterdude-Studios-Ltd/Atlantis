@@ -55,6 +55,7 @@ public final class ParticleUtils {
         if (rgb) {
             count = -count;
         }
+
         for (var i = 0; i < count; i++) {
             var positionOffset = positionRandomization.randomize();
             var motionOffset = motionRandomization.randomize();

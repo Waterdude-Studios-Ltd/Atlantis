@@ -152,6 +152,7 @@ public final class TridentCommand {
         }
 
         TridentCommand.line(source, "Tines (" + ChatFormatting.WHITE + tines.size() + ChatFormatting.GRAY + "):");
+
         for (var tine : tines) {
             var metadata = tine.metadata();
             var restart = TineRegistries.restartRequiredReason(tine.id());
@@ -166,6 +167,7 @@ public final class TridentCommand {
             TineReloader.lastResult(tine.id()).ifPresent(result -> MessageUtils.send(ChatFormatting.GRAY + "     last change: "
                     + (result.success() ? ChatFormatting.GREEN : ChatFormatting.RED) + result.messages().getLast(), source));
         }
+
         return tines.size();
     }
 
@@ -184,11 +186,13 @@ public final class TridentCommand {
         }
 
         TridentCommand.send(source, ChatFormatting.GRAY + "Tines (" + ChatFormatting.WHITE + tines.size() + ChatFormatting.GRAY + "):");
+
         for (var tine : tines) {
             var paths = tine.paths().stream().map(path -> path.getFileName() == null ? path.toString() : path.getFileName().toString()).toList();
             MessageUtils.send(ChatFormatting.GRAY + " - " + ChatFormatting.WHITE + tine.id() + " " + tine.metadata().version()
                     + ChatFormatting.GRAY + " (" + tine.metadata().name() + ") from " + ChatFormatting.WHITE + String.join(", ", paths), source);
         }
+
         return tines.size();
     }
 
@@ -206,10 +210,12 @@ public final class TridentCommand {
             TridentCommand.send(context.getSource(), ChatFormatting.RED + "The file must be the name of a jar in " + directory + ".");
             return -1;
         }
+
         if (!Files.isRegularFile(jar)) {
             TridentCommand.send(context.getSource(), ChatFormatting.RED + "No file " + name + " in " + directory + ".");
             return -1;
         }
+
         return TridentCommand.gated(context, "load", () -> TineReloader.load(jar));
     }
 
@@ -226,10 +232,13 @@ public final class TridentCommand {
             TridentCommand.send(source, ChatFormatting.GREEN + "No torn down Tine is still reachable.");
             return 0;
         }
+
         TridentCommand.send(source, ChatFormatting.RED + "" + report.leakingTines().size() + " torn down Tine(s) are still reachable:");
+
         for (var line : report.lines()) {
             MessageUtils.send(ChatFormatting.GRAY + " - " + ChatFormatting.WHITE + line, source);
         }
+
         return report.leakingTines().size();
     }
 
@@ -272,8 +281,10 @@ public final class TridentCommand {
         } catch (RuntimeException e) {
             future = CompletableFuture.failedFuture(e);
         }
+
         CHANGES.put(number, new Change(name, future));
         future.whenComplete((result, err) -> server.execute(() -> TridentCommand.report(source, name, result, err)));
+
         return number;
     }
 
@@ -292,12 +303,14 @@ public final class TridentCommand {
             TridentCommand.send(source, ChatFormatting.RED + "Change #" + number + " is unknown!");
             return -1;
         }
+
         var future = change.future();
         if (!future.isDone()) {
             TridentCommand.send(source, ChatFormatting.GRAY + "Change " + ChatFormatting.WHITE + "#" + number + ChatFormatting.GRAY
                     + " (" + ChatFormatting.WHITE + change.name() + ChatFormatting.GRAY + ") is still running.");
             return 0;
         }
+
         var outcome = future.handle((result, err) -> new Outcome(result, err)).join();
         var success = outcome.err() == null && outcome.result() != null && outcome.result().success();
         if (success) {
@@ -305,6 +318,7 @@ public final class TridentCommand {
         } else {
             TridentCommand.send(source, ChatFormatting.RED + "Change #" + number + " (" + change.name() + ") failed!");
         }
+
         TridentCommand.report(source, change.name(), outcome.result(), outcome.err());
         return success ? 1 : -1;
     }
@@ -322,9 +336,11 @@ public final class TridentCommand {
         if (err != null || result == null) {
             var message = err == null ? "no result" : String.valueOf(err.getMessage());
             TridentCommand.send(source, ChatFormatting.RED + "Failed to " + name + ": " + message);
+
             if (err != null) {
                 TridentLogger.error("Failed to " + name, err);
             }
+
             return;
         }
 
@@ -333,8 +349,10 @@ public final class TridentCommand {
             TridentCommand.send(source, color + (result.success() ? "Finished " : "Failed to ") + name + ".");
             return;
         }
+
         var messages = result.messages();
         TridentCommand.send(source, color + messages.getLast());
+
         for (var message : messages.subList(0, messages.size() - 1)) {
             MessageUtils.send(ChatFormatting.GRAY + " - " + ChatFormatting.WHITE + message, source);
         }

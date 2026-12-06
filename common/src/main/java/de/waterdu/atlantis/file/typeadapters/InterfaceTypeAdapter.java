@@ -32,6 +32,7 @@ public class InterfaceTypeAdapter<T> implements JsonSerializer<T>, JsonDeseriali
         var member = new JsonObject();
         member.addProperty("type", object.getClass().getName());
         member.add("data", context.serialize(object));
+
         return member;
     }
 

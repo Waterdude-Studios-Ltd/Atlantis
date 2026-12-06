@@ -92,11 +92,13 @@ public class PixelmonParty extends UParty<PartyStorage, PixelmonPokemon> {
         if (!this.isLoaded()) {
             return false;
         }
+
         var party = this.dereference();
         var position = party.getPosition(PixelmonPokemon.unwrap(pokemon));
         if (position == null) {
             return false;
         }
+
         party.set(position, null);
         return true;
     }
@@ -135,6 +137,7 @@ public class PixelmonParty extends UParty<PartyStorage, PixelmonPokemon> {
         if (!this.isLoaded()) {
             return null;
         }
+
         var old = this.get(slot);
         this.dereference().set(slot, pokemon == null ? null : PixelmonPokemon.unwrap(pokemon));
         return old;

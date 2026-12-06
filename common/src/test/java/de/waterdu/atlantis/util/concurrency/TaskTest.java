@@ -99,6 +99,7 @@ class TaskTest {
             if (runs.incrementAndGet() == 3) {
                 it.cancel();
             }
+
             latch.countDown();
         }).schedule();
 

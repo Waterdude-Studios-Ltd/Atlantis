@@ -38,12 +38,15 @@ public class AtlantisPermission {
         if (node.isEmpty()) {
             throw new IllegalArgumentException("Permission node cannot be empty");
         }
+
         if (node.contains(" ")) {
             throw new IllegalArgumentException("Permission node cannot contain whitespace: " + node);
         }
+
         if (node.contains("_")) {
             throw new IllegalArgumentException("Permission node cannot contain underscores: " + node);
         }
+
         this.node = node;
         this.pattern = Pattern.compile(toRegex(node));
     }
@@ -64,6 +67,7 @@ public class AtlantisPermission {
                 i++;
                 continue;
             }
+
             switch (c) {
                 case '*' -> regex.append("([A-Za-z][A-Za-z0-9_-]*)");
                 case '+' -> regex.append("([A-Za-z0-9_.-]+)");

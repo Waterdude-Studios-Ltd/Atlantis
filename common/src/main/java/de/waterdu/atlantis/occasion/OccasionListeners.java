@@ -60,6 +60,7 @@ public final class OccasionListeners {
                 moment.rejoin(reference);
             }
         }
+
         return InteractionResult.PASS;
     }
 
@@ -78,6 +79,7 @@ public final class OccasionListeners {
         if (moment != null) {
             moment.hideFrom(event.player().getUUID());
         }
+
         return InteractionResult.PASS;
     }
 

@@ -91,6 +91,7 @@ public final class TineReloader {
         KEPT_STATES.clear();
         SERVER_STEPS.clear();
         phase = Phase.STOPPED;
+
         synchronized (QUEUE_LOCK) {
             queue = CompletableFuture.completedFuture(null);
         }
@@ -119,10 +120,12 @@ public final class TineReloader {
                     TridentLogger.warn("Failed to attach the Atlantis agent: {}", result.message());
                 }
             }
+
             if (TridentRedefinitionListener.install()) {
                 TridentRedefinitionListener.setCallback(TineReloader::onExternalRedefinition);
             }
         }
+
         TridentWatcher.start();
     }
 
@@ -140,9 +143,11 @@ public final class TineReloader {
      */
     public static void onServerStopped() {
         phase = Phase.STOPPED;
+
         for (var step : List.copyOf(SERVER_STEPS)) {
             step.completeExceptionally(new Refused("The server stopped before the change was applied"));
         }
+
         SERVER_STEPS.clear();
     }
 
@@ -178,6 +183,7 @@ public final class TineReloader {
             if (!problems.isEmpty()) {
                 throw new Refused("Cannot hotswap Tine " + id + ": " + String.join("; ", problems));
             }
+
             var change = TineReloader.prepare(current, next);
             return () -> {
                 var log = new Log();
@@ -188,6 +194,7 @@ public final class TineReloader {
                     transaction.rollback(log);
                     throw e;
                 }
+
                 TineReloader.replace(current, next);
                 return change.isEmpty()
                         ? log.success("No class of Tine " + id + " changed")
@@ -238,6 +245,7 @@ public final class TineReloader {
             if (!problems.isEmpty()) {
                 throw new Refused("Cannot reload Tine " + id + ": " + String.join("; ", problems));
             }
+
             var change = TineReloader.prepare(current, next);
             return () -> {
                 var log = new Log();
@@ -252,6 +260,7 @@ public final class TineReloader {
                     CommandRegistry.resendCommands();
                     throw e;
                 }
+
                 TineReloader.replace(current, next);
                 var failed = TineReloader.initAll(ids, states, log);
                 CommandRegistry.resendCommands();
@@ -275,6 +284,7 @@ public final class TineReloader {
             if (!problems.isEmpty()) {
                 throw new Refused("Cannot load Tine " + scanned.id() + ": " + String.join("; ", problems));
             }
+
             var unloaded = UNLOADED.get(scanned.id());
             var container = unloaded == null ? scanned : TineReloader.rebase(scanned, unloaded.container());
             var change = unloaded == null ? null : TineReloader.prepare(unloaded.container(), container, unloaded.configs());
@@ -283,6 +293,7 @@ public final class TineReloader {
                 var transaction = new Transaction(container.id());
                 Trident.addToClassPath(container);
                 Trident.add(container);
+
                 try {
                     if (unloaded == null) {
                         TineReloader.addMixinConfigs(container, log, transaction);
@@ -293,11 +304,14 @@ public final class TineReloader {
                     transaction.rollback(log);
                     Trident.remove(container.id());
                     Trident.host().ifPresent(host -> host.removeClassSource(container.id()));
+
                     if (unloaded == null) {
                         CONFIG_NAMES.remove(container.id());
                     }
+
                     throw e;
                 }
+
                 UNLOADED.remove(container.id());
                 var failed = !TineReloader.init(container, null, log);
                 CommandRegistry.resendCommands();
@@ -325,16 +339,19 @@ public final class TineReloader {
             if (!dependents.isEmpty()) {
                 throw new Refused("Cannot unload Tine " + id + ", these Tines depend on it: " + String.join(", ", dependents));
             }
+
             return () -> {
                 var log = new Log();
                 TineReloader.teardown(current, log);
                 var configs = TineReloader.removeMixinConfigs(current, log);
                 Trident.remove(id);
+
                 if (configs.isEmpty()) {
                     Trident.host().ifPresent(host -> host.removeClassSource(id));
                 } else {
                     log.add("The classes of Tine " + id + " stay loadable for its mixins that stay applied");
                 }
+
                 UNLOADED.put(id, new Unloaded(current, configs));
                 UpdateChecker.forget(id);
                 STATES.put(id, State.UNLOADED);
@@ -360,6 +377,7 @@ public final class TineReloader {
                     .exceptionally(TineReloader::toResult)
                     .thenApply(result -> {
                         LAST_RESULTS.put(key, result);
+
                         if (!result.messages().isEmpty()) {
                             var message = result.messages().getLast();
                             if (result.success()) {
@@ -368,6 +386,7 @@ public final class TineReloader {
                                 TridentLogger.warn(message);
                             }
                         }
+
                         return result;
                     });
             queue = future;
@@ -387,6 +406,7 @@ public final class TineReloader {
         if (server == null) {
             return CompletableFuture.completedFuture(step.get());
         }
+
         var future = new CompletableFuture<Result>();
         SERVER_STEPS.add(future);
         future.whenComplete((result, error) -> SERVER_STEPS.remove(future));
@@ -394,12 +414,14 @@ public final class TineReloader {
             if (future.isDone()) {
                 return;
             }
+
             try {
                 future.complete(step.get());
             } catch (Throwable e) {
                 future.completeExceptionally(e);
             }
         }));
+
         return future;
     }
 
@@ -414,6 +436,7 @@ public final class TineReloader {
         if (cause instanceof Refused refused) {
             return Result.failure(refused.getMessage());
         }
+
         TridentLogger.error("A runtime Tine change failed", cause);
         return Result.failure("Failed: " + cause);
     }
@@ -458,12 +481,14 @@ public final class TineReloader {
         var ids = new ArrayList<String>();
         ids.add(id);
         ids.addAll(Trident.dependentsOf(id));
+
         if (!force) {
             var refused = ids.stream().filter(other -> !TineReloader.requireLoaded(other).metadata().reloadable()).toList();
             if (!refused.isEmpty()) {
                 throw new Refused("These Tines are not reloadable (set \"reloadable\": true in tine.json, or use --force): " + String.join(", ", refused));
             }
         }
+
         return ids;
     }
 
@@ -481,10 +506,12 @@ public final class TineReloader {
         if (!current.source().isLive() && !paths.stream().allMatch(Files::isRegularFile)) {
             paths = Trident.findJar(current.id()).map(List::of).orElse(paths);
         }
+
         var next = Trident.scanTine(paths).orElseThrow(() -> new Refused("Tine " + current.id() + " could not be read, see the log"));
         if (!next.id().equals(current.id())) {
             throw new Refused("The jar of Tine " + current.id() + " now declares the ID " + next.id());
         }
+
         return next;
     }
 
@@ -531,6 +558,7 @@ public final class TineReloader {
         if (!refusals.isEmpty()) {
             throw new Refused("Cannot change Tine " + current.id() + ", nothing was changed. Restart the server, or fix these: " + String.join("; ", refusals));
         }
+
         return new CodeChange(diff, plan, configs, Map.copyOf(oldBytes));
     }
 
@@ -555,9 +583,11 @@ public final class TineReloader {
             if (config == null) {
                 config = TineReloader.configOfMixin(next, change.name());
             }
+
             if (config == null || !newConfigs.contains(config)) {
                 continue;
             }
+
             if (change.kind() == TineDiff.MixinChange.Kind.BODY_ONLY && oldConfigs.contains(config)) {
                 next.source().snapshot().classBytes(change.name()).ifPresent(bytes -> bodies.put(change.name(), bytes));
             } else {
@@ -572,6 +602,7 @@ public final class TineReloader {
         }
 
         replaced.retainAll(oldConfigs);
+
         for (var config : replaced) {
             bodies.keySet().removeIf(mixin -> config.equals(TineReloader.configOfMixin(next, mixin)));
         }
@@ -595,6 +626,7 @@ public final class TineReloader {
             if (bytes.isEmpty()) {
                 continue;
             }
+
             try {
                 var json = JsonParser.parseString(new String(bytes.get(), StandardCharsets.UTF_8)).getAsJsonObject();
                 var pkg = json.has("package") ? json.get("package").getAsString() : "";
@@ -602,6 +634,7 @@ public final class TineReloader {
                     if (!json.has(key)) {
                         continue;
                     }
+
                     for (var element : json.getAsJsonArray(key)) {
                         if ((pkg.isEmpty() ? element.getAsString() : pkg + "." + element.getAsString()).equals(mixin)) {
                             return config;
@@ -659,21 +692,25 @@ public final class TineReloader {
                     }
                 }
             });
+
             var result = TridentInstrumentation.redefine(definitions);
             if (!result.success()) {
                 throw new IllegalStateException(result.message(), result.error());
             }
+
             transaction.onUndo(() -> {
                 var restore = new LinkedHashMap<>(undo);
                 if (!mixinTargets.isEmpty()) {
                     host.updateClassSource(current);
                     mixinTargets.forEach((name, clazz) -> restore.put(clazz, retransform.apply(name)));
                 }
+
                 var restored = TridentInstrumentation.redefine(restore);
                 if (!restored.success()) {
                     throw new IllegalStateException("Failed to restore the classes of Tine " + current.id() + ": " + restored.message(), restored.error());
                 }
             });
+
             log.add("Redefined " + definitions.size() + " class(es)");
         }
 
@@ -695,6 +732,7 @@ public final class TineReloader {
             names.put(config, name);
             log.add("Replaced mixin config " + live + " with " + name + ", retransformed " + replaced.targets().size() + " target(s)");
         }
+
         for (var config : configs.added()) {
             var name = TineReloader.nextConfigName(config);
             TineReloader.publishConfig(host, next, config, name);
@@ -704,6 +742,7 @@ public final class TineReloader {
             names.put(config, name);
             log.add("Added mixin config " + name + ", retransformed " + added.targets().size() + " target(s)");
         }
+
         for (var config : configs.removed()) {
             var live = names.getOrDefault(config, config);
             var removed = TineMixinReloader.removeConfig(live, retransform);
@@ -714,6 +753,7 @@ public final class TineReloader {
         }
 
         TineReloader.updateStale(current, next, plan, change);
+
         if (!plan.stale().isEmpty()) {
             log.add(plan.stale().size() + " removed class(es) stay loaded but unused");
         }
@@ -757,6 +797,7 @@ public final class TineReloader {
                 stale.put(name, bytes);
             }
         }
+
         stale.keySet().removeIf(name -> next.source().snapshot().classBytes(name).isPresent());
     }
 
@@ -776,6 +817,7 @@ public final class TineReloader {
             serial++;
             candidate = TineMixinReloader.generationName(base, serial);
         }
+
         USED_CONFIG_NAMES.add(candidate);
         return candidate;
     }
@@ -801,6 +843,7 @@ public final class TineReloader {
      */
     private static void replace(TineContainer current, TineContainer next) {
         Trident.replace(next);
+
         if (current.generation() != next.generation()) {
             TridentLogger.debug("Tine {} is now generation {}", next.id(), next.generation());
         }
@@ -818,6 +861,7 @@ public final class TineReloader {
         if (container.metadata().mixins().isEmpty()) {
             return;
         }
+
         var host = Trident.host().orElseThrow();
         Function<String, byte[]> retransform = host::retransformTarget;
         var names = CONFIG_NAMES.computeIfAbsent(container.id(), __ -> new ConcurrentHashMap<>());
@@ -826,6 +870,7 @@ public final class TineReloader {
             if (!name.equals(config)) {
                 TineReloader.publishConfig(host, container, config, name);
             }
+
             var added = TineMixinReloader.addConfig(container.id(), name, retransform);
             added.apply();
             transaction.onUndo(() -> added.revert(retransform));
@@ -975,10 +1020,12 @@ public final class TineReloader {
             if (state != null) {
                 KEPT_STATES.put(id, state);
             }
+
             STATES.put(id, State.FAILED);
             log.add("Tine " + id + " stays torn down, these Tines it depends on are not set up: " + String.join(", ", blocked));
             return false;
         }
+
         var failures = new ArrayList<Throwable>();
         var main = TineReloader.mainClass(container);
         var barbRan = new boolean[1];
@@ -998,9 +1045,11 @@ public final class TineReloader {
                 if (phase != Phase.STOPPED && server != null) {
                     AtlantisConfigFinder.loadTine(id);
                     ListenerEvent.of(UEvent.SERVER_STARTING).emitTo(id, new ServerLifecycleEventPayload.Starting(server));
+
                     if (phase == Phase.STARTED) {
                         ListenerEvent.of(UEvent.SERVER_STARTED).emitTo(id, new ServerLifecycleEventPayload.Started(server));
                     }
+
                     if (container.metadata().reloadReplaysLogins() && Settings.get().isTridentReloadReplayLogins()) {
                         for (var player : List.copyOf(server.getPlayerList().getPlayers())) {
                             ListenerEvent.of(UEvent.LOG_IN).emitTo(id, new PlayerEventPayload.LogIn(player));
@@ -1028,13 +1077,17 @@ public final class TineReloader {
             TineOwnership.runAs(id, () -> Bootstrapper.invokeStatic(main, Tine.Unbarb.class, unbarbFailures));
             unbarbFailures.forEach(failure -> log.add("@Tine.Unbarb of " + id + " failed: " + failure));
         }
+
         TineContext.detach(id).ifPresent(TineContext::teardown);
         TineRegistries.teardownRegistries(id);
+
         if (state != null) {
             KEPT_STATES.put(id, state);
         }
+
         STATES.put(id, State.FAILED);
         log.add("Tine " + id + " failed to set up and was torn down: " + failures.getFirst());
+
         return false;
     }
 
@@ -1049,6 +1102,7 @@ public final class TineReloader {
         if (name == null) {
             return null;
         }
+
         try {
             return Class.forName(name, false, Trident.classLoader());
         } catch (ClassNotFoundException | LinkageError e) {
@@ -1068,6 +1122,7 @@ public final class TineReloader {
         if (method == null || method.getParameterCount() != 0) {
             return null;
         }
+
         try {
             return method.invoke(null);
         } catch (InvocationTargetException e) {
@@ -1075,6 +1130,7 @@ public final class TineReloader {
         } catch (ReflectiveOperationException | RuntimeException e) {
             TridentLogger.error("Failed to call @Tine.Persist method of " + main.getName(), e);
         }
+
         return null;
     }
 
@@ -1090,10 +1146,12 @@ public final class TineReloader {
         if (method == null || method.getParameterCount() != 1) {
             return;
         }
+
         if (!method.getParameterTypes()[0].isInstance(state)) {
             TridentLogger.warn("Skipping @Tine.Restore of {}, it takes {} but the state is {}", main.getName(), method.getParameterTypes()[0].getName(), state.getClass().getName());
             return;
         }
+
         try {
             method.invoke(null, state);
         } catch (InvocationTargetException e) {
@@ -1144,6 +1202,7 @@ public final class TineReloader {
         if (names.isEmpty()) {
             return Map.of();
         }
+
         var instrumentation = TridentInstrumentation.get().orElseThrow(() -> new IllegalStateException("The Atlantis agent is not loaded"));
         var found = new LinkedHashMap<String, Class<?>>();
         for (var clazz : instrumentation.getAllLoadedClasses()) {
@@ -1151,6 +1210,7 @@ public final class TineReloader {
                 found.putIfAbsent(clazz.getName(), clazz);
             }
         }
+
         return found;
     }
 
@@ -1407,6 +1467,7 @@ public final class TineReloader {
                     TridentLogger.error("Failed to undo a step of the change of Tine " + this.tineId, e);
                 }
             }
+
             if (failed > 0) {
                 TineRegistries.markRestartRequired(this.tineId, "a failed change could not be undone");
                 log.add("Could not undo " + failed + " step(s) of the failed change, Tine " + this.tineId + " needs a restart");

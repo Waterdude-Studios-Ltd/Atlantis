@@ -37,6 +37,7 @@ public record Version(int major, int minor, int patch, List<Integer> extra, List
         while (!trimmed.isEmpty() && trimmed.getLast() == 0) {
             trimmed.removeLast();
         }
+
         extra = List.copyOf(trimmed);
         preRelease = List.copyOf(preRelease);
     }
@@ -75,6 +76,7 @@ public record Version(int major, int minor, int patch, List<Integer> extra, List
         if (!matcher.matches()) {
             return Optional.empty();
         }
+
         try {
             var extra = new ArrayList<Integer>();
             if (!matcher.group(4).isEmpty()) {
@@ -109,15 +111,19 @@ public record Version(int major, int minor, int patch, List<Integer> extra, List
         if (result == 0) {
             result = Integer.compare(this.minor, other.minor);
         }
+
         if (result == 0) {
             result = Integer.compare(this.patch, other.patch);
         }
+
         for (var i = 0; result == 0 && i < Math.max(this.extra.size(), other.extra.size()); i++) {
             result = Integer.compare(i < this.extra.size() ? this.extra.get(i) : 0, i < other.extra.size() ? other.extra.get(i) : 0);
         }
+
         if (result != 0) {
             return result;
         }
+
         if (this.preRelease.isEmpty() || other.preRelease.isEmpty()) {
             return Boolean.compare(this.preRelease.isEmpty(), other.preRelease.isEmpty());
         }

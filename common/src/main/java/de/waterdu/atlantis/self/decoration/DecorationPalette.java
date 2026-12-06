@@ -74,7 +74,9 @@ public record DecorationPalette(DecorationEditor parent) implements Page {
             if (item == Items.AIR) {
                 continue;
             }
+
             this.addItemButton(buttons, item, true, page, slot++);
+
             if (slot >= 54) {
                 slot = 0;
                 page++;
@@ -85,7 +87,9 @@ public record DecorationPalette(DecorationEditor parent) implements Page {
             if (item == Items.AIR) {
                 continue;
             }
+
             this.addItemButton(buttons, item, false, page, slot++);
+
             if (slot >= 54) {
                 slot = 0;
                 page++;
@@ -135,6 +139,7 @@ public record DecorationPalette(DecorationEditor parent) implements Page {
                     } else {
                         settings.getPinnedDecorations().add(ConfigurableItemStack.of(item));
                     }
+
                     settings.save();
                     click.open(this);
                 })

@@ -116,6 +116,7 @@ public final class PlayerConnectionGameTest {
         if (listening) {
             return;
         }
+
         listening = true;
         Mods.modLoader().event(UEvent.LOG_IN).listen(payload -> {
             var player = payload.player();
@@ -124,6 +125,7 @@ public final class PlayerConnectionGameTest {
                     && player.level().getPlayerByUUID(player.getUUID()) == player) {
                 PLACED_AT_LOGIN.add(player);
             }
+
             LOGGED_IN.add(player);
             return InteractionResult.PASS;
         });
@@ -133,6 +135,7 @@ public final class PlayerConnectionGameTest {
             if (server != null && server.isSameThread() && player.level().getPlayerByUUID(player.getUUID()) == player) {
                 IN_LEVEL_AT_LOGOUT.add(player);
             }
+
             LOGGED_OUT.add(player);
             return InteractionResult.PASS;
         });

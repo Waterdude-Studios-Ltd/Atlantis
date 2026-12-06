@@ -70,6 +70,7 @@ final class BukkitWorlds {
         if (world == null) {
             return;
         }
+
         Bukkit.getPluginManager().callEvent(new WorldInitEvent(world));
         Bukkit.getPluginManager().callEvent(new WorldLoadEvent(world));
     }
@@ -84,8 +85,10 @@ final class BukkitWorlds {
         if (world == null) {
             return;
         }
+
         var event = new WorldUnloadEvent(world);
         Bukkit.getPluginManager().callEvent(event);
+
         if (event.isCancelled()) {
             AtlantisLogger.warn("A plugin cancelled the unload of the runtime level {}. Runtime level removals cannot be cancelled, so the level is removed anyway.", level.dimension().location());
         }

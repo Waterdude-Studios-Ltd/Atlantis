@@ -244,6 +244,7 @@ public abstract class DatabaseSettings {
                             properties
                     );
                 }
+
                 settings.minIdle = JsonUtils.getOrDefault(object, "minIdle", Integer.TYPE, settings.minIdle, context);
                 settings.connectionTimeout = JsonUtils.getOrDefault(object, "connectionTimeout", Integer.TYPE, settings.connectionTimeout, context);
                 settings.idleTimeout = JsonUtils.getOrDefault(object, "idleTimeout", Integer.TYPE, settings.idleTimeout, context);
@@ -280,22 +281,29 @@ public abstract class DatabaseSettings {
                 object.addProperty("username", explicit.username);
                 object.addProperty("password", explicit.password);
             }
+
             object.addProperty("connections", src.connections);
+
             if (src.minIdle != DatabaseSettings.MIN_IDLE_DEFAULT) {
                 object.addProperty("minIdle", src.minIdle);
             }
+
             if (src.connectionTimeout != DatabaseSettings.CONNECTION_TIMEOUT_DEFAULT) {
                 object.addProperty("connectionTimeout", src.connectionTimeout);
             }
+
             if (src.idleTimeout != DatabaseSettings.IDLE_TIMEOUT_DEFAULT) {
                 object.addProperty("idleTimeout", src.idleTimeout);
             }
+
             if (src.leakDetection != DatabaseSettings.LEAK_DETECTION_DEFAULT) {
                 object.addProperty("leakDetection", src.leakDetection);
             }
+
             if (!src.properties.isEmpty()) {
                 object.add("properties", context.serialize(src.properties));
             }
+
             return object;
         }
     }

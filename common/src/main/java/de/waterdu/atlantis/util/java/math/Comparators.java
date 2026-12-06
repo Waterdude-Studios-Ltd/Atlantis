@@ -76,6 +76,7 @@ public enum Comparators {
             if (operator.name().equalsIgnoreCase(name)) {
                 return operator;
             }
+
             if (operator.representation.equalsIgnoreCase(name)) {
                 return operator;
             }

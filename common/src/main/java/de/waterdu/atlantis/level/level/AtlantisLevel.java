@@ -193,18 +193,23 @@ public final class AtlantisLevel {
         if (this == obj) {
             return true;
         }
+
         if (obj instanceof AtlantisLevel atlantisLevel) {
             return atlantisLevel.levelKey().equals(this.levelKey());
         }
+
         if (obj instanceof Level actualLevel) {
             return actualLevel.dimension().equals(this.levelKey());
         }
+
         if (obj instanceof ConfigurableLevel configurableLevel) {
             return configurableLevel.key().equals(this.levelKey());
         }
+
         if (obj instanceof ResourceKey<?> key) {
             return key.equals(this.levelKey());
         }
+
         return false;
     }
 
@@ -229,9 +234,11 @@ public final class AtlantisLevel {
         if (this == obj) {
             return true;
         }
+
         if (!(obj instanceof AtlantisLevel other)) {
             return false;
         }
+
         return this.levelKey().equals(other.levelKey());
     }
 

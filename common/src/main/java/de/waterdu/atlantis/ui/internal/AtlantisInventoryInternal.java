@@ -80,6 +80,7 @@ public class AtlantisInventoryInternal extends SimpleContainer {
         } else {
             page.addButtons(this.reference, this.collector);
         }
+
         this.draggable = this.options().isDraggable();
         var def = AtlantisData.decorations(page);
         if (def != null) {
@@ -88,6 +89,7 @@ public class AtlantisInventoryInternal extends SimpleContainer {
                 this.collector.collect(event.decorations());
             }
         }
+
         this.collector.unlock();
     }
 
@@ -168,6 +170,7 @@ public class AtlantisInventoryInternal extends SimpleContainer {
         if (!this.updating.compareAndSet(false, true)) {
             return;
         }
+
         var tick = player.level().getGameTime();
         Atlantis.THREAD_POOL.submit(() -> {
             try {
@@ -175,6 +178,7 @@ public class AtlantisInventoryInternal extends SimpleContainer {
                     this.setButtons(this.page.onUpdate(tick, this.reference, this.buttons));
                     this.buttons.invokeUpdateTasks(tick);
                 }
+
                 container.sendUpdate(this.reference, () -> this.updating.set(false));
             } catch (RuntimeException | Error e) {
                 this.updating.set(false);
@@ -206,13 +210,16 @@ public class AtlantisInventoryInternal extends SimpleContainer {
                 result[i] = this.draggable ? null : ItemStack.EMPTY;
                 continue;
             }
+
             shown[i] = button;
             versions[i] = button.version();
             var same = !all && previous != null && i < previous.length && previous[i] != null && i < this.shownButtons.length && this.shownButtons[i] == button && this.shownVersions[i] == versions[i];
             result[i] = same ? previous[i] : button.display(player);
         }
+
         this.shownButtons = shown;
         this.shownVersions = versions;
+
         return result;
     }
 
@@ -283,6 +290,7 @@ public class AtlantisInventoryInternal extends SimpleContainer {
         if (buttons == this.buttons) {
             return true;
         }
+
         synchronized (this.previousButtons) {
             return this.previousButtons.contains(buttons);
         }
@@ -324,6 +332,7 @@ public class AtlantisInventoryInternal extends SimpleContainer {
         if (this.draggable) {
             return super.getItem(index);
         }
+
         var display = this.display(index);
         return display == null ? ItemStack.EMPTY : display;
     }
@@ -340,6 +349,7 @@ public class AtlantisInventoryInternal extends SimpleContainer {
         if (this.draggable) {
             return super.removeItem(index, count);
         }
+
         this.resetDisplay();
         return ItemStack.EMPTY;
     }
@@ -355,6 +365,7 @@ public class AtlantisInventoryInternal extends SimpleContainer {
         if (this.draggable) {
             return super.removeItemNoUpdate(index);
         }
+
         this.resetDisplay();
         return ItemStack.EMPTY;
     }
@@ -371,6 +382,7 @@ public class AtlantisInventoryInternal extends SimpleContainer {
             super.setItem(index, stack);
             return;
         }
+
         this.resetDisplay();
     }
 
@@ -559,6 +571,7 @@ public class AtlantisInventoryInternal extends SimpleContainer {
                 this.previousButtons.add(old);
             }
         }
+
         this.buttons = buttons;
     }
 

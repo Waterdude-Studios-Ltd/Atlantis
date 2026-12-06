@@ -75,6 +75,7 @@ public class CobblemonMoveset extends UMoveset<MoveSet, CobblemonMove> {
         for (var i = slot; i < 3; i++) {
             moves.setMove(i, moves.get(i + 1));
         }
+
         moves.setMove(3, null);
     }
 

@@ -75,12 +75,15 @@ public final class DimensionTypeDeclarations {
         if (DimensionTypeDeclarations.serverRuns()) {
             throw new IllegalStateException("Cannot declare the dimension type " + key + " while a server runs. Declare it during mod initialization, or use RuntimeDimensionTypes.add.");
         }
+
         synchronized (DECLARED) {
             if (DECLARED.containsKey(key)) {
                 throw new IllegalStateException("The dimension type " + key + " is already declared");
             }
+
             DECLARED.put(key, type);
         }
+
         TineOwnership.callerTine().ifPresent(owner -> TineRegistries.markRestartRequired(owner, "declared the dimension type " + key));
         return ResourceKey.create(Registries.DIMENSION_TYPE, key);
     }
@@ -130,23 +133,28 @@ public final class DimensionTypeDeclarations {
         if (!event.isForRegistry(Registries.DIMENSION_TYPE)) {
             return InteractionResult.PASS;
         }
+
         var all = new LinkedHashMap<ResourceLocation, DimensionType>(DimensionTypeDeclarations.declared());
         DimensionTypeDeclarations.readOrCreate(DimensionTypeDeclarations.file()).forEach((key, type) -> {
             if (all.putIfAbsent(key, type) != null) {
                 AtlantisLogger.warn("The dimension type {} in {} is also declared from code. The declaration from code is used.", key, FILE_NAME);
             }
         });
+
         all.forEach((key, type) -> {
             var resourceKey = ResourceKey.create(Registries.DIMENSION_TYPE, key);
             if (event.contains(resourceKey)) {
                 AtlantisLogger.warn("The dimension type {} already exists. Atlantis does not replace it.", key);
                 return;
             }
+
             event.register(resourceKey, type);
         });
+
         if (!all.isEmpty()) {
             AtlantisLogger.info("Declared {}", TextUtils.count(all.size(), "dimension type", "dimension types"));
         }
+
         return InteractionResult.PASS;
     }
 
@@ -166,6 +174,7 @@ public final class DimensionTypeDeclarations {
             }
             return Map.of();
         }
+
         try {
             return DimensionTypeDeclarations.parse(Files.readString(file, StandardCharsets.UTF_8));
         } catch (IOException e) {
@@ -190,25 +199,30 @@ public final class DimensionTypeDeclarations {
                 AtlantisLogger.error("{} must contain a JSON object. No dimension types are declared from it.", FILE_NAME);
                 return result;
             }
+
             root = element.getAsJsonObject();
         } catch (JsonParseException e) {
             AtlantisLogger.error(FILE_NAME + " is not valid JSON. No dimension types are declared from it.", e);
             return result;
         }
+
         for (var entry : root.entrySet()) {
             var key = ResourceLocation.tryParse(entry.getKey());
             if (key == null) {
                 AtlantisLogger.error("Skipped the dimension type {} in {}: the key is not valid", entry.getKey(), FILE_NAME);
                 continue;
             }
+
             var decoded = DimensionType.DIRECT_CODEC.parse(JsonOps.INSTANCE, entry.getValue());
             var error = decoded.error();
             if (error.isPresent()) {
                 AtlantisLogger.error("Skipped the dimension type {} in {}: {}", key, FILE_NAME, error.get().message());
                 continue;
             }
+
             result.put(key, decoded.getOrThrow());
         }
+
         return result;
     }
 
@@ -248,6 +262,7 @@ public final class DimensionTypeDeclarations {
         if (first == second) {
             return true;
         }
+
         var encodedFirst = DimensionType.DIRECT_CODEC.encodeStart(JsonOps.INSTANCE, first).result();
         var encodedSecond = DimensionType.DIRECT_CODEC.encodeStart(JsonOps.INSTANCE, second).result();
         return encodedFirst.isPresent() && encodedFirst.equals(encodedSecond);

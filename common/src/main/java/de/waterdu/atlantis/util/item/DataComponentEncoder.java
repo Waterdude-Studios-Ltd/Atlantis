@@ -94,6 +94,7 @@ public record DataComponentEncoder<S, V>(
             if (key == null) {
                 continue;
             }
+
             try {
                 this.encoder.accept(key.toString(), component.encodeValue(ops), store);
             } catch (RuntimeException e) {
@@ -131,10 +132,12 @@ public record DataComponentEncoder<S, V>(
             if (key == null) {
                 continue;
             }
+
             if (entry.getValue().isEmpty()) {
                 this.encoder.accept(REMOVED + key, DataResult.success(ops.emptyMap()), store);
                 continue;
             }
+
             try {
                 var codec = (Codec) entry.getKey().codecOrThrow();
                 this.encoder.accept(key.toString(), codec.encodeStart(ops, entry.getValue().get()), store);
@@ -213,10 +216,12 @@ public record DataComponentEncoder<S, V>(
                 AtlantisLogger.debug("Skipped the component {}, it is not registered", key);
                 continue;
             }
+
             if (removed) {
                 remove.accept(type);
                 continue;
             }
+
             try {
                 set.accept(type, type.codecOrThrow().decode(ops, this.decoder.apply(data, key)).getOrThrow().getFirst());
             } catch (RuntimeException e) {

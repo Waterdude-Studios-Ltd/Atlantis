@@ -113,13 +113,16 @@ public class Schematic {
         for (var paletteKey : paletteTag.getAllKeys()) {
             this.palette.put(paletteTag.getInt(paletteKey), new SchematicBlock(name, SchematicFixer.fixBlockState(paletteKey, this.dataVersion)));
         }
+
         this.paletteMax = tag.contains(PALETTE_MAX_TAG) ? tag.getInt(PALETTE_MAX_TAG) : this.palette.size();
+
         for (var blockEntityTag : entityTags) {
             var blockEntity = SchematicBlockEntity.fromTag(name, (CompoundTag) blockEntityTag, this.version == 3, this.dataVersion);
             if (blockEntity != null) {
                 this.blockEntities.put(blockEntity.position(), blockEntity);
             }
         }
+
         this.dimensions = new Vector3i(tag.getShort(WIDTH_TAG) & 0xFFFF, tag.getShort(HEIGHT_TAG) & 0xFFFF, tag.getShort(LENGTH_TAG) & 0xFFFF);
         var offsetsData = tag.getIntArray(OFFSETS_TAG);
         if (offsetsData.length == 3) {
@@ -127,6 +130,7 @@ public class Schematic {
         } else {
             this.offsets = new Vector3i(0, 0, 0);
         }
+
         this.metadata = tag.getCompound(METADATA_TAG);
         this.indices = this.decode(blockData);
     }
@@ -144,6 +148,7 @@ public class Schematic {
         if (size > Integer.MAX_VALUE) {
             throw new IllegalArgumentException("Corrupt schematic " + this.name + ": it is too large");
         }
+
         var result = new int[(int) size];
         var index = 0;
         var i = 0;
@@ -154,22 +159,29 @@ public class Schematic {
                 if (i >= blockData.length || length > 4) {
                     throw new IllegalArgumentException("Corrupt schematic " + this.name + ": a block index is cut off or too long");
                 }
+
                 value |= (blockData[i] & 127) << (length++ * 7);
+
                 if ((blockData[i++] & 128) != 128) {
                     break;
                 }
             }
+
             if (index >= result.length) {
                 throw new IllegalArgumentException("Corrupt schematic " + this.name + ": it has more blocks than its size of " + this.dimensions.x() + "x" + this.dimensions.y() + "x" + this.dimensions.z());
             }
+
             if (!this.palette.containsKey(value)) {
                 throw new IllegalArgumentException("Corrupt schematic " + this.name + ": block index " + value + " is not in the palette");
             }
+
             result[index++] = value;
         }
+
         if (index != result.length) {
             throw new IllegalArgumentException("Corrupt schematic " + this.name + ": it has " + index + " blocks, but its size needs " + result.length);
         }
+
         return result;
     }
 
@@ -255,6 +267,7 @@ public class Schematic {
         for (var i = 0; i < passes; i++) {
             this.placeInner(world, origin, ignoreAir, history);
         }
+
         Schematics.offerHistory(history);
     }
 
@@ -300,6 +313,7 @@ public class Schematic {
                 if (future.isDone()) {
                     return true;
                 }
+
                 var toPlace = new ArrayList<Map.Entry<BlockPos, Pair<SchematicBlock, SchematicBlockEntity>>>();
                 for (var i = 0; i < stepSize; i++) {
                     var entry = queue.poll();
@@ -307,6 +321,7 @@ public class Schematic {
                         toPlace.add(entry);
                     }
                 }
+
                 var done = queue.isEmpty();
                 Concurrency.sync(() -> {
                     try {
@@ -314,9 +329,11 @@ public class Schematic {
                             future.completeExceptionally(new IllegalStateException("The level " + level.dimension().location() + " was removed while schematic " + this.name + " was placed"));
                             return;
                         }
+
                         for (var entry : toPlace) {
                             this.placeMapEntry(level, start, entry, ignoreAir, history);
                         }
+
                         if (done) {
                             Schematics.offerHistory(history);
                             future.complete(history);
@@ -325,9 +342,11 @@ public class Schematic {
                         future.completeExceptionally(e);
                     }
                 });
+
                 return done;
             }, millisPerStep, TimeUnit.MILLISECONDS);
         });
+
         return future;
     }
 
@@ -405,6 +424,7 @@ public class Schematic {
     private void tryPrepare() {
         if (this.preparedSchematic.isEmpty()) {
             this.prepare();
+
             if (Settings.get().isCleanSchematicsAfterPrepare()) {
                 this.clean();
             }

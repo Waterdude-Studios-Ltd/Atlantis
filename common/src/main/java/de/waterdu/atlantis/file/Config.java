@@ -333,10 +333,12 @@ public class Config<T extends Configuration> {
         if (uuid == null) {
             return CompletableFuture.completedFuture(null);
         }
+
         var data = this.uuidDataMap.get(uuid);
         if (data == null && this.cc.isPlayerData()) {
             return this.readPlayerData(uuid);
         }
+
         return CompletableFuture.completedFuture(data);
     }
 
@@ -350,10 +352,12 @@ public class Config<T extends Configuration> {
         if (uuid == null) {
             return null;
         }
+
         var data = this.uuidDataMap.get(uuid);
         if (data == null && this.cc.isPlayerData()) {
             return this.readPlayerData(uuid).join();
         }
+
         return data;
     }
 
@@ -366,6 +370,7 @@ public class Config<T extends Configuration> {
         this.lock.lock();
         var set = new HashSet<>(this.dataSet);
         this.lock.unlock();
+
         return set;
     }
 
@@ -400,11 +405,14 @@ public class Config<T extends Configuration> {
                 if (previous != null && previous != data) {
                     this.unmap(previous, uuid);
                 }
+
                 this.dataSet.add(data);
                 this.uuidDataMap.put(uuid, data);
                 this.filenameDataMap.put(this.filename(cast), data);
+
                 if (data instanceof NamedData namedData) {
                     this.nameDataMap.put(namedData.name(), data);
+
                     if (data instanceof PlayerData playerData) {
                         if (!playerData.uuid().equals(Util.NIL_UUID) && !playerData.name().isEmpty()) {
                             UUIDNameCache.add(playerData.name(), playerData.uuid());
@@ -449,10 +457,12 @@ public class Config<T extends Configuration> {
             if (uuid == null) {
                 return null;
             }
+
             var mapped = this.uuidDataMap.get(uuid);
             if (mapped != null) {
                 this.unmap(mapped, uuid);
             }
+
             return mapped;
         } finally {
             this.lock.unlock();
@@ -470,6 +480,7 @@ public class Config<T extends Configuration> {
         this.dataSet.removeIf(element -> element == data);
         Config.removeIfSame(this.uuidDataMap, uuid, data);
         Config.removeIfSame(this.filenameDataMap, this.filename((Data) data), data);
+
         if (data instanceof NamedData namedData) {
             Config.removeIfSame(this.nameDataMap, namedData.name(), data);
         }
@@ -545,6 +556,7 @@ public class Config<T extends Configuration> {
             if (existing != null) {
                 return existing;
             }
+
             this.put(data);
             return data;
         } finally {
@@ -574,6 +586,7 @@ public class Config<T extends Configuration> {
     public CompletableFuture<T> remove(UUID uuid) {
         return this.storage.deleteFromUUID(this, uuid).whenComplete((data, err) -> {
             Mods.modLoader().event(UEvent.DELETE_CONFIG).emit(new ConfigEventPayload.Delete(this, data));
+
             if (data != null) {
                 this.evict(((Data) data).uuid());
             }
@@ -589,6 +602,7 @@ public class Config<T extends Configuration> {
     public CompletableFuture<T> remove(Player player) {
         return this.storage.deleteFromPlayer(this, player).whenComplete((data, err) -> {
             Mods.modLoader().event(UEvent.DELETE_CONFIG).emit(new ConfigEventPayload.Delete(this, data));
+
             if (data != null) {
                 this.evict(((Data) data).uuid());
             }
@@ -604,6 +618,7 @@ public class Config<T extends Configuration> {
     public CompletableFuture<T> remove(String name) {
         return this.storage.deleteFromName(this, name).whenComplete((data, err) -> {
             Mods.modLoader().event(UEvent.DELETE_CONFIG).emit(new ConfigEventPayload.Delete(this, data));
+
             if (data != null) {
                 this.evict(((Data) data).uuid());
             }
@@ -707,10 +722,12 @@ public class Config<T extends Configuration> {
                     this.queue(specific);
                     return CompletableFuture.completedFuture(true);
                 }
+
                 var write = this.beginSave(specific.uuid());
                 this.performSave(specific, write);
                 return write.whenComplete((b, err) -> Mods.modLoader().event(UEvent.WRITE_CONFIG).emit(new ConfigEventPayload.Write(this, specific)));
             }
+
             try {
                 return this.storage.writeSpecific(this, specific).whenComplete((b, err) -> Mods.modLoader().event(UEvent.WRITE_CONFIG).emit(new ConfigEventPayload.Write(this, specific)));
             } catch (InterruptedException ignored) {}
@@ -732,6 +749,7 @@ public class Config<T extends Configuration> {
             if (!this.uuidDataMap.containsKey(uuid)) {
                 this.putUnsafe(data, false);
             }
+
             this.filesToSave.add(uuid);
         } finally {
             this.lock.unlock();
@@ -754,10 +772,12 @@ public class Config<T extends Configuration> {
             if (!Boolean.TRUE.equals(success) || err != null) {
                 this.filesToSave.add(uuid);
             }
+
             this.savesInProgress.computeIfPresent(uuid, (key, count) -> count <= 1 ? null : count - 1);
             this.writesInFlight.remove(write);
             this.tryEvict(uuid);
         });
+
         return write;
     }
 
@@ -773,6 +793,7 @@ public class Config<T extends Configuration> {
             write.complete(true);
             return;
         }
+
         try {
             this.storage.writeSpecific(this, data).whenComplete((result, err) -> write.complete(Boolean.TRUE.equals(result) && err == null));
         } catch (Throwable e) {
@@ -810,6 +831,7 @@ public class Config<T extends Configuration> {
         this.lock.lock();
         try {
             this.pendingEviction.remove(uuid);
+
             if (this.evicts() && !this.filesToSave.contains(uuid) && !this.savesInProgress.containsKey(uuid)) {
                 this.evict(uuid);
             }
@@ -831,11 +853,13 @@ public class Config<T extends Configuration> {
         if (data == null) {
             return CompletableFuture.completedFuture(true);
         }
+
         this.classes().invokeLogoutCallback(this, (PlayerData) data, player);
         var write = this.beginSave(uuid);
         if (this.evicts()) {
             this.pendingEviction.add(uuid);
         }
+
         this.filesToSave.remove(uuid);
         this.performSave(this.uuidDataMap.get(uuid), write);
         write.thenAccept(success -> {
@@ -843,6 +867,7 @@ public class Config<T extends Configuration> {
                 AtlantisLogger.error("Failed to save instance of {} with UUID {} at logout. It stays in memory and waits for the next save.", this.name(), uuid);
             }
         });
+
         return write;
     }
 
@@ -933,15 +958,18 @@ public class Config<T extends Configuration> {
     public CompletableFuture<Boolean> flushNow() {
         var uuids = new HashSet<>(this.filesToSave);
         this.filesToSave.removeAll(uuids);
+
         if (this.classes().playerDataClass() == null || uuids.isEmpty()) {
             return CompletableFuture.completedFuture(true);
         }
+
         var writes = new ArrayList<CompletableFuture<Boolean>>();
         for (var uuid : uuids) {
             var write = this.beginSave(uuid);
             writes.add(write);
             this.performSave(this.uuidDataMap.get(uuid), write);
         }
+
         return CompletableFuture.allOf(writes.toArray(CompletableFuture[]::new))
                 .thenApply(done -> writes.stream().allMatch(CompletableFuture::join));
     }
@@ -982,10 +1010,12 @@ public class Config<T extends Configuration> {
         if (shuttingDown) {
             uuids.addAll(this.savesInProgress.keySet());
         }
+
         var pdc = this.classes().playerDataClass();
         if (pdc == null || uuids.isEmpty()) {
             return CompletableFuture.completedFuture(true);
         }
+
         var spacing = shuttingDown ? 0 : Settings.get().getDataSaveDelay();
         var delay = spacing * 2;
         var writes = new ArrayList<CompletableFuture<Boolean>>();
@@ -1001,8 +1031,10 @@ public class Config<T extends Configuration> {
                     save.run();
                 }
             }, delay);
+
             delay += spacing;
         }
+
         return CompletableFuture.allOf(writes.toArray(CompletableFuture[]::new))
                 .thenApply(done -> writes.stream().allMatch(write -> write.join()));
     }

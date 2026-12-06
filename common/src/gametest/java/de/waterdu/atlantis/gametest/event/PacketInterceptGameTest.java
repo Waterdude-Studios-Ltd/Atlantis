@@ -64,6 +64,7 @@ public final class PacketInterceptGameTest {
                 payload.cancel();
             }
         });
+
         GameTestConnections.sent(player);
 
         player.connection.send(chat("secret"));
@@ -88,6 +89,7 @@ public final class PacketInterceptGameTest {
                 payload.setPacket(chat("replaced"));
             }
         });
+
         GameTestConnections.sent(player);
 
         player.connection.send(chat("original"));

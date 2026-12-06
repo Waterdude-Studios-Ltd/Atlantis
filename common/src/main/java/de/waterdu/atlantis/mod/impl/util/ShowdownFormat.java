@@ -79,9 +79,11 @@ public final class ShowdownFormat {
 
         var set = new ShowdownSet();
         set.readHeader(lines.getFirst());
+
         for (var i = 1; i < lines.size(); i++) {
             set.readLine(lines.get(i));
         }
+
         var pokemon = set.create(delegate, formAliases);
         if (pokemon != null) {
             into.add(pokemon);
@@ -147,9 +149,11 @@ public final class ShowdownFormat {
         }
 
         out.append("Poke Ball: ").append(pokemon.pokeBall().displayName().getString()).append('\n');
+
         if (pokemon.hasGigantamaxFactor()) {
             out.append("Gigantamax: Yes\n");
         }
+
         var teraType = pokemon.teraType();
         if (teraType != null) {
             out.append("Tera Type: ").append(teraType.displayName().getString()).append('\n');
@@ -229,6 +233,7 @@ public final class ShowdownFormat {
         variants.add(lower.replaceAll("[^a-z0-9]", ""));
         variants.add(lower.replaceAll("[^a-z0-9]+", "_"));
         variants.add(trimmed.replace(" ", ""));
+
         return variants.stream().distinct().toList();
     }
 
@@ -260,6 +265,7 @@ public final class ShowdownFormat {
         var names = new ArrayList<String>();
         formAliases.entrySet().stream().filter(entry -> entry.getKey().equalsIgnoreCase(forme)).map(Map.Entry::getValue).forEach(names::add);
         names.add(forme);
+
         for (var name : names) {
             var form = lookup(species::form, name);
             if (form != null) {
@@ -273,6 +279,7 @@ public final class ShowdownFormat {
                 }
             }
         }
+
         return null;
     }
 
@@ -402,6 +409,7 @@ public final class ShowdownFormat {
 
             var pokemon = species.create(this.level);
             pokemon.setLevel(this.level);
+
             if (this.nickname != null && !this.nickname.isBlank()) {
                 pokemon.setNickname(this.nickname);
             }
@@ -479,9 +487,11 @@ public final class ShowdownFormat {
                 for (var slot = 0; slot < Math.min(moves.size(), UMoveset.SIZE); slot++) {
                     moveset.set(slot, moves.get(slot));
                 }
+
                 for (var slot = UMoveset.SIZE - 1; slot >= moves.size(); slot--) {
                     moveset.set(slot, null);
                 }
+
                 moveset.restorePP();
             }
 

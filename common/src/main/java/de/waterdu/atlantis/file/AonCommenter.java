@@ -69,11 +69,13 @@ public final class AonCommenter {
                 }
                 return json;
             }
+
             info = new Info(root, type);
             if (AonCommenter.INFO_MAP.put(type, info) == null) {
                 TineContext.recordForOwnerOf(type, () -> AonCommenter.INFO_MAP.remove(type));
             }
         }
+
         return info.comment(json);
     }
 
@@ -85,13 +87,17 @@ public final class AonCommenter {
         if (!config.isAON()) {
             return json;
         }
+
         json = AonCommenter.stripLeading(json);
+
         if (AonCommenter.NOT_COMMENTED.contains(type)) {
             return json;
         }
+
         if (json.startsWith("{")) {
             return json;
         }
+
         var builder = new StringBuilder();
         builder.append("{").append(AonCommenter.NEWLINE);
         var lines = Lists.newArrayList(json.trim().split("\\R"));
@@ -105,13 +111,17 @@ public final class AonCommenter {
                     var split = line.split(":");
                     builder.append("  ").append("\"").append(split[0]).append("\":").append(TextUtils.concat(1, ":", split));
                 }
+
                 if (nextIsElement && !line.endsWith("[") && !line.endsWith("{")) {
                     builder.append(",");
                 }
+
                 builder.append(AonCommenter.NEWLINE);
             }
+
             index++;
         }
+
         builder.append("}");
         return builder.toString();
     }
@@ -143,12 +153,14 @@ public final class AonCommenter {
         if (index + 1 >= lines.size()) {
             return false;
         }
+
         for (var i = index + 1; i < lines.size(); i++) {
             var line = lines.get(i).trim();
             if (!line.isEmpty() && !line.startsWith("#")) {
                 return !line.equalsIgnoreCase("]") && !line.equalsIgnoreCase("}");
             }
         }
+
         return false;
     }
 
@@ -164,6 +176,7 @@ public final class AonCommenter {
             if (!matcher.find()) {
                 break;
             }
+
             field = matcher.replaceAll(result -> result.group(1) + "_" + result.group(2).toLowerCase(Locale.ROOT));
         }
         return field;
@@ -181,6 +194,7 @@ public final class AonCommenter {
             if (!matcher.find()) {
                 break;
             }
+
             field = matcher.replaceAll(result -> result.group(2).toUpperCase(Locale.ROOT));
         }
         return field;
@@ -202,6 +216,7 @@ public final class AonCommenter {
          */
         private Info(AonComment root, Class<? extends Configuration> type) {
             this.root = new CommentHolder(root);
+
             for (var field : type.getDeclaredFields()) {
                 var comment = field.getAnnotation(AonComment.class);
                 if (comment != null) {
@@ -262,6 +277,7 @@ public final class AonCommenter {
                         if (line.endsWith(",")) {
                             line = line.substring(0, line.length() - 1);
                         }
+
                         builder.append(line);
                     } else {
                         var split = line.split(":");
@@ -269,16 +285,20 @@ public final class AonCommenter {
                         if (last.endsWith(",")) {
                             split[split.length - 1] = last.substring(0, last.length() - 1);
                         }
+
                         var field = split[0].replace("\"", "");
                         if (!builder.isEmpty()) {
                             builder.append(AonCommenter.NEWLINE);
                         }
+
                         this.getComment(field).ifPresent(comment -> comment.apply(builder));
                         builder.append(field).append(":").append(TextUtils.concat(1, ":", split));
                     }
+
                     builder.append(AonCommenter.NEWLINE);
                 }
             }
+
             return builder.toString();
         }
 
@@ -313,6 +333,7 @@ public final class AonCommenter {
                     if (!line.isEmpty()) {
                         builder.repeat("#", Math.max(0, indent)).append(" ").append(line);
                     }
+
                     builder.append(AonCommenter.NEWLINE);
                 }
             }

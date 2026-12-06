@@ -272,11 +272,13 @@ public record Configurable<T>(ResettableLazy<T> value, @Nullable JsonElement sou
                         if (deserializer.isEmpty()) {
                             deserializer = object.has("type") ? object.get("type").getAsString() : "";
                         }
+
                         var particle = Particle.of(deserializer);
                         if (object.has("parameters")) {
                             Map<String, Double> parameters = context.deserialize(object.get("parameters"), Particle.PARAMETERS_MAP_TYPE);
                             particle.withParameters(parameters);
                         }
+
                         return particle;
                     }
                 },

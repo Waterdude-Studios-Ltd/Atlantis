@@ -59,6 +59,7 @@ public final class GameTestPlayers {
         var connection = new Connection(PacketFlow.SERVERBOUND);
         new SynchronizedEmbeddedChannel(connection);
         server.getPlayerList().placeNewPlayer(connection, player, cookie);
+
         return player;
     }
 

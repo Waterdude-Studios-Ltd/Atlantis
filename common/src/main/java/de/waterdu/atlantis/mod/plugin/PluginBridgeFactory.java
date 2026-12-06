@@ -55,6 +55,7 @@ public class PluginBridgeFactory {
             if (cached.isCurrent()) {
                 return cached;
             }
+
             BRIDGES.remove(key, cached);
         }
 

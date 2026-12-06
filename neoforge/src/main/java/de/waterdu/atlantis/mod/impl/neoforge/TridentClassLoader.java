@@ -76,15 +76,18 @@ public final class TridentClassLoader extends ClassLoader {
             loader = instance;
             if (loader == null) {
                 loader = new TridentClassLoader(parent);
+
                 if (parent instanceof ModuleClassLoader moduleClassLoader) {
                     moduleClassLoader.setFallbackClassLoader(new Fallback(loader, Launcher.class.getClassLoader()));
                     loader.fallbackInstalled = true;
                 } else {
                     TridentLogger.warn("Atlantis was not loaded by a module classloader, other mods won't be able to resolve Tine classes");
                 }
+
                 instance = loader;
             }
         }
+
         loader.addPaths(jars);
         return loader;
     }
@@ -103,6 +106,7 @@ public final class TridentClassLoader extends ClassLoader {
             for (var path : container.source().paths()) {
                 updated.remove(PATH_KEY + path);
             }
+
             updated.put(container.id(), container.source().snapshot());
             this.sources = Collections.unmodifiableMap(updated);
         }
@@ -134,6 +138,7 @@ public final class TridentClassLoader extends ClassLoader {
                     updated.putIfAbsent(PATH_KEY + path, TineSource.of(List.of(path), 1));
                 }
             }
+
             this.sources = Collections.unmodifiableMap(updated);
         }
     }
@@ -175,6 +180,7 @@ public final class TridentClassLoader extends ClassLoader {
                 return this.defineClass(name, data, 0, data.length, this.domain(origin));
             }
         }
+
         throw new ClassNotFoundException(name);
     }
 

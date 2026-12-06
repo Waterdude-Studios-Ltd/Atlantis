@@ -54,11 +54,13 @@ public abstract class ArgumentCommand {
     public void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         var names = new ArrayList<String>();
         names.add(this.name());
+
         for (var alias : this.aliases()) {
             if (!alias.isBlank() && !names.contains(alias.trim())) {
                 names.add(alias.trim());
             }
         }
+
         for (var name : names) {
             dispatcher.register(Commands.literal(name)
                     .requires(this.requirement())
@@ -189,6 +191,7 @@ public abstract class ArgumentCommand {
         var appended = new String[args.length + 1];
         System.arraycopy(args, 0, appended, 0, args.length);
         appended[args.length] = arg;
+
         return appended;
     }
 }

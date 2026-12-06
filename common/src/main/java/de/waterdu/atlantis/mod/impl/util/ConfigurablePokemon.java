@@ -157,9 +157,11 @@ public class ConfigurablePokemon {
         if (this == obj) {
             return true;
         }
+
         if (!(obj instanceof ConfigurablePokemon other)) {
             return false;
         }
+
         return this.originalSpec.equalsIgnoreCase(other.originalSpec);
     }
 

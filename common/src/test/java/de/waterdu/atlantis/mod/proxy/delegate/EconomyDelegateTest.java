@@ -287,6 +287,7 @@ class EconomyDelegateTest {
             if (balance.compareTo(amount) < 0) {
                 return CompletableFuture.completedFuture(Transaction.Result.ofBoolean(false));
             }
+
             this.balances.put(player, balance.subtract(amount));
             return CompletableFuture.completedFuture(Transaction.Result.ofBoolean(true, player, amount.negate()));
         }
@@ -306,15 +307,19 @@ class EconomyDelegateTest {
             if (this.throwingDeposits.contains(player)) {
                 throw new IllegalStateException("no account");
             }
+
             if (this.failingDeposits.contains(player)) {
                 return CompletableFuture.failedFuture(new IllegalStateException("no account"));
             }
+
             if (this.ignoreDeposits.contains(player)) {
                 return CompletableFuture.completedFuture(new Transaction.Result.Ignore());
             }
+
             if (this.rejectDeposits.contains(player)) {
                 return CompletableFuture.completedFuture(Transaction.Result.ofBoolean(false));
             }
+
             this.balances.merge(player, amount, BigDecimal::add);
             return CompletableFuture.completedFuture(Transaction.Result.ofBoolean(true, player, amount));
         }

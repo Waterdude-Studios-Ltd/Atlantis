@@ -90,11 +90,13 @@ public final class TineLeakDetector {
                 WATCHED.remove(watched);
             } else {
                 lines.add(line);
+
                 if (!leaking.contains(watched.tineId())) {
                     leaking.add(watched.tineId());
                 }
             }
         }
+
         return new Report(leaking, lines);
     }
 
@@ -123,6 +125,7 @@ public final class TineLeakDetector {
         if (!WATCHED.contains(watched)) {
             return;
         }
+
         System.gc();
         var line = watched.describeLeak();
         if (line == null) {
@@ -207,17 +210,21 @@ public final class TineLeakDetector {
             if (this.context.alive()) {
                 parts.add("its context");
             }
+
             var liveClasses = this.classes.stream().filter(Reference::alive).map(Reference::name).toList();
             if (!liveClasses.isEmpty()) {
                 parts.add(liveClasses.size() + " class(es) (" + TineLeakDetector.summarize(liveClasses) + ")");
             }
+
             var liveCaptured = this.captured.stream().filter(Reference::alive).map(Reference::name).toList();
             if (!liveCaptured.isEmpty()) {
                 parts.add(liveCaptured.size() + " captured instance(s) (" + TineLeakDetector.summarize(liveCaptured) + ")");
             }
+
             if (parts.isEmpty()) {
                 return null;
             }
+
             return "Tine " + this.tineId + " is still reachable after teardown: " + String.join(", ", parts);
         }
     }

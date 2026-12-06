@@ -79,6 +79,7 @@ public class CobblemonPokemon extends UPokemon<Pokemon> {
         if (pokemon.dereference() instanceof Pokemon it) {
             return it;
         }
+
         throw new IllegalArgumentException("Not a Cobblemon Pokémon: " + pokemon);
     }
 
@@ -519,6 +520,7 @@ public class CobblemonPokemon extends UPokemon<Pokemon> {
         if (trainer == null) {
             return null;
         }
+
         try {
             return UUID.fromString(trainer);
         } catch (IllegalArgumentException e) {
@@ -677,9 +679,11 @@ public class CobblemonPokemon extends UPokemon<Pokemon> {
         if (existing != null) {
             return existing;
         }
+
         var entity = new PokemonEntity(level, this.dereference(), CobblemonEntities.POKEMON);
         entity.moveTo(position.x, position.y, position.z, entity.getYRot(), entity.getXRot());
         level.addFreshEntity(entity);
+
         return new CobblemonPokemonEntity(entity);
     }
 

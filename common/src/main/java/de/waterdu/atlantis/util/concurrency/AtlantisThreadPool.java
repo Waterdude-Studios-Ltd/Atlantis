@@ -121,6 +121,7 @@ public class AtlantisThreadPool {
     private static void logFailure(Throwable failure) {
         AtlantisLogger.error(Atlantis.ERROR_TEXT);
         AtlantisLogger.error("Cause: {}", failure.toString());
+
         if (failure instanceof Error) {
             AtlantisLogger.error("A pool task failed", failure);
         } else {
@@ -279,9 +280,11 @@ public class AtlantisThreadPool {
                 AtlantisLogger.error("Cause: {}", e.getMessage());
                 AtlantisLogger.debugBuilder().withThrowable(e).log();
             });
+
             if (t.getPriority() != Thread.NORM_PRIORITY) {
                 t.setPriority(Thread.NORM_PRIORITY);
             }
+
             return t;
         }
     }

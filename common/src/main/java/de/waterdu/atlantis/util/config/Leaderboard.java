@@ -86,6 +86,7 @@ public class Leaderboard<T extends Data, V extends Comparable<V>> {
         } else {
             this.getter = dataClass.getDeclaredMethod(this.getterName[0], String.class);
         }
+
         this.valueClass = valueClass;
         this.valueClassName = valueClass.getName();
         this.reverse = reverse;
@@ -145,6 +146,7 @@ public class Leaderboard<T extends Data, V extends Comparable<V>> {
         var key = leaderboard.toString();
         Leaderboard.ALL_LEADERBOARDS.put(key, leaderboard);
         TineContext.recordForOwnerOf(dataClass, () -> Leaderboard.ALL_LEADERBOARDS.remove(key, leaderboard));
+
         return leaderboard;
     }
 
@@ -254,6 +256,7 @@ public class Leaderboard<T extends Data, V extends Comparable<V>> {
                         AtlantisLogger.warn("Failed to fetch data when getting for leaderboard: " + uuid);
                     }
                 }
+
                 future.complete(list);
             } catch (Throwable e) {
                 future.completeExceptionally(e);
@@ -329,10 +332,12 @@ public class Leaderboard<T extends Data, V extends Comparable<V>> {
             AtlantisLogger.error("Failed to update leaderboard data: {}, {}, {}", this.stringKey, data.uuid(), e.getMessage());
             return false;
         }
+
         if (!this.valueClass.isInstance(raw)) {
             AtlantisLogger.error("Failed to update leaderboard data: {}, {}, the value {} is not a {}", this.stringKey, data.uuid(), raw, this.valueClassName);
             return false;
         }
+
         UUID key = data.uuid();
         V value = this.valueClass.cast(raw);
         if (!Mods.modLoader().event(UEvent.UPDATE_LEADERBOARD).emit(new LeaderboardEventPayload.Update<>(this, data, key, value)).cancelled()) {
@@ -344,6 +349,7 @@ public class Leaderboard<T extends Data, V extends Comparable<V>> {
                 }
             }
         }
+
         return true;
     }
 
@@ -368,18 +374,22 @@ public class Leaderboard<T extends Data, V extends Comparable<V>> {
                         if (this.reverse) {
                             comparator = comparator.reversed();
                         }
+
                         entries.sort(comparator);
                         var newRanking = new LinkedHashMap<UUID, V>();
                         for (var entry : entries) {
                             newRanking.put(entry.getKey(), entry.getValue());
                         }
+
                         this.rankings.putAll(newRanking);
                         this.rankings.keySet().retainAll(newRanking.keySet());
                         queuedNow.forEach(this.queued::remove);
                         this.rankingsList = List.copyOf(newRanking.keySet());
                     }
+
                     Mods.modLoader().event(UEvent.RECALCULATE_LEADERBOARD_POST).emit(new LeaderboardEventPayload.Recalculate.Post<>(this));
                 }
+
                 future.complete(null);
             } catch (Throwable e) {
                 AtlantisLogger.error("Failed to recalculate {}: {}", this.stringKey, e.toString());
@@ -426,9 +436,11 @@ public class Leaderboard<T extends Data, V extends Comparable<V>> {
         if (this == obj) {
             return true;
         }
+
         if (!(obj instanceof Leaderboard)) {
             return false;
         }
+
         return this.stringKey.equals(((Leaderboard<?, ?>) obj).stringKey);
     }
 
@@ -503,6 +515,7 @@ public class Leaderboard<T extends Data, V extends Comparable<V>> {
                 rankings = new LinkedHashMap<>(src.rankings);
                 queued = new LinkedHashMap<>(src.queued);
             }
+
             object.add("rankings", context.serialize(rankings, src.mapTypeToken.getType()));
             object.add("queued", context.serialize(queued, src.mapTypeToken.getType()));
 

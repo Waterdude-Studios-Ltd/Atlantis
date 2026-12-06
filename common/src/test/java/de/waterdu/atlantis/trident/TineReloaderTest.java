@@ -229,6 +229,7 @@ public class TineReloaderTest {
         } finally {
             System.clearProperty("atlantis.test.fail.a");
         }
+
         CALLS.clear();
 
         var fixed = TineReloader.reinit("a", false).get(30, TimeUnit.SECONDS);

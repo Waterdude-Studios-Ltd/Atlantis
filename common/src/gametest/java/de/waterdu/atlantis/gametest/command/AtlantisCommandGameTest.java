@@ -33,13 +33,16 @@ public final class AtlantisCommandGameTest {
         var root = helper.getLevel().getServer().getCommands().getDispatcher().getRoot().getChild("atlantis");
 
         helper.assertTrue(root != null, "/atlantis is not registered");
+
         for (var name : SUBCOMMANDS) {
             helper.assertTrue(root.getChild(name) != null, "/atlantis " + name + " is not registered");
         }
+
         var schematics = root.getChild("schematics");
         for (var name : List.of("undo", "reload", "place")) {
             helper.assertTrue(schematics.getChild(name) != null, "/atlantis schematics " + name + " is not registered");
         }
+
         helper.succeed();
     }
 
@@ -55,6 +58,7 @@ public final class AtlantisCommandGameTest {
         var source = player.createCommandSourceStack();
 
         execute(helper, "atlantis", source);
+
         for (var name : SUBCOMMANDS) {
             try {
                 execute(helper, "atlantis " + name, source);
@@ -62,6 +66,7 @@ public final class AtlantisCommandGameTest {
             } catch (CommandSyntaxException expected) {
             }
         }
+
         helper.succeed();
     }
 
@@ -92,6 +97,7 @@ public final class AtlantisCommandGameTest {
         } finally {
             deop(helper, player);
         }
+
         helper.succeed();
     }
 
@@ -109,6 +115,7 @@ public final class AtlantisCommandGameTest {
         } finally {
             deop(helper, player);
         }
+
         helper.succeedWhen(() -> helper.assertTrue(player.containerMenu != player.inventoryMenu, "the test page did not open"));
     }
 
@@ -128,6 +135,7 @@ public final class AtlantisCommandGameTest {
         } finally {
             deop(helper, player);
         }
+
         helper.succeed();
     }
 

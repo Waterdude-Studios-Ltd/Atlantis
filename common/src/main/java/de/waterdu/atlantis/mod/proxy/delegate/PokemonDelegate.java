@@ -502,10 +502,12 @@ public interface PokemonDelegate extends ModProxy {
         if (container != null) {
             container.nonEmptyItems().forEach(items::add);
         }
+
         var bundle = stack.get(DataComponents.BUNDLE_CONTENTS);
         if (bundle != null) {
             bundle.items().forEach(items::add);
         }
+
         return items;
     }
 

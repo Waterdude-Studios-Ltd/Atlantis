@@ -110,6 +110,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
             OccasionRecovery.load(server);
             RuntimeLevels.onServerStarting(server);
         }
+
         UpdateChecker.start();
         this.event(UEvent.SERVER_STARTING).emit(new ServerLifecycleEventPayload.Starting(this.server()));
     }
@@ -124,6 +125,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         if (server != null) {
             RuntimeLevels.recreatePersistent(server);
         }
+
         AtlantisChunkLoader.setup(Runnable::run);
         Atlantis.listeners().startLoggingPackets();
         AtlantisCommand.scheduleVersionCheck();
@@ -167,6 +169,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         if (!ServerSession.beginStopping()) {
             return;
         }
+
         TineReloader.onServerStopping();
         var stoppingServer = this.server();
         this.event(UEvent.SERVER_STOPPING).emit(new ServerLifecycleEventPayload.Stopping(stoppingServer));
@@ -181,9 +184,11 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
                 }
             }
         }
+
         if (stoppingServer != null) {
             RuntimeLevels.onServerStopping(stoppingServer);
         }
+
         var timeout = Settings.get().getShutdownSaveTimeout();
         try {
             if (!AtlantisConfig.flushAll().get(timeout, TimeUnit.SECONDS)) {
@@ -214,9 +219,11 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         OccasionRecovery.unload();
         Storage.SHUTTING_DOWN.set(false);
         Storage.SERVER_STARTED.set(false);
+
         if (this.isDedicatedServer()) {
             AtlantisConfig.destructAll();
         }
+
         ServerSession.markStopped();
     }
 
@@ -270,6 +277,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         if (!ServerSession.logout(player.getUUID())) {
             return;
         }
+
         AtlantisConfig.onPlayerLeave(player);
         PlayerReference.getSafely(player).ifPresent(PlayerReference::reset);
         RuntimeDimensionTypes.onPlayerLogout(player);
@@ -371,6 +379,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         if (!this.canPlaceBlock(player, pos)) {
             return false;
         }
+
         player.serverLevel().setBlock(pos, state, flags);
         return true;
     }

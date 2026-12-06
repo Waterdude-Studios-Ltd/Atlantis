@@ -64,6 +64,7 @@ public class CobblemonTrainer extends UTrainer<NPCEntity> {
         for (var slot = 0; slot < Math.min(team.size(), 6); slot++) {
             party.set(slot, CobblemonPokemon.unwrap(team.get(slot).copy()));
         }
+
         npc.setParty(party);
     }
 
@@ -80,6 +81,7 @@ public class CobblemonTrainer extends UTrainer<NPCEntity> {
             if (skin == null) {
                 return;
             }
+
             try {
                 var texture = new NPCPlayerTexture(skin.download(), skin.slim() ? NPCPlayerModelType.SLIM : NPCPlayerModelType.DEFAULT);
                 Concurrency.sync(() -> {

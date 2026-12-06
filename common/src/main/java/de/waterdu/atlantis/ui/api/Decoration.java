@@ -69,6 +69,7 @@ public class Decoration extends Button {
             this.setIndex(Integer.parseInt(split[0]));
             this.setItem(ConfigurableItemStack.of(TextUtils.concat(1, " ", split)).stack());
         }
+
         this.setLowPriority(true);
     }
 

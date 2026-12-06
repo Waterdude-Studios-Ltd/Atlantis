@@ -53,6 +53,7 @@ class SimpleCodecTest {
         sample.set = Set.of(3);
         sample.map = Map.of("k", 5L);
         sample.ignored = "ignored";
+
         return sample;
     }
 

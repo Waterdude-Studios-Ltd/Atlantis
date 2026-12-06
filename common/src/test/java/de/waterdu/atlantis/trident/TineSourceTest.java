@@ -51,9 +51,11 @@ public class TineSourceTest {
 
         var url = source.url(TineMetadata.FILE_NAME).orElseThrow();
         assertThat(url.getProtocol()).isEqualTo(TineSource.SCHEME);
+
         try (InputStream input = url.openStream()) {
             assertThat(new String(input.readAllBytes(), StandardCharsets.UTF_8)).contains("\"id\": \"a\"");
         }
+
         assertThat(source.urls("a/Main.class")).hasSize(1);
         assertThat(source.url("missing")).isEmpty();
     }

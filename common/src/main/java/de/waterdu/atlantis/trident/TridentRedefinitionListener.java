@@ -41,6 +41,7 @@ public final class TridentRedefinitionListener implements ClassFileTransformer {
 
         instrumentation.get().addTransformer(INSTANCE, false);
         installed = instrumentation.get();
+
         return true;
     }
 

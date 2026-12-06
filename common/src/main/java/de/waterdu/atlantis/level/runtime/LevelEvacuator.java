@@ -68,15 +68,19 @@ final class LevelEvacuator {
                 LevelEvacuator.prepare(player);
                 owners.add(player.getUUID());
             }
+
             LevelEvacuator.recallPokemon(level, owners);
+
             for (var player : players) {
                 var target = LevelEvacuator.exitTarget(runtime, player);
                 player.teleportTo(target.level(), target.position().x, target.position().y, target.position().z, target.yRot(), target.xRot());
             }
         }
+
         if (clearRespawnPoints) {
             LevelEvacuator.clearRespawnPoints(level.getServer(), level.dimension());
         }
+
         return players.size();
     }
 
@@ -90,9 +94,11 @@ final class LevelEvacuator {
         player.closeContainer();
         player.stopRiding();
         player.ejectPassengers();
+
         if (!Mods.isDelegatePresent(PokemonDelegate.class)) {
             return;
         }
+
         try {
             var battle = Mods.pokemon().battle(player);
             if (battle != null && !battle.hasEnded()) {
@@ -113,8 +119,10 @@ final class LevelEvacuator {
         if (!Mods.isDelegatePresent(PokemonDelegate.class)) {
             return;
         }
+
         var entities = new ArrayList<Entity>();
         level.getAllEntities().forEach(entities::add);
+
         for (var entity : entities) {
             try {
                 var pokemon = Mods.pokemon().pokemonEntity(entity);
@@ -145,6 +153,7 @@ final class LevelEvacuator {
                 if (level != null && !level.dimension().equals(runtime.key()) && RuntimeLevels.acceptsPlayers(level.dimension()) && RuntimeDimensionTypes.knows(player, level.dimensionTypeRegistration())) {
                     return new Target(level, new Vec3(position.x(), position.y(), position.z()), position.yRot(), position.xRot());
                 }
+
                 AtlantisLogger.warn("The exit of {} for {} is not usable. The player goes to the world spawn.", runtime.key().location(), player.getScoreboardName());
             } catch (RuntimeException e) {
                 AtlantisLogger.error("The exit function of " + runtime.key().location() + " failed. The player goes to the world spawn.", e);

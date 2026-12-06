@@ -43,6 +43,7 @@ public class AtlantisPermissionGroup implements NamedData {
         this.node = node;
         this.defaultUser = defaultUser;
         this.permissionLevel = permissionLevel;
+
         for (var permission : permissions) {
             this.permissions.add(new AtlantisPermission(permission));
         }

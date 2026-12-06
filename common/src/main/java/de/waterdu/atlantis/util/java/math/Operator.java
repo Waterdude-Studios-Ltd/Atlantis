@@ -95,6 +95,7 @@ public enum Operator {
                     var toTake = operatorValue - 1.0;
                     operatorValue -= toTake * 2;
                 }
+
                 yield operatorValue;
             }
         };
@@ -109,6 +110,7 @@ public enum Operator {
             if (operator.name().equalsIgnoreCase(name)) {
                 return operator;
             }
+
             if (operator.representation.equalsIgnoreCase(name)) {
                 return operator;
             }

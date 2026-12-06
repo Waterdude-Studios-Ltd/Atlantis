@@ -47,10 +47,12 @@ public final class PlayerSkins {
         if (cached != null) {
             return cached;
         }
+
         var server = ServerUtils.server();
         if (server == null) {
             return null;
         }
+
         var result = new Skin[1];
         server.getProfileRepository().findProfilesByNames(new String[]{name}, new ProfileLookupCallback() {
             @Override
@@ -59,6 +61,7 @@ public final class PlayerSkins {
                 if (full == null) {
                     return;
                 }
+
                 var skin = server.getSessionService().getTextures(full.profile()).skin();
                 if (skin != null) {
                     result[0] = new Skin(skin.getUrl(), "slim".equals(skin.getMetadata("model")));
@@ -70,9 +73,11 @@ public final class PlayerSkins {
                 AtlantisLogger.warn("Unable to find the skin of {}: {}", profileName, exception.getMessage());
             }
         });
+
         if (result[0] != null) {
             CACHE.put(name.toLowerCase(Locale.ROOT), result[0]);
         }
+
         return result[0];
     }
 

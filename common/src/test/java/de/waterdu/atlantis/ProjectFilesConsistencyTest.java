@@ -71,6 +71,7 @@ class ProjectFilesConsistencyTest {
             if (entry.isEmpty()) {
                 continue;
             }
+
             var parts = entry.split("\\s+", 3);
             var modifier = parts[0];
             var owner = parts[1].replace('.', '/');
@@ -87,11 +88,13 @@ class ProjectFilesConsistencyTest {
         var widener = new TreeSet<String>();
         var lines = Files.readAllLines(COMMON_RESOURCES.resolve("atlantis.accesswidener"));
         assertThat(lines.getFirst()).startsWith("accessWidener v2 named");
+
         for (var line : lines.subList(1, lines.size())) {
             var entry = line.replaceAll("#.*", "").trim();
             if (entry.isEmpty()) {
                 continue;
             }
+
             var parts = entry.split("\\s+");
             switch (parts[1]) {
                 case "class" -> widener.add(parts[0] + " class " + parts[2]);
@@ -213,9 +216,11 @@ class ProjectFilesConsistencyTest {
         while (dir != null && !Files.exists(dir.resolve("common/interfaces.json"))) {
             dir = dir.getParent();
         }
+
         if (dir == null) {
             throw new IllegalStateException("Could not find the repository root from " + root.toAbsolutePath());
         }
+
         return dir;
     }
 }

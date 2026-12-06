@@ -107,6 +107,7 @@ public final class AtlantisListeners {
             var options = event.page().options(event.player());
             this.formFactors.put(event.page().getClass(), Pair.of(options.rows(), options.formFactor()));
         });
+
         if (this.pageClasspathTracking.contains(event.player().uuid())) {
             var name = event.page().getClass().getName();
             var message = AtlantisCommand.PREFIX.compile()
@@ -120,9 +121,11 @@ public final class AtlantisListeners {
                                 .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, AtlantisListeners.DECORATE_LORE.compile()))
                                 .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/atlantis decorate " + key))));
             }
+
             MessageUtils.send(message.append(" " + ChatFormatting.GRAY + "Just opened: " + ChatFormatting.WHITE + name), event.player());
             AtlantisLogger.info("Just opened: " + name);
         }
+
         return InteractionResult.PASS;
     }
 

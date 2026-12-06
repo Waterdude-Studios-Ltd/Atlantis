@@ -48,6 +48,7 @@ public class Task implements Runnable {
             if (this.cancelled) {
                 return;
             }
+
             try {
                 task.accept(this);
             } catch (Throwable e) {
@@ -170,9 +171,11 @@ public class Task implements Runnable {
         if (obj == this) {
             return true;
         }
+
         if (!(obj instanceof Task)) {
             return false;
         }
+
         return this.id.equals(((Task) obj).id);
     }
 

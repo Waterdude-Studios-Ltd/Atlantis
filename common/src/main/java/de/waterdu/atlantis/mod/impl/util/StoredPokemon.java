@@ -217,9 +217,11 @@ public class StoredPokemon {
         if (this == obj) {
             return true;
         }
+
         if (!(obj instanceof StoredPokemon)) {
             return false;
         }
+
         return this.uuid().equals(((StoredPokemon) obj).uuid());
     }
 

@@ -71,6 +71,7 @@ public final class MojangAPI {
         connection.setConnectTimeout((int) MojangAPI.CONNECT_TIMEOUT.toMillis());
         connection.setReadTimeout((int) MojangAPI.REQUEST_TIMEOUT.toMillis());
         connection.setRequestProperty("User-Agent", MojangAPI.USER_AGENT);
+
         return connection.getInputStream();
     }
 
@@ -152,6 +153,7 @@ public final class MojangAPI {
                 if (json == null) {
                     AtlantisLogger.warn("{} query failed: the Mojang API sent a body that is not JSON", query);
                 }
+
                 yield json;
             }
             case 204, 404 -> {

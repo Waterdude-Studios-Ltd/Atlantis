@@ -37,6 +37,7 @@ final class DatabasePools {
             entry = new Entry(new HikariDataSource(copy));
             POOLS.put(key, entry);
         }
+
         entry.references++;
         return entry.pool;
     }
@@ -52,13 +53,16 @@ final class DatabasePools {
             var entry = iterator.next();
             if (entry.pool == pool) {
                 entry.references--;
+
                 if (entry.references <= 0) {
                     iterator.remove();
                     pool.close();
                 }
+
                 return;
             }
         }
+
         if (!pool.isClosed()) {
             pool.close();
         }

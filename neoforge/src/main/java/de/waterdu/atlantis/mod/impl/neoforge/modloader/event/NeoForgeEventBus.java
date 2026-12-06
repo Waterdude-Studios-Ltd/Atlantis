@@ -55,6 +55,7 @@ public class NeoForgeEventBus extends UEventBus<IEventBus, Event> {
                 current.accept(event);
             }
         });
+
         TineContext.of(owner.get()).record(() -> live.set(null));
     }
 

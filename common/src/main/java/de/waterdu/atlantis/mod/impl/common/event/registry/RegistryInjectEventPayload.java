@@ -181,9 +181,11 @@ public class RegistryInjectEventPayload implements EventPayload {
         if (existing.isPresent() && this.contains(key)) {
             return existing.get();
         }
+
         if (value == null) {
             throw new IllegalStateException("Registry " + registry.key().location() + " has no entry " + key.location());
         }
+
         return this.register(key, value);
     }
 }

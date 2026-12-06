@@ -37,6 +37,7 @@ public class Operation {
     public Operation(Operator operator, String value, boolean negate) {
         this.operator = operator;
         this.negate = negate;
+
         try {
             this.value = Double.parseDouble(value);
         } catch (NumberFormatException e) {
@@ -133,13 +134,16 @@ public class Operation {
         if (this.variable.isEmpty()) {
             return this.value;
         }
+
         var value = variables.get(this.variable);
         if (value == null) {
             if (this.variable.equalsIgnoreCase(RANDOM)) {
                 return RandomUtils.getRandom().nextDouble();
             }
+
             throw new IllegalArgumentException("Unknown variable: " + this.variable);
         }
+
         return value;
     }
 }

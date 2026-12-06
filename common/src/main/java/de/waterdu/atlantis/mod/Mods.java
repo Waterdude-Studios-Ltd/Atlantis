@@ -47,6 +47,7 @@ public final class Mods {
         } catch (ClassNotFoundException e) {
             loader = ModExtension.Loader.FABRIC;
         }
+
         ACTIVE_LOADER = loader;
     }
 
@@ -145,6 +146,7 @@ public final class Mods {
     public static void activateForTesting(ModExtension... extensions) {
         for (var extension : extensions) {
             ACTIVE.put(extension.modId(), extension);
+
             for (var delegate : extension.delegateProxies()) {
                 ACTIVE_BY_DELEGATE.putIfAbsent(delegate, extension);
             }
@@ -216,6 +218,7 @@ public final class Mods {
                 taken.add(delegate);
             }
         }
+
         if (!extension.modLoader()) {
             try {
                 extension.proxy(ACTIVE_LOADER).setup();
@@ -223,6 +226,7 @@ public final class Mods {
                 AtlantisLogger.error("Failed to set up the integration with {}, so it is turned off: {}", extension.modId(), e.toString());
                 AtlantisLogger.debugBuilder().withThrowable(e).log();
                 ACTIVE.remove(extension.modId(), extension);
+
                 for (var delegate : taken) {
                     ACTIVE_BY_DELEGATE.remove(delegate, extension);
                 }

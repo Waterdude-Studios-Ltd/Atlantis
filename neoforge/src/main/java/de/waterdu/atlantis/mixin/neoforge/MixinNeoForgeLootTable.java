@@ -32,15 +32,18 @@ public abstract class MixinNeoForgeLootTable {
         if (LootRolls.isRolling()) {
             return original.call(context);
         }
+
         LootRolls.enter();
         try {
             var drops = new ObjectArrayList<ItemStack>();
             if (!Mods.events().emitLootTablePre(context, drops::add).cancelled()) {
                 drops.addAll(original.call(context));
             }
+
             if (Mods.events().emitLootTablePost(context, drops).cancelled()) {
                 return new ObjectArrayList<>();
             }
+
             return drops;
         } finally {
             LootRolls.exit();

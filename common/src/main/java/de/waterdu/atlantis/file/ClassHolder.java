@@ -76,12 +76,14 @@ public class ClassHolder<T extends Configuration> {
                 AtlantisLogger.warn("Couldn't find constructor {}#<init>(ServerPlayer)", this.simpleName);
                 playerDataConstructor = null;
             }
+
             try {
                 playerDataOnLoginCallback = clazz.getMethod("onLogin", ServerPlayer.class);
             } catch (NoSuchMethodException e) {
                 AtlantisLogger.warn("Couldn't find method {}#onLogin(ServerPlayer)", this.simpleName);
                 playerDataOnLoginCallback = null;
             }
+
             try {
                 playerDataOnLogoutCallback = clazz.getMethod("onLogout", ServerPlayer.class);
             } catch (NoSuchMethodException e) {

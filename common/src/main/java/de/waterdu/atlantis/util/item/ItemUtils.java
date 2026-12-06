@@ -206,6 +206,7 @@ public final class ItemUtils {
         for (var line : lore) {
             list.add(TextUtils.asComponent(line));
         }
+
         stack.set(DataComponents.LORE, new ItemLore(list));
     }
 
@@ -269,6 +270,7 @@ public final class ItemUtils {
         for (var line : lore) {
             list.add(TextUtils.asComponentWithPlaceholders(line, contexts));
         }
+
         stack.set(DataComponents.LORE, new ItemLore(list));
     }
 
@@ -336,6 +338,7 @@ public final class ItemUtils {
             for (var line : lore) {
                 lines.add(TextUtils.asComponent(line));
             }
+
             lines.addAll(oldLines);
             return new ItemLore(lines);
         });
@@ -355,6 +358,7 @@ public final class ItemUtils {
             for (var line : lore) {
                 lines.add(TextUtils.asComponent(line));
             }
+
             lines.addAll(oldLines);
             return new ItemLore(lines);
         });
@@ -376,6 +380,7 @@ public final class ItemUtils {
             for (var line : lore) {
                 lines.add(TextUtils.asComponentWithPlaceholders(line, contexts));
             }
+
             lines.addAll(oldLines);
             return new ItemLore(lines);
         });
@@ -396,6 +401,7 @@ public final class ItemUtils {
             for (var line : lore) {
                 lines.add(TextUtils.asComponentWithPlaceholders(line, contexts));
             }
+
             lines.addAll(oldLines);
             return new ItemLore(lines);
         });
@@ -773,10 +779,12 @@ public final class ItemUtils {
     public static @Nullable ItemEntity drop(ItemStack stack, LevelPosition position, @Nullable Player owner, Consumer<ItemEntity> modifier) {
         return EntityUtils.createEntity(EntityType.ITEM, position, false, true, entity -> {
             entity.setItem(stack);
+
             if (owner != null) {
                 entity.setExtendedLifetime();
                 entity.setThrower(owner);
             }
+
             modifier.accept(entity);
         });
     }

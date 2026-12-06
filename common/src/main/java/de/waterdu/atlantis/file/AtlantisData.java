@@ -57,16 +57,20 @@ public final class AtlantisData {
                 } else {
                     AtlantisLogger.info("Creating {} threads", threads);
                 }
+
                 Atlantis.THREAD_POOL.setSize(threads);
+
                 if (settings.isUseAsyncAutosaver()) {
                     var delay = settings.getAsyncSaveDelaySeconds();
                     Atlantis.THREAD_POOL.scheduleAtFixedRate(AtlantisConfig::asyncSave, delay, delay, TimeUnit.SECONDS);
                 }
+
                 if (settings.getLeaderboardRecalculateGapSeconds() > 0) {
                     var delay = settings.getLeaderboardRecalculateGapSeconds();
                     var multithreaded = settings.isLeaderboardMultithreadedRecalculate();
                     Atlantis.THREAD_POOL.scheduleAtFixedRate(() -> Leaderboard.recalculateAll(multithreaded), delay, delay, TimeUnit.SECONDS);
                 }
+
                 AtlantisData.mapDecorations();
             });
 
@@ -114,6 +118,7 @@ public final class AtlantisData {
                 mapping.put(def.pageClass(), def);
             }
         }
+
         AtlantisData.mappedDecorations = Map.copyOf(mapping);
     }
 
@@ -136,12 +141,14 @@ public final class AtlantisData {
         if (mapped != null) {
             return mapped;
         }
+
         for (var def : Atlantis.CONFIG.all(Decorations.class)) {
             if (def.pageClass() == page) {
                 AtlantisData.mapDecorations();
                 return def;
             }
         }
+
         return null;
     }
 

@@ -66,6 +66,7 @@ public class PokemonSpecificationSerializer {
         if (trimmed.isEmpty()) {
             return new JsonObject();
         }
+
         var split = trimmed.split(" +");
         var map = UnaryMap.<String>create(split.length);
         for (var i = 0; i < split.length; i++) {
@@ -76,6 +77,7 @@ public class PokemonSpecificationSerializer {
                 map.put(pair[0], pair.length == 1 ? "" : pair[1]);
             }
         }
+
         return PokemonSpecificationSerializer.serialize(map);
     }
 
@@ -105,6 +107,7 @@ public class PokemonSpecificationSerializer {
             if (!builder.isEmpty()) {
                 builder.append(" ");
             }
+
             builder.append(SpecValue.parse(entry.getKey(), entry.getValue()).toFullSpec());
         }
         return ConfigurablePokemon.of(builder.toString());

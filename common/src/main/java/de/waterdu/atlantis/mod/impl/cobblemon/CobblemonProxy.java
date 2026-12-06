@@ -643,6 +643,7 @@ public class CobblemonProxy implements PokemonDelegate {
             party1.restore().run();
             party2.restore().run();
         }
+
         this.trackExperience(result, settings);
         return CompletableFuture.completedFuture(this.battle(result, player1, player2));
     }
@@ -666,6 +667,7 @@ public class CobblemonProxy implements PokemonDelegate {
         if (!(trainer instanceof CobblemonTrainer cobblemonTrainer) || trainer.isInBattle()) {
             return CompletableFuture.completedFuture(null);
         }
+
         var npc = cobblemonTrainer.dereference();
         var temporary = new NPCPartyStore(npc);
         var slot = 0;
@@ -673,18 +675,22 @@ public class CobblemonProxy implements PokemonDelegate {
             if (slot >= Math.min(settings.teamSize(), 6)) {
                 break;
             }
+
             var copy = pokemon.copy();
             if (settings.hasLevelCap() && !settings.raiseToCap() && copy.level() > settings.levelCap()) {
                 copy.setLevel(settings.levelCap());
             }
+
             copy.heal();
             temporary.set(slot++, CobblemonPokemon.unwrap(copy));
         }
+
         var oldSkill = npc.getSkill();
         var skill = this.skill(trainerSettings.ai());
         if (skill != null) {
             npc.setSkill(skill);
         }
+
         var original = npc.getParty();
         var party = this.battleParty(player, team, settings);
         BattleStartResult result;
@@ -695,6 +701,7 @@ public class CobblemonProxy implements PokemonDelegate {
             npc.setParty(original);
             party.restore().run();
         }
+
         if (result instanceof SuccessfulBattleStart start) {
             start.getBattle().getOnEndHandlers().add(battle -> {
                 npc.setSkill(oldSkill);
@@ -703,6 +710,7 @@ public class CobblemonProxy implements PokemonDelegate {
         } else {
             npc.setSkill(oldSkill);
         }
+
         this.trackExperience(result, settings);
         return CompletableFuture.completedFuture(this.battle(result, player));
     }
@@ -728,6 +736,7 @@ public class CobblemonProxy implements PokemonDelegate {
             npcClass.setCanDespawn(false);
             npcClass.setInteraction(new NoneNPCInteractionConfiguration());
         }
+
         npc.setNpc(npcClass);
         npc.moveTo(position.x, position.y, position.z, yaw, 0F);
         npc.setYHeadRot(yaw);
@@ -738,6 +747,7 @@ public class CobblemonProxy implements PokemonDelegate {
         npc.setPersistenceRequired();
         npc.setParty(new NPCPartyStore(npc));
         level.addFreshEntity(npc);
+
         return new CobblemonTrainer(npc);
     }
 
@@ -805,6 +815,7 @@ public class CobblemonProxy implements PokemonDelegate {
         if (ai == null) {
             return null;
         }
+
         try {
             return Math.clamp(Integer.parseInt(ai.trim()), 0, 5);
         } catch (NumberFormatException e) {
@@ -870,6 +881,7 @@ public class CobblemonProxy implements PokemonDelegate {
                 rules.add(clause.showdownRule());
             }
         }
+
         var adjustLevel = settings.hasLevelCap() && settings.raiseToCap() ? settings.levelCap() : -1;
         return base.copy(base.getMod(), base.getBattleType(), rules, base.getGen(), adjustLevel);
     }
@@ -895,10 +907,12 @@ public class CobblemonProxy implements PokemonDelegate {
         } else {
             members.addAll(team);
         }
+
         var capped = settings.hasLevelCap() && !settings.raiseToCap() && members.stream().anyMatch(pokemon -> pokemon.level() > settings.levelCap());
         if (team == null && !capped && members.size() <= settings.teamSize()) {
             return new BattleParty(party, () -> {});
         }
+
         var copies = capped || settings.cloneTeams();
         var store = new PartyStore(UUID.randomUUID());
         var restores = new ArrayList<Runnable>();
@@ -909,14 +923,17 @@ public class CobblemonProxy implements PokemonDelegate {
                 if (capped && copy.level() > settings.levelCap()) {
                     copy.setLevel(settings.levelCap());
                 }
+
                 pokemon = CobblemonPokemon.unwrap(copy);
             } else {
                 pokemon = CobblemonPokemon.unwrap(members.get(slot));
                 var coordinates = pokemon.getStoreCoordinates().get();
                 restores.add(() -> pokemon.getStoreCoordinates().set(coordinates));
             }
+
             store.set(slot, pokemon);
         }
+
         return new BattleParty(store, () -> restores.forEach(Runnable::run));
     }
 
@@ -939,11 +956,13 @@ public class CobblemonProxy implements PokemonDelegate {
         if (result instanceof SuccessfulBattleStart start) {
             return new CobblemonBattle(start.getBattle());
         }
+
         if (result instanceof ErroredBattleStart errored) {
             for (var player : players) {
                 errored.sendTo(player, component -> component);
             }
         }
+
         return null;
     }
 
