@@ -108,6 +108,11 @@ dependencies {
 
         compileOnly("org.spigotmc:spigot-api:${commonMod.mc}-R0.1-SNAPSHOT")
 
+        adventureLibraries.forEach {
+            compileOnly(it)
+            testImplementation(it)
+        }
+
         listOf(
             "com.zaxxer:HikariCP:4.0.3",
             "com.mysql:mysql-connector-j:${property("mysql_version")}",
@@ -220,7 +225,7 @@ sourceSets.main {
     java.srcDir(generateBuildInfo)
 }
 
-publishAtlantis("atlantis-common", sources = "remapSourcesJar")
+publishAtlantis("atlantis-common", sources = "remapSourcesJar", api = adventureLibraries)
 
 val gametest: SourceSet = sourceSets.create("gametest") {
     val main = sourceSets.main.get()
