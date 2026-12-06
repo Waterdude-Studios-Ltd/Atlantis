@@ -1,12 +1,9 @@
 package de.waterdu.atlantis.comm;
 
-import com.google.gson.JsonArray;
-import com.google.gson.JsonParser;
 import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.playerdata.AtlantisPlayer;
+import org.jspecify.annotations.Nullable;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
 import java.net.URI;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -16,7 +13,7 @@ import java.util.concurrent.CompletableFuture;
  */
 public class SkinQuery implements Query<Skin> {
 
-    private AtlantisPlayer pd;
+    private @Nullable AtlantisPlayer pd;
     private final UUID uuid;
     private final CompletableFuture<Skin> result;
 
@@ -31,7 +28,11 @@ public class SkinQuery implements Query<Skin> {
     }
 
     /**
-     * The query completes with an empty {@link Skin} if the request fails.
+     * Creates a query for the skin of a player. The query completes with an empty {@link Skin} if the player does
+     * not exist, has no skin or the request fails.
+     *
+     * @param uuid the UUID of the player
+     * @return the query
      */
     public static SkinQuery from(UUID uuid) {
         return new SkinQuery(uuid);
@@ -39,6 +40,9 @@ public class SkinQuery implements Query<Skin> {
 
     /**
      * Stores the skin in the player data and saves it when the request succeeds.
+     *
+     * @param pd the player data to update
+     * @return this query
      */
     public SkinQuery to(AtlantisPlayer pd) {
         this.pd = pd;
@@ -48,53 +52,33 @@ public class SkinQuery implements Query<Skin> {
     /**
      * Requests the profile from the session server and reads its {@code textures} property. Then completes the
      * future with a {@link Skin} that holds the value and the signature of the property as Mojang sent them, so that
-     * the signature matches and the model of the skin is kept. A profile that Mojang does not know, which has an
-     * empty response, gives an empty {@link Skin}.
+     * the signature matches and the model of the skin is kept.
      */
     @Override
     public void run() {
-        var skin = "";
-        var signature = "";
+        var skin = new Skin();
         try {
-            var addr = "https://sessionserver.mojang.com/session/minecraft/profile/" + this.uuid.toString().replace("-", "") + "?unsigned=false";
-            try (var input = new InputStreamReader(MojangAPI.open(URI.create(addr))); var reader = new BufferedReader(input)) {
-                var response = JsonParser.parseReader(reader);
-                var properties = response.isJsonObject() && response.getAsJsonObject().get("properties") instanceof JsonArray array ? array : new JsonArray();
-                var value = "";
-                for (var property : properties) {
-                    if (!property.isJsonObject()) {
-                        continue;
-                    }
-                    var propertyObject = property.getAsJsonObject();
-                    if (!propertyObject.get("name").getAsString().equalsIgnoreCase("textures")) {
-                        continue;
-                    }
-                    value = propertyObject.get("value").getAsString();
-                    signature = propertyObject.get("signature").getAsString();
-                    break;
-                }
-                if (!value.isEmpty()) {
-                    skin = value;
-                }
+            var response = MojangAPI.get(URI.create(MojangAPI.SESSION_PROFILE + UUIDQuery.undashed(this.uuid) + "?unsigned=false"));
+            var profile = MojangProfile.parse(MojangAPI.body(response, "Skin"));
+            if (profile != null) {
+                skin = profile.skin();
             }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         } catch (Exception e) {
-            AtlantisLogger.warn("Skin query failed: {}", e.getMessage());
+            AtlantisLogger.warn("Skin query failed: {}", e.toString());
         }
 
-        if (!skin.isEmpty()) {
-            var skinObject = new Skin(skin, signature);
-            if (this.pd != null) {
-                this.pd.setSkinObject(skinObject);
-                this.pd.save();
-            }
-            this.result.complete(skinObject);
-        } else {
-            this.result.complete(new Skin());
+        if (skin.hasSkin() && this.pd != null) {
+            this.pd.setSkinObject(skin);
+            this.pd.save();
         }
+        this.result.complete(skin);
     }
 
     /**
-     * @return the future that completes with the skin, or with an empty {@link Skin} if the request fails
+     * @return the future that completes with the skin, or with an empty {@link Skin} if the player does not exist,
+     *     has no skin or the request fails
      */
     @Override
     public CompletableFuture<Skin> future() {
