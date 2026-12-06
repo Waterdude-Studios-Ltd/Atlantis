@@ -39,6 +39,7 @@ public class PixelmonMoveset extends UMoveset<Moveset, PixelmonMove> {
         if (slot < 0 || slot >= this.dereference().size()) {
             return null;
         }
+
         var move = this.dereference().get(slot);
         return move == null ? null : new PixelmonMove(move);
     }

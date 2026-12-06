@@ -188,10 +188,12 @@ public abstract class MixinItemStack implements ItemStackExt, DataComponentHolde
         if (data == null) {
             data = ifAbsent.get();
         }
+
         var newData = scope.apply(data);
         if (data == null && newData == null) {
             return;
         }
+
         self.set(component, newData);
     }
 

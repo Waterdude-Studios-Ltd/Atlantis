@@ -344,13 +344,16 @@ public final class EntityUtils {
             if (type.equals(EntityType.ARMOR_STAND)) {
                 entity.getEntityData().set(ArmorStand.DATA_CLIENT_FLAGS, NumberUtils.setBit(entity.getEntityData().get(ArmorStand.DATA_CLIENT_FLAGS), ArmorStand.CLIENT_FLAG_MARKER, true));
             }
+
             entity.setInvulnerable(true);
             entity.setSilent(true);
             entity.setNoGravity(true);
             entity.setInvisible(true);
             entity.noPhysics = true;
         }
+
         modifier.accept(entity);
+
         if (spawn) {
             Concurrency.sync(() -> position.level().addFreshEntity(entity));
         }
@@ -374,6 +377,7 @@ public final class EntityUtils {
                 players.add(target);
             }
         }
+
         if (!players.isEmpty()) {
             success.accept(players);
         } else {

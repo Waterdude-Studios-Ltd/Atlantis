@@ -37,6 +37,7 @@ public abstract class MixinLootTable {
             original.call(context, consumer);
             return;
         }
+
         LootRolls.enter();
         try {
             var drops = new ObjectArrayList<ItemStack>();
@@ -44,6 +45,7 @@ public abstract class MixinLootTable {
             if (!Mods.events().emitLootTablePre(context, collector).cancelled()) {
                 original.call(context, collector);
             }
+
             if (!Mods.events().emitLootTablePost(context, drops).cancelled()) {
                 drops.forEach(consumer);
             }

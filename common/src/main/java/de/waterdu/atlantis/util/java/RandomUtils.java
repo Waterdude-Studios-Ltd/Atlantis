@@ -65,10 +65,12 @@ public final class RandomUtils {
             min = max;
             max = temp;
         }
+
         var span = max - min + 1L;
         if (span > 0) {
             return RandomUtils.getRandom().nextLong(span) + min;
         }
+
         var random = RandomUtils.getRandom();
         while (true) {
             var value = random.nextLong();

@@ -57,6 +57,7 @@ public class ButtonUpdateTask {
         if (this.lastServerTick == tick) {
             return;
         }
+
         this.lastServerTick = tick;
         this.invoke(button, tick);
     }

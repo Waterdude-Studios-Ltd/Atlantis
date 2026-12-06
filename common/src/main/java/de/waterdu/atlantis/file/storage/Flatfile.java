@@ -88,6 +88,7 @@ public class Flatfile implements Storage {
     ) {
         this.config = config;
         this.file = new File(AtlantisConfig.dirOf(modId), path);
+
         if (configuration instanceof Data) {
             if (this.file.mkdirs()) {
                 AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Creating new directory for {}", config.name());
@@ -97,6 +98,7 @@ public class Flatfile implements Storage {
             if (parent != null && parent.mkdirs()) {
                 AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Creating new directory for {}", config.name());
             }
+
             if (config.isAON()) {
                 var json = new File(parent, Flatfile.withoutExtension(this.file.getName()) + FileExtensions.JSON);
                 if (!json.getAbsoluteFile().equals(this.file.getAbsoluteFile())) {
@@ -143,6 +145,7 @@ public class Flatfile implements Storage {
             result.complete(false);
             return result;
         }
+
         if (config.container().isData()) {
             this.writeAll(config, result);
         } else {
@@ -152,8 +155,10 @@ public class Flatfile implements Storage {
                 result.complete(false);
                 return result;
             }
+
             Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "save " + config.name(), () -> this.writeSingle(config, json, ticket, result)));
         }
+
         return result;
     }
 
@@ -178,6 +183,7 @@ public class Flatfile implements Storage {
                     write.complete(false);
                     continue;
                 }
+
                 Atlantis.THREAD_POOL.schedule(StorageTasks.guarded(write, false, "save an instance of " + config.name(), () ->
                         this.writeJson(config, out, json, ticket).whenComplete((written, err) -> write.complete(Boolean.TRUE.equals(written)))
                 ), delay);
@@ -192,6 +198,7 @@ public class Flatfile implements Storage {
             } else {
                 AtlantisLogger.error("Failed to save some instances of {}", config.name());
             }
+
             result.complete(success);
         });
     }
@@ -217,6 +224,7 @@ public class Flatfile implements Storage {
                 result.complete(true);
                 return;
             }
+
             var isNew = !this.file.exists();
             var temp = Flatfile.writeTemp(this.file, json);
             if (!Flatfile.replace(temp, this.file)) {
@@ -225,15 +233,19 @@ public class Flatfile implements Storage {
                 result.complete(false);
                 return;
             }
+
             if (isNew) {
                 AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Creating new file for {}", config.name());
             }
+
             if (config.isAON() && this.readFromJson) {
                 this.readFromJson = false;
+
                 if (this.jsonFile != null && this.jsonFile.exists() && this.jsonFile.delete()) {
                     AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Deleted old JSON file of {}", config.name());
                 }
             }
+
             SEQUENCER.record(key, ticket);
             AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully saved {}", config.name());
             config.remapLang();
@@ -263,11 +275,13 @@ public class Flatfile implements Storage {
         if (!this.isServerAlive()) {
             return CompletableFuture.completedFuture(false);
         }
+
         var ticket = StorageTasks.Sequencer.ticket();
         var json = StorageTasks.snapshot(() -> config.gson().toJson(data), "an instance of " + config.name());
         if (json == null) {
             return CompletableFuture.completedFuture(false);
         }
+
         return this.writeJson(config, data, json, ticket);
     }
 
@@ -297,17 +311,21 @@ public class Flatfile implements Storage {
                     result.complete(true);
                     return;
                 }
+
                 if (this.deletedFiles.contains(path)) {
                     if (config.uuidDataMap().get(data.uuid()) != data) {
                         AtlantisLogger.debug("Skipped the save of deleted instance of {} for file {}", config.name(), data.identifier());
                         result.complete(false);
                         return;
                     }
+
                     this.deletedFiles.remove(path);
                 }
+
                 if (!output.getParentFile().getAbsoluteFile().equals(this.file.getAbsoluteFile())) {
                     this.subdirectories = true;
                 }
+
                 if (!output.getParentFile().exists()) {
                     if (output.getParentFile().mkdirs()) {
                         AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Creating new directories for {}", config.name());
@@ -322,9 +340,11 @@ public class Flatfile implements Storage {
                     if (previous != null && !previous.equals(output.getAbsoluteFile())) {
                         moved[0] = previous;
                     }
+
                     if (isNew) {
                         AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Creating new instance of {} for file {}", config.name(), data.identifier());
                     }
+
                     result.complete(true);
                 } else {
                     Files.deleteIfExists(temp.toPath());
@@ -337,6 +357,7 @@ public class Flatfile implements Storage {
             } finally {
                 lock.unlock();
             }
+
             if (moved[0] != null) {
                 this.removeOldFile(config, moved[0]);
             }
@@ -360,6 +381,7 @@ public class Flatfile implements Storage {
             if (!old.isFile() || this.lastFiles.containsValue(old)) {
                 return;
             }
+
             if (Settings.get().isUseErrorBin() ? this.moveToBin(config, old) : this.markAsError(config, old)) {
                 AtlantisLogger.debug("Removed the old file {} of an instance of {}", old.getName(), config.name());
             }
@@ -438,6 +460,7 @@ public class Flatfile implements Storage {
             result.complete(false);
             return result;
         }
+
         if (config.container().isData()) {
             var filenames = new HashSet<>(config.filenameDataMap().keySet());
             config.clearAll();
@@ -448,6 +471,7 @@ public class Flatfile implements Storage {
                 if (success) {
                     AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully read {}", config.name());
                 }
+
                 result.complete(success);
             }).run())));
         } else {
@@ -461,6 +485,7 @@ public class Flatfile implements Storage {
                     } else if (newFile.createNewFile()) {
                         AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Creating new file for {}", config.name());
                     }
+
                     try (var fs = new FileInputStream(newFile);
                          var ir = new InputStreamReader(fs, StandardCharsets.UTF_8);
                          var br = new BufferedReader(ir)
@@ -478,6 +503,7 @@ public class Flatfile implements Storage {
                     if (fromJson) {
                         this.readFromJson = true;
                     }
+
                     AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully read {}", config.name());
                     config.remapLang();
                     result.complete(written);
@@ -488,6 +514,7 @@ public class Flatfile implements Storage {
                 }
             }));
         }
+
         return result;
     }
 
@@ -525,6 +552,7 @@ public class Flatfile implements Storage {
             result.complete(false);
             return result;
         }
+
         var dirs = dir.listFiles();
         if (dirs != null) {
             for (final var toRead : dirs) {
@@ -543,7 +571,9 @@ public class Flatfile implements Storage {
                                         seen.put(uuid, toRead);
                                         this.lastFiles.put(uuid, toRead.getAbsoluteFile());
                                     }
+
                                     config.putUnsafe(in, earlier != null && newer);
+
                                     if (!names.isEmpty() && !names.contains(config.filename((Data) in))) {
                                         this.writeSpecific(config, in);
                                     }
@@ -556,11 +586,13 @@ public class Flatfile implements Storage {
                         if (!toRead.getName().startsWith(".")) {
                             this.subdirectories = true;
                         }
+
                         this.readAll(config, toRead, names, seen);
                     }
                 }
             }
         }
+
         result.complete(true);
         return result;
     }
@@ -635,12 +667,14 @@ public class Flatfile implements Storage {
         if (children == null) {
             return null;
         }
+
         var extension = config.dataFileExtension();
         for (var child : children) {
             var childName = child.getName();
             if (childName.startsWith(".")) {
                 continue;
             }
+
             if (child.isDirectory()) {
                 var found = this.findByName(config, child, name);
                 if (found != null) {
@@ -659,6 +693,7 @@ public class Flatfile implements Storage {
                 }
             }
         }
+
         return null;
     }
 
@@ -678,6 +713,7 @@ public class Flatfile implements Storage {
             result.complete(null);
             return result;
         }
+
         StorageTasks.guarded(result, null, "read an instance of " + config.name(), () -> {
             var name = baseName + config.dataFileExtension();
             var file = this.hasSubdirectories() ? Flatfile.findDataFile(this.file, name) : Flatfile.directFile(this.file, name);
@@ -685,6 +721,7 @@ public class Flatfile implements Storage {
                 result.complete(null);
                 return;
             }
+
             try (var fs = new FileInputStream(file);
                  var ir = new InputStreamReader(fs, StandardCharsets.UTF_8);
                  var br = new BufferedReader(ir)) {
@@ -692,6 +729,7 @@ public class Flatfile implements Storage {
                 if (in instanceof Data data && data.uuid() != null) {
                     this.lastFiles.put(data.uuid(), file.getAbsoluteFile());
                 }
+
                 result.complete(in == null ? null : StorageTasks.putAndGetLoaded(config, in));
             } catch (Exception e) {
                 AtlantisLogger.error("Failed to read {} for file {}: {}", config.name(), file.getName(), e.getMessage());
@@ -699,6 +737,7 @@ public class Flatfile implements Storage {
                 result.complete(null);
             }
         }).run();
+
         return result;
     }
 
@@ -742,10 +781,12 @@ public class Flatfile implements Storage {
         if (direct.isFile()) {
             return direct;
         }
+
         var children = dir.listFiles();
         if (children == null) {
             return null;
         }
+
         for (var child : children) {
             if (child.isDirectory() && !child.getName().startsWith(".")) {
                 var found = Flatfile.findDataFile(child, name);
@@ -754,6 +795,7 @@ public class Flatfile implements Storage {
                 }
             }
         }
+
         return null;
     }
 
@@ -774,6 +816,7 @@ public class Flatfile implements Storage {
             result.complete(null);
             return result;
         }
+
         Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, null, "delete an instance of " + config.name(), () -> {
             var output = this.resolveFile(config, data);
             var lock = Flatfile.lockOf(output);
@@ -792,6 +835,7 @@ public class Flatfile implements Storage {
                 lock.unlock();
             }
         }));
+
         return result;
     }
 
@@ -810,12 +854,14 @@ public class Flatfile implements Storage {
             result.complete(null);
             return result;
         }
+
         var data = config.get(uuid);
         if (data != null && data.isDone()) {
             try {
                 return this.delete(config, data.get());
             } catch (ExecutionException | InterruptedException ignored) {}
         }
+
         result.complete(null);
         return result;
     }
@@ -835,10 +881,12 @@ public class Flatfile implements Storage {
             result.complete(null);
             return result;
         }
+
         var data = config.get(name);
         if (data != null) {
             return this.delete(config, data);
         }
+
         result.complete(null);
         return result;
     }
@@ -872,6 +920,7 @@ public class Flatfile implements Storage {
             for (String subdir : segments) {
                 Flatfile.requireSafeName(subdir, "directory", config);
             }
+
             File file = this.file;
             for (String subdir : segments) {
                 file = new File(file, subdir);
@@ -879,6 +928,7 @@ public class Flatfile implements Storage {
                     AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Creating new directory {} for {}", subdir, config.name());
                 }
             }
+
             return new File(file, identifier + config.dataFileExtension());
         }
     }
@@ -939,6 +989,7 @@ public class Flatfile implements Storage {
         if (!this.isServerAlive()) {
             return;
         }
+
         var useBin = Settings.get().isUseErrorBin();
         var extension = config.dataFileExtension();
         var dir = file.listFiles();
@@ -950,6 +1001,7 @@ public class Flatfile implements Storage {
                         if (!this.isServerAlive() || !f.isFile() || Flatfile.loadedFileNames(config).contains(name) || !Flatfile.isRemovable(config, f)) {
                             return;
                         }
+
                         if (useBin ? this.moveToBin(config, f) : this.markAsError(config, f)) {
                             AtlantisLogger.debug("Deleted instance of {} {}", config.name(), name);
                         } else {
@@ -979,9 +1031,11 @@ public class Flatfile implements Storage {
         } catch (Exception e) {
             return true;
         }
+
         if (!(read instanceof Data data) || data.uuid() == null) {
             return true;
         }
+
         var loaded = config.uuidDataMap().get(data.uuid());
         return loaded != null && !config.filename((Data) loaded).equals(file.getName());
     }
@@ -1014,6 +1068,7 @@ public class Flatfile implements Storage {
         if (!this.isServerAlive()) {
             return;
         }
+
         if (file.isFile()) {
             if (this.moveToBin(config, file)) {
                 AtlantisLogger.debug("Deleted instance of {} {}", config.name(), file.getName());
@@ -1065,11 +1120,13 @@ public class Flatfile implements Storage {
                 AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Creating new directory for error bin");
             }
         }
+
         var i = 1;
         var dest = new File(errorBin, file.getName() + "_" + config.owner() + "_" + config.key() + BACKUP_EXT);
         while (dest.exists()) {
             dest = new File(errorBin, file.getName() + "_" + config.owner() + "_" + config.key() + "(" + i++ + ")" + BACKUP_EXT);
         }
+
         return file.renameTo(dest);
     }
 }

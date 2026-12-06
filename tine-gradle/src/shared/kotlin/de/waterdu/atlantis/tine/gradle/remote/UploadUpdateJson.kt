@@ -53,12 +53,14 @@ abstract class UploadUpdateJson : SftpTask() {
         if (files.isEmpty()) {
             throw GradleException("No update JSON in ${updates.get().asFile}")
         }
+
         val root = remotePath.orNull?.trimEnd('/')
             ?: throw GradleException("No remote path is set for the update JSON. Set the Gradle property tine.updates.sftp.path (or waterdude.sftp.updatesPath) to its folder on the SFTP server")
         withSftp { sftp ->
             if (!dryRun.get()) {
                 sftp.mkdirs(root)
             }
+
             for (file in files) {
                 val target = "$root/${file.name}"
                 val remote = sftp.read(target)
@@ -67,6 +69,7 @@ abstract class UploadUpdateJson : SftpTask() {
                     logger.lifecycle("$target is up to date")
                     continue
                 }
+
                 val source = file.resolveSibling(file.name + GenerateUpdateJson.SOURCE_SUFFIX)
                 if (source.isFile && !force.get()) {
                     val expected = source.readText().trim()
@@ -75,6 +78,7 @@ abstract class UploadUpdateJson : SftpTask() {
                         throw GradleException("$target changed on the server since it was read. Run generateUpdateJson again, or pass -Pforce")
                     }
                 }
+
                 if (dryRun.get()) {
                     logger.lifecycle("Would upload ${file.name} -> $target")
                 } else {

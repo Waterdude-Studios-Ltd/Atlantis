@@ -210,9 +210,11 @@ public class Layout<P extends Page> {
         for (var action : DEFAULT_ACTIONS.values()) {
             this.actions.putIfAbsent(action.key, new Action<>(action.key, action.sync, action.action::accept));
         }
+
         for (var action : actions) {
             this.actions.put(action.key, action);
         }
+
         return this;
     }
 
@@ -227,6 +229,7 @@ public class Layout<P extends Page> {
         copy.slotRanges = new ArrayList<>(this.slotRanges);
         copy.items = new ArrayList<>(this.items);
         copy.actions.putAll(this.actions);
+
         return copy;
     }
 
@@ -284,6 +287,7 @@ public class Layout<P extends Page> {
         if (data == null) {
             return;
         }
+
         this.data.set(ordinal, mutator.apply(data));
     }
 
@@ -303,15 +307,18 @@ public class Layout<P extends Page> {
         for (var lore : data.lore) {
             builder.loreLine(lore.format(args));
         }
+
         if (!data.action.equals(ActionKey.NONE)) {
             var action = this.actions.getOrDefault(data.action, null);
             if (action != null) {
                 if (action.sync) {
                     builder.sync().singlePress();
                 }
+
                 builder.onClick((BiConsumer<Page, Click>) action.action);
             }
         }
+
         return builder;
     }
 
@@ -528,9 +535,11 @@ public class Layout<P extends Page> {
             if (this == o) {
                 return true;
             }
+
             if (!(o instanceof ActionKey(ResourceLocation otherKey))) {
                 return false;
             }
+
             return this.key.equals(otherKey);
         }
 
@@ -576,6 +585,7 @@ public class Layout<P extends Page> {
             for (var e : data) {
                 dataArray[i++] = context.deserialize(e, Data.class);
             }
+
             var def = Layout.of(rows, title, dataArray);
             if (object.has("lists")) {
                 List<List<Integer>> lists = JsonUtils.deserializeList(object.getAsJsonArray("lists"), e -> context.deserialize(e, NumberListTypeAdapter.INTEGER.type()));
@@ -583,6 +593,7 @@ public class Layout<P extends Page> {
                     def.withSlotRange(new CompactJsonArrayList<>(list));
                 }
             }
+
             return def;
         }
 
@@ -603,8 +614,10 @@ public class Layout<P extends Page> {
             for (var data : src.data()) {
                 array.add(context.serialize(data));
             }
+
             object.add("data", array);
             object.add("lists", JsonUtils.serializeList(src.slotRanges(), list -> context.serialize(list, NumberListTypeAdapter.INTEGER.type())));
+
             return object;
         }
     }
@@ -762,6 +775,7 @@ public class Layout<P extends Page> {
                 for (var line : src.lore) {
                     lore.add(context.serialize(line));
                 }
+
                 object.add("lore", lore);
                 return object;
             }

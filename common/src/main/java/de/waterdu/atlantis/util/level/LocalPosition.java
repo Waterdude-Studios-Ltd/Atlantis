@@ -388,9 +388,11 @@ public class LocalPosition extends Vec3 {
         if (this == object) {
             return true;
         }
+
         if (!(object instanceof LocalPosition pos)) {
             return false;
         }
+
         return this.x() == pos.x() && this.y() == pos.y() && this.z() == pos.z() && this.xRot() == pos.xRot() && this.yRot() == pos.yRot();
     }
 
@@ -433,9 +435,11 @@ public class LocalPosition extends Vec3 {
             if (object.has("xRot")) {
                 position.rotation[0] = object.get("xRot").getAsFloat();
             }
+
             if (object.has("yRot")) {
                 position.rotation[1] = object.get("yRot").getAsFloat();
             }
+
             return position;
         }
 
@@ -454,10 +458,12 @@ public class LocalPosition extends Vec3 {
             object.addProperty("x", src.x);
             object.addProperty("y", src.y);
             object.addProperty("z", src.z);
+
             if (src.hasRotation()) {
                 object.addProperty("xRot", src.rotation[0]);
                 object.addProperty("yRot", src.rotation[1]);
             }
+
             return object;
         }
     }

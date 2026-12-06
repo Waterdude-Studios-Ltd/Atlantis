@@ -946,6 +946,7 @@ public final class ItemUtilsGameTest {
         var at = helper.absoluteVec(Vec3.atBottomCenterOf(INSIDE));
         player.moveTo(at.x, at.y, at.z);
         player.getAbilities().instabuild = false;
+
         return player;
     }
 

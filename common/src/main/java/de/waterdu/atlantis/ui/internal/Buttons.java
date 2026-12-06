@@ -49,9 +49,11 @@ public class Buttons {
         this.initialGroupCount = Math.max(1, groups);
         this.player = PlayerReference.get(player);
         this.groups = new Int2ObjectOpenHashMap<>(this.initialGroupCount);
+
         for (var group = 0; group < this.initialGroupCount; group++) {
             this.groups.put(group, new ButtonPageGroup(group, this.initialSize, this.player, this.options));
         }
+
         this.baseGroup = this.group(0);
         this.emptyButtons = ArrayUtils.arrayOf(Button.class, this.initialSize + Inventory.INVENTORY_SIZE, Button::emptyButton);
     }
@@ -181,6 +183,7 @@ public class Buttons {
             }
             return counter + 1;
         });
+
         for (var button : visible) {
             for (var task : List.copyOf(button.updateTasks())) {
                 task.invokeOnce(button, tick);
@@ -208,18 +211,22 @@ public class Buttons {
             if (button == null || button.isEmpty()) {
                 continue;
             }
+
             if (!button.isLowPriority()) {
                 emptyButton.markDirty();
                 return button;
             }
+
             if (lowPriority == null) {
                 lowPriority = button;
             }
         }
+
         if (lowPriority != null) {
             emptyButton.markDirty();
             return lowPriority;
         }
+
         return emptyButton;
     }
 
@@ -383,7 +390,9 @@ public class Buttons {
             if (group.group != otherGroup.group) {
                 continue;
             }
+
             group.setCurrentPage(Math.min(otherGroup.currentPage, group.pageCount() - 1));
+
             for (var pageId = 0; pageId < Math.min(group.pageCount(), otherGroup.pageCount()); pageId++) {
                 var page = group.page(pageId);
                 var otherPage = otherGroup.page(pageId);
@@ -695,9 +704,11 @@ public class Buttons {
             for (var index = 0; index < this.inventory.length; index++) {
                 this.inventory[index] = Button.emptyButton(index, page);
             }
+
             if (this.inventory.length == 0 || group.group != 0 || options.isInventoryHidden() || player == null) {
                 return;
             }
+
             player.entity().ifPresent(entity -> {
                 var i = 0;
                 for (var stack : entity.getInventory().items) {
@@ -711,6 +722,7 @@ public class Buttons {
                                 .lowPriority()
                                 .build();
                     }
+
                     i++;
                 }
             });
@@ -728,9 +740,11 @@ public class Buttons {
             for (var button : this.container) {
                 counter = forEach.accept(counter, button, group, this.page);
             }
+
             for (var button : this.inventory) {
                 counter = forEach.accept(counter, button, group, this.page);
             }
+
             return counter;
         }
 

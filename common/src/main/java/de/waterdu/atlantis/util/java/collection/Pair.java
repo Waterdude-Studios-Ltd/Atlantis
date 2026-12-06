@@ -116,9 +116,11 @@ public class Pair<A, B> {
         if (this == obj) {
             return true;
         }
+
         if (!(obj instanceof Pair<?, ?> other)) {
             return false;
         }
+
         return Objects.equals(this.a, other.a) && Objects.equals(this.b, other.b);
     }
 

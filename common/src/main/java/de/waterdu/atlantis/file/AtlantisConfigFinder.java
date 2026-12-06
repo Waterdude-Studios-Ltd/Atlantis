@@ -224,6 +224,7 @@ public final class AtlantisConfigFinder {
         if (found.stream().anyMatch(instance -> instance.clazz() == clazz)) {
             return;
         }
+
         try {
             found.add(
                     new ConfigurationInstance<>(properties.order(), properties.path(), clazz, storageSupplier, properties.force(), properties.i18n(), properties.aon())
@@ -245,10 +246,12 @@ public final class AtlantisConfigFinder {
         if (atlantis != null) {
             AtlantisConfigFinder.init0(Atlantis.ID, atlantis);
         }
+
         if (all) {
             for (var entry : AtlantisConfigFinder.INSTANCES.entrySet()) {
                 AtlantisConfigFinder.init0(entry.getKey(), entry.getValue());
             }
+
             AtlantisConfigFinder.gc();
         }
     }
@@ -261,9 +264,11 @@ public final class AtlantisConfigFinder {
      */
     private static void init0(String modId, List<ConfigurationInstance<? extends Configuration>> instances) {
         instances.sort(Comparator.comparingInt(instance -> instance.order.ordinal()));
+
         for (var instance : instances) {
             AtlantisConfig.register(modId, instance.path, instance.clazz, instance.instance, instance.storage.get(), instance.force, instance.i18n, instance.aon, instance.order);
         }
+
         AtlantisConfig.postRegistration(modId);
     }
 
@@ -283,11 +288,13 @@ public final class AtlantisConfigFinder {
             if (!Configuration.class.isAssignableFrom(clazz)) {
                 continue;
             }
+
             for (var type : ANNOTATIONS) {
                 var annotation = clazz.getAnnotation(type);
                 if (annotation == null) {
                     continue;
                 }
+
                 var mod = AtlantisConfigFinder.modOf(annotation);
                 var found = INSTANCES.get(mod);
                 var sizeBefore = found == null ? 0 : found.size();
@@ -298,9 +305,11 @@ public final class AtlantisConfigFinder {
                     if (backup != list) {
                         backup.add(list.getLast());
                     }
+
                     registered.add(clazz);
                     count++;
                 }
+
                 break;
             }
         }
@@ -332,6 +341,7 @@ public final class AtlantisConfigFinder {
             } else {
                 INSTANCES.put(mod, found);
             }
+
             if (owned.isEmpty()) {
                 continue;
             }
@@ -376,6 +386,7 @@ public final class AtlantisConfigFinder {
                 inUse.add(config.storage());
             }
         }
+
         var destructed = Collections.newSetFromMap(new IdentityHashMap<Storage, Boolean>());
         for (var config : removed) {
             if (!inUse.contains(config.storage()) && destructed.add(config.storage())) {
@@ -424,6 +435,7 @@ public final class AtlantisConfigFinder {
                 TridentLogger.error("Cannot save " + config.name() + " of Tine " + tineId, e);
             }
         }
+
         var allSaves = CompletableFuture.allOf(saves.toArray(CompletableFuture[]::new));
         var finished = false;
         try {
@@ -450,6 +462,7 @@ public final class AtlantisConfigFinder {
         AtlantisConfig.allInstances().stream()
                 .filter(parent -> parent.configs.isEmpty())
                 .forEach(parent -> parent.ready.set(false));
+
         return removed.size();
     }
 
@@ -468,6 +481,7 @@ public final class AtlantisConfigFinder {
                 }
             }
         }
+
         for (var entry : INSTANCES.entrySet()) {
             for (var instance : entry.getValue()) {
                 if (AtlantisConfigFinder.isOwnedBy(tineId, entry.getKey(), instance.clazz)) {
@@ -475,6 +489,7 @@ public final class AtlantisConfigFinder {
                 }
             }
         }
+
         return count;
     }
 
@@ -503,10 +518,12 @@ public final class AtlantisConfigFinder {
         if (mod.equals(tineId)) {
             return true;
         }
+
         var registered = TINE_CLASSES.get(tineId);
         if (registered != null && registered.contains(clazz)) {
             return true;
         }
+
         return TineOwnership.ownerOf(clazz).map(tineId::equals).orElse(false);
     }
 

@@ -1472,6 +1472,7 @@ public final class FakePokemonDelegate implements PokemonDelegate {
             tag.putUUID("uuid", this.uuid());
             tag.putString("species", this.species.name());
             tag.putBoolean("shiny", this.shiny);
+
             return tag;
         }
 
@@ -1487,6 +1488,7 @@ public final class FakePokemonDelegate implements PokemonDelegate {
             json.addProperty("uuid", this.uuid().toString());
             json.addProperty("species", this.species.name());
             json.addProperty("shiny", this.shiny);
+
             return json;
         }
     }

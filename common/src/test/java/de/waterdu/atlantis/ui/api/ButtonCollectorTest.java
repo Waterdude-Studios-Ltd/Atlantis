@@ -33,6 +33,7 @@ class ButtonCollectorTest {
         for (var i = 0; i < 400; i++) {
             expected.add(Button.builder().index(i).build());
         }
+
         for (var button : expected) {
             threads.submit(() -> {
                 start.await();
@@ -40,6 +41,7 @@ class ButtonCollectorTest {
                 return null;
             });
         }
+
         start.countDown();
         threads.shutdown();
         assertThat(threads.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
@@ -58,6 +60,7 @@ class ButtonCollectorTest {
         collector.collectLater(() -> {
             throw new IllegalStateException("expected by the test");
         });
+
         var later = Button.builder().index(1).build();
         collector.collectLater(() -> later);
         collector.collectLater(() -> later);

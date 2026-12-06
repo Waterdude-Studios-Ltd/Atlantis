@@ -31,9 +31,11 @@ class TextUtilsTest {
         if (!own.getString().isEmpty()) {
             segments.add(own);
         }
+
         for (var sibling : component.getSiblings()) {
             segments.addAll(segments(sibling));
         }
+
         return segments;
     }
 
@@ -135,6 +137,7 @@ class TextUtilsTest {
             assertThat(colour(segments.getFirst())).isEqualTo(0xFF0000);
             assertThat(colour(segments.getLast())).isEqualTo(0x0000FF);
         }
+
         var odd = segments(TextUtils.colorize("&#@FF0000-00FF00-0000FFABCDE"));
         assertThat(colour(odd.get(2))).isEqualTo(0x00FF00);
     }

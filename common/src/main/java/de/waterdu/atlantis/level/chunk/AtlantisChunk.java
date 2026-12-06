@@ -85,6 +85,7 @@ public final class AtlantisChunk {
         if (changed) {
             chunks.save();
         }
+
         return result;
     }
 
@@ -129,10 +130,13 @@ public final class AtlantisChunk {
         if (stored || forced) {
             this.unload();
         }
+
         task.run();
+
         if (forced) {
             this.load();
         }
+
         if (stored) {
             chunks.addChunk(this, permanent);
         }
@@ -246,9 +250,11 @@ public final class AtlantisChunk {
         if (this == obj) {
             return true;
         }
+
         if (!(obj instanceof AtlantisChunk other)) {
             return false;
         }
+
         return this.modId.equals(other.modId) && this.owner.equals(other.owner) &&  this.level.equals(other.level) && this.x == other.x && this.z == other.z;
     }
 

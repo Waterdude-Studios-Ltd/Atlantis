@@ -100,20 +100,24 @@ final class LevelCopier {
         if (includeData) {
             folders.add(DATA);
         }
+
         for (var folder : folders) {
             var from = source.resolve(folder);
             if (!Files.isDirectory(from)) {
                 continue;
             }
+
             try (var walk = Files.walk(from)) {
                 for (var path : walk.toList()) {
                     if (Files.isSymbolicLink(path)) {
                         continue;
                     }
+
                     var relative = source.relativize(path);
                     if (relative.equals(Path.of(DATA, FORCED_CHUNKS))) {
                         continue;
                     }
+
                     var target = staging.resolve(relative.toString());
                     if (Files.isDirectory(path)) {
                         Files.createDirectories(target);
@@ -124,6 +128,7 @@ final class LevelCopier {
                 }
             }
         }
+
         var manifest = source.resolve(MANIFEST);
         if (Files.isRegularFile(manifest) && !Files.isSymbolicLink(manifest)) {
             Files.copy(manifest, staging.resolve(MANIFEST));
@@ -149,9 +154,11 @@ final class LevelCopier {
                 }
             }
         }
+
         if (unsafe) {
             throw new RuntimeLevelException(RuntimeLevelException.Reason.ARCHIVE_INVALID, "The archive has an entry with a name that is not safe: " + name);
         }
+
         return trimmed;
     }
 
@@ -177,15 +184,18 @@ final class LevelCopier {
             } else if (segments.length == 2 && segments[1].equals("level.dat")) {
                 worldRoots.add(segments[0] + "/");
             }
+
             if (segments[0].equals("region")) {
                 regionRoots.add("");
             } else if (segments.length > 1 && segments[1].equals("region")) {
                 regionRoots.add(segments[0] + "/");
             }
         }
+
         if (worldRoots.size() > 1) {
             throw new RuntimeLevelException(RuntimeLevelException.Reason.ARCHIVE_INVALID, "The archive has more than one level.dat: " + worldRoots);
         }
+
         if (worldRoots.size() == 1) {
             var root = worldRoots.iterator().next();
             var prefix = root + LevelCopier.worldSaveFolder(dimension);
@@ -194,15 +204,18 @@ final class LevelCopier {
             }
             return new Layout(true, prefix);
         }
+
         if (regionRoots.size() > 1) {
             throw new RuntimeLevelException(RuntimeLevelException.Reason.ARCHIVE_INVALID, "The archive has more than one region folder: " + regionRoots);
         }
+
         if (regionRoots.size() == 1) {
             if (dimension != null) {
                 AtlantisLogger.warn("The archive is a single dimension folder, so the dimension {} is ignored", dimension);
             }
             return new Layout(false, regionRoots.iterator().next());
         }
+
         throw new RuntimeLevelException(RuntimeLevelException.Reason.ARCHIVE_INVALID, "The archive has neither a level.dat nor a region folder");
     }
 
@@ -217,19 +230,24 @@ final class LevelCopier {
         if (dimension == null) {
             return "";
         }
+
         var location = ResourceLocation.tryParse(dimension.toLowerCase(Locale.ROOT));
         if (location == null) {
             throw new RuntimeLevelException(RuntimeLevelException.Reason.SOURCE_INVALID, "The dimension " + dimension + " is not a valid id");
         }
+
         if (location.equals(Level.OVERWORLD.location())) {
             return "";
         }
+
         if (location.equals(Level.NETHER.location())) {
             return "DIM-1/";
         }
+
         if (location.equals(Level.END.location())) {
             return "DIM1/";
         }
+
         return "dimensions/" + location.getNamespace() + "/" + location.getPath() + "/";
     }
 
@@ -251,15 +269,18 @@ final class LevelCopier {
             if (zip.size() > limits.maxEntries()) {
                 throw new RuntimeLevelException(RuntimeLevelException.Reason.ARCHIVE_INVALID, "The archive has " + zip.size() + " entries, more than the limit of " + limits.maxEntries());
             }
+
             var names = new ArrayList<String>();
             for (var entries = zip.entries(); entries.hasMoreElements(); ) {
                 names.add(LevelCopier.normalize(entries.nextElement().getName()));
             }
+
             var layout = LevelCopier.detectLayout(names, dimension);
             var folders = new ArrayList<>(FOLDERS);
             if (includeData) {
                 folders.add(DATA);
             }
+
             Files.createDirectories(staging);
             var root = staging.toAbsolutePath().normalize();
             var written = 0L;
@@ -270,21 +291,26 @@ final class LevelCopier {
                 if (!name.startsWith(layout.prefix()) || name.length() == layout.prefix().length()) {
                     continue;
                 }
+
                 var relative = name.substring(layout.prefix().length());
                 var top = relative.split("/")[0];
                 var selected = (folders.contains(top) && !relative.equals(DATA + "/" + FORCED_CHUNKS)) || relative.equals(MANIFEST);
                 if (!selected) {
                     continue;
                 }
+
                 var target = root.resolve(relative).normalize();
                 if (!target.startsWith(root) || target.equals(root)) {
                     throw new RuntimeLevelException(RuntimeLevelException.Reason.ARCHIVE_INVALID, "The archive entry " + entry.getName() + " points outside the level folder");
                 }
+
                 if (entry.isDirectory()) {
                     Files.createDirectories(target);
                     continue;
                 }
+
                 Files.createDirectories(target.getParent());
+
                 try (InputStream in = zip.getInputStream(entry); OutputStream out = Files.newOutputStream(target)) {
                     int read;
                     while ((read = in.read(buffer)) != -1) {
@@ -292,6 +318,7 @@ final class LevelCopier {
                         if (written > limits.maxBytes()) {
                             throw new RuntimeLevelException(RuntimeLevelException.Reason.ARCHIVE_INVALID, "The archive extracts to more than the limit of " + limits.maxBytes() + " bytes");
                         }
+
                         out.write(buffer, 0, read);
                     }
                 }
@@ -319,28 +346,35 @@ final class LevelCopier {
             if (manifest.has("data_version") && manifest.get("data_version").getAsInt() > current) {
                 throw new RuntimeLevelException(RuntimeLevelException.Reason.DATA_VERSION_NEWER, source + " was saved by a newer game (data version " + manifest.get("data_version").getAsInt() + ", this game " + current + ")");
             }
+
             if (manifest.has("min_y") && manifest.has("height") && (manifest.get("min_y").getAsInt() != minY || manifest.get("height").getAsInt() != height) && !allowHeightMismatch) {
                 throw new RuntimeLevelException(RuntimeLevelException.Reason.HEIGHT_MISMATCH, source + " has the height " + manifest.get("min_y").getAsInt() + " to " + (manifest.get("min_y").getAsInt() + manifest.get("height").getAsInt() - 1) + ", but the dimension type has " + minY + " to " + (minY + height - 1));
             }
         }
+
         var sample = LevelCopier.sample(staging.resolve("region"));
         if (sample == null) {
             AtlantisLogger.warn("{} has no chunks to check", source);
             return;
         }
+
         if (sample.maxDataVersion() > current) {
             throw new RuntimeLevelException(RuntimeLevelException.Reason.DATA_VERSION_NEWER, source + " was saved by a newer game (data version " + sample.maxDataVersion() + ", this game " + current + ")");
         }
+
         if (sample.minDataVersion() < FIRST_DATA_VERSION_WITH_NEW_HEIGHT) {
             AtlantisLogger.warn("{} has chunks from before Minecraft 1.18. Their height cannot be checked, and the game upgrades them when they load.", source);
             return;
         }
+
         if (sample.minDataVersion() < current) {
             AtlantisLogger.info("{} has chunks from an older game. The game upgrades them when they load, which is slower.", source);
         }
+
         if (sample.minBlockSection() == null || sample.maxBlockSection() == null) {
             return;
         }
+
         var minSection = minY >> 4;
         var maxSection = (minY + height - 1) >> 4;
         if ((sample.minBlockSection() < minSection || sample.maxBlockSection() > maxSection) && !allowHeightMismatch) {
@@ -361,6 +395,7 @@ final class LevelCopier {
         if (!Files.isRegularFile(file)) {
             return null;
         }
+
         try {
             return JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8)).getAsJsonObject();
         } catch (JsonParseException | IllegalStateException e) {
@@ -379,6 +414,7 @@ final class LevelCopier {
         if (chunk.contains("Level", Tag.TAG_COMPOUND)) {
             return true;
         }
+
         var status = chunk.getString("Status");
         return status.equals("minecraft:full") || status.equals("full");
     }
@@ -395,10 +431,12 @@ final class LevelCopier {
         if (!Files.isDirectory(regionFolder)) {
             return null;
         }
+
         List<Path> files;
         try (var list = Files.list(regionFolder)) {
             files = list.filter(path -> REGION_FILE.matcher(path.getFileName().toString()).matches()).sorted(Comparator.comparing(Path::toString)).toList();
         }
+
         var chunks = 0;
         var minVersion = Integer.MAX_VALUE;
         var maxVersion = Integer.MIN_VALUE;
@@ -410,6 +448,7 @@ final class LevelCopier {
             if (!matcher.matches()) {
                 continue;
             }
+
             var regionX = Integer.parseInt(matcher.group(1));
             var regionZ = Integer.parseInt(matcher.group(2));
             try (var region = new RegionFile(info, file, regionFolder, false)) {
@@ -418,18 +457,22 @@ final class LevelCopier {
                     if (!region.doesChunkExist(pos)) {
                         continue;
                     }
+
                     try (var in = region.getChunkDataInputStream(pos)) {
                         if (in == null) {
                             continue;
                         }
+
                         var tag = NbtIo.read(in);
                         if (!LevelCopier.isFullOrOld(tag)) {
                             continue;
                         }
+
                         chunks++;
                         var version = tag.getInt("DataVersion");
                         minVersion = Math.min(minVersion, version);
                         maxVersion = Math.max(maxVersion, version);
+
                         for (var section : LevelCopier.blockSections(tag)) {
                             minSection = minSection == null ? section : Math.min(minSection, section);
                             maxSection = maxSection == null ? section : Math.max(maxSection, section);
@@ -437,10 +480,12 @@ final class LevelCopier {
                     }
                 }
             }
+
             if (chunks >= SAMPLE_CHUNKS) {
                 break;
             }
         }
+
         return chunks == 0 ? null : new Sample(chunks, minVersion, maxVersion, minSection, maxSection);
     }
 
@@ -458,6 +503,7 @@ final class LevelCopier {
             if (!section.contains("block_states", Tag.TAG_COMPOUND)) {
                 continue;
             }
+
             var palette = section.getCompound("block_states").getList("palette", Tag.TAG_COMPOUND);
             var onlyAir = true;
             for (var j = 0; j < palette.size(); j++) {
@@ -466,6 +512,7 @@ final class LevelCopier {
                     break;
                 }
             }
+
             if (!onlyAir) {
                 result.add((int) section.getByte("Y"));
             }

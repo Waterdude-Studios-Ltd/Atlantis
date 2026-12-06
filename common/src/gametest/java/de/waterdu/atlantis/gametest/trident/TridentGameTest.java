@@ -42,6 +42,7 @@ public final class TridentGameTest {
             helper.assertTrue(result.success(), "the reinit failed: " + result.messages());
             fixture.assertRunning(1);
         });
+
         fixture.unload(sequence).thenExecute(fixture::deleteJar).thenSucceed();
     }
 
@@ -73,6 +74,7 @@ public final class TridentGameTest {
                 helper.assertValueEqual(Trident.container(TridentFixture.ID).orElseThrow().metadata().version(), "1.0.0", "version in tine.json");
             }
         });
+
         fixture.unload(sequence).thenExecute(fixture::deleteJar).thenSucceed();
     }
 
@@ -103,6 +105,7 @@ public final class TridentGameTest {
                 helper.assertValueEqual(Trident.container(TridentFixture.ID).orElseThrow().metadata().version(), "1.0.0", "version in tine.json");
             }
         });
+
         fixture.unload(sequence).thenExecute(fixture::deleteJar).thenSucceed();
     }
 
@@ -121,6 +124,7 @@ public final class TridentGameTest {
             helper.assertTrue(Mods.modLoader().isModLoaded(TridentFixture.ID), "the loader does not report the loaded fixture Tine");
             helper.assertTrue(fixture.commandNode().isPresent(), "/" + TridentFixture.COMMAND + " is not registered");
         });
+
         fixture.unload(sequence).thenExecute(() -> {
             fixture.assertGone();
             fixture.deleteJar();
@@ -164,11 +168,13 @@ public final class TridentGameTest {
             helper.assertValueEqual(PageRegistry.get(key).map(Class::getName).orElse(null), "de.waterdu.tridentfixture.TridentFixturePage", "page class");
             cached.set(keys);
         });
+
         fixture.change(sequence, "reinit", () -> TineReloader.reinit(TridentFixture.ID, false), result -> {
             helper.assertTrue(result.success(), "the reinit failed: " + result.messages());
             helper.assertTrue(PageRegistry.keys() != cached.get(), "the cache was not cleared by the reinit");
             helper.assertTrue(PageRegistry.keys().contains(key), "the page is not registered after the reinit");
         });
+
         fixture.unload(sequence).thenExecute(() -> {
             helper.assertFalse(PageRegistry.keys().contains(key), "the page is still registered after the unload");
             helper.assertTrue(PageRegistry.get(key).isEmpty(), "the page class is still found after the unload");

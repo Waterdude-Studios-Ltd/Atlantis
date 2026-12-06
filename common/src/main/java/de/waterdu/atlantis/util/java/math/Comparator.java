@@ -80,6 +80,7 @@ public class Comparator {
         if (value != null) {
             return value;
         }
+
         try {
             return Double.parseDouble(this.values[index]);
         } catch (NumberFormatException e) {

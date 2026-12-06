@@ -166,8 +166,10 @@ class LeaderboardTest {
             if (size < last) {
                 shrank.set(true);
             }
+
             last = size;
         }
+
         updater.join();
         leaderboard.recalculate(false).get(5, TimeUnit.SECONDS);
 

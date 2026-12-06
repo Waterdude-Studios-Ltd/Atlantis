@@ -147,11 +147,13 @@ public final class LevelUtilsGameTest {
 
         helper.assertTrue(fromString.get() == level, "get() is not the overworld");
         helper.assertTrue(fromString.key().equals(Level.OVERWORLD), "key()");
+
         for (var variant : variants) {
             helper.assertValueEqual(variant, fromString, "equality of " + variant);
             helper.assertValueEqual(variant.hashCode(), fromString.hashCode(), "hash code of " + variant);
             helper.assertTrue(variant.get() == level, variant + " does not resolve to the overworld");
         }
+
         helper.assertTrue(fromString.matches(level), "matches(Level)");
         helper.assertTrue(fromString.matches(Level.OVERWORLD), "matches(ResourceKey)");
         helper.assertTrue(fromString.matches(Level.OVERWORLD.location()), "matches(ResourceLocation)");
@@ -349,11 +351,13 @@ public final class LevelUtilsGameTest {
 
         var packets = particlesAt(player, at);
         helper.assertValueEqual(packets.size(), 3, "particle packets");
+
         for (var packet : packets) {
             helper.assertTrue(packet.getParticle().getType() == ParticleTypes.FLAME, "particle type");
             helper.assertValueEqual(packet.getCount(), 1, "count per packet");
             helper.assertValueEqual(packet.getMaxSpeed(), 0.25F, "speed");
         }
+
         helper.succeed();
     }
 
@@ -375,12 +379,14 @@ public final class LevelUtilsGameTest {
 
         var packets = particlesAt(player, at);
         helper.assertValueEqual(packets.size(), 2, "particle packets");
+
         for (var packet : packets) {
             helper.assertValueEqual(packet.getCount(), 0, "count per packet");
             helper.assertValueEqual(packet.getXDist(), 0.25F, "x motion");
             helper.assertValueEqual(packet.getYDist(), 0.5F, "y motion");
             helper.assertValueEqual(packet.getZDist(), 0.75F, "z motion");
         }
+
         helper.succeed();
     }
 
@@ -649,6 +655,7 @@ public final class LevelUtilsGameTest {
         var at = helper.absoluteVec(new Vec3(2.5, 2, 2.5));
         player.teleportTo(helper.getLevel(), at.x, at.y, at.z, 0F, 0F);
         GameTestConnections.sent(player);
+
         return player;
     }
 

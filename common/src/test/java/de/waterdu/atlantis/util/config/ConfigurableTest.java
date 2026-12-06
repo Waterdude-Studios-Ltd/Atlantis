@@ -146,6 +146,7 @@ class ConfigurableTest {
             calls.incrementAndGet();
             return json.getAsString().toUpperCase();
         }, (src, context) -> new JsonPrimitive(src.toLowerCase()));
+
         var gson = builder.create();
 
         Configurable<String> parsed = gson.fromJson("\"value\"", configurableOf(String.class));

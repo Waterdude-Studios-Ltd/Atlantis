@@ -108,11 +108,13 @@ public class PixelmonPokemonSpec extends UPokemonSpec<PokemonSpecification, Pixe
         if (spec == null) {
             return 0;
         }
+
         try {
             return ((List<?>) REQUIREMENTS_FIELD.get(spec)).size();
         } catch (IllegalAccessException __) {
             /* unreachable */
         }
+
         return -1;
     }
 

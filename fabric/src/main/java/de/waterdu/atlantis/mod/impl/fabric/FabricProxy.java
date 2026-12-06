@@ -64,6 +64,7 @@ public class FabricProxy extends FabricTridentHost implements ModLoaderDelegate 
             this.onServerStarting();
             Permissions.buildNodes(__ -> {});
         });
+
         ServerLifecycleEvents.SERVER_STARTED.register(__ -> this.onServerStarted());
         ServerLifecycleEvents.SERVER_STOPPING.register(__ -> this.onServerStopping());
         ServerLifecycleEvents.SERVER_STOPPED.register(__ -> {
@@ -145,6 +146,7 @@ public class FabricProxy extends FabricTridentHost implements ModLoaderDelegate 
             if (FabricTridentHost.isBuiltin(mod) || mod.getMetadata().containsCustomValue(LOOM_GENERATED)) {
                 continue;
             }
+
             for (var root : mod.getRootPaths()) {
                 if (root.getFileSystem() == FileSystems.getDefault()) {
                     paths.add(root);
@@ -152,6 +154,7 @@ public class FabricProxy extends FabricTridentHost implements ModLoaderDelegate 
                     nestedRoots.add(root);
                 }
             }
+
             if (mod.getOrigin().getKind() == ModOrigin.Kind.PATH) {
                 paths.addAll(mod.getOrigin().getPaths());
             }
@@ -169,6 +172,7 @@ public class FabricProxy extends FabricTridentHost implements ModLoaderDelegate 
                 classes.put(annotation, new ArrayList<>(scan.getClassesWithAnnotation(annotation.getName()).getNames()));
             }
         }
+
         if (!nestedRoots.isEmpty()) {
             AnnotationScanner.scan(nestedRoots, annotations).forEach((annotation, names) -> {
                 var found = classes.computeIfAbsent(annotation, __ -> new ArrayList<>());
@@ -179,6 +183,7 @@ public class FabricProxy extends FabricTridentHost implements ModLoaderDelegate 
                 }
             });
         }
+
         return classes;
     }
 

@@ -54,6 +54,7 @@ final class TineMixins {
             if (!existing.containsKey(entry.getKey())) {
                 return false;
             }
+
             TridentLogger.error("Skipping mixin config {} of Tine {}, the mod {} already registers a mixin config with that name", entry.getKey(), entry.getValue(), existing.get(entry.getKey()));
             return true;
         });
@@ -121,6 +122,7 @@ final class TineMixins {
                 if (name != null) {
                     found.add(name);
                 }
+
                 TridentLogger.error("Failed to decorate the mixin config " + (name == null ? "of a Mixin handle" : name + " of Tine " + owners.get(name)), e);
             }
         }

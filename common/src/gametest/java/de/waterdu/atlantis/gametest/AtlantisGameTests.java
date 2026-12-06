@@ -89,9 +89,11 @@ public final class AtlantisGameTests {
         var functions = new ArrayList<TestFunction>();
         var classes = new ArrayList<Class<?>>(TEST_CLASSES);
         classes.addAll(List.of(loaderClasses));
+
         for (var testClass : classes) {
             var methods = new ArrayList<>(List.of(testClass.getDeclaredMethods()));
             methods.sort(Comparator.comparing(Method::getName));
+
             for (var method : methods) {
                 var test = method.getAnnotation(AtlantisGameTest.class);
                 if (test != null) {
@@ -99,6 +101,7 @@ public final class AtlantisGameTests {
                 }
             }
         }
+
         return functions;
     }
 
@@ -116,6 +119,7 @@ public final class AtlantisGameTests {
         if (!Modifier.isStatic(method.getModifiers()) || method.getParameterCount() != 1 || method.getParameterTypes()[0] != GameTestHelper.class) {
             throw new IllegalStateException("@AtlantisGameTest method " + testClass.getName() + "#" + method.getName() + " must be static and take only a GameTestHelper");
         }
+
         method.setAccessible(true);
         var name = (testClass.getSimpleName() + "." + method.getName()).toLowerCase(Locale.ROOT);
         return new TestFunction(
@@ -148,9 +152,11 @@ public final class AtlantisGameTests {
             if (e.getCause() instanceof RuntimeException runtime) {
                 throw runtime;
             }
+
             if (e.getCause() instanceof Error error) {
                 throw error;
             }
+
             throw new RuntimeException(e.getCause());
         } catch (IllegalAccessException e) {
             throw new IllegalStateException(e);

@@ -112,9 +112,11 @@ public class Message {
         if (withArticle && !this.article.isEmpty()) {
             result = this.message.prepend("").prepend(this.article);
         }
+
         if (withPlural && !this.plural.isEmpty()) {
             result = result.append(this.plural);
         }
+
         return TextUtils.format(result, args);
     }
 
@@ -138,14 +140,17 @@ public class Message {
             if (json.isJsonPrimitive()) {
                 return Message.of(Text.of(json.getAsString()));
             }
+
             var object = json.getAsJsonObject();
             var message = Message.of(Text.of(object.get("message").getAsString()));
             if (object.has("article")) {
                 message.article = object.get("article").getAsString();
             }
+
             if (object.has("plural")) {
                 message.plural = object.get("plural").getAsString();
             }
+
             return message;
         }
 
@@ -162,10 +167,12 @@ public class Message {
             if (src.article.isEmpty() && src.plural.isEmpty()) {
                 return new JsonPrimitive(src.message.get());
             }
+
             var object = new JsonObject();
             object.addProperty("message", src.message.get());
             object.addProperty("article", src.article);
             object.addProperty("plural", src.plural);
+
             return object;
         }
     }

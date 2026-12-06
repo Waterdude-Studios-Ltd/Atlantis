@@ -135,11 +135,14 @@ public final class RuntimeLevels {
             future.completeExceptionally(new RuntimeLevelException(RuntimeLevelException.Reason.SERVER_NOT_RUNNING, "No server runs"));
             return future;
         }
+
         CREATIONS.add(future);
         future.whenComplete((level, error) -> CREATIONS.remove(future));
+
         if (!RuntimeLevels.queue(server, () -> RuntimeLevels.beginCreate(server, spec, owner, tineOwner, future))) {
             future.completeExceptionally(new RuntimeLevelException(RuntimeLevelException.Reason.SERVER_STOPPING, "The server stops"));
         }
+
         return future;
     }
 
@@ -184,9 +187,11 @@ public final class RuntimeLevels {
             future.completeExceptionally(new RuntimeLevelException(RuntimeLevelException.Reason.SERVER_NOT_RUNNING, "No server runs"));
             return future;
         }
+
         if (!RuntimeLevels.queue(server, () -> RuntimeLevels.beginRemove(server, key, reason, options, future))) {
             future.completeExceptionally(new RuntimeLevelException(RuntimeLevelException.Reason.SERVER_STOPPING, "The server stops"));
         }
+
         return future;
     }
 
@@ -205,6 +210,7 @@ public final class RuntimeLevels {
             future.completeExceptionally(new RuntimeLevelException(RuntimeLevelException.Reason.SERVER_NOT_RUNNING, "No server runs"));
             return future;
         }
+
         var queued = RuntimeLevels.queue(server, () -> {
             var runtime = LEVELS.get(key);
             var level = runtime == null ? null : runtime.level();
@@ -213,6 +219,7 @@ public final class RuntimeLevels {
                 future.completeExceptionally(new RuntimeLevelException(runtime != null ? RuntimeLevelException.Reason.BUSY : RuntimeLevelException.Reason.NOT_RUNTIME, message));
                 return;
             }
+
             try {
                 future.complete(LevelEvacuator.evacuate(runtime, level, false));
             } catch (RuntimeException e) {
@@ -222,6 +229,7 @@ public final class RuntimeLevels {
         if (!queued) {
             future.completeExceptionally(new RuntimeLevelException(RuntimeLevelException.Reason.SERVER_STOPPING, "The server stops"));
         }
+
         return future;
     }
 
@@ -278,6 +286,7 @@ public final class RuntimeLevels {
         if (RuntimeLevels.acceptsPlayers(key)) {
             return transition;
         }
+
         var target = RuntimeLevels.refusedEntryTarget(key, player);
         return new DimensionTransition(target.level(), target.position(), Vec3.ZERO, target.yRot(), target.xRot(), transition.postDimensionTransition());
     }
@@ -295,6 +304,7 @@ public final class RuntimeLevels {
         if (RuntimeLevels.isRemovedLevel(player.getRespawnDimension())) {
             player.setRespawnPosition(Level.OVERWORLD, null, 0.0F, false, false);
         }
+
         var pending = RuntimeDimensionTypes.takePending(player.getUUID());
         if (pending != null && saved.isPresent()) {
             player.moveTo(pending.position(), pending.yRot(), pending.xRot());
@@ -302,19 +312,23 @@ public final class RuntimeLevels {
             changed.putString("Dimension", pending.target().location().toString());
             return Optional.of(changed);
         }
+
         if (saved.isEmpty() || !saved.get().contains("Dimension", Tag.TAG_STRING)) {
             return saved;
         }
+
         var location = ResourceLocation.tryParse(saved.get().getString("Dimension"));
         if (location == null || !RuntimeLevels.isRemovedLevel(ResourceKey.create(Registries.DIMENSION, location))) {
             return saved;
         }
+
         var target = LevelEvacuator.spawnTarget(player);
         player.moveTo(target.position(), target.yRot(), target.xRot());
         var changed = saved.get().copy();
         changed.putString("Dimension", Level.OVERWORLD.location().toString());
         changed.remove("RootVehicle");
         AtlantisLogger.info("{} logged out in the removed runtime level {} and logs in at the world spawn", player.getScoreboardName(), location);
+
         return Optional.of(changed);
     }
 
@@ -353,12 +367,14 @@ public final class RuntimeLevels {
         System.gc();
         var reachable = new ArrayList<String>();
         CLOSED.removeIf(reference -> reference.get() == null);
+
         for (var reference : CLOSED) {
             var level = reference.get();
             if (level != null) {
                 reachable.add(level.dimension().location().toString());
             }
         }
+
         return reachable;
     }
 
@@ -374,6 +390,7 @@ public final class RuntimeLevels {
         if (stopping || !server.isRunning()) {
             return false;
         }
+
         RuntimeLevels.betweenTicks(server, task);
         return true;
     }
@@ -423,19 +440,23 @@ public final class RuntimeLevels {
         var runtime = new RuntimeLevel(spec, owner, tineOwner);
         try {
             prepared = RuntimeLevels.snapshotLiveSource(server, spec, RuntimeLevels.validate(server, spec));
+
             if (LEVELS.putIfAbsent(spec.key(), runtime) != null) {
                 throw new RuntimeLevelException(RuntimeLevelException.Reason.BUSY, "Another operation for " + spec.key().location() + " is in progress");
             }
+
             RuntimeLevels.inheritStoredExpiry(runtime, prepared);
         } catch (RuntimeLevelException e) {
             AtlantisLogger.warn("Refused to create the runtime level {}: {} ({})", spec.key().location(), e.getMessage(), e.reason());
             future.completeExceptionally(e);
             return;
         }
+
         if (tineOwner != null) {
             TineContext.of(tineOwner).record(() -> RuntimeLevels.cancelForOwner(runtime));
             runtime.markTeardownRecorded();
         }
+
         CompletableFuture.runAsync(() -> RuntimeLevels.prepareFiles(server, runtime, prepared), IO).whenComplete((ignored, error) -> {
             if (error != null) {
                 var exception = RuntimeLevels.asException(error, RuntimeLevelException.Reason.IO_FAILED, "Cannot prepare the files of " + spec.key().location());
@@ -444,6 +465,7 @@ public final class RuntimeLevels {
                 }
                 return;
             }
+
             if (!RuntimeLevels.queue(server, () -> RuntimeLevels.load(server, runtime, prepared, future))) {
                 RuntimeLevels.failCreation(runtime, future, new RuntimeLevelException(RuntimeLevelException.Reason.SERVER_STOPPING, "The server stops"));
             }
@@ -487,11 +509,13 @@ public final class RuntimeLevels {
         if (!(spec.source() instanceof LevelSource.CopyLevel copy)) {
             return prepared;
         }
+
         var level = server.getLevel(copy.source());
         var copies = spec.storage() != StorageMode.PERSISTENT || !prepared.ownedFolder();
         if (level == null || !copies) {
             return prepared;
         }
+
         var sourceRuntime = LEVELS.get(copy.source());
         var folder = sourceRuntime != null && sourceRuntime.directory() != null ? sourceRuntime.directory() : server.storageSource.getDimensionPath(copy.source());
         try {
@@ -515,55 +539,71 @@ public final class RuntimeLevels {
         if (stopping) {
             throw new RuntimeLevelException(RuntimeLevelException.Reason.SERVER_STOPPING, "The server stops");
         }
+
         RuntimeLevels.checkKey(key);
+
         if (!Settings.get().isRuntimeLevelsEnabled()) {
             throw new RuntimeLevelException(RuntimeLevelException.Reason.DISABLED, "Runtime levels are turned off in the settings");
         }
+
         if (HybridLevels.isHybrid() && !HybridLevels.isSupportedHybrid()) {
             throw new RuntimeLevelException(RuntimeLevelException.Reason.HYBRID, "Runtime levels are only supported on the Arclight hybrid server");
         }
+
         if (spec.storage() == StorageMode.MEMORY) {
             if (spec.worldBorderSize() == null) {
                 throw new RuntimeLevelException(RuntimeLevelException.Reason.INVALID_SPEC, "An in-memory level needs a world border, so that its chunks fit in memory");
             }
+
             var cap = RuntimeLevels.chunkCap(spec);
             var estimate = MemoryLevels.estimateChunks(spec.worldBorderSize(), server.getPlayerList().getViewDistance());
             if (estimate > cap) {
                 throw new RuntimeLevelException(RuntimeLevelException.Reason.INVALID_SPEC, "The world border of " + spec.worldBorderSize() + " blocks and the view distance of " + server.getPlayerList().getViewDistance() + " chunks can load " + estimate + " chunks, more than the chunk cap of " + cap + ". Use a smaller border or a larger cap.");
             }
         }
+
         if (server.getLevel(key) != null) {
             throw new RuntimeLevelException(RuntimeLevelException.Reason.KEY_IN_USE, "A level with the key " + id + " exists");
         }
+
         var existing = LEVELS.get(key);
         if (existing != null) {
             throw new RuntimeLevelException(RuntimeLevelException.Reason.BUSY, "The runtime level " + id + " is " + existing.state());
         }
+
         if (AtlantisLevelStorage.instance().level(id) != null) {
             throw new RuntimeLevelException(RuntimeLevelException.Reason.KEY_IN_USE, "The startup level " + id + " in levels.json uses this key");
         }
+
         if (LEVELS.size() >= Settings.get().getRuntimeLevelsMax()) {
             throw new RuntimeLevelException(RuntimeLevelException.Reason.LIMIT_REACHED, "The maximum of " + Settings.get().getRuntimeLevelsMax() + " runtime levels is reached");
         }
+
         if (spec.source() instanceof LevelSource.CopyLevel copy) {
             RuntimeLevels.checkKey(copy.source());
+
             if (copy.source().equals(key)) {
                 throw new RuntimeLevelException(RuntimeLevelException.Reason.SOURCE_INVALID, "A level cannot be a copy of itself");
             }
+
             var sourceRuntime = LEVELS.get(copy.source());
             if (sourceRuntime != null && sourceRuntime.spec().storage() == StorageMode.MEMORY) {
                 throw new RuntimeLevelException(RuntimeLevelException.Reason.SOURCE_INVALID, "The runtime level " + copy.source().location() + " is kept in memory and has no files, so it cannot be copied");
             }
+
             if (sourceRuntime != null && sourceRuntime.state() != RuntimeLevelState.LIVE) {
                 throw new RuntimeLevelException(RuntimeLevelException.Reason.SOURCE_LOADED, "The runtime level " + copy.source().location() + " is " + sourceRuntime.state().name().toLowerCase(Locale.ROOT) + ", so it cannot be copied now");
             }
         }
+
         if (spec.storage() == StorageMode.PERSISTENT && !spec.source().isSerializable()) {
             throw new RuntimeLevelException(RuntimeLevelException.Reason.NOT_SERIALIZABLE, "A persistent level needs a registered chunk generator, not a generator function");
         }
+
         if (spec.newDimensionType() != null) {
             RuntimeDimensionTypes.addNow(server, spec.dimensionType().location(), spec.newDimensionType());
         }
+
         var dimensionType = server.registryAccess().registryOrThrow(Registries.DIMENSION_TYPE).getHolder(spec.dimensionType())
                 .orElseThrow(() -> new RuntimeLevelException(RuntimeLevelException.Reason.UNKNOWN_DIMENSION_TYPE, "The dimension type " + spec.dimensionType().location() + " is not registered. Declare it at startup with AtlantisLevelRegistry.declareDimensionType or in dimension_types.json."));
         var ownedFolder = RuntimeLevels.checkStoredDefinition(spec);
@@ -637,6 +677,7 @@ public final class RuntimeLevels {
         if (current == null || !prepared.ownedFolder() || spec.replaceStoredSpec() || runtime.expiresAt() == null) {
             return;
         }
+
         var stored = current.definition(spec.key().location().toString());
         if (stored != null && stored.expiresAt() != null && RuntimeLevels.matchesDefinition(stored, spec)) {
             runtime.inheritExpiry(Instant.ofEpochMilli(stored.expiresAt()));
@@ -658,12 +699,15 @@ public final class RuntimeLevels {
         if (stored == null) {
             return false;
         }
+
         if (spec.storage() != StorageMode.PERSISTENT) {
             throw new RuntimeLevelException(RuntimeLevelException.Reason.SPEC_MISMATCH, id + " is stored as a persistent level. Use a persistent spec, or another key.");
         }
+
         if (!RuntimeLevels.matchesDefinition(stored, spec) && !spec.replaceStoredSpec()) {
             throw new RuntimeLevelException(RuntimeLevelException.Reason.SPEC_MISMATCH, id + " is stored with the generator " + stored.generator() + " " + stored.args() + " and the dimension type " + stored.dimensionType() + ". Use the same spec, or replaceStoredSpec() to change it.");
         }
+
         return true;
     }
 
@@ -715,12 +759,15 @@ public final class RuntimeLevels {
         if (definition.worldBorderSize() != null) {
             builder.worldBorder(definition.worldBorderSize());
         }
+
         if (definition.expiresAt() != null) {
             builder.expireAt(Instant.ofEpochMilli(definition.expiresAt()));
         }
+
         if (definition.deleteFilesOnExpiry()) {
             builder.deleteFilesOnExpiry();
         }
+
         return builder.build();
     }
 
@@ -738,6 +785,7 @@ public final class RuntimeLevels {
         if (current == null) {
             return;
         }
+
         var now = System.currentTimeMillis();
         var recreated = 0;
         for (var entry : current.definitions().entrySet()) {
@@ -747,19 +795,24 @@ public final class RuntimeLevels {
                 AtlantisLogger.error("The stored runtime level {} has a key that is not valid. It is skipped, and its definition is kept.", entry.getKey());
                 continue;
             }
+
             var key = ResourceKey.create(Registries.DIMENSION, location);
             if (definition.expiresAt() != null && definition.expiresAt() <= now) {
                 AtlantisLogger.info("The persistent runtime level {} expired while the server was stopped", location);
                 current.removeDefinition(entry.getKey());
                 current.markRemoved(entry.getKey());
+
                 if (definition.deleteFilesOnExpiry()) {
                     RuntimeLevels.moveToTrash(server, key, server.storageSource.getDimensionPath(key));
                 }
+
                 continue;
             }
+
             if (!definition.autoRecreate()) {
                 continue;
             }
+
             try {
                 RuntimeLevels.createNow(server, RuntimeLevels.specFromDefinition(key, definition), definition.owner());
                 recreated++;
@@ -767,6 +820,7 @@ public final class RuntimeLevels {
                 AtlantisLogger.warn("Could not create the persistent runtime level {} again: {}. Its definition and files are kept.", location, e.getMessage());
             }
         }
+
         if (recreated > 0) {
             AtlantisLogger.info("Created {} again", TextUtils.count(recreated, "persistent runtime level", "persistent runtime levels"));
         }
@@ -788,6 +842,7 @@ public final class RuntimeLevels {
         if (LEVELS.putIfAbsent(spec.key(), runtime) != null) {
             throw new RuntimeLevelException(RuntimeLevelException.Reason.BUSY, "Another operation for " + spec.key().location() + " is in progress");
         }
+
         RuntimeLevels.inheritStoredExpiry(runtime, prepared);
         var future = new CompletableFuture<RuntimeLevel>();
         try {
@@ -797,7 +852,9 @@ public final class RuntimeLevels {
             RuntimeLevels.failCreation(runtime, future, exception);
             throw exception;
         }
+
         RuntimeLevels.load(server, runtime, prepared, future);
+
         try {
             return future.join();
         } catch (CompletionException e) {
@@ -820,6 +877,7 @@ public final class RuntimeLevels {
                 if (!AtlantisLevelRegistry.hasChunkGenerator(source.key())) {
                     throw new RuntimeLevelException(RuntimeLevelException.Reason.UNKNOWN_GENERATOR, "The chunk generator " + source.key() + " is not registered");
                 }
+
                 var location = spec.key().location();
                 var level = AtlantisLevel.builder(location.getNamespace(), location.getPath()).build(false);
                 var biomes = RegistryOps.RegistryInfo.fromRegistryLookup(server.registryAccess().lookupOrThrow(Registries.BIOME));
@@ -832,9 +890,11 @@ public final class RuntimeLevels {
         } catch (InvalidAtlantisLevelException | RuntimeException e) {
             throw new RuntimeLevelException(RuntimeLevelException.Reason.GENERATOR_FAILED, "The chunk generator of " + spec.key().location() + " failed: " + e.getMessage(), e);
         }
+
         if (generator == null) {
             throw new RuntimeLevelException(RuntimeLevelException.Reason.GENERATOR_FAILED, "The chunk generator of " + spec.key().location() + " gave nothing");
         }
+
         return generator;
     }
 
@@ -856,6 +916,7 @@ public final class RuntimeLevels {
                 var directory = server.storageSource.getDimensionPath(key);
                 RuntimeLevels.requireInside(RuntimeLevels.dimensionsRoot(server), directory);
                 runtime.setCreatedFolder(!Files.exists(directory));
+
                 if (!ownedFolder && !runtime.spec().reuseExistingFolder() && Files.isDirectory(directory)) {
                     try (var entries = Files.list(directory)) {
                         if (entries.findAny().isPresent()) {
@@ -863,12 +924,15 @@ public final class RuntimeLevels {
                         }
                     }
                 }
+
                 if (copy && !ownedFolder) {
                     if (RuntimeLevels.hasData(directory)) {
                         throw new RuntimeLevelException(RuntimeLevelException.Reason.FOLDER_IN_USE, "The folder " + directory + " already contains data, so nothing can be copied into it");
                     }
+
                     RuntimeLevels.copyInto(server, runtime, prepared, directory);
                 }
+
                 runtime.setDirectory(directory);
             } else {
                 var root = RuntimeLevels.transientRoot(server).resolve(key.location().getNamespace()).resolve(key.location().getPath() + "-" + UUID.randomUUID());
@@ -880,8 +944,10 @@ public final class RuntimeLevels {
                 if (copy) {
                     RuntimeLevels.copyInto(server, runtime, prepared, directory);
                 }
+
                 runtime.setDirectory(directory);
             }
+
             var current = store;
             if (current != null) {
                 current.markLive(key.location().toString(), runtime.spec().storage(), runtime.directory());
@@ -902,6 +968,7 @@ public final class RuntimeLevels {
         if (!Files.isDirectory(folder)) {
             return false;
         }
+
         try (var entries = Files.list(folder)) {
             return entries.findAny().isPresent();
         }
@@ -939,9 +1006,11 @@ public final class RuntimeLevels {
                 if (sourceRuntime != null && sourceRuntime.state().isLoaded()) {
                     throw new RuntimeLevelException(RuntimeLevelException.Reason.SOURCE_LOADED, "The level " + copy.source().location() + " was loaded while the copy was prepared");
                 }
+
                 if (!Files.isDirectory(from.resolve("region"))) {
                     throw new RuntimeLevelException(RuntimeLevelException.Reason.SOURCE_INVALID, "The level " + copy.source().location() + " has no region folder at " + from);
                 }
+
                 description = "The level " + copy.source().location();
                 allowHeightMismatch = copy.options().allowHeightMismatch();
                 LevelCopier.copyFolder(from, staging, copy.options().includeData());
@@ -949,6 +1018,7 @@ public final class RuntimeLevels {
                 if (!Files.isRegularFile(archive.archive())) {
                     throw new RuntimeLevelException(RuntimeLevelException.Reason.SOURCE_INVALID, "The archive " + archive.archive() + " does not exist");
                 }
+
                 description = "The archive " + archive.archive().getFileName();
                 allowHeightMismatch = archive.options().allowHeightMismatch();
                 var limits = new LevelCopier.Limits(Settings.get().getRuntimeLevelsArchiveMaxEntries(), Settings.get().getRuntimeLevelsArchiveMaxBytes());
@@ -956,17 +1026,22 @@ public final class RuntimeLevels {
             } else {
                 return;
             }
+
             var type = prepared.dimensionType().value();
             LevelCopier.check(staging, type.minY(), type.height(), allowHeightMismatch, description);
+
             if (Files.isDirectory(target)) {
                 Files.delete(target);
             }
+
             Files.createDirectories(target.getParent());
+
             try {
                 Files.move(staging, target, StandardCopyOption.ATOMIC_MOVE);
             } catch (AtomicMoveNotSupportedException e) {
                 Files.move(staging, target);
             }
+
             AtlantisLogger.info("Copied {} into the runtime level {} in {} ms", description.substring(4), runtime.key().location(), (System.nanoTime() - started) / 1_000_000);
         } catch (RuntimeLevelException | IOException | RuntimeException e) {
             RuntimeLevels.deleteRecursively(staging);
@@ -987,28 +1062,35 @@ public final class RuntimeLevels {
         var key = runtime.key();
         var loadFired = false;
         runtime.setState(RuntimeLevelState.LOADING);
+
         try {
             if (stopping) {
                 throw new RuntimeLevelException(RuntimeLevelException.Reason.SERVER_STOPPING, "The server stops");
             }
+
             if (runtime.isCancelled()) {
                 throw new RuntimeLevelException(RuntimeLevelException.Reason.OWNER_TORN_DOWN, "The Tine " + runtime.tineOwner() + " was torn down before " + key.location() + " was added");
             }
+
             if (server.getLevel(key) != null) {
                 throw new RuntimeLevelException(RuntimeLevelException.Reason.KEY_IN_USE, "A level with the key " + key.location() + " was added in the meantime");
             }
+
             var access = runtime.temporaryAccess() != null ? runtime.temporaryAccess() : server.storageSource;
             var worldData = server.getWorldData();
             if (runtime.spec().storage() == StorageMode.MEMORY) {
                 var copy = runtime.spec().source() instanceof LevelSource.CopyLevel || runtime.spec().source() instanceof LevelSource.CopyArchive;
                 MemoryLevels.register(runtime, !copy, RuntimeLevels.chunkCap(runtime.spec()));
             }
+
             var level = new ServerLevel(server, server.executor, access, new DerivedLevelData(worldData, worldData.overworldData()), key, new LevelStem(prepared.dimensionType(), prepared.generator()), new NoProgress(), worldData.isDebugWorld(), BiomeManager.obfuscateSeed(worldData.worldGenOptions().seed()), List.of(), false, server.overworld().getRandomSequences());
             runtime.setServerLevel(level);
+
             if (runtime.spec().storage() == StorageMode.MEMORY) {
                 MemoryLevels.registerData(level.getDataStorage());
                 level.noSave = true;
             }
+
             var borderSize = runtime.spec().worldBorderSize();
             if (borderSize == null) {
                 var listener = new BorderChangeListener.DelegateBorderChangeListener(level.getWorldBorder());
@@ -1019,23 +1101,28 @@ public final class RuntimeLevels {
                 level.getWorldBorder().setCenter(0.0, 0.0);
                 level.getWorldBorder().setSize(borderSize);
             }
+
             server.levels.put(key, level);
             Mods.modLoader().onLevelsChanged(server);
             level.setSpawnSettings(server.isSpawningMonsters(), server.isSpawningAnimals());
             loadFired = true;
             Mods.modLoader().fireLevelLoad(level);
             HybridLevels.onAdded(level);
+
             if (runtime.spec().storage() == StorageMode.PERSISTENT) {
                 RuntimeLevels.reinstateForcedChunks(level);
             }
+
             AtlantisChunkLoader.loadPermanentChunks(key);
             var current = store;
             if (runtime.spec().storage() == StorageMode.PERSISTENT && current != null) {
                 current.putDefinition(key.location().toString(), RuntimeLevels.definition(runtime));
             }
+
             if (current != null) {
                 current.markCreated(key.location().toString());
             }
+
             runtime.setState(RuntimeLevelState.LIVE);
             RuntimeLevels.attachToOwner(runtime, prepared.generator());
         } catch (Throwable e) {
@@ -1043,6 +1130,7 @@ public final class RuntimeLevels {
             RuntimeLevels.failCreation(runtime, future, RuntimeLevels.asException(e, RuntimeLevelException.Reason.LOAD_FAILED, "Cannot add the level " + key.location()));
             return;
         }
+
         AtlantisLogger.info("Created the runtime level {} ({}, owner {})", key.location(), runtime.spec().storage(), runtime.owner());
         RuntimeLevels.emit(UEvent.RUNTIME_LEVEL_CREATED, new RuntimeLevelEventPayload.Created(runtime));
         future.complete(runtime);
@@ -1059,9 +1147,11 @@ public final class RuntimeLevels {
         if (data == null) {
             return;
         }
+
         for (var chunk : data.getChunks()) {
             level.getChunkSource().updateChunkForced(new ChunkPos(chunk), true);
         }
+
         Mods.modLoader().reinstateLoaderForcedChunks(level, data);
     }
 
@@ -1085,20 +1175,24 @@ public final class RuntimeLevels {
                         AtlantisLogger.error("A listener failed while the runtime level " + runtime.key().location() + " unloaded after its creation failed", e);
                     }
                 }
+
                 if (server.levels.get(runtime.key()) == level) {
                     server.levels.remove(runtime.key());
                     Mods.modLoader().onLevelsChanged(server);
                 }
             }
+
             var listener = runtime.borderListener();
             if (listener != null) {
                 server.overworld().getWorldBorder().removeListener(listener);
             }
+
             try {
                 level.close();
             } catch (Exception e) {
                 AtlantisLogger.error("Cannot close the level " + runtime.key().location() + " after its creation failed", e);
             }
+
             MemoryLevels.unregister(runtime.key(), level.getDataStorage());
             CLOSED.add(new WeakReference<>(level));
             runtime.setServerLevel(null);
@@ -1115,17 +1209,22 @@ public final class RuntimeLevels {
      */
     private static void failCreation(RuntimeLevel runtime, CompletableFuture<RuntimeLevel> future, RuntimeLevelException error) {
         runtime.setState(RuntimeLevelState.FAILED);
+
         if (runtime.serverLevel() == null) {
             MemoryLevels.unregister(runtime.key(), null);
         }
+
         RuntimeLevels.closeTemporaryStorage(runtime, false);
+
         if (runtime.spec().storage() == StorageMode.PERSISTENT && runtime.createdFolder() && runtime.directory() != null) {
             RuntimeLevels.deleteRecursively(runtime.directory());
         }
+
         var current = store;
         if (current != null && runtime.directory() != null) {
             current.forget(runtime.key().location().toString());
         }
+
         LEVELS.remove(runtime.key(), runtime);
         AtlantisLogger.warn("Could not create the runtime level {}: {}", runtime.key().location(), error.getMessage());
         future.completeExceptionally(error);
@@ -1147,10 +1246,12 @@ public final class RuntimeLevels {
             future.completeExceptionally(new RuntimeLevelException(RuntimeLevelException.Reason.NOT_RUNTIME, message));
             return;
         }
+
         if (runtime.state() != RuntimeLevelState.LIVE) {
             future.completeExceptionally(new RuntimeLevelException(RuntimeLevelException.Reason.BUSY, "The runtime level " + key.location() + " is " + runtime.state()));
             return;
         }
+
         RuntimeLevels.startRemoval(server, runtime, reason, options, future);
     }
 
@@ -1169,10 +1270,12 @@ public final class RuntimeLevels {
         runtime.startRemoval(reason, options, future);
         runtime.setState(RuntimeLevelState.REMOVING);
         RuntimeLevels.emit(UEvent.RUNTIME_LEVEL_REMOVING, new RuntimeLevelEventPayload.Removing(runtime, reason));
+
         if (level == null) {
             RuntimeLevels.finishRemoval(server, runtime);
             return;
         }
+
         try {
             var moved = LevelEvacuator.evacuate(runtime, level);
             if (moved > 0) {
@@ -1181,19 +1284,23 @@ public final class RuntimeLevels {
         } catch (RuntimeException e) {
             AtlantisLogger.error("Cannot move every player out of the runtime level " + runtime.key().location(), e);
         }
+
         try {
             AtlantisChunkLoader.releaseChunks(runtime.key(), runtime.spec().storage().isTemporary());
             Schematics.forgetHistory(runtime.key());
         } catch (RuntimeException e) {
             AtlantisLogger.error("Cannot release the references of Atlantis to the runtime level " + runtime.key().location(), e);
         }
+
         level.noSave = false;
         level.getChunkSource().removeTicketsOnClosing();
+
         if (reason == RemoveReason.SHUTDOWN || reason == RemoveReason.OWNER_TEARDOWN) {
             RuntimeLevels.drainNow(runtime, level);
             RuntimeLevels.finishRemoval(server, runtime);
             return;
         }
+
         runtime.setState(RuntimeLevelState.DRAINING);
     }
 
@@ -1211,13 +1318,16 @@ public final class RuntimeLevels {
         var deadline = System.nanoTime() + DRAIN_NOW_LIMIT_MILLIS * 1_000_000L;
         while ((chunks.chunkMap.hasWork() || chunks.getLoadedChunksCount() > 0) && System.nanoTime() < deadline) {
             chunks.tick(() -> true, false);
+
             if (!chunks.pollTask()) {
                 LockSupport.parkNanos(1_000_000L);
             }
         }
+
         if (chunks.getLoadedChunksCount() > 0) {
             RuntimeLevels.unloadRemainingEntities(runtime, level);
         }
+
         runtime.setState(RuntimeLevelState.REMOVING);
     }
 
@@ -1234,12 +1344,14 @@ public final class RuntimeLevels {
         if (tine == null) {
             return;
         }
+
         if (runtime.spec().tiedToOwner()) {
             if (!runtime.teardownRecorded()) {
                 TineContext.of(tine).record(() -> RuntimeLevels.removeForOwner(runtime));
             }
             return;
         }
+
         var usesTineClasses = tine.equals(TineOwnership.ownerOfObject(generator).orElse(null))
                 || (runtime.spec().source() instanceof LevelSource.GeneratorSupplier supplier && tine.equals(TineOwnership.ownerOfObject(supplier.factory()).orElse(null)));
         if (usesTineClasses) {
@@ -1260,6 +1372,7 @@ public final class RuntimeLevels {
             runtime.cancel();
             return;
         }
+
         if (runtime.spec().tiedToOwner()) {
             RuntimeLevels.removeForOwner(runtime);
         }
@@ -1277,12 +1390,14 @@ public final class RuntimeLevels {
         if (server == null || LEVELS.get(runtime.key()) != runtime) {
             return;
         }
+
         if (!server.isSameThread() || insideTick) {
             if (runtime.state() == RuntimeLevelState.LIVE) {
                 RuntimeLevels.remove(runtime.key(), RemoveReason.OWNER_TEARDOWN, RemoveOptions.defaults());
             }
             return;
         }
+
         switch (runtime.state()) {
             case LIVE -> RuntimeLevels.startRemoval(server, runtime, RemoveReason.OWNER_TEARDOWN, RemoveOptions.defaults(), new CompletableFuture<>());
             case DRAINING -> {
@@ -1290,6 +1405,7 @@ public final class RuntimeLevels {
                 if (level != null) {
                     RuntimeLevels.drainNow(runtime, level);
                 }
+
                 RuntimeLevels.finishRemoval(server, runtime);
             }
             case REMOVING -> RuntimeLevels.finishRemoval(server, runtime);
@@ -1329,31 +1445,39 @@ public final class RuntimeLevels {
         insideTick = false;
         RuntimeLevels.runDeferred();
         MemoryLevels.applyPins(server);
+
         if (server.getTickCount() % 20 == 0) {
             RuntimeLevels.removeExpired(server);
             RuntimeDimensionTypes.expire();
         }
+
         for (var runtime : LEVELS.values()) {
             if (runtime.state() != RuntimeLevelState.DRAINING) {
                 continue;
             }
+
             var level = runtime.serverLevel();
             if (level == null) {
                 continue;
             }
+
             if (!level.players().isEmpty()) {
                 LevelEvacuator.evacuate(runtime, level);
             }
+
             var ticks = runtime.tickDrain();
             var idle = level.getChunkSource().getLoadedChunksCount() == 0 && !level.getChunkSource().chunkMap.hasWork();
             var timedOut = ticks >= Settings.get().getRuntimeLevelsDrainTimeoutTicks();
             if (!idle && !timedOut) {
                 continue;
             }
+
             if (!idle) {
                 RuntimeLevels.unloadRemainingEntities(runtime, level);
             }
+
             runtime.setState(RuntimeLevelState.REMOVING);
+
             if (!RuntimeLevels.queue(server, () -> RuntimeLevels.finishRemoval(server, runtime))) {
                 RuntimeLevels.finishRemoval(server, runtime);
             }
@@ -1386,6 +1510,7 @@ public final class RuntimeLevels {
         var entities = new ArrayList<Entity>();
         level.getAllEntities().forEach(entities::add);
         AtlantisLogger.warn("The runtime level {} did not unload in time: {} and {} are still loaded. Atlantis unloads the entities itself.", runtime.key().location(), TextUtils.count(level.getChunkSource().getLoadedChunksCount(), "chunk", "chunks"), TextUtils.count(entities.size(), "entity", "entities"));
+
         for (var entity : entities) {
             if (!(entity instanceof ServerPlayer) && !entity.isRemoved()) {
                 entity.remove(Entity.RemovalReason.UNLOADED_TO_CHUNK);
@@ -1404,6 +1529,7 @@ public final class RuntimeLevels {
         if (runtime.state() == RuntimeLevelState.REMOVED) {
             return;
         }
+
         var key = runtime.key();
         var level = runtime.serverLevel();
         var reason = runtime.removeReason() == null ? RemoveReason.REQUESTED : runtime.removeReason();
@@ -1414,40 +1540,50 @@ public final class RuntimeLevels {
             if (listener != null) {
                 server.overworld().getWorldBorder().removeListener(listener);
             }
+
             if (!HybridLevels.removeLevel(server, level)) {
                 try {
                     Mods.modLoader().fireLevelUnload(level);
                 } catch (RuntimeException e) {
                     AtlantisLogger.error("A listener failed while the runtime level " + key.location() + " unloaded", e);
                 }
+
                 if (server.levels.get(key) == level) {
                     server.levels.remove(key);
                     Mods.modLoader().onLevelsChanged(server);
                 }
             }
+
             try {
                 if (runtime.spec().storage() == StorageMode.PERSISTENT) {
                     level.save(null, true, false);
                 }
+
                 level.close();
             } catch (Exception e) {
                 AtlantisLogger.error("Cannot close the runtime level " + key.location(), e);
             }
+
             MemoryLevels.unregister(key, level.getDataStorage());
             CLOSED.add(new WeakReference<>(level));
+
             if (reason == RemoveReason.OWNER_TEARDOWN && runtime.tineOwner() != null) {
                 TineLeakDetector.watch(runtime.tineOwner(), List.of(), level, List.of());
             }
+
             runtime.setServerLevel(null);
         }
+
         RuntimeLevels.closeTemporaryStorage(runtime, reason == RemoveReason.SHUTDOWN);
         var current = store;
         if (current != null) {
             current.markRemoved(key.location().toString());
+
             if (runtime.spec().storage() == StorageMode.PERSISTENT && (reason == RemoveReason.REQUESTED || reason == RemoveReason.EXPIRED)) {
                 current.removeDefinition(key.location().toString());
             }
         }
+
         var trash = runtime.spec().storage() == StorageMode.PERSISTENT && runtime.directory() != null
                 && ((reason == RemoveReason.REQUESTED && runtime.removeOptions().deleteFiles()) || (reason == RemoveReason.EXPIRED && runtime.spec().deleteFilesOnExpiry()));
         runtime.setState(RuntimeLevelState.REMOVED);
@@ -1459,6 +1595,7 @@ public final class RuntimeLevels {
             var directory = runtime.directory();
             IO.execute(() -> {
                 runtime.setTrashedTo(RuntimeLevels.moveToTrash(server, key, directory));
+
                 if (removal != null) {
                     removal.complete(null);
                 }
@@ -1480,11 +1617,13 @@ public final class RuntimeLevels {
         if (level.players().isEmpty()) {
             return;
         }
+
         try {
             LevelEvacuator.evacuate(runtime, level);
         } catch (RuntimeException e) {
             AtlantisLogger.error("Cannot move the last players out of the runtime level " + runtime.key().location(), e);
         }
+
         for (var player : List.copyOf(level.players())) {
             AtlantisLogger.warn("{} could not be moved out of the runtime level {}, so it is disconnected", player.getScoreboardName(), runtime.key().location());
             player.connection.disconnect(Component.literal("The level you were in was removed. Join again to continue at the spawn."));
@@ -1507,10 +1646,12 @@ public final class RuntimeLevels {
                 AtlantisLogger.error("Cannot release the folder lock of the runtime level " + runtime.key().location(), e);
             }
         }
+
         var root = runtime.temporaryRoot();
         if (root == null) {
             return;
         }
+
         Runnable delete = () -> {
             RuntimeLevels.deleteRecursively(root);
             RuntimeLevels.deleteIfEmpty(root.getParent());
@@ -1531,6 +1672,7 @@ public final class RuntimeLevels {
         if (folder == null) {
             return;
         }
+
         try {
             Files.deleteIfExists(folder);
         } catch (IOException e) {
@@ -1555,6 +1697,7 @@ public final class RuntimeLevels {
         if (leftovers > 0) {
             AtlantisLogger.warn("{} still live when the server last stopped, so it did not stop normally. Players who logged out in them go to the spawn when they log in.", TextUtils.count(leftovers, "temporary runtime level was", "temporary runtime levels were"));
         }
+
         loaded.pruneRemoved(Duration.ofDays(Math.max(0, Settings.get().getRuntimeLevelsRemovedKeyRetentionDays())));
         store = loaded;
         var transientRoot = RuntimeLevels.transientRoot(server);
@@ -1562,6 +1705,7 @@ public final class RuntimeLevels {
             AtlantisLogger.info("Deleting the temporary folders of runtime levels in {}", transientRoot);
             RuntimeLevels.deleteRecursively(transientRoot);
         }
+
         RuntimeLevels.deleteRecursively(RuntimeLevels.stagingRoot(server));
         RuntimeLevels.deleteOldStagingFolders(RuntimeLevels.dimensionsRoot(server));
     }
@@ -1576,6 +1720,7 @@ public final class RuntimeLevels {
         if (!Files.isDirectory(dimensions)) {
             return;
         }
+
         try (var paths = Files.walk(dimensions, 5)) {
             for (var folder : paths.filter(path -> Files.isDirectory(path) && path.getFileName().toString().contains(".staging-")).toList()) {
                 AtlantisLogger.info("Deleting the staging folder {} that an interrupted copy left behind", folder);
@@ -1595,6 +1740,7 @@ public final class RuntimeLevels {
      */
     public static void onServerStopping(MinecraftServer server) {
         stopping = true;
+
         for (var runtime : List.copyOf(LEVELS.values())) {
             try {
                 switch (runtime.state()) {
@@ -1621,17 +1767,21 @@ public final class RuntimeLevels {
         for (var creation : List.copyOf(CREATIONS)) {
             creation.completeExceptionally(new RuntimeLevelException(RuntimeLevelException.Reason.SERVER_STOPPING, "The server stopped"));
         }
+
         CREATIONS.clear();
         DEFERRED.clear();
+
         for (var runtime : List.copyOf(LEVELS.values())) {
             var removal = runtime.removal();
             if (removal != null) {
                 removal.completeExceptionally(new RuntimeLevelException(RuntimeLevelException.Reason.SERVER_STOPPING, "The server stopped"));
             }
+
             if (runtime.state() == RuntimeLevelState.PREPARING || runtime.state() == RuntimeLevelState.LOADING) {
                 RuntimeLevels.closeTemporaryStorage(runtime, true);
             }
         }
+
         LEVELS.clear();
         MemoryLevels.clear();
         RuntimeDimensionTypes.clear();
@@ -1649,6 +1799,7 @@ public final class RuntimeLevels {
         if (server == null) {
             return CompletableFuture.failedFuture(new RuntimeLevelException(RuntimeLevelException.Reason.SERVER_NOT_RUNNING, "No server runs"));
         }
+
         var root = RuntimeLevels.trashRoot(server);
         return CompletableFuture.supplyAsync(() -> {
             var count = 0;
@@ -1662,6 +1813,7 @@ public final class RuntimeLevels {
                 } catch (IOException e) {
                     AtlantisLogger.error("Cannot list " + root, e);
                 }
+
                 RuntimeLevels.deleteRecursively(root);
             }
             return count;
@@ -1681,12 +1833,14 @@ public final class RuntimeLevels {
         if (!Files.exists(directory)) {
             return null;
         }
+
         try {
             RuntimeLevels.requireInside(RuntimeLevels.dimensionsRoot(server), directory);
         } catch (RuntimeLevelException e) {
             AtlantisLogger.error("The files of the runtime level {} are not moved to the trash: {}", key.location(), e.getMessage());
             return null;
         }
+
         var name = key.location().getPath() + "-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")) + "-" + UUID.randomUUID().toString().substring(0, 8);
         var target = RuntimeLevels.trashRoot(server).resolve(key.location().getNamespace()).resolve(name);
         try {
@@ -1741,6 +1895,7 @@ public final class RuntimeLevels {
         if (!Files.isDirectory(dimensions)) {
             return result;
         }
+
         try (var namespaces = Files.list(dimensions)) {
             for (var namespace : namespaces.filter(Files::isDirectory).toList()) {
                 try (var paths = Files.walk(namespace, 4)) {
@@ -1750,6 +1905,7 @@ public final class RuntimeLevels {
                         if (location == null || !RuntimeLevels.isValidKey(location)) {
                             continue;
                         }
+
                         var key = ResourceKey.create(Registries.DIMENSION, location);
                         if (server.getLevel(key) == null && !LEVELS.containsKey(key)) {
                             result.add(key);
@@ -1760,6 +1916,7 @@ public final class RuntimeLevels {
         } catch (IOException e) {
             AtlantisLogger.error("Cannot list the dimensions folder " + dimensions, e);
         }
+
         return result;
     }
 
@@ -1802,6 +1959,7 @@ public final class RuntimeLevels {
         if (!Files.exists(root)) {
             return;
         }
+
         try (var walk = Files.walk(root)) {
             for (var path : walk.sorted(Comparator.reverseOrder()).toList()) {
                 Files.deleteIfExists(path);

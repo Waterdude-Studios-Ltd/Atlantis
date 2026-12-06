@@ -21,6 +21,7 @@ object VersionOrder : Comparator<String> {
         if (main != 0) {
             return main
         }
+
         val qualifierA = coreA.substringAfter('-', "")
         val qualifierB = coreB.substringAfter('-', "")
         return when {

@@ -155,14 +155,17 @@ public class NumberListTypeAdapter<T extends Number> implements JsonSerializer<L
                             builder.append("-").append(check);
                             range = false;
                         }
+
                         builder.append(",").append(this.encoder.apply(i));
                         check = i.longValue();
                     }
                 }
             }
+
             if (range) {
                 builder.append("-").append(check);
             }
+
             return new JsonPrimitive(builder.toString());
         } else {
             return JsonUtils.serializeList(src, JsonPrimitive::new);

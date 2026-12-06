@@ -82,6 +82,7 @@ public final class TridentWatcher {
         if (thread != null) {
             return true;
         }
+
         if (!Settings.get().isTridentWatch()) {
             return false;
         }
@@ -92,8 +93,10 @@ public final class TridentWatcher {
             tineDirectory = Mods.modLoader().configDir().resolve(Trident.DIRECTORY).toAbsolutePath().normalize();
             Files.createDirectories(tineDirectory);
             TridentWatcher.register(tineDirectory);
+
             for (var root : TridentWatcher.devPaths()) {
                 TridentWatcher.anchor(root);
+
                 if (Files.isDirectory(root)) {
                     DEV_ROOTS.add(root);
                     TridentWatcher.registerTree(root);
@@ -110,6 +113,7 @@ public final class TridentWatcher {
         thread = watcher;
         watcher.start();
         TridentLogger.info("Watching {} and {} dev Tine path(s) for changes (action: {})", tineDirectory, DEV_ROOTS.size(), Settings.get().getTridentWatchAction());
+
         return true;
     }
 
@@ -123,15 +127,19 @@ public final class TridentWatcher {
             if (watcher == null) {
                 return;
             }
+
             thread = null;
             TridentWatcher.closeService();
         }
+
         watcher.interrupt();
+
         try {
             watcher.join(TimeUnit.SECONDS.toMillis(2));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+
         TridentLogger.info("Stopped watching Tines for changes");
     }
 
@@ -148,6 +156,7 @@ public final class TridentWatcher {
     private static synchronized void closeService() {
         var watchService = service;
         service = null;
+
         if (watchService != null) {
             try {
                 watchService.close();
@@ -155,6 +164,7 @@ public final class TridentWatcher {
                 TridentLogger.debug("Failed to close the Tine watch service", e);
             }
         }
+
         KEYS.clear();
         DEV_ROOTS.clear();
         DEV_DIRECTORIES.clear();
@@ -173,6 +183,7 @@ public final class TridentWatcher {
             if (watchService == null) {
                 return;
             }
+
             try {
                 WatchKey key;
                 if (TridentWatcher.hasPending()) {
@@ -182,11 +193,13 @@ public final class TridentWatcher {
                         if (System.currentTimeMillis() - TridentWatcher.lastEvent() >= DEBOUNCE_MILLIS) {
                             TridentWatcher.flush();
                         }
+
                         continue;
                     }
                 } else {
                     key = watchService.take();
                 }
+
                 TridentWatcher.handle(key);
             } catch (InterruptedException | ClosedWatchServiceException e) {
                 return;
@@ -207,14 +220,17 @@ public final class TridentWatcher {
             if (directory == null) {
                 continue;
             }
+
             if (event.kind() == StandardWatchEventKinds.OVERFLOW) {
                 TridentWatcher.overflow(directory);
                 continue;
             }
+
             var path = directory.resolve((Path) event.context());
             if (ANCHORS.contains(directory) && event.kind() == StandardWatchEventKinds.ENTRY_CREATE && Files.isDirectory(path)) {
                 TridentWatcher.created(path.toAbsolutePath().normalize());
             }
+
             if (directory.equals(tineDirectory)) {
                 if (path.getFileName().toString().endsWith(".jar")) {
                     TridentWatcher.markJar(path);
@@ -227,11 +243,14 @@ public final class TridentWatcher {
                         TridentLogger.warn("Failed to watch new dev Tine directory " + path, e);
                     }
                 }
+
                 TridentWatcher.markDev();
             }
         }
+
         if (!key.reset()) {
             KEYS.remove(key);
+
             if (directory != null) {
                 DEV_DIRECTORIES.remove(directory);
                 ANCHORS.remove(directory);
@@ -251,6 +270,7 @@ public final class TridentWatcher {
         while (anchor != null && !Files.isDirectory(anchor)) {
             anchor = anchor.getParent();
         }
+
         if (anchor != null && ANCHORS.add(anchor)) {
             TridentWatcher.register(anchor);
         }
@@ -270,10 +290,12 @@ public final class TridentWatcher {
                     synchronized (TridentWatcher.class) {
                         DEV_ROOTS.add(root);
                     }
+
                     TridentWatcher.registerTree(normalized);
                     TridentWatcher.markDev();
                 } else if (normalized.startsWith(folder)) {
                     TridentWatcher.anchor(normalized);
+
                     if (Files.isDirectory(normalized)) {
                         TridentWatcher.registerTree(normalized);
                         TridentWatcher.markDev();
@@ -296,11 +318,13 @@ public final class TridentWatcher {
             TridentWatcher.markDev();
             return;
         }
+
         try (var files = Files.list(directory)) {
             files.filter(path -> path.getFileName().toString().endsWith(".jar")).forEach(TridentWatcher::markJar);
         } catch (IOException e) {
             TridentLogger.warn("Failed to list " + directory + " after lost file events", e);
         }
+
         for (var tine : Trident.tines()) {
             tine.paths().stream().filter(path -> directory.equals(path.toAbsolutePath().normalize().getParent())).forEach(TridentWatcher::markJar);
         }
@@ -377,6 +401,7 @@ public final class TridentWatcher {
                 }
             }
         }
+
         changed.forEach((id, tine) -> TridentWatcher.changed(tine, sources.get(id)));
 
         if (dev) {
@@ -401,11 +426,14 @@ public final class TridentWatcher {
             TridentLogger.info("Tine {} changed ({}). Run '/atlantis trident hotswap {}' or '/atlantis trident reload {}' to apply it.", tine.id(), source, tine.id(), tine.id());
             return;
         }
+
         if (!Settings.get().isTridentHotswapEnabled()) {
             TridentLogger.info("Tine {} changed ({}), but hotswap is off. Turn on 'tridentHotswapEnabled' to apply changes at runtime.", tine.id(), source);
             return;
         }
+
         TridentLogger.info("Tine {} changed ({}), running {}", tine.id(), source, action.name().toLowerCase());
+
         if (action == Settings.TridentWatchAction.RELOAD) {
             TridentWatcher.run(tine.id(), "reload", () -> TineReloader.reload(tine.id(), false));
         } else {
@@ -423,6 +451,7 @@ public final class TridentWatcher {
             TridentLogger.info("New Tine jar {}, but hotswap is off. Restart the server or turn on 'tridentHotswapEnabled' to load it.", jar.getFileName());
             return;
         }
+
         TridentLogger.info("New Tine jar {}, loading it", jar.getFileName());
         TridentWatcher.run(jar.getFileName().toString(), "load", () -> TineReloader.load(jar));
     }
@@ -455,6 +484,7 @@ public final class TridentWatcher {
             TridentLogger.error("Failed to " + name + " " + key, err);
             return;
         }
+
         if (result != null && result.messages().isEmpty()) {
             TridentLogger.log(result.success() ? AtlantisLogger.Severity.INFO : AtlantisLogger.Severity.WARN,
                     "{}: {} {}", key, name, result.success() ? "done" : "failed");
@@ -522,6 +552,7 @@ public final class TridentWatcher {
         if (watchService == null) {
             return;
         }
+
         var key = directory.register(watchService, StandardWatchEventKinds.ENTRY_CREATE, StandardWatchEventKinds.ENTRY_DELETE, StandardWatchEventKinds.ENTRY_MODIFY);
         KEYS.put(key, directory);
     }
@@ -550,9 +581,11 @@ public final class TridentWatcher {
                 if (directory.getFileName() != null && directory.getFileName().toString().equals(CACHE_DIRECTORY)) {
                     return FileVisitResult.SKIP_SUBTREE;
                 }
+
                 var normalized = directory.toAbsolutePath().normalize();
                 TridentWatcher.register(normalized);
                 DEV_DIRECTORIES.add(normalized);
+
                 return FileVisitResult.CONTINUE;
             }
         });

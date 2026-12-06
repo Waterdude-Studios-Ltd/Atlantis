@@ -58,17 +58,20 @@ public final class WorldFiles {
                 var migrated = WorldFiles.parse(legacy, type);
                 if (migrated != null) {
                     WorldFiles.write(server, name, migrated);
+
                     try {
                         Files.move(legacy, legacy.resolveSibling(name + MIGRATED_SUFFIX), StandardCopyOption.REPLACE_EXISTING);
                         AtlantisLogger.info("Moved {} from the config folder to {}", name, file);
                     } catch (IOException e) {
                         AtlantisLogger.error("Failed to rename the old " + legacy, e);
                     }
+
                     return migrated;
                 }
             }
             return fallback.get();
         }
+
         var content = WorldFiles.parse(file, type);
         return content != null ? content : fallback.get();
     }
@@ -86,6 +89,7 @@ public final class WorldFiles {
             Files.createDirectories(file.getParent());
             var temporary = Files.createTempFile(file.getParent(), name, ".tmp");
             Files.writeString(temporary, Atlantis.CONFIG.internal().gson().toJson(content), StandardCharsets.UTF_8);
+
             try {
                 Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
             } catch (AtomicMoveNotSupportedException e) {

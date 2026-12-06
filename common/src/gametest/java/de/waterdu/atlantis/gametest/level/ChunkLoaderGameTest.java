@@ -161,6 +161,7 @@ public final class ChunkLoaderGameTest {
         } finally {
             AtlantisChunkLoader.unload(chunk);
         }
+
         helper.succeed();
     }
 
@@ -243,6 +244,7 @@ public final class ChunkLoaderGameTest {
             } finally {
                 cleanup.run();
             }
+
             helper.succeed();
         });
     }
@@ -266,6 +268,7 @@ public final class ChunkLoaderGameTest {
      */
     private static void assertForced(GameTestHelper helper, ChunkPos pos, boolean forced) {
         helper.assertValueEqual(tickets(helper, pos).contains("Ticket[atlantis "), forced, "ticket of Atlantis on " + pos);
+
         if (forced) {
             helper.assertFalse(helper.getLevel().getForcedChunks().contains(pos.toLong()), "vanilla force flag set on " + pos);
         }

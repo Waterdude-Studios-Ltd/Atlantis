@@ -410,6 +410,7 @@ class DatabaseIntegrationTest {
             var record = record(name);
             config.put(record);
         }
+
         assertThat(await(config.storage().write(config))).isTrue();
         StorageTestConfigs.awaitUntil("all rows are written", () -> {
             config.clearAll();
@@ -497,6 +498,7 @@ class DatabaseIntegrationTest {
         var config = StorageTestConfigs.register(Record.class, table, settings.storage("atlantis_test_" + TABLES.incrementAndGet()));
         assertThat(config).as("config registered (see the log for the database error)").isNotNull();
         this.configs.add(config);
+
         return config;
     }
 

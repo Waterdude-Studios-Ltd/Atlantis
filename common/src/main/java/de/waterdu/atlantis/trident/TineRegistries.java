@@ -71,6 +71,7 @@ public final class TineRegistries {
         removed.put(CONFIGS, TineRegistries.safely(tineId, CONFIGS, () -> AtlantisConfigFinder.unregisterTine(tineId)));
         removed.put(TYPE_ADAPTERS, TineRegistries.safely(tineId, TYPE_ADAPTERS, () -> AtlantisConfig.invalidateTine(tineId)));
         removed.put(BOOTSTRAP_ENTRIES, TineRegistries.safely(tineId, BOOTSTRAP_ENTRIES, () -> Bootstrapper.removeTine(tineId)));
+
         return removed;
     }
 
@@ -90,6 +91,7 @@ public final class TineRegistries {
         owned.put(BOOTSTRAP_ENTRIES, TineRegistries.safely(tineId, BOOTSTRAP_ENTRIES, () -> Bootstrapper.countOwnedBy(tineId)));
         owned.put(PAGES, TineRegistries.safely(tineId, PAGES, () -> AtlantisUI.countOwnedBy(tineId)));
         owned.put(UNDO_ACTIONS, TineContext.find(tineId).map(TineContext::size).orElse(0));
+
         return owned;
     }
 

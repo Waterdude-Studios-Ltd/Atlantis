@@ -143,6 +143,7 @@ public final class AtlantisConfigProxy {
                 if (!result) {
                     config.writeAfterRead();
                 }
+
                 config.remapLang();
                 return config.get();
             } catch (ExecutionException | InterruptedException e) {
@@ -174,6 +175,7 @@ public final class AtlantisConfigProxy {
             var config = this.immediate(clazz);
             applyDefaults.accept(config);
             AtlantisConfig.markUnready(Atlantis.ID);
+
             return config;
         }
 
@@ -184,6 +186,7 @@ public final class AtlantisConfigProxy {
             if (this.internal() == null || !this.internal().ready.get()) {
                 return orElse;
             }
+
             var result = this.config(clazz).get();
             return result == null ? orElse : result;
         }

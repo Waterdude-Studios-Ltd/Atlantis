@@ -94,6 +94,7 @@ public class FontUtils {
         if (character == 160) {
             return 4;
         }
+
         if (character == 167) {
             return -1;
         }

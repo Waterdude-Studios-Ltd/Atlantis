@@ -125,15 +125,18 @@ public class Database implements Storage {
         this.config.setMinimumIdle(minIdle);
         this.config.setPoolName(poolName);
         this.config.setJdbcUrl(jdbc);
+
         for (var property : Settings.get().getHikariProperties().entrySet()) {
             this.config.addDataSourceProperty(property.getKey(), property.getValue());
         }
+
         for (var property : properties) {
             var kv = property.split("=", 2);
             if (kv.length == 2) {
                 this.config.addDataSourceProperty(kv[0], kv[1]);
             }
         }
+
         this.config.setConnectionTimeout(connectionTimeout);
         this.config.setIdleTimeout(idleTimeout);
         this.config.setLeakDetectionThreshold(leakDetection);
@@ -192,22 +195,28 @@ public class Database implements Storage {
         if (Schema.findField(clazz, "uuid") == null) {
             throw new NoSuchFieldException("Database data requires a uuid field");
         }
+
         if (Schema.findField(clazz, "name") == null) {
             throw new NoSuchFieldException("Database data requires a name field");
         }
 
         this.config.addDataSourceProperty("databaseName", modId);
+
         if (this.hikari != null) {
             DatabasePools.release(this.hikari);
         }
+
         this.hikari = DatabasePools.acquire(this.config);
+
         try (var connection = this.connection()) {
             try (var stmt = this.createStatement(connection)) {
                 stmt.execute(this.config.getConnectionTestQuery());
             }
         }
+
         this.schema = Schema.of(originalModId, path.toLowerCase(), clazz);
         this.queries = Queries.of(modId, this.schema);
+
         try (var connection = this.connection()) {
             try (var stmt = this.createStatement(connection)) {
                 stmt.execute(this.queries.createDatabase);
@@ -215,12 +224,14 @@ public class Database implements Storage {
                 AtlantisLogger.error("Failed to create the database of {}: {}", config.name(), e.getMessage());
                 throw e;
             }
+
             try (var stmt = this.createStatement(connection)) {
                 stmt.execute(this.queries.createTable);
             } catch (SQLException e) {
                 AtlantisLogger.error("Failed to create the table of {}: {}", config.name(), e.getMessage());
                 throw e;
             }
+
             this.addMissingColumns(config, connection);
             this.requireUniqueUuid(config, connection);
         }
@@ -244,6 +255,7 @@ public class Database implements Storage {
                 }
             }
         }
+
         try (var stmt = this.createStatement(connection)) {
             try (var rs = stmt.executeQuery(this.queries.selectDuplicateUuid)) {
                 if (rs.next()) {
@@ -251,6 +263,7 @@ public class Database implements Storage {
                 }
             }
         }
+
         try (var stmt = this.createStatement(connection)) {
             stmt.execute(this.queries.addUniqueUuid(this.schema));
             AtlantisLogger.info("Added a unique index on uuid to the table of {}", config.name());
@@ -278,18 +291,22 @@ public class Database implements Storage {
                 while (rs.next()) {
                     var name = rs.getString(1).toLowerCase();
                     existing.add(name);
+
                     if ("YES".equalsIgnoreCase(rs.getString(2))) {
                         nullable.add(name);
                     }
                 }
             }
         }
+
         for (var element : this.schema.elements) {
             if (!existing.contains(element.name)) {
                 nullable.add(element.name);
             }
         }
+
         this.nullableColumns = Set.copyOf(nullable);
+
         for (var element : this.schema.elements) {
             if (!existing.contains(element.name)) {
                 try (var stmt = this.createStatement(connection)) {
@@ -333,6 +350,7 @@ public class Database implements Storage {
             result.complete(false);
             return result;
         }
+
         if (config.container().isData()) {
             var writes = new ArrayList<CompletableFuture<Boolean>>();
             for (var out : config.uuidDataMap().values()) {
@@ -340,11 +358,13 @@ public class Database implements Storage {
                     writes.add(this.writeSpecific(config, out));
                 }
             }
+
             CompletableFuture.allOf(writes.toArray(CompletableFuture[]::new))
                     .whenComplete((done, err) -> result.complete(writes.stream().allMatch(write -> Boolean.TRUE.equals(write.getNow(false)))));
         } else {
             result.complete(false);
         }
+
         return result;
     }
 
@@ -366,12 +386,14 @@ public class Database implements Storage {
             result.complete(false);
             return result;
         }
+
         var ticket = StorageTasks.Sequencer.ticket();
         var values = StorageTasks.snapshot(() -> this.queries.values(config, data, this.schema, this.nullableColumns), "an instance of " + config.name());
         if (values == null) {
             result.complete(false);
             return result;
         }
+
         var key = Database.rowKey(config, data.uuid());
         Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "save an instance of " + config.name(), () -> {
             var lock = this.sequencer.lockOf(key);
@@ -382,6 +404,7 @@ public class Database implements Storage {
                     result.complete(true);
                     return;
                 }
+
                 try (var stmt = this.prepareStatement(connection, this.queries.insertElement, values)) {
                     stmt.execute();
                     this.sequencer.record(key, ticket);
@@ -394,6 +417,7 @@ public class Database implements Storage {
                 lock.unlock();
             }
         }));
+
         return result;
     }
 
@@ -423,12 +447,14 @@ public class Database implements Storage {
             result.complete(false);
             return result;
         }
+
         if (config.container().isData()) {
             config.clearAll();
             return this.readAll(config, null, null);
         } else {
             result.complete(false);
         }
+
         return result;
     }
 
@@ -449,6 +475,7 @@ public class Database implements Storage {
             result.complete(false);
             return result;
         }
+
         Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "read " + config.name(), () -> {
             try (var connection = this.connection()) {
                 try (var stmt = this.prepareStatement(connection, this.queries.selectAll, List.of())) {
@@ -460,6 +487,7 @@ public class Database implements Storage {
                             }
                         }
                     }
+
                     AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully read {}", config.name());
                     result.complete(true);
                 }
@@ -468,6 +496,7 @@ public class Database implements Storage {
                 result.complete(false);
             }
         }));
+
         return result;
     }
 
@@ -487,6 +516,7 @@ public class Database implements Storage {
             result.complete(null);
             return result;
         }
+
         Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, null, "read an instance of " + config.name(), () -> {
             try (var connection = this.connection()) {
                 try (var stmt = this.prepareStatement(connection, this.queries.selectElementUUID, List.of(uuid.toString()))) {
@@ -499,6 +529,7 @@ public class Database implements Storage {
                             }
                         }
                     }
+
                     if (!result.isDone()) {
                         AtlantisLogger.debug("Failed to read specific {} for UUID {}", config.name(), uuid);
                         result.complete(null);
@@ -509,6 +540,7 @@ public class Database implements Storage {
                 result.complete(null);
             }
         }));
+
         return result;
     }
 
@@ -528,6 +560,7 @@ public class Database implements Storage {
             result.complete(null);
             return result;
         }
+
         Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, null, "read an instance of " + config.name(), () -> {
             try (var connection = this.connection()) {
                 try (var stmt = this.prepareStatement(connection, this.queries.selectElementName, List.of(name))) {
@@ -540,6 +573,7 @@ public class Database implements Storage {
                             }
                         }
                     }
+
                     if (!result.isDone()) {
                         AtlantisLogger.debug("Failed to read specific {} for name {}", config.name(), name);
                         result.complete(null);
@@ -550,6 +584,7 @@ public class Database implements Storage {
                 result.complete(null);
             }
         }));
+
         return result;
     }
 
@@ -571,6 +606,7 @@ public class Database implements Storage {
             AtlantisLogger.error("Failed to instantiate object with zero-args constructor on {}: {}", config.name(), e.getMessage());
             return null;
         }
+
         for (var element : this.schema.elements) {
             try {
                 var raw = element.decoder.extract(rs, element.name);
@@ -586,6 +622,7 @@ public class Database implements Storage {
                 AtlantisLogger.error("Failed to decode column {} of {}: {}", element.name, config.name(), e.getMessage());
             }
         }
+
         return data;
     }
 
@@ -621,6 +658,7 @@ public class Database implements Storage {
             result.complete(null);
             return result;
         }
+
         var key = Database.rowKey(config, uuid);
         Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, null, "delete an instance of " + config.name(), () -> {
             var lock = this.sequencer.lockOf(key);
@@ -639,6 +677,7 @@ public class Database implements Storage {
                 lock.unlock();
             }
         }));
+
         return result;
     }
 
@@ -749,6 +788,7 @@ public class Database implements Storage {
                     field.setAccessible(true);
                     var element = Element.of(field, annotation);
                     elements.add(element);
+
                     if (element.autoIncrement) {
                         autoIncrementElements++;
                     }
@@ -769,10 +809,12 @@ public class Database implements Storage {
             for (var current = type; current != null && current != Object.class; current = current.getSuperclass()) {
                 hierarchy.add(0, current);
             }
+
             var fields = new ArrayList<Field>();
             for (var clazz : hierarchy) {
                 fields.addAll(List.of(clazz.getDeclaredFields()));
             }
+
             return fields;
         }
 
@@ -883,25 +925,30 @@ public class Database implements Storage {
                 if (element.notNull) {
                     column.append(" ").append(Keywords.NOT_NULL);
                 }
+
                 if (element.autoIncrement) {
                     column.append(" ").append(Keywords.AUTO_INCREMENT);
                 }
+
                 if (element.primaryKey) {
                     column.append(" ").append(Keywords.PRIMARY_KEY);
                 } else if (element.uniqueKey) {
                     column.append(" ").append(Keywords.UNIQUE_KEY);
                 }
+
                 create.add(column.toString());
 
                 if (!element.autoIncrement) {
                     var name = Queries.quote(element.name);
                     names.add(name);
                     parameters.add("?");
+
                     if (!element.primaryKey) {
                         updates.add(name + " = VALUES(" + name + ")");
                     }
                 }
             }
+
             if (updates.isEmpty() && !names.isEmpty()) {
                 updates.add(names.get(0) + " = VALUES(" + names.get(0) + ")");
             }
@@ -1022,8 +1069,10 @@ public class Database implements Storage {
                         if (element.encoder != DatabaseEncoders.getEncoder(DatabaseEncoders.Defaults.JSON).orElse(null)) {
                             throw new IllegalArgumentException("Field " + element.name + " of " + config.name() + " is null, but its column cannot hold NULL");
                         }
+
                         value = "null";
                     }
+
                     values.add(value);
                 }
             }

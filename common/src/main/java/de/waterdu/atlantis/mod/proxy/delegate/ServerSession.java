@@ -40,6 +40,7 @@ public final class ServerSession {
     static void markStarting() {
         STOPPING.set(false);
         ONLINE.clear();
+
         if (ServerSession.stopped.isDone()) {
             ServerSession.stopped = new CompletableFuture<>();
         }
@@ -108,6 +109,7 @@ public final class ServerSession {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+
         AtlantisConfig.destructAll();
     }
 }

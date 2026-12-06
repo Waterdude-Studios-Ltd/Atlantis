@@ -135,6 +135,7 @@ public class Redis implements Storage {
                 Redis.this.receive(message);
             }
         });
+
         this.publishAsync(Message.HI.prepare(this));
     }
 
@@ -154,6 +155,7 @@ public class Redis implements Storage {
                 AtlantisLogger.warn("Failed to tell the other servers on channel {} that this server leaves: {}", this.channel, e.getMessage());
             }
         }
+
         this.sub.close();
         this.pub.close();
         this.client.shutdown();
@@ -212,11 +214,13 @@ public class Redis implements Storage {
                     publishes.add(this.writeSpecific(config, out, updateTimestamps));
                 }
             }
+
             CompletableFuture.allOf(publishes.toArray(CompletableFuture[]::new)).whenComplete((done, err) -> {
                 var success = publishes.stream().allMatch(publish -> Boolean.TRUE.equals(publish.getNow(false)));
                 if (success) {
                     AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully published {}", config.name());
                 }
+
                 result.complete(success);
             });
         } else {
@@ -227,11 +231,13 @@ public class Redis implements Storage {
                 result.complete(false);
                 return result;
             }
+
             Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "publish " + config.name(), () -> {
                 if (this.publishInOrder(UUIDUtils.ZEROED_UUID, json, stamp, ticket)) {
                     AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully published {}", config.name());
                     config.remapLang();
                 }
+
                 result.complete(true);
             }));
         }
@@ -271,6 +277,7 @@ public class Redis implements Storage {
             result.complete(false);
             return result;
         }
+
         var uuid = data.uuid();
         var ticket = StorageTasks.Sequencer.ticket();
         var stamp = updateTimestamps ? System.currentTimeMillis() : this.timestamps.getOrDefault(uuid, 0L);
@@ -312,6 +319,7 @@ public class Redis implements Storage {
                 AtlantisLogger.debug("Skipped an old snapshot of {}, a newer one is already published", uuid);
                 return false;
             }
+
             this.timestamps.merge(uuid, stamp, Math::max);
             this.publishJson(json, stamp);
             this.sequencer.record(key, ticket);
@@ -424,10 +432,12 @@ public class Redis implements Storage {
             result.complete(null);
             return result;
         }
+
         if (data == null) {
             result.complete(null);
             return result;
         }
+
         Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, null, "delete an instance of " + config.name(), () -> {
             var now = System.currentTimeMillis();
             this.timestamps.merge(data.uuid(), now, Math::max);
@@ -435,8 +445,10 @@ public class Redis implements Storage {
             if (sendMessage) {
                 this.publish(Message.DEL.prepare(this, data.uuid()) + " " + now);
             }
+
             result.complete(removed);
         }));
+
         return result;
     }
 
@@ -470,18 +482,23 @@ public class Redis implements Storage {
             result.complete(null);
             return result;
         }
+
         var data = config.uuidDataMap().get(uuid);
         if (data != null) {
             return this.delete(config, data, sendMessage);
         }
+
         Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, null, "delete an instance of " + config.name(), () -> {
             var now = System.currentTimeMillis();
             this.timestamps.merge(uuid, now, Math::max);
+
             if (sendMessage) {
                 this.publish(Message.DEL.prepare(this, uuid) + " " + now);
             }
+
             result.complete(null);
         }));
+
         return result;
     }
 
@@ -567,6 +584,7 @@ public class Redis implements Storage {
         var instance = config.gson().fromJson(json, config.classes().getConfigurationClass());
         if (instance != null && this.timestamps.getOrDefault(instance.uuid(), -1L) <= timestamp) {
             this.timestamps.put(instance.uuid(), timestamp);
+
             if (instance instanceof Data) {
                 config.put(instance);
             } else {
@@ -647,6 +665,7 @@ public class Redis implements Storage {
         } else {
             throw new InvalidRedisUrlException(url);
         }
+
         var at = rest.lastIndexOf('@');
         var slash = rest.indexOf('/', at + 1);
         var path = "";
@@ -654,6 +673,7 @@ public class Redis implements Storage {
             path = rest.substring(slash + 1);
             rest = rest.substring(0, slash);
         }
+
         var credentials = at >= 0 ? rest.substring(0, at) : "";
         var address = rest.substring(at + 1);
 
@@ -664,6 +684,7 @@ public class Redis implements Storage {
             if (end < 0 || !address.startsWith(":", end + 1)) {
                 throw new InvalidRedisUrlException(url);
             }
+
             host = address.substring(1, end);
             portText = address.substring(end + 2);
         } else {
@@ -671,15 +692,18 @@ public class Redis implements Storage {
             if (colon <= 0 || address.indexOf(':', colon + 1) >= 0) {
                 throw new InvalidRedisUrlException(url);
             }
+
             host = address.substring(0, colon);
             portText = address.substring(colon + 1);
         }
+
         int port;
         try {
             port = Integer.parseInt(portText);
         } catch (NumberFormatException e) {
             throw new InvalidRedisUrlException(url);
         }
+
         if (host.isEmpty() || port < 1 || port > 65535) {
             throw new InvalidRedisUrlException(url);
         }
@@ -691,6 +715,7 @@ public class Redis implements Storage {
             username = credentials.substring(0, separator);
             password = credentials.substring(separator + 1);
         }
+
         var builder = Redis.uriBuilder(host, port, username, password.toCharArray(), ssl);
         if (!path.isEmpty()) {
             try {
@@ -698,11 +723,13 @@ public class Redis implements Storage {
                 if (database < 0) {
                     throw new InvalidRedisUrlException(url);
                 }
+
                 builder.withDatabase(database);
             } catch (NumberFormatException e) {
                 throw new InvalidRedisUrlException(url);
             }
         }
+
         return builder.build();
     }
 
@@ -732,6 +759,7 @@ public class Redis implements Storage {
         ACK((redis, uuid, ack, msg) -> {
             if (ack.equals(redis.uuid)) {
                 redis.connections.add(uuid);
+
                 if (redis.ack.compareAndSet(false, true)) {
                     Atlantis.THREAD_POOL.schedule(() -> {
                         try {
@@ -792,30 +820,37 @@ public class Redis implements Storage {
                 }
                 return Optional.empty();
             }
+
             string = string.substring(PROTOCOL.length() + 1);
             if (string.startsWith(Message.JSON.name() + " ")) {
                 var parts = string.split(" ", 4);
                 if (parts.length < 4) {
                     return Optional.empty();
                 }
+
                 if (!UUID.fromString(parts[1]).equals(redis.uuid)) {
                     redis.put(Long.parseLong(parts[2]), parts[3]);
                 }
+
                 return Optional.of(Message.JSON);
             }
+
             var args = string.split(" ");
             if (args.length < 2) {
                 return Optional.empty();
             }
+
             var message = Message.MESSAGES.getOrDefault(args[0].toLowerCase(Locale.ROOT), null);
             if (message == null) {
                 return Optional.empty();
             }
+
             try {
                 message.consumer.accept(redis, UUID.fromString(args[1]), args.length > 2 ? UUID.fromString(args[2]) : UUIDUtils.ZEROED_UUID, string);
             } catch (IllegalArgumentException e) {
                 return Optional.empty();
             }
+
             return Optional.of(message);
         }
 

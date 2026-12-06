@@ -730,11 +730,13 @@ public class Settings implements Configuration {
         if (override == null || override.isBlank()) {
             return fallback;
         }
+
         for (var action : TridentWatchAction.values()) {
             if (action.name().equalsIgnoreCase(override.trim())) {
                 return action;
             }
         }
+
         return fallback;
     }
 
@@ -1246,6 +1248,7 @@ public class Settings implements Configuration {
                     }
                 }
             }
+
             this.parsedPinnedDecorations = parsed;
         }
         return this.parsedPinnedDecorations;

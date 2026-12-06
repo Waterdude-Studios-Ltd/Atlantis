@@ -154,9 +154,11 @@ public final class ListenerEvent<Payload extends EventPayload> extends UEvent<Pa
             if (owner != null && !owner.equals(listener.owner())) {
                 continue;
             }
+
             if (cancellable != null && cancellable.cancelled()) {
                 break;
             }
+
             if (listener.handler().apply(payload) != InteractionResult.PASS && cancellable != null) {
                 cancellable.cancel();
             }
@@ -180,8 +182,10 @@ public final class ListenerEvent<Payload extends EventPayload> extends UEvent<Pa
             this.listeners.add(listener);
             this.listeners.sort(Comparator.comparing(Listener::priority));
         }
+
         if (owner != null) {
             TineContext.of(owner).record(() -> this.remove(listener));
+
             if (UEvent.REGISTRY_INJECT.equals(this.eventType())) {
                 TineRegistries.markRestartRequired(owner, "listens to registry injection");
             }

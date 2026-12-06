@@ -137,6 +137,7 @@ public final class AtlantisUIGameTest {
             helper.assertValueEqual(inventory.getContainerSize(), factor.slots(), "slots of " + entry.getValue());
             helper.assertValueEqual(menu.slots.size(), factor.slots() + (factor.hasPlayerInventory() ? 36 : 0), "menu slots of " + entry.getValue());
         }
+
         for (var rows = 1; rows <= 6; rows++) {
             var page = AtlantisUI.createPage(PageOptions.builder().rows(rows).build());
             var inventory = new AtlantisInventoryInternal(page, player, rows * 9);
@@ -144,6 +145,7 @@ public final class AtlantisUIGameTest {
             helper.assertValueEqual(inventory.getContainerSize(), rows * 9, "slots of " + rows + " rows");
             helper.assertValueEqual(menu.slots.size(), rows * 9 + 36, "menu slots of " + rows + " rows");
         }
+
         helper.succeed();
     }
 
@@ -317,6 +319,7 @@ public final class AtlantisUIGameTest {
                 payload.addDecoration(Button.builder().index(7).item(ConfigurableItemStack.of(Items.DIAMOND), 1).build());
             }
         });
+
         var first = new AtomicReference<AbstractContainerMenu>();
 
         AtlantisUI.open(player, new DecoratedPage());
@@ -584,9 +587,11 @@ public final class AtlantisUIGameTest {
         var quick = Click.make(null, null, 3, 0, 0, Click.Button.LEFT, Click.Style.NORMAL, first);
 
         helper.assertValueEqual(quick.rate(), Click.Rate.DOUBLE, "rate of the second click");
+
         for (var button : List.of(Button.builder().nextPage().build(), Button.builder().prevPage().build(), Button.builder().closePage().build())) {
             helper.assertTrue(button.onClickTasks().stream().anyMatch(task -> task.testGuard(quick)), "a navigation button ignored a double click");
         }
+
         helper.succeed();
     }
 
@@ -1012,6 +1017,7 @@ public final class AtlantisUIGameTest {
             for (var page = 0; page < 3; page++) {
                 collector.collect(Button.builder().item(ITEMS[page]).index(0).page(page).group(0).build());
             }
+
             for (var page = 0; page < 2; page++) {
                 collector.collect(Button.builder().item(ITEMS[page]).index(9).page(page).group(1).build());
             }

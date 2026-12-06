@@ -160,6 +160,7 @@ class RuntimeLevelStoreTest {
 
         assertThat(store.live()).isEmpty();
         assertThat(file).doesNotExist();
+
         try (var files = Files.list(dir)) {
             assertThat(files.map(path -> path.getFileName().toString())).anyMatch(name -> name.startsWith(RuntimeLevelStore.FILE_NAME + ".broken-"));
         }

@@ -63,6 +63,7 @@ public class TestPage implements Page {
         tag.putInt("test", 1);
         item.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
         buttons.collect(Button.builder().item(item).name("&eSprite Test").index(9));
+
         for (var page = 0; page < 10; page++) {
             for (var i = 0; i < 9; i++) {
                 buttons.collect(Button.builder()

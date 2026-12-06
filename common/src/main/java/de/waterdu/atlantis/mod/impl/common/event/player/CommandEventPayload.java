@@ -65,6 +65,7 @@ public class CommandEventPayload implements EventPayload, Cancellable {
         if (!nodes.isEmpty()) {
             return nodes.getFirst().getNode().getName();
         }
+
         var trimmed = this.command.startsWith("/") ? this.command.substring(1) : this.command;
         var space = trimmed.indexOf(' ');
         var root = space == -1 ? trimmed : trimmed.substring(0, space);

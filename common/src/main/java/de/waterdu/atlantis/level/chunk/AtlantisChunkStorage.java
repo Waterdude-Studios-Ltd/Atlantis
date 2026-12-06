@@ -66,6 +66,7 @@ public final class AtlantisChunkStorage {
         } else {
             this.transientChunks.add(chunk);
         }
+
         this.save();
     }
 
@@ -86,9 +87,11 @@ public final class AtlantisChunkStorage {
         if (loaded.permanentChunks == null) {
             loaded.permanentChunks = new HashSet<>();
         }
+
         if (loaded.transientChunks == null) {
             loaded.transientChunks = new HashSet<>();
         }
+
         instance = loaded;
     }
 

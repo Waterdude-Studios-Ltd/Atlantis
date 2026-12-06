@@ -95,6 +95,7 @@ public final class Bootstrapper {
         synchronized (ANNOTATED_CLASSES) {
             annotated = List.copyOf(ANNOTATED_CLASSES.getOrDefault(annotation, NO_ANNOTATED_CLASSES));
         }
+
         annotated.forEach(forEach);
     }
 
@@ -113,8 +114,10 @@ public final class Bootstrapper {
                 annotated.removeIf(entry -> (added != null && added.contains(entry)) || TineOwnership.ownerOf(entry.clazz()).map(tineId::equals).orElse(false));
                 removed += before - annotated.size();
             }
+
             ANNOTATED_CLASSES.values().removeIf(List::isEmpty);
         }
+
         Bootstrapper.changed();
         return removed;
     }
@@ -165,6 +168,7 @@ public final class Bootstrapper {
                     failures.add(e);
                     continue;
                 }
+
                 var instance = clazz.getAnnotation(annotation);
                 if (instance != null) {
                     added.computeIfAbsent(annotation, k -> new ArrayList<>()).add(new AnnotatedClass(clazz, instance));
@@ -178,6 +182,7 @@ public final class Bootstrapper {
                 ANNOTATED_CLASSES.computeIfAbsent(annotation, k -> new ArrayList<>()).addAll(annotated);
                 owned.addAll(annotated);
             });
+
             var bootstrapped = ANNOTATED_CLASSES.get(Bootstrapped.class);
             if (bootstrapped != null) {
                 bootstrapped.sort(Bootstrapper.BOOTSTRAPPED_ORDER);
@@ -193,6 +198,7 @@ public final class Bootstrapper {
                 Bootstrapper.invokeStatic(annotated.clazz(), Entrypoint.class, failures);
             }
         });
+
         return new TineBootstrap(added, failures);
     }
 
@@ -231,12 +237,15 @@ public final class Bootstrapper {
                     } else {
                         AtlantisLogger.debug("Skipping annotated class {}: {}", className, e.toString());
                     }
+
                     continue;
                 }
+
                 var instance = clazz.getAnnotation(annotation);
                 if (instance != null) {
                     var annotated = new AnnotatedClass(clazz, instance);
                     ANNOTATED_CLASSES.computeIfAbsent(annotation, k -> new ArrayList<>()).add(annotated);
+
                     if (tineClasses.contains(className)) {
                         TineOwnership.ownerOf(clazz).ifPresent(owner -> TINE_CLASSES.computeIfAbsent(owner, k -> new ArrayList<>()).add(annotated));
                     }
@@ -248,6 +257,7 @@ public final class Bootstrapper {
         if (bootstrapped != null) {
             bootstrapped.sort(Bootstrapper.BOOTSTRAPPED_ORDER);
         }
+
         Bootstrapper.changed();
 
         Bootstrapper.forEachAnnotatedClass(Bootstrapped.class, annotated -> Bootstrapper.invokeStatic(annotated.clazz(), Entrypoint.class));

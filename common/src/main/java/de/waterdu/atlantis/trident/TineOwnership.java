@@ -40,6 +40,7 @@ public final class TineOwnership {
      */
     public static void register(String tineId, Collection<String> classNames) {
         TineOwnership.unregister(tineId);
+
         for (var name : classNames) {
             OWNERS.compute(name, (key, owners) -> {
                 var updated = owners == null ? new HashSet<String>() : new HashSet<>(owners);
@@ -60,6 +61,7 @@ public final class TineOwnership {
                 if (!owners.contains(tineId)) {
                     return owners;
                 }
+
                 var updated = new HashSet<>(owners);
                 updated.remove(tineId);
                 return updated.isEmpty() ? null : Set.copyOf(updated);
@@ -121,8 +123,10 @@ public final class TineOwnership {
             if (nested > 0) {
                 name = name.substring(0, nested);
             }
+
             owners = OWNERS.get(name);
         }
+
         return owners != null && owners.size() == 1 ? Optional.of(owners.iterator().next()) : Optional.empty();
     }
 

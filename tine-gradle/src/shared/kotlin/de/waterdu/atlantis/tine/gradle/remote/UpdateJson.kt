@@ -59,6 +59,7 @@ object UpdateJson {
         if (text.isNullOrBlank()) {
             return emptyMap()
         }
+
         val json = JsonSlurper().parseText(text) as? Map<*, *> ?: throw GradleException("An update JSON must be a JSON object")
         return json.entries.associate { (key, value) -> key.toString() to value }
     }
@@ -79,6 +80,7 @@ object UpdateJson {
         if (release.minecraft.isEmpty()) {
             throw GradleException("An update JSON release needs at least one Minecraft version")
         }
+
         val conflicts = release.minecraft.filter { mc -> (existing[mc] as? Map<*, *>)?.containsKey(release.version) == true }
         if (conflicts.isNotEmpty() && !force) {
             throw GradleException("The update JSON already lists ${release.version} for ${conflicts.joinToString()}, bump the version or pass -Pforce")
@@ -86,8 +88,10 @@ object UpdateJson {
 
         val promos = LinkedHashMap<String, Any?>()
         (existing[PROMOS] as? Map<*, *>)?.forEach { (key, value) -> promos[key.toString()] = value }
+
         for (mc in release.minecraft) {
             promos["$mc-latest"] = higher(promos["$mc-latest"], release.version)
+
             if (release.recommended) {
                 promos["$mc-recommended"] = higher(promos["$mc-recommended"], release.version)
             }
@@ -97,12 +101,14 @@ object UpdateJson {
         (release.homepage?.takeIf { it.isNotBlank() } ?: existing[HOMEPAGE])?.let { merged[HOMEPAGE] = it }
         merged[PROMOS] = promos
         existing.filterKeys { it != HOMEPAGE && it != PROMOS }.forEach { (key, value) -> merged[key] = value }
+
         for (mc in release.minecraft) {
             val changes = LinkedHashMap<String, Any?>()
             changes[release.version] = release.changelog
             (existing[mc] as? Map<*, *>)?.forEach { (key, value) -> if (key != release.version) changes[key.toString()] = value }
             merged[mc] = changes
         }
+
         return merged
     }
 
@@ -179,6 +185,7 @@ object UpdateJson {
         if (start < 0) {
             return null
         }
+
         val level = lines[start].takeWhile { it == '#' }.length
         val end = (start + 1 until lines.size).firstOrNull { index ->
             val line = lines[index]

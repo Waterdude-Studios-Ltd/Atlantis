@@ -221,6 +221,7 @@ public class PacketInterceptEventPayload implements EventPayload, Cancellable {
         if (this.customPacket == null) {
             throw new IllegalArgumentException("Cannot set custom packet payload on a non-custom payload packet type");
         }
+
         if (customPacket == null) {
             throw new IllegalArgumentException("Custom packet payloads cannot be null");
         }

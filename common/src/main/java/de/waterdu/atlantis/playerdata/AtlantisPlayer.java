@@ -99,6 +99,7 @@ public class AtlantisPlayer implements PlayerData {
         if (this.shouldLookupSkin(time)) {
             this.lookupSkin(time);
         }
+
         this.save();
     }
 
@@ -236,9 +237,11 @@ public class AtlantisPlayer implements PlayerData {
         if (this.uuid() == null) {
             return false;
         }
+
         if (this.lastSkinLookup == -1 || this.skinObject.isRebuilt()) {
             return true;
         }
+
         var gap = this.skinObject.hasSkin() ? Settings.get().getSkinLookupRetrySeconds() : Settings.get().getMissingSkinRetrySeconds();
         return now - this.lastSkinLookup >= TimeUnit.SECONDS.toMillis(gap);
     }

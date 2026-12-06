@@ -215,6 +215,7 @@ class AtlantisThreadPoolTest {
                     Thread.currentThread().interrupt();
                     return;
                 }
+
                 for (var j = 0; j < 250; j++) {
                     own.add(AtlantisThreadPool.createNewThreadPool("Atlantis Test", 1, true).keepAlive(false));
                 }
@@ -222,10 +223,13 @@ class AtlantisThreadPoolTest {
             workers.add(worker);
             worker.start();
         }
+
         start.countDown();
+
         for (var worker : workers) {
             worker.join();
         }
+
         created.forEach(this.pools::addAll);
 
         AtlantisThreadPool.shutdownAll();

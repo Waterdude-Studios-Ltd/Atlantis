@@ -146,6 +146,7 @@ public class AtlantisCommand {
                             MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.RED + "Failed to reload the Atlantis configuration. See the log!"), source);
                             return;
                         }
+
                         Permissions.rebindGroups();
                         MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.GREEN + "Reloaded the Atlantis configuration, permissions and decorations."), source);
                     }, source.getServer());
@@ -178,6 +179,7 @@ public class AtlantisCommand {
                 MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.RED + "Nothing to undo!"), context.getSource());
                 return 0;
             }
+
             MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.GRAY + "Reverting schematic placement."), context.getSource());
             history.restore();
             MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.GREEN + "Schematic reverted!"), context.getSource());
@@ -223,6 +225,7 @@ public class AtlantisCommand {
                                                         while (location.getY() > dimension.getMinBuildHeight() && dimension.getBlockState(location).isAir()) {
                                                             location = location.below();
                                                         }
+
                                                         location = location.above();
                                                     }
 
@@ -331,6 +334,7 @@ public class AtlantisCommand {
                                     MessageUtils.send(AtlantisCommand.PREFIX.append(ChatFormatting.RED + "There is no level " + ChatFormatting.WHITE + key.location() + ChatFormatting.RED + " that players can enter!"), context.getSource());
                                     return -1;
                                 }
+
                                 var safe = AtlantisCommand.gotoTarget(level, entity.blockPosition());
                                 var target = safe == null ? LevelUtils.clampToLevel(level, entity.blockPosition()) : safe;
                                 boolean sameColumn = target.getX() == entity.getBlockX() && target.getZ() == entity.getBlockZ();
@@ -381,6 +385,7 @@ public class AtlantisCommand {
         if (!AtlantisCommand.SCHEDULED.compareAndSet(false, true)) {
             return;
         }
+
         Atlantis.THREAD_POOL.schedule(() -> UpdateChecker.all()
                 .completeOnTimeout(null, AtlantisCommand.VERSION_CHECK_DELAY_SECONDS, TimeUnit.SECONDS)
                 .thenRunAsync(AtlantisCommand::buildModList, Atlantis.THREAD_POOL.getPool()), AtlantisCommand.VERSION_CHECK_DELAY_SECONDS, TimeUnit.SECONDS);
@@ -399,6 +404,7 @@ public class AtlantisCommand {
                 if (AtlantisCommand.OUTDATED.get()) {
                     AtlantisCommand.UPDATE.append(ChatFormatting.DARK_RED + ", ");
                 }
+
                 AtlantisCommand.UPDATE.append(component);
                 AtlantisCommand.OUTDATED.set(true);
             }
@@ -406,6 +412,7 @@ public class AtlantisCommand {
             if (!first) {
                 AtlantisCommand.MODLIST.append(ChatFormatting.GRAY + ", ");
             }
+
             AtlantisCommand.MODLIST.append(component);
             first = false;
         }
@@ -467,9 +474,11 @@ public class AtlantisCommand {
         if (status != VersionStatus.UNSUPPORTED && status != VersionStatus.NO_URL) {
             hover.append('\n').append(ChatFormatting.GRAY).append("Latest: ").append(ChatFormatting.WHITE).append(latest);
         }
+
         if (check.homepage() != null) {
             hover.append('\n').append(ChatFormatting.GRAY).append("Homepage: ").append(ChatFormatting.WHITE).append(check.homepage());
         }
+
         hover.append("\n\n").append(result);
 
         var outdated = AtlantisCommand.isOutdated(status);
@@ -485,6 +494,7 @@ public class AtlantisCommand {
             style = style.withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_URL, mod.issueTracker()));
             hover.append("\n\n").append(ChatFormatting.AQUA).append("Click to open issue tracker");
         }
+
         style = style.withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.literal(hover.toString())));
 
         var component = Text.of(mod.displayName()).compile();
@@ -509,7 +519,9 @@ public class AtlantisCommand {
             if (text.length() > AtlantisCommand.MAX_CHANGE_LENGTH) {
                 text = text.substring(0, AtlantisCommand.MAX_CHANGE_LENGTH - 1) + "…";
             }
+
             hover.append('\n').append(ChatFormatting.WHITE).append(entry.getKey());
+
             if (!text.isEmpty()) {
                 hover.append(ChatFormatting.GRAY).append(": ").append(text);
             }
@@ -574,6 +586,7 @@ public class AtlantisCommand {
             if (i > 0) {
                 joined.append(AtlantisCommand.BLUE).append(i == names.size() - 1 ? " and " : ", ");
             }
+
             joined.append(AtlantisCommand.GRADIENT).append(names.get(i));
         }
         return joined.toString();

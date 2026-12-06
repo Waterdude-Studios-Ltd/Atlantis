@@ -139,6 +139,7 @@ abstract class GenerateUpdateJson : DefaultTask() {
             if (!newFile.get()) {
                 throw GradleException("No update URL is set. Set it, or pass -PnewUpdateJson to start a new update JSON")
             }
+
             logger.lifecycle("No update URL is set, the update JSON starts empty")
             null
         } else {
@@ -146,6 +147,7 @@ abstract class GenerateUpdateJson : DefaultTask() {
             if (name != "$id.json" && !newFile.get()) {
                 throw GradleException("The update URL $source does not end in $id.json, the file that is uploaded. Fix the URL, or pass -PnewUpdateJson")
             }
+
             UpdateJson.fetch(source) ?: if (newFile.get()) {
                 logger.lifecycle("$source does not exist yet, the update JSON starts empty")
                 null

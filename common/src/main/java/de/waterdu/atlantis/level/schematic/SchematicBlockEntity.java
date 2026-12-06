@@ -48,6 +48,7 @@ public class SchematicBlockEntity {
         } catch (Exception e) {
             AtlantisLogger.warn("Invalid block entity in schematic " + schematic + ": " + id);
         }
+
         this.tag = tempTag;
         this.type = tempType;
         this.position = tempPosition;
@@ -94,8 +95,10 @@ public class SchematicBlockEntity {
             AtlantisLogger.warn("Failed to update a block entity of schematic {} from data version {}: {}", schematic, dataVersion, e.toString());
             fixed = data;
         }
+
         fixed.putString(ID_TAG, id);
         fixed.put(POSITION_TAG, tag.get(POSITION_TAG) == null ? new IntArrayTag(new int[0]) : tag.get(POSITION_TAG).copy());
+
         return SchematicBlockEntity.fromTag(schematic, fixed);
     }
 
@@ -126,6 +129,7 @@ public class SchematicBlockEntity {
                 level.setBlockEntity(blockEntity);
             }
         }
+
         if (blockEntity != null) {
             var tagCopy = this.tag.copy();
             tagCopy.putInt("x", pos.getX());

@@ -33,6 +33,7 @@ class RandomUtilsTest {
             assertThat(value).isBetween(1, 4);
             seen.add(value);
         }
+
         assertThat(seen).containsExactlyInAnyOrder(1, 2, 3, 4);
     }
 
@@ -85,6 +86,7 @@ class RandomUtilsTest {
             assertThat(value).isBetween(min, max);
             sawAboveInt |= value > Integer.MAX_VALUE;
         }
+
         assertThat(sawAboveInt).isTrue();
     }
 

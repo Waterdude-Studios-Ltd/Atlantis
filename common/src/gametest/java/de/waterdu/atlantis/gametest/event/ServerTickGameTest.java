@@ -66,6 +66,7 @@ public final class ServerTickGameTest {
                 helper.assertValueEqual(tick(pre), first + i, "tick of PRE " + i + " in " + recorded);
                 helper.assertTrue(tick(post) - tick(pre) <= 1 && tick(post) >= tick(pre), "POST is not in the same tick: " + recorded);
             }
+
             helper.succeed();
         });
     }

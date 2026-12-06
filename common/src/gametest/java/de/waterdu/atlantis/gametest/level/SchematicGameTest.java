@@ -154,6 +154,7 @@ public final class SchematicGameTest {
                                 if (level.getBlockEntity(pos) instanceof Container container) {
                                     container.clearContent();
                                 }
+
                                 level.setBlock(pos, Blocks.AIR.defaultBlockState(), 3);
                             }
                         }
@@ -209,9 +210,11 @@ public final class SchematicGameTest {
         var origin = new BlockPos(1, 2, 1);
         var chestPos = origin.offset(1, 0, 0);
         helper.setBlock(chestPos, Blocks.CHEST.defaultBlockState().setValue(ChestBlock.FACING, Direction.EAST));
+
         if (!(helper.getBlockEntity(chestPos) instanceof Container before)) {
             throw new GameTestAssertException("the chest has no block entity");
         }
+
         before.setItem(0, new ItemStack(Items.EMERALD, 3));
 
         helper.startSequence()
@@ -223,9 +226,11 @@ public final class SchematicGameTest {
                     helper.assertTrue(history != null, "no history");
                     history.restore();
                     helper.assertBlockProperty(chestPos, ChestBlock.FACING, Direction.EAST);
+
                     if (!(helper.getBlockEntity(chestPos) instanceof Container after)) {
                         throw new GameTestAssertException("the restored chest has no block entity");
                     }
+
                     helper.assertTrue(after.getItem(0).is(Items.EMERALD) && after.getItem(0).getCount() == 3, "the restored chest has " + after.getItem(0));
                     helper.assertItemEntityNotPresent(Items.EMERALD);
                     helper.assertItemEntityNotPresent(Items.DIAMOND);
@@ -253,6 +258,7 @@ public final class SchematicGameTest {
                     } catch (RuntimeException e) {
                         placedOnCompletion.set(e);
                     }
+
                     completed.set(history);
                 }))
                 .thenWaitUntil(() -> helper.assertTrue(completed.get() != null, "placeAsync did not complete"))
@@ -260,6 +266,7 @@ public final class SchematicGameTest {
                     if (placedOnCompletion.get() != null) {
                         throw new GameTestAssertException("not every block was placed on completion: " + placedOnCompletion.get().getMessage());
                     }
+
                     helper.assertTrue(Schematics.pollHistory() == completed.get(), "the async placement's history was not offered");
                     completed.get().restore();
                     assertFilled(helper, origin, Blocks.AIR);
@@ -318,8 +325,10 @@ public final class SchematicGameTest {
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             }
+
             Schematics.load(file.toFile());
         }
+
         helper.assertTrue(Schematics.get(NAME) != null, "schematic not loaded yet");
     }
 
@@ -363,6 +372,7 @@ public final class SchematicGameTest {
         var blockEntities = new ListTag();
         blockEntities.add(chest);
         tag.put("BlockEntities", blockEntities);
+
         return tag;
     }
 
@@ -376,9 +386,11 @@ public final class SchematicGameTest {
         helper.assertBlockPresent(Blocks.STONE, origin);
         helper.assertBlockPresent(Blocks.CHEST, origin.offset(1, 0, 0));
         helper.assertBlockPresent(Blocks.STONE, origin.offset(1, 1, 0));
+
         if (!(helper.getBlockEntity(origin.offset(1, 0, 0)) instanceof Container chest)) {
             throw new GameTestAssertException("the chest has no block entity");
         }
+
         helper.assertTrue(chest.getItem(0).is(Items.DIAMOND), "the chest's item is " + chest.getItem(0));
         helper.assertValueEqual(chest.getItem(0).getCount(), 5, "diamonds in the chest");
     }

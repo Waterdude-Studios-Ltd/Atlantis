@@ -77,12 +77,15 @@ public interface EconomyDelegate<Account> extends ModProxy {
                     if (deposit != null) {
                         failure.include(deposit);
                     }
+
                     if (refund != null) {
                         failure.include(refund);
                     }
+
                     if (refund == null || !refund.successful()) {
                         AtlantisLogger.error("Failed to refund {} to {} after a failed transfer to {}. The amount is lost.", amount, source.uuid(), destination.uuid());
                     }
+
                     return failure;
                 });
             });
@@ -105,9 +108,11 @@ public interface EconomyDelegate<Account> extends ModProxy {
             AtlantisLogger.error("Failed to {}: {}", description, e.toString());
             return CompletableFuture.completedFuture(null);
         }
+
         if (future == null) {
             return CompletableFuture.completedFuture(null);
         }
+
         return future.handle((result, error) -> {
             if (error != null) {
                 AtlantisLogger.error("Failed to {}: {}", description, error.toString());

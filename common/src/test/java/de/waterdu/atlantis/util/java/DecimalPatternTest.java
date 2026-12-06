@@ -83,6 +83,7 @@ class DecimalPatternTest {
                 }
             }));
         }
+
         for (var thread : threads) {
             thread.join();
         }

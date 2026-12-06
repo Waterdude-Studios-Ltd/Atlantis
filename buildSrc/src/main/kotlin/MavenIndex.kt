@@ -27,6 +27,7 @@ object MavenIndex {
         val (html, count) = render(view, repositoryUrl)
         output.parentFile.mkdirs()
         output.writeText(html)
+
         if (dryRun) {
             logger.lifecycle("Would upload the index of $count artifact(s), preview at ${output.toURI()}")
         } else {

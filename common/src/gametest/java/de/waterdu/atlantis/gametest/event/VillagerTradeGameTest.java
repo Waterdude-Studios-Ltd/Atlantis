@@ -163,6 +163,7 @@ public final class VillagerTradeGameTest {
             player.containerMenu = menu;
             menu.getSlot(PAYMENT_SLOT).set(new ItemStack(Items.EMERALD));
             helper.assertTrue(menu.getSlot(RESULT_SLOT).getItem().is(Items.DIAMOND), "offer result not shown");
+
             return new Trade(helper, villager, player, menu);
         }
 

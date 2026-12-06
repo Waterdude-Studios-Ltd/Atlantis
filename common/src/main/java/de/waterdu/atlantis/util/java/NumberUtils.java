@@ -73,12 +73,14 @@ public final class NumberUtils {
         if (start == end) {
             return new int[]{start};
         }
+
         var array = new int[Math.abs(start - end) + 1];
         var change = start < end ? 1 : -1;
         var index = 0;
         for (var value = start; value != (end + change); value += change) {
             array[index++] = value;
         }
+
         return array;
     }
 

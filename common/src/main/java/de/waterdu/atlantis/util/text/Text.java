@@ -101,6 +101,7 @@ public class Text implements Serializable, Comparable<Text>, CharSequence {
         var text = Text.of(value);
         text.raw = this.raw;
         text.translate = this.translate;
+
         return text;
     }
 
@@ -400,12 +401,15 @@ public class Text implements Serializable, Comparable<Text>, CharSequence {
         if (this.translate) {
             return Component.translatable(value);
         }
+
         if (ifEmptyAddSpace && this.value.isEmpty()) {
             value = " ";
         }
+
         if (this.raw) {
             return Component.literal(value);
         }
+
         return TextUtils.colorize(value);
     }
 
@@ -819,9 +823,11 @@ public class Text implements Serializable, Comparable<Text>, CharSequence {
          */
         private Builder styleSet(ChatFormatting... styles) {
             this.append("[");
+
             for (var style : styles) {
                 this.append(style.toString().substring(1).toUpperCase(Locale.ROOT));
             }
+
             return this.append("]");
         }
 

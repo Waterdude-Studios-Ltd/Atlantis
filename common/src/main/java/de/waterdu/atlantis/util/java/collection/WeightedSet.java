@@ -152,14 +152,17 @@ public class WeightedSet<T> implements Set<T> {
         while (value.endsWith(".0")) {
             value = value.substring(0, value.length() - 2);
         }
+
         if (value.contains(".")) {
             while (value.endsWith("0")) {
                 value = value.substring(0, value.length() - 1);
             }
+
             if (value.endsWith(".")) {
                 value = value.substring(0, value.length() - 1);
             }
         }
+
         return value;
     }
 
@@ -240,6 +243,7 @@ public class WeightedSet<T> implements Set<T> {
             public T next() {
                 this.last = elements.next();
                 this.removable = true;
+
                 return this.last;
             }
 
@@ -253,6 +257,7 @@ public class WeightedSet<T> implements Set<T> {
                 if (!this.removable) {
                     throw new IllegalStateException();
                 }
+
                 this.removable = false;
                 WeightedSet.this.remove(this.last);
             }
@@ -309,9 +314,11 @@ public class WeightedSet<T> implements Set<T> {
         if (weight <= 0 || this.weightMap.containsKey(element)) {
             return false;
         }
+
         this.maxWeight += weight;
         this.treeMap.put(this.maxWeight, element);
         this.weightMap.put(element, weight);
+
         return true;
     }
 
@@ -326,17 +333,20 @@ public class WeightedSet<T> implements Set<T> {
         for (var element : this.treeMap.values()) {
             current.put(element, element);
         }
+
         var result = new ArrayList<T>();
         for (var element : this.readOrder) {
             if (this.unselectable.contains(element)) {
                 result.add(element);
                 continue;
             }
+
             var live = current.remove(element);
             if (live != null) {
                 result.add(live);
             }
         }
+
         result.addAll(current.keySet());
         return result;
     }
@@ -352,12 +362,15 @@ public class WeightedSet<T> implements Set<T> {
         if (this.weightMap.remove(element) == null) {
             return false;
         }
+
         this.treeMap.clear();
         this.maxWeight = 0;
+
         for (var entry : this.weightMap.entrySet()) {
             this.maxWeight += entry.getValue();
             this.treeMap.put(this.maxWeight, entry.getKey());
         }
+
         return true;
     }
 
@@ -407,9 +420,11 @@ public class WeightedSet<T> implements Set<T> {
                 toRemove.add(element);
             }
         }
+
         for (var element : toRemove) {
             changed |= this.remove(element);
         }
+
         return changed;
     }
 
@@ -490,6 +505,7 @@ public class WeightedSet<T> implements Set<T> {
             for (var element : array) {
                 var object = context.<T>deserialize(element, this.type);
                 set.readOrder.add(object);
+
                 if (!set.add(this.weightFunction.apply(object), object)) {
                     set.unselectable.add(object);
                 }

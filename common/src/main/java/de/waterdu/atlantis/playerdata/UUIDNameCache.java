@@ -29,6 +29,7 @@ public class UUIDNameCache implements Configuration {
             for (var entry : instance.map.entrySet()) {
                 inverse.put(entry.getValue(), entry.getKey());
             }
+
             instance.inverse = inverse;
         }
     }
@@ -67,6 +68,7 @@ public class UUIDNameCache implements Configuration {
         if (name.isEmpty() || name.equalsIgnoreCase(uuid.toString())) {
             return;
         }
+
         if (!uuid.equals(UUIDNameCache.get(name)) || !name.equals(UUIDNameCache.get(uuid))) {
             var instance = UUIDNameCache.get();
             synchronized (instance) {
@@ -74,11 +76,13 @@ public class UUIDNameCache implements Configuration {
                 if (previousOwner != null && !previousOwner.equals(uuid)) {
                     instance.inverse.remove(previousOwner, name);
                 }
+
                 var previousName = instance.inverse.put(uuid, name);
                 if (previousName != null && !previousName.equals(name)) {
                     instance.map.remove(previousName, uuid);
                 }
             }
+
             UUIDNameCache.write();
         }
     }

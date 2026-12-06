@@ -126,6 +126,7 @@ class TineDiffAgentTest {
         constructor.visitEnd();
         members.accept(writer);
         writer.visitEnd();
+
         return writer.toByteArray();
     }
 

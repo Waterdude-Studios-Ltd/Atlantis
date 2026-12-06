@@ -99,6 +99,7 @@ public final class LevelUtils {
         for (var level : server.getAllLevels()) {
             levels.add(level);
         }
+
         return levels;
     }
 
@@ -117,6 +118,7 @@ public final class LevelUtils {
         for (var level : server.getAllLevels()) {
             levels.add(level.dimension().location().toString());
         }
+
         return levels;
     }
 
@@ -137,6 +139,7 @@ public final class LevelUtils {
         if (min > max) {
             return null;
         }
+
         int start = Math.clamp(near.getY(), min, max);
         level.getChunk(column.getX() >> 4, column.getZ() >> 4);
         var pos = new BlockPos.MutableBlockPos(column.getX(), start, column.getZ());
@@ -145,11 +148,13 @@ public final class LevelUtils {
                 return pos.immutable();
             }
         }
+
         for (int y = start + 1; y <= max; y++) {
             if (LevelUtils.canStandAt(level, pos.setY(y))) {
                 return pos.immutable();
             }
         }
+
         return null;
     }
 

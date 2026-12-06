@@ -95,10 +95,13 @@ public final class Formula {
                 variables.put(representation, constant.value());
             }
         }
+
         variables.putAll(defaultVariables);
+
         for (var line : this.assignments) {
             variables.put(line.name(), line.variable().calculate(variables));
         }
+
         return variables;
     }
 

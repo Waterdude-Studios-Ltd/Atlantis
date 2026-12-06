@@ -35,6 +35,7 @@ public record VersionRange(List<List<Constraint>> alternatives) {
                     VersionRange.parseConstraint(part, constraints);
                 }
             }
+
             alternatives.add(constraints);
         }
         return new VersionRange(alternatives);

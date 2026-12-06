@@ -87,12 +87,14 @@ final class LiveLevelCopy {
                 }
             }
         }
+
         var manifestFile = folder.resolve(LevelCopier.MANIFEST);
         var manifest = Files.isRegularFile(manifestFile) ? Files.readAllBytes(manifestFile) : null;
         var entities = level.entityManager.permanentStorage instanceof EntityStorage storage ? storage.simpleRegionStorage : null;
         if (entities == null) {
             AtlantisLogger.warn("The level {} does not use the normal entity storage, so its entities are not copied", level.dimension().location());
         }
+
         return new Source(level, folder, level.getChunkSource().chunkMap, entities, level.getPoiManager().simpleRegionStorage, data, manifest);
     }
 
@@ -115,6 +117,7 @@ final class LiveLevelCopy {
                 files = list.filter(path -> REGION_FILE.matcher(path.getFileName().toString()).matches()).sorted(Comparator.comparing(Path::toString)).toList();
             }
         }
+
         var key = source.level().dimension().location();
         try (var chunkWriter = new RegionWriter(staging.resolve("region"));
              var entityWriter = new RegionWriter(staging.resolve("entities"));
@@ -124,39 +127,49 @@ final class LiveLevelCopy {
                 if (!stillLoaded.getAsBoolean()) {
                     throw new RuntimeLevelException(RuntimeLevelException.Reason.SOURCE_INVALID, "The level " + key + " was removed during the copy");
                 }
+
                 var matcher = REGION_FILE.matcher(file.getFileName().toString());
                 if (!matcher.matches()) {
                     continue;
                 }
+
                 var regionX = Integer.parseInt(matcher.group(1));
                 var regionZ = Integer.parseInt(matcher.group(2));
                 var reads = new ArrayList<CompletableFuture<Optional<CompoundTag>>>(1024);
                 for (var index = 0; index < 1024; index++) {
                     reads.add(source.chunks().read(new ChunkPos(regionX * 32 + (index & 31), regionZ * 32 + (index >> 5))));
                 }
+
                 for (var index = 0; index < 1024; index++) {
                     var chunk = LiveLevelCopy.await(reads.get(index), key.toString());
                     if (chunk.isEmpty()) {
                         continue;
                     }
+
                     var pos = new ChunkPos(regionX * 32 + (index & 31), regionZ * 32 + (index >> 5));
                     chunkWriter.write(pos, chunk.get());
+
                     if (source.entities() != null) {
                         LiveLevelCopy.await(source.entities().read(pos), key.toString()).ifPresent(tag -> entityWriter.write(pos, tag));
                     }
+
                     LiveLevelCopy.await(source.poi().read(pos), key.toString()).ifPresent(tag -> poiWriter.write(pos, tag));
                     copied++;
                 }
             }
+
             AtlantisLogger.info("Copied {} chunks of the loaded level {}", copied, key);
         }
+
         if (!source.data().isEmpty()) {
             var data = staging.resolve(DATA);
             Files.createDirectories(data);
+
             for (var entry : source.data().entrySet()) {
                 Files.write(data.resolve(entry.getKey()), entry.getValue());
             }
         }
+
         if (source.manifest() != null) {
             Files.write(staging.resolve(LevelCopier.MANIFEST), source.manifest());
         }
@@ -218,6 +231,7 @@ final class LiveLevelCopy {
                     region = new RegionFile(INFO, this.folder.resolve("r." + pos.getRegionX() + "." + pos.getRegionZ() + ".mca"), this.folder, false);
                     this.files.put(ChunkPos.asLong(pos.getRegionX(), pos.getRegionZ()), region);
                 }
+
                 try (var out = region.getChunkDataOutputStream(pos)) {
                     NbtIo.write(tag, out);
                 }
@@ -241,7 +255,9 @@ final class LiveLevelCopy {
                     failure = e;
                 }
             }
+
             this.files.clear();
+
             if (failure != null) {
                 throw failure;
             }

@@ -44,11 +44,13 @@ public class Range<N extends Number> {
         if (max == null || min == null) {
             throw new IllegalArgumentException("Range bounds cannot be null");
         }
+
         this.min = min;
         this.max = max;
         this.fromOrdinalFunction = fromOrdinalFunction;
         this.atLeastMin = atLeastMin;
         this.atMostMax = atMostMax;
+
         if (this.min.doubleValue() > this.max.doubleValue()) {
             throw new IllegalArgumentException("Range min must be smaller than range max");
         }
@@ -223,6 +225,7 @@ public class Range<N extends Number> {
 
         for (var i = min; ; i++) {
             forEach.accept(this.fromOrdinalFunction.apply(i));
+
             if (i == max) {
                 break;
             }

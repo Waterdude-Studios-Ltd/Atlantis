@@ -60,6 +60,7 @@ public final class OccasionManager {
         if ((Key<?>) event == UEvent.LOG_IN || (Key<?>) event == UEvent.LOG_OUT) {
             return;
         }
+
         if (OccasionManager.markRegistered(priority, event)) {
             @SuppressWarnings("unchecked")
             Key<UEvent<EventPayload>> castKey = (Key<UEvent<EventPayload>>) (Key<?>) event;
@@ -125,6 +126,7 @@ public final class OccasionManager {
             if (type == UEvent.LOG_IN || type == UEvent.LOG_OUT) {
                 continue;
             }
+
             if (OccasionManager.markRegistered(priority, event.eventType())) {
                 @SuppressWarnings("unchecked")
                 UEvent<EventPayload> castEvent = (UEvent<EventPayload>) event;
@@ -158,6 +160,7 @@ public final class OccasionManager {
         OCCASIONS.add(occasion);
         UUID_MAP.put(occasion.uuid(), occasion);
         TineOwnership.callerTine().ifPresent(tine -> TineContext.of(tine).record(() -> OccasionManager.discard(occasion)));
+
         return occasion;
     }
 
@@ -171,10 +174,13 @@ public final class OccasionManager {
         if (!OCCASIONS.remove(occasion)) {
             return;
         }
+
         UUID_MAP.remove(occasion.uuid(), occasion);
+
         for (var reference : occasion.membersDirect()) {
             OccasionManager.removePlayer(reference, occasion);
         }
+
         var moment = occasion.currentMoment();
         if (moment != null) {
             moment.reset();
@@ -199,6 +205,7 @@ public final class OccasionManager {
     private static void remove(Occasion occasion) {
         OCCASIONS.remove(occasion);
         UUID_MAP.remove(occasion.uuid());
+
         for (var reference : occasion.membersDirect()) {
             OccasionManager.removePlayer(reference, occasion);
         }
@@ -257,9 +264,11 @@ public final class OccasionManager {
         OCCASIONS.removeIf(occasion -> {
             if (occasion.tick()) {
                 UUID_MAP.remove(occasion.uuid());
+
                 for (var reference : occasion.membersDirect()) {
                     OccasionManager.removePlayer(reference, occasion);
                 }
+
                 return true;
             }
             return false;

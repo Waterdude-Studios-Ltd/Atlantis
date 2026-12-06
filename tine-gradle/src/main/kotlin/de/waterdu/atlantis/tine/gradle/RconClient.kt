@@ -78,6 +78,7 @@ class RconClient(host: String, port: Int, timeoutMillis: Int = DEFAULT_TIMEOUT) 
         val id = nextId++
         output.write(encode(id, type, payload))
         output.flush()
+
         return id
     }
 
@@ -93,6 +94,7 @@ class RconClient(host: String, port: Int, timeoutMillis: Int = DEFAULT_TIMEOUT) 
         if (length < MIN_LENGTH || length > MAX_LENGTH) {
             throw IOException("Invalid RCON packet length $length")
         }
+
         val body = ByteArray(length)
         input.readFully(body)
         return decode(body)

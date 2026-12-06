@@ -71,6 +71,7 @@ public final class TineValidator extends AbstractProcessor {
             if (!method.getModifiers().contains(Modifier.STATIC) || !method.getParameters().isEmpty() || !TineValidator.isStateType(method.getReturnType())) {
                 this.error("persist must be a static method with no parameters that returns " + COMPOUND_TAG + " or " + JSON_ELEMENT, method);
             }
+
             this.checkInTineClass(method, "persist");
         }
 
@@ -79,6 +80,7 @@ public final class TineValidator extends AbstractProcessor {
             if (!method.getModifiers().contains(Modifier.STATIC) || method.getParameters().size() != 1 || !TineValidator.isStateType(method.getParameters().getFirst().asType())) {
                 this.error("restore must be a static method with one " + COMPOUND_TAG + " or " + JSON_ELEMENT + " parameter", method);
             }
+
             this.checkInTineClass(method, "restore");
         }
 
@@ -93,9 +95,11 @@ public final class TineValidator extends AbstractProcessor {
             if (TineValidator.count(element, Tine.Unbarb.class) > 1) {
                 this.error("tine class has more than one @Tine.Unbarb method", element);
             }
+
             if (TineValidator.count(element, Tine.Persist.class) > 1) {
                 this.error("tine class has more than one @Tine.Persist method", element);
             }
+
             if (TineValidator.count(element, Tine.Restore.class) > 1) {
                 this.error("tine class has more than one @Tine.Restore method", element);
             }
@@ -117,6 +121,7 @@ public final class TineValidator extends AbstractProcessor {
         if (!method.getModifiers().contains(Modifier.STATIC) || !method.getParameters().isEmpty() || method.getReturnType().getKind() != TypeKind.VOID) {
             this.error(name + " must be a static ()V method", method);
         }
+
         this.checkInTineClass(method, name);
     }
 
@@ -146,6 +151,7 @@ public final class TineValidator extends AbstractProcessor {
                 if (method.getAnnotation(Tine.Persist.class) != null) {
                     persist = method;
                 }
+
                 if (method.getAnnotation(Tine.Restore.class) != null) {
                     restore = method;
                 }

@@ -103,16 +103,21 @@ final class RuntimeLevelStore {
             this.args.forEach(argsJson::add);
             json.add("args", argsJson);
             json.addProperty("dimension_type", this.dimensionType);
+
             if (this.worldBorderSize != null) {
                 json.addProperty("world_border_size", this.worldBorderSize);
             }
+
             json.addProperty("owner", this.owner);
+
             if (this.expiresAt != null) {
                 json.addProperty("expires_at", this.expiresAt);
             }
+
             json.addProperty("delete_files_on_expiry", this.deleteFilesOnExpiry);
             json.addProperty("auto_recreate", this.autoRecreate);
             json.addProperty("tied_to_owner", this.tiedToOwner);
+
             return json;
         }
 
@@ -153,6 +158,7 @@ final class RuntimeLevelStore {
         if (!Files.exists(file)) {
             return store;
         }
+
         try {
             var root = JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8)).getAsJsonObject();
             if (root.has("live")) {
@@ -161,11 +167,13 @@ final class RuntimeLevelStore {
                     store.live.put(entry.getKey(), new Live(StorageMode.valueOf(value.get("storage").getAsString()), value.get("directory").getAsString(), value.get("created").getAsLong()));
                 }
             }
+
             if (root.has("persistent")) {
                 for (var entry : root.getAsJsonObject("persistent").entrySet()) {
                     store.persistent.put(entry.getKey(), Definition.fromJson(entry.getValue().getAsJsonObject()));
                 }
             }
+
             if (root.has("removed")) {
                 for (var entry : root.getAsJsonObject("removed").entrySet()) {
                     store.removed.put(entry.getKey(), entry.getValue().getAsLong());
@@ -177,12 +185,14 @@ final class RuntimeLevelStore {
             store.live.clear();
             store.persistent.clear();
             store.removed.clear();
+
             try {
                 Files.move(file, broken);
             } catch (IOException moveError) {
                 AtlantisLogger.error("Cannot rename " + file, moveError);
             }
         }
+
         return store;
     }
 
@@ -314,6 +324,7 @@ final class RuntimeLevelStore {
         if (this.live.isEmpty()) {
             return 0;
         }
+
         var count = (int) this.live.values().stream().filter(live -> live.storage().isTemporary()).count();
         var now = System.currentTimeMillis();
         this.live.forEach((key, live) -> {
@@ -321,6 +332,7 @@ final class RuntimeLevelStore {
                 this.removed.put(key, now);
             }
         });
+
         this.live.clear();
         this.save();
         return count;
@@ -340,6 +352,7 @@ final class RuntimeLevelStore {
         if (pruned > 0) {
             this.save();
         }
+
         return pruned;
     }
 
@@ -358,6 +371,7 @@ final class RuntimeLevelStore {
             entry.addProperty("created", value.created());
             liveJson.add(key, entry);
         });
+
         root.add("live", liveJson);
         var persistentJson = new JsonObject();
         this.persistent.forEach((key, definition) -> persistentJson.add(key, definition.toJson()));
@@ -365,6 +379,7 @@ final class RuntimeLevelStore {
         var removedJson = new JsonObject();
         this.removed.forEach(removedJson::addProperty);
         root.add("removed", removedJson);
+
         return root;
     }
 
@@ -377,6 +392,7 @@ final class RuntimeLevelStore {
             Files.createDirectories(this.file.getParent());
             var temporary = this.file.resolveSibling(this.file.getFileName() + ".tmp");
             Files.writeString(temporary, new GsonBuilder().setPrettyPrinting().create().toJson(this.toJson()), StandardCharsets.UTF_8);
+
             try {
                 Files.move(temporary, this.file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
             } catch (AtomicMoveNotSupportedException e) {

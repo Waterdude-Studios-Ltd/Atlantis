@@ -59,6 +59,7 @@ final class ConfigTestSupport {
             if (System.nanoTime() > deadline) {
                 throw new AssertionError("Timed out waiting until " + description);
             }
+
             try {
                 Thread.sleep(10);
             } catch (InterruptedException e) {
@@ -174,6 +175,7 @@ final class ConfigTestSupport {
         } else if (clazz.isAnnotationPresent(I18nFile.class)) {
             return new FileProperties(clazz.getAnnotation(I18nFile.class)).path();
         }
+
         throw new IllegalArgumentException(clazz + " has no config annotation");
     }
 

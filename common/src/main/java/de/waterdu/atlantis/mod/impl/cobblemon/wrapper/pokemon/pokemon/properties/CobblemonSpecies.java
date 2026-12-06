@@ -83,11 +83,13 @@ public class CobblemonSpecies extends USpecies<Species> {
     public List<CobblemonForm> forms() {
         var forms = new ArrayList<CobblemonForm>();
         forms.add(this.defaultForm());
+
         for (var form : this.dereference().getForms()) {
             if (!form.equals(this.dereference().getStandardForm())) {
                 forms.add(new CobblemonForm(form));
             }
         }
+
         return forms;
     }
 

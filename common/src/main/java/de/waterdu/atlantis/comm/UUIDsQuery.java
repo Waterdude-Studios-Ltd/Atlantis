@@ -61,6 +61,7 @@ public class UUIDsQuery implements Query<Map<String, UUID>> {
         for (var start = 0; start < this.names.size(); start += MojangAPI.MAX_NAMES_PER_REQUEST) {
             var group = new JsonArray();
             this.names.subList(start, Math.min(start + MojangAPI.MAX_NAMES_PER_REQUEST, this.names.size())).forEach(group::add);
+
             try {
                 var response = MojangAPI.post(URI.create(MojangAPI.PROFILES_BY_NAMES), group);
                 uuids.putAll(UUIDsQuery.parse(MojangAPI.body(response, "UUIDs")));

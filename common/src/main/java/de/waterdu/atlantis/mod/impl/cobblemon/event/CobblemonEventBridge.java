@@ -107,9 +107,11 @@ public final class CobblemonEventBridge {
                 if (battle.getWinners().contains(actor)) {
                     return CobblemonBattleResult.VICTORY_RESULT;
                 }
+
                 if (battle.getLosers().contains(actor)) {
                     return CobblemonBattleResult.DEFEAT_RESULT;
                 }
+
                 return event.getResult() == BattleEndResult.FLED && actor.getType() == ActorType.PLAYER ? CobblemonBattleResult.FLEE_RESULT : CobblemonBattleResult.DRAW_RESULT;
             })));
         });
@@ -134,6 +136,7 @@ public final class CobblemonEventBridge {
                 event.cancel();
                 return;
             }
+
             var payload = emit(UEvent.POKEMON_EXPERIENCE_GAIN, new ExperienceGainEventPayload(
                     event, event.getPokemon().getOwnerPlayer(), pokemon(event.getPokemon()), event.getExperience(), event.getSource() instanceof BattleExperienceSource
             ));
@@ -189,15 +192,18 @@ public final class CobblemonEventBridge {
             if (event.getPlayerId().equals(OWNERS.put(event.getPokemon().getUuid(), event.getPlayerId()))) {
                 return;
             }
+
             var server = ServerUtils.server();
             var player = server == null ? null : server.getPlayerList().getPlayer(event.getPlayerId());
             emit(UEvent.POKEMON_RECEIVED, new ReceivedEventPayload(event, event.getPlayerId(), player, pokemon(event.getPokemon()), ReceivedEventPayload.UNKNOWN_CAUSE));
         });
+
         Mods.modLoader().event(UEvent.LOG_IN).listen(payload -> {
             if (payload.player() instanceof ServerPlayer player) {
                 for (var owned : PlayerExtensionsKt.party(player)) {
                     OWNERS.put(owned.getUuid(), player.getUUID());
                 }
+
                 for (var owned : PlayerExtensionsKt.pc(player)) {
                     OWNERS.put(owned.getUuid(), player.getUUID());
                 }
@@ -209,6 +215,7 @@ public final class CobblemonEventBridge {
             OWNERS.values().removeIf(uuid::equals);
             return InteractionResult.PASS;
         });
+
         on(CobblemonEvents.POKEMON_RELEASED_EVENT_POST, event -> emit(UEvent.POKEMON_RELEASE, new ReleaseEventPayload(event, event.getPlayer(), pokemon(event.getPokemon()))));
         on(CobblemonEvents.POKEMON_NICKNAMED, event -> {
             var nickname = event.getNickname();

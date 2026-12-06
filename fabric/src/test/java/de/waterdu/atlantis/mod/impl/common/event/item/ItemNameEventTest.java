@@ -64,6 +64,7 @@ class ItemNameEventTest {
             payloads.add(payload);
             return InteractionResult.PASS;
         });
+
         var stack = new ItemStack(Items.DIAMOND);
 
         var lines = stack.getTooltipLines(Item.TooltipContext.EMPTY, null, TooltipFlag.ADVANCED);
@@ -85,6 +86,7 @@ class ItemNameEventTest {
             payload.addToName(SUFFIX);
             return InteractionResult.PASS;
         });
+
         var stack = new ItemStack(Items.DIAMOND);
         stack.set(SUFFIX, new Suffix(" [x]"));
 

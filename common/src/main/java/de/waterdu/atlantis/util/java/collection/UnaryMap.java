@@ -84,6 +84,7 @@ public class UnaryMap<T> implements Map<T, T> {
             if (pair.isBlank()) {
                 continue;
             }
+
             var kv = pair.split(kvDelimiter, 2);
             map.put(kv[0], kv.length == 1 ? "" : kv[1]);
         }
@@ -428,9 +429,11 @@ public class UnaryMap<T> implements Map<T, T> {
         if (this == o) {
             return true;
         }
+
         if (o instanceof Map<?, ?> other) {
             return this.entrySet().equals(other.entrySet());
         }
+
         return false;
     }
 

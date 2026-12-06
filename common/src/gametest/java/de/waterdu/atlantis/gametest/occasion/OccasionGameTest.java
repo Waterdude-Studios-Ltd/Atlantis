@@ -79,6 +79,7 @@ public final class OccasionGameTest {
             var moment = occasion.moment(i);
             helper.assertValueEqual(occasion.momentOrdinal(moment), i, "ordinal of the moment at " + i);
         }
+
         occasion.complete();
         helper.succeed();
     }
@@ -339,6 +340,7 @@ public final class OccasionGameTest {
         } finally {
             GameTestPlayers.logOut(rejoined);
         }
+
         helper.succeed();
     }
 

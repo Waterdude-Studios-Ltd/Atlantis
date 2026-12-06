@@ -78,9 +78,11 @@ public interface Data extends Configuration {
         if (this == obj) {
             return true;
         }
+
         if (!this.getClass().isInstance(obj)) {
             return false;
         }
+
         return ((Data) obj).uuid().equals(this.uuid());
     }
 

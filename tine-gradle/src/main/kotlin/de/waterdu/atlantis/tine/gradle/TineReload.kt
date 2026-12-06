@@ -76,12 +76,14 @@ abstract class TineReload : DefaultTask() {
         if (file.isFile) {
             file.reader().use(properties::load)
         }
+
         val password = properties.getProperty(RCON_PASSWORD)?.takeIf { it.isNotBlank() && properties.getProperty(ENABLE_RCON) == "true" }
             ?: throw GradleException("RCON isn't set up in ${file.path}. Run prepareTineRun or start the Tine Server run first")
         val port = properties.getProperty(RCON_PORT)?.trim()?.toIntOrNull() ?: DEFAULT_RCON_PORT
 
         val command = buildString {
             append("atlantis trident ").append(action).append(' ').append(id)
+
             if (force.get() && action != "hotswap") {
                 append(" --force")
             }
@@ -94,6 +96,7 @@ abstract class TineReload : DefaultTask() {
                 if (response.isNotEmpty()) {
                     logger.lifecycle(response)
                 }
+
                 val number = CHANGE.find(response)?.groupValues?.get(1)
                     ?: throw GradleException("The server did not start the change: ${response.ifEmpty { "no response" }}")
                 await(client, number)

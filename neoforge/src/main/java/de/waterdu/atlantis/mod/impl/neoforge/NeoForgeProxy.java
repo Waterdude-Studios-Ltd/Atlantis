@@ -171,6 +171,7 @@ public class NeoForgeProxy implements ModLoaderDelegate {
             event.addNodes(neoForgeNode);
             this.registeredNodes.add(neoForgeNode);
         });
+
         this.nodesGathered = true;
     }
 
@@ -282,6 +283,7 @@ public class NeoForgeProxy implements ModLoaderDelegate {
                     NeoForgeProxy.versionCheck(mod)
             ));
         }
+
         mods.addAll(Trident.mods());
         return mods;
     }
@@ -363,6 +365,7 @@ public class NeoForgeProxy implements ModLoaderDelegate {
                 }
             }
         }
+
         return classes;
     }
 
@@ -426,13 +429,16 @@ public class NeoForgeProxy implements ModLoaderDelegate {
         if (Mods.events().emitBlockPlace(player, pos).cancelled()) {
             return false;
         }
+
         var level = player.serverLevel();
         var snapshot = BlockSnapshot.create(level.dimension(), level, pos, flags);
         level.setBlock(pos, state, flags);
+
         if (EventHooks.onBlockPlace(player, snapshot, Direction.UP)) {
             snapshot.restore(flags);
             return false;
         }
+
         return true;
     }
 
@@ -450,6 +456,7 @@ public class NeoForgeProxy implements ModLoaderDelegate {
         if (Mods.events().emitBlockPlace(player, pos).cancelled()) {
             return true;
         }
+
         var level = player.serverLevel();
         return EventHooks.onBlockPlace(player, BlockSnapshot.create(level.dimension(), level, pos), Direction.UP);
     }

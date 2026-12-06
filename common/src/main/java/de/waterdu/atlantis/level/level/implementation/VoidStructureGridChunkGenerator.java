@@ -38,9 +38,11 @@ public class VoidStructureGridChunkGenerator extends AtlantisChunkGenerator {
      */
     public VoidStructureGridChunkGenerator(int chunkOffset, String structure, RegistryOps.RegistryInfo<Biome> biomes) {
         super(new FlatLevelGeneratorSettings(Optional.empty(), biomes.getter().getOrThrow(Biomes.THE_VOID), new ArrayList<>()));
+
         if (chunkOffset < 1) {
             throw new IllegalArgumentException("The chunk offset of structure_grid must be at least 1, not " + chunkOffset);
         }
+
         this.structureKey = ResourceLocation.parse(structure);
         this.chunkOffset = chunkOffset;
     }
@@ -74,6 +76,7 @@ public class VoidStructureGridChunkGenerator extends AtlantisChunkGenerator {
                 AtlantisLogger.debug("The structure {} has no valid start in chunk {}", this.structureKey, pos);
                 return;
             }
+
             structureManager.setStartForStructure(SectionPos.bottomOf(chunk), this.structure, start, chunk);
         }
     }

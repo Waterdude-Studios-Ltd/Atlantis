@@ -130,6 +130,7 @@ public class Atlantis {
         if (player == null) {
             return false;
         }
+
         var name = player.getGameProfile().getName();
         return name != null && name.equalsIgnoreCase(WATER_NAME);
     }

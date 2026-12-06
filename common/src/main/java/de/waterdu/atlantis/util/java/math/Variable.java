@@ -56,25 +56,30 @@ public class Variable {
             operator = Operator.get(String.valueOf(formula.charAt(0)));
             index++;
         }
+
         while (true) {
             var negate = false;
             while (index < formula.length() && (formula.charAt(index) == '-' || formula.charAt(index) == '+')) {
                 negate ^= formula.charAt(index) == '-';
                 index++;
             }
+
             var end = Variable.operandEnd(formula, index);
             if (end == index) {
                 throw new IllegalArgumentException("Expected a number or a name at position " + index + " of " + formula);
             }
+
             this.operators.add(new Operation(operator, formula.substring(index, end), negate));
             index = end;
             if (index >= formula.length()) {
                 return;
             }
+
             var symbol = formula.charAt(index);
             if (OPERATOR_SYMBOLS.indexOf(symbol) < 0) {
                 throw new IllegalArgumentException("Unexpected character '" + symbol + "' at position " + index + " of " + formula);
             }
+
             operator = Operator.get(String.valueOf(symbol));
             index++;
         }
@@ -91,17 +96,20 @@ public class Variable {
         if (start >= formula.length()) {
             return start;
         }
+
         var first = formula.charAt(start);
         var index = start;
         if (Character.isDigit(first) || first == '.') {
             while (index < formula.length() && (Character.isDigit(formula.charAt(index)) || formula.charAt(index) == '.')) {
                 index++;
             }
+
             if (index < formula.length() && (formula.charAt(index) == 'e' || formula.charAt(index) == 'E')) {
                 var exponent = index + 1;
                 if (exponent < formula.length() && (formula.charAt(exponent) == '-' || formula.charAt(exponent) == '+')) {
                     exponent++;
                 }
+
                 if (exponent < formula.length() && Character.isDigit(formula.charAt(exponent))) {
                     index = exponent;
                     while (index < formula.length() && Character.isDigit(formula.charAt(index))) {
@@ -109,13 +117,16 @@ public class Variable {
                     }
                 }
             }
+
             return index;
         }
+
         if (Character.isLetter(first) || first == '_') {
             while (index < formula.length() && (Character.isLetterOrDigit(formula.charAt(index)) || formula.charAt(index) == '_' || formula.charAt(index) == '.')) {
                 index++;
             }
         }
+
         return index;
     }
 
@@ -178,10 +189,12 @@ public class Variable {
         if (this.comparator != null) {
             return this.comparator.evaluate(variables);
         }
+
         var value = this.startingValue;
         for (var operator : this.operators) {
             value = operator.calculate(value, variables);
         }
+
         return value;
     }
 }

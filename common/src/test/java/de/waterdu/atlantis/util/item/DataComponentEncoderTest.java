@@ -46,6 +46,7 @@ class DataComponentEncoderTest {
     private static void assertSameComponents(DataComponentMap decoded) {
         var expected = components();
         assertThat(decoded.size()).isEqualTo(expected.size());
+
         for (var component : expected) {
             assertThat(decoded.get(component.type())).as(component.type().toString()).isEqualTo(component.value());
         }

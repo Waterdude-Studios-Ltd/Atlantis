@@ -132,10 +132,12 @@ public class Occasion extends EventHandler<Occasion> {
      */
     public void reset() {
         this.removeAllMembers();
+
         if (this.repeats()) {
             this.resetTick();
             this.currentMoment.set(0);
             this.specificRecoveryPositions.clear();
+
             for (var moment : this.moments) {
                 moment.reset();
             }
@@ -175,6 +177,7 @@ public class Occasion extends EventHandler<Occasion> {
                         moment.onPlayerAdded.get().accept(reference, moment);
                         moment.onPlayerChanged.get().accept(reference, moment);
                     }
+
                     added.getAndIncrement();
                 }
             });
@@ -219,10 +222,12 @@ public class Occasion extends EventHandler<Occasion> {
                 this.currentMoment.incrementAndGet();
             }
         }
+
         for (var i = index; i < this.moments.size(); i++) {
             var later = this.moments.get(i);
             this.momentMap.put(later.uuid(), Pair.of(i, later));
         }
+
         return moment;
     }
 
@@ -389,6 +394,7 @@ public class Occasion extends EventHandler<Occasion> {
             moment.updateBossBar(ServerBossEvent::removeAllPlayers);
             this.forEachMember(member -> moment.updateIndividualBossBar(member, ServerBossEvent::removeAllPlayers));
         }
+
         this.currentMoment.set(this.momentCount());
         this.onComplete.get().accept(this);
         this.resetAndRestart();
@@ -399,6 +405,7 @@ public class Occasion extends EventHandler<Occasion> {
      */
     private void resetAndRestart() {
         this.reset();
+
         if (this.repeats()) {
             this.init();
         }
@@ -428,6 +435,7 @@ public class Occasion extends EventHandler<Occasion> {
         for (var player : this.members) {
             this.removePlayer(moment, player);
         }
+
         this.members.clear();
     }
 
@@ -449,8 +457,10 @@ public class Occasion extends EventHandler<Occasion> {
         } else {
             OccasionRecovery.add(player, -1, recovery);
         }
+
         this.onPlayerRemoved.get().accept(player, this);
         this.onPlayerChanged.get().accept(player, this);
+
         if (moment != null) {
             moment.removePlayer(player);
         }
@@ -578,6 +588,7 @@ public class Occasion extends EventHandler<Occasion> {
             if (moment != null) {
                 moment.tick();
             }
+
             this.onTick.get().accept(this.currentTick(), this);
             return false;
         }
@@ -611,9 +622,11 @@ public class Occasion extends EventHandler<Occasion> {
         if (this == obj) {
             return true;
         }
+
         if (!(obj instanceof Occasion other)) {
             return false;
         }
+
         return this.uuid.equals(other.uuid);
     }
 
@@ -715,6 +728,7 @@ public class Occasion extends EventHandler<Occasion> {
         ) {
             this.occasion.addEventHandler(event, handler, playerGetter);
             OccasionManager.registerEventHandlers(event);
+
             return this;
         }
 

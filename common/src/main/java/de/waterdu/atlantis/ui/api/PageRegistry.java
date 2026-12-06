@@ -107,6 +107,7 @@ public final class PageRegistry {
                 }
             }
         });
+
         var keys = pages.keySet().stream().sorted(Comparator.comparing(Key::key)).toList();
         return new Snapshot(Collections.unmodifiableMap(pages), keys);
     }

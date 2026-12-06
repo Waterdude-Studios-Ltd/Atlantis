@@ -60,9 +60,11 @@ public record FastPair<A, B>(A a, B b) {
         if (this == obj) {
             return true;
         }
+
         if (!(obj instanceof FastPair<?, ?>(Object a1, Object b1))) {
             return false;
         }
+
         return Objects.equals(this.a, a1) && Objects.equals(this.b, b1);
     }
 

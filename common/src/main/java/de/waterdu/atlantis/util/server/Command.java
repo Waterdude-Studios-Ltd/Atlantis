@@ -236,6 +236,7 @@ public record Command(String value) {
                     break;
                 }
             }
+
             for (var i = 0; i < words.length; i++) {
                 words[i] = this.fill(words[i]);
             }
@@ -244,6 +245,7 @@ public record Command(String value) {
                 executable.add(String.join(" ", words));
                 return executable;
             }
+
             try {
                 var selector = new EntitySelectorParser(new StringReader(words[selectorIndex]), true).parse();
                 for (var entity : selector.findEntities(this.source)) {
@@ -253,6 +255,7 @@ public record Command(String value) {
             } catch (CommandSyntaxException e) {
                 AtlantisLogger.warn("Skipped the command '{}', its selector {} failed: {}", command.value, words[selectorIndex], e.getMessage());
             }
+
             return executable;
         }
 
@@ -266,15 +269,18 @@ public record Command(String value) {
             if (this.player != null) {
                 word = word.replace(PLAYER_PLACEHOLDER, this.player).replace(ALTERNATE_PLAYER_PLACEHOLDER, this.player);
             }
+
             if (this.position != null) {
                 word = word.replace(X_PLACEHOLDER, String.valueOf((int) this.position.x()))
                         .replace(Y_PLACEHOLDER, String.valueOf((int) this.position.y()))
                         .replace(Z_PLACEHOLDER, String.valueOf((int) this.position.z()))
                         .replace(DIMENSION_PLACEHOLDER, this.position.levelKey().location().toString());
             }
+
             for (Map.Entry<String, String> entry : this.placeholders.entrySet()) {
                 word = word.replace(PLACEHOLDER_CHAR + entry.getKey() + PLACEHOLDER_CHAR, entry.getValue());
             }
+
             return word;
         }
     }

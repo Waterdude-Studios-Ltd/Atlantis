@@ -163,6 +163,7 @@ class WeightedSetTest {
                 iterator.remove();
             }
         }
+
         set.removeIf("c"::equals);
 
         assertThat(set).containsExactly("a");

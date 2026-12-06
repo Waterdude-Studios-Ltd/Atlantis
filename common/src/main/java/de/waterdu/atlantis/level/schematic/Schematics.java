@@ -56,6 +56,7 @@ public final class Schematics {
         if (dir.mkdirs()) {
             AtlantisLogger.info("Created schematics directory at {}", dir.getPath());
         }
+
         var listed = dir.listFiles(file -> file.isFile() && Schematics.schematicName(file) != null);
         var files = listed == null ? new File[0] : listed;
         AtlantisLogger.info("Attempting to load {} schematic{}", files.length, files.length == 1 ? "" : "s");
@@ -70,6 +71,7 @@ public final class Schematics {
                     loaded.put(schematic.name(), schematic);
                 }
             }
+
             LOADED_SCHEMATICS.putAll(loaded);
             LOADED_SCHEMATICS.keySet().retainAll(loaded.keySet());
             return new LoadResult(loaded.size(), failed);
@@ -103,6 +105,7 @@ public final class Schematics {
             AtlantisLogger.warn("Skipped {}, schematics must end in .schem or .schematic", file.getName());
             return null;
         }
+
         try {
             var schematic = Schematic.read(name, NbtIo.readCompressed(file.toPath(), NbtAccounter.unlimitedHeap()));
             AtlantisLogger.info("Loaded schematic from file {}", file.getName());
@@ -206,6 +209,7 @@ public final class Schematics {
         if (schematic == null) {
             return false;
         }
+
         schematic.place(world, pos, passes, ignoreAir);
         return true;
     }
@@ -215,6 +219,7 @@ public final class Schematics {
      */
     public static void offerHistory(SchematicHistory history) {
         SCHEMATIC_HISTORY.offer(history);
+
         while (SCHEMATIC_HISTORY.size() > Settings.get().getSchematicHistoryDepth()) {
             SCHEMATIC_HISTORY.pop();
         }

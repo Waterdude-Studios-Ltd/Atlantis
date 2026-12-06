@@ -159,9 +159,11 @@ final class TineRemapper {
                 outputs.put(path, path);
                 continue;
             }
+
             var tineDependencies = TineRemapper.dependencyJars(path, configDir);
             var output = cache.resolve("tines").resolve(TineRemapper.sha256(path, minecraft, modSet, tineDependencies) + ".jar");
             outputs.put(path, output);
+
             if (!Files.isRegularFile(output)) {
                 pending.put(path, output);
                 dependencies.addAll(tineDependencies);
@@ -183,6 +185,7 @@ final class TineRemapper {
                 used.add(output.toAbsolutePath().normalize());
             }
         }
+
         TineRemapper.prune(cache.resolve("tines"), used, MAX_CACHED_TINES);
         return List.copyOf(outputs.values());
     }
@@ -216,6 +219,7 @@ final class TineRemapper {
                 kept++;
                 continue;
             }
+
             try {
                 Files.deleteIfExists(jar);
             } catch (IOException e) {
@@ -249,6 +253,7 @@ final class TineRemapper {
                 mods.add(container);
             }
         }
+
         mods.sort(Comparator.comparing(container -> container.getMetadata().getId()));
         return mods;
     }
@@ -282,15 +287,18 @@ final class TineRemapper {
             if (entry == null) {
                 return List.of();
             }
+
             try (var input = zip.getInputStream(entry)) {
                 depends = TineMetadata.parse(new String(input.readAllBytes(), StandardCharsets.UTF_8)).depends().keySet();
             }
         } catch (IOException | RuntimeException e) {
             return List.of();
         }
+
         if (depends.isEmpty()) {
             return List.of();
         }
+
         var result = new ArrayList<Path>();
         try (var files = Files.list(configDir.resolve(Trident.DIRECTORY))) {
             for (var other : files.filter(path -> path.getFileName().toString().endsWith(".jar")).sorted().toList()) {
@@ -301,6 +309,7 @@ final class TineRemapper {
         } catch (IOException e) {
             TridentLogger.debug("Failed to list the Tine folder: {}", e.toString());
         }
+
         return result;
     }
 
@@ -330,6 +339,7 @@ final class TineRemapper {
             for (var i = 0; i < roots.size(); i++) {
                 outputs.put(roots.get(i), directory.resolve(container.getMetadata().getId() + (i == 0 ? "" : "-" + i) + ".jar"));
             }
+
             if (container.getOrigin().getKind() == ModOrigin.Kind.PATH) {
                 container.getOrigin().getPaths().forEach(path -> modPaths.add(path.toAbsolutePath().normalize()));
             }
@@ -481,6 +491,7 @@ final class TineRemapper {
         }
 
         TridentLogger.info("Downloading Mojang mappings for Minecraft {}", minecraft);
+
         try (var client = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL).build()) {
             var manifest = TineRemapper.json(client, VERSION_MANIFEST);
             String versionUrl = null;
@@ -553,11 +564,13 @@ final class TineRemapper {
     private static String sha256(Path jar, String minecraft, String modSet, List<Path> dependencies) throws IOException {
         var digest = TineRemapper.digest("SHA-256");
         digest.update((FORMAT + ":" + minecraft + ":" + Atlantis.VERSION + ":" + modSet + ":").getBytes(StandardCharsets.UTF_8));
+
         for (var path : TineRemapper.prepend(jar, dependencies)) {
             try (var input = new DigestInputStream(Files.newInputStream(path), digest)) {
                 input.transferTo(OutputStream.nullOutputStream());
             }
         }
+
         return HexFormat.of().formatHex(digest.digest());
     }
 
@@ -570,6 +583,7 @@ final class TineRemapper {
         var list = new ArrayList<Path>(rest.size() + 1);
         list.add(first);
         list.addAll(rest);
+
         return list;
     }
 

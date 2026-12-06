@@ -202,12 +202,14 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
                     if (!kv[1].endsWith(FileExtensions.PNG)) {
                         kv[1] += FileExtensions.PNG;
                     }
+
                     ItemUtils.tag(s, tag -> tag.putString(UIElementItem.IMAGE, kv[1]));
                 }),
                 new ConfigurableItemStack.Processor((kv, s) -> {
                     if (!kv[1].endsWith(FileExtensions.PNG)) {
                         kv[1] += FileExtensions.PNG;
                     }
+
                     ItemUtils.tag(s, tag -> tag.putString(UIElementItem.HOVER, kv[1]));
                 }),
                 new ConfigurableItemStack.Processor((kv, s) -> ItemUtils.tag(s, tag -> tag.putString(UIElementItem.TEXT, kv[1]))),
@@ -220,6 +222,7 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
                         } else {
                             justification = (short) (TextJustification.valueOf(kv[1].toUpperCase(Locale.ROOT)).ordinal() - 1);
                         }
+
                         ItemUtils.tag(s, tag -> tag.putShort(UIElementItem.TEXT_JUSTIFICATION, justification));
                     } catch (IllegalArgumentException | NullPointerException e) {
                         AtlantisLogger.warn(ProcessorUtils.INVALID_PROCESSOR_ERROR, ConfigurableItemStack.Processor.UI_TEXT_JUSTIFICATION_IDENTIFIER, kv[1]);
@@ -326,6 +329,7 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
         if (attempt.wasSuccess()) {
             return new PixelmonPokemonSpec(attempt.get());
         }
+
         var text = String.join(" ", specs);
         AtlantisLogger.warn("The Pixelmon spec '{}' is not valid: {}", text, attempt.getError());
         return PixelmonPokemonSpec.invalid(text);
@@ -754,6 +758,7 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
         if (!(trainer instanceof PixelmonTrainer pixelmonTrainer) || trainer.isInBattle()) {
             return CompletableFuture.completedFuture(null);
         }
+
         var npc = pixelmonTrainer.dereference();
         var trainerTeam = new ArrayList<Pokemon>();
         for (var pokemon : npc.getParty().getAllNonNull()) {
@@ -763,9 +768,11 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
                 trainerTeam.add(copy);
             }
         }
+
         if (trainerTeam.isEmpty()) {
             return CompletableFuture.completedFuture(null);
         }
+
         var gimmick = this.gimmick(settings.gimmick());
         var participant = EntityParticipant.builder()
                 .entity(npc)
@@ -805,6 +812,7 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
         npc.setYHeadRot(yaw);
         npc.setPersistenceRequired();
         level.addFreshEntity(npc);
+
         return new PixelmonTrainer(npc);
     }
 

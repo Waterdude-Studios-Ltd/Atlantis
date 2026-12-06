@@ -58,18 +58,23 @@ public final class AtlantisConfigValidator extends AbstractProcessor {
         interfaces.add(dataType);
         interfaces.add(elements.getTypeElement("de.waterdu.atlantis.file.datatypes.NamedData").asType());
         interfaces.add(elements.getTypeElement("de.waterdu.atlantis.file.datatypes.PlayerData").asType());
+
         for (var element : roundEnv.getElementsAnnotatedWith(FileBackedObject.class)) {
             this.testElement(element, elements, interfaces, types, dataType, messager, "FileBackedObject");
         }
+
         for (var element : roundEnv.getElementsAnnotatedWith(BasicConfiguration.class)) {
             this.testElement(element, elements, interfaces, types, dataType, messager, "BasicConfiguration");
         }
+
         for (var element : roundEnv.getElementsAnnotatedWith(BasicData.class)) {
             this.testElement(element, elements, interfaces, types, dataType, messager, "BasicData");
         }
+
         for (var element : roundEnv.getElementsAnnotatedWith(I18nFile.class)) {
             this.testElement(element, elements, interfaces, types, dataType, messager, "I18nFile");
         }
+
         return true;
     }
 
@@ -95,6 +100,7 @@ public final class AtlantisConfigValidator extends AbstractProcessor {
                 return;
             }
         }
+
         messager.printMessage(Diagnostic.Kind.ERROR, "invalid " + kind + " implementation, must implement one of Configuration, Data, NamedData, PlayerData", element);
     }
 
@@ -122,6 +128,7 @@ public final class AtlantisConfigValidator extends AbstractProcessor {
                 }
             }
         }
+
         if (hashCode && equals && toString) {
             return true;
         } else {
@@ -129,18 +136,23 @@ public final class AtlantisConfigValidator extends AbstractProcessor {
             if (!hashCode) {
                 missing += "hashCode";
             }
+
             if (!equals) {
                 if (!missing.isEmpty()) {
                     missing += ", ";
                 }
+
                 missing += "equals";
             }
+
             if (!toString) {
                 if (!missing.isEmpty()) {
                     missing += ", ";
                 }
+
                 missing += "toString";
             }
+
             messager.printMessage(Diagnostic.Kind.ERROR, "invalid " + element.getSimpleName() + " implementation, must override " + missing, element);
             return false;
         }

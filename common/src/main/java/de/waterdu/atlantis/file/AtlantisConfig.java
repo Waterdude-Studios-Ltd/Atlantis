@@ -118,9 +118,11 @@ public final class AtlantisConfig {
         TYPE_ADAPTERS.put(Command.class, new Command.TypeAdapter());
         TYPE_ADAPTERS.put(Key.class, new Key.TypeAdapter());
         TYPE_ADAPTERS.put(ResourceOrTagKey.class, new ResourceOrTagKey.TypeAdapter());
+
         for (var adapter : NumberListTypeAdapter.ADAPTERS) {
             TYPE_ADAPTERS.put(adapter.type(), adapter);
         }
+
         for (var adapter : Range.TypeAdapter.ADAPTERS) {
             TYPE_ADAPTERS.put(adapter.type(), adapter);
         }
@@ -167,6 +169,7 @@ public final class AtlantisConfig {
 
         Mods.forEachProxy(proxy -> proxy.registerTypeAdapters(builder));
         Configurable.registerDefaultContexts(builder);
+
         return builder;
     }
 
@@ -178,6 +181,7 @@ public final class AtlantisConfig {
     @SuppressWarnings("unused")
     private static void bootstrap() {
         GatherTypeAdaptersEventPayload.retrieve(TYPE_ADAPTERS, TYPE_ADAPTER_OWNERS);
+
         for (var entry : INSTANCES.entrySet()) {
             entry.getValue().rebuildGson();
         }
@@ -215,18 +219,22 @@ public final class AtlantisConfig {
                 removed++;
             }
         }
+
         for (var instance : INSTANCES.values()) {
             var before = instance.customizers.size();
             instance.customizers.removeIf(customizer -> tineId.equals(customizer.owner()) || TineOwnership.ownerOfObject(customizer.consumer()).map(tineId::equals).orElse(false));
             removed += before - instance.customizers.size();
         }
+
         var own = INSTANCES.get(tineId);
         if (own != null && own.configs.isEmpty()) {
             INSTANCES.remove(tineId);
         }
+
         if (removed > 0) {
             AtlantisConfig.rebuildBuilders();
         }
+
         return removed;
     }
 
@@ -243,6 +251,7 @@ public final class AtlantisConfig {
                 count++;
             }
         }
+
         for (var instance : INSTANCES.values()) {
             for (var customizer : instance.customizers) {
                 if (tineId.equals(customizer.owner())) {
@@ -250,6 +259,7 @@ public final class AtlantisConfig {
                 }
             }
         }
+
         return count;
     }
 
@@ -278,6 +288,7 @@ public final class AtlantisConfig {
             for (var customizer : instance.customizers) {
                 customizer.consumer().accept(builder);
             }
+
             instance.gsonBuilder = builder;
             instance.rebuildGson();
         }
@@ -383,6 +394,7 @@ public final class AtlantisConfig {
         if (all.mkdir()) {
             AtlantisLogger.info("Created config directory");
         }
+
         var dir = new File(all, mod);
         dir.mkdir();
         return dir;
@@ -400,6 +412,7 @@ public final class AtlantisConfig {
             instance.ready.set(false);
             instance.dir = null;
         }
+
         CLASS_TO_MOD.clear();
         PLAYER_CONFIGS.clear();
         STORAGES_DESTRUCTED.set(false);
@@ -423,6 +436,7 @@ public final class AtlantisConfig {
             if (!result) {
                 config.writeAfterRead();
             }
+
             config.remapLang();
             return (T) config.get();
         } catch (ExecutionException | InterruptedException e) {
@@ -442,11 +456,13 @@ public final class AtlantisConfig {
         var instance = AtlantisConfig.of(modId);
         var configs = Lists.newArrayList(instance.configs.values());
         configs.sort(Comparator.comparingInt(config -> config.order().ordinal()));
+
         for (final var config : configs) {
             if (!config.isPlayerData() || config.shouldForceLoad()) {
                 config.read(true).whenComplete((r, err) -> config.runTask(config::writeAfterRead));
             }
         }
+
         if (instance.readyLock.tryLock()) {
             instance.ready.set(true);
             instance.readyLock.unlock();
@@ -544,12 +560,15 @@ public final class AtlantisConfig {
             specific.init(event.path());
             var previous = config.configs.put(clazz.getCanonicalName(), specific);
             AtlantisConfig.CLASS_TO_MOD.put(clazz, mod);
+
             if (previous != null) {
                 AtlantisConfig.PLAYER_CONFIGS.remove(previous);
+
                 if (previous.storage() != specific.storage()) {
                     previous.destruct();
                 }
             }
+
             if (specific.isPlayerData()) {
                 AtlantisConfig.PLAYER_CONFIGS.add((Config<? extends PlayerData>) specific);
             }
@@ -573,6 +592,7 @@ public final class AtlantisConfig {
         if (!instance.ready.get()) {
             return AtlantisConfig.getDuringRegistration(mod, clazz);
         }
+
         var config = instance.<T>config(clazz.getCanonicalName());
         return config.get();
     }
@@ -592,6 +612,7 @@ public final class AtlantisConfig {
         if (instance == null || !instance.ready.get()) {
             return orElse;
         }
+
         var result = instance.<T>config(clazz.getCanonicalName()).get();
         return result == null ? orElse : result;
     }
@@ -869,6 +890,7 @@ public final class AtlantisConfig {
         if (!STORAGES_DESTRUCTED.compareAndSet(false, true)) {
             return;
         }
+
         var destructed = Collections.newSetFromMap(new IdentityHashMap<Storage, Boolean>());
         for (var instance : INSTANCES.values()) {
             for (var config : instance.configs.values()) {
@@ -939,13 +961,16 @@ public final class AtlantisConfig {
         for (var instance : AtlantisConfig.INSTANCES.values()) {
             configs.addAll(instance.configs.values());
         }
+
         var saves = new ArrayList<CompletableFuture<Boolean>>();
         for (var config : configs) {
             saves.add(config.flushNow());
         }
+
         for (var config : configs) {
             saves.add(config.awaitWrites());
         }
+
         return CompletableFuture.allOf(saves.toArray(CompletableFuture[]::new))
                 .thenApply(done -> saves.stream().allMatch(CompletableFuture::join));
     }

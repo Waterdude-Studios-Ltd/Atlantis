@@ -48,6 +48,7 @@ public final class AnnotationScanner {
             byDescriptor.put(Type.getDescriptor(annotation), annotation);
             result.put(annotation, new ArrayList<>());
         }
+
         for (var root : roots) {
             try (Stream<Path> files = Files.walk(root)) {
                 files.filter(file -> file.getFileName() != null && file.getFileName().toString().endsWith(".class") && Files.isRegularFile(file))
@@ -56,6 +57,7 @@ public final class AnnotationScanner {
                 AtlantisLogger.error("Failed to scan {} for annotated classes: {}", root, e.toString());
             }
         }
+
         return result;
     }
 
@@ -72,14 +74,17 @@ public final class AnnotationScanner {
         if (relative.startsWith("/")) {
             relative = relative.substring(1);
         }
+
         if (relative.endsWith("module-info.class") || relative.endsWith("package-info.class") || relative.startsWith("META-INF/")) {
             return;
         }
+
         for (var rejected : REJECTED_PACKAGES) {
             if (relative.startsWith(rejected)) {
                 return;
             }
         }
+
         try {
             var reader = new ClassReader(Files.readAllBytes(file));
             var name = reader.getClassName().replace('/', '.');

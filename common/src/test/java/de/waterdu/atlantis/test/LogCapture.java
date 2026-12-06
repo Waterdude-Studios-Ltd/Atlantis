@@ -31,6 +31,7 @@ public final class LogCapture implements AutoCloseable {
                 LogCapture.this.events.add(event.toImmutable());
             }
         };
+
         this.appender.start();
         this.logger.addAppender(this.appender);
     }

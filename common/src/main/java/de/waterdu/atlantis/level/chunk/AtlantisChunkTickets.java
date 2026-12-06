@@ -48,6 +48,7 @@ final class AtlantisChunkTickets {
         if (!ACTIVE.add(new Key(level.dimension(), ChunkPos.asLong(x, z), owner))) {
             return false;
         }
+
         level.getChunkSource().addRegionTicket(TYPE, new ChunkPos(x, z), DISTANCE, owner);
         return true;
     }
@@ -65,6 +66,7 @@ final class AtlantisChunkTickets {
         if (!ACTIVE.remove(new Key(level.dimension(), ChunkPos.asLong(x, z), owner))) {
             return false;
         }
+
         level.getChunkSource().removeRegionTicket(TYPE, new ChunkPos(x, z), DISTANCE, owner);
         return true;
     }

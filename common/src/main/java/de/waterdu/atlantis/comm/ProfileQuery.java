@@ -67,9 +67,11 @@ public class ProfileQuery implements Query<@Nullable MojangProfile> {
 
         if (profile != null && this.pd != null) {
             this.pd.setNameAndUpdate(profile.name());
+
             if (profile.skin().hasSkin()) {
                 this.pd.setSkinObject(profile.skin());
             }
+
             this.pd.save();
         }
 

@@ -80,6 +80,7 @@ public class PixelmonPokemon extends UPokemon<Pokemon> {
         if (pokemon.dereference() instanceof Pokemon it) {
             return it;
         }
+
         throw new IllegalArgumentException("Not a Pixelmon Pokémon: " + pokemon);
     }
 
@@ -270,6 +271,7 @@ public class PixelmonPokemon extends UPokemon<Pokemon> {
         while (level < MAX_LEVEL_SEARCH && PixelmonPokemon.levelBase(group, level + 1) <= experience) {
             level++;
         }
+
         pokemon.setLevel(level);
         pokemon.setExperience(Math.max(0, experience - PixelmonPokemon.levelBase(group, level)));
     }

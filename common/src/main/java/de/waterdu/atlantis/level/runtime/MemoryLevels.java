@@ -96,6 +96,7 @@ public final class MemoryLevels {
      */
     static void unregister(ResourceKey<Level> key, @Nullable DimensionDataStorage storage) {
         LEVELS.remove(key);
+
         if (storage != null) {
             DATA.remove(storage);
         }
@@ -121,6 +122,7 @@ public final class MemoryLevels {
         if (LEVELS.isEmpty()) {
             return false;
         }
+
         var state = LEVELS.get(info.dimension());
         return state != null && state.blockReads;
     }
@@ -147,6 +149,7 @@ public final class MemoryLevels {
         if (LEVELS.isEmpty() || !status.isOrAfter(FullChunkStatus.FULL)) {
             return;
         }
+
         var state = LEVELS.get(level.dimension());
         if (state != null && !state.pinned.contains(pos.toLong())) {
             state.pending.add(pos.toLong());
@@ -164,26 +167,32 @@ public final class MemoryLevels {
         if (LEVELS.isEmpty()) {
             return;
         }
+
         for (var state : LEVELS.values()) {
             if (state.pending.isEmpty()) {
                 continue;
             }
+
             var level = state.runtime.level();
             if (level == null || state.runtime.state() != RuntimeLevelState.LIVE) {
                 state.pending.clear();
                 continue;
             }
+
             for (var iterator = state.pending.iterator(); iterator.hasNext(); ) {
                 var packed = iterator.next();
                 iterator.remove();
+
                 if (state.pinned.add(packed)) {
                     var pos = new ChunkPos(packed);
                     level.getChunkSource().addRegionTicket(PIN, pos, 0, pos);
                 }
             }
+
             if (!state.capReached && state.pinned.size() > state.cap) {
                 state.capReached = true;
                 AtlantisLogger.error("The in-memory level {} has {} in memory, more than its cap of {}", state.runtime.key().location(), TextUtils.count(state.pinned.size(), "chunk", "chunks"), state.cap);
+
                 try {
                     Mods.modLoader().event(UEvent.RUNTIME_LEVEL_CAP_REACHED).emit(new RuntimeLevelEventPayload.CapReached(state.runtime, state.pinned.size(), state.cap));
                 } catch (RuntimeException e) {

@@ -96,6 +96,7 @@ class SchematicTest {
         tag.put("Palette", SchematicTest.palette());
         tag.putInt("PaletteMax", 2);
         tag.putByteArray("BlockData", blockData);
+
         return tag;
     }
 
@@ -106,6 +107,7 @@ class SchematicTest {
         var palette = new CompoundTag();
         palette.putInt("minecraft:air", 0);
         palette.putInt("minecraft:stone", 1);
+
         return palette;
     }
 }

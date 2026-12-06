@@ -60,6 +60,7 @@ public abstract class MixinMerchantResultSlot {
                 this.atlantis$returnResult(player, stack, merchantoffer);
                 return;
             }
+
             this.checkTakeAchievements(stack);
             VillagerTradeEventPayload.XP event = Mods.modLoader().event(UEvent.VILLAGER_TRADE_XP).emit(new VillagerTradeEventPayload.XP(itemstack, itemstack1, stack, this.merchant, merchantoffer, player, merchantoffer.getXp()));
             var xp = event.xp();
@@ -70,6 +71,7 @@ public abstract class MixinMerchantResultSlot {
                 this.slots.setItem(1, itemstack1);
                 Mods.modLoader().event(UEvent.VILLAGER_TRADE_POST).emit(new VillagerTradeEventPayload.Post(itemstackCopy, itemstack1Copy, stack, this.merchant, merchantoffer, player));
             }
+
             this.merchant.overrideXp(this.merchant.getVillagerXp() + xp);
         } else {
             this.checkTakeAchievements(stack);
@@ -98,9 +100,11 @@ public abstract class MixinMerchantResultSlot {
             this.slots.updateSellItem();
             return;
         }
+
         if (moved > 0) {
             player.getInventory().clearOrCountMatchingItems(it -> ItemStack.isSameItemSameComponents(it, result), moved, player.inventoryMenu.getCraftSlots());
         }
+
         this.slots.setItem(RESULT_SLOT, ItemStack.EMPTY);
         var server = player.getServer();
         if (server != null) {

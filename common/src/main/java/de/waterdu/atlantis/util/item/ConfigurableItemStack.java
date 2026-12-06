@@ -155,16 +155,20 @@ public class ConfigurableItemStack {
     public static ConfigurableItemStack of(ItemStack stack) {
         StringBuilder builder = new StringBuilder();
         builder.append(stack.getItem().id());
+
         if (stack.getCount() > 1) {
             builder.append(" ").append("count:").append(stack.getCount());
         }
+
         if (stack.isDamaged()) {
             builder.append(" ").append("damage:").append(stack.getDamageValue());
         }
+
         var patch = stack.getComponentsPatch();
         if (!patch.isEmpty()) {
             builder.append(" ").append(DataComponentEncoder.TAG.encodePatch(patch).toString());
         }
+
         return ConfigurableItemStack.of(builder.toString());
     }
 
@@ -223,6 +227,7 @@ public class ConfigurableItemStack {
         if (args.length == 0) {
             return new ItemStack(Items.AIR);
         }
+
         ItemStack stack;
         var words = args;
         int start;
@@ -245,9 +250,11 @@ public class ConfigurableItemStack {
             stack = new ItemStack(ItemUtils.item(args[0]).orElse(Items.AIR));
             start = 1;
         }
+
         for (var i = start; i < words.length; i++) {
             this.apply(stack, words[i]);
         }
+
         return stack;
     }
 
@@ -268,6 +275,7 @@ public class ConfigurableItemStack {
             var c = string.charAt(i);
             if (depth > 0) {
                 word.append(c);
+
                 if (quote != 0) {
                     if (escaped) {
                         escaped = false;
@@ -284,27 +292,35 @@ public class ConfigurableItemStack {
                     words.add(word.toString());
                     word.setLength(0);
                 }
+
                 continue;
             }
+
             if (c == ' ') {
                 if (!word.isEmpty()) {
                     words.add(word.toString());
                     word.setLength(0);
                 }
+
                 continue;
             }
+
             if (c == '{' && (word.isEmpty() || words.isEmpty())) {
                 if (!word.isEmpty()) {
                     words.add(word.toString());
                     word.setLength(0);
                 }
+
                 depth = 1;
             }
+
             word.append(c);
         }
+
         if (!word.isEmpty()) {
             words.add(word.toString());
         }
+
         return words.toArray(new String[0]);
     }
 
@@ -489,9 +505,11 @@ public class ConfigurableItemStack {
         if (this == obj) {
             return true;
         }
+
         if (!(obj instanceof ConfigurableItemStack)) {
             return false;
         }
+
         return this.string.equalsIgnoreCase(((ConfigurableItemStack) obj).string);
     }
 
@@ -575,6 +593,7 @@ public class ConfigurableItemStack {
                     if (!currentBuilder.isEmpty()) {
                         currentBuilder.append(" ");
                     }
+
                     var arg = args[i];
                     if (arg.equalsIgnoreCase(END_DIRECTIVE)) {
                         currentBuilder = argsBuilder;
@@ -743,12 +762,14 @@ public class ConfigurableItemStack {
                     id = value.substring(0, separator);
                     level = Integer.parseInt(value.substring(separator + 1));
                 }
+
                 var location = ResourceLocation.tryParse(id);
                 if (location != null) {
                     var tier = level;
                     Registries.ENCHANTMENT.registryFromRegistryKey().getHolder(location).ifPresent(holder -> ItemUtils.addEnchantment(s, holder, tier));
                 }
             });
+
             GLOW = register(GLOW_IDENTIFIER, (kv, s) -> ItemUtils.applyGlow(s));
             TOOLTIP = register(TOOLTIP_IDENTIFIER, (kv, s) -> ItemUtils.setPixelmonTooltip(s, text(value(kv))));
             NAME = register(NAME_IDENTIFIER, (kv, s) -> ItemUtils.setDisplayName(s, text(value(kv))));

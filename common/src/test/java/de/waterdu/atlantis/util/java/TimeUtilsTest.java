@@ -34,10 +34,12 @@ class TimeUtilsTest {
         while (!TimeUtils.isSecond()) {
             TimeUtils.tick();
         }
+
         var start = TimeUtils.GLOBAL_TICK;
         var seconds = 0;
         for (var i = 0; i < 60; i++) {
             TimeUtils.tick();
+
             if (TimeUtils.isSecond()) {
                 seconds++;
             }

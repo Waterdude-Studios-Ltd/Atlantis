@@ -70,6 +70,7 @@ class ServerStopTest {
             stops.incrementAndGet();
             return InteractionResult.PASS;
         });
+
         stopping(loader);
 
         loader.onServerStopping();

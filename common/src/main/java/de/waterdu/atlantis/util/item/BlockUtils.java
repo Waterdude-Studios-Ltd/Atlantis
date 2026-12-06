@@ -103,6 +103,7 @@ public final class BlockUtils {
                     return false;
                 }
             }
+
             if (ignoreChecks || BlockUtils.canPlaceBlock(player, pos)) {
                 return Mods.modLoader().placeBlock(serverPlayer, pos, state, 2);
             }
@@ -164,6 +165,7 @@ public final class BlockUtils {
             if (!Mods.modLoader().onBlockBreak(serverPlayer, pos, state)) {
                 return false;
             }
+
             if (Mods.modLoader().onEntityDestroyBlock(serverPlayer, pos, state)) {
                 var blockEntity = level.getBlockEntity(pos);
                 if ((block instanceof CommandBlock || block instanceof StructureBlock || block instanceof JigsawBlock) && !player.canUseGameMasterBlocks()) {
@@ -176,20 +178,25 @@ public final class BlockUtils {
                         if (BlockUtils.removeBlock0(level, player, pos, false)) {
                             Mods.modLoader().afterBlockBreak(serverPlayer, pos, state, blockEntity);
                         }
+
                         BlockUtils.animateBlockBreak(level, pos, state);
                     } else {
                         ItemStack itemstack = player.getMainHandItem();
                         ItemStack itemstack1 = itemstack.copy();
                         boolean flag1 = Mods.modLoader().canHarvest(serverPlayer, pos, state);
                         itemstack.mineBlock(level, state, pos, player);
+
                         if (itemstack.isEmpty() && !itemstack1.isEmpty()) {
                             Mods.modLoader().onPlayerDestroyItem(serverPlayer, itemstack1, InteractionHand.MAIN_HAND);
                         }
+
                         boolean flag = BlockUtils.removeBlock0(level, player, pos, flag1);
                         if (flag) {
                             Mods.modLoader().afterBlockBreak(serverPlayer, pos, state, blockEntity);
                         }
+
                         BlockUtils.animateBlockBreak(level, pos, state);
+
                         if (attemptDrop && flag && flag1) {
                             block.playerDestroy(level, player, pos, state, blockEntity, itemstack1);
                         }

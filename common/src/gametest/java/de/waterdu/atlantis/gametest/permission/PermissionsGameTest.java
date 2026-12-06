@@ -59,6 +59,7 @@ public final class PermissionsGameTest {
         } finally {
             op(helper, player, false);
         }
+
         helper.succeed();
     }
 
@@ -83,6 +84,7 @@ public final class PermissionsGameTest {
         } finally {
             op(helper, operator, false);
         }
+
         helper.succeed();
     }
 
@@ -105,6 +107,7 @@ public final class PermissionsGameTest {
         } finally {
             op(helper, operator, false);
         }
+
         helper.succeed();
     }
 
@@ -128,6 +131,7 @@ public final class PermissionsGameTest {
         } else {
             helper.assertValueEqual(node.get(player), Boolean.TRUE, "default resolver");
         }
+
         helper.succeed();
     }
 

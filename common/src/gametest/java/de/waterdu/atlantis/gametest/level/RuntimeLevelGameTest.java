@@ -105,6 +105,7 @@ public final class RuntimeLevelGameTest {
     private static <T> T result(GameTestHelper helper, CompletableFuture<T> future) {
         helper.assertTrue(future.isDone(), "future not done");
         helper.assertFalse(future.isCompletedExceptionally(), "future failed: " + future.handle((value, error) -> String.valueOf(error)).join());
+
         return future.join();
     }
 
@@ -121,6 +122,7 @@ public final class RuntimeLevelGameTest {
         var error = future.handle((value, e) -> e).join();
         var cause = error instanceof CompletionException && error.getCause() != null ? error.getCause() : error;
         helper.assertTrue(cause instanceof RuntimeLevelException, "failed with " + cause);
+
         return ((RuntimeLevelException) cause).reason();
     }
 
@@ -133,6 +135,7 @@ public final class RuntimeLevelGameTest {
         if (!Files.exists(root)) {
             return;
         }
+
         try (var walk = Files.walk(root)) {
             for (var path : walk.sorted(Comparator.reverseOrder()).toList()) {
                 Files.deleteIfExists(path);
@@ -285,6 +288,7 @@ public final class RuntimeLevelGameTest {
                     helper.assertTrue(failure(helper, futures[2]) == RuntimeLevelException.Reason.UNKNOWN_DIMENSION_TYPE, "unknown dimension type");
                     helper.assertTrue(failure(helper, futures[3]) == RuntimeLevelException.Reason.NOT_SERIALIZABLE, "persistent function");
                     helper.assertTrue(failure(helper, futures[4]) == RuntimeLevelException.Reason.INVALID_SPEC, "memory without a border");
+
                     for (var spec : new RuntimeLevelSpec[] {throwing, unknownGenerator, unknownType, persistentFunction, memory}) {
                         helper.assertTrue(server.getLevel(spec.key()) == null, spec.key() + " was added");
                         helper.assertFalse(RuntimeLevels.isRuntime(spec.key()), spec.key() + " is still recorded");
@@ -440,6 +444,7 @@ public final class RuntimeLevelGameTest {
                             serverLevel.getChunk(x, z);
                         }
                     }
+
                     removed.set(RuntimeLevels.remove(spec.key()));
                 })
                 .thenWaitUntil(() -> helper.assertTrue(level.get().state() != RuntimeLevelState.LIVE, "removal did not start"))
@@ -529,6 +534,7 @@ public final class RuntimeLevelGameTest {
                 })
                 .thenWaitUntil(() -> {
                     helper.assertFalse(Files.exists(directory.get()), "folder not moved");
+
                     try (var entries = Files.list(trash)) {
                         helper.assertTrue(entries.anyMatch(path -> path.getFileName().toString().startsWith(spec.key().location().getPath() + "-")), "folder not in the trash");
                     } catch (IOException e) {
@@ -788,11 +794,13 @@ public final class RuntimeLevelGameTest {
                         helper.assertTrue(level.getBlockState(new BlockPos(1, -59, 1)).is(Blocks.GOLD_BLOCK), "copied block missing");
                         helper.assertTrue(level.getBlockState(new BlockPos(1, -62, 1)).is(Blocks.STONE), "copied floor missing");
                         helper.assertTrue(level.getBlockState(new BlockPos(1600, -62, 1600)).isAir(), "chunk outside the copy is not void");
+
                         try (var siblings = Files.list(runtime.directory().getParent())) {
                             helper.assertTrue(siblings.noneMatch(path -> path.getFileName().toString().contains(".staging-")), "staging folder next to the level");
                         } catch (IOException e) {
                             throw new IllegalStateException(e);
                         }
+
                         removed.set(RuntimeLevels.remove(spec.key()));
                     })
                     .thenWaitUntil(() -> helper.assertTrue(removed.get() != null && removed.get().isDone(), "copy not removed"))
@@ -962,6 +970,7 @@ public final class RuntimeLevelGameTest {
         if (!Files.exists(root)) {
             return List.of();
         }
+
         try (var walk = Files.walk(root)) {
             return walk.filter(Files::isRegularFile).filter(path -> !path.getFileName().toString().equals("session.lock")).map(path -> root.relativize(path).toString()).toList();
         } catch (IOException e) {

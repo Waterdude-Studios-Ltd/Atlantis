@@ -134,6 +134,7 @@ public class ButtonCollector {
                 return;
             }
         }
+
         this.submit(supplier);
     }
 
@@ -171,10 +172,12 @@ public class ButtonCollector {
             if (this.unlocked) {
                 return;
             }
+
             this.unlocked = true;
             waiting = List.copyOf(this.pending);
             this.pending.clear();
         }
+
         waiting.forEach(this::submit);
     }
 

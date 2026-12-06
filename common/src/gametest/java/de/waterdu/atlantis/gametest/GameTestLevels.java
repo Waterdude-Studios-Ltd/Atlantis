@@ -78,6 +78,7 @@ public final class GameTestLevels {
         if (injected != null) {
             return;
         }
+
         ListenerEvent.of(UEvent.REGISTRY_INJECT).listen(UEvent.Priority.HIGHEST, event -> {
             if (event.isForRegistry(Registries.DIMENSION_TYPE) && !DimensionTypeDeclarations.declared().containsKey(DECLARED_TYPE.location())) {
                 AtlantisLevelRegistry.declareDimensionType(DECLARED_TYPE.location().getNamespace(), DECLARED_TYPE.location().getPath(), dimensionType(-16, 272));
@@ -85,6 +86,7 @@ public final class GameTestLevels {
             }
             return InteractionResult.PASS;
         });
+
         injected = AtlantisLevel.builder(INJECTED_KEY.location().getNamespace(), INJECTED_KEY.location().getPath())
                 .chunkGenerator(AtlantisLevelRegistry.SUPERFLAT_CHUNK_GENERATOR, "minecraft:stone")
                 .dimensionType(AtlantisLevelRegistry.UNIQUE_OVERWORLD_DIMENSION_TYPE)

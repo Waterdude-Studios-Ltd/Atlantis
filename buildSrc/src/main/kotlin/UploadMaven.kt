@@ -88,8 +88,10 @@ abstract class UploadMaven : SftpTask() {
                     if (version in existing && !VersionOrder.isSnapshot(version) && changed.isNotEmpty()) {
                         conflicts += "$group:$artifact:$version"
                     }
+
                     changed.forEach { uploads += it to "$remote/$version/${it.name}" }
                 }
+
                 local.listFiles { file -> file.name.startsWith(METADATA) }.orEmpty()
                     .sortedWith(compareBy<File> { it.name == METADATA }.thenBy { it.name })
                     .forEach { uploads += it to "$remote/${it.name}" }
@@ -107,10 +109,12 @@ abstract class UploadMaven : SftpTask() {
                     logger.lifecycle("Would upload ${file.relativeToOrSelf(root)} -> $target")
                     continue
                 }
+
                 sftp.mkdirs(target.substringBeforeLast('/'))
                 sftp.putAtomic(file.path, target)
                 logger.info("Uploaded $target")
             }
+
             logger.lifecycle("${if (dryRun.get()) "Would upload" else "Uploaded"} ${uploads.size} file(s) for ${artifacts.size} artifact(s) to ${host.get()}")
 
             val remote = RepositoryView.Sftp(sftp, mavenPath.get())
@@ -169,6 +173,7 @@ abstract class UploadMaven : SftpTask() {
         if (file.name.endsWith(".sha1") || file.name.endsWith(".md5") || file.name.endsWith(".sha256") || file.name.endsWith(".sha512")) {
             return sftp.read(target)?.trim() == file.readText().trim()
         }
+
         val remote = sftp.read("$target.sha1")?.trim() ?: return false
         return remote.equals(MessageDigest.getInstance("SHA-1").digest(file.readBytes()).joinToString("") { "%02x".format(it) }, ignoreCase = true)
     }

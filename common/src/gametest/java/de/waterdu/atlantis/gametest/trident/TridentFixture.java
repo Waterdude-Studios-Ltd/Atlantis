@@ -98,6 +98,7 @@ public final class TridentFixture {
      */
     private TridentFixture(GameTestHelper helper) {
         this.helper = helper;
+
         try {
             this.jar = Files.createTempDirectory("atlantis-trident-gametest").resolve(ID + ".jar");
         } catch (IOException e) {
@@ -135,6 +136,7 @@ public final class TridentFixture {
                 this.helper.fail("The fixture jar " + name + " is not on the class path");
                 return;
             }
+
             Files.copy(in, this.jar, StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException e) {
             this.helper.fail("Failed to copy the fixture jar " + name + ": " + e);

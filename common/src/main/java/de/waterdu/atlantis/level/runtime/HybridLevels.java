@@ -48,6 +48,7 @@ public final class HybridLevels {
             } catch (ClassNotFoundException | LinkageError e) {
                 value = false;
             }
+
             supported = value;
         }
         return value;
@@ -65,9 +66,11 @@ public final class HybridLevels {
         if (!HybridLevels.isHybrid()) {
             return;
         }
+
         if (BukkitWorlds.find(level) == null) {
             throw new IllegalStateException("The level " + level.dimension().location() + " is not a Bukkit world. Another world may use the same uid.dat.");
         }
+
         BukkitWorlds.fireInitAndLoad(level);
     }
 
@@ -80,6 +83,7 @@ public final class HybridLevels {
         if (!HybridLevels.isHybrid()) {
             return;
         }
+
         try {
             BukkitWorlds.fireUnload(level);
         } catch (RuntimeException | LinkageError e) {
@@ -100,6 +104,7 @@ public final class HybridLevels {
         if (!HybridLevels.isHybrid() || !HybridLevels.isSupportedHybrid()) {
             return false;
         }
+
         try {
             Method method = server.getClass().getMethod("removeLevel", ServerLevel.class);
             method.invoke(server, level);
@@ -132,6 +137,7 @@ public final class HybridLevels {
         if (level == null || !RuntimeLevels.isRuntime(level.dimension())) {
             return false;
         }
+
         AtlantisLogger.warn("A plugin tried to unload the runtime level {} with Bukkit.unloadWorld. Use /atlantis level remove or RuntimeLevels.remove instead.", level.dimension().location());
         return true;
     }

@@ -80,6 +80,7 @@ public class IncompleteString {
                     } else {
                         builder.string(this.strings[i]);
                     }
+
                     i++;
                 } else {
                     builder.placeholder();
@@ -99,6 +100,7 @@ public class IncompleteString {
         if (this.wrapper) {
             return this.strings[0];
         }
+
         var builder = new StringBuilder();
         var a = 0;
         var b = 0;
@@ -111,6 +113,7 @@ public class IncompleteString {
                 }
             }
         }
+
         return builder.toString();
     }
 
@@ -121,6 +124,7 @@ public class IncompleteString {
         if (this.wrapper) {
             return this.strings[0];
         }
+
         var builder = new StringBuilder();
         var a = 0;
         var b = 0;
@@ -133,6 +137,7 @@ public class IncompleteString {
                 }
             }
         }
+
         return builder.toString();
     }
 
@@ -147,6 +152,7 @@ public class IncompleteString {
         if (this.wrapper) {
             return Text.of(this.strings[0]);
         }
+
         var text = Text.empty().mutable();
         var a = 0;
         var b = 0;
@@ -159,6 +165,7 @@ public class IncompleteString {
                 }
             }
         }
+
         return text.immutable();
     }
 
@@ -173,6 +180,7 @@ public class IncompleteString {
         if (this.wrapper) {
             return Component.literal(this.strings[0]);
         }
+
         var text = Component.literal("");
         var a = 0;
         var b = 0;
@@ -185,6 +193,7 @@ public class IncompleteString {
                 }
             }
         }
+
         return text;
     }
 
@@ -246,6 +255,7 @@ public class IncompleteString {
         public Builder string(String string) {
             this.strings.add(Objects.requireNonNull(string));
             this.count++;
+
             return this;
         }
 
@@ -315,6 +325,7 @@ public class IncompleteString {
             if (this.strings.size() == 1 && this.strings.getFirst() != null) {
                 return IncompleteString.of(this.strings.getFirst());
             }
+
             var s = 0;
             for (var i = 0; i < order.length; i++) {
                 var string = this.strings.get(i);
@@ -325,6 +336,7 @@ public class IncompleteString {
                     strings[s++] = string;
                 }
             }
+
             return new IncompleteString(strings, order);
         }
     }

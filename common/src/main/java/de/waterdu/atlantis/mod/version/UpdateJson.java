@@ -51,6 +51,7 @@ public record UpdateJson(@Nullable String homepage, Map<String, String> promos, 
         if (!element.isJsonObject()) {
             throw new IllegalArgumentException("Update file is not a JSON object");
         }
+
         var root = element.getAsJsonObject();
         var promos = root.get(PROMOS);
         if (promos == null || !promos.isJsonObject()) {
@@ -63,6 +64,7 @@ public record UpdateJson(@Nullable String homepage, Map<String, String> promos, 
                 changelogs.put(entry.getKey(), UpdateJson.strings(entry.getValue().getAsJsonObject()));
             }
         }
+
         return new UpdateJson(UpdateJson.string(root.get(HOMEPAGE)), UpdateJson.strings(promos.getAsJsonObject()), changelogs);
     }
 

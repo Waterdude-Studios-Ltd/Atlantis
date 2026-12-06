@@ -89,6 +89,7 @@ class ModExtensionTest {
         var extension = complete().build();
 
         assertThat(extension.supports(ModExtension.Loader.FABRIC)).isTrue();
+
         for (var loader : ModExtension.Loader.values()) {
             if (loader != ModExtension.Loader.FABRIC) {
                 assertThat(extension.supports(loader)).as(loader.name()).isFalse();

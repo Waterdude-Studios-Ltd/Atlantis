@@ -151,9 +151,11 @@ public class ConfigurableLevel {
         if (this == obj) {
             return true;
         }
+
         if (!(obj instanceof ConfigurableLevel other)) {
             return false;
         }
+
         return this.key.equals(other.key);
     }
 

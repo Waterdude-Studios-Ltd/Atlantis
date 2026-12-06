@@ -120,11 +120,13 @@ public class PluginBridge {
         if (exact != null) {
             return exact;
         }
+
         for (var plugin : manager.getPlugins()) {
             if (plugin.getName().equalsIgnoreCase(name)) {
                 return plugin;
             }
         }
+
         return null;
     }
 
@@ -156,6 +158,7 @@ public class PluginBridge {
                     AtlantisLogger.debug("Failed to load class {} from a plugin class loader: {}", classpath, e.getMessage());
                 }
             }
+
             AtlantisLogger.error("Failed to find class {} in any plugin, searched for plugin {}", classpath, this.plugin);
             return Optional.empty();
         });

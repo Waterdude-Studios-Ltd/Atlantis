@@ -319,6 +319,7 @@ public class TridentTest {
             Files.createDirectories(file.getParent());
             Files.write(file, entry.getValue());
         }
+
         Files.writeString(resources.resolve(TineMetadata.FILE_NAME), """
                 {"id": "dev", "version": "1.0.0"}
                 """);
@@ -535,6 +536,7 @@ public class TridentTest {
                 }
             }
         }
+
         return classes;
     }
 
@@ -586,12 +588,14 @@ public class TridentTest {
                 output.write(metadata.getBytes(StandardCharsets.UTF_8));
                 output.closeEntry();
             }
+
             for (var entry : classes.entrySet()) {
                 output.putNextEntry(new JarEntry(entry.getKey()));
                 output.write(entry.getValue());
                 output.closeEntry();
             }
         }
+
         return jar;
     }
 

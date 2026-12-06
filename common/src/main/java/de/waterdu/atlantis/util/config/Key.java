@@ -188,9 +188,11 @@ public record Key<T>(ResourceLocation key) {
         if (this == o) {
             return true;
         }
+
         if (!(o instanceof Key(ResourceLocation otherKey))) {
             return false;
         }
+
         return this.key.equals(otherKey);
     }
 

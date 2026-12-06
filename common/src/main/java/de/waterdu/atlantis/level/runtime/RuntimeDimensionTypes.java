@@ -83,6 +83,7 @@ public final class RuntimeDimensionTypes {
             future.completeExceptionally(new RuntimeLevelException(RuntimeLevelException.Reason.SERVER_NOT_RUNNING, "No server runs"));
             return future;
         }
+
         RuntimeLevels.betweenTicks(server, () -> {
             try {
                 future.complete(RuntimeDimensionTypes.addNow(server, key, type));
@@ -90,6 +91,7 @@ public final class RuntimeDimensionTypes {
                 future.completeExceptionally(e);
             }
         });
+
         return future;
     }
 
@@ -112,17 +114,22 @@ public final class RuntimeDimensionTypes {
             if (DimensionTypeDeclarations.sameType(existing.get().value(), type)) {
                 return existing.get();
             }
+
             throw new RuntimeLevelException(RuntimeLevelException.Reason.INVALID_SPEC, "A different dimension type with the key " + key + " exists");
         }
+
         if (!Settings.get().isRuntimeDimensionTypesEnabled()) {
             throw new RuntimeLevelException(RuntimeLevelException.Reason.DISABLED, "The dimension type " + key + " does not exist, and runtime dimension types are turned off in the settings");
         }
+
         if (HybridLevels.isHybrid()) {
             throw new RuntimeLevelException(RuntimeLevelException.Reason.HYBRID, "Runtime dimension types are not supported on hybrid servers");
         }
+
         if (!(registry instanceof MappedRegistry<DimensionType> mapped)) {
             throw new RuntimeLevelException(RuntimeLevelException.Reason.LOAD_FAILED, "The dimension type registry cannot be changed");
         }
+
         var accessor = (MixinMappedRegistry) mapped;
         Holder<DimensionType> holder;
         try {
@@ -139,9 +146,11 @@ public final class RuntimeDimensionTypes {
                 accessor.atlantis$setFrozen(true);
             }
         }
+
         ADDED.put(resourceKey, GENERATION.incrementAndGet());
         DimensionTypeDeclarations.storeRuntime(key, type);
         AtlantisLogger.info("Added the dimension type {} at runtime. Players who enter a level with it are reconfigured first.", key);
+
         return holder;
     }
 
@@ -156,6 +165,7 @@ public final class RuntimeDimensionTypes {
         if (ADDED.isEmpty()) {
             return true;
         }
+
         var key = type.unwrapKey().orElse(null);
         var generation = key == null ? null : ADDED.get(key);
         return generation == null || PLAYERS.getOrDefault(player.getUUID(), 0) >= generation;
@@ -175,6 +185,7 @@ public final class RuntimeDimensionTypes {
         if (RuntimeDimensionTypes.knows(player, target.dimensionTypeRegistration())) {
             return transition;
         }
+
         var server = player.server;
         var pending = new Pending(target.dimension(), transition.pos(), transition.yRot(), transition.xRot(), System.currentTimeMillis());
         RuntimeLevels.betweenTicks(server, () -> RuntimeDimensionTypes.reconfigure(player, pending));
@@ -192,6 +203,7 @@ public final class RuntimeDimensionTypes {
         if (RuntimeDimensionTypes.knows(player, transition.newLevel().dimensionTypeRegistration())) {
             return transition;
         }
+
         var target = LevelEvacuator.spawnTarget(player);
         return new DimensionTransition(target.level(), target.position(), Vec3.ZERO, target.yRot(), target.xRot(), transition.postDimensionTransition());
     }
@@ -210,17 +222,21 @@ public final class RuntimeDimensionTypes {
         if (player.hasDisconnected() || server.getPlayerList().getPlayer(uuid) != player || PENDING.containsKey(uuid)) {
             return;
         }
+
         var cooldown = Settings.get().getRuntimeDimensionTypesCooldownSeconds() * 1000L;
         var last = LAST_RECONFIGURATION.get(uuid);
         if (last != null && System.currentTimeMillis() - last < cooldown) {
             player.sendSystemMessage(AtlantisCommand.PREFIX.compile().append(ChatFormatting.RED + "Please wait a moment before you enter this level!"));
             return;
         }
+
         var event = new DimensionTypeReconfigureEventPayload.Pre(player, pending.target());
         Mods.modLoader().event(UEvent.RUNTIME_LEVEL_RECONFIGURE_PRE).emit(event);
+
         if (event.cancelled()) {
             return;
         }
+
         LevelEvacuator.prepare(player);
         PENDING.put(uuid, pending);
         LAST_RECONFIGURATION.put(uuid, System.currentTimeMillis());
@@ -239,10 +255,12 @@ public final class RuntimeDimensionTypes {
         if (pending == null || !RuntimeLevels.acceptsPlayers(pending.target())) {
             return null;
         }
+
         var server = ServerUtils.server();
         if (server == null || server.getLevel(pending.target()) == null) {
             return null;
         }
+
         PLACED.put(uuid, pending.target());
         return pending;
     }
@@ -291,6 +309,7 @@ public final class RuntimeDimensionTypes {
         if (PENDING.isEmpty()) {
             return;
         }
+
         var limit = System.currentTimeMillis() - Settings.get().getRuntimeDimensionTypesConfigurationTimeoutSeconds() * 1000L;
         PENDING.entrySet().removeIf(entry -> {
             if (entry.getValue().started() < limit) {

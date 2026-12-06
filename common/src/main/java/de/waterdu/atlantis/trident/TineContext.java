@@ -138,6 +138,7 @@ public final class TineContext {
                 return;
             }
         }
+
         this.runSafely(undo);
     }
 
@@ -167,6 +168,7 @@ public final class TineContext {
             if (server == null || !this.live) {
                 return;
             }
+
             server.execute(() -> {
                 if (this.live) {
                     task.run();
@@ -185,12 +187,15 @@ public final class TineContext {
     public Thread thread(String name, Runnable task) {
         var thread = new Thread(task, name);
         thread.setDaemon(true);
+
         synchronized (this) {
             if (!this.live) {
                 throw new IllegalStateException("Tine " + this.tineId + " is torn down");
             }
+
             this.threads.add(thread);
         }
+
         thread.start();
         return thread;
     }
@@ -209,6 +214,7 @@ public final class TineContext {
             if (!this.live) {
                 return 0;
             }
+
             this.live = false;
             actions = new ArrayList<>(this.undo);
             pending = new ArrayList<>(this.futures);
@@ -220,6 +226,7 @@ public final class TineContext {
 
         pending.forEach(future -> future.cancel(true));
         running.forEach(Thread::interrupt);
+
         for (var thread : running) {
             try {
                 thread.join(THREAD_JOIN_MILLIS);
@@ -227,6 +234,7 @@ public final class TineContext {
                 Thread.currentThread().interrupt();
                 break;
             }
+
             if (thread.isAlive()) {
                 TridentLogger.warn("Thread {} of Tine {} did not stop after {} ms", thread.getName(), this.tineId, THREAD_JOIN_MILLIS);
             }
@@ -238,6 +246,7 @@ public final class TineContext {
                 failures++;
             }
         }
+
         return failures;
     }
 
@@ -272,6 +281,7 @@ public final class TineContext {
                 return future;
             }
         }
+
         future.cancel(true);
         return future;
     }

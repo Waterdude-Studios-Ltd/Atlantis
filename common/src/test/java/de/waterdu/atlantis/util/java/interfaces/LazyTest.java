@@ -102,6 +102,7 @@ class LazyTest {
                     return null;
                 });
             }
+
             start.countDown();
             executor.shutdown();
             assertThat(executor.awaitTermination(10, TimeUnit.SECONDS)).isTrue();

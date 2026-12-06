@@ -97,6 +97,7 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
             for (var j = 0; j < this.inventory.getContainerSize(); ++j) {
                 this.addSlot(new AtlantisSlotInternal(this.inventory, draggable ? j : slot++, 0, 0));
             }
+
             if (!inventory.options().formFactor().hasPlayerInventory()) {
                 return;
             }
@@ -136,10 +137,12 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
             this.inventoryItemStacks.add(ItemStack.EMPTY);
             return slot;
         }
+
         slotIn.index = this.inventorySlots.size();
         this.inventorySlots.add(slotIn);
         this.inventoryItemStacks.add(ItemStack.EMPTY);
         super.addSlot(slotIn);
+
         return slotIn;
     }
 
@@ -192,11 +195,13 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
             if (this.inventory.showsButton(index)) {
                 return ItemStack.EMPTY;
             }
+
             var stackCopy = ItemStack.EMPTY;
             var slot = this.slots.get(index);
             if (slot.hasItem()) {
                 var stack = slot.getItem();
                 stackCopy = stack.copy();
+
                 if (index < this.inventory.getContainerSize()) {
                     if (!this.moveItemStackTo(stack, this.inventory.getContainerSize(), this.slots.size(), true)) {
                         return ItemStack.EMPTY;
@@ -204,14 +209,17 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
                 } else if (!this.moveItemStackTo(stack, 0, this.inventory.getContainerSize(), false)) {
                     return ItemStack.EMPTY;
                 }
+
                 if (stack.isEmpty()) {
                     slot.set(ItemStack.EMPTY);
                 } else {
                     slot.setChanged();
                 }
             }
+
             return stackCopy;
         }
+
         this.resetDisplay();
         return ItemStack.EMPTY;
     }
@@ -232,6 +240,7 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
         if (!(player instanceof ServerPlayer serverPlayer)) {
             return;
         }
+
         if (slot != OUTSIDE_SCREEN_INDEX || clickTypeIn == ClickType.PICKUP) {
             var button = this.resolveButton(slot);
             var group = this.inventory.group(button.group());
@@ -255,6 +264,7 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
             }
             return;
         }
+
         this.resetClientState(serverPlayer);
     }
 
@@ -294,12 +304,15 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
         if (AtlantisUI.LOCKED.contains(player.uuid())) {
             return;
         }
+
         if (button.presses() != Integer.MIN_VALUE && button.presses() <= 0) {
             return;
         }
+
         if (button.presses() > 0) {
             button.changePresses(-1);
         }
+
         AtlantisUI.LOCKED.add(player.uuid());
         var page = this.inventory.page();
         Atlantis.THREAD_POOL.submit(() -> {
@@ -325,6 +338,7 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
         if (!this.inventory.isDraggable()) {
             return false;
         }
+
         var moved = false;
         var runStart = backwards ? end : start;
         if (backwards) {
@@ -333,6 +347,7 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
                     if (runStart > index + 1) {
                         moved |= super.moveItemStackTo(stack, index + 1, runStart, true);
                     }
+
                     runStart = index;
                 }
             }
@@ -342,10 +357,12 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
                     if (index > runStart) {
                         moved |= super.moveItemStackTo(stack, runStart, index, false);
                     }
+
                     runStart = index + 1;
                 }
             }
         }
+
         return moved;
     }
 
@@ -383,13 +400,16 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
     @Override
     public void removed(@NonNull Player playerIn) {
         super.removed(playerIn);
+
         if (!(playerIn instanceof ServerPlayer player)) {
             this.inventory.stopOpen(playerIn);
             return;
         }
+
         if (!this.inventory.isDraggable()) {
             player.inventoryMenu.sendAllDataToRemote();
         }
+
         var reason = player.hasDisconnected() ? CloseReason.FORCED : this.closeReason;
         var reference = PlayerReference.get(player);
         var page = this.inventory.page();
@@ -484,6 +504,7 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
             onDone.run();
             return;
         }
+
         var force = this.forceAll;
         this.forceAll = false;
         var previous = this.inventory.displays();
@@ -493,7 +514,9 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
                 if (entity.containerMenu != this) {
                     return;
                 }
+
                 this.inventory.setDisplays(next);
+
                 if (this.inventory.isDraggable()) {
                     this.broadcastChanges();
                 } else if (force) {
@@ -505,6 +528,7 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
                         }
                     }
                 }
+
                 AtlantisUI.LOCKED.remove(player.uuid());
             } finally {
                 onDone.run();

@@ -270,15 +270,18 @@ class ListenerEventTest {
             for (var t = 0; t < threads; t++) {
                 executor.submit(() -> {
                     start.await();
+
                     for (var i = 0; i < perThread; i++) {
                         event.listen(UEvent.Priority.values()[i % 5], __ -> {
                             calls.incrementAndGet();
                             return InteractionResult.PASS;
                         });
                     }
+
                     return null;
                 });
             }
+
             start.countDown();
             executor.shutdown();
             assertThat(executor.awaitTermination(30, TimeUnit.SECONDS)).isTrue();

@@ -42,6 +42,7 @@ public abstract class EventHandler<Handler extends EventHandler<Handler>> {
             final @Nullable Function<Payload, ? extends Player> playerGetter
     ) {
         this.listeners.computeIfAbsent(eventKey, __ -> new ArrayList<>()).add(listener);
+
         if (playerGetter != null) {
             this.playerGetters.put(eventKey, playerGetter);
         }

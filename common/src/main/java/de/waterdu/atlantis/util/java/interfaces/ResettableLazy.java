@@ -133,12 +133,14 @@ public sealed interface ResettableLazy<T> extends Supplier<T> permits Resettable
             if (value != null) {
                 return value;
             }
+
             synchronized (this.lock) {
                 value = this.instance.get();
                 if (value == null) {
                     value = this.supplier.get();
                     this.instance.set(value);
                 }
+
                 return value;
             }
         }

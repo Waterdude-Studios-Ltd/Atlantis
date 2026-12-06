@@ -84,6 +84,7 @@ public final class AtlantisLevelRegistry {
             var biome = biomes.getter().getOrThrow(Biomes.THE_VOID);
             return new AtlantisChunkGenerator(new FlatLevelGeneratorSettings(Optional.empty(), biome, List.of()).withBiomeAndLayers(Lists.newArrayList(new FlatLayerInfo(5, block)), Optional.empty(), biome));
         });
+
         VOID_STRUCTURE_GRID_CHUNK_GENERATOR = AtlantisLevelRegistry.putChunkGenerator(Atlantis.ID, "structure_grid", (level, biomes,args) -> new VoidStructureGridChunkGenerator(Integer.parseInt(args[0]), args[1], biomes));
         VOID_CHUNK_GENERATOR = AtlantisLevelRegistry.putChunkGenerator(Atlantis.ID, "void", (level, biomes, args) -> new AtlantisChunkGenerator(new FlatLevelGeneratorSettings(Optional.empty(), biomes.getter().getOrThrow(Biomes.THE_VOID), List.of())));
         OVERWORLD_DIMENSION_TYPE = AtlantisLevelRegistry.putDimensionType("minecraft", "overworld", (level, args) -> Pair.of(BuiltinDimensionTypes.OVERWORLD, null));
@@ -104,10 +105,12 @@ public final class AtlantisLevelRegistry {
         if (args.length == 0) {
             return Blocks.STONE;
         }
+
         var id = ResourceLocation.tryParse(args[0]);
         if (id == null) {
             return Blocks.STONE;
         }
+
         return BuiltInRegistries.BLOCK.getOptional(id).orElse(Blocks.STONE);
     }
 

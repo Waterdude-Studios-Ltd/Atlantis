@@ -85,11 +85,13 @@ public final class AtlantisUI {
         if (server == null) {
             return count;
         }
+
         for (var player : server.getPlayerList().getPlayers()) {
             var container = AtlantisUI.currentContainer(player);
             if (container == null) {
                 continue;
             }
+
             var inventory = container.atlantisInventory();
             if (AtlantisUI.isOwnedBy(tineId, inventory.page(), inventory.buttons())) {
                 container.setCloseReason(CloseReason.FORCED);
@@ -98,6 +100,7 @@ public final class AtlantisUI {
                 count++;
             }
         }
+
         return count;
     }
 
@@ -114,6 +117,7 @@ public final class AtlantisUI {
                 count++;
             }
         }
+
         var server = Mods.modLoader().server();
         if (server != null) {
             for (var player : server.getPlayerList().getPlayers()) {
@@ -123,6 +127,7 @@ public final class AtlantisUI {
                 }
             }
         }
+
         return count;
     }
 
@@ -138,9 +143,11 @@ public final class AtlantisUI {
         if (AtlantisUI.isOwned(tineId, page)) {
             return true;
         }
+
         if (buttons == null) {
             return false;
         }
+
         var owned = new AtomicBoolean(false);
         buttons.forEachButton(0, (counter, button, group, pageId) -> {
             if (button != null && !owned.get()) {
@@ -149,6 +156,7 @@ public final class AtlantisUI {
                         owned.set(true);
                     }
                 }
+
                 for (var task : button.updateTasks()) {
                     if (AtlantisUI.isOwned(tineId, task) || AtlantisUI.isOwned(tineId, task.task())) {
                         owned.set(true);
@@ -157,6 +165,7 @@ public final class AtlantisUI {
             }
             return counter + 1;
         });
+
         return owned.get();
     }
 
@@ -196,6 +205,7 @@ public final class AtlantisUI {
         AtlantisUI.WAITING.remove(uuid);
         AtlantisUI.LOCKED.remove(uuid);
         AtlantisUI.OPEN_SEQUENCE.remove(uuid);
+
         if (player.containerMenu instanceof AtlantisContainerMenuInternal menu) {
             menu.setCloseReason(CloseReason.FORCED);
         }
@@ -356,19 +366,24 @@ public final class AtlantisUI {
         if (!(player instanceof ServerPlayer serverPlayer)) {
             return false;
         }
+
         if (page == null) {
             return AtlantisUI.close(serverPlayer);
         }
+
         var uuid = serverPlayer.getUUID();
         if (waitForScreen) {
             AtlantisUI.FUTURE_OPEN.put(uuid, page);
+
             if (buttons == null) {
                 AtlantisUI.WAITING.remove(uuid);
             } else {
                 AtlantisUI.WAITING.put(uuid, new Waiting(page, buttons, null));
             }
+
             return true;
         }
+
         var sequence = AtlantisUI.nextSequence(uuid);
         var reference = PlayerReference.get(serverPlayer);
         Atlantis.THREAD_POOL.submit(() -> {
@@ -377,9 +392,11 @@ public final class AtlantisUI {
                 AtlantisUI.LOCKED.remove(uuid);
                 return;
             }
+
             inventory.prepareDisplays();
             Concurrency.sync(() -> AtlantisUI.install(serverPlayer, inventory, sequence, persistence));
         });
+
         return true;
     }
 
@@ -403,6 +420,7 @@ public final class AtlantisUI {
         if (event.cancelled()) {
             return null;
         }
+
         inventory.setButtons(event.buttons());
         var chosen = event.options();
         if (chosen != options) {
@@ -413,6 +431,7 @@ public final class AtlantisUI {
                 AtlantisLogger.warn("A CONSTRUCT_PAGE listener changed the number of slots of page {} from {} to {}. The number of slots cannot change, so the new options are ignored.", page.getClass().getName(), slots, chosenSlots);
             }
         }
+
         return inventory;
     }
 
@@ -429,17 +448,20 @@ public final class AtlantisUI {
         if (AtlantisUI.currentSequence(player.getUUID()) != sequence || player.hasDisconnected()) {
             return;
         }
+
         var old = player.containerMenu;
         if (old instanceof AtlantisContainerMenuInternal oldMenu) {
             if (persistence) {
                 inventory.buttons().persist(oldMenu.atlantisInventory().buttons());
                 inventory.prepareDisplays();
             }
+
             oldMenu.setCloseReason(CloseReason.REPLACED);
             player.doCloseContainer();
         } else if (old != player.inventoryMenu) {
             player.closeContainer();
         }
+
         var containerId = player.getContainerCounter() % 100 + 1;
         player.setContainerCounter(containerId);
         var menu = new AtlantisContainerMenuInternal(inventory, player, containerId);
@@ -479,6 +501,7 @@ public final class AtlantisUI {
         if (waiting != null && waiting.page() != page) {
             waiting = null;
         }
+
         if (waiting != null && waiting.inventory() != null) {
             AtlantisUI.install(player, waiting.inventory(), AtlantisUI.nextSequence(uuid), false);
         } else {
@@ -509,6 +532,7 @@ public final class AtlantisUI {
         if (!(player instanceof ServerPlayer serverPlayer)) {
             return false;
         }
+
         var uuid = serverPlayer.getUUID();
         AtlantisUI.FUTURE_OPEN.remove(uuid);
         AtlantisUI.WAITING.remove(uuid);
@@ -517,11 +541,13 @@ public final class AtlantisUI {
             if (AtlantisUI.currentSequence(uuid) != sequence) {
                 return;
             }
+
             if (serverPlayer.containerMenu instanceof AtlantisContainerMenuInternal menu && (buttons == null || menu.atlantisInventory().shows(buttons))) {
                 menu.setCloseReason(CloseReason.FORCED);
                 serverPlayer.closeContainer();
             }
         });
+
         return true;
     }
 

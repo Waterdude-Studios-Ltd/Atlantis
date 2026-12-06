@@ -103,10 +103,12 @@ fun ChannelSftp.mkdirs(path: String) {
     var current = if (path.startsWith("/")) "" else "."
     for (part in path.split('/').filter { it.isNotEmpty() }) {
         current = "$current/$part"
+
         try {
             stat(current)
         } catch (e: SftpException) {
             if (e.id != ChannelSftp.SSH_FX_NO_SUCH_FILE) throw e
+
             mkdir(current)
         }
     }
@@ -146,15 +148,18 @@ fun ChannelSftp.putAtomic(local: String, target: String) {
             throw e
         }
     }
+
     try {
         rename(temporary, target)
     } catch (e: SftpException) {
         if (moved) {
             rename(old, target)
         }
+
         rm(temporary)
         throw e
     }
+
     if (moved) {
         rm(old)
     }

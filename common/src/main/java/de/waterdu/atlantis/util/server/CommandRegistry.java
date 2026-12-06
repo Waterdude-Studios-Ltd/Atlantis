@@ -51,6 +51,7 @@ public final class CommandRegistry {
         var owner = TineOwnership.callerTine().orElse(null);
         var entry = new Registrant(owner, registrant, ConcurrentHashMap.newKeySet(), Collections.synchronizedMap(new WeakHashMap<>()));
         REGISTRANTS.add(entry);
+
         if (owner == null) {
             return;
         }
@@ -87,12 +88,14 @@ public final class CommandRegistry {
                 removed.add(registrant);
             }
         }
+
         if (removed.isEmpty()) {
             return 0;
         }
 
         REGISTRANTS.removeAll(removed);
         CommandRegistry.removeFromLiveDispatcher(removed);
+
         return removed.size();
     }
 
@@ -145,6 +148,7 @@ public final class CommandRegistry {
                 count++;
             }
         }
+
         try {
             for (var getter : CommandRegistry.nodeMapGetters()) {
                 @SuppressWarnings("unchecked")
@@ -155,6 +159,7 @@ public final class CommandRegistry {
             TridentLogger.error("Cannot remove commands " + names + " from the command dispatcher", e);
             return 0;
         }
+
         return count;
     }
 
@@ -203,6 +208,7 @@ public final class CommandRegistry {
         if (server == null) {
             return;
         }
+
         var dispatcher = server.getCommands().getDispatcher();
         for (var entry : REGISTRANTS) {
             if (entry.registrant() == registrant) {
@@ -210,6 +216,7 @@ public final class CommandRegistry {
                 CommandRegistry.run(entry, dispatcher);
             }
         }
+
         CommandRegistry.resendCommands();
     }
 
@@ -224,10 +231,12 @@ public final class CommandRegistry {
         if (server == null || registrants.isEmpty()) {
             return;
         }
+
         var dispatcher = server.getCommands().getDispatcher();
         for (var registrant : registrants) {
             CommandRegistry.removeEdges(dispatcher, registrant);
         }
+
         CommandRegistry.resendCommands();
     }
 
@@ -243,12 +252,14 @@ public final class CommandRegistry {
         if (edges == null) {
             return;
         }
+
         try {
             for (var edge : edges) {
                 var name = edge.child().getName();
                 if (edge.parent().getChild(name) != edge.child()) {
                     continue;
                 }
+
                 for (var getter : CommandRegistry.nodeMapGetters()) {
                     @SuppressWarnings("unchecked")
                     var map = (Map<String, ?>) getter.invoke(edge.parent());
@@ -276,6 +287,7 @@ public final class CommandRegistry {
         var added = new ArrayList<NodeEdge>();
         CommandRegistry.findAdded(dispatcher.getRoot(), "", before, added);
         registrant.edges().computeIfAbsent(dispatcher.getRoot(), root -> new CopyOnWriteArrayList<>()).addAll(added);
+
         for (var edge : added) {
             registrant.nodes().add(edge.path());
         }
@@ -336,6 +348,7 @@ public final class CommandRegistry {
             for (var name : NODE_MAPS) {
                 getters.add(lookup.findGetter(CommandNode.class, name, Map.class));
             }
+
             nodeMapGetters = List.copyOf(getters);
         }
         return nodeMapGetters;

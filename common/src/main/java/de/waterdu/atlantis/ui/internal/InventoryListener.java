@@ -36,6 +36,7 @@ public class InventoryListener {
      */
     private static InteractionResult onServerTick(ServerTickEventPayload.Pre event) {
         InventoryListener.tick++;
+
         for (var entry : AtlantisUI.FUTURE_OPEN.entrySet()) {
             var uuid = entry.getKey();
             var page = entry.getValue();
@@ -43,14 +44,18 @@ public class InventoryListener {
             if (player == null || Mods.modLoader().isFakePlayer(player)) {
                 continue;
             }
+
             if (page.closureMarker()) {
                 AtlantisUI.FUTURE_OPEN.remove(uuid, page);
+
                 if (player.containerMenu instanceof AtlantisContainerMenuInternal menu) {
                     menu.setCloseReason(CloseReason.FORCED);
                     player.closeContainer();
                 }
+
                 continue;
             }
+
             if (player.containerMenu == player.inventoryMenu) {
                 AtlantisUI.openWaiting(player, page);
             }
@@ -64,6 +69,7 @@ public class InventoryListener {
                 }
             }
         }
+
         return InteractionResult.PASS;
     }
 }

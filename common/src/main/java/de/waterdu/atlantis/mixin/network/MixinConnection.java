@@ -77,6 +77,7 @@ public abstract class MixinConnection {
     public void onDoSendPacket(Packet<?> packet, PacketSendListener listener, boolean flush, CallbackInfo ci) {
         if (atlantis$isPacketCancelled(packet)) {
             ci.cancel();
+
             if (listener != null) {
                 listener.onSuccess();
             }
@@ -99,6 +100,7 @@ public abstract class MixinConnection {
             } else if (event.isPacketChanged()) {
                 packet = event.packet();
             }
+
             if (packet instanceof ClientboundBundlePacket bundle) {
                 return this.atlantis$interceptBundle(spc, bundle);
             }
@@ -130,9 +132,11 @@ public abstract class MixinConnection {
                 packets.add(sub);
             }
         }
+
         if (!changed) {
             return bundle;
         }
+
         return packets.isEmpty() ? CancelledPacket.INSTANCE : new ClientboundBundlePacket(packets);
     }
 
