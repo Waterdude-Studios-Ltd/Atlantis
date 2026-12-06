@@ -1,8 +1,12 @@
+import de.waterdu.atlantis.tine.gradle.permissions.registerPermissionManifest
+
 plugins {
     id("java")
     id("idea")
     id("java-library")
 }
+
+registerPermissionManifest()
 
 version = "${loader}-${commonMod.version}+mc${stonecutterBuild.current.version}"
 

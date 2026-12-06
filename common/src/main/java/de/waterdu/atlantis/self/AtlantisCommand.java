@@ -15,7 +15,8 @@ import de.waterdu.atlantis.mod.version.UpdateChecker;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionCheck;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionStatus;
-import de.waterdu.atlantis.permission.AtlantisPermissionGroup;
+import de.waterdu.atlantis.permission.PermissionDefault;
+import de.waterdu.atlantis.permission.PermissionRegistry;
 import de.waterdu.atlantis.permission.Permissions;
 import de.waterdu.atlantis.self.decoration.DecorationEditor;
 import de.waterdu.atlantis.trident.TridentCommand;
@@ -83,7 +84,15 @@ public class AtlantisCommand {
 
     public static final String COMMAND_NAME = "atlantis";
     public static final List<String> COMMAND_ALIAS = Lists.newArrayList();
-    public static final String PERMISSION = "atlantis.admin.use";
+    /**
+     * The permission that allows a source to use {@code /atlantis}. Each subcommand has the permission
+     * {@code atlantis.command.<subcommand>}.
+     */
+    public static final String PERMISSION = "atlantis.command";
+    /**
+     * The permission that shows the outdated mods to a player who logs in.
+     */
+    public static final String UPDATES_PERMISSION = "atlantis.notify.updates";
 
     public static final Text PREFIX = Text.Immutable.of("&0[&#@3079FF-1ABEDCAtlantis&0]&7 ");
     public static final String GRADIENT = "&#@55FFFF-00AAAA";
@@ -111,22 +120,23 @@ public class AtlantisCommand {
     }
 
     /**
-     * Registers the {@code /atlantis} command with its {@code mods}, {@code reload}, {@code logpages},
-     * {@code schematics}, {@code decorate}, {@code testpage}, {@code levelinfo}, {@code goto} and {@code trident}
-     * subcommands.
+     * Registers the {@code /atlantis} command with its {@code mods}, {@code reload}, {@code permissions},
+     * {@code logpages}, {@code schematics}, {@code decorate}, {@code testpage}, {@code levelinfo}, {@code goto},
+     * {@code trident} and {@code level} subcommands. Everyone may use {@code /atlantis} by default. The other
+     * subcommands need operator level 2 by default, except {@code trident} and {@code level}, which need level 4.
      *
      * @param dispatcher the dispatcher to register the command with
      */
     public static void makeCommand(CommandDispatcher<CommandSourceStack> dispatcher) {
         var root = Commands.literal(COMMAND_NAME)
-                .requires(source -> source.hasPermission(Permissions.USER))
+                .requires(CommandUtils.requires(PERMISSION, PermissionDefault.ALL))
                 .executes(context -> {
                     MessageUtils.send(AtlantisCommand.MESSAGE_B, context);
                     return 0;
                 });
 
         root.then(Commands.literal("mods")
-                .requires(source -> source.hasPermission(Permissions.ADMIN))
+                .requires(CommandUtils.requires(PERMISSION + ".mods", PermissionDefault.GAMEMASTER))
                 .executes(context -> {
                     MessageUtils.send(AtlantisCommand.MODLIST, context);
                     return 0;
@@ -134,12 +144,11 @@ public class AtlantisCommand {
         );
 
         root.then(Commands.literal("reload")
-                .requires(CommandUtils.ANY_ADMIN_PREDICATE)
+                .requires(CommandUtils.requires(PERMISSION + ".reload", PermissionDefault.GAMEMASTER))
                 .executes(context -> {
                     var source = context.getSource();
                     CompletableFuture.allOf(
                             Atlantis.CONFIG.config(Settings.class).read(),
-                            Atlantis.CONFIG.config(AtlantisPermissionGroup.class).read(),
                             Atlantis.CONFIG.config(Decorations.class).read()
                     ).whenCompleteAsync((done, error) -> {
                         if (error != null) {
@@ -147,15 +156,24 @@ public class AtlantisCommand {
                             return;
                         }
 
-                        Permissions.rebindGroups();
-                        MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.GREEN + "Reloaded the Atlantis configuration, permissions and decorations."), source);
+                        PermissionRegistry.runProviders();
+                        MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.GREEN + "Reloaded the Atlantis configuration, decorations and permission providers."), source);
                     }, source.getServer());
                     return 0;
                 })
         );
 
+        root.then(Commands.literal("permissions")
+                .requires(CommandUtils.requires(PERMISSION + ".permissions", PermissionDefault.GAMEMASTER))
+                .executes(context -> AtlantisCommand.listPermissions(context.getSource(), null))
+                .then(Commands.argument("owner", StringArgumentType.word())
+                        .suggests((context, builder) -> SharedSuggestionProvider.suggest(Permissions.nodes().stream().flatMap(node -> node.owners().stream()).distinct(), builder))
+                        .executes(context -> AtlantisCommand.listPermissions(context.getSource(), StringArgumentType.getString(context, "owner")))
+                )
+        );
+
         root.then(Commands.literal("logpages")
-                .requires(CommandUtils.PLAYER_ADMIN_PREDICATE)
+                .requires(CommandUtils.requiresPlayer(PERMISSION + ".logpages", PermissionDefault.GAMEMASTER))
                 .executes(context -> {
                     if (context.getSource().isPlayer()) {
                         var player = context.getSource().getPlayer();
@@ -171,7 +189,7 @@ public class AtlantisCommand {
         );
 
         var schematics = Commands.literal("schematics")
-                .requires(CommandUtils.ANY_ADMIN_PREDICATE);
+                .requires(CommandUtils.requires(PERMISSION + ".schematics", PermissionDefault.GAMEMASTER));
 
         schematics.then(Commands.literal("undo").executes(context -> {
             var history = Schematics.pollHistory();
@@ -272,7 +290,7 @@ public class AtlantisCommand {
         root.then(schematics);
 
         root.then(Commands.literal("decorate")
-                .requires(CommandUtils.PLAYER_ADMIN_PREDICATE)
+                .requires(CommandUtils.requiresPlayer(PERMISSION + ".decorate", PermissionDefault.GAMEMASTER))
                 .then(Commands.argument("page", ResourceLocationArgument.id())
                         .suggests((context, builder) -> SharedSuggestionProvider.suggestResource(PageRegistry.keys().stream().map(Key::key), builder))
                         .executes(context -> {
@@ -293,7 +311,7 @@ public class AtlantisCommand {
         );
 
         root.then(Commands.literal("testpage")
-                .requires(CommandUtils.PLAYER_ADMIN_PREDICATE)
+                .requires(CommandUtils.requiresPlayer(PERMISSION + ".testpage", PermissionDefault.GAMEMASTER))
                 .executes(context -> {
                     if (context.getSource().isPlayer()) {
                         var player = context.getSource().getPlayer();
@@ -304,7 +322,7 @@ public class AtlantisCommand {
                 }));
 
         root.then(Commands.literal("levelinfo")
-                .requires(CommandUtils.PLAYER_ADMIN_PREDICATE)
+                .requires(CommandUtils.requiresPlayer(PERMISSION + ".levelinfo", PermissionDefault.GAMEMASTER))
                 .executes(context -> {
                     if (context.getSource().getEntity() instanceof Entity entity) {
                         if (entity.level() instanceof ServerLevel level) {
@@ -322,7 +340,7 @@ public class AtlantisCommand {
                 }));
 
         root.then(Commands.literal("goto")
-                .requires(CommandUtils.PLAYER_ADMIN_PREDICATE)
+                .requires(CommandUtils.requiresPlayer(PERMISSION + ".goto", PermissionDefault.GAMEMASTER))
                 .then(Commands.argument("dimension", ResourceLocationArgument.id())
                         .suggests((context, builder) -> SharedSuggestionProvider.suggestResource(context.getSource().getServer().levelKeys().stream().map(ResourceKey::location), builder))
                         .executes(context -> {
@@ -353,6 +371,30 @@ public class AtlantisCommand {
         root.then(RuntimeLevelCommand.build());
 
         dispatcher.register(root);
+    }
+
+    /**
+     * Sends the known permission nodes with their defaults and owners.
+     *
+     * @param source the source to send the nodes to
+     * @param owner the mod or Tine whose nodes to send, or {@code null} for all nodes
+     * @return the number of nodes sent
+     */
+    private static int listPermissions(CommandSourceStack source, @Nullable String owner) {
+        var nodes = Permissions.nodes().stream().filter(node -> owner == null || node.owners().contains(owner)).toList();
+        if (nodes.isEmpty()) {
+            var message = owner == null ? "No permission nodes are known!" : "No permission nodes of " + ChatFormatting.WHITE + owner + ChatFormatting.RED + " are known!";
+            MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.RED + message), source);
+            return 0;
+        }
+
+        var of = owner == null ? "" : " of " + ChatFormatting.WHITE + owner + ChatFormatting.GRAY;
+        MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.GRAY + "Known permission nodes" + of + ": " + ChatFormatting.WHITE + nodes.size() + ChatFormatting.GRAY + "."), source);
+        for (var node : nodes) {
+            MessageUtils.send(ChatFormatting.WHITE + node.node() + ChatFormatting.GRAY + ", default " + ChatFormatting.WHITE + node.fallback() + ChatFormatting.GRAY + ", from " + ChatFormatting.WHITE + String.join(", ", node.owners()), source);
+        }
+
+        return nodes.size();
     }
 
     /**
@@ -593,14 +635,14 @@ public class AtlantisCommand {
 
     /**
      * Sends the list of outdated mods to the player when the version check is done and the player has
-     * {@link #PERMISSION}. If the player is Water and the public message is on, sends {@link #MESSAGE_A} to all
+     * {@link #UPDATES_PERMISSION}, which operators of level 2 have by default. If the player is Water and the public message is on, sends {@link #MESSAGE_A} to all
      * players.
      *
      * @param player the player that logged in
      */
     public static void login(ServerPlayer player) {
         if (AtlantisCommand.READY.get()) {
-            if (AtlantisCommand.OUTDATED.get() && Permissions.hasPermission(player, AtlantisCommand.PERMISSION)) {
+            if (AtlantisCommand.OUTDATED.get() && Permissions.check(player, AtlantisCommand.UPDATES_PERMISSION, PermissionDefault.GAMEMASTER)) {
                 MessageUtils.send(AtlantisCommand.UPDATE, player);
             }
         }

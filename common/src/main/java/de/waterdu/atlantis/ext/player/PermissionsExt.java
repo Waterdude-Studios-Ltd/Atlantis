@@ -1,6 +1,6 @@
 package de.waterdu.atlantis.ext.player;
 
-import de.waterdu.atlantis.mod.wrapper.modloader.permission.UPermissionNode;
+import de.waterdu.atlantis.permission.PermissionDefault;
 
 /**
  * Adds permission checks to players and command sources. The interface is injected into those classes.
@@ -8,21 +8,25 @@ import de.waterdu.atlantis.mod.wrapper.modloader.permission.UPermissionNode;
 public interface PermissionsExt {
 
     /**
-     * Throws an exception on the client player.
+     * Checks the permission node with its known default. Throws an exception on the client player.
      *
-     * @param node the permission string that the permission groups match
-     * @return {@code false} for players that are not server players
+     * @param node the permission node
+     * @return {@code true} if this player or source has the node. {@code false} for players that are not server
+     *     players.
      */
     default boolean hasPermission(String node) {
         return false;
     }
 
     /**
-     * Throws an exception on the client player.
+     * Checks the permission node. Throws an exception on the client player.
      *
-     * @return the value of the node for this player. null when this is a command source that is not a player.
+     * @param node the permission node
+     * @param fallback the value when no permission mod sets the node
+     * @return {@code true} if this player or source has the node. {@code false} for players that are not server
+     *     players.
      */
-    default <T> T hasPermission(UPermissionNode<?, T> node) {
-        return null;
+    default boolean hasPermission(String node, PermissionDefault fallback) {
+        return false;
     }
 }

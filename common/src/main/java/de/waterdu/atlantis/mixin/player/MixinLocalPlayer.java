@@ -2,7 +2,7 @@ package de.waterdu.atlantis.mixin.player;
 
 import com.mojang.authlib.GameProfile;
 import de.waterdu.atlantis.file.AtlantisData;
-import de.waterdu.atlantis.mod.wrapper.modloader.permission.UPermissionNode;
+import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.interfaces.Lazy;
@@ -82,12 +82,12 @@ public abstract class MixinLocalPlayer extends Player {
      * Always throws, because only a {@code ServerPlayer} can check permissions.
      *
      * @param node the permission node
-     * @param <T> the type of the node value
+     * @param fallback the value when no permission mod sets the node
      * @return never returns
      * @throws NotImplementedException always
      */
     @Override
-    public <T> T hasPermission(UPermissionNode<?, T> node) {
+    public boolean hasPermission(String node, PermissionDefault fallback) {
         throw new NotImplementedException("Only instances of ServerPlayer can perform this");
     }
 }

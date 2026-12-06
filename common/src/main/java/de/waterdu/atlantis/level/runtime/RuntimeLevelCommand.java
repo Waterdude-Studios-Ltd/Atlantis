@@ -7,6 +7,7 @@ import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import de.waterdu.atlantis.level.level.AtlantisLevelRegistry;
+import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.permission.Permissions;
 import de.waterdu.atlantis.self.AtlantisCommand;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
@@ -35,7 +36,7 @@ import java.util.function.Consumer;
 
 /**
  * Builds the {@code /atlantis level} command, which lists, creates, removes and visits runtime levels. It needs the
- * permission {@value #PERMISSION} or operator level {@value #PERMISSION_LEVEL}.
+ * permission {@value #PERMISSION}, which operators of level 4 have by default.
  */
 public final class RuntimeLevelCommand {
 
@@ -43,11 +44,6 @@ public final class RuntimeLevelCommand {
      * The permission that allows a source to use {@code /atlantis level}.
      */
     public static final String PERMISSION = "atlantis.level.manage";
-
-    /**
-     * The operator level that allows a source to use {@code /atlantis level} without {@value #PERMISSION}.
-     */
-    public static final int PERMISSION_LEVEL = 4;
 
     private static final String DELETE_FILES = "--delete-files";
     private static final String CONFIRM = "--confirm";
@@ -124,11 +120,11 @@ public final class RuntimeLevelCommand {
      * Checks if the source may use {@code /atlantis level}.
      *
      * @param source the source to check
-     * @return {@code true} if the source has operator level {@value #PERMISSION_LEVEL} or the permission
-     *     {@value #PERMISSION}
+     * @return {@code true} if the source has the permission {@value #PERMISSION}. Without a permission mod, operators
+     *     of level 4 have it.
      */
     public static boolean canManage(CommandSourceStack source) {
-        return source.hasPermission(PERMISSION_LEVEL) || Permissions.hasPermission(source, PERMISSION);
+        return Permissions.check(source, PERMISSION, PermissionDefault.OWNER);
     }
 
     /**

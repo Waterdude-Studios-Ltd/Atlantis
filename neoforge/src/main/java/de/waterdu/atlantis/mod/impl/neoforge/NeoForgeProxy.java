@@ -1,25 +1,22 @@
 package de.waterdu.atlantis.mod.impl.neoforge;
 
 import de.waterdu.atlantis.Atlantis;
+import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.neoforge.modloader.event.NeoForgeEventBus;
-import de.waterdu.atlantis.mod.impl.neoforge.modloader.permission.NeoForgePermissionNode;
+import de.waterdu.atlantis.mod.impl.neoforge.modloader.permission.NeoForgePermissions;
 import de.waterdu.atlantis.mod.proxy.delegate.ModLoaderDelegate;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEventBus;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
 import de.waterdu.atlantis.mod.version.UpdateChecker;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionCheck;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionStatus;
-import de.waterdu.atlantis.mod.wrapper.modloader.permission.UPermissionNode;
 import de.waterdu.atlantis.trident.TineContainer;
-import de.waterdu.atlantis.trident.TineOwnership;
 import de.waterdu.atlantis.trident.Trident;
-import de.waterdu.atlantis.trident.TridentLogger;
-import de.waterdu.atlantis.permission.Permissions;
+import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.util.server.CommandRegistry;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -52,28 +49,23 @@ import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.server.ServerLifecycleHooks;
 import net.neoforged.neoforge.server.permission.events.PermissionGatherEvent;
-import net.neoforged.neoforge.server.permission.handler.IPermissionHandler;
-import net.neoforged.neoforge.server.permission.nodes.PermissionDynamicContext;
-import net.neoforged.neoforge.server.permission.nodes.PermissionNode;
-import net.neoforged.neoforge.server.permission.nodes.PermissionTypes;
 import net.neoforged.neoforgespi.language.IModInfo;
-import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 import org.objectweb.asm.Type;
 
+import java.io.IOException;
 import java.lang.annotation.Annotation;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
-import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /**
@@ -87,9 +79,6 @@ public class NeoForgeProxy implements ModLoaderDelegate {
     private final NeoForgeEventBus modEventBus;
     private final NeoForgeEventBus neoForgeEventBus;
 
-    private final Set<PermissionNode<?>> registeredNodes = new HashSet<>();
-    private final Set<PermissionNode<?>> handlerNodes = new HashSet<>();
-    private volatile boolean nodesGathered = false;
 
     /**
      * Creates the proxy with wrappers for the mod event bus and {@link NeoForge#EVENT_BUS}.
@@ -136,8 +125,7 @@ public class NeoForgeProxy implements ModLoaderDelegate {
         NeoForge.EVENT_BUS.addListener(ServerStoppedEvent.class, __ -> this.onServerStopped());
         NeoForge.EVENT_BUS.addListener(ServerTickEvent.Pre.class, it -> this.onServerTickPre(it.getServer()));
         NeoForge.EVENT_BUS.addListener(ServerTickEvent.Post.class, it -> this.onServerTickPost(it.getServer()));
-        NeoForge.EVENT_BUS.addListener(PermissionGatherEvent.Nodes.class, this::gatherPermissionNodes);
-        NeoForge.EVENT_BUS.addListener(PermissionGatherEvent.Handler.class, this::registerPermissionHandler);
+        NeoForge.EVENT_BUS.addListener(PermissionGatherEvent.Nodes.class, NeoForgePermissions::gather);
 
         Atlantis.listeners();
 
@@ -157,55 +145,6 @@ public class NeoForgeProxy implements ModLoaderDelegate {
                 scope.accept(player);
             }
         };
-    }
-
-    /**
-     * Registers a node for each permission group and records the registered nodes, so that nodes made later can be
-     * detected.
-     *
-     * @param event the event that gathers the permission nodes
-     */
-    private void gatherPermissionNodes(PermissionGatherEvent.Nodes event) {
-        Permissions.buildNodes(node -> {
-            var neoForgeNode = ((NeoForgePermissionNode<?>) node).dereference();
-            event.addNodes(neoForgeNode);
-            this.registeredNodes.add(neoForgeNode);
-        });
-
-        this.nodesGathered = true;
-    }
-
-    /**
-     * Adds the Atlantis permission handler. The handler stores the registered nodes and gives the value of the default
-     * resolver of each node.
-     *
-     * @param event the event to add the handler to
-     */
-    private void registerPermissionHandler(PermissionGatherEvent.Handler event) {
-        event.addPermissionHandler(Permissions.ATLANTIS_PERMISSIONS_HANDLER, nodes -> {
-            this.handlerNodes.addAll(nodes);
-            return new IPermissionHandler() {
-                @Override
-                public @NonNull ResourceLocation getIdentifier() {
-                    return Permissions.ATLANTIS_PERMISSIONS_HANDLER;
-                }
-
-                @Override
-                public @NonNull Set<PermissionNode<?>> getRegisteredNodes() {
-                    return NeoForgeProxy.this.handlerNodes;
-                }
-
-                @Override
-                public <T> @NonNull T getPermission(@NonNull ServerPlayer serverPlayer, @NonNull PermissionNode<T> permissionNode, PermissionDynamicContext<?> @NonNull ... permissionDynamicContexts) {
-                    return permissionNode.getDefaultResolver().resolve(serverPlayer, serverPlayer.getUUID(), permissionDynamicContexts);
-                }
-
-                @Override
-                public <T> @NonNull T getOfflinePermission(@NonNull UUID uuid, @NonNull PermissionNode<T> permissionNode, PermissionDynamicContext<?> @NonNull ... permissionDynamicContexts) {
-                    return permissionNode.getDefaultResolver().resolve(null, uuid, permissionDynamicContexts);
-                }
-            };
-        });
     }
 
     /**
@@ -531,25 +470,60 @@ public class NeoForgeProxy implements ModLoaderDelegate {
     }
 
     /**
-     * Creates a boolean NeoForge {@link PermissionNode} with the key {@code namespace.path}.
+     * Checks the node with {@link NeoForgePermissions#check}.
      *
-     * @param namespace the namespace of the node
-     * @param path the path of the node
-     * @param defaultResolver gives the value when no permission handler sets one. The player can be {@code null} for
-     *     offline checks.
-     * @return the wrapped node
+     * @param player the player to check
+     * @param node the permission node
+     * @param fallback the value when no permission mod sets the node
+     * @return {@code true} if the player has the node
      */
     @Override
-    public UPermissionNode<?, Boolean> createBooleanNode(String namespace, String path, Predicate<@Nullable ServerPlayer> defaultResolver) {
-        if (this.nodesGathered) {
-            TineOwnership.callerTine().ifPresent(owner -> TridentLogger.warn("Tine {} created the permission node {}.{} after the permission nodes were registered. NeoForge cannot register it, so each check of it uses its default value", owner, namespace, path));
+    public boolean checkPermission(ServerPlayer player, String node, PermissionDefault fallback) {
+        return NeoForgePermissions.check(player, node, fallback);
+    }
+
+    /**
+     * Checks the node with {@link NeoForgePermissions#checkOffline}. LuckPerms only knows players that it has loaded.
+     *
+     * @param server the running server
+     * @param uuid the UUID of the player
+     * @param node the permission node
+     * @param fallback the value when no permission mod sets the node
+     * @return a completed future with {@code true} if the player has the node
+     */
+    @Override
+    public CompletableFuture<Boolean> checkOfflinePermission(MinecraftServer server, UUID uuid, String node, PermissionDefault fallback) {
+        return NeoForgePermissions.checkOffline(server, uuid, node, fallback);
+    }
+
+    /**
+     * Reads the resource from each mod file with {@code IModFile.findResource}.
+     *
+     * @param path the path of the resource in the jar
+     * @return the bytes of the resource by the ID of the first mod of each file that has it
+     */
+    @Override
+    public Map<String, byte[]> readModResources(String path) {
+        var resources = new LinkedHashMap<String, byte[]>();
+        for (var file : ModList.get().getModFiles()) {
+            if (file.getMods().isEmpty()) {
+                continue;
+            }
+
+            var resource = file.getFile().findResource(path.split("/"));
+            if (!Files.isRegularFile(resource)) {
+                continue;
+            }
+
+            var mod = file.getMods().getFirst().getModId();
+            try {
+                resources.put(mod, Files.readAllBytes(resource));
+            } catch (IOException e) {
+                AtlantisLogger.error("Cannot read {} of {}: {}", path, mod, e.toString());
+            }
         }
-        return new NeoForgePermissionNode<>(new PermissionNode<>(
-                namespace,
-                path,
-                PermissionTypes.BOOLEAN,
-                (player, uuid, context) -> defaultResolver.test(player)
-        ));
+
+        return resources;
     }
 
     /**

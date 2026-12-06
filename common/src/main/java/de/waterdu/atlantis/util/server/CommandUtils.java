@@ -2,12 +2,11 @@ package de.waterdu.atlantis.util.server;
 
 import com.google.common.base.Functions;
 import com.google.common.collect.Lists;
+import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.permission.Permissions;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.player.Player;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -15,20 +14,39 @@ import java.util.List;
 import java.util.function.Predicate;
 
 /**
- * Holds command requirements and finds tab completions.
+ * Makes command requirements and finds tab completions.
  */
 public final class CommandUtils {
 
-    public static final Predicate<CommandSourceStack> ANY_USER_PREDICATE = stack -> Permissions.hasPermission(stack, Permissions.USER);
-    public static final Predicate<CommandSourceStack> ANY_PLAYER_PREDICATE = stack -> stack.isPlayer();
-    public static final Predicate<CommandSourceStack> PLAYER_USER_PREDICATE = ANY_USER_PREDICATE.and(ANY_PLAYER_PREDICATE);
-    public static final Predicate<CommandSourceStack> ANY_ADMIN_PREDICATE = stack -> Permissions.hasPermission(stack, Permissions.ADMIN);
-    public static final Predicate<CommandSourceStack> PLAYER_ADMIN_PREDICATE = ANY_ADMIN_PREDICATE.and(ANY_PLAYER_PREDICATE);
+    public static final Predicate<CommandSourceStack> ANY_PLAYER_PREDICATE = CommandSourceStack::isPlayer;
     public static final Predicate<CommandSourceStack> ANY_ENTITY_PREDICATE = stack -> stack.getEntity() != null;
-    public static final Predicate<CommandSourceStack> ENTITY_ADMIN_PREDICATE = ANY_ADMIN_PREDICATE.and(ANY_ENTITY_PREDICATE);
 
     private CommandUtils() {
         ExceptionUtils.throwCannotInstantiateClassException();
+    }
+
+    /**
+     * Makes a command requirement that checks a permission node with
+     * {@link Permissions#check(CommandSourceStack, String, PermissionDefault)}.
+     *
+     * @param node the permission node
+     * @param fallback the value when no permission mod sets the node
+     * @return the requirement
+     */
+    public static Predicate<CommandSourceStack> requires(String node, PermissionDefault fallback) {
+        return source -> Permissions.check(source, node, fallback);
+    }
+
+    /**
+     * Makes a command requirement that only players with the permission node meet. See
+     * {@link #requires(String, PermissionDefault)}.
+     *
+     * @param node the permission node
+     * @param fallback the value when no permission mod sets the node
+     * @return the requirement
+     */
+    public static Predicate<CommandSourceStack> requiresPlayer(String node, PermissionDefault fallback) {
+        return source -> source.isPlayer() && Permissions.check(source, node, fallback);
     }
 
     /**

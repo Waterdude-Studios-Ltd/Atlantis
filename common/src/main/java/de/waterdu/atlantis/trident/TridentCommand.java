@@ -7,6 +7,7 @@ import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import de.waterdu.atlantis.Settings;
 import de.waterdu.atlantis.mod.Mods;
+import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.permission.Permissions;
 import de.waterdu.atlantis.self.AtlantisCommand;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
@@ -30,7 +31,7 @@ import java.util.function.Supplier;
 
 /**
  * Builds the {@code /atlantis trident} command, which shows the Tines and changes them at runtime. It needs the
- * permission {@value #PERMISSION} or operator level {@value #PERMISSION_LEVEL}.
+ * permission {@value #PERMISSION}, which operators of level 4 have by default.
  */
 public final class TridentCommand {
 
@@ -38,11 +39,6 @@ public final class TridentCommand {
      * The permission that allows a source to use {@code /atlantis trident}.
      */
     public static final String PERMISSION = "atlantis.trident.manage";
-
-    /**
-     * The operator level that allows a source to use {@code /atlantis trident} without {@value #PERMISSION}.
-     */
-    public static final int PERMISSION_LEVEL = 4;
 
     /**
      * The number of changes whose results {@code /atlantis trident result} keeps.
@@ -117,11 +113,11 @@ public final class TridentCommand {
      * Checks if the source may use {@code /atlantis trident}.
      *
      * @param source the source to check
-     * @return {@code true} if the source has operator level {@value #PERMISSION_LEVEL} or the permission
-     *     {@value #PERMISSION}
+     * @return {@code true} if the source has the permission {@value #PERMISSION}. Without a permission mod, operators
+     *     of level 4 have it.
      */
     public static boolean canManage(CommandSourceStack source) {
-        return source.hasPermission(PERMISSION_LEVEL) || Permissions.hasPermission(source, PERMISSION);
+        return Permissions.check(source, PERMISSION, PermissionDefault.OWNER);
     }
 
     /**

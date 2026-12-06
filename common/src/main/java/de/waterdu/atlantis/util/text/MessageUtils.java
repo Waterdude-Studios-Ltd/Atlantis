@@ -2,6 +2,7 @@ package de.waterdu.atlantis.util.text;
 
 import com.mojang.brigadier.context.CommandContext;
 import de.waterdu.atlantis.file.datatypes.PlayerData;
+import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.permission.Permissions;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
@@ -135,13 +136,30 @@ public final class MessageUtils {
     /**
      * @param message converted with {@link TextUtils#asComponent(Object)}. Nothing is sent if null.
      * @param force shows the message on the action bar instead of in chat, even to players who have chat hidden
-     * @param permission checked with {@link Permissions#hasPermission}
+     * @param permission checked with {@link Permissions#hasPermission(net.minecraft.world.entity.player.Player, String)}
      */
     public static <T> void sendToAllWithPerm(T message, boolean force, String permission) {
+        MessageUtils.sendToAllWithPerm(message, force, permission, Permissions.fallback(permission));
+    }
+
+    /**
+     * {@link #sendToAllWithPerm(Object, boolean, String, PermissionDefault)} without force.
+     */
+    public static <T> void sendToAllWithPerm(T message, String permission, PermissionDefault fallback) {
+        MessageUtils.sendToAllWithPerm(message, false, permission, fallback);
+    }
+
+    /**
+     * @param message converted with {@link TextUtils#asComponent(Object)}. Nothing is sent if null.
+     * @param force shows the message on the action bar instead of in chat, even to players who have chat hidden
+     * @param permission checked with {@link Permissions#check(ServerPlayer, String, PermissionDefault)}
+     * @param fallback the value of the permission when no permission mod sets it
+     */
+    public static <T> void sendToAllWithPerm(T message, boolean force, String permission, PermissionDefault fallback) {
         if (message != null) {
             var component = TextUtils.asComponent(message);
             ServerUtils.forEachPlayer(player -> {
-                if (Permissions.hasPermission(player, permission)) {
+                if (Permissions.check(player, permission, fallback)) {
                     player.sendSystemMessage(component, force);
                 }
             });
