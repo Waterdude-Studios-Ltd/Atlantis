@@ -30,7 +30,7 @@ public class PixelmonStat extends UStat<BattleStatsType> {
     /**
      * Finds the stat with the name, ignoring case.
      *
-     * @param name the name of the stat, such as {@link #SPECIAL_DEFENCE}
+     * @param name the name of the stat, such as {@link #SPECIAL_DEFENSE}
      * @return the stat, or {@code null} if no stat has the name
      */
     public static @Nullable PixelmonStat of(String name) {
@@ -58,15 +58,16 @@ public class PixelmonStat extends UStat<BattleStatsType> {
     }
 
     /**
-     * Gets the name of the stat, in lower case. Defense stats use the {@link #DEFENCE} spelling.
+     * Gets the name of the stat, in lower case. Defense stats use the names of {@link #DEFENSE} and
+     * {@link #SPECIAL_DEFENSE}, which match the Cobblemon identifiers.
      *
      * @return the name of the stat
      */
     @Override
     public String name() {
         return switch (this.dereference()) {
-            case DEFENSE -> DEFENCE;
-            case SPECIAL_DEFENSE -> SPECIAL_DEFENCE;
+            case DEFENSE -> UStat.DEFENSE;
+            case SPECIAL_DEFENSE -> UStat.SPECIAL_DEFENSE;
             default -> this.dereference().name().toLowerCase(Locale.ROOT);
         };
     }

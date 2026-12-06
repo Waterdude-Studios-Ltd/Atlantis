@@ -110,7 +110,7 @@ public final class TeamClause extends UBattleClause<String> {
      * @param text the text to normalize
      * @return the normalized text
      */
-    private static String normalise(String text) {
+    private static String normalize(String text) {
         return text.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
     }
 
@@ -161,7 +161,7 @@ public final class TeamClause extends UBattleClause<String> {
             var failures = new ArrayList<Component>();
             for (var pokemon : team) {
                 for (var move : pokemon.moveset().moves()) {
-                    if (set.contains(normalise(move.name()))) {
+                    if (set.contains(normalize(move.name()))) {
                         failures.add(Component.literal(pokemon.displayName().getString() + " can't use " + move.template().displayName().getString() + "."));
                     }
                 }
@@ -181,7 +181,7 @@ public final class TeamClause extends UBattleClause<String> {
         return team -> {
             var failures = new ArrayList<Component>();
             for (var pokemon : team) {
-                if (set.contains(normalise(pokemon.ability().name()))) {
+                if (set.contains(normalize(pokemon.ability().name()))) {
                     failures.add(Component.literal(pokemon.displayName().getString() + " can't have " + pokemon.ability().displayName().getString() + "."));
                 }
             }

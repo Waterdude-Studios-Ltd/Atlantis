@@ -180,7 +180,7 @@ class ConfigurableTest {
          * Checks that colors read with an alpha of 255 when it is missing, and write their alpha.
          */
         @Test
-        void colour() {
+        void color() {
             var gson = this.gson();
 
             Configurable<Color> opaque = gson.fromJson("{\"red\":1,\"green\":2,\"blue\":3}", configurableOf(Color.class));

@@ -76,7 +76,7 @@ class ItemStackExtTest {
      * Checks that {@code setDisplayName} changes {@code &} color codes to {@code §} codes.
      */
     @Test
-    void setDisplayNameTranslatesColourCodes() {
+    void setDisplayNameTranslatesColorCodes() {
         var stack = new ItemStack(Items.DIAMOND);
 
         stack.setDisplayName("&aGreen");

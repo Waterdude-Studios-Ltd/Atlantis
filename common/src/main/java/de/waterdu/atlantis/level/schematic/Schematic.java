@@ -21,7 +21,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
 
-// Created with inspiration from WorldEdit's source code, which is licenced under GPLv3.
+// Created with inspiration from WorldEdit's source code, which is licensed under GPLv3.
 // The license text for WorldEdit can be found at https://github.com/EngineHub/WorldEdit/blob/version/7.3.x/LICENSE.txt
 // WorldEdit's repository: https://github.com/EngineHub/WorldEdit/
 

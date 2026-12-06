@@ -358,7 +358,7 @@ Mods.pokemon().startTrainerBattle(player, chosenTeam, trainer, new TrainerSettin
 - **Futures.** Battle starts return `CompletableFuture<@Nullable UBattle<?>>`, which completes with `null` when the
   battle couldn't start (someone's already battling, a clause failed, a listener cancelled it). On Pixelmon with a
   team selection screen, it completes after selection.
-- **Tracking your battles.** Don't tag entities with NBT markers to recognise your battles later. Keep an
+- **Tracking your battles.** Don't tag entities with NBT markers to recognize your battles later. Keep an
   in-memory map: put the challenger in a "pending" map before starting, move it to an "active" map keyed by
   `battle.id()` in `POKEMON_BATTLE_START_POST`, and take it out in `POKEMON_BATTLE_END`. See AquaGyms' `GymBattles`.
 - **Results.** `BattleEventPayload.End.results()` maps every participant to victory, defeat, draw or flee. A battle
@@ -400,7 +400,7 @@ Option lists come from the mod: `trainerAIs()` (Pixelmon AI ids such as `tactica
 Patterns that worked in AquaGyms:
 
 - **Keep menus stable.** Editors that address buttons by slot shouldn't hide unsupported options, or every later
-  slot shifts. Show a greyed-out "Not supported by this Pokémon mod" button in the same slot and ignore its clicks.
+  slot shifts. Show a grayed-out "Not supported by this Pokémon mod" button in the same slot and ignore its clicks.
 - **Pick mod-specific defaults.** Config defaults that name items should come from whichever mod is installed when
   the default config is written. AquaGyms' `helper/ModItems.pick(pixelmonId, cobblemonId, vanillaId)` and
   `shared(path, vanillaId)` (for items both mods name the same, like `rare_candy`) do this.
