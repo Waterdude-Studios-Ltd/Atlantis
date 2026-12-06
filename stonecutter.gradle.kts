@@ -35,6 +35,16 @@ val mavenIndex = layout.buildDirectory.file("maven-index/index.html")
 
 val modVersion = providers.gradleProperty("mod.version")
 
+/**
+ * The changelog of [modVersion]: `-Pchangelog`, or else the trimmed content of `changelogs/<version>.md`. The provider
+ * fails when it is read without either, so that no release is published without a changelog.
+ */
+val modChangelog = providers.gradleProperty("changelog").orElse(
+    providers.fileContents(modVersion.map { layout.projectDirectory.file("changelogs/$it.md") }).asText.map(String::trim)
+).orElse(modVersion.map<String> { version ->
+    throw GradleException("changelogs/$version.md does not exist. Write the changelog of $version there, or pass -Pchangelog=...")
+})
+
 val generateUpdateJson = tasks.register<GenerateUpdateJson>("generateUpdateJson") {
     group = "publishing"
     description = "Merges this version into Atlantis' update JSON and writes it to build/updates."
@@ -42,7 +52,7 @@ val generateUpdateJson = tasks.register<GenerateUpdateJson>("generateUpdateJson"
     modId = providers.gradleProperty("mod.id")
     version = modVersion
     homepage = providers.gradleProperty("mod.homepage")
-    changelog = providers.gradleProperty("changelog")
+    changelog = modChangelog
     recommended = providers.gradleProperty("recommended").map { it != "false" }.orElse(modVersion.map(UpdateJson::isRecommendedByDefault))
     minecraft = listOf(publishMinecraft)
     force = flag("force")
