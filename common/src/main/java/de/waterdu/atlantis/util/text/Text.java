@@ -9,6 +9,8 @@ import com.google.gson.JsonPrimitive;
 import com.google.gson.JsonSerializationContext;
 import com.google.gson.JsonSerializer;
 import de.waterdu.atlantis.util.server.Command;
+import de.waterdu.atlantis.util.text.adventure.Adventure;
+import net.kyori.adventure.text.ComponentLike;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
@@ -28,14 +30,16 @@ import java.util.stream.IntStream;
 
 /**
  * Holds a string with color codes that compiles to a component. This text is mutable: methods such as
- * {@link #append(Object)} change it and return it. {@link Immutable} returns a copy instead.
+ * {@link #append(Object)} change it and return it. {@link Immutable} returns a copy instead. The text is an Adventure
+ * {@link ComponentLike}, so Adventure audiences accept it.
  */
 @NullMarked
-public class Text implements Serializable, Comparable<Text>, CharSequence {
+public class Text implements Serializable, Comparable<Text>, CharSequence, ComponentLike {
 
     private String value;
     boolean raw = false;
     boolean translate = false;
+    boolean miniMessage = false;
 
     /**
      * Creates a mutable text.
@@ -70,10 +74,20 @@ public class Text implements Serializable, Comparable<Text>, CharSequence {
     }
 
     /**
-     * @return an immutable copy, without the raw and translatable flags
+     * @return an immutable copy, without the raw, translatable and MiniMessage flags
      */
     public static Text of(Text text) {
         return text.immutable();
+    }
+
+    /**
+     * Keeps the styling of the component as a MiniMessage string.
+     *
+     * @param component the Adventure component to read
+     * @return a new mutable {@link Text} with the MiniMessage flag set
+     */
+    public static Text of(net.kyori.adventure.text.Component component) {
+        return Text.of(Adventure.serialize(component)).miniMessage();
     }
 
     /**
@@ -84,15 +98,15 @@ public class Text implements Serializable, Comparable<Text>, CharSequence {
     }
 
     /**
-     * @return a mutable copy, without the raw and translatable flags
+     * @return a mutable copy, without the raw, translatable and MiniMessage flags
      */
     public Text mutable() {
         return Text.of(this.get());
     }
 
     /**
-     * Creates a mutable text with another value and the raw and translatable flags of this text, for example after
-     * placeholders were replaced.
+     * Creates a mutable text with another value and the raw, translatable and MiniMessage flags of this text, for
+     * example after placeholders were replaced.
      *
      * @param value the new value
      * @return a new mutable text
@@ -101,12 +115,13 @@ public class Text implements Serializable, Comparable<Text>, CharSequence {
         var text = Text.of(value);
         text.raw = this.raw;
         text.translate = this.translate;
+        text.miniMessage = this.miniMessage;
 
         return text;
     }
 
     /**
-     * @return an immutable copy, without the raw and translatable flags
+     * @return an immutable copy, without the raw, translatable and MiniMessage flags
      */
     public Immutable immutable() {
         return Immutable.of(this.get());
@@ -134,6 +149,17 @@ public class Text implements Serializable, Comparable<Text>, CharSequence {
      */
     public Text translatable() {
         this.translate = true;
+        return this;
+    }
+
+    /**
+     * Makes {@link #compile()} parse the value as MiniMessage, for example {@code <red>Hello <bold>world}, and ignore
+     * color codes. Changes this text, or returns a mutable copy if it is {@link Immutable}.
+     *
+     * @return this text, or a mutable copy if this text is {@link Immutable}
+     */
+    public Text miniMessage() {
+        this.miniMessage = true;
         return this;
     }
 
@@ -247,7 +273,7 @@ public class Text implements Serializable, Comparable<Text>, CharSequence {
     /**
      * Unlike {@link #append(Object)}, never changes this text.
      *
-     * @return a new mutable {@link Text}, without the raw and translatable flags
+     * @return a new mutable {@link Text}, without the raw, translatable and MiniMessage flags
      */
     public Text replace(CharSequence target, CharSequence replacement) {
         return Text.of(this.value.replace(target, replacement));
@@ -256,7 +282,7 @@ public class Text implements Serializable, Comparable<Text>, CharSequence {
     /**
      * Uses the default locale. Unlike {@link #append(Object)}, never changes this text.
      *
-     * @return a new mutable {@link Text}, without the raw and translatable flags
+     * @return a new mutable {@link Text}, without the raw, translatable and MiniMessage flags
      */
     public Text toLowerCase() {
         return Text.of(this.value.toLowerCase());
@@ -265,7 +291,7 @@ public class Text implements Serializable, Comparable<Text>, CharSequence {
     /**
      * Uses the default locale. Unlike {@link #append(Object)}, never changes this text.
      *
-     * @return a new mutable {@link Text}, without the raw and translatable flags
+     * @return a new mutable {@link Text}, without the raw, translatable and MiniMessage flags
      */
     public Text toUpperCase() {
         return Text.of(this.value.toUpperCase());
@@ -274,7 +300,7 @@ public class Text implements Serializable, Comparable<Text>, CharSequence {
     /**
      * Unlike {@link #append(Object)}, never changes this text.
      *
-     * @return a new mutable {@link Text}, without the raw and translatable flags
+     * @return a new mutable {@link Text}, without the raw, translatable and MiniMessage flags
      */
     public Text trim() {
         return Text.of(this.value.trim());
@@ -391,7 +417,8 @@ public class Text implements Serializable, Comparable<Text>, CharSequence {
 
     /**
      * Compiles to a component. The component is translatable if {@link #translatable()} was called. It is literal if
-     * {@link #raw()} was called. Otherwise, {@link TextUtils#colorize(String)} applies the color codes.
+     * {@link #raw()} was called. It is parsed as MiniMessage if {@link #miniMessage()} was called. Otherwise,
+     * {@link TextUtils#colorize(String)} applies the color codes.
      *
      * @param ifEmptyAddSpace whether empty text becomes a single space. Ignored for translatable text.
      * @return a new component
@@ -410,7 +437,25 @@ public class Text implements Serializable, Comparable<Text>, CharSequence {
             return Component.literal(value);
         }
 
+        if (this.miniMessage) {
+            return Adventure.compile(value);
+        }
+
         return TextUtils.colorize(value);
+    }
+
+    /**
+     * Compiles to an Adventure component. Empty text gives an empty component.
+     *
+     * @return the Adventure component
+     */
+    @Override
+    public net.kyori.adventure.text.Component asComponent() {
+        if (this.miniMessage && !this.raw && !this.translate) {
+            return Adventure.parse(this.value);
+        }
+
+        return Adventure.toAdventure(this.compile(false));
     }
 
     /**
@@ -436,7 +481,7 @@ public class Text implements Serializable, Comparable<Text>, CharSequence {
     }
 
     /**
-     * @return a mutable copy, without the raw and translatable flags
+     * @return a mutable copy, without the raw, translatable and MiniMessage flags
      */
     public Text copy() {
         return Text.of(this.value);
@@ -525,34 +570,51 @@ public class Text implements Serializable, Comparable<Text>, CharSequence {
     }
 
     /**
-     * Stores the value as a plain string. Thus, the raw and translatable flags are lost.
+     * Stores the value as a plain string. Thus, the raw and translatable flags are lost. If the MiniMessage flag is
+     * set, stores the value as an object with {@code value} and {@code miniMessage}.
      */
     public static class TypeAdapter implements JsonSerializer<Text>, JsonDeserializer<Text> {
 
         /**
-         * Reads a mutable {@link Text} from a JSON string.
+         * Reads a mutable {@link Text} from a JSON string, or from an object with {@code value} and the optional
+         * {@code miniMessage} flag.
          *
-         * @param json the JSON string
+         * @param json the JSON string or object
          * @param typeOfT the type to read
          * @param context the deserialization context
          * @return a new mutable {@link Text}
          */
         @Override
         public Text deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context) throws JsonParseException {
-            return Text.of(json.getAsString());
+            if (json.isJsonPrimitive()) {
+                return Text.of(json.getAsString());
+            }
+
+            var object = json.getAsJsonObject();
+            var text = Text.of(object.get("value").getAsString());
+            text.miniMessage = object.has("miniMessage") && object.get("miniMessage").getAsBoolean();
+            return text;
         }
 
         /**
-         * Writes the uncompiled value as a JSON string.
+         * Writes the uncompiled value as a JSON string. If the MiniMessage flag is set, writes an object with the value
+         * and the flag instead.
          *
          * @param src the text to write
          * @param typeOfSrc the type to write
          * @param context the serialization context
-         * @return a JSON string
+         * @return a JSON string or object
          */
         @Override
         public JsonElement serialize(Text src, Type typeOfSrc, JsonSerializationContext context) {
-            return new JsonPrimitive(src.toString());
+            if (!src.miniMessage) {
+                return new JsonPrimitive(src.toString());
+            }
+
+            var object = new JsonObject();
+            object.addProperty("value", src.get());
+            object.addProperty("miniMessage", true);
+            return object;
         }
     }
 
@@ -631,6 +693,18 @@ public class Text implements Serializable, Comparable<Text>, CharSequence {
         }
 
         /**
+         * Makes a mutable copy that {@link #compile()} parses as MiniMessage.
+         *
+         * @return a new mutable {@link Text} with the MiniMessage flag set
+         */
+        @Override
+        public Text miniMessage() {
+            var copy = this.copy();
+            copy.miniMessage = true;
+            return copy;
+        }
+
+        /**
          * @param string the new value
          * @return a new {@link Immutable} with the value. This text does not change.
          */
@@ -690,14 +764,14 @@ public class Text implements Serializable, Comparable<Text>, CharSequence {
         }
 
         /**
-         * Stores the value as a plain string. If either flag is set, stores the value as an object with
-         * {@code value}, {@code raw} and {@code translate}.
+         * Stores the value as a plain string. If a flag is set, stores the value as an object with {@code value},
+         * {@code raw}, {@code translate} and {@code miniMessage}.
          */
         public static class TypeAdapter implements JsonSerializer<Immutable>, JsonDeserializer<Immutable> {
 
             /**
              * Reads an {@link Immutable} from a JSON string, or from an object with {@code value} and the optional
-             * {@code raw} and {@code translate} flags.
+             * {@code raw}, {@code translate} and {@code miniMessage} flags.
              *
              * @param json the JSON string or object
              * @param typeOfT the type to read
@@ -713,13 +787,14 @@ public class Text implements Serializable, Comparable<Text>, CharSequence {
                     var text = Immutable.of(object.get("value").getAsString());
                     text.raw = object.has("raw") && object.get("raw").getAsBoolean();
                     text.translate = object.has("translate") && object.get("translate").getAsBoolean();
+                    text.miniMessage = object.has("miniMessage") && object.get("miniMessage").getAsBoolean();
                     return text;
                 }
             }
 
             /**
-             * Writes the uncompiled value as a JSON string. If either flag is set, writes an object with the value
-             * and both flags instead.
+             * Writes the uncompiled value as a JSON string. If a flag is set, writes an object with the value and the
+             * flags instead. The MiniMessage flag is written only when it is set.
              *
              * @param src the text to write
              * @param typeOfSrc the type to write
@@ -728,13 +803,17 @@ public class Text implements Serializable, Comparable<Text>, CharSequence {
              */
             @Override
             public JsonElement serialize(Immutable src, Type typeOfSrc, JsonSerializationContext context) {
-                if (!src.raw && !src.translate) {
+                if (!src.raw && !src.translate && !src.miniMessage) {
                     return new JsonPrimitive(src.toString());
                 } else {
                     var object = new JsonObject();
                     object.addProperty("value", src.get());
                     object.addProperty("raw", src.raw);
                     object.addProperty("translate", src.translate);
+                    if (src.miniMessage) {
+                        object.addProperty("miniMessage", true);
+                    }
+
                     return object;
                 }
             }

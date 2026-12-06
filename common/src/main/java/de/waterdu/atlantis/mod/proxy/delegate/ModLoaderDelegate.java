@@ -38,6 +38,7 @@ import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.TimeUtils;
 import de.waterdu.atlantis.util.network.NetworkUtils;
 import de.waterdu.atlantis.util.server.ServerUtils;
+import de.waterdu.atlantis.util.text.adventure.Audiences;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -87,6 +88,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
 
         AtlantisUI.register();
         AtlantisData.register();
+        Audiences.register();
 
         Schematics.loadAll();
 
