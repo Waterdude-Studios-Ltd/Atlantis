@@ -43,6 +43,7 @@ import de.waterdu.atlantis.util.level.LevelPosition;
 import de.waterdu.atlantis.util.level.LocalPosition;
 import de.waterdu.atlantis.util.server.Command;
 import de.waterdu.atlantis.util.text.Text;
+import de.waterdu.atlantis.util.text.adventure.Adventure;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
@@ -93,6 +94,7 @@ public final class AtlantisConfig {
         TYPE_ADAPTERS.put(ResourceLocation.class, new ResourceLocationTypeAdapter());
         TYPE_ADAPTERS.put(Text.class, new Text.TypeAdapter());
         TYPE_ADAPTERS.put(Text.Immutable.class, new Text.Immutable.TypeAdapter());
+        TYPE_ADAPTERS.put(net.kyori.adventure.text.Component.class, new Adventure.ComponentTypeAdapter());
         TYPE_ADAPTERS.put(LevelPosition.class, new LevelPosition.TypeAdapter());
         TYPE_ADAPTERS.put(LocalPosition.class, new LocalPosition.TypeAdapter());
         TYPE_ADAPTERS.put(ConfigurableLevel.class, new ConfigurableLevel.TypeAdapter());

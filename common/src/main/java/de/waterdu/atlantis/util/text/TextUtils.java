@@ -4,6 +4,8 @@ import com.google.common.base.CharMatcher;
 import com.google.common.collect.Sets;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.placeholder.AtlantisPlaceholderProxy;
+import de.waterdu.atlantis.util.text.adventure.Adventure;
+import net.kyori.adventure.text.ComponentLike;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
@@ -573,14 +575,16 @@ public final class TextUtils {
     }
 
     /**
-     * @param textLike a {@link Text}, which is returned as-is, a component, which loses its styling, null, which gives
-     *     empty text, or any other object, which is converted with toString
+     * @param textLike a {@link Text}, which is returned as-is, a component, which loses its styling, an Adventure
+     *     component, which keeps its styling as MiniMessage, null, which gives empty text, or any other object, which
+     *     is converted with toString
      * @return the object as {@link Text}
      */
     public static Text asText(Object textLike) {
         return switch (textLike) {
             case MutableComponent mutableComponent -> Text.of(mutableComponent);
             case Text text -> text;
+            case ComponentLike component -> Text.of(component.asComponent());
             case null -> Text.of("");
             default -> Text.of(textLike.toString());
         };
@@ -601,8 +605,8 @@ public final class TextUtils {
     }
 
     /**
-     * @param textLike a component, which is returned as-is, a {@link Text}, which is compiled, or any other object,
-     *     which is converted with toString and colorized. Must not be null.
+     * @param textLike a component, which is returned as-is, a {@link Text}, which is compiled, an Adventure component,
+     *     which is converted, or any other object, which is converted with toString and colorized. Must not be null.
      * @return the object as a component
      */
     public static MutableComponent asComponent(Object textLike) {
@@ -610,21 +614,25 @@ public final class TextUtils {
             return component;
         } else if (textLike instanceof Text text) {
             return text.compile();
+        } else if (textLike instanceof ComponentLike component) {
+            return Adventure.toNative(component);
         } else {
             return Text.of(textLike.toString()).compile();
         }
     }
 
     /**
-     * @param textLike a component, a {@link Text}, or any other object. Must not be null.
-     * @return the component's plain text, the {@link Text}'s uncompiled string with its color codes, or the object's
-     *     toString
+     * @param textLike a component, a {@link Text}, an Adventure component, or any other object. Must not be null.
+     * @return the component's plain text, the {@link Text}'s uncompiled string with its color codes, the Adventure
+     *     component's plain text, or the object's toString
      */
     public static String asString(Object textLike) {
         if (textLike instanceof MutableComponent component) {
             return component.getString();
         } else if (textLike instanceof Text text) {
             return text.get();
+        } else if (textLike instanceof ComponentLike component) {
+            return Adventure.plain(component);
         } else {
             return textLike.toString();
         }

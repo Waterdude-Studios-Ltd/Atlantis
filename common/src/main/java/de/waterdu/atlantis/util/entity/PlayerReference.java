@@ -29,6 +29,8 @@ import de.waterdu.atlantis.util.level.LevelUtils;
 import de.waterdu.atlantis.util.network.NetworkUtils;
 import de.waterdu.atlantis.util.server.ServerUtils;
 import de.waterdu.atlantis.util.text.MessageUtils;
+import de.waterdu.atlantis.util.text.adventure.Audiences;
+import net.kyori.adventure.audience.Audience;
 import net.minecraft.Util;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -182,6 +184,15 @@ public final class PlayerReference {
      */
     public String name() {
         return this.name.get().orElse("?");
+    }
+
+    /**
+     * Gets the Adventure audience of the player. The audience does nothing while the player is offline.
+     *
+     * @return the audience for the UUID of the player
+     */
+    public Audience audience() {
+        return Audiences.player(this.uuid());
     }
 
     /**

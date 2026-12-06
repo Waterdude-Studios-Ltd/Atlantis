@@ -2,6 +2,7 @@ package de.waterdu.atlantis.util.text;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonParser;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
@@ -211,5 +212,14 @@ class TextTest {
         assertThat(parsed.raw).isTrue();
         assertThat(parsed.translate).isFalse();
         assertThat(this.gson.fromJson("\"plain\"", Text.Immutable.class).raw).isFalse();
+
+        var miniMessage = this.gson.toJson(Text.of("<red>value").miniMessage(), Text.class);
+        assertThat(JsonParser.parseString(miniMessage)).isEqualTo(JsonParser.parseString("{\"value\":\"<red>value\",\"miniMessage\":true}"));
+        assertThat(this.gson.fromJson(miniMessage, Text.class).miniMessage).isTrue();
+        var flaggedMiniMessage = (Text.Immutable) Text.Immutable.of("<red>value");
+        flaggedMiniMessage.miniMessage = true;
+        var immutableMiniMessage = this.gson.toJson(flaggedMiniMessage, Text.Immutable.class);
+        assertThat(JsonParser.parseString(immutableMiniMessage)).isEqualTo(JsonParser.parseString("{\"value\":\"<red>value\",\"raw\":false,\"translate\":false,\"miniMessage\":true}"));
+        assertThat(this.gson.fromJson(immutableMiniMessage, Text.Immutable.class).miniMessage).isTrue();
     }
 }

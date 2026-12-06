@@ -8,6 +8,8 @@ import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.util.entity.PersistentDataHolder;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.interfaces.Lazy;
+import de.waterdu.atlantis.util.text.adventure.Audiences;
+import net.kyori.adventure.audience.Audience;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
@@ -65,6 +67,16 @@ public abstract class MixinServerPlayer extends Player {
     @Override
     public PlayerReference reference() {
         return this.atlantis$reference.get();
+    }
+
+    /**
+     * Gets the Adventure audience of this player.
+     *
+     * @return the audience for the UUID of this player
+     */
+    @Override
+    public Audience audience() {
+        return Audiences.player(this.uuid);
     }
 
     /**
