@@ -25,6 +25,8 @@ repositories {
 dependencies {
     implementation("net.fabricmc:fabric-loom:${atlantis("build.loom")}")
     implementation("com.github.mwiede:jsch:0.2.16")
+    implementation("org.ow2.asm:asm-tree:9.8")
+    implementation("org.ow2.asm:asm-analysis:9.8")
 
     testImplementation(platform("org.junit:junit-bom:5.11.4"))
     testImplementation("org.junit.jupiter:junit-jupiter")
@@ -38,6 +40,12 @@ gradlePlugin {
             displayName = "Atlantis Tine"
             description = "Builds and runs Tines, mods loaded by Atlantis' Trident loader."
             implementationClass = "de.waterdu.atlantis.tine.gradle.TinePlugin"
+        }
+        create("permissions") {
+            id = "de.waterdu.atlantis.permissions"
+            displayName = "Atlantis Permissions"
+            description = "Writes the permission manifest that Atlantis reads to register the permission nodes of a mod."
+            implementationClass = "de.waterdu.atlantis.tine.gradle.PermissionsPlugin"
         }
     }
 }

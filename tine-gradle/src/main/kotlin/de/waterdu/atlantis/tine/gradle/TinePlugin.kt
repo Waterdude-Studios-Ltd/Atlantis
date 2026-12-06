@@ -67,6 +67,7 @@ class TinePlugin : Plugin<Project> {
     override fun apply(project: Project) = with(project) {
         pluginManager.apply("java")
         pluginManager.apply("fabric-loom")
+        pluginManager.apply(PermissionsPlugin::class.java)
 
         val versions = TineVersions.load(this)
         val tine = extensions.create<TineExtension>("tine")
