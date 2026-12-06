@@ -220,6 +220,7 @@ public class Range<N extends Number> {
         if (min > max) {
             return;
         }
+
         for (var i = min; ; i++) {
             forEach.accept(this.fromOrdinalFunction.apply(i));
             if (i == max) {

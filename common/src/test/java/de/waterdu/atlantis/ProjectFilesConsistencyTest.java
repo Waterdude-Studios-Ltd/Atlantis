@@ -208,12 +208,13 @@ class ProjectFilesConsistencyTest {
      * @throws IllegalStateException if no parent directory holds the file
      */
     private static Path findRoot() {
-        var dir = Path.of("").toAbsolutePath();
+        var root = Path.of("");
+        var dir = root.toAbsolutePath();
         while (dir != null && !Files.exists(dir.resolve("common/interfaces.json"))) {
             dir = dir.getParent();
         }
         if (dir == null) {
-            throw new IllegalStateException("Could not find the repository root from " + Path.of("").toAbsolutePath());
+            throw new IllegalStateException("Could not find the repository root from " + root.toAbsolutePath());
         }
         return dir;
     }
