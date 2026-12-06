@@ -29,7 +29,7 @@ import java.util.Locale;
 import java.util.stream.IntStream;
 
 /**
- * Holds a string with color codes that compiles to a component. This text is mutable: methods such as
+ * Holds a string with color codes and Adventure formatting tags that compiles to a component. This text is mutable: methods such as
  * {@link #append(Object)} change it and return it. {@link Immutable} returns a copy instead. The text is an Adventure
  * {@link ComponentLike}, so Adventure audiences accept it.
  */
@@ -44,7 +44,7 @@ public class Text implements Serializable, Comparable<Text>, CharSequence, Compo
     /**
      * Creates a mutable text.
      *
-     * @param value the uncompiled value, which can contain color codes
+     * @param value the uncompiled value, which can contain color codes and formatting tags
      */
     protected Text(String value) {
         this.value = value;
@@ -58,7 +58,7 @@ public class Text implements Serializable, Comparable<Text>, CharSequence, Compo
     }
 
     /**
-     * @param string the uncompiled value, which can contain color codes
+     * @param string the uncompiled value, which can contain color codes and formatting tags
      * @return a new mutable {@link Text} with the value
      */
     public static Text of(String string) {
@@ -153,8 +153,9 @@ public class Text implements Serializable, Comparable<Text>, CharSequence, Compo
     }
 
     /**
-     * Makes {@link #compile()} parse the value as MiniMessage, for example {@code <red>Hello <bold>world}, and ignore
-     * color codes. Changes this text, or returns a mutable copy if it is {@link Immutable}.
+     * Makes {@link #compile()} parse the value with every MiniMessage tag, including {@code click} and {@code hover},
+     * and ignore color codes. Without this flag, only the formatting tags are parsed. Do not use it for text that
+     * players can change. Changes this text, or returns a mutable copy if it is {@link Immutable}.
      *
      * @return this text, or a mutable copy if this text is {@link Immutable}
      */
@@ -418,7 +419,7 @@ public class Text implements Serializable, Comparable<Text>, CharSequence, Compo
     /**
      * Compiles to a component. The component is translatable if {@link #translatable()} was called. It is literal if
      * {@link #raw()} was called. It is parsed as MiniMessage if {@link #miniMessage()} was called. Otherwise,
-     * {@link TextUtils#colorize(String)} applies the color codes.
+     * {@link TextUtils#compile(String)} applies the color codes and the formatting tags.
      *
      * @param ifEmptyAddSpace whether empty text becomes a single space. Ignored for translatable text.
      * @return a new component
@@ -441,7 +442,7 @@ public class Text implements Serializable, Comparable<Text>, CharSequence, Compo
             return Adventure.compile(value);
         }
 
-        return TextUtils.colorize(value);
+        return TextUtils.compile(value);
     }
 
     /**
@@ -627,14 +628,14 @@ public class Text implements Serializable, Comparable<Text>, CharSequence, Compo
         /**
          * Creates an immutable text.
          *
-         * @param value the uncompiled value, which can contain color codes
+         * @param value the uncompiled value, which can contain color codes and formatting tags
          */
         protected Immutable(String value) {
             super(value);
         }
 
         /**
-         * @param string the uncompiled value, which can contain color codes
+         * @param string the uncompiled value, which can contain color codes and formatting tags
          * @return a new {@link Immutable} with the value
          */
         public static Immutable of(String string) {

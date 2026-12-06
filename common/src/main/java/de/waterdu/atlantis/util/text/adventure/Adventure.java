@@ -10,6 +10,8 @@ import com.google.gson.JsonSerializer;
 import com.mojang.serialization.DynamicOps;
 import com.mojang.serialization.JsonOps;
 import de.waterdu.atlantis.AtlantisLogger;
+import de.waterdu.atlantis.mod.Mods;
+import de.waterdu.atlantis.mod.proxy.delegate.ModLoaderDelegate;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.server.ServerUtils;
 import net.kyori.adventure.key.Key;
@@ -17,6 +19,8 @@ import net.kyori.adventure.sound.Sound;
 import net.kyori.adventure.text.ComponentLike;
 import net.kyori.adventure.text.TextComponent;
 import net.kyori.adventure.text.minimessage.MiniMessage;
+import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
+import net.kyori.adventure.text.minimessage.tag.standard.StandardTags;
 import net.kyori.adventure.text.serializer.gson.GsonComponentSerializer;
 import net.kyori.adventure.text.serializer.json.JSONOptions;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
@@ -24,6 +28,7 @@ import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import net.kyori.adventure.translation.GlobalTranslator;
 import net.kyori.adventure.translation.Translator;
 import net.minecraft.SharedConstants;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.ComponentSerialization;
 import net.minecraft.network.chat.MutableComponent;
@@ -42,6 +47,19 @@ import java.util.Locale;
  */
 public final class Adventure {
 
+    private static final MiniMessage FORMATTING = MiniMessage.builder()
+            .tags(TagResolver.resolver(
+                    StandardTags.color(),
+                    StandardTags.decorations(),
+                    StandardTags.gradient(),
+                    StandardTags.rainbow(),
+                    StandardTags.transition(),
+                    StandardTags.reset(),
+                    StandardTags.font(),
+                    StandardTags.newline()
+            ))
+            .build();
+
     private Adventure() {
         ExceptionUtils.throwCannotInstantiateClassException();
     }
@@ -53,6 +71,18 @@ public final class Adventure {
      */
     public static MiniMessage miniMessage() {
         return MiniMessage.miniMessage();
+    }
+
+    /**
+     * Gets the MiniMessage instance that knows only the formatting tags: colors, decorations, {@code gradient},
+     * {@code rainbow}, {@code transition}, {@code reset}, {@code font} and {@code newline}. Other tags, such as
+     * {@code click} and {@code hover}, stay text. {@link de.waterdu.atlantis.util.text.Text} uses it, so text that
+     * players can change cannot add events.
+     *
+     * @return the MiniMessage instance with the formatting tags
+     */
+    public static MiniMessage formatting() {
+        return Adventure.FORMATTING;
     }
 
     /**
@@ -180,12 +210,14 @@ public final class Adventure {
     }
 
     /**
-     * Gets the operations that write and read JSON with the registries of the running server.
+     * Gets the operations that write and read JSON with the registries of the running server. Without a mod loader,
+     * for example in unit tests, the registries are empty.
      *
      * @return the JSON operations
      */
     private static DynamicOps<JsonElement> ops() {
-        return ServerUtils.registryAccess().createSerializationContext(JsonOps.INSTANCE);
+        var registries = Mods.isDelegatePresent(ModLoaderDelegate.class) ? ServerUtils.registryAccess() : RegistryAccess.EMPTY;
+        return registries.createSerializationContext(JsonOps.INSTANCE);
     }
 
     /**
