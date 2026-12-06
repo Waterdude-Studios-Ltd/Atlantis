@@ -4,6 +4,7 @@ import com.google.common.annotations.VisibleForTesting;
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapped;
+import de.waterdu.atlantis.permission.PermissionRegistry;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
 import de.waterdu.atlantis.util.bootstrap.Entrypoint;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
@@ -538,6 +539,7 @@ public final class Trident {
         TridentLogger.info("Loading {} Tine(s)", tines.size());
 
         for (var tine : tines.values()) {
+            tine.source().read(PermissionRegistry.MANIFEST).ifPresent(manifest -> PermissionRegistry.load(tine.id(), manifest, classLoader));
             var mainClass = tine.mainClass();
             if (mainClass == null) {
                 continue;

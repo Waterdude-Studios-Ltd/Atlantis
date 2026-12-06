@@ -12,6 +12,7 @@ import de.waterdu.atlantis.mod.impl.common.event.server.ServerLifecycleEventPayl
 import de.waterdu.atlantis.mod.version.UpdateChecker;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
+import de.waterdu.atlantis.permission.PermissionRegistry;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.server.CommandRegistry;
@@ -836,13 +837,17 @@ public final class TineReloader {
     }
 
     /**
-     * Replaces the current generation of the Tine with the next one in Trident.
+     * Replaces the current generation of the Tine with the next one in Trident. If the Tine is set up, as in a hotswap,
+     * it also reads the permission manifest of the next generation. Otherwise the setup of the Tine reads it.
      *
      * @param current the current generation
      * @param next the next generation
      */
     private static void replace(TineContainer current, TineContainer next) {
         Trident.replace(next);
+        if (TineReloader.state(next.id()) == State.LOADED) {
+            next.source().read(PermissionRegistry.MANIFEST).ifPresent(manifest -> PermissionRegistry.load(next.id(), manifest, Trident.classLoader()));
+        }
 
         if (current.generation() != next.generation()) {
             TridentLogger.debug("Tine {} is now generation {}", next.id(), next.generation());
@@ -1031,6 +1036,7 @@ public final class TineReloader {
         var barbRan = new boolean[1];
         try {
             TineOwnership.runAs(id, () -> {
+                container.source().read(PermissionRegistry.MANIFEST).ifPresent(manifest -> PermissionRegistry.load(id, manifest, Trident.classLoader()));
                 if (main != null) {
                     barbRan[0] = true;
                     Bootstrapper.invokeStatic(main, Tine.Barb.class, failures);
@@ -1044,6 +1050,7 @@ public final class TineReloader {
                 var server = Mods.modLoader().server();
                 if (phase != Phase.STOPPED && server != null) {
                     AtlantisConfigFinder.loadTine(id);
+                    PermissionRegistry.runProviders(id);
                     ListenerEvent.of(UEvent.SERVER_STARTING).emitTo(id, new ServerLifecycleEventPayload.Starting(server));
 
                     if (phase == Phase.STARTED) {
