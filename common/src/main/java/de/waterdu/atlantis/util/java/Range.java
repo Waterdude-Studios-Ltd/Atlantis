@@ -209,15 +209,22 @@ public class Range<N extends Number> {
     }
 
     /**
-     * Steps by 1 from {@code min} to {@code max}, both inclusive. Decimal bounds are truncated first.
+     * Steps by 1 from {@code min} to {@code max}, both inclusive. Decimal bounds are truncated first. A maximum of
+     * {@link Long#MAX_VALUE} ends the steps too.
      *
      * @param forEach receives each value
      */
     public void forEach(Consumer<N> forEach) {
         var min = this.min.longValue();
         var max = this.max.longValue();
-        for (var i = min; i <= max; i++) {
+        if (min > max) {
+            return;
+        }
+        for (var i = min; ; i++) {
             forEach.accept(this.fromOrdinalFunction.apply(i));
+            if (i == max) {
+                break;
+            }
         }
     }
 

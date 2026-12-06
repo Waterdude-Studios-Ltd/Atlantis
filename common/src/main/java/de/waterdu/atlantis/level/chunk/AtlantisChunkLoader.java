@@ -17,7 +17,8 @@ public final class AtlantisChunkLoader {
     }
 
     /**
-     * Unloads the stored transient chunks and loads the stored permanent chunks. Atlantis calls this when the server
+     * Unloads the stored transient chunks and loads the stored permanent chunks. The first time, it also clears the
+     * vanilla force flags that older versions set for the stored chunks. Atlantis calls this when the server
      * starts. Permanent chunks of levels that are not loaded stay stored. {@link #loadPermanentChunks(ResourceKey)}
      * loads them when their level is created.
      *
@@ -26,6 +27,15 @@ public final class AtlantisChunkLoader {
     public static void setup(Consumer<Runnable> enqueue) {
         enqueue.accept(() -> {
             var chunks = AtlantisChunkStorage.getInstance();
+            if (!chunks.vanillaForcingCleared()) {
+                for (var chunk : chunks.permanentChunks()) {
+                    AtlantisChunkLoader.clearVanillaForcing(chunk);
+                }
+                for (var chunk : chunks.transientChunks()) {
+                    AtlantisChunkLoader.clearVanillaForcing(chunk);
+                }
+                chunks.markVanillaForcingCleared();
+            }
             for (var chunk : List.copyOf(chunks.transientChunks())) {
                 chunk.unload();
             }
@@ -37,6 +47,26 @@ public final class AtlantisChunkLoader {
             }
             chunks.save();
         });
+    }
+
+    /**
+     * Clears the vanilla force flag that older versions set for a stored chunk, because Atlantis now uses tickets of
+     * its own.
+     *
+     * @param chunk the stored chunk
+     */
+    private static void clearVanillaForcing(AtlantisChunk chunk) {
+        var level = chunk.level().get();
+        if (level != null) {
+            level.setChunkForced(chunk.x(), chunk.z(), false);
+        }
+    }
+
+    /**
+     * Forgets the tickets of Atlantis. Atlantis calls this after the server stopped.
+     */
+    public static void onServerStopped() {
+        AtlantisChunkTickets.clear();
     }
 
     /**
@@ -80,13 +110,11 @@ public final class AtlantisChunkLoader {
             if (forgetPermanent) {
                 chunk.unload();
             } else {
-                var serverLevel = chunk.level().get();
-                if (serverLevel != null) {
-                    serverLevel.setChunkForced(chunk.x(), chunk.z(), false);
-                }
+                chunk.release();
             }
             released++;
         }
+        AtlantisChunkTickets.forget(level);
         return released;
     }
 

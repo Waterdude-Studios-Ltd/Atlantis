@@ -5,6 +5,8 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonParser;
 import de.waterdu.atlantis.file.datatypes.Configuration;
+import de.waterdu.atlantis.trident.TineContext;
+import de.waterdu.atlantis.trident.TineOwnership;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -37,6 +39,37 @@ class AonCommenterTest {
     void setUp() {
         when(this.aon.isAON()).thenReturn(true);
         when(this.json.isAON()).thenReturn(false);
+    }
+
+    /**
+     * Checks that a file that an editor saved with a byte order mark and leading blank lines reads back as JSON.
+     */
+    @Test
+    void aByteOrderMarkAndLeadingBlankLinesAreIgnored() {
+        var commented = AonCommenter.comment(this.aon, GSON.toJson(new Small()), Small.class);
+
+        var json = AonCommenter.uncomment(this.aon, "\uFEFF\n\n" + commented, Small.class);
+
+        assertThat(JsonParser.parseString(json).getAsJsonObject().get("max_players").getAsInt()).isEqualTo(10);
+    }
+
+    /**
+     * Checks that the teardown of the Tine that owns a configuration type removes the type from the caches.
+     */
+    @Test
+    void aTineTeardownRemovesItsTypesFromTheCaches() {
+        TineOwnership.register("aontine", List.of(OwnedCommented.class.getName(), OwnedUncommented.class.getName()));
+        AonCommenter.comment(this.aon, GSON.toJson(new OwnedCommented()), OwnedCommented.class);
+        AonCommenter.comment(this.aon, GSON.toJson(new OwnedUncommented()), OwnedUncommented.class);
+        assertThat(AonCommenter.isCached(OwnedCommented.class)).isTrue();
+        assertThat(AonCommenter.isCached(OwnedUncommented.class)).isTrue();
+
+        TineContext.of("aontine").teardown();
+
+        assertThat(AonCommenter.isCached(OwnedCommented.class)).isFalse();
+        assertThat(AonCommenter.isCached(OwnedUncommented.class)).isFalse();
+        TineOwnership.unregister("aontine");
+        TineContext.detach("aontine");
     }
 
     /**
@@ -178,6 +211,21 @@ class AonCommenterTest {
      * Holds one field and has no {@link AonComment}.
      */
     static final class Uncommented implements Configuration {
+        int value = 1;
+    }
+
+    /**
+     * Holds one field and a root comment. Only the Tine teardown test uses it, so that no other test caches it first.
+     */
+    @AonComment("Owned")
+    static final class OwnedCommented implements Configuration {
+        int value = 1;
+    }
+
+    /**
+     * Holds one field and has no {@link AonComment}. Only the Tine teardown test uses it.
+     */
+    static final class OwnedUncommented implements Configuration {
         int value = 1;
     }
 }

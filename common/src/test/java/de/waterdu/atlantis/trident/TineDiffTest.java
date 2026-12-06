@@ -4,7 +4,10 @@ import org.junit.jupiter.api.Test;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
+import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.RecordComponentNode;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -201,6 +204,51 @@ class TineDiffTest {
         var change = diff.changed().get(NAME);
         assertThat(change.kind()).isEqualTo(TineDiff.ClassChange.Kind.SCHEMA);
         assertThat(change.differences()).containsExactly("added interface java/lang/Runnable");
+    }
+
+    /**
+     * Checks that a swap of two fields is a schema change, because HotSpot refuses to change the field order.
+     */
+    @Test
+    void reorderedFieldsAreSchemaChange() {
+        var first = new LinkedHashMap<String, Integer>();
+        first.put("a", Opcodes.ACC_PRIVATE);
+        first.put("b", Opcodes.ACC_PRIVATE);
+        var second = new LinkedHashMap<String, Integer>();
+        second.put("b", Opcodes.ACC_PRIVATE);
+        second.put("a", Opcodes.ACC_PRIVATE);
+
+        var change = diff(Spec.base().fields(first), Spec.base().fields(second)).changed().get(NAME);
+
+        assertThat(change.kind()).isEqualTo(TineDiff.ClassChange.Kind.SCHEMA);
+        assertThat(change.differences()).containsExactly("reordered fields: [a, b] -> [b, a]");
+    }
+
+    /**
+     * Checks that a swap of two interfaces is a schema change.
+     */
+    @Test
+    void reorderedInterfacesAreSchemaChange() {
+        var diff = diff(Spec.base().interfaces(List.of("java/lang/Runnable", "java/io/Serializable")), Spec.base().interfaces(List.of("java/io/Serializable", "java/lang/Runnable")));
+
+        var change = diff.changed().get(NAME);
+        assertThat(change.kind()).isEqualTo(TineDiff.ClassChange.Kind.SCHEMA);
+        assertThat(change.differences()).containsExactly("reordered interfaces: [java/lang/Runnable, java/io/Serializable] -> [java/io/Serializable, java/lang/Runnable]");
+    }
+
+    /**
+     * Checks that a changed generic type of a record component is a schema change.
+     */
+    @Test
+    void changedRecordComponentSignatureIsSchemaChange() {
+        var oldNode = new ClassNode();
+        oldNode.superName = "java/lang/Record";
+        oldNode.recordComponents = List.of(new RecordComponentNode("items", "Ljava/util/List;", "Ljava/util/List<Ljava/lang/String;>;"));
+        var newNode = new ClassNode();
+        newNode.superName = "java/lang/Record";
+        newNode.recordComponents = List.of(new RecordComponentNode("items", "Ljava/util/List;", "Ljava/util/List<Ljava/lang/Integer;>;"));
+
+        assertThat(TineDiff.schemaDifferences(oldNode, newNode)).singleElement().asString().startsWith("changed record components");
     }
 
     /**

@@ -18,6 +18,7 @@ import de.waterdu.atlantis.playerdata.UUIDNameCache;
 import de.waterdu.atlantis.util.server.ServerUtils;
 import de.waterdu.atlantis.util.text.Text;
 import net.minecraft.Util;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 
 import java.io.InvalidClassException;
@@ -32,7 +33,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
@@ -71,10 +71,12 @@ public class Config<T extends Configuration> {
 
     private final LoadOrder order;
 
-    private final List<Consumer<Collection<T>>> scheduledTasks = new ArrayList<>();
+    private final PendingTasks<Collection<T>> scheduledTasks = new PendingTasks<>();
 
     private final Set<UUID> filesToSave = Sets.newConcurrentHashSet();
-    private final Map<UUID, CompletableFuture<Boolean>> savesInProgress = new ConcurrentHashMap<>();
+    private final Map<UUID, Integer> savesInProgress = new ConcurrentHashMap<>();
+    private final Set<CompletableFuture<Boolean>> writesInFlight = ConcurrentHashMap.newKeySet();
+    private final Set<UUID> pendingEviction = ConcurrentHashMap.newKeySet();
 
     private final List<Predicate<T>> putListeners = new ArrayList<>();
     private final List<Runnable> afterLoadTasks = new ArrayList<>();
@@ -249,43 +251,12 @@ public class Config<T extends Configuration> {
 
     /**
      * Runs the task now if the configs of the mod are ready. If not, the task runs on {@link Atlantis#THREAD_POOL} when
-     * they are ready.
+     * they are ready. A waiting task that throws is logged and does not stop the other waiting tasks.
+     *
+     * @param task the task to run
      */
     public void runTask(final Runnable task) {
-        Consumer<Collection<T>> consumer = all -> task.run();
-        if (this.parent.ready.get() && this.lock.tryLock()) {
-            this.lock.unlock();
-            task.run();
-        } else {
-            if (this.scheduledTasks.isEmpty()) {
-                var delay = Settings.get().getScheduledTaskDelay();
-                this.scheduledTasks.add(consumer);
-                Atlantis.THREAD_POOL.repeatUntilComplete(() -> {
-                    if (this.parent.ready.get() && this.lock.tryLock(delay, TimeUnit.MILLISECONDS)) {
-                        this.lock.unlock();
-                        final var all = this.all();
-                        for (var scheduledTask : this.scheduledTasks) {
-                            scheduledTask.accept(all);
-                        }
-                        this.scheduledTasks.clear();
-                        return true;
-                    } else {
-                        return false;
-                    }
-                }, delay);
-            } else {
-                this.scheduledTasks.add(consumer);
-            }
-        }
-    }
-
-    /**
-     * Adds a task that runs when the configs of the mod are ready. This does not start the scheduler.
-     *
-     * @param consumer receives a copy of all instances
-     */
-    private void addScheduledTask(final Consumer<Collection<T>> consumer) {
-        this.scheduledTasks.add(consumer);
+        this.runTask(all -> task.run());
     }
 
     /**
@@ -320,35 +291,12 @@ public class Config<T extends Configuration> {
 
     /**
      * Runs the task now if the configs of the mod are ready. If not, the task runs on {@link Atlantis#THREAD_POOL} when
-     * they are ready.
+     * they are ready. A waiting task that throws is logged and does not stop the other waiting tasks.
      *
      * @param task receives a copy of all instances
      */
     public void runTask(final Consumer<Collection<T>> task) {
-        if (this.parent.ready.get() && this.lock.tryLock()) {
-            this.lock.unlock();
-            task.accept(this.all());
-        } else {
-            if (this.scheduledTasks.isEmpty()) {
-                var delay = Settings.get().getScheduledTaskDelay();
-                this.addScheduledTask(task);
-                Atlantis.THREAD_POOL.repeatUntilComplete(() -> {
-                    if (this.parent.ready.get() && this.lock.tryLock(delay, TimeUnit.MILLISECONDS)) {
-                        this.lock.unlock();
-                        final var all = this.all();
-                        for (var scheduledTask : this.scheduledTasks) {
-                            scheduledTask.accept(all);
-                        }
-                        this.scheduledTasks.clear();
-                        return true;
-                    } else {
-                        return false;
-                    }
-                }, delay);
-            } else {
-                this.addScheduledTask(task);
-            }
-        }
+        this.scheduledTasks.submit(this.parent.ready::get, this::all, task, this.name());
     }
 
     /**
@@ -448,6 +396,10 @@ public class Config<T extends Configuration> {
             var cast = (Data) data;
             var uuid = AtlantisConfig.copyUUID(cast.uuid());
             if ((force || !this.uuidDataMap.containsKey(uuid)) && !this.onPut(data)) {
+                var previous = this.uuidDataMap.get(uuid);
+                if (previous != null && previous != data) {
+                    this.unmap(previous, uuid);
+                }
                 this.dataSet.add(data);
                 this.uuidDataMap.put(uuid, data);
                 this.filenameDataMap.put(this.filename(cast), data);
@@ -466,7 +418,8 @@ public class Config<T extends Configuration> {
     }
 
     /**
-     * Removes the instance from memory. This does not change storage.
+     * Removes the instance from memory, if it is the instance in memory for its UUID. Another instance with the same
+     * UUID, for example the instance of a later session, stays. This does not change storage.
      *
      * @param data can be null
      */
@@ -474,18 +427,66 @@ public class Config<T extends Configuration> {
         this.lock.lock();
         try {
             if (data != null) {
-                var cast = (Data) data;
-                var uuid = AtlantisConfig.copyUUID(cast.uuid());
-                this.dataSet.remove(data);
-                this.uuidDataMap.remove(uuid);
-                this.filenameDataMap.remove(this.filename(cast));
-                if (data instanceof NamedData namedData) {
-                    this.nameDataMap.remove(namedData.name());
+                var uuid = AtlantisConfig.copyUUID(((Data) data).uuid());
+                if (this.uuidDataMap.get(uuid) == data) {
+                    this.unmap(data, uuid);
                 }
             }
         } finally {
             this.lock.unlock();
         }
+    }
+
+    /**
+     * Removes the instance in memory for the UUID, whichever instance it is. This does not change storage.
+     *
+     * @param uuid can be null
+     * @return the removed instance, or {@code null} if no instance was in memory
+     */
+    public T evict(UUID uuid) {
+        this.lock.lock();
+        try {
+            if (uuid == null) {
+                return null;
+            }
+            var mapped = this.uuidDataMap.get(uuid);
+            if (mapped != null) {
+                this.unmap(mapped, uuid);
+            }
+            return mapped;
+        } finally {
+            this.lock.unlock();
+        }
+    }
+
+    /**
+     * Removes the instance from every map in memory. Entries that point to another instance stay. The caller must hold
+     * the lock.
+     *
+     * @param data the instance to remove
+     * @param uuid the UUID of the instance
+     */
+    private void unmap(T data, UUID uuid) {
+        this.dataSet.removeIf(element -> element == data);
+        Config.removeIfSame(this.uuidDataMap, uuid, data);
+        Config.removeIfSame(this.filenameDataMap, this.filename((Data) data), data);
+        if (data instanceof NamedData namedData) {
+            Config.removeIfSame(this.nameDataMap, namedData.name(), data);
+        }
+    }
+
+    /**
+     * Removes the entry only if its value is the given object. {@link Map#remove(Object, Object)} compares with
+     * {@code equals}, which is not sufficient when instances are equal by UUID.
+     *
+     * @param map the map to change
+     * @param key the key of the entry
+     * @param value the value that the entry must hold
+     * @param <K> the key type
+     * @param <V> the value type
+     */
+    private static <K, V> void removeIfSame(Map<K, V> map, K key, V value) {
+        map.computeIfPresent(key, (k, current) -> current == value ? null : current);
     }
 
     /**
@@ -498,12 +499,11 @@ public class Config<T extends Configuration> {
         try {
             if (player != null) {
                 var uuid = AtlantisConfig.copyUUID(player.getUUID());
-                var removed = this.uuidDataMap.remove(uuid);
+                var removed = this.uuidDataMap.get(uuid);
                 if (removed != null) {
-                    this.dataSet.remove(removed);
-                    this.filenameDataMap.remove(this.filename((Data) removed));
+                    this.unmap(removed, uuid);
+                    Config.removeIfSame(this.nameDataMap, player.getName().getString(), removed);
                 }
-                this.nameDataMap.remove(player.getName().getString());
             }
         } finally {
             this.lock.unlock();
@@ -574,7 +574,9 @@ public class Config<T extends Configuration> {
     public CompletableFuture<T> remove(UUID uuid) {
         return this.storage.deleteFromUUID(this, uuid).whenComplete((data, err) -> {
             Mods.modLoader().event(UEvent.DELETE_CONFIG).emit(new ConfigEventPayload.Delete(this, data));
-            this.evict(data);
+            if (data != null) {
+                this.evict(((Data) data).uuid());
+            }
         });
     }
 
@@ -587,7 +589,9 @@ public class Config<T extends Configuration> {
     public CompletableFuture<T> remove(Player player) {
         return this.storage.deleteFromPlayer(this, player).whenComplete((data, err) -> {
             Mods.modLoader().event(UEvent.DELETE_CONFIG).emit(new ConfigEventPayload.Delete(this, data));
-            this.evict(data);
+            if (data != null) {
+                this.evict(((Data) data).uuid());
+            }
         });
     }
 
@@ -600,7 +604,9 @@ public class Config<T extends Configuration> {
     public CompletableFuture<T> remove(String name) {
         return this.storage.deleteFromName(this, name).whenComplete((data, err) -> {
             Mods.modLoader().event(UEvent.DELETE_CONFIG).emit(new ConfigEventPayload.Delete(this, data));
-            this.evict(data);
+            if (data != null) {
+                this.evict(((Data) data).uuid());
+            }
         });
     }
 
@@ -659,6 +665,19 @@ public class Config<T extends Configuration> {
     }
 
     /**
+     * Writes the whole config after a read, so that the storage gets new fields and defaults. Does nothing for a
+     * storage whose {@link Storage#writeAfterRead()} is {@code false}.
+     *
+     * @return a future of the result of the write, or of {@code true} if nothing was written
+     */
+    public CompletableFuture<Boolean> writeAfterRead() {
+        if (!this.storage.writeAfterRead()) {
+            return CompletableFuture.completedFuture(true);
+        }
+        return this.write();
+    }
+
+    /**
      * Writes the whole config to storage, then fires {@link UEvent#WRITE_CONFIG}.
      *
      * @return a future of the result of the storage write
@@ -683,16 +702,155 @@ public class Config<T extends Configuration> {
         if (specific == null) {
             return this.storage.write(this).whenComplete((b, err) -> Mods.modLoader().event(UEvent.WRITE_CONFIG).emit(new ConfigEventPayload.Write(this, this.cc.get())));
         } else if (specific.getClass().equals(this.classes.getConfigurationClass())) {
-            try {
-                if (this.isPlayerData() && !immediate) {
-                    this.filesToSave.add(specific.uuid());
+            if (this.isPlayerData()) {
+                if (!immediate) {
+                    this.queue(specific);
                     return CompletableFuture.completedFuture(true);
-                } else {
-                    return this.storage.writeSpecific(this, specific).whenComplete((b, err) -> Mods.modLoader().event(UEvent.WRITE_CONFIG).emit(new ConfigEventPayload.Write(this, specific)));
                 }
+                var write = this.beginSave(specific.uuid());
+                this.performSave(specific, write);
+                return write.whenComplete((b, err) -> Mods.modLoader().event(UEvent.WRITE_CONFIG).emit(new ConfigEventPayload.Write(this, specific)));
+            }
+            try {
+                return this.storage.writeSpecific(this, specific).whenComplete((b, err) -> Mods.modLoader().event(UEvent.WRITE_CONFIG).emit(new ConfigEventPayload.Write(this, specific)));
             } catch (InterruptedException ignored) {}
         }
         return CompletableFuture.completedFuture(false);
+    }
+
+    /**
+     * Queues player data for {@link #asyncSave()}. If no instance is in memory for its UUID, for example because it
+     * was evicted while other code still held it, the instance is put back in memory, so that the queued save can find
+     * it.
+     *
+     * @param data the instance to queue
+     */
+    private void queue(T data) {
+        this.lock.lock();
+        try {
+            var uuid = ((Data) data).uuid();
+            if (!this.uuidDataMap.containsKey(uuid)) {
+                this.putUnsafe(data, false);
+            }
+            this.filesToSave.add(uuid);
+        } finally {
+            this.lock.unlock();
+        }
+    }
+
+    /**
+     * Registers a save of player data before it runs, so that the data cannot be evicted while the save waits or
+     * runs. When the save ends, a failed save is queued again, and the data is evicted if its eviction is pending and
+     * nothing else waits to save it.
+     *
+     * @param uuid the UUID of the instance
+     * @return the future that the save completes with {@code true} on success
+     */
+    private CompletableFuture<Boolean> beginSave(UUID uuid) {
+        var write = new CompletableFuture<Boolean>();
+        this.savesInProgress.merge(uuid, 1, Integer::sum);
+        this.writesInFlight.add(write);
+        write.whenComplete((success, err) -> {
+            if (!Boolean.TRUE.equals(success) || err != null) {
+                this.filesToSave.add(uuid);
+            }
+            this.savesInProgress.computeIfPresent(uuid, (key, count) -> count <= 1 ? null : count - 1);
+            this.writesInFlight.remove(write);
+            this.tryEvict(uuid);
+        });
+        return write;
+    }
+
+    /**
+     * Writes the instance and completes the save from {@link #beginSave(UUID)} with the result. An error completes it
+     * with {@code false}.
+     *
+     * @param data the instance to write, or {@code null} if it is no longer in memory
+     * @param write the save from {@link #beginSave(UUID)}
+     */
+    private void performSave(T data, CompletableFuture<Boolean> write) {
+        if (data == null) {
+            write.complete(true);
+            return;
+        }
+        try {
+            this.storage.writeSpecific(this, data).whenComplete((result, err) -> write.complete(Boolean.TRUE.equals(result) && err == null));
+        } catch (Throwable e) {
+            AtlantisLogger.error("Failed to save instance of {} with UUID {}: {}", this.name(), ((Data) data).uuid(), e.toString());
+            write.complete(false);
+        }
+    }
+
+    /**
+     * Evicts the player data if its eviction is pending, it is not queued for a save and no save of it waits or runs.
+     *
+     * @param uuid the UUID of the instance
+     */
+    private void tryEvict(UUID uuid) {
+        this.lock.lock();
+        try {
+            if (this.pendingEviction.contains(uuid) && !this.filesToSave.contains(uuid) && !this.savesInProgress.containsKey(uuid)) {
+                this.pendingEviction.remove(uuid);
+                this.evict(uuid);
+            }
+        } finally {
+            this.lock.unlock();
+        }
+    }
+
+    /**
+     * Prepares the player data of a player that joins. A pending eviction of the data is cancelled. If the eviction
+     * setting applies, the data in memory is evicted so that it is read from storage again, but only if it is not
+     * queued for a save and no save of it waits or runs.
+     *
+     * @param player the player that joins
+     */
+    public void login(Player player) {
+        var uuid = player.getUUID();
+        this.lock.lock();
+        try {
+            this.pendingEviction.remove(uuid);
+            if (this.evicts() && !this.filesToSave.contains(uuid) && !this.savesInProgress.containsKey(uuid)) {
+                this.evict(uuid);
+            }
+        } finally {
+            this.lock.unlock();
+        }
+    }
+
+    /**
+     * Runs the logout callback for the player data in memory, then writes it. If the eviction setting applies, the
+     * data is evicted after the write, unless it is queued for a save again or the player joins first.
+     *
+     * @param player the player that leaves
+     * @return the future of the write, which completes with {@code true} if there was no data to write
+     */
+    public CompletableFuture<Boolean> logout(ServerPlayer player) {
+        var uuid = player.getUUID();
+        var data = this.uuidDataMap.get(uuid);
+        if (data == null) {
+            return CompletableFuture.completedFuture(true);
+        }
+        this.classes().invokeLogoutCallback(this, (PlayerData) data, player);
+        var write = this.beginSave(uuid);
+        if (this.evicts()) {
+            this.pendingEviction.add(uuid);
+        }
+        this.filesToSave.remove(uuid);
+        this.performSave(this.uuidDataMap.get(uuid), write);
+        write.thenAccept(success -> {
+            if (!success) {
+                AtlantisLogger.error("Failed to save instance of {} with UUID {} at logout. It stays in memory and waits for the next save.", this.name(), uuid);
+            }
+        });
+        return write;
+    }
+
+    /**
+     * @return {@code true} if the eviction setting removes the player data of this config from memory
+     */
+    private boolean evicts() {
+        return Settings.get().getPlayerDataEvictionAlgorithm().passes(this);
     }
 
     /**
@@ -765,6 +923,50 @@ public class Config<T extends Configuration> {
     }
 
     /**
+     * Writes the queued player data now, without a delay between writes and without a hand-off to the server thread.
+     * Each instance is serialized on the calling thread, and the storage writes it on its own threads. Use it when the
+     * server thread waits for the result, for example while a Tine is torn down. Data whose write fails is queued
+     * again.
+     *
+     * @return a future that completes after every write ends, with {@code true} if every write was successful
+     */
+    public CompletableFuture<Boolean> flushNow() {
+        var uuids = new HashSet<>(this.filesToSave);
+        this.filesToSave.removeAll(uuids);
+        if (this.classes().playerDataClass() == null || uuids.isEmpty()) {
+            return CompletableFuture.completedFuture(true);
+        }
+        var writes = new ArrayList<CompletableFuture<Boolean>>();
+        for (var uuid : uuids) {
+            var write = this.beginSave(uuid);
+            writes.add(write);
+            this.performSave(this.uuidDataMap.get(uuid), write);
+        }
+        return CompletableFuture.allOf(writes.toArray(CompletableFuture[]::new))
+                .thenApply(done -> writes.stream().allMatch(CompletableFuture::join));
+    }
+
+    /**
+     * Gets a future of the writes of player data that wait or run now, for example the writes at logout.
+     *
+     * @return a future that completes after these writes end, with {@code true} if every write was successful
+     */
+    public CompletableFuture<Boolean> awaitWrites() {
+        var writes = List.copyOf(this.writesInFlight);
+        return CompletableFuture.allOf(writes.toArray(CompletableFuture[]::new))
+                .thenApply(done -> writes.stream().allMatch(CompletableFuture::join));
+    }
+
+    /**
+     * Gets the UUIDs of the player data that waits for a save, for example after a failed write.
+     *
+     * @return a copy of the queued UUIDs
+     */
+    public Set<UUID> queuedSaves() {
+        return Set.copyOf(this.filesToSave);
+    }
+
+    /**
      * Writes the player data that {@link #write(Configuration, boolean)} queued.
      * Each write starts {@link Settings#getDataSaveDelay()} milliseconds after the previous one, except while the
      * server stops. While the server runs, each instance is serialized on the server thread, so that it cannot change
@@ -788,28 +990,9 @@ public class Config<T extends Configuration> {
         var delay = spacing * 2;
         var writes = new ArrayList<CompletableFuture<Boolean>>();
         for (var uuid : uuids) {
-            var write = new CompletableFuture<Boolean>();
+            var write = this.beginSave(uuid);
             writes.add(write);
-            this.savesInProgress.put(uuid, write);
-            write.thenAccept(success -> {
-                this.savesInProgress.remove(uuid, write);
-                if (!success) {
-                    this.filesToSave.add(uuid);
-                }
-            });
-            Runnable save = () -> {
-                try {
-                    var data = this.uuidDataMap.get(uuid);
-                    if (data == null) {
-                        write.complete(true);
-                        return;
-                    }
-                    this.storage.writeSpecific(this, data).whenComplete((result, err) -> write.complete(Boolean.TRUE.equals(result)));
-                } catch (Throwable e) {
-                    AtlantisLogger.error("Failed to save instance of {} with UUID {}: {}", this.name(), uuid, e.toString());
-                    write.complete(false);
-                }
-            };
+            Runnable save = () -> this.performSave(this.uuidDataMap.get(uuid), write);
             Atlantis.THREAD_POOL.schedule(() -> {
                 var server = ServerUtils.server();
                 if (server != null && server.isRunning() && !Storage.SHUTTING_DOWN.get()) {

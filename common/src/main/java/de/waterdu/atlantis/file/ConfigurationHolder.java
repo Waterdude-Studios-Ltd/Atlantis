@@ -2,14 +2,16 @@ package de.waterdu.atlantis.file;
 
 import com.google.common.annotations.VisibleForTesting;
 import de.waterdu.atlantis.file.datatypes.Configuration;
-import de.waterdu.atlantis.util.java.interfaces.ResettableLazy;
+import de.waterdu.atlantis.trident.TineContext;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.locks.ReentrantLock;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 
 /**
- * Caches the configuration instance of one configuration type.
+ * Caches the configuration instance of one configuration type. The configuration is fetched without a lock, so a
+ * fetch that reads the config from storage can invalidate the holder without a deadlock.
  *
  * @param <C> the configuration type
  */
@@ -17,8 +19,9 @@ public class ConfigurationHolder<C extends Configuration> {
 
     private static final Map<Class<?>, ConfigurationHolder<?>> HOLDERS = new ConcurrentHashMap<>();
 
-    private final ReentrantLock lock = new ReentrantLock();
-    private final ResettableLazy<C> instance;
+    private final Supplier<C> supplier;
+    private final AtomicLong version = new AtomicLong();
+    private volatile C value;
 
     /**
      * Creates a holder that gets the configuration from {@link AtlantisConfigProxy} on first use.
@@ -27,7 +30,7 @@ public class ConfigurationHolder<C extends Configuration> {
      * @param type the configuration class
      */
     private ConfigurationHolder(String modId, Class<C> type) {
-        this.instance = ResettableLazy.concurrentOf(() -> AtlantisConfigProxy.of(modId).get(type));
+        this.supplier = () -> AtlantisConfigProxy.of(modId).get(type);
     }
 
     /**
@@ -52,12 +55,22 @@ public class ConfigurationHolder<C extends Configuration> {
      */
     @SuppressWarnings("unchecked")
     public static <C extends Configuration> ConfigurationHolder<C> of(String modId, Class<C> type) {
-        return (ConfigurationHolder<C>) HOLDERS.computeIfAbsent(type, c -> new ConfigurationHolder<>(modId, (Class<C>) c));
+        var existing = (ConfigurationHolder<C>) HOLDERS.get(type);
+        if (existing != null) {
+            return existing;
+        }
+        var created = new ConfigurationHolder<>(modId, type);
+        var kept = (ConfigurationHolder<C>) HOLDERS.putIfAbsent(type, created);
+        if (kept != null) {
+            return kept;
+        }
+        TineContext.recordForOwnerOf(type, () -> HOLDERS.remove(type, created));
+        return created;
     }
 
     /**
-     * Clears the cached configuration of the holder for the type, then gets it again. Does nothing if the type has no
-     * holder.
+     * Clears the cached configuration of the holder for the type. The next {@link #get()} gets it again. Does nothing
+     * if the type has no holder.
      *
      * @param type the configuration class
      */
@@ -65,17 +78,26 @@ public class ConfigurationHolder<C extends Configuration> {
         var holder = HOLDERS.get(type);
         if (holder != null) {
             holder.invalidate();
-            holder.get();
         }
     }
 
     /**
-     * @return the cached configuration. Each read of the config from storage refreshes it.
+     * Gets the cached configuration, or fetches it if none is cached. A fetch that an invalidation overtakes is
+     * returned but not cached, so the next call fetches again.
+     *
+     * @return the configuration. Each read of the config from storage refreshes it.
      */
     public C get() {
-        this.lock.lock();
-        this.lock.unlock();
-        return this.instance.get();
+        var cached = this.value;
+        if (cached != null) {
+            return cached;
+        }
+        var seen = this.version.get();
+        var fetched = this.supplier.get();
+        if (fetched != null && this.version.get() == seen) {
+            this.value = fetched;
+        }
+        return fetched;
     }
 
     /**
@@ -89,8 +111,7 @@ public class ConfigurationHolder<C extends Configuration> {
      * Clears the cached configuration. The next {@link #get()} gets it again.
      */
     public void invalidate() {
-        this.lock.lock();
-        this.instance.reset();
-        this.lock.unlock();
+        this.version.incrementAndGet();
+        this.value = null;
     }
 }

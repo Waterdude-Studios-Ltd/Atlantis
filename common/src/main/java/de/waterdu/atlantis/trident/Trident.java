@@ -7,6 +7,7 @@ import de.waterdu.atlantis.util.bootstrap.Bootstrapped;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
 import de.waterdu.atlantis.util.bootstrap.Entrypoint;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import de.waterdu.atlantis.util.java.version.Version;
 import de.waterdu.atlantis.util.java.version.VersionRange;
 import io.github.classgraph.ClassGraph;
 import org.jspecify.annotations.Nullable;
@@ -17,9 +18,14 @@ import java.io.UncheckedIOException;
 import java.lang.annotation.Annotation;
 import java.net.MalformedURLException;
 import java.net.URL;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.channels.OverlappingFileLockException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -34,8 +40,10 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.PriorityQueue;
 import java.util.Set;
+import java.util.UUID;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.zip.ZipFile;
 
 /**
  * Atlantis has NeoForge and Fabric proxies. Thus, mods that depend on Atlantis do not strictly need to know about
@@ -55,7 +63,7 @@ import java.util.stream.Collectors;
  * during mod construction, after much of the game has loaded.
  * During development, Trident can load one more Tine from the paths in the {@value #DEV_PROPERTY} system property.
  * The paths are joined by {@link File#pathSeparator}. The Tine Gradle plugin sets this property on its runs.
- * Trident never reads a Tine jar after its scan. It copies each jar to {@value #LIVE}/&lt;id&gt;/ and loads the
+ * Trident never reads a Tine jar after its scan. It copies each jar to {@value #LIVE}/&lt;session&gt;/&lt;id&gt;/ and loads the
  * classes from that copy, so the jar in the Trident directory can be replaced while the server runs. The set of
  * loaded Tines can change at runtime through {@link #add}, {@link #replace} and {@link #remove}.
  */
@@ -66,6 +74,10 @@ public final class Trident {
     public static final String DEV_PROPERTY = "atlantis.trident.dev";
     public static final String LIVE = DIRECTORY + "/.cache/live";
     public static final String LIVE_CLASSES = "classes";
+
+    private static final String SESSION = ProcessHandle.current().pid() + "-" + UUID.randomUUID().toString().substring(0, 8);
+    private static final String LOCK_SUFFIX = ".lock";
+    private static volatile @Nullable FileLock sessionLock;
 
     private static final String STAGING = DIRECTORY + "/.cache/staging";
     private static final int SHADOW_HASH_LENGTH = 16;
@@ -156,14 +168,67 @@ public final class Trident {
     }
 
     /**
-     * Finds the directory that holds the shadow copies and the extracted classes of a Tine.
+     * Finds the directory that holds the shadow copies and the extracted classes of a Tine. Each server process has its
+     * own session folder, so that servers that share a config folder do not change each other's files.
      *
      * @param configDir the config directory of the mod loader
      * @param id the ID of the Tine
-     * @return the directory {@value #LIVE}/&lt;id&gt; in the config directory
+     * @return the directory {@value #LIVE}/&lt;session&gt;/&lt;id&gt; in the config directory
      */
     public static Path liveDirectory(Path configDir, String id) {
-        return configDir.resolve(LIVE).resolve(id);
+        return configDir.resolve(LIVE).resolve(SESSION).resolve(id);
+    }
+
+    /**
+     * Prepares the live session folder of this process: it locks the session for the life of the process, deletes
+     * the earlier files of this session, and deletes the session folders of other processes that no longer hold their
+     * lock.
+     *
+     * @param configDir the config directory of the mod loader
+     */
+    private static void openLiveSession(Path configDir) {
+        var live = configDir.resolve(LIVE);
+        try {
+            Files.createDirectories(live);
+            if (sessionLock == null) {
+                var channel = FileChannel.open(live.resolve(SESSION + LOCK_SUFFIX), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+                sessionLock = channel.tryLock();
+            }
+            Trident.deleteRecursively(live.resolve(SESSION));
+            try (var entries = Files.list(live)) {
+                for (var folder : entries.filter(Files::isDirectory).toList()) {
+                    var name = folder.getFileName().toString();
+                    if (!name.equals(SESSION) && !Trident.isSessionInUse(live.resolve(name + LOCK_SUFFIX))) {
+                        Trident.deleteRecursively(folder);
+                        Files.deleteIfExists(live.resolve(name + LOCK_SUFFIX));
+                    }
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            TridentLogger.warn("Failed to prepare the live Tine folder {}: {}", live, e.toString());
+        }
+    }
+
+    /**
+     * Checks if another process holds the lock of a live session.
+     *
+     * @param lockFile the lock file of the session
+     * @return {@code true} if the lock is held, so the session folder is in use
+     */
+    private static boolean isSessionInUse(Path lockFile) {
+        if (!Files.exists(lockFile)) {
+            return false;
+        }
+        try (var channel = FileChannel.open(lockFile, StandardOpenOption.WRITE)) {
+            var lock = channel.tryLock();
+            if (lock == null) {
+                return true;
+            }
+            lock.release();
+            return false;
+        } catch (OverlappingFileLockException | IOException e) {
+            return true;
+        }
     }
 
     /**
@@ -409,7 +474,7 @@ public final class Trident {
     private static Discovery find(TridentHost loader, Collection<Class<? extends Annotation>> annotations) {
         TridentLogger.info("Starting Tine discovery");
 
-        Trident.deleteRecursively(loader.configDir().resolve(LIVE));
+        Trident.openLiveSession(loader.configDir());
         var sources = new ArrayList<List<Path>>();
         Trident.jars(loader.configDir().resolve(DIRECTORY)).forEach(jar -> sources.add(List.of(jar)));
         Trident.devTine().ifPresent(sources::add);
@@ -469,6 +534,58 @@ public final class Trident {
                     TridentLogger.error("Failed to load main class " + mainClass + " of Tine " + tine.id(), e);
                 }
             });
+        }
+    }
+
+    /**
+     * Reads the bundled resources of a Tine whose names start with the prefix, from its current generation. This works
+     * the same on both loaders. Walking the resources of a Tine as a {@link Path}, for example from
+     * {@code getResource("data/")}, is not supported: Fabric serves them from an extracted folder, and NeoForge from
+     * memory, where folders have no URL.
+     *
+     * @param id the ID of the Tine
+     * @param prefix the start of the resource names, such as {@code data/example/}
+     * @return the bytes of each resource, by name, or an empty map if the Tine is not loaded
+     */
+    public static Map<String, byte[]> resources(String id, String prefix) {
+        return Trident.container(id).map(container -> container.source().snapshot().entriesUnder(prefix)).orElse(Map.of());
+    }
+
+    /**
+     * Finds the jar in the Tine folder whose {@code tine.json} has the ID, for example after the jar of a loaded Tine
+     * was replaced by a jar with another file name.
+     *
+     * @param id the ID of the Tine
+     * @return the jar, or an empty optional if no jar or more than one jar has the ID
+     */
+    public static Optional<Path> findJar(String id) {
+        var found = new ArrayList<Path>();
+        for (var jar : Trident.jars(Trident.requireHost().configDir().resolve(DIRECTORY))) {
+            if (Trident.idOfJar(jar).filter(id::equals).isPresent()) {
+                found.add(jar);
+            }
+        }
+        return found.size() == 1 ? Optional.of(found.getFirst()) : Optional.empty();
+    }
+
+    /**
+     * Reads the ID from the {@code tine.json} of a jar, without scanning or loading it.
+     *
+     * @param jar the jar
+     * @return the ID, or an empty optional if the jar has no valid {@code tine.json}
+     */
+    public static Optional<String> idOfJar(Path jar) {
+        try (var zip = new ZipFile(jar.toFile())) {
+            var entry = zip.getEntry(TineMetadata.FILE_NAME);
+            if (entry == null) {
+                return Optional.empty();
+            }
+            try (var input = zip.getInputStream(entry)) {
+                return Optional.of(TineMetadata.parse(new String(input.readAllBytes(), StandardCharsets.UTF_8)).id());
+            }
+        } catch (IOException | RuntimeException e) {
+            TridentLogger.debug("Failed to read the ID of {}: {}", jar.getFileName(), e.toString());
+            return Optional.empty();
         }
     }
 
@@ -753,7 +870,7 @@ public final class Trident {
             var id = dependency.getKey();
             var range = VersionRange.parse(dependency.getValue());
             var tine = tines.get(id);
-            var version = tine != null ? tine.version() : versions.get(id);
+            var version = tine != null ? tine.version() : versions.containsKey(id) ? versions.get(id) : loader.modVersion(id);
             if (version == null) {
                 if (range.isAny() && loader.isModLoaded(id)) {
                     continue;
@@ -761,11 +878,27 @@ public final class Trident {
                 return "it depends on " + id + " " + dependency.getValue() + " which is not installed";
             }
 
-            if (!range.test(version)) {
+            if (!range.test(version) && !Trident.testWithoutPrefix(range, version)) {
                 return "it depends on " + id + " " + dependency.getValue() + " but " + version + " is installed";
             }
         }
         return null;
+    }
+
+    /**
+     * Tests the version of a loader mod without a version prefix, such as the Minecraft version in
+     * {@code 1.21.1-3.2.0}, which many NeoForge mods put first.
+     *
+     * @param range the version range
+     * @param version the version of the mod
+     * @return {@code true} if the version has a prefix and the rest of it is in the range
+     */
+    static boolean testWithoutPrefix(VersionRange range, String version) {
+        var dash = version.indexOf('-');
+        if (dash <= 0 || version.substring(0, dash).indexOf('.') < 0 || Version.parse(version.substring(0, dash)).isEmpty()) {
+            return false;
+        }
+        return range.test(version.substring(dash + 1));
     }
 
     /**

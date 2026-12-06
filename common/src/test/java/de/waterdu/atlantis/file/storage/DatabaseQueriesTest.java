@@ -10,8 +10,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.util.List;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 /**
  * Checks the SQL that Database generates, without a database.
@@ -115,17 +117,47 @@ class DatabaseQueriesTest {
 
     /**
      * Checks that a {@code null} field gives a {@code null} value, which is stored as SQL {@code NULL} and not as the
-     * text {@code null}.
+     * text {@code null}, when its column can hold {@code NULL}.
      */
     @Test
-    void aNullFieldGivesANullValue() {
+    void aNullFieldInANullableColumnGivesANullValue() {
         var config = StorageTestConfigs.register(Record.class, "records", new Volatile());
         var record = record();
         record.note = null;
 
-        var values = queries(Record.class).values(config, record, schema(Record.class));
+        var values = queries(Record.class).values(config, record, schema(Record.class), Set.of("note"));
 
         assertThat(values.get(5)).isNull();
+    }
+
+    /**
+     * Checks that a {@code null} field with the JSON encoder gives the text {@code null} when its column cannot hold
+     * {@code NULL}, so that the write does not fail, and the value reads back as {@code null}.
+     */
+    @Test
+    void aNullJsonFieldInANotNullColumnGivesTheTextNull() {
+        var config = StorageTestConfigs.register(Record.class, "records", new Volatile());
+        var record = record();
+        record.tags = null;
+
+        var values = queries(Record.class).values(config, record, schema(Record.class), Set.of());
+
+        assertThat(values.get(7)).isEqualTo("null");
+    }
+
+    /**
+     * Checks that a {@code null} field with another encoder fails the write when its column cannot hold {@code NULL},
+     * with a message that names the field.
+     */
+    @Test
+    void aNullTextFieldInANotNullColumnFailsTheWrite() {
+        var config = StorageTestConfigs.register(Record.class, "records", new Volatile());
+        var record = record();
+        record.note = null;
+
+        assertThatIllegalArgumentException()
+                .isThrownBy(() -> queries(Record.class).values(config, record, schema(Record.class), Set.of()))
+                .withMessageContaining("note");
     }
 
     /**

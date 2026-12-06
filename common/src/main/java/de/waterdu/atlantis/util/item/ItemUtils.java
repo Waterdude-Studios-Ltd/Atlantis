@@ -3,11 +3,13 @@ package de.waterdu.atlantis.util.item;
 import de.waterdu.atlantis.util.entity.EntityUtils;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.java.collection.CollectionUtils;
-import de.waterdu.atlantis.util.java.interfaces.Lazy;
+import de.waterdu.atlantis.util.java.collection.Pair;
 import de.waterdu.atlantis.util.level.LevelPosition;
+import de.waterdu.atlantis.util.server.ServerUtils;
 import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.component.DataComponents;
@@ -35,10 +37,10 @@ import net.minecraft.world.level.block.Block;
 import org.jspecify.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
@@ -49,12 +51,8 @@ import java.util.function.UnaryOperator;
 public final class ItemUtils {
 
     private static final String TAG_TOOLTIP = "tooltip";
-    private static final Map<ResourceLocation, Optional<Item>> ITEMS = new HashMap<>();
-    private static final Lazy<ItemEnchantments> DUMMY_ENCHANTMENT = Lazy.of(() -> {
-        var mutable = new ItemEnchantments.Mutable(ItemEnchantments.EMPTY);
-        mutable.set(Enchantments.INFINITY.holder(), 1);
-        return mutable.toImmutable();
-    });
+    private static final Map<ResourceLocation, Optional<Item>> ITEMS = new ConcurrentHashMap<>();
+    private static volatile @Nullable Pair<RegistryAccess, ItemEnchantments> dummyEnchantment = null;
     private static final CustomModelData NO_CUSTOM_MODEL_DATA = new CustomModelData(-1);
 
     private ItemUtils() {
@@ -491,10 +489,21 @@ public final class ItemUtils {
     }
 
     /**
+     * Gets enchantments with only Infinity I, made from the registries of the running server. They are made again when
+     * the registries change, for example in the next singleplayer world.
+     *
      * @return the enchantments with only Infinity I
      */
     public static ItemEnchantments getDummyEnchantment() {
-        return ItemUtils.DUMMY_ENCHANTMENT.get();
+        var registries = ServerUtils.registryAccess();
+        var current = ItemUtils.dummyEnchantment;
+        if (current == null || current.getA() != registries) {
+            var mutable = new ItemEnchantments.Mutable(ItemEnchantments.EMPTY);
+            mutable.set(Enchantments.INFINITY.holder(), 1);
+            current = Pair.of(registries, mutable.toImmutable());
+            ItemUtils.dummyEnchantment = current;
+        }
+        return current.getB();
     }
 
     /**
@@ -603,13 +612,14 @@ public final class ItemUtils {
 
     /**
      * Changes a copy of the custom data tag of the stack and sets it on the stack. If the stack has no custom data,
-     * it starts from an empty tag.
+     * it starts from an empty tag. If the tag is empty afterward, the custom data component is removed, as vanilla
+     * does, so that the stack still stacks with plain stacks of its item.
      *
      * @param stack the stack to change
      * @param tag changes the custom data tag
      */
     public static void tag(ItemStack stack, Consumer<CompoundTag> tag) {
-        stack.componentScope(DataComponents.CUSTOM_DATA, () -> CustomData.of(new CompoundTag()), data -> data.update(tag));
+        CustomData.update(DataComponents.CUSTOM_DATA, stack, tag);
     }
 
     /**

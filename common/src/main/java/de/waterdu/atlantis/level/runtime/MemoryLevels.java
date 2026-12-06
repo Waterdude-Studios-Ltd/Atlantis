@@ -206,14 +206,14 @@ public final class MemoryLevels {
 
     /**
      * Estimates how many chunks an in-memory level can load: the chunks inside its border, plus the chunks that
-     * players at the border load beyond it.
+     * players at the border load beyond it. Chunks stay loaded up to the view distance plus 2.
      *
      * @param borderSize the diameter of the world border in blocks
      * @param viewDistance the view distance of the server in chunks
      * @return the estimated number of chunks
      */
     static long estimateChunks(double borderSize, int viewDistance) {
-        var side = (long) Math.ceil(borderSize / 16.0) + 2L * viewDistance + 1L;
+        var side = (long) Math.ceil(borderSize / 16.0) + 2L * (viewDistance + 2L) + 1L;
         return side * side;
     }
 

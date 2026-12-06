@@ -11,6 +11,7 @@ import de.waterdu.atlantis.util.java.JsonUtils;
 import de.waterdu.atlantis.util.java.collection.ArrayUtils;
 
 import java.lang.reflect.Type;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -22,11 +23,12 @@ import java.util.Map;
  */
 public final class Formula {
 
-    private final Map<String, Variable> variables = new LinkedHashMap<>();
+    private final List<Line> assignments = new ArrayList<>();
     private final Collection<String> lines;
 
     /**
-     * Creates a formula and parses each line that contains {@code =} into a variable.
+     * Creates a formula and parses each line that contains {@code =} into a variable. A name can be assigned more than
+     * once; each assignment is calculated at its own place.
      *
      * @param lines the lines of the formula
      */
@@ -34,11 +36,9 @@ public final class Formula {
         this.lines = lines;
         for (var segment : lines) {
             segment = segment.replace(" ", "");
-            if (segment.contains("=")) {
-                var equalsSplit = new String[]{segment.substring(0, segment.indexOf("=")), segment.substring(segment.indexOf("=") + 1)};
-                var variable = equalsSplit[0];
-                var formula = equalsSplit[1];
-                this.variables.put(variable, new Variable(formula));
+            var equals = segment.indexOf('=');
+            if (equals >= 0) {
+                this.assignments.add(new Line(segment.substring(0, equals), new Variable(segment.substring(equals + 1))));
             }
         }
     }
@@ -81,22 +81,23 @@ public final class Formula {
     }
 
     /**
-     * Calculates the lines in order. A line can use the default variables, the constants and the results of earlier
-     * lines. Operators apply from left to right, without precedence.
+     * Calculates the lines in order. A line can use the constants, the default variables and the results of earlier
+     * lines. A default variable with the name of a constant, such as {@code e}, replaces the constant. Operators apply
+     * from left to right, without precedence.
      *
-     * @return the default variables, the constants and the result of each line
+     * @param defaultVariables the variables that the lines start with
+     * @return the constants, the default variables and the result of each line
      */
     public Map<String, Double> process(Map<String, Double> defaultVariables) {
-        var variables = new LinkedHashMap<>(defaultVariables);
+        var variables = new LinkedHashMap<String, Double>();
         for (var constant : Constant.values()) {
             for (var representation : constant.representations()) {
                 variables.put(representation, constant.value());
             }
         }
-        for (var entry : this.variables.entrySet()) {
-            var name = String.valueOf(entry.getKey());
-            var value = entry.getValue().calculate(variables);
-            variables.put(name, value);
+        variables.putAll(defaultVariables);
+        for (var line : this.assignments) {
+            variables.put(line.name(), line.variable().calculate(variables));
         }
         return variables;
     }
@@ -116,6 +117,14 @@ public final class Formula {
     public Formula copy() {
         return new Formula(List.copyOf(this.lines));
     }
+
+    /**
+     * Holds one assignment of the formula.
+     *
+     * @param name the name of the variable that the line sets
+     * @param variable the expression of the line
+     */
+    private record Line(String name, Variable variable) {}
 
     /**
      * Converts a {@link Formula} to and from a JSON array of its lines.

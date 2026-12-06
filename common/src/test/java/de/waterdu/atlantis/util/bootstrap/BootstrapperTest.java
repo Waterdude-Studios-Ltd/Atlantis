@@ -53,6 +53,21 @@ class BootstrapperTest {
     }
 
     /**
+     * Checks that entrypoints with the same priority run in the order of their class names, whatever order the scan
+     * reports.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void entrypointsWithTheSamePriorityRunByClassName(TestModLoader loader) {
+        loader.annotated(Bootstrapped.class, TieB.class, TieA.class);
+
+        Bootstrapper.bootstrap(loader);
+
+        assertThat(CALLS).containsExactly("tie.a", "tie.b");
+    }
+
+    /**
      * Checks that a second call to {@link Bootstrapper#bootstrap} does not run the entrypoints again.
      *
      * @param loader the test loader
@@ -146,6 +161,36 @@ class BootstrapperTest {
         @Entrypoint
         static void second() {
             CALLS.add("late.second");
+        }
+    }
+
+    /**
+     * Bootstraps at {@link Bootstrapped.Priority#FIRST}, and sorts before {@link TieB} by name.
+     */
+    @Bootstrapped(Bootstrapped.Priority.FIRST)
+    static final class TieA {
+
+        /**
+         * Adds {@code tie.a} to {@link #CALLS}.
+         */
+        @Entrypoint
+        static void run() {
+            CALLS.add("tie.a");
+        }
+    }
+
+    /**
+     * Bootstraps at {@link Bootstrapped.Priority#FIRST}, and sorts after {@link TieA} by name.
+     */
+    @Bootstrapped(Bootstrapped.Priority.FIRST)
+    static final class TieB {
+
+        /**
+         * Adds {@code tie.b} to {@link #CALLS}.
+         */
+        @Entrypoint
+        static void run() {
+            CALLS.add("tie.b");
         }
     }
 

@@ -66,7 +66,7 @@ class ClickTest {
             "QUICK_MOVE, SHIFT",
             "QUICK_CRAFT, DRAG",
             "SWAP, UNKNOWN",
-            "THROW, UNKNOWN",
+            "THROW, THROW",
             "PICKUP_ALL, UNKNOWN",
     })
     void styleFromClickType(ClickType type, Click.Style expected) {
@@ -78,7 +78,33 @@ class ClickTest {
      */
     @Test
     void styleValuesAndNullEndsWithNull() {
-        assertThat(Click.Style.valuesAndNull()).containsExactly(Click.Style.NORMAL, Click.Style.SHIFT, Click.Style.DRAG, Click.Style.UNKNOWN, null);
+        assertThat(Click.Style.valuesAndNull()).containsExactly(Click.Style.NORMAL, Click.Style.SHIFT, Click.Style.DRAG, Click.Style.UNKNOWN, Click.Style.THROW, null);
+    }
+
+    /**
+     * Checks that the mouse button of a click is read for its click type, so hotbar keys and drop keys are not mouse
+     * buttons, and a left drag is a left click.
+     *
+     * @param dragType the button number that vanilla sends
+     * @param type the vanilla click type
+     * @param expected the expected mouse button
+     */
+    @ParameterizedTest
+    @CsvSource({
+            "0, PICKUP, LEFT",
+            "1, PICKUP, RIGHT",
+            "1, QUICK_MOVE, RIGHT",
+            "2, CLONE, MIDDLE",
+            "1, SWAP, UNKNOWN",
+            "2, SWAP, UNKNOWN",
+            "0, THROW, UNKNOWN",
+            "1, THROW, UNKNOWN",
+            "0, PICKUP_ALL, LEFT",
+            "1, QUICK_CRAFT, LEFT",
+            "5, QUICK_CRAFT, RIGHT",
+    })
+    void buttonFromClickType(int dragType, ClickType type, Click.Button expected) {
+        assertThat(Click.Button.get(dragType, type)).isEqualTo(expected);
     }
 
     /**

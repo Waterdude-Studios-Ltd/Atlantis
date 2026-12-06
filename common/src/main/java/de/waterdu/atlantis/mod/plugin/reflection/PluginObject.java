@@ -20,7 +20,7 @@ public class PluginObject<T> {
         this.instance = instance;
         this.clazz = instance == null
                 ? null
-                : PluginClass.of(instance.getClass().getName(), () -> (Class<T>) instance.getClass());
+                : PluginClass.forClass((Class<T>) instance.getClass());
     }
 
     /**

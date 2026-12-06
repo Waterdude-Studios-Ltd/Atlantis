@@ -1,8 +1,10 @@
 package de.waterdu.atlantis.util.item;
 
 import com.google.gson.JsonObject;
+import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import net.minecraft.core.component.DataComponentMap;
+import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.StringTag;
@@ -10,6 +12,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.Rarity;
 import net.minecraft.world.item.component.Unbreakable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -17,6 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Tests how {@link DataComponentEncoder} encodes data components to NBT and JSON, and decodes them.
  */
 @MinecraftBootstrapped
+@ExtendWith(AtlantisTestEnvironment.class)
 class DataComponentEncoderTest {
 
     /**
@@ -95,5 +99,33 @@ class DataComponentEncoderTest {
     void emptyMapEncodesToEmptyStore() {
         assertThat(DataComponentEncoder.TAG.encode(DataComponentMap.EMPTY).isEmpty()).isTrue();
         assertThat(DataComponentEncoder.JSON.encode(DataComponentMap.EMPTY).size()).isZero();
+    }
+
+    /**
+     * Checks that a patch with a removed default component round-trips through NBT and JSON, and that the removal is
+     * written as {@code !} followed by the ID.
+     */
+    @Test
+    void patchesKeepRemovedComponents() {
+        var patch = DataComponentPatch.builder().set(DataComponents.MAX_STACK_SIZE, 16).remove(DataComponents.FOOD).build();
+
+        var tag = DataComponentEncoder.TAG.encodePatch(patch);
+        var json = DataComponentEncoder.JSON.encodePatch(patch);
+
+        assertThat(tag.contains("!minecraft:food")).isTrue();
+        assertThat(DataComponentEncoder.TAG.decodePatch(tag)).isEqualTo(patch);
+        assertThat(DataComponentEncoder.JSON.decodePatch(json)).isEqualTo(patch);
+    }
+
+    /**
+     * Checks that a store of a full component map, as older versions wrote, decodes to a patch that sets each
+     * component.
+     */
+    @Test
+    void fullMapsDecodeAsPatches() {
+        var patch = DataComponentEncoder.TAG.decodePatch(DataComponentEncoder.TAG.encode(components()));
+
+        assertThat(patch.get(DataComponents.MAX_STACK_SIZE).orElse(null)).isEqualTo(16);
+        assertThat(patch.get(DataComponents.DAMAGE).orElse(null)).isEqualTo(3);
     }
 }

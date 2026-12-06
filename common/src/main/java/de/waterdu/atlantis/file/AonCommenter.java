@@ -1,8 +1,10 @@
 package de.waterdu.atlantis.file;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.Lists;
 import com.google.common.collect.Sets;
 import de.waterdu.atlantis.file.datatypes.Configuration;
+import de.waterdu.atlantis.trident.TineContext;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.text.TextUtils;
 
@@ -33,6 +35,17 @@ public final class AonCommenter {
     }
 
     /**
+     * Checks if the comments of the type are cached, or the type is cached as having no comments.
+     *
+     * @param type the configuration type
+     * @return {@code true} if the type is in a cache
+     */
+    @VisibleForTesting
+    static boolean isCached(Class<? extends Configuration> type) {
+        return AonCommenter.INFO_MAP.containsKey(type) || AonCommenter.NOT_COMMENTED.contains(type);
+    }
+
+    /**
      * Converts JSON to Atlantis Object Notation and adds the {@link AonComment} comments of the type.
      * Returns the JSON unchanged if the config is not AON or the type has no {@link AonComment}.
      */
@@ -51,11 +64,15 @@ public final class AonCommenter {
         } else {
             var root = type.getAnnotation(AonComment.class);
             if (root == null) {
-                AonCommenter.NOT_COMMENTED.add(type);
+                if (AonCommenter.NOT_COMMENTED.add(type)) {
+                    TineContext.recordForOwnerOf(type, () -> AonCommenter.NOT_COMMENTED.remove(type));
+                }
                 return json;
             }
             info = new Info(root, type);
-            AonCommenter.INFO_MAP.put(type, info);
+            if (AonCommenter.INFO_MAP.put(type, info) == null) {
+                TineContext.recordForOwnerOf(type, () -> AonCommenter.INFO_MAP.remove(type));
+            }
         }
         return info.comment(json);
     }
@@ -68,6 +85,7 @@ public final class AonCommenter {
         if (!config.isAON()) {
             return json;
         }
+        json = AonCommenter.stripLeading(json);
         if (AonCommenter.NOT_COMMENTED.contains(type)) {
             return json;
         }
@@ -96,6 +114,21 @@ public final class AonCommenter {
         }
         builder.append("}");
         return builder.toString();
+    }
+
+    /**
+     * Removes a byte order mark and whitespace from the start of the text. Some editors save UTF-8 files with a byte
+     * order mark, which {@link String#trim()} does not remove.
+     *
+     * @param text the text of a file
+     * @return the text without a leading byte order mark or whitespace
+     */
+    private static String stripLeading(String text) {
+        var start = 0;
+        while (start < text.length() && (text.charAt(start) == '\uFEFF' || Character.isWhitespace(text.charAt(start)))) {
+            start++;
+        }
+        return text.substring(start);
     }
 
     /**

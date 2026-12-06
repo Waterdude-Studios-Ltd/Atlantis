@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.trident;
 
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
@@ -19,8 +20,12 @@ import org.jspecify.annotations.Nullable;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
 /**
@@ -39,7 +44,19 @@ public final class TridentCommand {
      */
     public static final int PERMISSION_LEVEL = 4;
 
+    /**
+     * The number of changes whose results {@code /atlantis trident result} keeps.
+     */
+    public static final int KEPT_CHANGES = 64;
+
     private static final String FORCE = "--force";
+    private static final AtomicInteger NEXT_CHANGE = new AtomicInteger(1);
+    private static final Map<Integer, Change> CHANGES = Collections.synchronizedMap(new LinkedHashMap<>() {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<Integer, Change> eldest) {
+            return this.size() > KEPT_CHANGES;
+        }
+    });
     private static final String HOTSWAP_OFF = "Hotswap is off. Set 'tridentHotswapEnabled' to true in atlantis.aon, or start the server with -Datlantis.trident.hotswap.enabled=true.";
 
     private TridentCommand() {
@@ -48,8 +65,10 @@ public final class TridentCommand {
 
     /**
      * Builds the {@code trident} literal with its {@code status}, {@code list}, {@code hotswap}, {@code reinit},
-     * {@code reload}, {@code load}, {@code unload} and {@code gc} subcommands. Hotswap, reload, load and unload need
-     * {@link Settings#isTridentHotswapEnabled()}. Reinitialize is always allowed.
+     * {@code reload}, {@code load}, {@code unload}, {@code result} and {@code gc} subcommands. Hotswap, reload, load
+     * and unload need {@link Settings#isTridentHotswapEnabled()}. Reinitialize is always allowed. Each change gets a
+     * number, and {@code result <number>} shows its outcome, so that a source that cannot get later messages, such as
+     * RCON, can read it.
      *
      * @return the literal to add to {@code /atlantis}
      */
@@ -84,6 +103,10 @@ public final class TridentCommand {
         trident.then(Commands.literal("unload")
                 .then(Commands.argument("id", StringArgumentType.word()).suggests(TridentCommand.tineIds())
                         .executes(context -> TridentCommand.gated(context, "unload", () -> TineReloader.unload(TridentCommand.id(context))))));
+
+        trident.then(Commands.literal("result")
+                .then(Commands.argument("change", IntegerArgumentType.integer(1))
+                        .executes(TridentCommand::result)));
 
         trident.then(Commands.literal("gc").executes(TridentCommand::gc));
 
@@ -173,7 +196,7 @@ public final class TridentCommand {
      * Loads a jar from the Tine directory. The file must be a jar directly in {@code <configDir>/atlantis/trident}.
      *
      * @param context the command context
-     * @return {@code 1} if the load started, else {@code -1}
+     * @return the change number if the load started, else {@code -1}
      */
     private static int load(CommandContext<CommandSourceStack> context) {
         var name = StringArgumentType.getString(context, "file").trim();
@@ -216,7 +239,7 @@ public final class TridentCommand {
      * @param context the command context
      * @param name the name of the change
      * @param change starts the change
-     * @return {@code 1} if the change started, else {@code -1}
+     * @return the change number if the change started, else {@code -1}
      */
     private static int gated(CommandContext<CommandSourceStack> context, String name, Supplier<CompletableFuture<TineReloader.Result>> change) {
         if (!Settings.get().isTridentHotswapEnabled()) {
@@ -227,17 +250,21 @@ public final class TridentCommand {
     }
 
     /**
-     * Starts a change, and sends its messages to the source on the server thread when it completes.
+     * Starts a change with a new change number, and sends its messages to the source on the server thread when it
+     * completes. The number is in the first message, and {@code /atlantis trident result <number>} shows the outcome
+     * later.
      *
      * @param context the command context
      * @param name the name of the change
      * @param change starts the change
-     * @return {@code 1}
+     * @return the change number
      */
     private static int run(CommandContext<CommandSourceStack> context, String name, Supplier<CompletableFuture<TineReloader.Result>> change) {
         var source = context.getSource();
         var server = source.getServer();
-        TridentCommand.send(source, ChatFormatting.GRAY + "Running " + ChatFormatting.WHITE + name + ChatFormatting.GRAY + "...");
+        var number = NEXT_CHANGE.getAndIncrement();
+        TridentCommand.send(source, ChatFormatting.GRAY + "Running " + ChatFormatting.WHITE + name + ChatFormatting.GRAY
+                + " as change " + ChatFormatting.WHITE + "#" + number + ChatFormatting.GRAY + ".");
 
         CompletableFuture<TineReloader.Result> future;
         try {
@@ -245,12 +272,46 @@ public final class TridentCommand {
         } catch (RuntimeException e) {
             future = CompletableFuture.failedFuture(e);
         }
+        CHANGES.put(number, new Change(name, future));
         future.whenComplete((result, err) -> server.execute(() -> TridentCommand.report(source, name, result, err)));
-        return 1;
+        return number;
     }
 
     /**
-     * Sends the result of a change to the source.
+     * Sends the state of a change to the source: that it is still running, or its outcome as {@link #report} sends it,
+     * after a line that tells if it finished or failed.
+     *
+     * @param context the command context
+     * @return {@code 1} if the change finished, {@code 0} if it is still running, else {@code -1}
+     */
+    private static int result(CommandContext<CommandSourceStack> context) {
+        var source = context.getSource();
+        var number = IntegerArgumentType.getInteger(context, "change");
+        var change = CHANGES.get(number);
+        if (change == null) {
+            TridentCommand.send(source, ChatFormatting.RED + "Change #" + number + " is unknown!");
+            return -1;
+        }
+        var future = change.future();
+        if (!future.isDone()) {
+            TridentCommand.send(source, ChatFormatting.GRAY + "Change " + ChatFormatting.WHITE + "#" + number + ChatFormatting.GRAY
+                    + " (" + ChatFormatting.WHITE + change.name() + ChatFormatting.GRAY + ") is still running.");
+            return 0;
+        }
+        var outcome = future.handle((result, err) -> new Outcome(result, err)).join();
+        var success = outcome.err() == null && outcome.result() != null && outcome.result().success();
+        if (success) {
+            TridentCommand.send(source, ChatFormatting.GREEN + "Change #" + number + " (" + change.name() + ") finished.");
+        } else {
+            TridentCommand.send(source, ChatFormatting.RED + "Change #" + number + " (" + change.name() + ") failed!");
+        }
+        TridentCommand.report(source, change.name(), outcome.result(), outcome.err());
+        return success ? 1 : -1;
+    }
+
+    /**
+     * Sends the result of a change to the source. The last message, which is the outcome, is the colored headline,
+     * and the steps before it follow as bullets.
      *
      * @param source the source that started the change
      * @param name the name of the change
@@ -272,14 +333,10 @@ public final class TridentCommand {
             TridentCommand.send(source, color + (result.success() ? "Finished " : "Failed to ") + name + ".");
             return;
         }
-        var first = true;
-        for (var message : result.messages()) {
-            if (first) {
-                TridentCommand.send(source, color + message);
-                first = false;
-            } else {
-                MessageUtils.send(ChatFormatting.GRAY + " - " + ChatFormatting.WHITE + message, source);
-            }
+        var messages = result.messages();
+        TridentCommand.send(source, color + messages.getLast());
+        for (var message : messages.subList(0, messages.size() - 1)) {
+            MessageUtils.send(ChatFormatting.GRAY + " - " + ChatFormatting.WHITE + message, source);
         }
     }
 
@@ -347,6 +404,24 @@ public final class TridentCommand {
      */
     private static void send(CommandSourceStack source, String message) {
         MessageUtils.send(AtlantisCommand.PREFIX.compile().append(message), source);
+    }
+
+    /**
+     * A change that {@code /atlantis trident result} can show.
+     *
+     * @param name the name of the change
+     * @param future completes with the result of the change
+     */
+    private record Change(String name, CompletableFuture<TineReloader.Result> future) {
+    }
+
+    /**
+     * The outcome of a completed change.
+     *
+     * @param result the result, or {@code null} if the change failed with an exception
+     * @param err the exception, or {@code null}
+     */
+    private record Outcome(TineReloader.@Nullable Result result, @Nullable Throwable err) {
     }
 
     /**

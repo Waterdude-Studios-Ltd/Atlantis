@@ -110,6 +110,27 @@ class TaskTest {
     }
 
     /**
+     * Checks that a repeating task keeps repeating after a run throws.
+     *
+     * @throws InterruptedException if the wait is interrupted
+     */
+    @Test
+    void aRepeatingTaskThatThrowsKeepsRepeating() throws InterruptedException {
+        var latch = new CountDownLatch(3);
+
+        var task = Task.builder("throwing").executor(this.pool).repeating().milliseconds(5).task(it -> {
+            latch.countDown();
+            throw new IllegalStateException("expected by the test");
+        }).schedule();
+
+        try {
+            assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
+        } finally {
+            task.cancel();
+        }
+    }
+
+    /**
      * Checks that a scheduled task does not run if it is cancelled before its delay ends.
      */
     @Test

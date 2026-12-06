@@ -122,4 +122,33 @@ class TineOwnershipTest {
             return () -> {};
         }
     }
+
+    /**
+     * Checks that a class name that two Tines have belongs to neither, and that each keeps it when the other is
+     * unregistered.
+     */
+    @Test
+    void aSharedClassNameBelongsToNoTine() {
+        TineOwnership.register("first", List.of("shaded.Library", "first.Main"));
+        TineOwnership.register("second", List.of("shaded.Library", "second.Main"));
+
+        assertThat(TineOwnership.ownerOf("shaded.Library")).isEmpty();
+        assertThat(TineOwnership.ownerOf("first.Main")).contains("first");
+
+        TineOwnership.unregister("second");
+
+        assertThat(TineOwnership.ownerOf("shaded.Library")).contains("first");
+        assertThat(TineOwnership.classesOf("first")).containsExactlyInAnyOrder("shaded.Library", "first.Main");
+    }
+
+    /**
+     * Checks that inside {@link TineOwnership#runUnowned} there is no calling Tine, even inside {@code runAs}.
+     */
+    @Test
+    void runUnownedHasNoCaller() {
+        var inside = TineOwnership.runAs("first", () -> TineOwnership.runUnowned(TineOwnership::callerTine));
+
+        assertThat(inside).isEmpty();
+        assertThat(TineOwnership.runAs("first", TineOwnership::callerTine)).contains("first");
+    }
 }

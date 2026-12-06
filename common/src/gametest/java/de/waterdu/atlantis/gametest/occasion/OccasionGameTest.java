@@ -3,9 +3,15 @@ package de.waterdu.atlantis.gametest.occasion;
 import com.mojang.authlib.GameProfile;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.gametest.GameTestPlayers;
+import de.waterdu.atlantis.mod.Mods;
+import de.waterdu.atlantis.mod.impl.common.event.entity.PlayerEventPayload;
+import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
+import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.occasion.Moment;
 import de.waterdu.atlantis.occasion.Occasion;
 import de.waterdu.atlantis.occasion.OccasionManager;
+import de.waterdu.atlantis.trident.TineContext;
+import de.waterdu.atlantis.trident.TineOwnership;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.level.ConfigurableLevel;
 import de.waterdu.atlantis.util.level.LevelPosition;
@@ -333,6 +339,111 @@ public final class OccasionGameTest {
         } finally {
             GameTestPlayers.logOut(rejoined);
         }
+        helper.succeed();
+    }
+
+    /**
+     * Checks that an occasion's {@code LOG_IN} handler runs once for each login of a member.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void aLoginHandlerRunsOncePerLogin(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var logins = new AtomicInteger();
+        var occasion = Occasion.builder()
+                .recoveryPosition(position(helper, new BlockPos(1, 2, 1)))
+                .eventHandler(UEvent.LOG_IN, (event, handler) -> logins.incrementAndGet(), PlayerEventPayload::player)
+                .newMoment().build()
+                .build();
+        occasion.addMembers(player);
+
+        Mods.modLoader().event(UEvent.LOG_IN).emit(new PlayerEventPayload.LogIn(player));
+
+        helper.assertValueEqual(logins.get(), 1, "LOG_IN handler calls");
+        occasion.complete();
+        helper.succeed();
+    }
+
+    /**
+     * Checks that leaving one occasion keeps the record of a second occasion of the player.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void leavingOneOccasionKeepsTheOther(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var reference = PlayerReference.get(player);
+        var first = Occasion.builder().recoveryPosition(position(helper, new BlockPos(1, 2, 1))).newMoment().build().build();
+        var second = Occasion.builder().recoveryPosition(position(helper, new BlockPos(1, 2, 1))).newMoment().build().build();
+        first.addMembers(player);
+        second.addMembers(player);
+
+        first.removeMember(player);
+
+        helper.assertTrue(OccasionManager.getFor(reference) == second, "the record of the second occasion was lost");
+        second.complete();
+        first.complete();
+        helper.succeed();
+    }
+
+    /**
+     * Checks that inserting a moment before the current moment of a running occasion keeps the current moment.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void insertingAMomentKeepsTheCurrentMoment(GameTestHelper helper) {
+        var occasion = Occasion.builder().newMoment().build().newMoment().build().build();
+        occasion.incrementMoment();
+        var current = occasion.currentMoment();
+
+        occasion.addMoment(0, Moment.create(occasion));
+
+        helper.assertTrue(occasion.currentMoment() == current, "the current moment changed");
+        occasion.complete();
+        helper.succeed();
+    }
+
+    /**
+     * Checks that going back to a moment starts it again with a tick count of 0.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void goingBackToAMomentStartsItAgain(GameTestHelper helper) {
+        var occasion = Occasion.builder().newMoment().duration(5).build().newMoment().build().build();
+        var first = occasion.moment(0);
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(first.currentTick() > 5, "the first moment did not tick"))
+                .thenExecute(() -> {
+                    occasion.gotoMoment(1);
+                    occasion.gotoMoment(0);
+                    helper.assertValueEqual(first.currentTick(), 0L, "tick of the moment after going back to it");
+                    helper.assertFalse(first.exceededDuration(), "the moment is over at once");
+                    occasion.complete();
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Checks that the teardown of the Tine that built an occasion stops the occasion, and that the event forwarder it
+     * added belongs to no Tine.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void aTineTeardownStopsItsOccasionsOnly(GameTestHelper helper) {
+        var tine = "occasion_tine_" + UUID.randomUUID().toString().substring(0, 8);
+        var occasion = TineOwnership.runAs(tine, () -> Occasion.builder()
+                .eventHandler(UEvent.SERVER_TICK_PRE, (event, handler) -> {}, null)
+                .newMoment().build()
+                .build());
+
+        helper.assertValueEqual(ListenerEvent.countAllOwnedBy(tine), 0, "listeners owned by the Tine");
+        TineContext.detach(tine).ifPresent(TineContext::teardown);
+
+        helper.assertTrue(OccasionManager.getFor(occasion.uuid()) == null, "the occasion of the Tine still runs");
         helper.succeed();
     }
 

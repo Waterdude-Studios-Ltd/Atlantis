@@ -47,4 +47,21 @@ class LayoutTest {
         assertThat(secondLayout.action(Layout.ActionKey.NEXT_PAGE)).isSameAs(second);
         assertThat(secondLayout.action(Layout.ActionKey.CLOSE_PAGE)).as("default action").isNotNull();
     }
+
+    /**
+     * Checks that a default action replaces the default action with the same key, so the winner does not depend on
+     * the order of a set.
+     */
+    @Test
+    void aDefaultActionReplacesTheOneWithItsKey() {
+        java.util.function.BiConsumer<Page, Click> custom = (page, click) -> {};
+        Layout.addDefaultAction(Layout.ActionKey.CLOSE_PAGE, true, custom);
+        try {
+            var layout = Layout.<Page>of(3, "title").withActions();
+
+            assertThat(layout.action(Layout.ActionKey.CLOSE_PAGE).sync()).isTrue();
+        } finally {
+            Layout.addDefaultAction(Layout.ActionKey.CLOSE_PAGE, false, (page, click) -> click.closePage());
+        }
+    }
 }

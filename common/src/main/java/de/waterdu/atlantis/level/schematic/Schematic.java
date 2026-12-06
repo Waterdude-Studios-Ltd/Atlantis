@@ -9,6 +9,7 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
 import org.joml.Vector3i;
@@ -25,7 +26,9 @@ import java.util.concurrent.TimeUnit;
 // WorldEdit's repository: https://github.com/EngineHub/WorldEdit/
 
 /**
- * Holds a Sponge schematic that is read from NBT, and places its blocks in a level.
+ * Holds a Sponge schematic of version 1, 2 or 3 that is read from NBT, and places its blocks in a level. Block states
+ * and block entities of schematics from older game versions are updated with the DataFixer of Minecraft. The block
+ * data is checked when the schematic is read, so a corrupt file fails to load instead of placing in part.
  */
 public class Schematic {
 
@@ -40,13 +43,18 @@ public class Schematic {
     private static final String BLOCK_DATA_TAG = "BlockData";
     private static final String BLOCK_ENTITIES_TAG = "BlockEntities";
     private static final String OFFSETS_TAG = "Offset";
+    private static final String SCHEMATIC_TAG = "Schematic";
+    private static final String BLOCKS_TAG = "Blocks";
+    private static final String DATA_TAG = "Data";
+    private static final String TILE_ENTITIES_TAG = "TileEntities";
+    private static final int V1_DATA_VERSION = 1631;
 
     private final String name;
 
     private final int paletteMax;
     private final Map<Integer, SchematicBlock> palette = new Int2ObjectOpenHashMap<>();
 
-    private byte[] blockData;
+    private int[] indices;
     private final Map<BlockPos, SchematicBlockEntity> blockEntities = new Object2ObjectOpenHashMap<>();
 
     private final Vector3i dimensions;
@@ -59,35 +67,110 @@ public class Schematic {
     private final Map<BlockPos, Pair<SchematicBlock, SchematicBlockEntity>> preparedSchematic = new LinkedHashMap<>();
 
     /**
-     * Reads the palette, block data, block entities, dimensions, offsets and metadata from the tag.
+     * Reads a schematic of any supported version from the root tag of its file, and checks its block data.
      *
      * @param name the id of the schematic
      * @param schematicTag the root tag of the schematic file
+     * @return the schematic
+     * @throws IllegalArgumentException if the version is not supported or the block data is corrupt
+     */
+    public static Schematic read(String name, CompoundTag schematicTag) {
+        return new Schematic(name, schematicTag);
+    }
+
+    /**
+     * Reads the palette, block data, block entities, dimensions, offsets and metadata from the tag. Version 3 keeps
+     * them in a {@code Schematic} compound, with the blocks in a {@code Blocks} compound. Version 1 has no data
+     * version and is read as 1.13.2. The block data is decoded once to check it.
+     *
+     * @param name the id of the schematic
+     * @param schematicTag the root tag of the schematic file
+     * @throws IllegalArgumentException if the version is not supported or the block data is corrupt
      */
     protected Schematic(String name, CompoundTag schematicTag) {
         this.name = name;
-        this.paletteMax = schematicTag.getInt(PALETTE_MAX_TAG);
-        var paletteTag = schematicTag.getCompound(PALETTE_TAG);
-        for (var paletteKey : paletteTag.getAllKeys()) {
-            this.palette.put(paletteTag.getInt(paletteKey), new SchematicBlock(name, paletteKey));
+        var tag = schematicTag.contains(SCHEMATIC_TAG, Tag.TAG_COMPOUND) ? schematicTag.getCompound(SCHEMATIC_TAG) : schematicTag;
+        var declared = tag.getInt(VERSION_TAG);
+        this.version = declared == 0 && tag.contains(PALETTE_TAG, Tag.TAG_COMPOUND) ? 2 : declared;
+        this.dataVersion = tag.contains(DATA_VERSION_TAG) ? tag.getInt(DATA_VERSION_TAG) : V1_DATA_VERSION;
+
+        CompoundTag paletteTag;
+        byte[] blockData;
+        ListTag entityTags;
+        if (this.version == 3) {
+            var blocks = tag.getCompound(BLOCKS_TAG);
+            paletteTag = blocks.getCompound(PALETTE_TAG);
+            blockData = blocks.getByteArray(DATA_TAG);
+            entityTags = blocks.getList(BLOCK_ENTITIES_TAG, Tag.TAG_COMPOUND);
+        } else if (this.version == 1 || this.version == 2) {
+            paletteTag = tag.getCompound(PALETTE_TAG);
+            blockData = tag.getByteArray(BLOCK_DATA_TAG);
+            entityTags = tag.getList(this.version == 1 ? TILE_ENTITIES_TAG : BLOCK_ENTITIES_TAG, Tag.TAG_COMPOUND);
+        } else {
+            throw new IllegalArgumentException("Schematic " + name + " has the version " + declared + ", only Sponge versions 1 to 3 are supported");
         }
-        this.blockData = schematicTag.getByteArray(BLOCK_DATA_TAG);
-        for (var blockEntityTag : schematicTag.getList(BLOCK_ENTITIES_TAG, Tag.TAG_COMPOUND)) {
-            var blockEntity = SchematicBlockEntity.fromTag(name, (CompoundTag) blockEntityTag);
+
+        for (var paletteKey : paletteTag.getAllKeys()) {
+            this.palette.put(paletteTag.getInt(paletteKey), new SchematicBlock(name, SchematicFixer.fixBlockState(paletteKey, this.dataVersion)));
+        }
+        this.paletteMax = tag.contains(PALETTE_MAX_TAG) ? tag.getInt(PALETTE_MAX_TAG) : this.palette.size();
+        for (var blockEntityTag : entityTags) {
+            var blockEntity = SchematicBlockEntity.fromTag(name, (CompoundTag) blockEntityTag, this.version == 3, this.dataVersion);
             if (blockEntity != null) {
                 this.blockEntities.put(blockEntity.position(), blockEntity);
             }
         }
-        this.dimensions = new Vector3i(schematicTag.getShort(WIDTH_TAG), schematicTag.getShort(HEIGHT_TAG), schematicTag.getShort(LENGTH_TAG));
-        var offsetsData = schematicTag.getIntArray(OFFSETS_TAG);
+        this.dimensions = new Vector3i(tag.getShort(WIDTH_TAG) & 0xFFFF, tag.getShort(HEIGHT_TAG) & 0xFFFF, tag.getShort(LENGTH_TAG) & 0xFFFF);
+        var offsetsData = tag.getIntArray(OFFSETS_TAG);
         if (offsetsData.length == 3) {
             this.offsets = new Vector3i(offsetsData[0], offsetsData[1], offsetsData[2]);
         } else {
             this.offsets = new Vector3i(0, 0, 0);
         }
-        this.version = schematicTag.getInt(VERSION_TAG);
-        this.dataVersion = schematicTag.getInt(DATA_VERSION_TAG);
-        this.metadata = schematicTag.getCompound(METADATA_TAG);
+        this.metadata = tag.getCompound(METADATA_TAG);
+        this.indices = this.decode(blockData);
+    }
+
+    /**
+     * Decodes the varint block data into one palette index for each position, and checks it: it must hold exactly one
+     * index for each block of the dimensions, and each index must be in the palette.
+     *
+     * @param blockData the encoded block data
+     * @return the palette index of each position, in the order of the file
+     * @throws IllegalArgumentException if the block data is corrupt
+     */
+    private int[] decode(byte[] blockData) {
+        var size = (long) this.dimensions.x() * this.dimensions.y() * this.dimensions.z();
+        if (size > Integer.MAX_VALUE) {
+            throw new IllegalArgumentException("Corrupt schematic " + this.name + ": it is too large");
+        }
+        var result = new int[(int) size];
+        var index = 0;
+        var i = 0;
+        while (i < blockData.length) {
+            var value = 0;
+            var length = 0;
+            while (true) {
+                if (i >= blockData.length || length > 4) {
+                    throw new IllegalArgumentException("Corrupt schematic " + this.name + ": a block index is cut off or too long");
+                }
+                value |= (blockData[i] & 127) << (length++ * 7);
+                if ((blockData[i++] & 128) != 128) {
+                    break;
+                }
+            }
+            if (index >= result.length) {
+                throw new IllegalArgumentException("Corrupt schematic " + this.name + ": it has more blocks than its size of " + this.dimensions.x() + "x" + this.dimensions.y() + "x" + this.dimensions.z());
+            }
+            if (!this.palette.containsKey(value)) {
+                throw new IllegalArgumentException("Corrupt schematic " + this.name + ": block index " + value + " is not in the palette");
+            }
+            result[index++] = value;
+        }
+        if (index != result.length) {
+            throw new IllegalArgumentException("Corrupt schematic " + this.name + ": it has " + index + " blocks, but its size needs " + result.length);
+        }
+        return result;
     }
 
     /**
@@ -108,40 +191,18 @@ public class Schematic {
     }
 
     /**
-     * Decodes the block data into the list of blocks to place. The place methods call this when needed.
-     * Throws {@link IllegalArgumentException} when the block data is corrupt.
+     * Turns the decoded block data into the list of blocks to place. The place methods call this when needed. The
+     * block data was checked when the schematic was read, so this does not fail.
      */
-    public void prepare() throws IllegalArgumentException {
-        var index = 0;
-        var i = 0;
-        int value;
-        int intLen;
-
+    public void prepare() {
         var width = this.dimensions.x();
         var length = this.dimensions.z();
-
-        while (i < this.blockData.length) {
-            value = 0;
-            intLen = 0;
-
-            while (true) {
-                value |= (this.blockData[i] & 127) << (intLen++ * 7);
-                if (intLen > 5) {
-                    throw new IllegalArgumentException("Corrupt schematic: " + this.name);
-                }
-                if ((this.blockData[i] & 128) != 128) {
-                    i++;
-                    break;
-                }
-                i++;
-            }
+        for (var index = 0; index < this.indices.length; index++) {
             var y = index / (width * length);
             var z = (index % (width * length)) / width;
             var x = (index % (width * length)) % width;
-            var state = this.palette.get(value);
             var pos = new BlockPos(x, y, z);
-            this.preparedSchematic.put(pos, Pair.of(state, this.blockEntities.get(pos)));
-            index++;
+            this.preparedSchematic.put(pos, Pair.of(this.palette.get(this.indices[index]), this.blockEntities.get(pos)));
         }
     }
 
@@ -152,7 +213,7 @@ public class Schematic {
     public void clean() {
         this.palette.clear();
         this.blockEntities.clear();
-        this.blockData = new byte[0];
+        this.indices = new int[0];
         this.metadata = null;
     }
 
@@ -214,7 +275,8 @@ public class Schematic {
     }
 
     /**
-     * Places the blocks in steps on the server thread. Each step places {@code blocksPerStep} blocks.
+     * Places the blocks in steps on the server thread. Each step places {@code blocksPerStep} blocks, at least one,
+     * and the steps are at least one tick apart. The placement stops if the level is removed.
      *
      * @param level the level to place the blocks in
      * @param origin the lowest corner of the schematic, before the offset
@@ -222,20 +284,24 @@ public class Schematic {
      * @param blocksPerStep the number of blocks to place in each step
      * @param ticksPerStep the delay between steps, in ticks
      * @param applyOffset adds {@link #offset()} to the origin
-     * @return a future that completes on the server thread after the last block is placed. The history is also added to
-     *     {@link Schematics}.
+     * @return a future that completes on the server thread after the last block is placed, or fails if the level is
+     *     removed or a step throws. The history is added to {@link Schematics} only after the last block.
      */
     public CompletableFuture<SchematicHistory> placeAsync(ServerLevel level, BlockPos origin, boolean ignoreAir, int blocksPerStep, int ticksPerStep, boolean applyOffset) {
         var start = this.applyOffset(origin, applyOffset);
         var future = new CompletableFuture<SchematicHistory>();
         var history = new SchematicHistory(level);
         this.tryPrepare();
-        var millisPerStep = 50 * ticksPerStep;
+        var stepSize = Math.max(1, blocksPerStep);
+        var millisPerStep = 50L * Math.max(1, ticksPerStep);
         Concurrency.async(() -> {
             var queue = new ConcurrentLinkedQueue<>(this.preparedSchematic.entrySet());
             Atlantis.THREAD_POOL.repeatUntilComplete(() -> {
+                if (future.isDone()) {
+                    return true;
+                }
                 var toPlace = new ArrayList<Map.Entry<BlockPos, Pair<SchematicBlock, SchematicBlockEntity>>>();
-                for (var i = 0; i < blocksPerStep; i++) {
+                for (var i = 0; i < stepSize; i++) {
                     var entry = queue.poll();
                     if (entry != null) {
                         toPlace.add(entry);
@@ -243,12 +309,20 @@ public class Schematic {
                 }
                 var done = queue.isEmpty();
                 Concurrency.sync(() -> {
-                    for (var entry : toPlace) {
-                        this.placeMapEntry(level, start, entry, ignoreAir, history);
-                    }
-                    if (done) {
-                        Schematics.offerHistory(history);
-                        future.complete(history);
+                    try {
+                        if (level.getServer().getLevel(level.dimension()) != level) {
+                            future.completeExceptionally(new IllegalStateException("The level " + level.dimension().location() + " was removed while schematic " + this.name + " was placed"));
+                            return;
+                        }
+                        for (var entry : toPlace) {
+                            this.placeMapEntry(level, start, entry, ignoreAir, history);
+                        }
+                        if (done) {
+                            Schematics.offerHistory(history);
+                            future.complete(history);
+                        }
+                    } catch (RuntimeException e) {
+                        future.completeExceptionally(e);
                     }
                 });
                 return done;
@@ -326,18 +400,13 @@ public class Schematic {
     }
 
     /**
-     * Calls {@link #prepare()} if no blocks are prepared yet, then {@link #clean()} if the settings enable it. Logs an
-     * error if the block data is corrupt.
+     * Calls {@link #prepare()} if no blocks are prepared yet, then {@link #clean()} if the settings enable it.
      */
     private void tryPrepare() {
         if (this.preparedSchematic.isEmpty()) {
-            try {
-                this.prepare();
-                if (Settings.get().isCleanSchematicsAfterPrepare()) {
-                    this.clean();
-                }
-            } catch (IllegalArgumentException e) {
-                AtlantisLogger.error("Failed to prepare schematic: " + this.name);
+            this.prepare();
+            if (Settings.get().isCleanSchematicsAfterPrepare()) {
+                this.clean();
             }
         }
     }

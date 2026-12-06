@@ -12,14 +12,18 @@ import java.net.URISyntaxException;
 import java.net.URL;
 import java.net.URLConnection;
 import java.net.URLStreamHandler;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -192,6 +196,23 @@ public final class TineSource {
     }
 
     /**
+     * Reads every entry whose name starts with the prefix, such as every file under {@code data/example/}.
+     *
+     * @param prefix the start of the entry names, with {@code /} as separator
+     * @return the bytes of each entry, by entry name, sorted by name
+     */
+    public Map<String, byte[]> entriesUnder(String prefix) {
+        var normalized = TineSource.normalize(prefix);
+        var result = new TreeMap<String, byte[]>();
+        for (var name : this.entries()) {
+            if (name.startsWith(normalized)) {
+                this.read(name).ifPresent(bytes -> result.put(name, bytes));
+            }
+        }
+        return result;
+    }
+
+    /**
      * Gets the URLs of an entry in every root that has it.
      *
      * @param entry the name of the entry, with {@code /} as separator
@@ -276,7 +297,8 @@ public final class TineSource {
 
     /**
      * Makes the directory hold exactly the entries of the source. It writes only the files whose bytes changed, and
-     * deletes the files that the source does not have.
+     * deletes the files that the source does not have. Each file is written to a temporary file and then moved into
+     * place, so that a class loader never reads a partial file.
      *
      * @param directory the directory to write to. It is created if it does not exist.
      * @throws UncheckedIOException if a file operation fails
@@ -285,27 +307,131 @@ public final class TineSource {
         try {
             Files.createDirectories(directory);
             var entries = this.entries();
+            TineSource.requireDistinctFileNames(directory, entries);
             var existing = TineSource.listFiles(directory);
             for (var name : existing) {
                 if (!entries.contains(name)) {
-                    Files.delete(directory.resolve(name));
+                    Files.delete(TineSource.resolveContained(directory, name));
                 }
             }
 
             for (var name : entries) {
                 var bytes = this.read(name).orElseThrow();
-                var file = directory.resolve(name);
+                var file = TineSource.resolveContained(directory, name);
                 if (existing.contains(name) && Files.size(file) == bytes.length && Arrays.equals(Files.readAllBytes(file), bytes)) {
                     continue;
                 }
-                Files.createDirectories(file.getParent());
-                Files.write(file, bytes);
+                TineSource.writeAtomically(file, bytes);
             }
 
             TineSource.deleteEmptyDirectories(directory);
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to write the Tine to " + directory, e);
         }
+    }
+
+    /**
+     * Checks that entries whose names differ only in case can be separate files in the directory. On a file system
+     * that ignores case, such as NTFS or the default APFS, they would overwrite each other.
+     *
+     * @param directory the directory to write to
+     * @param entries the names of the entries
+     * @throws IOException if the file system ignores case and two entries differ only in case
+     */
+    private static void requireDistinctFileNames(Path directory, Set<String> entries) throws IOException {
+        var seen = new HashMap<String, String>();
+        var collisions = new ArrayList<String>();
+        for (var name : entries) {
+            var other = seen.putIfAbsent(name.toLowerCase(Locale.ROOT), name);
+            if (other != null) {
+                collisions.add(other + " and " + name);
+            }
+        }
+        if (collisions.isEmpty() || !TineSource.ignoresCase(directory)) {
+            return;
+        }
+        throw new IOException("The file system of " + directory + " ignores case, so these entries cannot be extracted: " + String.join(", ", collisions)
+                + ". Use a case-sensitive file system, or NeoForge, which reads Tines from memory.");
+    }
+
+    /**
+     * Checks if the file system of the directory ignores case, by writing a probe file and looking it up in another
+     * case.
+     *
+     * @param directory the directory
+     * @return {@code true} if the file system ignores case
+     * @throws IOException if the probe file cannot be written
+     */
+    private static boolean ignoresCase(Path directory) throws IOException {
+        var probe = Files.createTempFile(directory, "CaseProbe", ".tmp");
+        try {
+            var name = probe.getFileName().toString();
+            return Files.exists(probe.resolveSibling(name.toLowerCase(Locale.ROOT))) && Files.exists(probe.resolveSibling(name.toUpperCase(Locale.ROOT)));
+        } finally {
+            Files.deleteIfExists(probe);
+        }
+    }
+
+    /**
+     * Resolves an entry name in a directory. The name must not be absolute and must not have an empty, {@code .} or
+     * {@code ..} part, so that the file stays inside the directory.
+     *
+     * @param directory the directory
+     * @param name the name of the entry
+     * @return the file of the entry
+     * @throws IOException if the name would leave the directory
+     */
+    public static Path resolveContained(Path directory, String name) throws IOException {
+        if (!TineSource.isSafeEntry(name)) {
+            throw new IOException("The entry name " + name + " would leave " + directory);
+        }
+        var root = directory.toAbsolutePath().normalize();
+        var file = root.resolve(name).normalize();
+        if (!file.startsWith(root) || file.equals(root)) {
+            throw new IOException("The entry name " + name + " would leave " + directory);
+        }
+        return file;
+    }
+
+    /**
+     * Writes the bytes to a temporary file next to the file, then moves it over the file in one step.
+     *
+     * @param file the file to write
+     * @param bytes the bytes to write
+     * @throws IOException if the file cannot be written
+     */
+    public static void writeAtomically(Path file, byte[] bytes) throws IOException {
+        Files.createDirectories(file.getParent());
+        var temporary = Files.createTempFile(file.getParent(), file.getFileName().toString() + ".", ".tmp");
+        try {
+            Files.write(temporary, bytes);
+            try {
+                Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(temporary);
+        }
+    }
+
+    /**
+     * Checks that an entry name is a relative path whose parts are not empty, {@code .} or {@code ..}, and that has no
+     * backslash or colon.
+     *
+     * @param name the name of the entry
+     * @return {@code true} if the name can be a path inside a directory
+     */
+    static boolean isSafeEntry(String name) {
+        if (name.isEmpty() || name.startsWith("/") || name.indexOf('\\') >= 0 || name.indexOf(':') >= 0) {
+            return false;
+        }
+        for (var part : name.split("/", -1)) {
+            if (part.isEmpty() || part.equals(".") || part.equals("..")) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -379,14 +505,19 @@ public final class TineSource {
      *
      * @param jar the jar
      * @return the bytes by entry name
-     * @throws UncheckedIOException if the jar cannot be read
+     * @throws UncheckedIOException if the jar cannot be read, or an entry name is absolute or has an empty, {@code .}
+     *     or {@code ..} part
      */
     private static Map<String, byte[]> readJar(Path jar) {
         var entries = new TreeMap<String, byte[]>();
         try (var input = new ZipInputStream(Files.newInputStream(jar))) {
             for (var entry = input.getNextEntry(); entry != null; entry = input.getNextEntry()) {
                 if (!entry.isDirectory()) {
-                    entries.putIfAbsent(TineSource.normalize(entry.getName()), input.readAllBytes());
+                    var name = TineSource.normalize(entry.getName());
+                    if (!TineSource.isSafeEntry(name)) {
+                        throw new IOException("The entry name " + entry.getName() + " is not a relative path inside the jar");
+                    }
+                    entries.putIfAbsent(name, input.readAllBytes());
                 }
             }
         } catch (IOException e) {

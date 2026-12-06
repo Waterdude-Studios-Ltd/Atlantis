@@ -1,8 +1,22 @@
 import groovy.json.JsonSlurper
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
 import java.net.URI
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Base64
 import java.util.zip.ZipFile
+
+/**
+ * The connect timeout of the installer download, in milliseconds.
+ */
+val DOWNLOAD_CONNECT_TIMEOUT = 20_000
+
+/**
+ * The read timeout of the installer download, in milliseconds.
+ */
+val DOWNLOAD_READ_TIMEOUT = 60_000
 
 plugins {
     id("java")
@@ -57,7 +71,8 @@ dependencies {
 
 /**
  * Places the loader installer Arclight wants on first launch into the server directory, because Arclight's own
- * download mirror is unreachable.
+ * download mirror is unreachable. The download times out, and it is written under a `.part` name first, so a broken
+ * download leaves no bad file.
  */
 fun seedArclightInstaller(arclightJar: File, runDir: File, loader: String) {
     val installer = ZipFile(arclightJar).use { zip ->
@@ -83,7 +98,13 @@ fun seedArclightInstaller(arclightJar: File, runDir: File, loader: String) {
         return
     }
     target.parentFile.mkdirs()
-    URI(url).toURL().openStream().use { input -> target.outputStream().use { input.copyTo(it) } }
+    val partial = File(target.parentFile, "${target.name}.part")
+    val connection = URI(url).toURL().openConnection().apply {
+        connectTimeout = DOWNLOAD_CONNECT_TIMEOUT
+        readTimeout = DOWNLOAD_READ_TIMEOUT
+    }
+    connection.getInputStream().use { input -> partial.outputStream().use { input.copyTo(it) } }
+    Files.move(partial.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
 }
 
 val modJar = tasks.named<AbstractArchiveTask>(if (arclightLoader == "fabric") "remapJar" else "jar").flatMap { it.archiveFile }
@@ -118,18 +139,29 @@ val prepareArclightServer = tasks.register("prepareArclightServer") {
         seedArclightInstaller(arclightJar.get().asFile, runDir, arclightLoader)
 
         runDir.resolve("eula.txt").writeText("eula=true\n")
-        val properties = runDir.resolve("server.properties")
-        if (!properties.exists()) {
-            properties.writeText(
-                """
-                online-mode=false
-                enable-rcon=true
-                rcon.port=25575
-                rcon.password=atlantis
-                motd=Atlantis Arclight ($arclightLoader)
-                """.trimIndent() + "\n"
-            )
+        val passwordFile = runDir.resolve("rcon.password")
+        if (!passwordFile.isFile) {
+            val bytes = ByteArray(18).also { SecureRandom().nextBytes(it) }
+            passwordFile.writeText(Base64.getUrlEncoder().withoutPadding().encodeToString(bytes))
         }
+        val properties = runDir.resolve("server.properties")
+        val values = linkedMapOf(
+            "online-mode" to "false",
+            "server-ip" to "127.0.0.1",
+            "enable-rcon" to "true",
+            "rcon.port" to "25575",
+            "rcon.password" to passwordFile.readText().trim(),
+            "motd" to "Atlantis Arclight ($arclightLoader)"
+        )
+        val lines = if (properties.exists()) properties.readLines().toMutableList() else mutableListOf()
+        for ((key, value) in values) {
+            val index = lines.indexOfFirst { it.substringBefore('=').trim() == key }
+            when {
+                index < 0 -> lines.add("$key=$value")
+                key == "server-ip" || key == "rcon.password" -> lines[index] = "$key=$value"
+            }
+        }
+        properties.writeText(lines.joinToString("\n") + "\n")
     }
 }
 

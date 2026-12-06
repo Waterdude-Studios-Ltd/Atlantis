@@ -150,6 +150,10 @@ public final class ShowdownFormat {
         if (pokemon.hasGigantamaxFactor()) {
             out.append("Gigantamax: Yes\n");
         }
+        var teraType = pokemon.teraType();
+        if (teraType != null) {
+            out.append("Tera Type: ").append(teraType.displayName().getString()).append('\n');
+        }
 
         out.append("EVs: ").append(stats(pokemon.evs())).append('\n');
         out.append(pokemon.effectiveNature().displayName().getString()).append(" Nature\n");
@@ -288,6 +292,7 @@ public final class ShowdownFormat {
         private @Nullable String pokeBall;
         private @Nullable String nature;
         private boolean gigantamax;
+        private @Nullable String teraType;
         private int dynamaxLevel = -1;
         private final Map<String, Integer> evs = new LinkedHashMap<>();
         private final Map<String, Integer> ivs = new LinkedHashMap<>();
@@ -342,6 +347,8 @@ public final class ShowdownFormat {
                 this.pokeBall = value(line);
             } else if (line.startsWith("Gigantamax: ")) {
                 this.gigantamax = value(line).equalsIgnoreCase("Yes");
+            } else if (line.startsWith("Tera Type: ")) {
+                this.teraType = value(line);
             } else if (line.startsWith("Dynamax Level: ")) {
                 this.dynamaxLevel = integer(value(line), -1);
             } else if (line.startsWith("EVs: ")) {
@@ -445,6 +452,13 @@ public final class ShowdownFormat {
                 pokemon.setGigantamaxFactor(true);
             }
 
+            if (this.teraType != null) {
+                var tera = lookup(delegate::teraType, this.teraType);
+                if (tera != null) {
+                    pokemon.setTeraType(tera);
+                }
+            }
+
             if (this.dynamaxLevel >= 0) {
                 pokemon.setDynamaxLevel(this.dynamaxLevel);
             }
@@ -462,8 +476,11 @@ public final class ShowdownFormat {
 
             if (!moves.isEmpty()) {
                 var moveset = pokemon.moveset();
-                for (var slot = 0; slot < UMoveset.SIZE; slot++) {
-                    moveset.set(slot, slot < moves.size() ? moves.get(slot) : null);
+                for (var slot = 0; slot < Math.min(moves.size(), UMoveset.SIZE); slot++) {
+                    moveset.set(slot, moves.get(slot));
+                }
+                for (var slot = UMoveset.SIZE - 1; slot >= moves.size(); slot--) {
+                    moveset.set(slot, null);
                 }
                 moveset.restorePP();
             }
@@ -533,10 +550,10 @@ public final class ShowdownFormat {
 
     /**
      * Finds an item by its Showdown name in the given namespaces, such as {@code Choice Scarf} as
-     * {@code cobblemon:choice_scarf}.
+     * {@code cobblemon:choice_scarf}. Apostrophes are dropped, so {@code King's Rock} is {@code kings_rock}.
      */
     public static ItemStack item(String name, String... namespaces) {
-        var path = name.trim().toLowerCase(Locale.ROOT).replace("é", "e").replaceAll("[^a-z0-9]+", "_");
+        var path = name.trim().toLowerCase(Locale.ROOT).replace("é", "e").replaceAll("['’]", "").replaceAll("[^a-z0-9]+", "_");
         for (var namespace : namespaces) {
             var item = BuiltInRegistries.ITEM.getOptional(ResourceLocation.fromNamespaceAndPath(namespace, path));
             if (item.isPresent()) {

@@ -10,6 +10,7 @@ import de.waterdu.atlantis.file.ConfigurationHolder;
 import de.waterdu.atlantis.file.storage.Storage;
 import de.waterdu.atlantis.mod.ModExtension;
 import de.waterdu.atlantis.mod.Mods;
+import de.waterdu.atlantis.mod.proxy.delegate.ServerSession;
 import de.waterdu.atlantis.mod.proxy.delegate.ModLoaderDelegate;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
@@ -81,6 +82,7 @@ public final class AtlantisTestEnvironment implements BeforeEachCallback, AfterE
         AtlantisConfigFinder.resetForTesting();
         ConfigurationHolder.resetForTesting();
         Storage.SERVER_STARTED.set(false);
+        ServerSession.resetForTesting();
         Storage.SHUTTING_DOWN.set(false);
         var loader = context.getStore(NAMESPACE).remove(TestModLoader.class, TestModLoader.class);
         if (loader != null) {

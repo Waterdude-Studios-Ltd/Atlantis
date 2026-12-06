@@ -152,7 +152,7 @@ public final class AtlantisCommandGameTest {
      */
     private static ServerPlayer operator(GameTestHelper helper) {
         var player = GameTestPlayers.mock(helper);
-        helper.getLevel().getServer().getPlayerList().op(player.getGameProfile());
+        GameTestPlayers.op(player);
         return player;
     }
 

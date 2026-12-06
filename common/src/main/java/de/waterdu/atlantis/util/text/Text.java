@@ -91,6 +91,20 @@ public class Text implements Serializable, Comparable<Text>, CharSequence {
     }
 
     /**
+     * Creates a mutable text with another value and the raw and translatable flags of this text, for example after
+     * placeholders were replaced.
+     *
+     * @param value the new value
+     * @return a new mutable text
+     */
+    public Text withValue(String value) {
+        var text = Text.of(value);
+        text.raw = this.raw;
+        text.translate = this.translate;
+        return text;
+    }
+
+    /**
      * @return an immutable copy, without the raw and translatable flags
      */
     public Immutable immutable() {
@@ -797,21 +811,18 @@ public class Text implements Serializable, Comparable<Text>, CharSequence {
         }
 
         /**
-         * Appends the style codes of the formats in brackets, for example {@code [LO]}. Appends nothing if there are
-         * no formats.
+         * Appends the style codes of the formats in brackets, for example {@code [LO]}, or empty brackets if there are
+         * no formats. The brackets end the code, so text that is appended next and starts with {@code [} stays text.
          *
          * @param styles the formats to append
          * @return this builder
          */
         private Builder styleSet(ChatFormatting... styles) {
-            if (styles.length > 0) {
-                this.append("[");
-                for (var style : styles) {
-                    this.append(style.toString().substring(1).toUpperCase(Locale.ROOT));
-                }
-                this.append("]");
+            this.append("[");
+            for (var style : styles) {
+                this.append(style.toString().substring(1).toUpperCase(Locale.ROOT));
             }
-            return this;
+            return this.append("]");
         }
 
         /**

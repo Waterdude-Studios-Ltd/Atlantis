@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.ui.api;
 
+import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.util.text.Text;
 import de.waterdu.atlantis.util.text.TextUtils;
@@ -31,6 +32,9 @@ public class PageOptions {
 
     private FormFactor formFactor = FormFactor.CHEST;
     private Text title = Text.empty();
+    private static final int MIN_ROWS = 1;
+    private static final int MAX_ROWS = 6;
+
     private int rows = 3;
     private boolean draggable = false;
     private long refreshRate = 1;
@@ -183,10 +187,18 @@ public class PageOptions {
         }
 
         /**
+         * Sets the number of chest rows. A number below 1 or above 6 logs a warning and is clamped, because the client
+         * has chest menus with 1 to 6 rows only.
+         *
          * @param rows the number of chest rows, from 1 to 6. Only form factors with rows use this value.
+         * @return this builder
          */
         public Builder rows(int rows) {
-            this.options.rows = rows;
+            var clamped = Math.clamp(rows, MIN_ROWS, MAX_ROWS);
+            if (clamped != rows) {
+                AtlantisLogger.warn("A page cannot have {} rows, it has {} instead", rows, clamped);
+            }
+            this.options.rows = clamped;
             return this;
         }
 
@@ -274,12 +286,25 @@ public class PageOptions {
      * @param slots the number of container slots
      * @param hasRows {@code true} if the number of rows of the page changes the menu type
      * @param menuTypeFunction gets the menu type for the options of a page
+     * @param hasPlayerInventory {@code true} if the client menu has the 36 slots of the player inventory
      */
     public record FormFactor(
             int slots,
             boolean hasRows,
-            Function<PageOptions, MenuType<? extends AbstractContainerMenu>> menuTypeFunction
+            Function<PageOptions, MenuType<? extends AbstractContainerMenu>> menuTypeFunction,
+            boolean hasPlayerInventory
     ) {
+
+        /**
+         * Creates a form factor whose client menu has the slots of the player inventory.
+         *
+         * @param slots the number of container slots
+         * @param hasRows {@code true} if the number of rows of the page changes the menu type
+         * @param menuTypeFunction gets the menu type for the options of a page
+         */
+        public FormFactor(int slots, boolean hasRows, Function<PageOptions, MenuType<? extends AbstractContainerMenu>> menuTypeFunction) {
+            this(slots, hasRows, menuTypeFunction, true);
+        }
 
         public static FormFactor CHEST;
         public static FormFactor FURNACE;
@@ -339,10 +364,10 @@ public class PageOptions {
             FormFactor.BEACON = FormFactor.create(1, false, options -> MenuType.BEACON);
             FormFactor.BLAST_FURNACE = FormFactor.create(3, false, options -> MenuType.BLAST_FURNACE);
             FormFactor.GRINDSTONE = FormFactor.create(3, false, options -> MenuType.GRINDSTONE);
-            FormFactor.LECTERN = FormFactor.create(0, false, options -> MenuType.LECTERN);
+            FormFactor.LECTERN = new FormFactor(1, false, options -> MenuType.LECTERN, false);
             FormFactor.LOOM = FormFactor.create(4, false, options -> MenuType.LOOM);
             FormFactor.SHULKER_BOX = FormFactor.create(27, false, options -> MenuType.SHULKER_BOX);
-            FormFactor.SMITHING_TABLE = FormFactor.create(3, false, options -> MenuType.SMITHING);
+            FormFactor.SMITHING_TABLE = FormFactor.create(4, false, options -> MenuType.SMITHING);
             FormFactor.SMOKER = FormFactor.create(3, false, options -> MenuType.SMOKER);
             FormFactor.CARTOGRAPHY_TABLE = FormFactor.create(3, false, options -> MenuType.CARTOGRAPHY_TABLE);
             FormFactor.STONECUTTER = FormFactor.create(2, false, options -> MenuType.STONECUTTER);

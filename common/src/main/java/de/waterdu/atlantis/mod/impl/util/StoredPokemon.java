@@ -131,7 +131,11 @@ public class StoredPokemon {
     }
 
     /**
-     * Stores the shared {@link ConfigurablePokemon#instance()}, not a new Pokémon.
+     * Stores a new Pokémon from {@link ConfigurablePokemon#newInstance()}, so that changes to the stored Pokémon do not
+     * change the shared {@link ConfigurablePokemon#instance()}.
+     *
+     * @param spec the configurable Pokémon
+     * @return the stored Pokémon
      */
     public static StoredPokemon of(ConfigurablePokemon spec) {
         return new StoredPokemon(spec);

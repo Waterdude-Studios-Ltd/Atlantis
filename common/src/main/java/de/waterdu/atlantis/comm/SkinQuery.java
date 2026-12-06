@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.comm;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonParser;
 import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.playerdata.AtlantisPlayer;
@@ -7,7 +8,6 @@ import de.waterdu.atlantis.playerdata.AtlantisPlayer;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.net.URI;
-import java.util.Base64;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
@@ -47,7 +47,9 @@ public class SkinQuery implements Query<Skin> {
 
     /**
      * Requests the profile from the session server and reads its {@code textures} property. Then completes the
-     * future with a {@link Skin} that holds only the skin URL and the signature.
+     * future with a {@link Skin} that holds the value and the signature of the property as Mojang sent them, so that
+     * the signature matches and the model of the skin is kept. A profile that Mojang does not know, which has an
+     * empty response, gives an empty {@link Skin}.
      */
     @Override
     public void run() {
@@ -55,9 +57,9 @@ public class SkinQuery implements Query<Skin> {
         var signature = "";
         try {
             var addr = "https://sessionserver.mojang.com/session/minecraft/profile/" + this.uuid.toString().replace("-", "") + "?unsigned=false";
-            try (var input = new InputStreamReader(URI.create(addr).toURL().openStream()); var reader = new BufferedReader(input)) {
-                var obj = JsonParser.parseReader(reader).getAsJsonObject();
-                var properties = obj.get("properties").getAsJsonArray();
+            try (var input = new InputStreamReader(MojangAPI.open(URI.create(addr))); var reader = new BufferedReader(input)) {
+                var response = JsonParser.parseReader(reader);
+                var properties = response.isJsonObject() && response.getAsJsonObject().get("properties") instanceof JsonArray array ? array : new JsonArray();
                 var value = "";
                 for (var property : properties) {
                     if (!property.isJsonObject()) {
@@ -72,10 +74,7 @@ public class SkinQuery implements Query<Skin> {
                     break;
                 }
                 if (!value.isEmpty()) {
-                    obj = JsonParser.parseString(new String(Base64.getDecoder().decode(value))).getAsJsonObject();
-                    var skinURL = obj.getAsJsonObject("textures").getAsJsonObject("SKIN").get("url").getAsString();
-                    var skinByte = ("{\"signatureRequired\":" + (!signature.isEmpty()) + ",\"textures\":{\"SKIN\":{\"url\":\"" + skinURL + "\"}}}").getBytes();
-                    skin = new String(Base64.getEncoder().encode(skinByte));
+                    skin = value;
                 }
             }
         } catch (Exception e) {

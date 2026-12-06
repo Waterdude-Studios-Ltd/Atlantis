@@ -69,10 +69,13 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Queue;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -104,6 +107,8 @@ public final class RuntimeLevels {
     private static volatile @Nullable RuntimeLevelStore store;
     private static volatile boolean stopping;
     private static volatile boolean insideTick;
+    private static final Queue<Runnable> DEFERRED = new ConcurrentLinkedQueue<>();
+    private static final Set<CompletableFuture<RuntimeLevel>> CREATIONS = ConcurrentHashMap.newKeySet();
 
     private static final long DRAIN_NOW_LIMIT_MILLIS = 2000L;
 
@@ -130,6 +135,8 @@ public final class RuntimeLevels {
             future.completeExceptionally(new RuntimeLevelException(RuntimeLevelException.Reason.SERVER_NOT_RUNNING, "No server runs"));
             return future;
         }
+        CREATIONS.add(future);
+        future.whenComplete((level, error) -> CREATIONS.remove(future));
         if (!RuntimeLevels.queue(server, () -> RuntimeLevels.beginCreate(server, spec, owner, tineOwner, future))) {
             future.completeExceptionally(new RuntimeLevelException(RuntimeLevelException.Reason.SERVER_STOPPING, "The server stops"));
         }
@@ -277,8 +284,8 @@ public final class RuntimeLevels {
 
     /**
      * Changes the saved data of a player who logs in, if the player logged out in a removed runtime level. The saved
-     * level becomes the overworld and the player is moved to the world spawn. A respawn point in a removed runtime
-     * level is cleared.
+     * level becomes the overworld and the player is moved to the world spawn, without the vehicle it rode. A respawn
+     * point in a removed runtime level is cleared.
      *
      * @param player the player who logs in, with its saved data already loaded
      * @param saved the saved data of the player
@@ -306,6 +313,7 @@ public final class RuntimeLevels {
         player.moveTo(target.position(), target.yRot(), target.xRot());
         var changed = saved.get().copy();
         changed.putString("Dimension", Level.OVERWORLD.location().toString());
+        changed.remove("RootVehicle");
         AtlantisLogger.info("{} logged out in the removed runtime level {} and logs in at the world spawn", player.getScoreboardName(), location);
         return Optional.of(changed);
     }
@@ -355,8 +363,8 @@ public final class RuntimeLevels {
     }
 
     /**
-     * Queues a task to run on the server thread between two ticks. The server runs the task even if the caller is on
-     * the server thread, so that the level map never changes while the server iterates over it.
+     * Queues a task that runs on the server thread between two ticks. A task that the server runs inside a tick, for
+     * example while a command blocks the server thread with {@code managedBlock}, waits until the end of that tick.
      *
      * @param server the server
      * @param task the task
@@ -366,8 +374,39 @@ public final class RuntimeLevels {
         if (stopping || !server.isRunning()) {
             return false;
         }
-        server.tell(new TickTask(server.getTickCount(), task));
+        RuntimeLevels.betweenTicks(server, task);
         return true;
+    }
+
+    /**
+     * Runs a task on the server thread between two ticks. If the server runs it inside a tick, it waits until the
+     * end of that tick.
+     *
+     * @param server the server
+     * @param task the task
+     */
+    static void betweenTicks(MinecraftServer server, Runnable task) {
+        server.tell(new TickTask(server.getTickCount(), () -> {
+            if (insideTick) {
+                DEFERRED.add(task);
+            } else {
+                task.run();
+            }
+        }));
+    }
+
+    /**
+     * Runs the tasks that waited for the end of a tick.
+     */
+    private static void runDeferred() {
+        Runnable task;
+        while ((task = DEFERRED.poll()) != null) {
+            try {
+                task.run();
+            } catch (RuntimeException e) {
+                AtlantisLogger.error("A runtime level task failed", e);
+            }
+        }
     }
 
     /**
@@ -387,10 +426,15 @@ public final class RuntimeLevels {
             if (LEVELS.putIfAbsent(spec.key(), runtime) != null) {
                 throw new RuntimeLevelException(RuntimeLevelException.Reason.BUSY, "Another operation for " + spec.key().location() + " is in progress");
             }
+            RuntimeLevels.inheritStoredExpiry(runtime, prepared);
         } catch (RuntimeLevelException e) {
             AtlantisLogger.warn("Refused to create the runtime level {}: {} ({})", spec.key().location(), e.getMessage(), e.reason());
             future.completeExceptionally(e);
             return;
+        }
+        if (tineOwner != null) {
+            TineContext.of(tineOwner).record(() -> RuntimeLevels.cancelForOwner(runtime));
+            runtime.markTeardownRecorded();
         }
         CompletableFuture.runAsync(() -> RuntimeLevels.prepareFiles(server, runtime, prepared), IO).whenComplete((ignored, error) -> {
             if (error != null) {
@@ -413,17 +457,19 @@ public final class RuntimeLevels {
      * @param generator the chunk generator
      * @param ownedFolder {@code true} if the store has a definition for the level, so its folder belongs to it
      * @param live the saved state of a loaded level to copy, or {@code null} if the source is not a loaded level
+     * @param liveRuntime the runtime level of a loaded source, or {@code null} if the source is not a runtime level
      */
-    private record Prepared(Holder<DimensionType> dimensionType, ChunkGenerator generator, boolean ownedFolder, LiveLevelCopy.@Nullable Source live) {
+    private record Prepared(Holder<DimensionType> dimensionType, ChunkGenerator generator, boolean ownedFolder, LiveLevelCopy.@Nullable Source live, @Nullable RuntimeLevel liveRuntime) {
 
         /**
          * Copies these values with the saved state of a loaded level to copy.
          *
          * @param live the saved state of the loaded level
+         * @param liveRuntime the runtime level of the source, or {@code null} if the source is not a runtime level
          * @return the new values
          */
-        Prepared withLive(LiveLevelCopy.Source live) {
-            return new Prepared(this.dimensionType, this.generator, this.ownedFolder, live);
+        Prepared withLive(LiveLevelCopy.Source live, @Nullable RuntimeLevel liveRuntime) {
+            return new Prepared(this.dimensionType, this.generator, this.ownedFolder, live, liveRuntime);
         }
     }
 
@@ -449,7 +495,7 @@ public final class RuntimeLevels {
         var sourceRuntime = LEVELS.get(copy.source());
         var folder = sourceRuntime != null && sourceRuntime.directory() != null ? sourceRuntime.directory() : server.storageSource.getDimensionPath(copy.source());
         try {
-            return prepared.withLive(LiveLevelCopy.snapshot(level, folder, copy.options().includeData()));
+            return prepared.withLive(LiveLevelCopy.snapshot(level, folder, copy.options().includeData()), sourceRuntime);
         } catch (IOException e) {
             throw new RuntimeLevelException(RuntimeLevelException.Reason.IO_FAILED, "Cannot read the saved data of the level " + copy.source().location() + ": " + e.getMessage(), e);
         }
@@ -469,6 +515,7 @@ public final class RuntimeLevels {
         if (stopping) {
             throw new RuntimeLevelException(RuntimeLevelException.Reason.SERVER_STOPPING, "The server stops");
         }
+        RuntimeLevels.checkKey(key);
         if (!Settings.get().isRuntimeLevelsEnabled()) {
             throw new RuntimeLevelException(RuntimeLevelException.Reason.DISABLED, "Runtime levels are turned off in the settings");
         }
@@ -499,10 +546,14 @@ public final class RuntimeLevels {
             throw new RuntimeLevelException(RuntimeLevelException.Reason.LIMIT_REACHED, "The maximum of " + Settings.get().getRuntimeLevelsMax() + " runtime levels is reached");
         }
         if (spec.source() instanceof LevelSource.CopyLevel copy) {
+            RuntimeLevels.checkKey(copy.source());
             if (copy.source().equals(key)) {
                 throw new RuntimeLevelException(RuntimeLevelException.Reason.SOURCE_INVALID, "A level cannot be a copy of itself");
             }
             var sourceRuntime = LEVELS.get(copy.source());
+            if (sourceRuntime != null && sourceRuntime.spec().storage() == StorageMode.MEMORY) {
+                throw new RuntimeLevelException(RuntimeLevelException.Reason.SOURCE_INVALID, "The runtime level " + copy.source().location() + " is kept in memory and has no files, so it cannot be copied");
+            }
             if (sourceRuntime != null && sourceRuntime.state() != RuntimeLevelState.LIVE) {
                 throw new RuntimeLevelException(RuntimeLevelException.Reason.SOURCE_LOADED, "The runtime level " + copy.source().location() + " is " + sourceRuntime.state().name().toLowerCase(Locale.ROOT) + ", so it cannot be copied now");
             }
@@ -516,7 +567,80 @@ public final class RuntimeLevels {
         var dimensionType = server.registryAccess().registryOrThrow(Registries.DIMENSION_TYPE).getHolder(spec.dimensionType())
                 .orElseThrow(() -> new RuntimeLevelException(RuntimeLevelException.Reason.UNKNOWN_DIMENSION_TYPE, "The dimension type " + spec.dimensionType().location() + " is not registered. Declare it at startup with AtlantisLevelRegistry.declareDimensionType or in dimension_types.json."));
         var ownedFolder = RuntimeLevels.checkStoredDefinition(spec);
-        return new Prepared(dimensionType, RuntimeLevels.makeGenerator(server, spec), ownedFolder, null);
+        return new Prepared(dimensionType, RuntimeLevels.makeGenerator(server, spec), ownedFolder, null, null);
+    }
+
+    /**
+     * Checks that the path of a level key can be part of a folder path. Each part between slashes must not be empty,
+     * {@code .} or {@code ..}, so that the folder of the level stays in the folder of its namespace.
+     *
+     * @param key the level key
+     * @throws RuntimeLevelException if the key cannot be used
+     */
+    static void checkKey(ResourceKey<Level> key) throws RuntimeLevelException {
+        if (!RuntimeLevels.isValidKey(key.location())) {
+            throw new RuntimeLevelException(RuntimeLevelException.Reason.INVALID_SPEC, "The level key " + key.location() + " has an empty, . or .. part, which cannot be used in a folder path");
+        }
+    }
+
+    /**
+     * Checks if a level is a persistent runtime level that is stored but not loaded now, so that it can be created
+     * again later.
+     *
+     * @param key the level key
+     * @return {@code true} if the store has a definition for the level and the server has no level with the key
+     */
+    public static boolean isStoredPersistent(ResourceKey<Level> key) {
+        var current = store;
+        var server = ServerUtils.server();
+        return current != null && server != null && server.getLevel(key) == null && current.definition(key.location().toString()) != null;
+    }
+
+    /**
+     * Checks if the path of a level key can be part of a folder path. See {@link #checkKey(ResourceKey)}.
+     *
+     * @param location the location of the level key
+     * @return {@code true} if each part of the path is a plain name
+     */
+    static boolean isValidKey(ResourceLocation location) {
+        for (var part : location.getPath().split("/", -1)) {
+            if (part.isEmpty() || part.equals(".") || part.equals("..")) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Checks that a path is inside a folder, after both are made absolute and normalized.
+     *
+     * @param root the folder
+     * @param path the path to check
+     * @throws RuntimeLevelException if the path is not inside the folder
+     */
+    static void requireInside(Path root, Path path) throws RuntimeLevelException {
+        if (!path.toAbsolutePath().normalize().startsWith(root.toAbsolutePath().normalize())) {
+            throw new RuntimeLevelException(RuntimeLevelException.Reason.INVALID_SPEC, "The folder " + path + " is not inside " + root);
+        }
+    }
+
+    /**
+     * Uses the stored time of expiry for a persistent level whose spec matches its stored definition, so that its
+     * expiry counts from its first creation. Nothing changes if the spec has no expiry or replaces the definition.
+     *
+     * @param runtime the runtime level
+     * @param prepared the resolved values of the checks
+     */
+    private static void inheritStoredExpiry(RuntimeLevel runtime, Prepared prepared) {
+        var current = store;
+        var spec = runtime.spec();
+        if (current == null || !prepared.ownedFolder() || spec.replaceStoredSpec() || runtime.expiresAt() == null) {
+            return;
+        }
+        var stored = current.definition(spec.key().location().toString());
+        if (stored != null && stored.expiresAt() != null && RuntimeLevels.matchesDefinition(stored, spec)) {
+            runtime.inheritExpiry(Instant.ofEpochMilli(stored.expiresAt()));
+        }
     }
 
     /**
@@ -570,7 +694,7 @@ public final class RuntimeLevels {
         var generator = (LevelSource.Generator) spec.source().generatorSource();
         var expiresAt = runtime.expiresAt();
         var autoRecreate = runtime.tineOwner() == null || !spec.tiedToOwner();
-        return new RuntimeLevelStore.Definition(generator.key().toString(), generator.args(), spec.dimensionType().location().toString(), spec.worldBorderSize(), runtime.owner(), expiresAt == null ? null : expiresAt.toEpochMilli(), spec.deleteFilesOnExpiry(), autoRecreate);
+        return new RuntimeLevelStore.Definition(generator.key().toString(), generator.args(), spec.dimensionType().location().toString(), spec.worldBorderSize(), runtime.owner(), expiresAt == null ? null : expiresAt.toEpochMilli(), spec.deleteFilesOnExpiry(), autoRecreate, spec.tiedToOwner());
     }
 
     /**
@@ -586,7 +710,8 @@ public final class RuntimeLevels {
                 .generator(ResourceLocation.parse(definition.generator()), definition.args().toArray(String[]::new))
                 .dimensionType(definition.dimensionType())
                 .storage(StorageMode.PERSISTENT)
-                .owner(definition.owner());
+                .owner(definition.owner())
+                .tiedToOwner(definition.tiedToOwner());
         if (definition.worldBorderSize() != null) {
             builder.worldBorder(definition.worldBorderSize());
         }
@@ -603,7 +728,8 @@ public final class RuntimeLevels {
      * Creates the persistent levels of the store again. Atlantis calls this when the server has started, on the
      * server thread before the first tick, so that players who log in find their level. A level whose generator or
      * dimension type is missing, or that fails for another reason, is skipped and its definition and files are kept.
-     * A level that expired while the server was stopped is not created, and its definition is removed.
+     * A level that expired while the server was stopped is not created, and its definition is removed, also if its
+     * Tine creates it. A definition whose key cannot be used is logged and kept.
      *
      * @param server the server that started
      */
@@ -616,12 +742,9 @@ public final class RuntimeLevels {
         var recreated = 0;
         for (var entry : current.definitions().entrySet()) {
             var definition = entry.getValue();
-            if (!definition.autoRecreate()) {
-                continue;
-            }
             var location = ResourceLocation.tryParse(entry.getKey());
-            if (location == null) {
-                AtlantisLogger.error("The stored runtime level {} has a key that is not valid. Its definition is kept.", entry.getKey());
+            if (location == null || !RuntimeLevels.isValidKey(location)) {
+                AtlantisLogger.error("The stored runtime level {} has a key that is not valid. It is skipped, and its definition is kept.", entry.getKey());
                 continue;
             }
             var key = ResourceKey.create(Registries.DIMENSION, location);
@@ -632,6 +755,9 @@ public final class RuntimeLevels {
                 if (definition.deleteFilesOnExpiry()) {
                     RuntimeLevels.moveToTrash(server, key, server.storageSource.getDimensionPath(key));
                 }
+                continue;
+            }
+            if (!definition.autoRecreate()) {
                 continue;
             }
             try {
@@ -662,6 +788,7 @@ public final class RuntimeLevels {
         if (LEVELS.putIfAbsent(spec.key(), runtime) != null) {
             throw new RuntimeLevelException(RuntimeLevelException.Reason.BUSY, "Another operation for " + spec.key().location() + " is in progress");
         }
+        RuntimeLevels.inheritStoredExpiry(runtime, prepared);
         var future = new CompletableFuture<RuntimeLevel>();
         try {
             RuntimeLevels.prepareFiles(server, runtime, prepared);
@@ -727,6 +854,8 @@ public final class RuntimeLevels {
         try {
             if (runtime.spec().storage() == StorageMode.PERSISTENT) {
                 var directory = server.storageSource.getDimensionPath(key);
+                RuntimeLevels.requireInside(RuntimeLevels.dimensionsRoot(server), directory);
+                runtime.setCreatedFolder(!Files.exists(directory));
                 if (!ownedFolder && !runtime.spec().reuseExistingFolder() && Files.isDirectory(directory)) {
                     try (var entries = Files.list(directory)) {
                         if (entries.findAny().isPresent()) {
@@ -743,6 +872,7 @@ public final class RuntimeLevels {
                 runtime.setDirectory(directory);
             } else {
                 var root = RuntimeLevels.transientRoot(server).resolve(key.location().getNamespace()).resolve(key.location().getPath() + "-" + UUID.randomUUID());
+                RuntimeLevels.requireInside(RuntimeLevels.transientRoot(server), root);
                 Files.createDirectories(root);
                 var access = LevelStorageSource.createDefault(root).createAccess("level");
                 runtime.setTemporaryStorage(root, access);
@@ -778,8 +908,10 @@ public final class RuntimeLevels {
     }
 
     /**
-     * Copies the chunk data of the source of a level into a staging folder next to the target, checks it, and then
-     * moves it to the target. If any step fails, the staging folder is deleted and the target is not touched.
+     * Copies the chunk data of the source of a level into a staging folder in {@code world/atlantis/staging}, checks
+     * it, and then moves it to the target. It runs on the file thread, so it reads the runtime levels and never the
+     * levels of the server. If any step fails, the staging folder is deleted and the target is not
+     * touched. Staging folders that a crash leaves behind are deleted at the next start.
      *
      * @param server the server
      * @param runtime the runtime level, whose source is a copy
@@ -789,7 +921,8 @@ public final class RuntimeLevels {
      * @throws IOException if the files cannot be copied
      */
     private static void copyInto(MinecraftServer server, RuntimeLevel runtime, Prepared prepared, Path target) throws RuntimeLevelException, IOException {
-        var staging = target.resolveSibling(target.getFileName() + ".staging-" + UUID.randomUUID());
+        var staging = RuntimeLevels.stagingRoot(server).resolve(UUID.randomUUID().toString());
+        Files.createDirectories(staging.getParent());
         var started = System.nanoTime();
         try {
             String description;
@@ -798,10 +931,12 @@ public final class RuntimeLevels {
                 var live = prepared.live();
                 description = "The loaded level " + copy.source().location();
                 allowHeightMismatch = copy.options().allowHeightMismatch();
-                LiveLevelCopy.copy(live, staging, () -> !stopping && server.getLevel(copy.source()) == live.level());
+                var liveRuntime = prepared.liveRuntime();
+                LiveLevelCopy.copy(live, staging, () -> !stopping && (liveRuntime == null || liveRuntime.level() == live.level()));
             } else if (runtime.spec().source() instanceof LevelSource.CopyLevel copy) {
                 var from = server.storageSource.getDimensionPath(copy.source());
-                if (server.getLevel(copy.source()) != null) {
+                var sourceRuntime = LEVELS.get(copy.source());
+                if (sourceRuntime != null && sourceRuntime.state().isLoaded()) {
                     throw new RuntimeLevelException(RuntimeLevelException.Reason.SOURCE_LOADED, "The level " + copy.source().location() + " was loaded while the copy was prepared");
                 }
                 if (!Files.isDirectory(from.resolve("region"))) {
@@ -856,6 +991,9 @@ public final class RuntimeLevels {
             if (stopping) {
                 throw new RuntimeLevelException(RuntimeLevelException.Reason.SERVER_STOPPING, "The server stops");
             }
+            if (runtime.isCancelled()) {
+                throw new RuntimeLevelException(RuntimeLevelException.Reason.OWNER_TORN_DOWN, "The Tine " + runtime.tineOwner() + " was torn down before " + key.location() + " was added");
+            }
             if (server.getLevel(key) != null) {
                 throw new RuntimeLevelException(RuntimeLevelException.Reason.KEY_IN_USE, "A level with the key " + key.location() + " was added in the meantime");
             }
@@ -894,6 +1032,9 @@ public final class RuntimeLevels {
             var current = store;
             if (runtime.spec().storage() == StorageMode.PERSISTENT && current != null) {
                 current.putDefinition(key.location().toString(), RuntimeLevels.definition(runtime));
+            }
+            if (current != null) {
+                current.markCreated(key.location().toString());
             }
             runtime.setState(RuntimeLevelState.LIVE);
             RuntimeLevels.attachToOwner(runtime, prepared.generator());
@@ -965,8 +1106,8 @@ public final class RuntimeLevels {
     }
 
     /**
-     * Marks a creation as failed. It closes the temporary storage, deletes the temporary folder, forgets the level in
-     * the store and fails the future.
+     * Marks a creation as failed. It closes the temporary storage, deletes the temporary folder, deletes the folder of
+     * a persistent level if the creation made it, forgets the level in the store and fails the future.
      *
      * @param runtime the runtime level
      * @param future the future of the creation
@@ -978,6 +1119,9 @@ public final class RuntimeLevels {
             MemoryLevels.unregister(runtime.key(), null);
         }
         RuntimeLevels.closeTemporaryStorage(runtime, false);
+        if (runtime.spec().storage() == StorageMode.PERSISTENT && runtime.createdFolder() && runtime.directory() != null) {
+            RuntimeLevels.deleteRecursively(runtime.directory());
+        }
         var current = store;
         if (current != null && runtime.directory() != null) {
             current.forget(runtime.key().location().toString());
@@ -1091,13 +1235,33 @@ public final class RuntimeLevels {
             return;
         }
         if (runtime.spec().tiedToOwner()) {
-            TineContext.of(tine).record(() -> RuntimeLevels.removeForOwner(runtime));
+            if (!runtime.teardownRecorded()) {
+                TineContext.of(tine).record(() -> RuntimeLevels.removeForOwner(runtime));
+            }
             return;
         }
         var usesTineClasses = tine.equals(TineOwnership.ownerOfObject(generator).orElse(null))
                 || (runtime.spec().source() instanceof LevelSource.GeneratorSupplier supplier && tine.equals(TineOwnership.ownerOfObject(supplier.factory()).orElse(null)));
         if (usesTineClasses) {
             TineRegistries.markRestartRequired(tine, "keeps the runtime level " + runtime.key().location() + ", which uses its classes");
+        }
+    }
+
+    /**
+     * Runs when the Tine that creates or owns a level is torn down. A creation that has not finished is cancelled, so
+     * that it fails with {@link RuntimeLevelException.Reason#OWNER_TORN_DOWN} and nothing is added. A live level that
+     * is tied to the Tine is removed with {@link #removeForOwner(RuntimeLevel)}.
+     *
+     * @param runtime the runtime level
+     */
+    private static void cancelForOwner(RuntimeLevel runtime) {
+        var state = runtime.state();
+        if (state == RuntimeLevelState.PREPARING || state == RuntimeLevelState.LOADING) {
+            runtime.cancel();
+            return;
+        }
+        if (runtime.spec().tiedToOwner()) {
+            RuntimeLevels.removeForOwner(runtime);
         }
     }
 
@@ -1163,6 +1327,7 @@ public final class RuntimeLevels {
      */
     public static void onServerTickPost(MinecraftServer server) {
         insideTick = false;
+        RuntimeLevels.runDeferred();
         MemoryLevels.applyPins(server);
         if (server.getTickCount() % 20 == 0) {
             RuntimeLevels.removeExpired(server);
@@ -1285,16 +1450,20 @@ public final class RuntimeLevels {
         }
         var trash = runtime.spec().storage() == StorageMode.PERSISTENT && runtime.directory() != null
                 && ((reason == RemoveReason.REQUESTED && runtime.removeOptions().deleteFiles()) || (reason == RemoveReason.EXPIRED && runtime.spec().deleteFilesOnExpiry()));
-        if (trash) {
-            var directory = runtime.directory();
-            IO.execute(() -> RuntimeLevels.moveToTrash(server, key, directory));
-        }
         runtime.setState(RuntimeLevelState.REMOVED);
         LEVELS.remove(key, runtime);
         AtlantisLogger.info("Removed the runtime level {} ({})", key.location(), reason);
         RuntimeLevels.emit(UEvent.RUNTIME_LEVEL_REMOVED, new RuntimeLevelEventPayload.Removed(runtime, reason));
         var removal = runtime.removal();
-        if (removal != null) {
+        if (trash) {
+            var directory = runtime.directory();
+            IO.execute(() -> {
+                runtime.setTrashedTo(RuntimeLevels.moveToTrash(server, key, directory));
+                if (removal != null) {
+                    removal.complete(null);
+                }
+            });
+        } else if (removal != null) {
             removal.complete(null);
         }
     }
@@ -1372,7 +1541,7 @@ public final class RuntimeLevels {
     /**
      * Sets up the runtime levels of a server. Atlantis calls this when the server starts, before any runtime level
      * exists. It loads the store of the world, moves the levels that are still recorded as live (after a crash) to the
-     * removed levels, forgets old removed levels and deletes every temporary folder.
+     * removed levels, forgets old removed levels and deletes every temporary and staging folder.
      *
      * @param server the server that starts
      */
@@ -1392,6 +1561,28 @@ public final class RuntimeLevels {
         if (Files.exists(transientRoot)) {
             AtlantisLogger.info("Deleting the temporary folders of runtime levels in {}", transientRoot);
             RuntimeLevels.deleteRecursively(transientRoot);
+        }
+        RuntimeLevels.deleteRecursively(RuntimeLevels.stagingRoot(server));
+        RuntimeLevels.deleteOldStagingFolders(RuntimeLevels.dimensionsRoot(server));
+    }
+
+    /**
+     * Deletes the staging folders that older versions made next to the level folders, named
+     * {@code <path>.staging-<uuid>}, and that a crash left behind.
+     *
+     * @param dimensions the dimensions folder of the world
+     */
+    private static void deleteOldStagingFolders(Path dimensions) {
+        if (!Files.isDirectory(dimensions)) {
+            return;
+        }
+        try (var paths = Files.walk(dimensions, 5)) {
+            for (var folder : paths.filter(path -> Files.isDirectory(path) && path.getFileName().toString().contains(".staging-")).toList()) {
+                AtlantisLogger.info("Deleting the staging folder {} that an interrupted copy left behind", folder);
+                RuntimeLevels.deleteRecursively(folder);
+            }
+        } catch (IOException | RuntimeException e) {
+            AtlantisLogger.error("Cannot look for old staging folders in " + dimensions, e);
         }
     }
 
@@ -1423,10 +1614,15 @@ public final class RuntimeLevels {
     }
 
     /**
-     * Fails the operations that could not finish before the server stopped and forgets the store. Atlantis calls
-     * this after the server stopped.
+     * Fails the operations that could not finish before the server stopped, creations included, and forgets the
+     * store. Atlantis calls this after the server stopped.
      */
     public static void onServerStopped() {
+        for (var creation : List.copyOf(CREATIONS)) {
+            creation.completeExceptionally(new RuntimeLevelException(RuntimeLevelException.Reason.SERVER_STOPPING, "The server stopped"));
+        }
+        CREATIONS.clear();
+        DEFERRED.clear();
         for (var runtime : List.copyOf(LEVELS.values())) {
             var removal = runtime.removal();
             if (removal != null) {
@@ -1473,23 +1669,34 @@ public final class RuntimeLevels {
     }
 
     /**
-     * Moves the folder of a removed persistent level to the trash. A failure is logged and the folder stays.
+     * Moves the folder of a removed persistent level to the trash, under a name with the time and a random part. A
+     * failure is logged and the folder stays.
      *
      * @param server the server
      * @param key the key of the level
      * @param directory the folder of the level
+     * @return the folder in the trash, or {@code null} if nothing was moved
      */
-    private static void moveToTrash(MinecraftServer server, ResourceKey<Level> key, Path directory) {
+    private static @Nullable Path moveToTrash(MinecraftServer server, ResourceKey<Level> key, Path directory) {
         if (!Files.exists(directory)) {
-            return;
+            return null;
         }
-        var target = RuntimeLevels.trashRoot(server).resolve(key.location().getNamespace()).resolve(key.location().getPath() + "-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")));
+        try {
+            RuntimeLevels.requireInside(RuntimeLevels.dimensionsRoot(server), directory);
+        } catch (RuntimeLevelException e) {
+            AtlantisLogger.error("The files of the runtime level {} are not moved to the trash: {}", key.location(), e.getMessage());
+            return null;
+        }
+        var name = key.location().getPath() + "-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")) + "-" + UUID.randomUUID().toString().substring(0, 8);
+        var target = RuntimeLevels.trashRoot(server).resolve(key.location().getNamespace()).resolve(name);
         try {
             Files.createDirectories(target.getParent());
             Files.move(directory, target);
             AtlantisLogger.info("Moved the files of the runtime level {} to {}", key.location(), target);
+            return target;
         } catch (IOException e) {
             AtlantisLogger.error("Cannot move the files of the runtime level " + key.location() + " to the trash. They stay at " + directory, e);
+            return null;
         }
     }
 
@@ -1530,7 +1737,7 @@ public final class RuntimeLevels {
      */
     public static List<ResourceKey<Level>> copyableLevels(MinecraftServer server) {
         var result = new ArrayList<ResourceKey<Level>>();
-        var dimensions = server.getWorldPath(LevelResource.ROOT).resolve("dimensions");
+        var dimensions = RuntimeLevels.dimensionsRoot(server);
         if (!Files.isDirectory(dimensions)) {
             return result;
         }
@@ -1540,7 +1747,7 @@ public final class RuntimeLevels {
                     for (var region : paths.filter(path -> path.getFileName().toString().equals("region") && Files.isDirectory(path)).toList()) {
                         var path = namespace.relativize(region.getParent()).toString().replace('\\', '/');
                         var location = ResourceLocation.tryBuild(namespace.getFileName().toString(), path);
-                        if (location == null) {
+                        if (location == null || !RuntimeLevels.isValidKey(location)) {
                             continue;
                         }
                         var key = ResourceKey.create(Registries.DIMENSION, location);
@@ -1554,6 +1761,26 @@ public final class RuntimeLevels {
             AtlantisLogger.error("Cannot list the dimensions folder " + dimensions, e);
         }
         return result;
+    }
+
+    /**
+     * Gets the dimensions folder of the world, which holds the folders of the levels that are not vanilla.
+     *
+     * @param server the server
+     * @return the folder in the world folder
+     */
+    static Path dimensionsRoot(MinecraftServer server) {
+        return server.getWorldPath(LevelResource.ROOT).resolve("dimensions");
+    }
+
+    /**
+     * Gets the folder that holds the staging folders of copies.
+     *
+     * @param server the server
+     * @return the folder in the world folder
+     */
+    static Path stagingRoot(MinecraftServer server) {
+        return server.getWorldPath(LevelResource.ROOT).resolve(WORLD_FOLDER).resolve("staging");
     }
 
     /**

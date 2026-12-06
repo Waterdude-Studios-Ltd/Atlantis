@@ -47,35 +47,35 @@ public final class AtlantisConfigProxy {
     }
 
     /**
-     * Reads, writes and changes the configs of one mod.
+     * Reads, writes and changes the configs of one mod. It looks up the config registry of the mod on each call, so
+     * it keeps working after a Tine reload replaces the registry.
      *
-     * @param internal the config registry of the mod
-     * @param canonicalNameCache the canonical names of the configuration classes, keyed by class
+     * @param modId the mod ID
      */
-    public record Impl(AtlantisConfig internal, Map<Class<?>, String> canonicalNameCache) {
+    public record Impl(String modId) {
 
         /**
-         * Creates the proxy for the config registry of the mod, with an empty name cache.
+         * Gets the current config registry of the mod.
          *
-         * @param modId the mod ID
+         * @return the config registry of the mod
          */
-        private Impl(String modId) {
-            this(AtlantisConfig.of(modId), new ConcurrentHashMap<>());
+        public AtlantisConfig internal() {
+            return AtlantisConfig.of(this.modId);
         }
 
         /**
          * @param clazz the configuration class
-         * @return the canonical name of the class, from the cache
+         * @return the canonical name of the class
          */
         private String canonicalName(Class<?> clazz) {
-            return this.canonicalNameCache.computeIfAbsent(clazz, Class::getCanonicalName);
+            return clazz.getCanonicalName();
         }
         
         /**
          * @return the config. Throws {@link NullPointerException} if the class is not registered for this mod.
          */
         public <T extends Configuration> Config<T> config(Class<T> clazz) {
-            return this.internal.config(this.canonicalName(clazz));
+            return this.internal().config(this.canonicalName(clazz));
         }
 
         /**
@@ -83,7 +83,7 @@ public final class AtlantisConfigProxy {
          * Configs that are already registered keep their old Gson. Call this before the configs of the mod register.
          */
         public void registerTypeAdapters(Consumer<GsonBuilder> consumer) {
-            this.internal.registerTypeAdapters(consumer);
+            this.internal().registerTypeAdapters(consumer);
         }
 
         /**
@@ -124,7 +124,7 @@ public final class AtlantisConfigProxy {
          * If the configs of the mod are not ready, reads from storage and blocks. See {@link #immediate(Class)}.
          */
         public <T extends Configuration> T get(Class<? extends T> clazz) {
-            if (!this.internal.ready.get()) {
+            if (!this.internal().ready.get()) {
                 return this.immediate(clazz);
             }
             return this.config(clazz).get();
@@ -141,7 +141,7 @@ public final class AtlantisConfigProxy {
             try {
                 var result = config.read(true).get();
                 if (!result) {
-                    config.write();
+                    config.writeAfterRead();
                 }
                 config.remapLang();
                 return config.get();
@@ -165,7 +165,7 @@ public final class AtlantisConfigProxy {
          */
         @ApiStatus.Internal
         public <T extends Configuration> T forcedImmediate(Class<? extends T> clazz, Class<? extends Annotation> annotation, Consumer<T> applyDefaults) {
-            if (this.internal.ready.get()) {
+            if (this.internal().ready.get()) {
                 return this.immediate(clazz);
             }
 
@@ -181,7 +181,7 @@ public final class AtlantisConfigProxy {
          * @return {@code orElse} if the configs of the mod are not ready or the configuration is {@code null}
          */
         public <T extends Configuration> T orElse(Class<? extends T> clazz, T orElse) {
-            if (this.internal == null || !this.internal.ready.get()) {
+            if (this.internal() == null || !this.internal().ready.get()) {
                 return orElse;
             }
             var result = this.config(clazz).get();
@@ -207,7 +207,7 @@ public final class AtlantisConfigProxy {
          * @return a copy of all instances in memory
          */
         public <T extends Configuration> Collection<T> all(Class<? extends T> clazz) {
-            return this.internal.<T>config(this.canonicalName(clazz)).all();
+            return this.internal().<T>config(this.canonicalName(clazz)).all();
         }
 
         /**
@@ -226,7 +226,7 @@ public final class AtlantisConfigProxy {
          * when they are ready.
          */
         public void enqueue(final Runnable task) {
-            this.internal.enqueue(task);
+            this.internal().enqueue(task);
         }
 
         /**
@@ -244,7 +244,7 @@ public final class AtlantisConfigProxy {
          * Does nothing if the class of the instance is not exactly the data class of the config.
          */
         public <T extends Configuration> void put(Class<? extends T> clazz, T instance) {
-            this.internal.config(this.canonicalName(clazz)).put(instance);
+            this.internal().config(this.canonicalName(clazz)).put(instance);
         }
 
         /**
@@ -485,17 +485,18 @@ public final class AtlantisConfigProxy {
          * Starts a read from storage. Returns before the read completes.
          */
         public  <T extends Configuration> void load(Class<T> clazz) {
-            this.internal.config(this.canonicalName(clazz)).read();
+            this.internal().config(this.canonicalName(clazz)).read();
         }
 
         /**
-         * Writes the whole config on {@link Atlantis#THREAD_POOL}.
+         * Writes the whole config. The data is serialized on the calling thread, and the storage writes it on
+         * {@link Atlantis#THREAD_POOL}.
          *
          * @param clazz the configuration class
          * @param <T> the configuration type
          */
         public  <T extends Configuration> void save(final Class<T> clazz) {
-            Atlantis.THREAD_POOL.submit(() -> this.internal.config(this.canonicalName(clazz)).write());
+            this.internal().config(this.canonicalName(clazz)).write();
         }
 
         /**
@@ -510,18 +511,14 @@ public final class AtlantisConfigProxy {
         }
 
         /**
-         * Other data always writes on {@link Atlantis#THREAD_POOL}.
+         * Writes the instance. It is serialized on the calling thread, and the storage writes it on
+         * {@link Atlantis#THREAD_POOL}. Other data always writes now.
          *
          * @param immediate writes player data now. If not set, player data waits for the async autosave or for the
          *     player to log out.
          */
         public <T extends Configuration> void save(final T data, final boolean immediate) {
-            Runnable writeTask = () -> this.internal.config(this.canonicalName(data.getClass())).write(data, immediate);
-            if (data instanceof PlayerData) {
-                writeTask.run();
-            } else {
-                Atlantis.THREAD_POOL.submit(writeTask);
-            }
+            this.internal().config(this.canonicalName(data.getClass())).write(data, immediate);
         }
 
         /**
@@ -534,12 +531,13 @@ public final class AtlantisConfigProxy {
         }
 
         /**
-         * Writes each config of the mod that matches the type, on {@link Atlantis#THREAD_POOL}.
+         * Writes each config of the mod that matches the type. The data is serialized on the calling thread, and the
+         * storages write it on {@link Atlantis#THREAD_POOL}.
          *
          * @param type selects the configs to write
          */
         public void saveAll(final DataType type) {
-            Atlantis.THREAD_POOL.submit(() -> this.forEachConfig(type, Config::write));
+            this.forEachConfig(type, Config::write);
         }
 
         /**
@@ -552,7 +550,7 @@ public final class AtlantisConfigProxy {
             var configuration = type == DataType.ALL || type == DataType.CONFIGURATION;
             var data = type == DataType.ALL || type == DataType.ALL_DATA || type == DataType.DATA;
             var playerData = type == DataType.ALL || type == DataType.ALL_DATA || type == DataType.PLAYER_DATA;
-            for (var config : this.internal.configs.values()) {
+            for (var config : this.internal().configs.values()) {
                 if (
                         (!(config.get() instanceof Data) && configuration) ||
                         (!(config.get() instanceof PlayerData) && config.get() instanceof Data && data) ||

@@ -1,6 +1,8 @@
 package de.waterdu.atlantis.permission;
 
+import com.google.common.annotations.VisibleForTesting;
 import de.waterdu.atlantis.Atlantis;
+import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.mod.wrapper.modloader.permission.UPermissionNode;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
@@ -14,7 +16,9 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.BaseCommandBlock;
 import org.jspecify.annotations.Nullable;
+import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -48,8 +52,11 @@ public final class Permissions {
     }
 
     /**
-     * Makes a node for each permission group and gives it to {@code sink}. Makes the default groups first if there are no groups.
-     * The loaders call this.
+     * Makes a node for each permission group and gives it to {@code sink}. Makes the default groups first if there are
+     * no groups. Groups with the same node share the node of the first group, which {@code sink} gets once, and a
+     * warning names both groups. The loaders call this.
+     *
+     * @param sink receives each node once
      */
     public static void buildNodes(Consumer<UPermissionNode<?, Boolean>> sink) {
         if (Atlantis.CONFIG.isEmpty(AtlantisPermissionGroup.class)) {
@@ -57,17 +64,51 @@ public final class Permissions {
         }
 
         groups.clear();
-        for (var group : Atlantis.CONFIG.all(AtlantisPermissionGroup.class)) {
-            var node = group.makeNode();
-            sink.accept(node);
-            groups.put(group, node);
-
+        groups.putAll(Permissions.makeNodes(Atlantis.CONFIG.all(AtlantisPermissionGroup.class), sink));
+        for (var entry : groups.entrySet()) {
+            var group = entry.getKey();
+            var node = entry.getValue();
             if (group.name().equalsIgnoreCase(USER_GROUP_NAME)) {
                 USER_GROUP_NODE = node;
             } else if (group.name().equalsIgnoreCase(ADMIN_GROUP_NAME)) {
                 ADMIN_GROUP_NODE = node;
             }
         }
+    }
+
+    /**
+     * Makes the nodes of the permission groups again from the groups that are in memory now, for example after
+     * {@code /atlantis reload} read them again. Call it on the server thread. Nodes are matched by name, so a group
+     * whose node was registered at startup keeps working on NeoForge, and a new node uses its default value there.
+     */
+    public static void rebindGroups() {
+        Permissions.buildNodes(node -> {});
+    }
+
+    /**
+     * Makes a node for each group. Groups with the same node share the node of the first group, and a warning names
+     * both groups, because NeoForge refuses to register a node twice.
+     *
+     * @param groups the permission groups
+     * @param sink receives each node once
+     * @return the node of each group, in the order of the groups
+     */
+    @VisibleForTesting
+    static Map<AtlantisPermissionGroup, UPermissionNode<?, Boolean>> makeNodes(Collection<AtlantisPermissionGroup> groups, Consumer<UPermissionNode<?, Boolean>> sink) {
+        var nodes = new LinkedHashMap<AtlantisPermissionGroup, UPermissionNode<?, Boolean>>();
+        var byKey = new HashMap<String, AtlantisPermissionGroup>();
+        for (var group : groups) {
+            var node = group.makeNode();
+            var first = byKey.putIfAbsent(node.key(), group);
+            if (first != null) {
+                AtlantisLogger.warn("The permission groups {} and {} have the same node {}. Both use the node of {}.", first.name(), group.name(), node.key(), first.name());
+                node = nodes.get(first);
+            } else {
+                sink.accept(node);
+            }
+            nodes.put(group, node);
+        }
+        return nodes;
     }
 
     /**
@@ -88,6 +129,18 @@ public final class Permissions {
      *     when no server runs or the player is {@code null}.
      */
     public static boolean isOperator(@Nullable Player player) {
+        return Permissions.isOperator(player, 1);
+    }
+
+    /**
+     * Checks if the player is an operator with at least the permission level.
+     *
+     * @param player the player
+     * @param permissionLevel the lowest operator level that counts
+     * @return {@code true} if the player is on the operator list with at least the level, or is in creative mode in
+     *     singleplayer. {@code false} when no server runs or the player is {@code null}.
+     */
+    public static boolean isOperator(@Nullable Player player, int permissionLevel) {
         if (player == null) {
             return false;
         }
@@ -96,7 +149,8 @@ public final class Permissions {
         if (list == null) {
             return false;
         }
-        return list.getOps().get(player.getGameProfile()) != null || (server != null && server.isSingleplayer() && player.isCreative());
+        var entry = list.getOps().get(player.getGameProfile());
+        return (entry != null && entry.getLevel() >= permissionLevel) || (server != null && server.isSingleplayer() && player.isCreative());
     }
 
     /**

@@ -17,6 +17,7 @@ import net.minecraft.world.item.component.ItemAttributeModifiers;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.ItemEnchantments;
 import net.minecraft.world.level.ItemLike;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Collection;
 import java.util.Collections;
@@ -37,7 +38,7 @@ public final class ItemBuilder {
      * @param stack the stack to change, or {@code null} for a new empty stack
      */
     private ItemBuilder(ItemStack stack) {
-        this.stack = stack != null ? stack : ItemBuilder.newEmptyStack();
+        this.stack = ItemBuilder.ownStack(stack);
         this.target = null;
     }
 
@@ -49,6 +50,17 @@ public final class ItemBuilder {
      */
     private static ItemStack newEmptyStack() {
         return new ItemStack(Items.AIR);
+    }
+
+    /**
+     * Gives a stack that the builder can change. {@code null} and the shared {@link ItemStack#EMPTY}, which
+     * {@link ItemStack#copy()} of an empty stack returns, become a new empty stack.
+     *
+     * @param stack the stack, or {@code null}
+     * @return the stack, or a new empty stack
+     */
+    private static ItemStack ownStack(@Nullable ItemStack stack) {
+        return stack == null || stack == ItemStack.EMPTY ? ItemBuilder.newEmptyStack() : stack;
     }
 
     /**
@@ -136,14 +148,15 @@ public final class ItemBuilder {
     }
 
     /**
-     * Changes the item and keeps the count and components of the current stack.
+     * Changes the item and keeps the count and components of the current stack, also when the current stack is
+     * empty, as the stack of {@link #builder()} is.
+     *
+     * @param like the new item
+     * @return this builder
      */
     public ItemBuilder item(ItemLike like) {
         var old = this.getStackInternal();
-        if (old.isEmpty()) {
-            return this.stack(new ItemStack(like), false);
-        }
-        return this.stack(new ItemStack(like.asItem().builtInRegistryHolder(), old.getCount(), old.getComponentsPatch()), false);
+        return this.stack(new ItemStack(like.asItem().builtInRegistryHolder(), Math.max(1, old.rawCount()), old.rawComponentsPatch()), false);
     }
 
     /**
@@ -171,7 +184,7 @@ public final class ItemBuilder {
      * @return this builder
      */
     public ItemBuilder stack(ItemStack stack, boolean copy) {
-        this.stack = copy ? stack.copy() : stack;
+        this.stack = ItemBuilder.ownStack(copy ? stack.copy() : stack);
         return this;
     }
 
@@ -449,10 +462,13 @@ public final class ItemBuilder {
     }
 
     /**
-     * Replaces all custom data of the stack.
+     * Replaces all custom data of the stack. An empty tag removes the custom data component, as vanilla does.
+     *
+     * @param tag the new custom data
+     * @return this builder
      */
     public ItemBuilder tag(CompoundTag tag) {
-        this.stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+        CustomData.set(DataComponents.CUSTOM_DATA, this.stack, tag);
         return this;
     }
 

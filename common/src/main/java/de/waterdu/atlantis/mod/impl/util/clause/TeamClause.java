@@ -24,19 +24,20 @@ public final class TeamClause extends UBattleClause<String> {
     public static final ModObjectKey TYPE = new ModObjectKey(Atlantis.ID, "team_clause");
 
     public static final List<TeamClause> DEFAULTS = List.of(
-            new TeamClause("species_clause", "Species Clause", "Species Clause", TeamClause::species),
-            new TeamClause("item_clause", "Item Clause", "Item Clause", TeamClause::items),
-            new TeamClause("ohko_clause", "OHKO Clause", "OHKO Clause", moves("fissure", "guillotine", "horndrill", "sheercold")),
-            new TeamClause("evasion_clause", "Evasion Clause", "Evasion Moves Clause", moves("doubleteam", "minimize")),
-            new TeamClause("baton_pass_clause", "Baton Pass Clause", "Baton Pass Clause", moves("batonpass")),
-            new TeamClause("moody_clause", "Moody Clause", "Moody Clause", abilities("moody")),
-            new TeamClause("sleep_clause", "Sleep Clause", "Sleep Clause Mod", null),
-            new TeamClause("freeze_clause", "Freeze Clause", "Freeze Clause Mod", null),
-            new TeamClause("endless_battle_clause", "Endless Battle Clause", "Endless Battle Clause", null)
+            new TeamClause("species_clause", "Species Clause", "Species Clause", false, TeamClause::species),
+            new TeamClause("item_clause", "Item Clause", "Item Clause", false, TeamClause::items),
+            new TeamClause("ohko_clause", "OHKO Clause", "OHKO Clause", false, moves("fissure", "guillotine", "horndrill", "sheercold")),
+            new TeamClause("evasion_clause", "Evasion Clause", "Evasion Moves Clause", false, moves("doubleteam", "minimize")),
+            new TeamClause("baton_pass_clause", "Baton Pass Clause", "Baton Pass Clause", false, moves("batonpass")),
+            new TeamClause("moody_clause", "Moody Clause", "Moody Clause", false, abilities("moody")),
+            new TeamClause("sleep_clause", "Sleep Clause", "Sleep Clause Mod", true, null),
+            new TeamClause("freeze_clause", "Freeze Clause", "Freeze Clause Mod", true, null),
+            new TeamClause("endless_battle_clause", "Endless Battle Clause", "Endless Battle Clause", true, null)
     );
 
     private final String name;
     private final @Nullable String showdownRule;
+    private final boolean enforcedInBattle;
     private final @Nullable Function<List<? extends UPokemon<?>>, List<Component>> validator;
 
     /**
@@ -45,13 +46,16 @@ public final class TeamClause extends UBattleClause<String> {
      * @param id the ID of the clause
      * @param name the display name of the clause
      * @param showdownRule the Showdown rule name, or {@code null} if Showdown has no matching rule
+     * @param enforcedInBattle {@code true} if Showdown enforces the rule while the battle runs, not only as a team
+     *     check
      * @param validator returns a message for each problem in a team, or {@code null} if the clause does not check
      *     teams
      */
-    private TeamClause(String id, String name, @Nullable String showdownRule, @Nullable Function<List<? extends UPokemon<?>>, List<Component>> validator) {
+    private TeamClause(String id, String name, @Nullable String showdownRule, boolean enforcedInBattle, @Nullable Function<List<? extends UPokemon<?>>, List<Component>> validator) {
         super(TYPE, id);
         this.name = name;
         this.showdownRule = showdownRule;
+        this.enforcedInBattle = enforcedInBattle;
         this.validator = validator;
     }
 
@@ -83,13 +87,14 @@ public final class TeamClause extends UBattleClause<String> {
     }
 
     /**
-     * Checks if Showdown enforces this clause during the battle.
+     * Checks if Showdown enforces this clause while the battle runs. Clauses that only check teams, such as the
+     * Species Clause, are not enforced in battle, so call {@link #validate(List)} for them.
      *
-     * @return {@code true} if this clause has a Showdown rule
+     * @return {@code true} for the Sleep, Freeze and Endless Battle clauses
      */
     @Override
     public boolean isEnforcedInBattle() {
-        return this.showdownRule != null;
+        return this.enforcedInBattle;
     }
 
     /**

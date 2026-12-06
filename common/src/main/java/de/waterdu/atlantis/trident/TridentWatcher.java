@@ -19,7 +19,9 @@ import java.nio.file.WatchKey;
 import java.nio.file.WatchService;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -56,6 +58,8 @@ public final class TridentWatcher {
     private static final Map<String, CompletableFuture<?>> RUNNING = new ConcurrentHashMap<>();
     private static final Set<Path> CHANGED_JARS = new LinkedHashSet<>();
     private static final Set<Path> DEV_ROOTS = new HashSet<>();
+    private static final Set<Path> DEV_DIRECTORIES = ConcurrentHashMap.newKeySet();
+    private static final Set<Path> ANCHORS = ConcurrentHashMap.newKeySet();
 
     private static @Nullable WatchService service;
     private static @Nullable Thread thread;
@@ -89,6 +93,7 @@ public final class TridentWatcher {
             Files.createDirectories(tineDirectory);
             TridentWatcher.register(tineDirectory);
             for (var root : TridentWatcher.devPaths()) {
+                TridentWatcher.anchor(root);
                 if (Files.isDirectory(root)) {
                     DEV_ROOTS.add(root);
                     TridentWatcher.registerTree(root);
@@ -152,6 +157,8 @@ public final class TridentWatcher {
         }
         KEYS.clear();
         DEV_ROOTS.clear();
+        DEV_DIRECTORIES.clear();
+        ANCHORS.clear();
         CHANGED_JARS.clear();
         devChanged = false;
     }
@@ -205,11 +212,14 @@ public final class TridentWatcher {
                 continue;
             }
             var path = directory.resolve((Path) event.context());
+            if (ANCHORS.contains(directory) && event.kind() == StandardWatchEventKinds.ENTRY_CREATE && Files.isDirectory(path)) {
+                TridentWatcher.created(path.toAbsolutePath().normalize());
+            }
             if (directory.equals(tineDirectory)) {
                 if (path.getFileName().toString().endsWith(".jar")) {
                     TridentWatcher.markJar(path);
                 }
-            } else {
+            } else if (DEV_DIRECTORIES.contains(directory)) {
                 if (event.kind() == StandardWatchEventKinds.ENTRY_CREATE && Files.isDirectory(path)) {
                     try {
                         TridentWatcher.registerTree(path);
@@ -222,6 +232,56 @@ public final class TridentWatcher {
         }
         if (!key.reset()) {
             KEYS.remove(key);
+            if (directory != null) {
+                DEV_DIRECTORIES.remove(directory);
+                ANCHORS.remove(directory);
+            }
+        }
+    }
+
+    /**
+     * Watches the nearest existing folder above a dev root, so that the root is watched again when a build deletes
+     * it and makes it again, and also when it does not exist yet.
+     *
+     * @param root the dev root
+     * @throws IOException if the folder cannot be watched
+     */
+    private static void anchor(Path root) throws IOException {
+        var anchor = root.toAbsolutePath().normalize().getParent();
+        while (anchor != null && !Files.isDirectory(anchor)) {
+            anchor = anchor.getParent();
+        }
+        if (anchor != null && ANCHORS.add(anchor)) {
+            TridentWatcher.register(anchor);
+        }
+    }
+
+    /**
+     * Handles a folder that was made in an anchor folder. A dev root is watched again and counts as a change. A folder
+     * on the way to a dev root becomes an anchor itself.
+     *
+     * @param folder the new folder
+     */
+    private static void created(Path folder) {
+        for (var root : TridentWatcher.devPaths()) {
+            var normalized = root.toAbsolutePath().normalize();
+            try {
+                if (normalized.equals(folder)) {
+                    synchronized (TridentWatcher.class) {
+                        DEV_ROOTS.add(root);
+                    }
+                    TridentWatcher.registerTree(normalized);
+                    TridentWatcher.markDev();
+                } else if (normalized.startsWith(folder)) {
+                    TridentWatcher.anchor(normalized);
+                    if (Files.isDirectory(normalized)) {
+                        TridentWatcher.registerTree(normalized);
+                        TridentWatcher.markDev();
+                    }
+                }
+            } catch (IOException e) {
+                TridentLogger.warn("Failed to watch the dev Tine folder " + normalized, e);
+            }
         }
     }
 
@@ -291,17 +351,33 @@ public final class TridentWatcher {
             devChanged = false;
         }
 
+        var changed = new LinkedHashMap<String, TineContainer>();
+        var sources = new HashMap<String, String>();
         for (var jar : jars) {
             var tine = TridentWatcher.tineOfJar(jar);
             var exists = Files.isRegularFile(jar);
             if (tine.isPresent() && exists) {
-                TridentWatcher.changed(tine.get(), jar.getFileName().toString());
+                changed.put(tine.get().id(), tine.get());
+                sources.put(tine.get().id(), jar.getFileName().toString());
             } else if (tine.isPresent()) {
-                TridentLogger.info("Jar {} of Tine {} was removed. Run '/atlantis trident unload {}' to remove the Tine.", jar.getFileName(), tine.get().id(), tine.get().id());
+                var replacement = Trident.findJar(tine.get().id());
+                if (replacement.isPresent()) {
+                    changed.put(tine.get().id(), tine.get());
+                    sources.put(tine.get().id(), jar.getFileName() + " -> " + replacement.get().getFileName());
+                } else {
+                    TridentLogger.info("Jar {} of Tine {} was removed. Run '/atlantis trident unload {}' to remove the Tine.", jar.getFileName(), tine.get().id(), tine.get().id());
+                }
             } else if (exists) {
-                TridentWatcher.added(jar);
+                var loaded = Trident.idOfJar(jar).flatMap(Trident::container);
+                if (loaded.isPresent()) {
+                    changed.put(loaded.get().id(), loaded.get());
+                    sources.putIfAbsent(loaded.get().id(), "new jar " + jar.getFileName());
+                } else {
+                    TridentWatcher.added(jar);
+                }
             }
         }
+        changed.forEach((id, tine) -> TridentWatcher.changed(tine, sources.get(id)));
 
         if (dev) {
             var tine = TridentWatcher.devTine();
@@ -474,7 +550,9 @@ public final class TridentWatcher {
                 if (directory.getFileName() != null && directory.getFileName().toString().equals(CACHE_DIRECTORY)) {
                     return FileVisitResult.SKIP_SUBTREE;
                 }
-                TridentWatcher.register(directory.toAbsolutePath().normalize());
+                var normalized = directory.toAbsolutePath().normalize();
+                TridentWatcher.register(normalized);
+                DEV_DIRECTORIES.add(normalized);
                 return FileVisitResult.CONTINUE;
             }
         });

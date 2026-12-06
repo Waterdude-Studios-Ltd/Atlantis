@@ -201,6 +201,24 @@ class UpdateCheckerTest {
     }
 
     /**
+     * Checks that a mod registered again with a new version, as a Tine after a reload, is checked again with that
+     * version.
+     *
+     * @throws Exception if the wait fails
+     */
+    @Test
+    void aNewVersionIsCheckedAgain() throws Exception {
+        var old = UpdateChecker.track("reloaded", "9.0.0", this.url("/mod.json"));
+        UpdateChecker.start(MC, true, Map.of(), this.executor).get(10, TimeUnit.SECONDS);
+        assertThat(old.get().status()).isEqualTo(VersionStatus.OUTDATED);
+
+        var updated = UpdateChecker.track("reloaded", "9.1.0", this.url("/mod.json"));
+        UpdateChecker.all().get(10, TimeUnit.SECONDS);
+
+        assertThat(updated.get().status()).isEqualTo(VersionStatus.UP_TO_DATE);
+    }
+
+    /**
      * Checks that turning the checks off gives {@link VersionCheck#UNSUPPORTED} and fetches nothing.
      *
      * @throws Exception if the wait fails

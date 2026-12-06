@@ -2,7 +2,6 @@ package de.waterdu.atlantis.util.config;
 
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.ImmutableMap;
-import com.google.common.collect.Lists;
 import com.google.gson.JsonDeserializationContext;
 import com.google.gson.JsonDeserializer;
 import com.google.gson.JsonElement;
@@ -19,6 +18,7 @@ import de.waterdu.atlantis.file.datatypes.Data;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.meta.LeaderboardEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
+import de.waterdu.atlantis.trident.TineContext;
 import de.waterdu.atlantis.util.concurrency.Concurrency;
 import de.waterdu.atlantis.util.text.TextUtils;
 
@@ -59,7 +59,8 @@ public class Leaderboard<T extends Data, V extends Comparable<V>> {
     private final Map<UUID, V> rankings;
     private final Map<UUID, V> queued;
 
-    private final List<UUID> rankingsList = Lists.newCopyOnWriteArrayList();
+    private final Object guard = new Object();
+    private volatile List<UUID> rankingsList = List.of();
 
     private final TypeToken<Map<UUID, V>> mapTypeToken;
 
@@ -141,7 +142,9 @@ public class Leaderboard<T extends Data, V extends Comparable<V>> {
             String owner, Class<T> dataClass, String getter, Class<V> valueClass, boolean reverse
     ) throws NoSuchMethodException {
         var leaderboard = new Leaderboard<>(owner, dataClass, getter, valueClass, reverse);
-        Leaderboard.ALL_LEADERBOARDS.put(leaderboard.toString(), leaderboard);
+        var key = leaderboard.toString();
+        Leaderboard.ALL_LEADERBOARDS.put(key, leaderboard);
+        TineContext.recordForOwnerOf(dataClass, () -> Leaderboard.ALL_LEADERBOARDS.remove(key, leaderboard));
         return leaderboard;
     }
 
@@ -202,7 +205,8 @@ public class Leaderboard<T extends Data, V extends Comparable<V>> {
     }
 
     /**
-     * @return the live list of ranked players, in rank order. Do not modify it.
+     * @return the ranked players in rank order, as an unmodifiable list. Each {@link #recalculate(boolean)} replaces
+     *     the list, so a list that was got earlier does not change.
      */
     public List<UUID> rankingsList() {
         return this.rankingsList;
@@ -310,35 +314,43 @@ public class Leaderboard<T extends Data, V extends Comparable<V>> {
      * Reads the value from the data. A player that is not ranked yet is queued. The rank order changes only at the next
      * {@link #recalculate(boolean)}.
      *
-     * @return {@code false} if the getter fails or does not give a comparable value. {@code true} also if an event
-     *     listener cancels the update.
+     * @return {@code false} if the getter fails, or gives {@code null} or a value that is not of the value class.
+     *     {@code true} also if an event listener cancels the update.
      */
-    @SuppressWarnings("unchecked")
     public boolean update(T data) {
+        Object raw;
         try {
-            UUID key = data.uuid();
-            V value;
             if (this.getterName.length == 1) {
-                value = (V) this.getter.invoke(data);
+                raw = this.getter.invoke(data);
             } else {
-                value = (V) this.getter.invoke(data, this.getterName[1]);
+                raw = this.getter.invoke(data, this.getterName[1]);
             }
-            if (!Mods.modLoader().event(UEvent.UPDATE_LEADERBOARD).emit(new LeaderboardEventPayload.Update<>(this, data, key, value)).cancelled()) {
+        } catch (InvocationTargetException | IllegalAccessException e) {
+            AtlantisLogger.error("Failed to update leaderboard data: {}, {}, {}", this.stringKey, data.uuid(), e.getMessage());
+            return false;
+        }
+        if (!this.valueClass.isInstance(raw)) {
+            AtlantisLogger.error("Failed to update leaderboard data: {}, {}, the value {} is not a {}", this.stringKey, data.uuid(), raw, this.valueClassName);
+            return false;
+        }
+        UUID key = data.uuid();
+        V value = this.valueClass.cast(raw);
+        if (!Mods.modLoader().event(UEvent.UPDATE_LEADERBOARD).emit(new LeaderboardEventPayload.Update<>(this, data, key, value)).cancelled()) {
+            synchronized (this.guard) {
                 if (this.rankings.containsKey(key)) {
                     this.rankings.put(key, value);
                 } else {
                     this.queued.put(key, value);
                 }
             }
-            return true;
-        } catch (InvocationTargetException | IllegalAccessException | ClassCastException e) {
-            AtlantisLogger.error("Failed to update leaderboard data: {}, {}, {}", this.stringKey, data.uuid(), e.getMessage());
-            return false;
         }
+        return true;
     }
 
     /**
-     * Sorts the ranked and queued players again.
+     * Sorts the ranked and queued players again. The sort and the swap of the rankings hold the lock of the
+     * leaderboard, so an update during the recalculation is not lost, and the rankings are never empty for a moment.
+     * If the sort fails, the queued values stay queued and the future completes with the error.
      *
      * @param async if {@code true}, runs on the Atlantis thread pool
      * @return completes when the work is done, also if an event listener cancels it
@@ -346,26 +358,33 @@ public class Leaderboard<T extends Data, V extends Comparable<V>> {
     public CompletableFuture<Void> recalculate(boolean async) {
         var future = new CompletableFuture<Void>();
         Runnable recalculateTask = () -> {
-            if (!Mods.modLoader().event(UEvent.RECALCULATE_LEADERBOARD_PRE).emit(new LeaderboardEventPayload.Recalculate.Pre<>(this)).cancelled()) {
-                var entries = new ArrayList<>(this.queued.entrySet());
-                entries.addAll(this.rankings.entrySet());
-                this.queued.clear();
-                var comparator = Map.Entry.<UUID, V>comparingByValue();
-                if (this.reverse) {
-                    comparator = comparator.reversed();
+            try {
+                if (!Mods.modLoader().event(UEvent.RECALCULATE_LEADERBOARD_PRE).emit(new LeaderboardEventPayload.Recalculate.Pre<>(this)).cancelled()) {
+                    synchronized (this.guard) {
+                        var queuedNow = new LinkedHashMap<>(this.queued);
+                        var entries = new ArrayList<>(queuedNow.entrySet());
+                        entries.addAll(this.rankings.entrySet());
+                        var comparator = Map.Entry.<UUID, V>comparingByValue();
+                        if (this.reverse) {
+                            comparator = comparator.reversed();
+                        }
+                        entries.sort(comparator);
+                        var newRanking = new LinkedHashMap<UUID, V>();
+                        for (var entry : entries) {
+                            newRanking.put(entry.getKey(), entry.getValue());
+                        }
+                        this.rankings.putAll(newRanking);
+                        this.rankings.keySet().retainAll(newRanking.keySet());
+                        queuedNow.forEach(this.queued::remove);
+                        this.rankingsList = List.copyOf(newRanking.keySet());
+                    }
+                    Mods.modLoader().event(UEvent.RECALCULATE_LEADERBOARD_POST).emit(new LeaderboardEventPayload.Recalculate.Post<>(this));
                 }
-                entries.sort(comparator);
-                var newRanking = new LinkedHashMap<UUID, V>();
-                for (var entry : entries) {
-                    newRanking.put(entry.getKey(), entry.getValue());
-                }
-                this.rankings.clear();
-                this.rankings.putAll(newRanking);
-                this.rankingsList.clear();
-                this.rankingsList.addAll(newRanking.keySet());
-                Mods.modLoader().event(UEvent.RECALCULATE_LEADERBOARD_POST).emit(new LeaderboardEventPayload.Recalculate.Post<>(this));
+                future.complete(null);
+            } catch (Throwable e) {
+                AtlantisLogger.error("Failed to recalculate {}: {}", this.stringKey, e.toString());
+                future.completeExceptionally(e);
             }
-            future.complete(null);
         };
         if (async) {
             Atlantis.THREAD_POOL.submit(recalculateTask);
@@ -478,8 +497,14 @@ public class Leaderboard<T extends Data, V extends Comparable<V>> {
             object.addProperty("dataClass", src.dataClassName);
             object.addProperty("valueClass", src.valueClassName);
             object.addProperty("reverse", src.reverse);
-            object.add("rankings", context.serialize(src.rankings, src.mapTypeToken.getType()));
-            object.add("queued", context.serialize(src.queued, src.mapTypeToken.getType()));
+            Map<UUID, ?> rankings;
+            Map<UUID, ?> queued;
+            synchronized (src.guard) {
+                rankings = new LinkedHashMap<>(src.rankings);
+                queued = new LinkedHashMap<>(src.queued);
+            }
+            object.add("rankings", context.serialize(rankings, src.mapTypeToken.getType()));
+            object.add("queued", context.serialize(queued, src.mapTypeToken.getType()));
 
             return object;
         }

@@ -78,8 +78,8 @@ public class AtlantisPlayer implements PlayerData {
     }
 
     /**
-     * Updates the UUID, the name and the last login time, then saves. Looks up the skin in the background when the
-     * previous login was more than three hours ago.
+     * Updates the UUID, the name and the last login time, then saves. Looks up the skin in the background when
+     * {@link #shouldFetchSkin(long)} allows it.
      *
      * @param player the player that logged in
      */
@@ -87,8 +87,10 @@ public class AtlantisPlayer implements PlayerData {
     public void onLogin(ServerPlayer player) {
         this.uuid = player.getUUID();
         this.name = player.getName().getString();
-        if (this.setLastLogin() > 10800000L) {
-            this.fetchSkin(System.currentTimeMillis());
+        this.setLastLogin();
+        var time = System.currentTimeMillis();
+        if (this.shouldFetchSkin(time)) {
+            this.fetchSkin(time);
         }
         this.save();
     }
@@ -206,8 +208,9 @@ public class AtlantisPlayer implements PlayerData {
     }
 
     /**
-     * Checks if a new skin lookup can start. A skin that was never looked up is looked up now. After a lookup, a
-     * missing skin waits {@link Settings#getMissingSkinRetrySeconds()}, and a skin that exists waits
+     * Checks if a new skin lookup can start. A skin that was never looked up, or that an older version stored without
+     * its original value, is looked up now. After a lookup, a missing skin waits
+     * {@link Settings#getMissingSkinRetrySeconds()}, and a skin that exists waits
      * {@link Settings#getSkinRefetchGapSeconds()}, so that a lookup that keeps failing does not send a request for
      * each call.
      *
@@ -218,7 +221,7 @@ public class AtlantisPlayer implements PlayerData {
         if (this.uuid() == null) {
             return false;
         }
-        if (this.lastSkinFetch == -1) {
+        if (this.lastSkinFetch == -1 || this.skinObject.isRebuilt()) {
             return true;
         }
         var gap = this.skinObject.hasSkin() ? Settings.get().getSkinRefetchGapSeconds() : Settings.get().getMissingSkinRetrySeconds();

@@ -1,4 +1,5 @@
 import com.jcraft.jsch.ChannelSftp
+import de.waterdu.atlantis.tine.gradle.remote.VersionOrder
 import groovy.json.JsonOutput
 import groovy.xml.XmlParser
 import org.gradle.api.logging.Logger
@@ -86,11 +87,10 @@ object MavenIndex {
                 "date" to DATE.format(Instant.ofEpochSecond(pom.modified)),
                 "files" to files.map { it.name }.sortedWith(compareBy({ !it.endsWith(".jar") || it.contains("-sources") }, { it }))
             )
-        }.sortedWith { a, b -> compareVersions(b["version"] as String, a["version"] as String) }
+        }.sortedWith { a, b -> VersionOrder.compare(b["version"] as String, a["version"] as String) }
 
-        val latest = metadata.elements("release").firstOrNull()?.text()
-            ?: metadata.elements("latest").firstOrNull()?.text()
-            ?: versions.firstOrNull()?.get("version") as String?
+        val names = versions.map { it["version"] as String }
+        val latest = VersionOrder.highest(names.filter(VersionOrder::isRelease)) ?: VersionOrder.highest(names)
         val pom = latest?.let { version -> view.read("$directory/$version/$artifact-$version.pom") }?.let { XmlParser().parseText(it) }
         val isMarker = artifact.endsWith(PLUGIN_MARKER) && artifact.removeSuffix(PLUGIN_MARKER) == group
         val implementation = if (isMarker) {
@@ -111,23 +111,4 @@ object MavenIndex {
         )
     }
 
-    private fun compareVersions(a: String, b: String): Int {
-        val tokens = Regex("\\d+|[A-Za-z]+")
-        val left = tokens.findAll(a).map { it.value }.toList()
-        val right = tokens.findAll(b).map { it.value }.toList()
-        for (i in 0 until maxOf(left.size, right.size)) {
-            val x = left.getOrNull(i) ?: return if (right[i].first().isDigit()) -1 else 1
-            val y = right.getOrNull(i) ?: return if (x.first().isDigit()) 1 else -1
-            val result = when {
-                x.first().isDigit() && y.first().isDigit() -> x.toBigInteger().compareTo(y.toBigInteger())
-                x.first().isDigit() -> 1
-                y.first().isDigit() -> -1
-                else -> x.compareTo(y, ignoreCase = true)
-            }
-            if (result != 0) {
-                return result
-            }
-        }
-        return a.compareTo(b)
-    }
 }

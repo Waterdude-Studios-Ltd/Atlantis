@@ -55,20 +55,38 @@ class RuntimeLevelStoreTest {
     }
 
     /**
-     * Checks that a level that becomes live again is no longer a removed level.
+     * Checks that a level that is created again is no longer a removed level.
      *
      * @param dir a temporary directory
      */
     @Test
-    void liveAgainForgetsTheRemoval(@TempDir Path dir) {
+    void aCreatedLevelForgetsTheRemoval(@TempDir Path dir) {
+        var store = RuntimeLevelStore.load(dir.resolve(RuntimeLevelStore.FILE_NAME));
+        store.markLive("test:a", StorageMode.TRANSIENT, dir);
+        store.markRemoved("test:a");
+        store.markLive("test:a", StorageMode.TRANSIENT, dir);
+
+        store.markCreated("test:a");
+
+        assertThat(store.isRemoved("test:a")).isFalse();
+        assertThat(store.live()).containsOnlyKeys("test:a");
+    }
+
+    /**
+     * Checks that a creation that fails after its key is recorded as live keeps the earlier removal of the key.
+     *
+     * @param dir a temporary directory
+     */
+    @Test
+    void aFailedCreationKeepsTheRemoval(@TempDir Path dir) {
         var store = RuntimeLevelStore.load(dir.resolve(RuntimeLevelStore.FILE_NAME));
         store.markLive("test:a", StorageMode.TRANSIENT, dir);
         store.markRemoved("test:a");
 
         store.markLive("test:a", StorageMode.TRANSIENT, dir);
+        store.forget("test:a");
 
-        assertThat(store.isRemoved("test:a")).isFalse();
-        assertThat(store.live()).containsOnlyKeys("test:a");
+        assertThat(store.isRemoved("test:a")).isTrue();
     }
 
     /**

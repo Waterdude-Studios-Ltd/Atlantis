@@ -125,6 +125,92 @@ class DatabaseIntegrationTest {
     }
 
     /**
+     * Checks that a {@code null} field with the JSON encoder in a column that cannot hold {@code NULL} is written, and
+     * reads back as {@code null}.
+     *
+     * @throws Exception if a storage operation fails
+     */
+    @Test
+    void aNullJsonFieldInANotNullColumnRoundTrips() throws Exception {
+        var config = this.register(explicit());
+        var record = record("NullTags");
+        record.tags = null;
+
+        assertThat(await(config.storage().writeSpecific(config, record))).isTrue();
+        config.clearAll();
+        var read = (Record) await(config.storage().readFromUUID(config, record.uuid()));
+
+        assertThat(read.tags).isNull();
+    }
+
+    /**
+     * Checks that a table without a unique index on {@code uuid} gets one, so that a second write of a record updates
+     * its row instead of adding another one.
+     *
+     * @throws Exception if a storage operation fails
+     */
+    @Test
+    void aTableWithoutAUniqueUuidGetsOne() throws Exception {
+        var table = "nokey_" + TABLES.incrementAndGet();
+        var old = StorageTestConfigs.register(Record.class, table, explicit().storage("atlantis_test_" + table));
+        execute(old, "ALTER TABLE %s DROP PRIMARY KEY");
+        old.storage().destruct(old);
+
+        var config = StorageTestConfigs.register(Record.class, table, explicit().storage("atlantis_test_" + table));
+        assertThat(config).as("config registered (see the log for the database error)").isNotNull();
+        this.configs.add(config);
+        var record = record("Twice");
+        assertThat(await(config.storage().writeSpecific(config, record))).isTrue();
+        record.level = 99;
+        assertThat(await(config.storage().writeSpecific(config, record))).isTrue();
+
+        assertThat(count(config, record.uuid().toString())).isEqualTo(1);
+    }
+
+    /**
+     * Checks that a table without a unique index on {@code uuid} and with two rows that have the same UUID stops the
+     * registration, because the index cannot be added. The config that was registered before stays, and the rows do
+     * not change.
+     *
+     * @throws Exception if a storage operation fails
+     */
+    @Test
+    void aTableWithDuplicateUuidsStopsTheRegistration() throws Exception {
+        var table = "duplicates_" + TABLES.incrementAndGet();
+        var old = StorageTestConfigs.register(Record.class, table, explicit().storage("atlantis_test_" + table));
+        var record = record("First");
+        assertThat(await(old.storage().writeSpecific(old, record))).isTrue();
+        execute(old, "ALTER TABLE %s DROP PRIMARY KEY");
+        execute(old, "ALTER TABLE %s DROP INDEX `name`");
+        execute(old, "INSERT INTO %1$s SELECT * FROM %1$s WHERE `uuid` = '" + record.uuid() + "'");
+
+        var registered = StorageTestConfigs.register(Record.class, table, explicit().storage("atlantis_test_" + table));
+
+        assertThat(registered).isSameAs(old);
+        assertThat(count(old, record.uuid().toString())).isEqualTo(2);
+        old.storage().destruct(old);
+    }
+
+    /**
+     * Counts the rows of the table of the config with the given UUID.
+     *
+     * @param config the config whose table to count
+     * @param uuid the UUID to count
+     * @return the number of rows
+     * @throws SQLException if the query fails
+     */
+    private static int count(Config<?> config, String uuid) throws SQLException {
+        var database = (Database) config.storage();
+        var table = Objects.requireNonNull(database.queries()).selectAll.substring("SELECT * FROM ".length());
+        try (var connection = database.connection(); var statement = connection.createStatement()) {
+            try (var rs = statement.executeQuery("SELECT COUNT(*) FROM " + table + " WHERE `uuid` = '" + uuid + "'")) {
+                rs.next();
+                return rs.getInt(1);
+            }
+        }
+    }
+
+    /**
      * Checks that a column that fails to decode does not stop a full read. The other rows and columns still load.
      *
      * @throws Exception if a storage operation fails

@@ -113,7 +113,7 @@ public class AtlantisPermissionGroup implements NamedData {
      * @return the permission node
      */
     public UPermissionNode<?, Boolean> makeNode() {
-        return Mods.modLoader().createBooleanNode(Atlantis.ID, this.node, this.defaultUser::test);
+        return Mods.modLoader().createBooleanNode(Atlantis.ID, this.node, player -> this.defaultUser.test(player, this.permissionLevel));
     }
 
     /**

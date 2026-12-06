@@ -594,4 +594,17 @@ public class TridentTest {
         }
         return jar;
     }
+
+    /**
+     * Checks that a loader mod version with a Minecraft prefix is tested without the prefix, and that a version
+     * without a prefix is not changed.
+     */
+    @Test
+    void aMinecraftPrefixIsStrippedFromLoaderModVersions() {
+        var range = de.waterdu.atlantis.util.java.version.VersionRange.parse(">=3.0.0");
+
+        assertThat(Trident.testWithoutPrefix(range, "1.21.1-3.2.0")).isTrue();
+        assertThat(Trident.testWithoutPrefix(range, "1.21.1-2.9.0")).isFalse();
+        assertThat(Trident.testWithoutPrefix(range, "2.0.0-beta.1")).isFalse();
+    }
 }

@@ -53,7 +53,7 @@ public final class RandomUtils {
             min = max;
             max = temp;
         }
-        return RandomUtils.getRandom().nextInt(max - min + 1) + min;
+        return (int) (min + RandomUtils.getRandom().nextLong((long) max - min + 1L));
     }
 
     /**
@@ -65,7 +65,17 @@ public final class RandomUtils {
             min = max;
             max = temp;
         }
-        return RandomUtils.getRandom().nextLong(max - min + 1L) + min;
+        var span = max - min + 1L;
+        if (span > 0) {
+            return RandomUtils.getRandom().nextLong(span) + min;
+        }
+        var random = RandomUtils.getRandom();
+        while (true) {
+            var value = random.nextLong();
+            if (value >= min && value <= max) {
+                return value;
+            }
+        }
     }
 
     /**

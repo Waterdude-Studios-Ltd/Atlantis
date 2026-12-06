@@ -124,12 +124,19 @@ public final class ResourceOrTagKey<T> {
 
     /**
      * Parses the string key, in lower case, into a tag key if it starts with {@code #}, or into a resource key if not.
+     * If the text is not a valid resource location, it logs a warning and the key matches nothing.
      */
     private void parseKey() {
-        if (this.key.startsWith("#")) {
-            this.tagKey = TagKey.create(this.registry, ResourceLocation.tryParse(this.key.substring(1).toLowerCase(Locale.ROOT)));
+        var tag = this.key.startsWith("#");
+        var location = ResourceLocation.tryParse((tag ? this.key.substring(1) : this.key).toLowerCase(Locale.ROOT));
+        if (location == null) {
+            AtlantisLogger.warn("{} is not a valid {} for the registry {}, so it matches nothing", this.key, tag ? "tag" : "resource location", this.registry.location());
+            return;
+        }
+        if (tag) {
+            this.tagKey = TagKey.create(this.registry, location);
         } else {
-            this.resourceKey = ResourceKey.create(this.registry, ResourceLocation.tryParse(this.key.toLowerCase(Locale.ROOT)));
+            this.resourceKey = ResourceKey.create(this.registry, location);
         }
     }
 
@@ -143,7 +150,7 @@ public final class ResourceOrTagKey<T> {
     }
 
     /**
-     * @return null if this is a tag key or if no registry is provided
+     * @return null if this is a tag key, if the key is not valid or if no registry is provided
      */
     public ResourceKey<T> asResourceKey() {
         this.checkContextProvided();
@@ -151,7 +158,7 @@ public final class ResourceOrTagKey<T> {
     }
 
     /**
-     * @return null if this is a resource key or if no registry is provided
+     * @return null if this is a resource key, if the key is not valid or if no registry is provided
      */
     public TagKey<T> asTagKey() {
         this.checkContextProvided();
@@ -219,10 +226,15 @@ public final class ResourceOrTagKey<T> {
     /**
      * Checks if the holder matches this key.
      *
-     * @param holder the holder to check
-     * @return {@code true} if the holder has the resource key or is in the tag
+     * @param holder the holder to check, or {@code null}
+     * @return {@code true} if the holder has the resource key or is in the tag. {@code false} if the holder is
+     *     {@code null}, or if the key is not valid or has no registry.
      */
     public boolean is(Holder<T> holder) {
+        if (holder == null || (this.resourceKey == null && this.tagKey == null)) {
+            this.checkContextProvided();
+            return false;
+        }
         return this.asEither().map(holder::is, holder::is);
     }
 

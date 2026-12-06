@@ -11,6 +11,7 @@ import com.google.gson.JsonSerializationContext;
 import com.google.gson.JsonSerializer;
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.file.typeadapters.NumberListTypeAdapter;
+import de.waterdu.atlantis.trident.TineContext;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.item.ConfigurableItemStack;
 import de.waterdu.atlantis.util.java.JsonUtils;
@@ -28,10 +29,8 @@ import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
@@ -53,7 +52,7 @@ public class Layout<P extends Page> {
 
     private final Map<ActionKey, Action<P>> actions = new ConcurrentHashMap<>();
 
-    private static final Set<Action<Page>> DEFAULT_ACTIONS = new HashSet<>();
+    private static final Map<ActionKey, Action<Page>> DEFAULT_ACTIONS = new ConcurrentHashMap<>();
 
     static {
         Layout.addDefaultAction(ActionKey.PREVIOUS_PAGE, false, ((page, click) -> click.previous()));
@@ -62,13 +61,23 @@ public class Layout<P extends Page> {
     }
 
     /**
-     * Adds an action to each layout that gets its actions after this call.
-     * A default action replaces a layout action that has the same key.
+     * Adds an action to each layout that gets its actions after this call. A default action replaces the default
+     * action with the same key, such as a built-in one. An action that a layout gets with {@link #withActions}
+     * replaces the default action with its key. If a Tine adds the action, its teardown removes it again and puts the
+     * replaced default action back.
      *
+     * @param key the key of the action
      * @param sync makes the button {@link Button.Builder#sync()} and lets it be pressed only once
+     * @param action the action
      */
     public static void addDefaultAction(ActionKey key, boolean sync, BiConsumer<Page, Click> action) {
-        DEFAULT_ACTIONS.add(new Action<>(key, sync, action));
+        var added = new Action<Page>(key, sync, action);
+        var previous = DEFAULT_ACTIONS.put(key, added);
+        TineContext.recordForCaller(() -> {
+            if (DEFAULT_ACTIONS.remove(key, added) && previous != null) {
+                DEFAULT_ACTIONS.putIfAbsent(key, previous);
+            }
+        });
     }
 
     /**
@@ -198,7 +207,7 @@ public class Layout<P extends Page> {
      */
     @SafeVarargs
     public final Layout<P> withActions(Action<P>... actions) {
-        for (var action : DEFAULT_ACTIONS) {
+        for (var action : DEFAULT_ACTIONS.values()) {
             this.actions.putIfAbsent(action.key, new Action<>(action.key, action.sync, action.action::accept));
         }
         for (var action : actions) {

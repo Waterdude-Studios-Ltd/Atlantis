@@ -66,6 +66,23 @@ class AtlantisConfigProxyTest {
     }
 
     /**
+     * Checks that a proxy that was created before a Tine reload replaced the config registry of the mod uses the new
+     * registry.
+     */
+    @Test
+    void aProxyFollowsAReplacedRegistry() {
+        var tineId = "proxytine";
+        var proxy = AtlantisConfigProxy.of(tineId);
+        var before = proxy.internal();
+
+        AtlantisConfig.invalidateTine(tineId);
+        var after = AtlantisConfig.of(tineId);
+
+        assertThat(after).isNotSameAs(before);
+        assertThat(proxy.internal()).isSameAs(after);
+    }
+
+    /**
      * Checks that the proxy finds a registered config by its configuration class.
      */
     @Test

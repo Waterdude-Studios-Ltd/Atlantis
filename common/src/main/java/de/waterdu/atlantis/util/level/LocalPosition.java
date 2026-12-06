@@ -20,6 +20,7 @@ import org.joml.Vector3dc;
 import org.joml.Vector3fc;
 import org.joml.Vector3ic;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import java.lang.reflect.Type;
 import java.util.HashSet;
@@ -255,12 +256,23 @@ public class LocalPosition extends Vec3 {
      * @param ignoreRotation keeps the current rotation of the entity
      */
     public void teleport(Entity entity, Level level, boolean ignoreRotation) {
-        if (entity == null) {
-            return;
+        this.tryTeleport(entity, level, ignoreRotation);
+    }
+
+    /**
+     * Teleports the entity to this position in the level, and tells if it did.
+     *
+     * @param entity the entity to teleport, or {@code null}
+     * @param level the target level, or {@code null} if it is not loaded
+     * @param ignoreRotation keeps the current rotation of the entity
+     * @return {@code true} if the entity was teleported, {@code false} if the entity is {@code null} or the level is
+     *     not a loaded server level
+     */
+    public boolean tryTeleport(@Nullable Entity entity, @Nullable Level level, boolean ignoreRotation) {
+        if (entity == null || !(level instanceof ServerLevel serverLevel)) {
+            return false;
         }
-        if (level instanceof ServerLevel serverLevel) {
-            entity.teleportTo(serverLevel, this.x, this.y, this.z, RELATIVE_MOVEMENTS, ignoreRotation ? entity.getYRot() : this.yRot(), ignoreRotation ? entity.getXRot() : this.xRot());
-        }
+        return entity.teleportTo(serverLevel, this.x, this.y, this.z, RELATIVE_MOVEMENTS, ignoreRotation ? entity.getYRot() : this.yRot(), ignoreRotation ? entity.getXRot() : this.xRot());
     }
 
     /**

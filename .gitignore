@@ -5,3 +5,5 @@
 .gradle/
 *.log
 *.log.gz
+.DS_Store
+/libs/

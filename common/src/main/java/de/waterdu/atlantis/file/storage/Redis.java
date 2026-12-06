@@ -28,7 +28,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -52,6 +51,7 @@ public class Redis implements Storage {
     private final StatefulRedisPubSubConnection<String, String> pub; // out
 
     private final Map<UUID, Long> timestamps = new ConcurrentHashMap<>();
+    private final StorageTasks.Sequencer sequencer = new StorageTasks.Sequencer();
 
     private Config<? extends Configuration> config;
 
@@ -220,25 +220,20 @@ public class Redis implements Storage {
                 result.complete(success);
             });
         } else {
+            var ticket = StorageTasks.Sequencer.ticket();
+            var stamp = updateTimestamps ? System.currentTimeMillis() : this.timestamps.getOrDefault(UUIDUtils.ZEROED_UUID, 0L);
             var json = StorageTasks.snapshot(() -> config.gson().toJson(config.container().get()), config.name());
             if (json == null) {
                 result.complete(false);
                 return result;
             }
-            Atlantis.THREAD_POOL.submit(() -> {
-                try {
-                    if (updateTimestamps) {
-                        this.timestamps.put(UUIDUtils.ZEROED_UUID, System.currentTimeMillis());
-                    }
-                    this.publishJson(UUIDUtils.ZEROED_UUID, json);
+            Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "publish " + config.name(), () -> {
+                if (this.publishInOrder(UUIDUtils.ZEROED_UUID, json, stamp, ticket)) {
                     AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully published {}", config.name());
                     config.remapLang();
-                    result.complete(true);
-                } catch (Exception e) {
-                    AtlantisLogger.error("Failed to publish {}: {}", config.name(), e.getMessage());
-                    result.complete(false);
                 }
-            });
+                result.complete(true);
+            }));
         }
 
         return result;
@@ -259,13 +254,16 @@ public class Redis implements Storage {
 
     /**
      * Serializes the data instance on the calling thread, then publishes it on the channel on
-     * {@link Atlantis#THREAD_POOL}.
+     * {@link Atlantis#THREAD_POOL}. The timestamp is taken with the snapshot, and publishes of the same instance are
+     * sent in the order of their snapshots.
      *
      * @param config the config of the data
      * @param data the data instance to publish
-     * @param updateTimestamps sets the timestamp of the instance to the current time before the publish
+     * @param updateTimestamps sets the timestamp of the instance to the current time. If not set, the instance keeps
+     *     its stored timestamp.
      * @param <T> the configuration type
-     * @return a future of {@code true} if the publish was successful, or of {@code false} if the server is not alive
+     * @return a future of {@code true} if the publish was successful or skipped as old, or of {@code false} if the
+     *     server is not alive or the publish failed
      */
     private <T extends Configuration> CompletableFuture<Boolean> writeSpecific(Config<T> config, T data, boolean updateTimestamps) {
         var result = new CompletableFuture<Boolean>();
@@ -273,6 +271,9 @@ public class Redis implements Storage {
             result.complete(false);
             return result;
         }
+        var uuid = data.uuid();
+        var ticket = StorageTasks.Sequencer.ticket();
+        var stamp = updateTimestamps ? System.currentTimeMillis() : this.timestamps.getOrDefault(uuid, 0L);
         var json = StorageTasks.snapshot(() -> config.gson().toJson(data), "an instance of " + config.name());
         if (json == null) {
             result.complete(false);
@@ -281,10 +282,7 @@ public class Redis implements Storage {
 
         Atlantis.THREAD_POOL.submit(() -> {
             try {
-                if (updateTimestamps) {
-                    this.timestamps.put(data.uuid(), System.currentTimeMillis());
-                }
-                this.publishJson(data.uuid(), json);
+                this.publishInOrder(uuid, json, stamp, ticket);
                 result.complete(true);
             } catch (Exception e) {
                 AtlantisLogger.error("Failed to publish instance of {} for file {}: {}", config.name(), data.identifier(), e.getMessage());
@@ -293,6 +291,34 @@ public class Redis implements Storage {
         });
 
         return result;
+    }
+
+    /**
+     * Publishes the serialized instance, unless a newer snapshot of it was already published. Raises the stored
+     * timestamp of the instance to the timestamp of the snapshot.
+     *
+     * @param uuid the UUID of the instance
+     * @param json the serialized instance
+     * @param stamp the timestamp of the snapshot
+     * @param ticket the ticket from {@link StorageTasks.Sequencer#ticket()}, taken before the snapshot
+     * @return {@code true} if the instance was published, or {@code false} if it was skipped as old
+     */
+    private boolean publishInOrder(UUID uuid, String json, long stamp, long ticket) {
+        var key = uuid.toString();
+        var lock = this.sequencer.lockOf(key);
+        lock.lock();
+        try {
+            if (this.sequencer.isStale(key, ticket)) {
+                AtlantisLogger.debug("Skipped an old snapshot of {}, a newer one is already published", uuid);
+                return false;
+            }
+            this.timestamps.merge(uuid, stamp, Math::max);
+            this.publishJson(json, stamp);
+            this.sequencer.record(key, ticket);
+            return true;
+        } finally {
+            lock.unlock();
+        }
     }
 
     /**
@@ -320,6 +346,27 @@ public class Redis implements Storage {
     @Override
     public <T extends Configuration> CompletableFuture<Boolean> readAll(Config<T> config, File dir, Set<String> names) {
         return CompletableFuture.completedFuture(false);
+    }
+
+    /**
+     * Returns {@code false}, because a write after a read would publish this server's defaults with a new timestamp,
+     * and the other servers would take them over their own data.
+     *
+     * @return {@code false}
+     */
+    @Override
+    public boolean writeAfterRead() {
+        return false;
+    }
+
+    /**
+     * Returns {@code false}, because this storage cannot read back an instance that was evicted from memory.
+     *
+     * @return {@code false}
+     */
+    @Override
+    public boolean canReadBack() {
+        return false;
     }
 
     /**
@@ -377,21 +424,19 @@ public class Redis implements Storage {
             result.complete(null);
             return result;
         }
-        Atlantis.THREAD_POOL.submit(() -> {
-            try {
-                var now = System.currentTimeMillis();
-                this.timestamps.merge(data.uuid(), now, Math::max);
-                var removed = config.uuidDataMap().get(data.uuid());
-                config.evict(removed != null ? removed : data);
-                if (sendMessage) {
-                    this.publish(Message.DEL.prepare(this, data.uuid()) + " " + now);
-                }
-                result.complete(removed);
-            } catch (Exception e) {
-                AtlantisLogger.error("Failed to remove {} for file {}: {}", config.name(), data.identifier(), e.getMessage());
-                result.complete(null);
+        if (data == null) {
+            result.complete(null);
+            return result;
+        }
+        Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, null, "delete an instance of " + config.name(), () -> {
+            var now = System.currentTimeMillis();
+            this.timestamps.merge(data.uuid(), now, Math::max);
+            var removed = config.evict(data.uuid());
+            if (sendMessage) {
+                this.publish(Message.DEL.prepare(this, data.uuid()) + " " + now);
             }
-        });
+            result.complete(removed);
+        }));
         return result;
     }
 
@@ -409,8 +454,9 @@ public class Redis implements Storage {
     }
 
     /**
-     * Deletes the data instance with the given UUID with {@link #delete(Config, Configuration, boolean)}. The
-     * instance must already be loaded.
+     * Deletes the data instance with the given UUID with {@link #delete(Config, Configuration, boolean)}. If the
+     * instance is not in memory, it still records the time of the delete and sends the {@code DEL} message, so that
+     * the other servers remove their copies, and the future completes with {@code null}.
      *
      * @param config the config of the data
      * @param uuid the UUID of the instance
@@ -424,13 +470,18 @@ public class Redis implements Storage {
             result.complete(null);
             return result;
         }
-        var data = config.get(uuid);
-        if (data != null && data.isDone()) {
-            try {
-                return this.delete(config, data.get(), sendMessage);
-            } catch (ExecutionException | InterruptedException ignored) {}
+        var data = config.uuidDataMap().get(uuid);
+        if (data != null) {
+            return this.delete(config, data, sendMessage);
         }
-        result.complete(null);
+        Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, null, "delete an instance of " + config.name(), () -> {
+            var now = System.currentTimeMillis();
+            this.timestamps.merge(uuid, now, Math::max);
+            if (sendMessage) {
+                this.publish(Message.DEL.prepare(this, uuid) + " " + now);
+            }
+            result.complete(null);
+        }));
         return result;
     }
 
@@ -452,14 +503,13 @@ public class Redis implements Storage {
     }
 
     /**
-     * Publishes a {@code JSON} message with the UUID of this storage and the stored timestamp of the instance, or
-     * {@code 0} if it has none.
+     * Publishes a {@code JSON} message with the UUID of this storage and the timestamp of the snapshot.
      *
-     * @param uuid the UUID of the instance
      * @param json the serialized instance
+     * @param stamp the timestamp of the snapshot
      */
-    private void publishJson(UUID uuid, String json) {
-        this.publish(Message.JSON.prepare(this) + " " + this.timestamps.getOrDefault(uuid, 0L) + " " + json);
+    private void publishJson(String json, long stamp) {
+        this.publish(Message.JSON.prepare(this) + " " + stamp + " " + json);
     }
 
     /**

@@ -1,20 +1,24 @@
 package de.waterdu.atlantis.level.chunk;
 
-import de.waterdu.atlantis.Atlantis;
-import de.waterdu.atlantis.file.auto.FileBackedObject;
-import de.waterdu.atlantis.file.datatypes.Configuration;
+import de.waterdu.atlantis.util.server.ServerUtils;
+import de.waterdu.atlantis.util.server.WorldFiles;
+import net.minecraft.server.MinecraftServer;
 
 import java.util.HashSet;
 import java.util.Set;
 
 /**
- * Stores the permanent and transient chunks of Atlantis in {@code chunks.json}.
+ * Stores the permanent and transient chunks of Atlantis in {@code world/atlantis/chunks.json}, so that each world has
+ * its own. A {@code chunks.json} of an older version in the config folder moves to the first world that starts.
  */
-@FileBackedObject(mod = Atlantis.ID, path = "chunks.json")
-public final class AtlantisChunkStorage implements Configuration {
+public final class AtlantisChunkStorage {
+
+    private static final String FILE_NAME = "chunks.json";
+    private static volatile AtlantisChunkStorage instance = new AtlantisChunkStorage();
 
     private Set<AtlantisChunk> permanentChunks = new HashSet<>();
     private Set<AtlantisChunk> transientChunks = new HashSet<>();
+    private boolean vanillaForcingCleared;
 
     /**
      * @return the permanent chunks
@@ -66,9 +70,58 @@ public final class AtlantisChunkStorage implements Configuration {
     }
 
     /**
-     * @return the loaded instance from {@link Atlantis#CONFIG}
+     * @return the chunks of the world that runs, or an empty store that is not saved when no world runs
      */
     public static AtlantisChunkStorage getInstance() {
-        return Atlantis.CONFIG.get(AtlantisChunkStorage.class);
+        return instance;
+    }
+
+    /**
+     * Reads the chunks of the world. Atlantis calls this when the server starts.
+     *
+     * @param server the server that starts
+     */
+    public static void load(MinecraftServer server) {
+        var loaded = WorldFiles.read(server, FILE_NAME, AtlantisChunkStorage.class, AtlantisChunkStorage::new);
+        if (loaded.permanentChunks == null) {
+            loaded.permanentChunks = new HashSet<>();
+        }
+        if (loaded.transientChunks == null) {
+            loaded.transientChunks = new HashSet<>();
+        }
+        instance = loaded;
+    }
+
+    /**
+     * Forgets the chunks of the world. Atlantis calls this after the server stopped.
+     */
+    public static void unload() {
+        instance = new AtlantisChunkStorage();
+    }
+
+    /**
+     * Writes the chunks to the file of the world. Does nothing when no server runs.
+     */
+    public void save() {
+        var server = ServerUtils.server();
+        if (server != null && this == instance) {
+            WorldFiles.write(server, FILE_NAME, this);
+        }
+    }
+
+    /**
+     * Checks if the chunks were forced with the vanilla flag by an older version, which must be cleared once.
+     *
+     * @return {@code true} if the vanilla flags of the stored chunks were cleared
+     */
+    boolean vanillaForcingCleared() {
+        return this.vanillaForcingCleared;
+    }
+
+    /**
+     * Records that the vanilla flags of the stored chunks were cleared.
+     */
+    void markVanillaForcingCleared() {
+        this.vanillaForcingCleared = true;
     }
 }

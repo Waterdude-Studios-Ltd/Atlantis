@@ -14,7 +14,9 @@ import java.util.Properties
 
 /**
  * Asks the running Tine Server to apply the dev Tine's new classes. It sends `atlantis trident <action> <id>` over
- * RCON, with the port and password that `prepareTineRun` wrote to `server.properties`.
+ * RCON, with the port and password that `prepareTineRun` wrote to `server.properties`. RCON gets only the messages that
+ * a command sends while it runs, so the task then sends `atlantis trident result <number>` until the change completes,
+ * and fails if the change fails.
  */
 @UntrackedTask(because = "it talks to a running server")
 abstract class TineReload : DefaultTask() {
@@ -46,9 +48,20 @@ abstract class TineReload : DefaultTask() {
     abstract val force: Property<Boolean>
 
     /**
-     * Sends the command and logs the server's response.
+     * How long to wait for the change to complete, in seconds. Defaults to 300.
+     */
+    @get:Internal
+    abstract val timeoutSeconds: Property<Int>
+
+    init {
+        timeoutSeconds.convention(DEFAULT_TIMEOUT_SECONDS)
+    }
+
+    /**
+     * Sends the command, logs the server's response, and waits for the result of the change.
      *
-     * @throws GradleException if the action is invalid, RCON is not set up, or the server cannot be reached
+     * @throws GradleException if the action is invalid, RCON is not set up, the server cannot be reached, or the change
+     *     does not start, fails or does not complete in time
      */
     @TaskAction
     fun reload() {
@@ -81,9 +94,39 @@ abstract class TineReload : DefaultTask() {
                 if (response.isNotEmpty()) {
                     logger.lifecycle(response)
                 }
+                val number = CHANGE.find(response)?.groupValues?.get(1)
+                    ?: throw GradleException("The server did not start the change: ${response.ifEmpty { "no response" }}")
+                await(client, number)
             }
         } catch (e: IOException) {
             throw GradleException("Can't send '$command' over RCON to $HOST:$port. Is the Tine Server run running? (${e.message})", e)
+        }
+    }
+
+    /**
+     * Sends `atlantis trident result <number>` until the change completes, and logs its result.
+     *
+     * @param client the logged-in RCON client
+     * @param number the change number
+     * @throws GradleException if the change fails, is unknown, or does not complete in time
+     */
+    private fun await(client: RconClient, number: String) {
+        val command = "atlantis trident result $number"
+        val deadline = System.nanoTime() + timeoutSeconds.get() * 1_000_000_000L
+        val finished = Regex("Change #$number \\(\\w+\\) finished\\.")
+        while (true) {
+            Thread.sleep(POLL_MILLIS)
+            val response = client.command(command).replace(FORMATTING, "").trim()
+            when {
+                response.contains(STILL_RUNNING) -> if (System.nanoTime() > deadline) {
+                    throw GradleException("Change #$number is still running after ${timeoutSeconds.get()} seconds")
+                }
+                finished.containsMatchIn(response) -> {
+                    logger.lifecycle(response)
+                    return
+                }
+                else -> throw GradleException(response.ifEmpty { "No result for change #$number" })
+            }
         }
     }
 
@@ -95,8 +138,17 @@ abstract class TineReload : DefaultTask() {
         const val RCON_PORT = "rcon.port"
         const val RCON_PASSWORD = "rcon.password"
         const val DEFAULT_RCON_PORT = 25575
+
+        /**
+         * The default of [timeoutSeconds].
+         */
+        const val DEFAULT_TIMEOUT_SECONDS = 300
+
         private const val HOST = "localhost"
+        private const val POLL_MILLIS = 250L
+        private const val STILL_RUNNING = "is still running"
         private val ACTIONS = setOf("hotswap", "reinit", "reload")
         private val FORMATTING = Regex("§.")
+        private val CHANGE = Regex("as change #(\\d+)")
     }
 }

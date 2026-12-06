@@ -99,7 +99,7 @@ dependencies {
     if (is_atlantis) {
         compileOnly("io.netty:netty-all:4.1.86.Final")
         compileOnly("com.zaxxer:HikariCP:4.0.3")
-        compileOnly("mysql:mysql-connector-java:8.0.29")
+        compileOnly("com.mysql:mysql-connector-j:${property("mysql_version")}")
         compileOnly("io.lettuce:lettuce-core:6.2.3.RELEASE")
         compileOnly("com.github.ben-manes.caffeine:caffeine:3.2.4")
         compileOnly("io.github.classgraph:classgraph:4.8.197")
@@ -110,13 +110,14 @@ dependencies {
 
         listOf(
             "com.zaxxer:HikariCP:4.0.3",
-            "mysql:mysql-connector-java:8.0.29",
+            "com.mysql:mysql-connector-j:${property("mysql_version")}",
             "io.lettuce:lettuce-core:6.2.3.RELEASE",
             "com.github.ben-manes.caffeine:caffeine:3.2.4",
             "io.github.classgraph:classgraph:4.8.197",
             "org.apache.maven:maven-artifact:3.8.5",
         ).forEach { testImplementation(it) }
 
+        testImplementation("org.spigotmc:spigot-api:${commonMod.mc}-R0.1-SNAPSHOT") { isTransitive = false }
         testImplementation("org.spongepowered:mixin:0.8.5")
         testImplementation("org.ow2.asm:asm-tree:9.6")
         testImplementation("io.github.llamalad7:mixinextras-common:0.4.1")
@@ -151,12 +152,51 @@ java {
     withSourcesJar()
 }
 
+val agentTestJar = tasks.register<Jar>("agentTestJar") {
+    description = "Builds a jar with only the Atlantis agent, for the agent tests."
+    archiveBaseName.set("atlantis-agent-test")
+    destinationDirectory.set(layout.buildDirectory.dir("agent-test"))
+    from(sourceSets["main"].output) {
+        include("de/waterdu/atlantis/agent/**")
+    }
+    manifest {
+        attributes(
+            "Premain-Class" to "de.waterdu.atlantis.agent.AtlantisAgent",
+            "Agent-Class" to "de.waterdu.atlantis.agent.AtlantisAgent",
+            "Can-Redefine-Classes" to "true",
+            "Can-Retransform-Classes" to "true"
+        )
+    }
+}
+
+tasks.named<Test>("test") {
+    useJUnitPlatform {
+        excludeTags("integration", "agent")
+    }
+}
+
+tasks.register<Test>("agentTest") {
+    description = "Runs tests tagged 'agent' with the Atlantis agent loaded, to compare TineDiff with real class redefinition."
+    group = "verification"
+    val test = tasks.named<Test>("test").get()
+    testClassesDirs = test.testClassesDirs
+    classpath = test.classpath
+    dependsOn(agentTestJar)
+    val agent = agentTestJar.flatMap { it.archiveFile }
+    jvmArgumentProviders.add(CommandLineArgumentProvider { listOf("-javaagent:" + agent.get().asFile.absolutePath) })
+    useJUnitPlatform {
+        includeTags("agent")
+    }
+}
+
 val generateBuildInfo = tasks.register("generateBuildInfo") {
     description = "Generates `BuildInfo` which provides constants to the built mod"
     val id = commonMod.id
     val name = commonMod.name
     val version = commonMod.version
     val output = layout.buildDirectory.dir("generated/sources/buildInfo/java")
+    inputs.property("id", id)
+    inputs.property("name", name)
     inputs.property("version", version)
     outputs.dir(output)
     doLast {

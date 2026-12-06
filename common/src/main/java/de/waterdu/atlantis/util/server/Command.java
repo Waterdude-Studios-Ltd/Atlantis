@@ -128,12 +128,15 @@ public record Command(String value) {
         }
 
         /**
-         * Only the entity selectors in the command use this source. The command always runs as the server.
+         * Only the entity selectors in the command use this source: the server, at operator level 4, at the position,
+         * rotation and level of the player, with the player as {@code @s}. The command always runs as the server.
          *
          * @param player the player to use as the source. null uses the server.
+         * @return this context
          */
         public CommandContext source(ServerPlayer player) {
-            this.source = player == null ? ServerUtils.server().createCommandSourceStack() : player.createCommandSourceStack();
+            var server = ServerUtils.server().createCommandSourceStack();
+            this.source = player == null ? server : server.withEntity(player).withPosition(player.position()).withRotation(player.getRotationVector()).withLevel(player.serverLevel());
             return this;
         }
 
@@ -194,7 +197,7 @@ public record Command(String value) {
         /**
          * Prepares the command of this context with {@link #defer(Command)}.
          *
-         * @return the commands to run later, or an empty executable if the context has no command
+         * @return the commands to run later, or a new empty executable if the context has no command
          */
         public Executable defer() {
             return this.defer(this.command);
@@ -207,70 +210,72 @@ public record Command(String value) {
             if (command != null) {
                 return this.compile(command);
             }
-            return Executable.EMPTY;
+            return new Executable();
         }
 
         /**
-         * Fills the placeholders of the command and resolves the first entity selector that parses. If no source is
-         * set, it sets the server as the source.
+         * Fills the placeholders of the command and resolves its first entity selector. Only a word that is a selector
+         * in the command itself counts; text that a placeholder puts in is never a selector. If no source is set, it
+         * sets the server as the source.
          *
          * @param command the command to prepare
-         * @return one command for each selected entity, or the filled command if no selector parses
+         * @return one command for each selected entity, the filled command if it has no selector, or no command if the
+         *     selector fails
          */
         private Executable compile(Command command) {
-            String value = command.value;
-            Executable executable = new Executable();
-
+            var executable = new Executable();
             if (this.source == null) {
                 this.serverSource();
             }
 
-            if (this.player != null) {
-                value = value.replace(PLAYER_PLACEHOLDER, this.player)
-                        .replace(ALTERNATE_PLAYER_PLACEHOLDER, this.player);
+            var words = command.value.split(" ", -1);
+            var selectorIndex = -1;
+            for (var i = 1; i < words.length; i++) {
+                if (words[i].startsWith(String.valueOf(SELECTOR_CHAR))) {
+                    selectorIndex = i;
+                    break;
+                }
+            }
+            for (var i = 0; i < words.length; i++) {
+                words[i] = this.fill(words[i]);
             }
 
+            if (selectorIndex < 0) {
+                executable.add(String.join(" ", words));
+                return executable;
+            }
+            try {
+                var selector = new EntitySelectorParser(new StringReader(words[selectorIndex]), true).parse();
+                for (var entity : selector.findEntities(this.source)) {
+                    var target = entity instanceof Player ? entity.getName().getString() : entity.getStringUUID();
+                    executable.add(TextUtils.concatExcept(selectorIndex, target, " ", words));
+                }
+            } catch (CommandSyntaxException e) {
+                AtlantisLogger.warn("Skipped the command '{}', its selector {} failed: {}", command.value, words[selectorIndex], e.getMessage());
+            }
+            return executable;
+        }
+
+        /**
+         * Fills the placeholders of one word of a command.
+         *
+         * @param word the word of the template
+         * @return the word with the placeholders replaced
+         */
+        private String fill(String word) {
+            if (this.player != null) {
+                word = word.replace(PLAYER_PLACEHOLDER, this.player).replace(ALTERNATE_PLAYER_PLACEHOLDER, this.player);
+            }
             if (this.position != null) {
-                value = value.replace(X_PLACEHOLDER, String.valueOf((int) this.position.x()))
+                word = word.replace(X_PLACEHOLDER, String.valueOf((int) this.position.x()))
                         .replace(Y_PLACEHOLDER, String.valueOf((int) this.position.y()))
                         .replace(Z_PLACEHOLDER, String.valueOf((int) this.position.z()))
                         .replace(DIMENSION_PLACEHOLDER, this.position.levelKey().location().toString());
             }
-
             for (Map.Entry<String, String> entry : this.placeholders.entrySet()) {
-                value = value.replace(PLACEHOLDER_CHAR + entry.getKey() + PLACEHOLDER_CHAR, entry.getValue());
+                word = word.replace(PLACEHOLDER_CHAR + entry.getKey() + PLACEHOLDER_CHAR, entry.getValue());
             }
-
-            var selected = false;
-            if (value.contains(" " + SELECTOR_CHAR)) {
-                var words = value.split(" ");
-                for (int i = 0; i < words.length; i++) {
-                    var word = words[i];
-                    if (word.startsWith(String.valueOf(SELECTOR_CHAR))) {
-                        try {
-                            var selector = new EntitySelectorParser(new StringReader(word), true).parse();
-                            var entities = selector.findEntities(this.source);
-                            for (var entity : entities) {
-                                if (entity instanceof Player) {
-                                    executable.add(TextUtils.concatExcept(i, entity.getName().getString(), " ", words));
-                                } else {
-                                    executable.add(TextUtils.concatExcept(i, entity.getStringUUID(), " ", words));
-                                }
-                            }
-                            selected = true;
-                            break;
-                        } catch (CommandSyntaxException ignored) {
-                            // ignored
-                        }
-                    }
-                }
-            }
-
-            if (!selected) {
-                executable.add(value);
-            }
-
-            return executable;
+            return word;
         }
     }
 
@@ -279,8 +284,6 @@ public record Command(String value) {
      */
     public static class Executable {
 
-        private static final Executable EMPTY = new Executable();
-
         private final List<String> commands = new ArrayList<>();
 
         /**
@@ -288,6 +291,13 @@ public record Command(String value) {
          */
         private Executable() {
             // noop
+        }
+
+        /**
+         * @return the prepared command lines, in order. The list cannot be changed.
+         */
+        public List<String> commands() {
+            return List.copyOf(this.commands);
         }
 
         /**

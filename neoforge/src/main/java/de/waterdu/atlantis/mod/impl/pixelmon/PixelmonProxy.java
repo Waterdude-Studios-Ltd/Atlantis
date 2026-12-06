@@ -10,6 +10,8 @@ import com.pixelmonmod.pixelmon.api.battles.AttackCategory;
 import com.pixelmonmod.pixelmon.api.battles.BattleType;
 import com.pixelmonmod.pixelmon.api.battles.attack.AttackRegistry;
 import com.pixelmonmod.pixelmon.api.context.ContextKeys;
+import com.pixelmonmod.pixelmon.api.economy.BankAccount;
+import com.pixelmonmod.pixelmon.api.economy.BankAccountProxy;
 import com.pixelmonmod.pixelmon.api.model.type.PlayerRenderingHandler;
 import com.pixelmonmod.pixelmon.api.npc.entity.EntityProperties;
 import com.pixelmonmod.pixelmon.api.pokedex.PokeDexStorageProxy;
@@ -27,7 +29,6 @@ import com.pixelmonmod.pixelmon.api.pokemon.species.Species;
 import com.pixelmonmod.pixelmon.api.pokemon.species.gender.Gender;
 import com.pixelmonmod.pixelmon.api.pokemon.type.Type;
 import com.pixelmonmod.pixelmon.api.registries.PixelmonSpecies;
-import com.pixelmonmod.pixelmon.api.storage.PlayerPartyStorage;
 import com.pixelmonmod.pixelmon.api.storage.StorageProxy;
 import com.pixelmonmod.pixelmon.api.texture.type.PlayerSkinURLTextureProvider;
 import com.pixelmonmod.pixelmon.battles.BattleRegistry;
@@ -107,13 +108,14 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 
 /**
- * Implements {@link PokemonDelegate} and {@link EconomyDelegate} with Pixelmon. The economy accounts are the party
- * storages of the players.
+ * Implements {@link PokemonDelegate} and {@link EconomyDelegate} with Pixelmon. The economy accounts are the Pixelmon
+ * bank accounts of the players, from {@link BankAccountProxy}, so an economy bridge for Pixelmon is used.
  */
-public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<PlayerPartyStorage> {
+public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccount> {
 
     /**
      * Registers the Pixelmon event handlers on the Pixelmon event bus with {@link PixelmonEventBridge#register}.
@@ -312,14 +314,21 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<PlayerPar
     }
 
     /**
-     * Parses the specs as a Pixelmon Pokémon specification.
+     * Parses the specs as a Pixelmon Pokémon specification. A spec that Pixelmon cannot parse logs a warning and
+     * gives an invalid spec instead of an exception.
      *
      * @param specs the parts of the spec
      * @return the wrapped spec
      */
     @Override
     public PixelmonPokemonSpec spec(String... specs) {
-        return new PixelmonPokemonSpec(PokemonSpecificationProxy.create(specs).get());
+        var attempt = PokemonSpecificationProxy.create(specs);
+        if (attempt.wasSuccess()) {
+            return new PixelmonPokemonSpec(attempt.get());
+        }
+        var text = String.join(" ", specs);
+        AtlantisLogger.warn("The Pixelmon spec '{}' is not valid: {}", text, attempt.getError());
+        return PixelmonPokemonSpec.invalid(text);
     }
 
     /**
@@ -375,19 +384,18 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<PlayerPar
     }
 
     /**
-     * Loads a Pokémon from a JSON string that holds SNBT. If the SNBT is not valid, logs an error and creates a
-     * MissingNo.
+     * Loads a Pokémon from a JSON string that holds SNBT. If the JSON is not a string or the SNBT is not valid, logs an
+     * error and creates a MissingNo.
      *
      * @param json the JSON string with the SNBT of the Pokémon
      * @return the loaded Pokémon, or a MissingNo. Pokémon
      */
     @Override
     public PixelmonPokemon pokemonFromJson(JsonElement json) {
-        var nbt = json.getAsString();
         try {
-            return this.pokemonFromTag(TagParser.parseTag(nbt));
-        } catch (CommandSyntaxException e) {
-            AtlantisLogger.error("Failed to parse Pixelmon Pokémon data from json: {}, {}", e.getMessage(), nbt);
+            return this.pokemonFromTag(TagParser.parseTag(json.getAsString()));
+        } catch (CommandSyntaxException | RuntimeException e) {
+            AtlantisLogger.error("Failed to parse Pixelmon Pokémon data from json: {}, {}", e.getMessage(), json);
             return new PixelmonPokemon(PokemonFactory.create(PixelmonSpecies.MISSINGNO.getValueUnsafe()));
         }
     }
@@ -987,6 +995,10 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<PlayerPar
             builder.set(ContextKeys.TURN_TIME, settings.turnTime());
         }
 
+        if (settings.teamSelectTime() > 0) {
+            builder.set(ContextKeys.TEAM_SELECT, settings.teamSelectTime());
+        }
+
         var gimmick = this.gimmick(settings.gimmick());
         if (gimmick != null) {
             builder.set(ContextKeys.GEN_MODE, gimmick);
@@ -1023,29 +1035,30 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<PlayerPar
     }
 
     /**
-     * Gets the Pixelmon party of the player, which holds the balance.
+     * Gets the Pixelmon bank account of the player through {@link BankAccountProxy}, so that an economy bridge that
+     * replaces Pixelmon's own money is used.
      *
      * @param player the player to get the account of
-     * @return the party storage
+     * @return the bank account
      */
     @Override
-    public CompletableFuture<PlayerPartyStorage> account(PlayerReference player) {
-        return StorageProxy.getParty(player.uuid());
+    public CompletableFuture<BankAccount> account(PlayerReference player) {
+        return BankAccountProxy.getBankAccount(player.uuid()).thenApply(account -> account);
     }
 
     /**
-     * Gets the balance of the player from their Pixelmon party.
+     * Gets the balance of the player from their Pixelmon bank account.
      *
      * @param player the player to get the balance of
      * @return the balance
      */
     @Override
     public CompletableFuture<BigDecimal> balance(PlayerReference player) {
-        return this.account(player).thenApply(PlayerPartyStorage::getBalance);
+        return this.account(player).thenApply(BankAccount::getBalance);
     }
 
     /**
-     * Checks if the Pixelmon party of the player has at least the amount.
+     * Checks if the Pixelmon bank account of the player has at least the amount.
      *
      * @param player the player
      * @param amount the amount to check
@@ -1057,7 +1070,8 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<PlayerPar
     }
 
     /**
-     * Takes the amount from the Pixelmon party of the player.
+     * Takes the amount from the Pixelmon bank account of the player, on the server thread. Fails for a negative
+     * amount and when the balance is lower than the amount, because Pixelmon's own {@code take} checks neither.
      *
      * @param player the player to withdraw from
      * @param amount the amount to withdraw
@@ -1065,11 +1079,19 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<PlayerPar
      */
     @Override
     public CompletableFuture<Transaction.Result> withdraw(PlayerReference player, BigDecimal amount) {
-        return this.account(player).thenApply(account -> Transaction.Result.ofBoolean(account.take(amount), player, amount.negate()));
+        if (amount.signum() < 0) {
+            return CompletableFuture.completedFuture(Transaction.Result.ofBoolean(false));
+        }
+        return this.account(player).thenApplyAsync(account -> {
+            if (!account.hasBalance(amount)) {
+                return Transaction.Result.ofBoolean(false);
+            }
+            return Transaction.Result.ofBoolean(account.take(amount), player, amount.negate());
+        }, PixelmonProxy.serverThread());
     }
 
     /**
-     * Adds the amount to the Pixelmon party of the player.
+     * Adds the amount to the Pixelmon bank account of the player, on the server thread. Fails for a negative amount.
      *
      * @param player the player to deposit to
      * @param amount the amount to deposit
@@ -1077,6 +1099,20 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<PlayerPar
      */
     @Override
     public CompletableFuture<Transaction.Result> deposit(PlayerReference player, BigDecimal amount) {
-        return this.account(player).thenApply(account -> Transaction.Result.ofBoolean(account.add(amount), player, amount));
+        if (amount.signum() < 0) {
+            return CompletableFuture.completedFuture(Transaction.Result.ofBoolean(false));
+        }
+        return this.account(player).thenApplyAsync(account -> Transaction.Result.ofBoolean(account.add(amount), player, amount), PixelmonProxy.serverThread());
+    }
+
+    /**
+     * Gets an executor that runs tasks on the server thread, so that Pixelmon money events and saves happen there
+     * also for offline players, whose accounts load on another thread.
+     *
+     * @return the server, or an executor that runs at once when no server runs
+     */
+    private static Executor serverThread() {
+        var server = ServerUtils.server();
+        return server == null ? Runnable::run : server;
     }
 }
