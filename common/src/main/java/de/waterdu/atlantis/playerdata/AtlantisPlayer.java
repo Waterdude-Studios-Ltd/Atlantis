@@ -3,6 +3,7 @@ package de.waterdu.atlantis.playerdata;
 import com.mojang.authlib.GameProfile;
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.Settings;
+import de.waterdu.atlantis.comm.ProfileQuery;
 import de.waterdu.atlantis.comm.Skin;
 import de.waterdu.atlantis.comm.SkinQuery;
 import de.waterdu.atlantis.comm.UUIDQuery;
@@ -27,12 +28,16 @@ import java.util.concurrent.TimeUnit;
 public class AtlantisPlayer implements PlayerData {
 
     private static final UUID NULL_UUID = UUID.fromString("00000000-0000-0000-0000-000000000000");
+    private static final long LOOKUP_RETRY_MILLIS = TimeUnit.SECONDS.toMillis(60);
 
     private UUID uuid = AtlantisPlayer.NULL_UUID;
     private String name = "";
     private Skin skinObject = new Skin();
     private long lastLogin = -1;
-    private long lastSkinFetch = -1;
+    private long lastSkinLookup = -1;
+
+    private transient long lastUUIDLookup = -1;
+    private transient long lastNameLookup = -1;
 
     /**
      * Creates empty player data with a nil UUID and an empty name.
@@ -57,7 +62,7 @@ public class AtlantisPlayer implements PlayerData {
     public AtlantisPlayer(UUID uuid, String name) {
         this.uuid = uuid;
         this.name = name;
-        this.fetchSkin(System.currentTimeMillis());
+        this.lookupSkin(System.currentTimeMillis());
     }
 
     /**
@@ -65,21 +70,23 @@ public class AtlantisPlayer implements PlayerData {
      */
     public AtlantisPlayer(String name) {
         this.name = name;
-        UUIDQuery.from(name).to(this).query();
+        this.lookUpUUID(System.currentTimeMillis());
     }
 
     /**
-     * Looks up the name and the skin from Mojang in the background.
+     * Looks up the name and the skin from Mojang in the background, with one request.
      */
     public AtlantisPlayer(UUID uuid) {
         this.uuid = uuid;
-        UsernameQuery.from(uuid).to(this).query();
-        this.fetchSkin(System.currentTimeMillis());
+        var now = System.currentTimeMillis();
+        this.lastNameLookup = now;
+        this.markSkinLookup(now);
+        ProfileQuery.from(uuid).to(this).query();
     }
 
     /**
      * Updates the UUID, the name and the last login time, then saves. Looks up the skin in the background when
-     * {@link #shouldFetchSkin(long)} allows it.
+     * {@link #shouldLookupSkin(long)} allows it.
      *
      * @param player the player that logged in
      */
@@ -89,8 +96,8 @@ public class AtlantisPlayer implements PlayerData {
         this.name = player.getName().getString();
         this.setLastLogin();
         var time = System.currentTimeMillis();
-        if (this.shouldFetchSkin(time)) {
-            this.fetchSkin(time);
+        if (this.shouldLookupSkin(time)) {
+            this.lookupSkin(time);
         }
         this.save();
     }
@@ -125,14 +132,18 @@ public class AtlantisPlayer implements PlayerData {
 
     /**
      * Gets the name of the player. If the name is empty and the UUID is known, starts a name lookup in the
-     * background.
+     * background. A new lookup starts at most once a minute.
      *
      * @return the name. It is empty until the lookup completes.
      */
     @Override
     public String name() {
         if (this.name.isEmpty() && this.uuid != null && !this.uuid.equals(AtlantisPlayer.NULL_UUID)) {
-            UsernameQuery.from(this.uuid).to(this).query();
+            var now = System.currentTimeMillis();
+            if (AtlantisPlayer.canLookUp(this.lastNameLookup, now)) {
+                this.lastNameLookup = now;
+                UsernameQuery.from(this.uuid).to(this).query();
+            }
         }
         return this.name;
     }
@@ -156,14 +167,18 @@ public class AtlantisPlayer implements PlayerData {
     }
 
     /**
-     * Gets the UUID of the player. If the UUID is not known, starts a UUID lookup by name in the background.
+     * Gets the UUID of the player. If the UUID is not known, starts a UUID lookup by name in the background. A new
+     * lookup starts at most once a minute.
      *
      * @return the UUID, or {@code null} until the lookup completes
      */
     @Override
     public UUID uuid() {
         if (this.uuid == null || this.uuid.equals(AtlantisPlayer.NULL_UUID)) {
-            UUIDQuery.from(this.name).to(this).query();
+            var now = System.currentTimeMillis();
+            if (AtlantisPlayer.canLookUp(this.lastUUIDLookup, now)) {
+                this.lookUpUUID(now);
+            }
             return null;
         }
         return this.uuid;
@@ -195,14 +210,14 @@ public class AtlantisPlayer implements PlayerData {
     }
 
     /**
-     * Starts a new skin lookup in the background when {@link #shouldFetchSkin(long)} allows it.
+     * Starts a new skin lookup in the background when {@link #shouldLookupSkin(long)} allows it.
      *
      * @return the current skin. It does not wait for the lookup.
      */
     public Skin skin() {
         var time = System.currentTimeMillis();
-        if (this.shouldFetchSkin(time)) {
-            this.fetchSkin(time);
+        if (this.shouldLookupSkin(time)) {
+            this.lookupSkin(time);
         }
         return this.skinObject;
     }
@@ -211,21 +226,21 @@ public class AtlantisPlayer implements PlayerData {
      * Checks if a new skin lookup can start. A skin that was never looked up, or that an older version stored without
      * its original value, is looked up now. After a lookup, a missing skin waits
      * {@link Settings#getMissingSkinRetrySeconds()}, and a skin that exists waits
-     * {@link Settings#getSkinRefetchGapSeconds()}, so that a lookup that keeps failing does not send a request for
+     * {@link Settings#getSkinLookupRetrySeconds()}, so that a lookup that keeps failing does not send a request for
      * each call.
      *
      * @param now the current time in milliseconds
      * @return {@code true} if a lookup can start
      */
-    boolean shouldFetchSkin(long now) {
+    boolean shouldLookupSkin(long now) {
         if (this.uuid() == null) {
             return false;
         }
-        if (this.lastSkinFetch == -1 || this.skinObject.isRebuilt()) {
+        if (this.lastSkinLookup == -1 || this.skinObject.isRebuilt()) {
             return true;
         }
-        var gap = this.skinObject.hasSkin() ? Settings.get().getSkinRefetchGapSeconds() : Settings.get().getMissingSkinRetrySeconds();
-        return now - this.lastSkinFetch >= TimeUnit.SECONDS.toMillis(gap);
+        var gap = this.skinObject.hasSkin() ? Settings.get().getSkinLookupRetrySeconds() : Settings.get().getMissingSkinRetrySeconds();
+        return now - this.lastSkinLookup >= TimeUnit.SECONDS.toMillis(gap);
     }
 
     /**
@@ -233,8 +248,29 @@ public class AtlantisPlayer implements PlayerData {
      *
      * @param now the time of the lookup in milliseconds
      */
-    void markSkinFetched(long now) {
-        this.lastSkinFetch = now;
+    void markSkinLookup(long now) {
+        this.lastSkinLookup = now;
+    }
+
+    /**
+     * Records the time, then starts a UUID lookup by name in the background.
+     *
+     * @param now the current time in milliseconds
+     */
+    private void lookUpUUID(long now) {
+        this.lastUUIDLookup = now;
+        UUIDQuery.from(this.name).to(this).query();
+    }
+
+    /**
+     * Checks if a name or UUID lookup can start again.
+     *
+     * @param last the time of the last lookup in milliseconds, or -1 if there was none
+     * @param now the current time in milliseconds
+     * @return {@code true} if there was no lookup, or the last one was at least a minute ago
+     */
+    static boolean canLookUp(long last, long now) {
+        return last == -1 || now - last >= AtlantisPlayer.LOOKUP_RETRY_MILLIS;
     }
 
     /**
@@ -242,8 +278,8 @@ public class AtlantisPlayer implements PlayerData {
      *
      * @param now the current time in milliseconds
      */
-    private void fetchSkin(long now) {
-        this.markSkinFetched(now);
+    private void lookupSkin(long now) {
+        this.markSkinLookup(now);
         SkinQuery.from(this.uuid).to(this).query();
     }
 

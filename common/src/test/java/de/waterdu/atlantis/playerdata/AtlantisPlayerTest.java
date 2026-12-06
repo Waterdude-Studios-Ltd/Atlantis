@@ -25,11 +25,21 @@ class AtlantisPlayerTest {
         player.setUUID(UUID.randomUUID());
         var retry = TimeUnit.SECONDS.toMillis(Settings.get().getMissingSkinRetrySeconds());
 
-        assertThat(player.shouldFetchSkin(1000)).as("never looked up").isTrue();
-        player.markSkinFetched(1000);
+        assertThat(player.shouldLookupSkin(1000)).as("never looked up").isTrue();
+        player.markSkinLookup(1000);
 
-        assertThat(player.shouldFetchSkin(2000)).as("looked up a moment ago").isFalse();
-        assertThat(player.shouldFetchSkin(1000 + retry)).as("after the retry time").isTrue();
+        assertThat(player.shouldLookupSkin(2000)).as("looked up a moment ago").isFalse();
+        assertThat(player.shouldLookupSkin(1000 + retry)).as("after the retry time").isTrue();
+    }
+
+    /**
+     * Checks that a name or UUID lookup starts again only a minute after the last one.
+     */
+    @Test
+    void aLookupWaitsAMinute() {
+        assertThat(AtlantisPlayer.canLookUp(-1, 1000)).as("never looked up").isTrue();
+        assertThat(AtlantisPlayer.canLookUp(1000, 2000)).as("looked up a moment ago").isFalse();
+        assertThat(AtlantisPlayer.canLookUp(1000, 1000 + TimeUnit.MINUTES.toMillis(1))).as("a minute later").isTrue();
     }
 
     /**
@@ -37,6 +47,6 @@ class AtlantisPlayerTest {
      */
     @Test
     void aPlayerWithoutAUuidIsNotLookedUp() {
-        assertThat(new AtlantisPlayer().shouldFetchSkin(1000)).isFalse();
+        assertThat(new AtlantisPlayer().shouldLookupSkin(1000)).isFalse();
     }
 }
