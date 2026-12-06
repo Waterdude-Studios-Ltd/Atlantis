@@ -19,7 +19,7 @@ java {
     withSourcesJar()
 }
 
-publishAtlantis("atlantis-neoforge", jar = "jar", sources = "sourcesJar")
+publishAtlantis("atlantis-neoforge", jar = "jar", sources = "sourcesJar", api = adventureLibraries)
 
 dependencies {
     compileOnly("pixelmon:Pixelmon-${commonMod.mc}-${commonMod.pixelmon}-universal:${commonMod.pixelmon}")
@@ -32,17 +32,23 @@ dependencies {
         "io.lettuce:lettuce-core:6.2.3.RELEASE",
         "io.projectreactor:reactor-core:3.4.27",
         "org.reactivestreams:reactive-streams:1.0.4",
-    ).forEach { library ->
+    ).plus(adventureLibraries).forEach { library ->
         val dependency = implementation(library) {
             exclude(group = "io.netty")
             exclude(group = "org.slf4j")
             exclude(group = "com.google.protobuf")
+            exclude(group = "com.google.code.gson")
+            exclude(group = "com.google.auto.service")
+            exclude(group = "org.jetbrains", module = "annotations")
         }
         jarJar(dependency!!)
         "additionalRuntimeClasspath"(library) {
             exclude(group = "io.netty")
             exclude(group = "org.slf4j")
             exclude(group = "com.google.protobuf")
+            exclude(group = "com.google.code.gson")
+            exclude(group = "com.google.auto.service")
+            exclude(group = "org.jetbrains", module = "annotations")
         }
     }
 }

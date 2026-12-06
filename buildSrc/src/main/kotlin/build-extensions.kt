@@ -22,6 +22,30 @@ val Project.common get() = requireNotNull(stonecutterBuild.node.sibling("common"
     "No common project for $project"
 }
 val Project.commonProject get() = rootProject.project(stonecutterBuild.current.project)
+
+/**
+ * The Kyori Adventure libraries that common compiles against, both loaders bundle and the POMs declare. The list holds
+ * every transitive runtime dependency, because Fabric's `include` is not transitive. Gson is left out, because
+ * Minecraft provides it.
+ */
+val Project.adventureLibraries: List<String> get() {
+    val adventure = requireNotNull(prop("adventure_version")) { "Missing 'adventure_version'" }
+    val examination = requireNotNull(prop("adventure_examination_version")) { "Missing 'adventure_examination_version'" }
+    val option = requireNotNull(prop("adventure_option_version")) { "Missing 'adventure_option_version'" }
+    return listOf(
+        "adventure-api",
+        "adventure-key",
+        "adventure-text-minimessage",
+        "adventure-text-serializer-gson",
+        "adventure-text-serializer-json",
+        "adventure-text-serializer-legacy",
+        "adventure-text-serializer-plain",
+    ).map { "net.kyori:$it:$adventure" } + listOf(
+        "net.kyori:examination-api:$examination",
+        "net.kyori:examination-string:$examination",
+        "net.kyori:option:$option",
+    )
+}
 val Project.commonMod get() = commonProject.mod
 
 val Project.loader: String? get() = prop("loader")
@@ -30,9 +54,17 @@ val Project.loader: String? get() = prop("loader")
  * Publishes [jar] as `<group>.atlantis:<artifact>:<version>+<mc>` to the staging repository in the root build
  * directory. The root `publishToMavenRemote` task uploads it from there to the Waterdude maven.
  * Loom removes jar-in-jar from mods that it remaps for development. Thus, the POM declares the dependencies of
- * [bundled] as runtime dependencies.
+ * [bundled] as runtime dependencies. The POM declares [api] as compile dependencies, because the public API of
+ * Atlantis uses their types. A dependency in both lists is declared once, as a compile dependency. Both lists must
+ * hold every transitive dependency, because the POM excludes the transitive dependencies of each entry.
  */
-fun Project.publishAtlantis(artifact: String, jar: String = "remapJar", sources: String? = null, bundled: String? = null) {
+fun Project.publishAtlantis(
+    artifact: String,
+    jar: String = "remapJar",
+    sources: String? = null,
+    bundled: String? = null,
+    api: List<String> = emptyList()
+) {
     pluginManager.apply("maven-publish")
     extensions.configure<PublishingExtension> {
         publications.create<MavenPublication>("atlantis") {
@@ -57,10 +89,26 @@ fun Project.publishAtlantis(artifact: String, jar: String = "remapJar", sources:
                     url = commonMod.github
                 }
             }
-            bundled?.let { configuration ->
+            if (bundled != null || api.isNotEmpty()) {
                 pom.withXml {
                     val dependencies = asNode().appendNode("dependencies")
-                    configurations.getByName(configuration).allDependencies.forEach { dependency ->
+                    api.forEach { coordinate ->
+                        val (group, name, version) = coordinate.split(":")
+                        dependencies.appendNode("dependency").apply {
+                            appendNode("groupId", group)
+                            appendNode("artifactId", name)
+                            appendNode("version", version)
+                            appendNode("scope", "compile")
+                            appendNode("exclusions").appendNode("exclusion").apply {
+                                appendNode("groupId", "*")
+                                appendNode("artifactId", "*")
+                            }
+                        }
+                    }
+
+                    val declared = api.map { it.substringBeforeLast(":") }.toSet()
+                    val runtime = bundled?.let { configurations.getByName(it).allDependencies }.orEmpty()
+                    runtime.filter { "${it.group}:${it.name}" !in declared }.forEach { dependency ->
                         dependencies.appendNode("dependency").apply {
                             appendNode("groupId", dependency.group)
                             appendNode("artifactId", dependency.name)

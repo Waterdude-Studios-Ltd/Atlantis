@@ -17,7 +17,7 @@ java {
     withSourcesJar()
 }
 
-publishAtlantis("atlantis-fabric", sources = "remapSourcesJar", bundled = "include")
+publishAtlantis("atlantis-fabric", sources = "remapSourcesJar", bundled = "include", api = adventureLibraries)
 
 dependencies {
     minecraft("com.mojang:minecraft:${commonMod.mc}")
@@ -48,7 +48,7 @@ dependencies {
         "net.fabricmc:tiny-remapper:0.11.1",
         "net.fabricmc:mapping-io:0.7.1",
         "org.apache.maven:maven-artifact:3.8.5",
-    ).forEach { library ->
+    ).plus(adventureLibraries).forEach { library ->
         include(implementation(library) {
             isTransitive = false
         }!!)
