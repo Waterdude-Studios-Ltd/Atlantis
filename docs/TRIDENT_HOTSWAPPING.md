@@ -65,8 +65,8 @@ allowed, but what the Tine registered stays registered, and the registry events 
 expect to register it a second time. Levels created with `RuntimeLevels` are removed with their Tine instead; see
 [Runtime levels](RUNTIME_LEVELS.md#8-tines).
 
-On NeoForge, a permission node can only be registered at startup. A node that a reload adds falls back to the default
-of its permission group, and Trident logs a warning.
+On NeoForge, permission nodes are only registered when the server starts. A node that a reload adds still works with the
+default of its check, but LuckPerms does not suggest it until the next start.
 
 ## 3. The agent
 

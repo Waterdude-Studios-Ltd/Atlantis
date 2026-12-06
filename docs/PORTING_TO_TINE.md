@@ -199,7 +199,7 @@ inside `Button.builder() ... .build()` and `new Button.Builder() ... .build()` c
 |---|---|
 | `ParsedItemStack` | `ConfigurableItemStack` (same `of(...)`, `stack()`, `newStack()`) |
 | `LazyLevel` | `ConfigurableLevel`; `getLevel()` is `get()`, `getKey()` is `key()` |
-| `PermissionUtils.canUse` / `hasPermission` | `Permissions.canUse` / `hasPermission` |
+| `PermissionUtils.canUse` / `hasPermission` | `Permissions.check(source, node, PermissionDefault.X)` |
 | `Concurrency.mainThread(...)` | `Concurrency.sync(...)` |
 | `MessageUtils.sendToAllExcept(...)` | loop over `ServerUtils.players()` |
 | `pixelmon.util.EconomyUtils` | `Mods.economy()` (asynchronous; see below) |
@@ -207,10 +207,11 @@ inside `Button.builder() ... .build()` and `new Button.Builder() ... .build()` c
 | `Entity.getPersistentData()` | `EntityUtils.persistentData(entity)` |
 | `AtlantisCommand` | `ArgumentCommand` (see below) |
 
-**Permissions only resolve through groups.** `Permissions.hasPermission` checks the node against the configured
-permission groups, which by default match `*.admin.+` (operators) and `*.user.+` (everyone). A node that matches no
-group is denied, even to operators. Put every node under one of them: AquaGyms' `aquagyms.editor.gym` became
-`aquagyms.admin.editor.gym`, and `aquagyms.viewteams` became `aquagyms.admin.viewteams`.
+**Each permission is a node with a default.** Give the default at the check, for example
+`Permissions.check(source, "aquagyms.viewteams", PermissionDefault.GAMEMASTER)`, so that servers without a permission
+mod behave as before. The Tine plugin registers every constant node. Nodes from a config or from command arguments
+(AquaGyms' `PermGates` and `"aquagyms.admin." + args[0]`) need a `@DynamicPermissions` method that lists them. See
+[Permissions](PERMISSIONS.md).
 
 **The economy is asynchronous and optional.** `Mods.economy()` throws if there is no economy (Cobblemon without
 Impactor, for example), so check `Mods.isDelegatePresent(EconomyDelegate.class)` first. `withdraw`, `deposit` and
@@ -229,7 +230,7 @@ keeps that style on Brigadier, so a large command class ports with a few signatu
 | `getAliases()` | `aliases()` |
 | `execute(CommandContext, String... args) throws CommandRuntimeException` | `execute(CommandContext, String... args)` |
 | `getTabCompletions(CommandContext, SuggestionsBuilder, String[] args)` | `suggestions(CommandContext, String... args)` (filtered by what's typed for you) |
-| `getUsage`, `getRequiredPermissionLevel`, `checkPermission` | delete them; override `requirement()` if needed |
+| `getUsage`, `getRequiredPermissionLevel`, `checkPermission` | delete them; override `requirement()` with `CommandUtils.requires(node, default)` if needed |
 | `match(arg, options...)`, `send(source, message)` | unchanged |
 | registered in `RegisterCommandsEvent` | `new MyCommand().register()` in the Barb |
 
@@ -542,7 +543,7 @@ command, entity interaction and entity join events, `EntityUtils.persistentData`
 - [ ] No `com.pixelmonmod` imports; Pixelmon types replaced by wrappers or own enums.
 - [ ] Removed Pixelmon features (quests, temporary parties) removed, not stubbed.
 - [ ] Mod-specific features gated by `supports(...)`; config defaults picked per mod.
-- [ ] Permission nodes all under `*.admin.*` or `*.user.*`.
+- [ ] Every permission check gives a `PermissionDefault`; nodes from configs are listed by a `@DynamicPermissions` method.
 - [ ] Economy optional and asynchronous.
 - [ ] Commands on `ArgumentCommand` or Brigadier; config-driven names use `CONFIG.orElse`.
 - [ ] Item NBT replaced with data components.
