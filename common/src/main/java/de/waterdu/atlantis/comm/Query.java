@@ -21,7 +21,10 @@ public interface Query<T> extends Runnable {
     CompletableFuture<T> future();
 
     /**
-     * Submits the query to run asynchronously. Each call sends a new request.
+     * Submits the query to run asynchronously. Each call sends a new request, but only the first request that
+     * completes sets the result of the {@link #future()}. Create a new query to get a new result.
+     *
+     * @return the future of this query
      */
     default CompletableFuture<T> query() {
         return MojangAPI.query(this);
