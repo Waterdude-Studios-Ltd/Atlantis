@@ -63,8 +63,8 @@ public class Settings implements Configuration {
     @AonComment({"Whether a present and registered placeholder API should be used in the processing of text in pages.", "Default: true"})
     private boolean usePlaceholdersInPages = true;
 
-    @AonComment({"How many seconds until a cached player skin is invalidated and is gotten from Mojang again.", "Default: 120960"})
-    private long skinRefetchGapSeconds = 120960;
+    @AonComment({"How many seconds until a cached player skin is invalidated and is looked up from Mojang again.", "Default: 120960"})
+    private long skinLookupRetrySeconds = 120960;
 
     @AonComment({"How many seconds to wait before a player skin that could not be found is looked up again.", "Default: 300"})
     private long missingSkinRetrySeconds = 300;
@@ -456,17 +456,17 @@ public class Settings implements Configuration {
     /**
      * @return the time until a cached player skin is fetched from Mojang again, in seconds
      */
-    public long getSkinRefetchGapSeconds() {
-        return this.skinRefetchGapSeconds;
+    public long getSkinLookupRetrySeconds() {
+        return this.skinLookupRetrySeconds;
     }
 
     /**
      * Sets the time until a cached player skin is fetched from Mojang again.
      *
-     * @param skinRefetchGapSeconds the time in seconds
+     * @param skinLookupRetrySeconds the time in seconds
      */
-    public void setSkinRefetchGapSeconds(long skinRefetchGapSeconds) {
-        this.skinRefetchGapSeconds = skinRefetchGapSeconds;
+    public void setSkinLookupRetrySeconds(long skinLookupRetrySeconds) {
+        this.skinLookupRetrySeconds = skinLookupRetrySeconds;
     }
 
     /**
