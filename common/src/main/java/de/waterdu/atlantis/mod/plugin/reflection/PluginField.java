@@ -33,9 +33,29 @@ public class PluginField<T> {
     }
 
     /**
+     * Wraps the field without a cache. Keep the wrapper with the class it belongs to.
+     *
+     * @param name the name of the field, used in error messages
+     * @param field the field
+     * @param <T> the type of the field
+     * @return a new wrapper of the field
+     */
+    public static <T> PluginField<T> wrap(String name, Field field) {
+        return new PluginField<>(name, field);
+    }
+
+    /**
+     * Gets the field from a global cache that is keyed by name.
+     *
      * @param name the key of a global cache. Later calls with the same name return the cached field and do not call the
      *     supplier.
+     * @param field gives the field on the first call
+     * @param <T> the type of the field
+     * @return the cached field
+     * @deprecated the cache is keyed by the class name, so a reloaded plugin, or two plugins that shade a class with
+     *     the same name, get the field of the wrong class. Use {@link #wrap(String, Field)}.
      */
+    @Deprecated
     @SuppressWarnings("unchecked")
     public static <T> PluginField<T> of(String name, Supplier<Field> field) {
         return (PluginField<T>) CACHE.computeIfAbsent(name, it -> new PluginField<>(it, field.get()));

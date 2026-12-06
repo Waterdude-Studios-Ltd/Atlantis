@@ -10,6 +10,7 @@ import de.waterdu.atlantis.util.level.LevelPosition;
 import de.waterdu.atlantis.util.level.LocalPosition;
 import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.selector.EntitySelectorParser;
 import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
@@ -25,6 +26,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -202,20 +204,33 @@ public final class ServerUtils {
     }
 
     /**
-     * Runs the command as the server.
+     * Runs the command as the server through {@link Commands#performCommand}, as a typed command runs, so that
+     * functions, {@code /return} and the command events work. A command that fails while it runs is logged by
+     * Minecraft and gives 0.
      *
      * @param command the command without a leading slash. It can have the placeholders {@code %1}, {@code %2} and so
      *     on.
      * @param args the values for the placeholders
-     * @return the result of the command. 0 when no server runs.
+     * @return the sum of the successful results of the command. 0 when no server runs.
+     * @throws CommandSyntaxException if the command does not parse
      */
     public static int performCommand(String command, Object... args) throws CommandSyntaxException {
         var server = ServerUtils.server();
         if (server == null) {
             return 0;
         }
-        var dispatcher = server.getFunctions().getDispatcher();
-        return dispatcher.execute(dispatcher.parse(TextUtils.format(command, args).get(), server.createCommandSourceStack()));
+        var result = new AtomicInteger();
+        var source = server.createCommandSourceStack().withCallback((success, value) -> {
+            if (success) {
+                result.addAndGet(value);
+            }
+        });
+        var text = TextUtils.format(command, args).get();
+        var commands = server.getCommands();
+        var parse = commands.getDispatcher().parse(text, source);
+        Commands.validateParseResults(parse);
+        commands.performCommand(parse, text);
+        return result.get();
     }
 
     /**

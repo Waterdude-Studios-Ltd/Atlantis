@@ -329,13 +329,20 @@ public final class RuntimeLevelCommand {
         var source = context.getSource();
         var key = RuntimeLevelCommand.levelKey(context, "level");
         RuntimeLevelCommand.send(source, ChatFormatting.GRAY + "Removing " + ChatFormatting.WHITE + key.location() + ChatFormatting.GRAY + "...");
-        RuntimeLevels.remove(key, options).whenComplete((ignored, error) -> {
+        var runtime = RuntimeLevels.get(key).orElse(null);
+        RuntimeLevels.remove(key, options).whenCompleteAsync((ignored, error) -> {
             if (error != null) {
                 RuntimeLevelCommand.send(source, ChatFormatting.RED + "Could not remove " + ChatFormatting.WHITE + key.location() + ChatFormatting.RED + ": " + ChatFormatting.GRAY + RuntimeLevelCommand.message(error));
+            } else if (runtime == null || runtime.spec().storage() != StorageMode.PERSISTENT) {
+                RuntimeLevelCommand.send(source, ChatFormatting.GREEN + "Removed " + ChatFormatting.WHITE + key.location() + ChatFormatting.GREEN + ".");
+            } else if (!options.deleteFiles()) {
+                RuntimeLevelCommand.send(source, ChatFormatting.GREEN + "Removed " + ChatFormatting.WHITE + key.location() + ChatFormatting.GREEN + ". Its files are kept.");
+            } else if (runtime.trashedTo() != null) {
+                RuntimeLevelCommand.send(source, ChatFormatting.GREEN + "Removed " + ChatFormatting.WHITE + key.location() + ChatFormatting.GREEN + ". Its files are in the trash until " + ChatFormatting.WHITE + "/atlantis level purge" + ChatFormatting.GREEN + ".");
             } else {
-                RuntimeLevelCommand.send(source, ChatFormatting.GREEN + "Removed " + ChatFormatting.WHITE + key.location() + ChatFormatting.GRAY + (options.deleteFiles() ? ". Its files are in the trash until /atlantis level purge." : "."));
+                RuntimeLevelCommand.send(source, ChatFormatting.RED + "Removed " + ChatFormatting.WHITE + key.location() + ChatFormatting.RED + ", but its files could not be moved to the trash! They stay in " + ChatFormatting.WHITE + runtime.directory() + ChatFormatting.RED + "!");
             }
-        });
+        }, source.getServer());
         return 1;
     }
 

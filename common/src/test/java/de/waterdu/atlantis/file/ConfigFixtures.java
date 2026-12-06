@@ -147,6 +147,27 @@ public final class ConfigFixtures {
     }
 
     /**
+     * Stores {@link SampleData} in a subdirectory that can change, so that tests can move an instance to a new file.
+     */
+    public static class MovableData extends SampleData {
+
+        public String folder = "first";
+
+        /**
+         * Creates movable data with a random UUID and a value of {@code 0}.
+         */
+        public MovableData() {}
+
+        /**
+         * @return the subdirectory of this data, from its folder field
+         */
+        @Override
+        public String dir() {
+            return this.folder;
+        }
+    }
+
+    /**
      * Records the thread that serializes it, so that tests can check where a storage takes its snapshot.
      */
     public static class ThreadRecordingData extends SampleData {

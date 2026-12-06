@@ -6,6 +6,7 @@ import de.waterdu.atlantis.file.auto.BasicConfiguration;
 import de.waterdu.atlantis.file.auto.BasicData;
 import de.waterdu.atlantis.file.auto.FileBackedObject;
 import de.waterdu.atlantis.file.auto.I18nFile;
+import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.proxy.delegate.ModLoaderDelegate;
 import de.waterdu.atlantis.trident.TineOwnership;
 import de.waterdu.atlantis.trident.TridentHost;
@@ -20,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -34,7 +36,10 @@ import java.util.function.Consumer;
 public final class Bootstrapper {
 
     private static final AtomicBoolean BOOTSTRAPPED = new AtomicBoolean(false);
-    private static final Comparator<AnnotatedClass> BOOTSTRAPPED_ORDER = Comparator.comparingInt(annotated -> ((Bootstrapped) annotated.annotation()).value().ordinal());
+    private static final Comparator<AnnotatedClass> BOOTSTRAPPED_ORDER = Comparator
+            .comparingInt((AnnotatedClass annotated) -> Bootstrapper.rank(annotated.clazz()))
+            .thenComparingInt(annotated -> ((Bootstrapped) annotated.annotation()).value().ordinal())
+            .thenComparing(annotated -> annotated.clazz().getName());
     private static final List<AnnotatedClass> NO_ANNOTATED_CLASSES = List.of();
 
     private static final List<Class<? extends Annotation>> ANNOTATIONS = List.of(
@@ -192,7 +197,10 @@ public final class Bootstrapper {
     }
 
     /**
-     * Scans for annotated classes and calls every {@link Entrypoint} method. Only the first call has an effect.
+     * Scans for annotated classes and calls every {@link Entrypoint} method, in the order of {@link #rank(Class)},
+     * then {@link Bootstrapped#value()}, then the class name. The classes of each Tine are recorded for the Tine, so
+     * that {@link #removeTine(String)} finds them after a hotswap removed their names. A Tine class that cannot be
+     * loaded is logged as an error. Only the first call has an effect.
      */
     public static void bootstrap(ModLoaderDelegate loader) {
         if (BOOTSTRAPPED.getAndSet(true)) {
@@ -203,6 +211,8 @@ public final class Bootstrapper {
         var classLoader = discovery.classLoader();
         var scanned = new HashMap<>(loader.scanAnnotatedClasses(ANNOTATIONS));
 
+        var tineClasses = new HashSet<String>();
+        discovery.classes().values().forEach(tineClasses::addAll);
         discovery.classes().forEach((annotation, names) -> scanned.merge(annotation, names, (first, second) -> {
             var merged = new ArrayList<>(first);
             merged.addAll(second);
@@ -216,12 +226,20 @@ public final class Bootstrapper {
                 try {
                     clazz = Class.forName(className, false, classLoader);
                 } catch (ClassNotFoundException | LinkageError e) {
-                    AtlantisLogger.debug("Skipping annotated class {}: {}", className, e.toString());
+                    if (tineClasses.contains(className)) {
+                        AtlantisLogger.error("Skipping annotated class {} of a Tine, it cannot be loaded: {}", className, e.toString());
+                    } else {
+                        AtlantisLogger.debug("Skipping annotated class {}: {}", className, e.toString());
+                    }
                     continue;
                 }
                 var instance = clazz.getAnnotation(annotation);
                 if (instance != null) {
-                    ANNOTATED_CLASSES.computeIfAbsent(annotation, k -> new ArrayList<>()).add(new AnnotatedClass(clazz, instance));
+                    var annotated = new AnnotatedClass(clazz, instance);
+                    ANNOTATED_CLASSES.computeIfAbsent(annotation, k -> new ArrayList<>()).add(annotated);
+                    if (tineClasses.contains(className)) {
+                        TineOwnership.ownerOf(clazz).ifPresent(owner -> TINE_CLASSES.computeIfAbsent(owner, k -> new ArrayList<>()).add(annotated));
+                    }
                 }
             }
         }
@@ -240,6 +258,20 @@ public final class Bootstrapper {
      */
     public static Trident.Discovery discoverTines(TridentHost host) {
         return Trident.discover(host, ANNOTATIONS);
+    }
+
+    /**
+     * Gives {@link Mods} the first place and {@link Trident}, which runs the barbs of the Tines, the second, so that
+     * every other entrypoint can use the mod loader and the Tines. All other classes share the third place.
+     *
+     * @param clazz the bootstrapped class
+     * @return the rank of the class, lower runs first
+     */
+    private static int rank(Class<?> clazz) {
+        if (clazz == Mods.class) {
+            return 0;
+        }
+        return clazz == Trident.class ? 1 : 2;
     }
 
     /**

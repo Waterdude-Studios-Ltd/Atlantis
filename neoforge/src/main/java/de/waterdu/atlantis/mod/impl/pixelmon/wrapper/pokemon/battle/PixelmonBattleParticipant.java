@@ -89,4 +89,20 @@ public class PixelmonBattleParticipant extends UBattleParticipant<BattleParticip
         }
         return pokemon;
     }
+
+    /**
+     * Gets the original Pokémon behind the battle copies of the participant.
+     *
+     * @return the original Pokémon, in the order of {@link #pokemon()}
+     */
+    @Override
+    public List<PixelmonPokemon> original() {
+        var pokemon = new ArrayList<PixelmonPokemon>();
+        if (this.dereference().allPokemon != null) {
+            for (var wrapper : this.dereference().allPokemon) {
+                pokemon.add(new PixelmonPokemon(wrapper.getOriginalPokemon()));
+            }
+        }
+        return pokemon;
+    }
 }

@@ -6,7 +6,8 @@ import net.minecraft.world.item.ItemStack;
 import org.jspecify.annotations.NonNull;
 
 /**
- * Shows a button of an Atlantis page. Players can only take items from it if the page is draggable.
+ * Shows a button of an Atlantis page. Players can only take or place items if the page is draggable and the slot
+ * shows no button.
  */
 public class AtlantisSlotInternal extends Slot {
 
@@ -29,11 +30,39 @@ public class AtlantisSlotInternal extends Slot {
      * Checks if the player can pick up the item in this slot.
      *
      * @param player the player
-     * @return {@code true} only if the page is draggable
+     * @return {@code true} only if the page is draggable and the slot shows no button
      */
     @Override
     public boolean mayPickup(@NonNull Player player) {
-        return this.inventory.isDraggable();
+        return this.inventory.isDraggable() && this.inventory.display(this.getContainerSlot()) == null;
+    }
+
+    /**
+     * Checks if an item can go in the slot.
+     *
+     * @param stack the item
+     * @return {@code true} if the page is draggable and the slot shows no button
+     */
+    @Override
+    public boolean mayPlace(@NonNull ItemStack stack) {
+        return this.inventory.isDraggable() && this.inventory.display(this.getContainerSlot()) == null;
+    }
+
+    /**
+     * Gets the item in the slot. On a draggable page, a slot that shows a button gives the display of the button,
+     * and the real item there stays hidden.
+     *
+     * @return the item
+     */
+    @Override
+    public @NonNull ItemStack getItem() {
+        if (this.inventory.isDraggable()) {
+            var display = this.inventory.display(this.getContainerSlot());
+            if (display != null) {
+                return display;
+            }
+        }
+        return super.getItem();
     }
 
     /**

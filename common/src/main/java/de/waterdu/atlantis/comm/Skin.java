@@ -1,5 +1,10 @@
 package de.waterdu.atlantis.comm;
 
+import com.google.gson.JsonParser;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+
 /**
  * Holds the Base64 texture value of a player skin and its signature.
  */
@@ -74,5 +79,23 @@ public class Skin {
      */
     public void setSignature(String signature) {
         this.signature = signature;
+    }
+
+    /**
+     * Checks if the value was rebuilt by an older Atlantis version, which kept only the skin URL. Such a value has no
+     * {@code profileId}, and its signature does not match it.
+     *
+     * @return {@code true} if the skin should be looked up again
+     */
+    public boolean isRebuilt() {
+        if (!this.hasSkin()) {
+            return false;
+        }
+        try {
+            var json = JsonParser.parseString(new String(Base64.getDecoder().decode(this.skin()), StandardCharsets.UTF_8)).getAsJsonObject();
+            return !json.has("profileId");
+        } catch (RuntimeException e) {
+            return true;
+        }
     }
 }

@@ -82,7 +82,7 @@ public final class AtlantisConfigFinder {
             }
 
             BACKUP_INSTANCES.clear();
-            BACKUP_INSTANCES.putAll(INSTANCES);
+            AtlantisConfigFinder.copyInto(INSTANCES, BACKUP_INSTANCES);
         }
     }
 
@@ -104,7 +104,21 @@ public final class AtlantisConfigFinder {
      */
     public static void restoreFromBackup() {
         INSTANCES.clear();
-        INSTANCES.putAll(BACKUP_INSTANCES);
+        AtlantisConfigFinder.copyInto(BACKUP_INSTANCES, INSTANCES);
+    }
+
+    /**
+     * Copies each list of found classes into the target, so that a later change to one map does not change the
+     * other.
+     *
+     * @param source the map to copy from
+     * @param target the map to copy into
+     */
+    private static void copyInto(
+            Map<String, List<ConfigurationInstance<? extends Configuration>>> source,
+            Map<String, List<ConfigurationInstance<? extends Configuration>>> target
+    ) {
+        source.forEach((mod, instances) -> target.put(mod, new ArrayList<>(instances)));
     }
 
     /**
@@ -169,7 +183,8 @@ public final class AtlantisConfigFinder {
     /**
      * Creates the default instance of the class and adds it to the found classes of its mod. The storage comes from
      * the provider method in the properties if one is set, or else from the storage class. If the storage fails to
-     * create, {@link Flatfile} is used. Logs an error if the class has no public zero-argument constructor.
+     * create, {@link Flatfile} is used. Logs an error if the class has no public zero-argument constructor. Does
+     * nothing if the class is already found for its mod.
      *
      * @param properties the file properties from the annotation
      * @param clazz the configuration class
@@ -205,8 +220,12 @@ public final class AtlantisConfigFinder {
             };
         }
 
+        var found = AtlantisConfigFinder.INSTANCES.computeIfAbsent(properties.mod(), ___ -> new ArrayList<>());
+        if (found.stream().anyMatch(instance -> instance.clazz() == clazz)) {
+            return;
+        }
         try {
-            AtlantisConfigFinder.INSTANCES.computeIfAbsent(properties.mod(), ___ -> new ArrayList<>()).add(
+            found.add(
                     new ConfigurationInstance<>(properties.order(), properties.path(), clazz, storageSupplier, properties.force(), properties.i18n(), properties.aon())
             );
         } catch (InstantiationException | IllegalAccessException | InvocationTargetException | NoSuchMethodException e) {
@@ -329,7 +348,7 @@ public final class AtlantisConfigFinder {
                 AtlantisConfig.register(mod, instance.path, instance.clazz, instance.instance, instance.storage.get(), instance.force, instance.i18n, instance.aon, instance.order);
                 var config = parent.configs.get(instance.clazz.getCanonicalName());
                 if (config != null && (!config.isPlayerData() || config.shouldForceLoad())) {
-                    config.read(true).whenComplete((result, error) -> config.runTask(() -> config.write()));
+                    config.read(true).whenComplete((result, error) -> config.runTask(config::writeAfterRead));
                 }
             }
         }
@@ -337,11 +356,45 @@ public final class AtlantisConfigFinder {
     }
 
     /**
+     * Logs the player data of the removed configs that could not be saved, then releases the storages of the removed
+     * configs that no registered config uses.
+     *
+     * @param tineId the ID of the Tine
+     * @param removed the configs that were removed
+     */
+    private static void releaseStorages(String tineId, List<Config<? extends Configuration>> removed) {
+        for (var config : removed) {
+            var unsaved = config.queuedSaves();
+            if (!unsaved.isEmpty()) {
+                TridentLogger.error("Cannot save {} instances of {} of Tine {}: {}", unsaved.size(), config.name(), tineId, unsaved);
+            }
+        }
+
+        var inUse = Collections.newSetFromMap(new IdentityHashMap<Storage, Boolean>());
+        for (var parent : AtlantisConfig.allInstances()) {
+            for (var config : parent.configs.values()) {
+                inUse.add(config.storage());
+            }
+        }
+        var destructed = Collections.newSetFromMap(new IdentityHashMap<Storage, Boolean>());
+        for (var config : removed) {
+            if (!inUse.contains(config.storage()) && destructed.add(config.storage())) {
+                try {
+                    config.destruct();
+                } catch (RuntimeException e) {
+                    TridentLogger.error("Cannot release the storage of " + config.name() + " of Tine " + tineId, e);
+                }
+            }
+        }
+    }
+
+    /**
      * Saves and removes the configs of the Tine. A config belongs to the Tine if the {@code mod} of its annotation is
      * the ID of the Tine, or if the Tine owns its class. It writes the data and the queued player data, and waits for
-     * the writes. It does not write plain configurations, so that changes to their files stay for the next load.
-     * Then it releases the storages that no other config uses, and removes the configs from the found classes and
-     * from the backup. The mod with the ID of the Tine becomes not ready.
+     * the writes, at most ten seconds. The queued player data is written at once on the calling thread, without a
+     * hand-off to the server thread. It does not write plain configurations, so that changes to their files stay for
+     * the next load. Then it releases the storages that no other config uses, after the writes end, and removes the
+     * configs from the found classes and from the backup. The mod with the ID of the Tine becomes not ready.
      *
      * @param tineId the ID of the Tine
      * @return the number of registered configs that were removed
@@ -363,7 +416,7 @@ public final class AtlantisConfigFinder {
         for (var config : removed) {
             try {
                 if (config.isPlayerData()) {
-                    saves.add(config.asyncSave());
+                    saves.add(config.flushNow());
                 } else if (config.isData()) {
                     saves.add(config.write());
                 }
@@ -371,29 +424,24 @@ public final class AtlantisConfigFinder {
                 TridentLogger.error("Cannot save " + config.name() + " of Tine " + tineId, e);
             }
         }
+        var allSaves = CompletableFuture.allOf(saves.toArray(CompletableFuture[]::new));
+        var finished = false;
         try {
-            CompletableFuture.allOf(saves.toArray(CompletableFuture[]::new)).get(SAVE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            allSaves.get(SAVE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            finished = true;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-        } catch (ExecutionException | TimeoutException e) {
+        } catch (ExecutionException e) {
+            finished = true;
             TridentLogger.error("Cannot save all configs of Tine " + tineId, e);
+        } catch (TimeoutException e) {
+            TridentLogger.error("The saves of the configs of Tine " + tineId + " take longer than " + SAVE_TIMEOUT_SECONDS + " seconds. Their storages are released when the saves end.", e);
         }
 
-        var inUse = Collections.newSetFromMap(new IdentityHashMap<Storage, Boolean>());
-        for (var parent : AtlantisConfig.allInstances()) {
-            for (var config : parent.configs.values()) {
-                inUse.add(config.storage());
-            }
-        }
-        var destructed = Collections.newSetFromMap(new IdentityHashMap<Storage, Boolean>());
-        for (var config : removed) {
-            if (!inUse.contains(config.storage()) && destructed.add(config.storage())) {
-                try {
-                    config.destruct();
-                } catch (RuntimeException e) {
-                    TridentLogger.error("Cannot release the storage of " + config.name() + " of Tine " + tineId, e);
-                }
-            }
+        if (finished) {
+            AtlantisConfigFinder.releaseStorages(tineId, removed);
+        } else {
+            allSaves.whenComplete((done, error) -> AtlantisConfigFinder.releaseStorages(tineId, removed));
         }
 
         AtlantisConfigFinder.removeFound(tineId, INSTANCES);

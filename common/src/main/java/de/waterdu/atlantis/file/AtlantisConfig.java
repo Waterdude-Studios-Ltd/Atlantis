@@ -7,7 +7,6 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.AtlantisLogger;
-import de.waterdu.atlantis.Settings;
 import de.waterdu.atlantis.file.auto.LoadOrder;
 import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.file.datatypes.Data;
@@ -67,7 +66,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
@@ -132,10 +130,9 @@ public final class AtlantisConfig {
     private final List<Customizer> customizers = new CopyOnWriteArrayList<>();
     private Gson gson = null;
 
-    private final Lock lock = new ReentrantLock(true);
     private final Lock readyLock = new ReentrantLock(true);
 
-    private final List<Runnable> scheduledTasks = new ArrayList<>();
+    private final PendingTasks<Void> scheduledTasks = new PendingTasks<>();
 
     AtomicBoolean ready = new AtomicBoolean(false);
 
@@ -424,7 +421,7 @@ public final class AtlantisConfig {
         try {
             var result = config.read(true).get();
             if (!result) {
-                config.write();
+                config.writeAfterRead();
             }
             config.remapLang();
             return (T) config.get();
@@ -447,7 +444,7 @@ public final class AtlantisConfig {
         configs.sort(Comparator.comparingInt(config -> config.order().ordinal()));
         for (final var config : configs) {
             if (!config.isPlayerData() || config.shouldForceLoad()) {
-                config.read(true).whenComplete((r, err) -> config.runTask(() -> config.write()));
+                config.read(true).whenComplete((r, err) -> config.runTask(config::writeAfterRead));
             }
         }
         if (instance.readyLock.tryLock()) {
@@ -775,7 +772,8 @@ public final class AtlantisConfig {
     }
 
     /**
-     * Writes the whole config on {@link Atlantis#THREAD_POOL}.
+     * Writes the whole config. The data is serialized on the calling thread, and the storage writes it on
+     * {@link Atlantis#THREAD_POOL}.
      *
      * @param mod the mod ID
      * @param clazz the configuration class
@@ -783,7 +781,7 @@ public final class AtlantisConfig {
      */
     @ApiStatus.Internal
     static <T extends Configuration> void save(final String mod, final Class<? extends T> clazz) {
-        Atlantis.THREAD_POOL.submit(() -> AtlantisConfig.of(mod).<T>config(clazz.getCanonicalName()).write());
+        AtlantisConfig.of(mod).<T>config(clazz.getCanonicalName()).write();
     }
 
     /**
@@ -799,8 +797,8 @@ public final class AtlantisConfig {
     }
 
     /**
-     * Writes the instance with {@link Config#write(Configuration, boolean)}. Player data is written on the current
-     * thread, and other types on {@link Atlantis#THREAD_POOL}.
+     * Writes the instance with {@link Config#write(Configuration, boolean)}. It is serialized on the calling thread,
+     * and the storage writes it on {@link Atlantis#THREAD_POOL}.
      *
      * @param mod the mod ID
      * @param data the instance to write
@@ -809,12 +807,7 @@ public final class AtlantisConfig {
      */
     @ApiStatus.Internal
     static <T extends Configuration> void save(final String mod, final T data, final boolean immediate) {
-        Runnable writeTask = () -> AtlantisConfig.of(mod).<T>config(data.getClass().getName()).write(data, immediate);
-        if (data instanceof PlayerData) {
-            writeTask.run();
-        } else {
-            Atlantis.THREAD_POOL.submit(writeTask);
-        }
+        AtlantisConfig.of(mod).<T>config(data.getClass().getName()).write(data, immediate);
     }
 
     /**
@@ -833,20 +826,19 @@ public final class AtlantisConfig {
     }
 
     /**
-     * Writes each config of the mod that matches the type, on {@link Atlantis#THREAD_POOL}.
+     * Writes each config of the mod that matches the type. The data is serialized on the calling thread, and the
+     * storages write it on {@link Atlantis#THREAD_POOL}.
      *
      * @param mod the mod ID
      * @param type selects the configs to write
      */
     @ApiStatus.Internal
     static void saveAll(final String mod, final DataType type) {
-        Atlantis.THREAD_POOL.submit(() -> {
-            for (var config : AtlantisConfig.of(mod).configs.values()) {
-                if (type.isValid(config)) {
-                    config.write();
-                }
+        for (var config : AtlantisConfig.of(mod).configs.values()) {
+            if (type.isValid(config)) {
+                config.write();
             }
-        });
+        }
     }
 
     /**
@@ -937,6 +929,28 @@ public final class AtlantisConfig {
     }
 
     /**
+     * Writes the queued player data of every config of every mod now with {@link Config#flushNow()}, then waits for
+     * the writes of player data that already run, such as the writes at logout.
+     *
+     * @return a future that completes after every write ends, with {@code true} if every write was successful
+     */
+    public static CompletableFuture<Boolean> flushAll() {
+        var configs = new ArrayList<Config<?>>();
+        for (var instance : AtlantisConfig.INSTANCES.values()) {
+            configs.addAll(instance.configs.values());
+        }
+        var saves = new ArrayList<CompletableFuture<Boolean>>();
+        for (var config : configs) {
+            saves.add(config.flushNow());
+        }
+        for (var config : configs) {
+            saves.add(config.awaitWrites());
+        }
+        return CompletableFuture.allOf(saves.toArray(CompletableFuture[]::new))
+                .thenApply(done -> saves.stream().allMatch(CompletableFuture::join));
+    }
+
+    /**
      * Writes the queued player data of all mods with {@link #asyncSaveInner()}.
      */
     static void asyncSave() {
@@ -958,34 +972,13 @@ public final class AtlantisConfig {
 
     /**
      * Runs the task now if the configs of the mod are ready. If not, schedules it. The scheduled tasks run on
-     * {@link Atlantis#THREAD_POOL} when the configs are ready, in the order that they were added.
+     * {@link Atlantis#THREAD_POOL} when the configs are ready, in the order that they were added. A scheduled task
+     * that throws is logged and does not stop the others.
      *
      * @param task the task to run
      */
     void enqueue(final Runnable task) {
-        if (this.ready.get() && this.lock.tryLock()) {
-            this.lock.unlock();
-            task.run();
-        } else {
-            if (this.scheduledTasks.isEmpty()) {
-                var delay = Settings.get().getScheduledTaskDelay();
-                this.scheduledTasks.add(task);
-                Atlantis.THREAD_POOL.repeatUntilComplete(() -> {
-                    if (this.ready.get() && this.lock.tryLock(delay, TimeUnit.MILLISECONDS)) {
-                        this.lock.unlock();
-                        for (var scheduledTask : this.scheduledTasks) {
-                            scheduledTask.run();
-                        }
-                        this.scheduledTasks.clear();
-                        return true;
-                    } else {
-                        return false;
-                    }
-                }, delay);
-            } else {
-                this.scheduledTasks.add(task);
-            }
-        }
+        this.scheduledTasks.submit(this.ready::get, () -> null, unused -> task.run(), "a mod");
     }
 
     /**

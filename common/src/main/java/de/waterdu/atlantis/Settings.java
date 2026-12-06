@@ -168,9 +168,6 @@ public class Settings implements Configuration {
     @AonComment({"How many milliseconds to wait for Redis acknowledgements before proceeding with syncing.", "Default: 2000"})
     private long redisAckMilliseconds = 2000;
 
-    @AonComment({"How many milliseconds to wait between each Redis sync message.", "Default: 250"})
-    private long redisSyncMilliseconds = 250;
-
     @AonComment({"Whether to use SSL when establishing a Redis connection.", "Default: true"})
     private boolean redisSSL = true;
 
@@ -1123,22 +1120,6 @@ public class Settings implements Configuration {
     }
 
     /**
-     * @return the time between Redis sync messages, in milliseconds
-     */
-    public long getRedisSyncMilliseconds() {
-        return this.redisSyncMilliseconds;
-    }
-
-    /**
-     * Sets the time between Redis sync messages.
-     *
-     * @param redisSyncMilliseconds the time in milliseconds
-     */
-    public void setRedisSyncMilliseconds(long redisSyncMilliseconds) {
-        this.redisSyncMilliseconds = redisSyncMilliseconds;
-    }
-
-    /**
      * @return {@code true} if Redis connections use SSL
      */
     public boolean isRedisSSL() {
@@ -1334,9 +1315,13 @@ public class Settings implements Configuration {
         ;
 
         /**
-         * @return {@code true} if the config's cached player data is evicted when players join and leave
+         * @return {@code true} if the config's cached player data is evicted when players join and leave. Never for a
+         *     storage that cannot read evicted data back.
          */
         public boolean passes(Config<?> config) {
+            if (!config.storage().canReadBack()) {
+                return false;
+            }
             return switch (this) {
                 case ALWAYS -> true;
                 case DATABASE -> config.storage() instanceof Database;

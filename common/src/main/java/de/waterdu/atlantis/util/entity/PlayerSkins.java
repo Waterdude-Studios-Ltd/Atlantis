@@ -11,6 +11,7 @@ import org.jspecify.annotations.Nullable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -42,11 +43,14 @@ public final class PlayerSkins {
      * @return the skin, or {@code null} if no such player exists or the lookup fails
      */
     private static @Nullable Skin lookup(String name) {
-        var cached = CACHE.get(name.toLowerCase());
+        var cached = CACHE.get(name.toLowerCase(Locale.ROOT));
         if (cached != null) {
             return cached;
         }
         var server = ServerUtils.server();
+        if (server == null) {
+            return null;
+        }
         var result = new Skin[1];
         server.getProfileRepository().findProfilesByNames(new String[]{name}, new ProfileLookupCallback() {
             @Override
@@ -67,7 +71,7 @@ public final class PlayerSkins {
             }
         });
         if (result[0] != null) {
-            CACHE.put(name.toLowerCase(), result[0]);
+            CACHE.put(name.toLowerCase(Locale.ROOT), result[0]);
         }
         return result[0];
     }

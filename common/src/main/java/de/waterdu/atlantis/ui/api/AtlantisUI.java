@@ -11,14 +11,17 @@ import de.waterdu.atlantis.trident.TineOwnership;
 import de.waterdu.atlantis.ui.internal.AtlantisContainerMenuInternal;
 import de.waterdu.atlantis.ui.internal.AtlantisInventoryInternal;
 import de.waterdu.atlantis.ui.internal.Buttons;
+import de.waterdu.atlantis.ui.internal.CloseReason;
 import de.waterdu.atlantis.ui.internal.InventoryListener;
 import de.waterdu.atlantis.util.entity.PlayerReference;
+import de.waterdu.atlantis.util.concurrency.Concurrency;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
-import net.minecraft.network.protocol.game.ClientboundContainerClosePacket;
 import net.minecraft.network.protocol.game.ClientboundContainerSetDataPacket;
 import net.minecraft.network.protocol.game.ClientboundOpenScreenPacket;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
+import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Map;
@@ -26,6 +29,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 
 /**
  * <h1>AtlantisUI</h1>
@@ -39,7 +44,7 @@ public final class AtlantisUI {
 
     /**
      * Pages that open when the player has no other screen open. The server tick opens and removes them.
-     * {@link Page#CLOSURE_PAGE} closes the current page instead.
+     * {@link Page#CLOSURE_PAGE} closes the current Atlantis page instead.
      */
     public static final Map<UUID, Page> FUTURE_OPEN = new ConcurrentHashMap<>();
     /**
@@ -47,6 +52,8 @@ public final class AtlantisUI {
      * The next display update or page open removes the player.
      */
     public static final Set<UUID> LOCKED = Sets.newConcurrentHashSet();
+    private static final Map<UUID, Waiting> WAITING = new ConcurrentHashMap<>();
+    private static final Map<UUID, AtomicLong> OPEN_SEQUENCE = new ConcurrentHashMap<>();
     private static final AtomicBoolean REGISTERED = new AtomicBoolean(false);
 
     private AtlantisUI() {
@@ -65,9 +72,11 @@ public final class AtlantisUI {
         var count = 0;
         var iterator = AtlantisUI.FUTURE_OPEN.entrySet().iterator();
         while (iterator.hasNext()) {
-            var page = iterator.next().getValue();
+            var entry = iterator.next();
+            var page = entry.getValue();
             if (!page.closureMarker() && AtlantisUI.isOwnedBy(tineId, page, null)) {
                 iterator.remove();
+                AtlantisUI.WAITING.remove(entry.getKey());
                 count++;
             }
         }
@@ -83,10 +92,8 @@ public final class AtlantisUI {
             }
             var inventory = container.atlantisInventory();
             if (AtlantisUI.isOwnedBy(tineId, inventory.page(), inventory.buttons())) {
-                var windowId = player.containerMenu == null ? 0 : player.containerMenu.containerId;
+                container.setCloseReason(CloseReason.FORCED);
                 player.closeContainer();
-                player.connection.send(new ClientboundContainerClosePacket(windowId));
-                player.getInventory().setChanged();
                 AtlantisUI.LOCKED.remove(player.getUUID());
                 count++;
             }
@@ -168,6 +175,29 @@ public final class AtlantisUI {
     public static void register() {
         if (!AtlantisUI.REGISTERED.getAndSet(true)) {
             InventoryListener.register();
+            Mods.modLoader().event(UEvent.LOG_OUT).listen(payload -> {
+                if (payload.player() instanceof ServerPlayer player) {
+                    AtlantisUI.forget(player);
+                }
+                return InteractionResult.PASS;
+            });
+        }
+    }
+
+    /**
+     * Forgets the UI state of a player that logs out: waiting pages, the lock and the open sequence. The open menu
+     * closes as {@link CloseReason#FORCED}, so it cannot ask to open again.
+     *
+     * @param player the player that logs out
+     */
+    private static void forget(ServerPlayer player) {
+        var uuid = player.getUUID();
+        AtlantisUI.FUTURE_OPEN.remove(uuid);
+        AtlantisUI.WAITING.remove(uuid);
+        AtlantisUI.LOCKED.remove(uuid);
+        AtlantisUI.OPEN_SEQUENCE.remove(uuid);
+        if (player.containerMenu instanceof AtlantisContainerMenuInternal menu) {
+            menu.setCloseReason(CloseReason.FORCED);
         }
     }
 
@@ -304,11 +334,14 @@ public final class AtlantisUI {
     }
 
     /**
-     * Opens a UI page. All UI pages must be instances of a class implementing {@link Page}.
+     * Opens a UI page. All UI pages must be instances of a class implementing {@link Page}. The page is built on the
+     * Atlantis thread pool, then installed on the server thread: the open menu closes through the vanilla close path
+     * (a replaced Atlantis page runs no close hooks), and the new menu gets a new container ID. If another open or a
+     * close for the player comes later, this open is dropped, so the last call wins.
      *
      * @param player the user to display the page to
-     * @param page the page to display. null closes any currently open page.
-     * @param buttons a {@link Buttons} object to apply to this page
+     * @param page the page to display. {@code null} closes the open Atlantis page, also with {@code waitForScreen}.
+     * @param buttons a {@link Buttons} object to apply to this page, also when it waits for the screen
      * @param waitForScreen whether to wait until the player closes their current page
      * @param persistence whether to copy the current page placements and update task states to the new page
      * @return whether this action was successful
@@ -320,79 +353,223 @@ public final class AtlantisUI {
             boolean waitForScreen,
             boolean persistence
     ) {
-        var result = false;
-        if (player instanceof ServerPlayer serverPlayer) {
-            var reference = PlayerReference.get(serverPlayer);
-            result = true;
-            if (waitForScreen) {
-                AtlantisUI.FUTURE_OPEN.put(serverPlayer.getUUID(), page);
-            } else {
-                if (page != null) {
-                    Atlantis.THREAD_POOL.submit(() -> {
-                        var options = page.options(reference);
-                        var formFactor = options.formFactor();
-                        var slots = formFactor.hasRows() ? options.rows() * 9 : formFactor.slots();
-                        var container = AtlantisUI.currentContainer(player);
-                        var old = container != null ? container.atlantisInventory().buttons() : null;
-                        var inventory = AtlantisInventoryInternal.create(page, serverPlayer, buttons, slots);
-
-                        if (old != null && persistence) {
-                            inventory.buttons().persist(old);
-                        }
-
-                        var event = Mods.modLoader().event(UEvent.CONSTRUCT_PAGE).emit(
-                                new PageEventPayload.Construct(reference, page, inventory.buttons(), options)
-                        );
-                        if (!event.cancelled()) {
-                            inventory.setButtons(event.buttons());
-                            var chosen = event.options();
-                            if (chosen != options) {
-                                var chosenSlots = chosen.formFactor().hasRows() ? chosen.rows() * 9 : chosen.formFactor().slots();
-                                if (chosenSlots == slots) {
-                                    inventory.setOptions(chosen);
-                                } else {
-                                    AtlantisLogger.warn("A CONSTRUCT_PAGE listener changed the number of slots of page {} from {} to {}. The number of slots cannot change, so the new options are ignored.", page.getClass().getName(), slots, chosenSlots);
-                                }
-                            }
-                            var opened = inventory.options();
-                            var newContainer = new AtlantisContainerMenuInternal(inventory, serverPlayer);
-                            inventory.onUpdate(serverPlayer, newContainer);
-                            serverPlayer.containerMenu = newContainer;
-                            serverPlayer.setContainerCounter(1);
-                            serverPlayer.connection.send(new ClientboundOpenScreenPacket(serverPlayer.getContainerCounter(), opened.formFactor().getType(opened), inventory.displayName()));
-                            serverPlayer.containerMenu.broadcastChanges();
-                            serverPlayer.initMenu(newContainer);
-                            newContainer.updateDisplay(reference, true);
-                        }
-
-                        AtlantisUI.LOCKED.remove(serverPlayer.getUUID());
-                    });
-                } else {
-                    AtlantisUI.FUTURE_OPEN.put(serverPlayer.getUUID(), Page.CLOSURE_PAGE);
-                }
-            }
+        if (!(player instanceof ServerPlayer serverPlayer)) {
+            return false;
         }
-        return result;
+        if (page == null) {
+            return AtlantisUI.close(serverPlayer);
+        }
+        var uuid = serverPlayer.getUUID();
+        if (waitForScreen) {
+            AtlantisUI.FUTURE_OPEN.put(uuid, page);
+            if (buttons == null) {
+                AtlantisUI.WAITING.remove(uuid);
+            } else {
+                AtlantisUI.WAITING.put(uuid, new Waiting(page, buttons, null));
+            }
+            return true;
+        }
+        var sequence = AtlantisUI.nextSequence(uuid);
+        var reference = PlayerReference.get(serverPlayer);
+        Atlantis.THREAD_POOL.submit(() -> {
+            var inventory = AtlantisUI.build(reference, serverPlayer, page, buttons);
+            if (inventory == null) {
+                AtlantisUI.LOCKED.remove(uuid);
+                return;
+            }
+            inventory.prepareDisplays();
+            Concurrency.sync(() -> AtlantisUI.install(serverPlayer, inventory, sequence, persistence));
+        });
+        return true;
     }
 
     /**
-     * Closes the UI page that is currently open.
+     * Builds the inventory of a page and emits {@link UEvent#CONSTRUCT_PAGE}. Runs on a pool thread.
+     *
+     * @param reference the player
+     * @param player the player entity
+     * @param page the page
+     * @param buttons the buttons to use, or {@code null} to collect them from the page
+     * @return the inventory, or {@code null} if a listener cancelled the event
+     */
+    private static @Nullable AtlantisInventoryInternal build(PlayerReference reference, ServerPlayer player, Page page, @Nullable Buttons buttons) {
+        var options = page.options(reference);
+        var formFactor = options.formFactor();
+        var slots = formFactor.hasRows() ? options.rows() * 9 : formFactor.slots();
+        var inventory = AtlantisInventoryInternal.create(page, player, buttons, slots);
+        var event = Mods.modLoader().event(UEvent.CONSTRUCT_PAGE).emit(
+                new PageEventPayload.Construct(reference, page, inventory.buttons(), options)
+        );
+        if (event.cancelled()) {
+            return null;
+        }
+        inventory.setButtons(event.buttons());
+        var chosen = event.options();
+        if (chosen != options) {
+            var chosenSlots = chosen.formFactor().hasRows() ? chosen.rows() * 9 : chosen.formFactor().slots();
+            if (chosenSlots == slots) {
+                inventory.setOptions(chosen);
+            } else {
+                AtlantisLogger.warn("A CONSTRUCT_PAGE listener changed the number of slots of page {} from {} to {}. The number of slots cannot change, so the new options are ignored.", page.getClass().getName(), slots, chosenSlots);
+            }
+        }
+        return inventory;
+    }
+
+    /**
+     * Shows the inventory to the player. Runs on the server thread. Does nothing if a later open or close came for
+     * the player, or if the player disconnected.
+     *
+     * @param player the player
+     * @param inventory the inventory to show
+     * @param sequence the open sequence number of this open
+     * @param persistence whether to copy the placements and task states of the open Atlantis page
+     */
+    private static void install(ServerPlayer player, AtlantisInventoryInternal inventory, long sequence, boolean persistence) {
+        if (AtlantisUI.currentSequence(player.getUUID()) != sequence || player.hasDisconnected()) {
+            return;
+        }
+        var old = player.containerMenu;
+        if (old instanceof AtlantisContainerMenuInternal oldMenu) {
+            if (persistence) {
+                inventory.buttons().persist(oldMenu.atlantisInventory().buttons());
+                inventory.prepareDisplays();
+            }
+            oldMenu.setCloseReason(CloseReason.REPLACED);
+            player.doCloseContainer();
+        } else if (old != player.inventoryMenu) {
+            player.closeContainer();
+        }
+        var containerId = player.getContainerCounter() % 100 + 1;
+        player.setContainerCounter(containerId);
+        var menu = new AtlantisContainerMenuInternal(inventory, player, containerId);
+        player.containerMenu = menu;
+        var options = inventory.options();
+        player.connection.send(new ClientboundOpenScreenPacket(containerId, options.formFactor().getType(options), inventory.displayName()));
+        player.initMenu(menu);
+        AtlantisUI.LOCKED.remove(player.getUUID());
+        inventory.onUpdate(player, menu);
+    }
+
+    /**
+     * Opens the same inventory again on the next tick, after the page refused to close. The page keeps its buttons,
+     * its pagination and, on a draggable page, its items.
+     *
+     * @param player the player
+     * @param inventory the inventory of the page that refused to close
+     */
+    @ApiStatus.Internal
+    public static void reopen(ServerPlayer player, AtlantisInventoryInternal inventory) {
+        AtlantisUI.FUTURE_OPEN.put(player.getUUID(), inventory.page());
+        AtlantisUI.WAITING.put(player.getUUID(), new Waiting(inventory.page(), inventory.buttons(), inventory));
+    }
+
+    /**
+     * Opens the page that waits for the player, with the buttons or the inventory that wait with it. Runs on the
+     * server thread, when the player has no screen open.
+     *
+     * @param player the player
+     * @param page the page from {@link #FUTURE_OPEN}
+     */
+    @ApiStatus.Internal
+    public static void openWaiting(ServerPlayer player, Page page) {
+        var uuid = player.getUUID();
+        AtlantisUI.FUTURE_OPEN.remove(uuid, page);
+        var waiting = AtlantisUI.WAITING.remove(uuid);
+        if (waiting != null && waiting.page() != page) {
+            waiting = null;
+        }
+        if (waiting != null && waiting.inventory() != null) {
+            AtlantisUI.install(player, waiting.inventory(), AtlantisUI.nextSequence(uuid), false);
+        } else {
+            AtlantisUI.open(player, page, waiting == null ? null : waiting.buttons(), false, false);
+        }
+    }
+
+    /**
+     * Closes the open Atlantis page on the server thread, as {@link CloseReason#FORCED}, and drops the page that waits
+     * to open. A vanilla menu or chat that is open then stays open. An open that comes later still opens.
+     *
+     * @param player the player
+     * @return {@code true} if the player is a server player
+     */
+    public static boolean close(Player player) {
+        return AtlantisUI.close(player, null);
+    }
+
+    /**
+     * Closes the Atlantis page of the player that shows the buttons, if it is still open on the server thread.
+     *
+     * @param player the player
+     * @param buttons the buttons of the page to close, or {@code null} for any Atlantis page
+     * @return {@code true} if the player is a server player
+     */
+    @ApiStatus.Internal
+    public static boolean close(Player player, @Nullable Buttons buttons) {
+        if (!(player instanceof ServerPlayer serverPlayer)) {
+            return false;
+        }
+        var uuid = serverPlayer.getUUID();
+        AtlantisUI.FUTURE_OPEN.remove(uuid);
+        AtlantisUI.WAITING.remove(uuid);
+        var sequence = AtlantisUI.nextSequence(uuid);
+        Concurrency.sync(() -> {
+            if (AtlantisUI.currentSequence(uuid) != sequence) {
+                return;
+            }
+            if (serverPlayer.containerMenu instanceof AtlantisContainerMenuInternal menu && (buttons == null || menu.atlantisInventory().shows(buttons))) {
+                menu.setCloseReason(CloseReason.FORCED);
+                serverPlayer.closeContainer();
+            }
+        });
+        return true;
+    }
+
+    /**
+     * Runs the action on the server thread with the open Atlantis menu of the player, but only if that menu shows the
+     * buttons.
+     *
+     * @param player the player
+     * @param buttons the buttons that the menu must show
+     * @param action the action
+     */
+    @ApiStatus.Internal
+    public static void withPage(PlayerReference player, Buttons buttons, Consumer<AtlantisContainerMenuInternal> action) {
+        Concurrency.sync(() -> {
+            var container = AtlantisUI.currentContainer(player);
+            if (container != null && container.atlantisInventory().shows(buttons)) {
+                action.accept(container);
+            }
+        });
+    }
+
+    /**
+     * Starts a new open or close for the player.
+     *
+     * @param uuid the UUID of the player
+     * @return the sequence number of the new open or close
+     */
+    private static long nextSequence(UUID uuid) {
+        return AtlantisUI.OPEN_SEQUENCE.computeIfAbsent(uuid, key -> new AtomicLong()).incrementAndGet();
+    }
+
+    /**
+     * @param uuid the UUID of the player
+     * @return the sequence number of the last open or close for the player, or {@code 0} if there was none
+     */
+    private static long currentSequence(UUID uuid) {
+        var sequence = AtlantisUI.OPEN_SEQUENCE.get(uuid);
+        return sequence == null ? 0 : sequence.get();
+    }
+
+    /**
+     * Closes the UI page that is currently open. See {@link #close(Player)}.
      *
      * @param player the user to display the page to
      * @return whether this action was successful
      */
     public static boolean close(PlayerReference player) {
-        return AtlantisUI.open(player, null);
-    }
-
-    /**
-     * Closes the UI page that is currently open.
-     *
-     * @param player the user to display the page to
-     * @return whether this action was successful
-     */
-    public static boolean close(Player player) {
-        return AtlantisUI.open(player, null);
+        return AtlantisUI.close(player.entityDirect());
     }
 
     /**
@@ -595,10 +772,20 @@ public final class AtlantisUI {
      */
     public static boolean changePage(Player player, int groupId, int change, boolean looped) {
         var container = AtlantisUI.currentContainer(player);
-        if (container == null) {
-            return false;
-        }
+        return container != null && AtlantisUI.changePage(container, groupId, change, looped);
+    }
 
+    /**
+     * Changes the page of a group of the menu.
+     *
+     * @param container the menu
+     * @param groupId the pagination group to change
+     * @param change the number of pages to change
+     * @param looped whether to try to loop around
+     * @return whether this action succeeded
+     */
+    @ApiStatus.Internal
+    public static boolean changePage(AtlantisContainerMenuInternal container, int groupId, int change, boolean looped) {
         var group = container.atlantisInventory().group(groupId);
         var nextPage = looped ? group.resolvePage(group.currentPageId() + change) : group.currentPageId() + change;
         if (nextPage >= 0 && nextPage < group.pageCount()) {
@@ -653,10 +840,19 @@ public final class AtlantisUI {
      */
     public static boolean setPage(Player player, int groupId, int pageId) {
         var container = AtlantisUI.currentContainer(player);
-        if (container == null) {
-            return false;
-        }
+        return container != null && AtlantisUI.setPage(container, groupId, pageId);
+    }
 
+    /**
+     * Sets the page of a group of the menu.
+     *
+     * @param container the menu
+     * @param groupId the pagination group to switch in
+     * @param pageId the page to switch to
+     * @return whether this action succeeded
+     */
+    @ApiStatus.Internal
+    public static boolean setPage(AtlantisContainerMenuInternal container, int groupId, int pageId) {
         var group = container.atlantisInventory().group(groupId);
         var nextPage = group.resolvePage(pageId);
         if (nextPage >= 0 && nextPage < group.pageCount()) {
@@ -792,10 +988,19 @@ public final class AtlantisUI {
      * @param value the value to set the property to
      */
     public static void setProperty(Player player, int element, int value) {
-        if (player instanceof ServerPlayer serverPlayer && player.containerMenu instanceof AtlantisContainerMenuInternal) {
-            serverPlayer.connection.send(new ClientboundContainerSetDataPacket(serverPlayer.getContainerCounter(), element, value));
+        if (player instanceof ServerPlayer serverPlayer && player.containerMenu instanceof AtlantisContainerMenuInternal menu) {
+            serverPlayer.connection.send(new ClientboundContainerSetDataPacket(menu.containerId, element, value));
         }
     }
+
+    /**
+     * Holds a page that waits to open, with the buttons or the inventory to open it with.
+     *
+     * @param page the page
+     * @param buttons the buttons to open the page with, or {@code null} to collect new buttons
+     * @param inventory the inventory to show again, or {@code null} to build a new one
+     */
+    private record Waiting(Page page, @Nullable Buttons buttons, @Nullable AtlantisInventoryInternal inventory) {}
 
     /**
      * Creates an anonymous page.

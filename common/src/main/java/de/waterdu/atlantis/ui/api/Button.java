@@ -25,6 +25,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -133,6 +135,11 @@ public class Button {
     private boolean changed = true;
 
     /**
+     * Counts the changes of this button, so that each viewer can find the changes it has not sent yet.
+     */
+    private final AtomicLong version = new AtomicLong();
+
+    /**
      * Whether this button represents nothing.
      */
     private boolean empty = false;
@@ -145,7 +152,7 @@ public class Button {
     /**
      * Button update callbacks.
      */
-    private final List<ButtonUpdateTask> updateTasks = new ArrayList<>();
+    private final List<ButtonUpdateTask> updateTasks = new CopyOnWriteArrayList<>();
 
     /**
      * Contexts to pass to placeholders.
@@ -316,7 +323,17 @@ public class Button {
      */
     public Button markDirty() {
         this.changed = true;
+        this.version.incrementAndGet();
         return this;
+    }
+
+    /**
+     * Gets the number of changes of this button. Each change through {@link #markDirty()} adds one.
+     *
+     * @return the version of this button
+     */
+    public long version() {
+        return this.version.get();
     }
 
     /**
@@ -494,10 +511,11 @@ public class Button {
     }
 
     /**
-     * Uses {@link Text#raw()}, so color codes in the line are ignored.
+     * Uses a raw copy of the line (see {@link Text#raw()}), so color codes in it are ignored and the line that is
+     * passed in does not change.
      */
     public <T> Button addLoreLineRaw(T line) {
-        this.lore.add(TextUtils.asText(line).raw());
+        this.lore.add(TextUtils.asText(line).mutable().raw());
         return this.markDirty();
     }
 
@@ -998,6 +1016,9 @@ public class Button {
      */
     public Button setChanged(boolean changed) {
         this.changed = changed;
+        if (changed) {
+            this.version.incrementAndGet();
+        }
         return this;
     }
 
@@ -1090,6 +1111,22 @@ public class Button {
      * @param button the button to copy the tasks from
      * @return this button
      */
+    /**
+     * Copies the state of the update tasks of another button: the task at each position gets the counter, delay and
+     * stored values of the task at the same position of the other button. The tasks and their actions stay.
+     *
+     * @param button the button to copy the task states from
+     * @return this button
+     */
+    public Button copyUpdateTaskStates(Button button) {
+        var tasks = this.updateTasks;
+        var others = List.copyOf(button.updateTasks);
+        for (var i = 0; i < Math.min(tasks.size(), others.size()); i++) {
+            tasks.get(i).copyStateFrom(others.get(i));
+        }
+        return this.markDirty();
+    }
+
     public Button copyUpdateTasks(Button button) {
         this.updateTasks.clear();
         this.updateTasks.addAll(button.updateTasks);
@@ -1233,10 +1270,11 @@ public class Button {
         }
 
         /**
-         * Uses {@link Text#raw()}, so color codes in the name are ignored.
+         * Uses a raw copy of the name (see {@link Text#raw()}), so color codes in it are ignored and the name that is
+         * passed in does not change.
          */
         public <T> Builder rawName(T name) {
-            this.button.name = TextUtils.asText(name).raw();
+            this.button.name = TextUtils.asText(name).mutable().raw();
             return this;
         }
 
@@ -1333,10 +1371,11 @@ public class Button {
         }
 
         /**
-         * Uses {@link Text#raw()}, so color codes in the line are ignored.
+         * Uses a raw copy of the line (see {@link Text#raw()}), so color codes in it are ignored and the line that is
+         * passed in does not change.
          */
         public <T> Builder rawLoreLine(T line) {
-            this.button.lore.add(TextUtils.asText(line).raw());
+            this.button.lore.add(TextUtils.asText(line).mutable().raw());
             return this;
         }
 

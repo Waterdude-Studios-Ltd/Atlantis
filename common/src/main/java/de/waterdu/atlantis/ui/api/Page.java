@@ -20,8 +20,11 @@ import java.util.concurrent.ConcurrentHashMap;
 public interface Page {
 
     /**
-     * Marker in {@link AtlantisUI#FUTURE_OPEN} that closes the current page. Do not open it.
+     * Marker in {@link AtlantisUI#FUTURE_OPEN} that closes the current Atlantis page on the next tick. Do not open it.
+     *
+     * @deprecated Use {@link AtlantisUI#close(Player)}, which closes the page that is open when it runs.
      */
+    @Deprecated
     Page CLOSURE_PAGE = new Page() {
         @Override
         public boolean closureMarker() {

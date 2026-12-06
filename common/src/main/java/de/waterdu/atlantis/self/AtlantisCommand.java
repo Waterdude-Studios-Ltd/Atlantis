@@ -26,12 +26,14 @@ import de.waterdu.atlantis.ui.test.TestPage;
 import de.waterdu.atlantis.util.concurrency.Concurrency;
 import de.waterdu.atlantis.util.config.Key;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import de.waterdu.atlantis.util.level.LevelUtils;
 import de.waterdu.atlantis.util.server.BrigadierUtils;
 import de.waterdu.atlantis.util.server.CommandRegistry;
 import de.waterdu.atlantis.util.server.CommandUtils;
 import de.waterdu.atlantis.util.server.ServerUtils;
 import de.waterdu.atlantis.util.text.MessageUtils;
 import de.waterdu.atlantis.util.text.Text;
+import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -50,10 +52,12 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -132,10 +136,19 @@ public class AtlantisCommand {
         root.then(Commands.literal("reload")
                 .requires(CommandUtils.ANY_ADMIN_PREDICATE)
                 .executes(context -> {
-                    Atlantis.CONFIG.load(Settings.class);
-                    Atlantis.CONFIG.load(AtlantisPermissionGroup.class);
-                    Atlantis.CONFIG.load(Decorations.class);
-                    MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.GREEN + "Reloaded Atlantis configuration, permissions, and decorations."), context);
+                    var source = context.getSource();
+                    CompletableFuture.allOf(
+                            Atlantis.CONFIG.config(Settings.class).read(),
+                            Atlantis.CONFIG.config(AtlantisPermissionGroup.class).read(),
+                            Atlantis.CONFIG.config(Decorations.class).read()
+                    ).whenCompleteAsync((done, error) -> {
+                        if (error != null) {
+                            MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.RED + "Failed to reload the Atlantis configuration. See the log!"), source);
+                            return;
+                        }
+                        Permissions.rebindGroups();
+                        MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.GREEN + "Reloaded the Atlantis configuration, permissions and decorations."), source);
+                    }, source.getServer());
                     return 0;
                 })
         );
@@ -171,9 +184,17 @@ public class AtlantisCommand {
             return 1;
         }));
         schematics.then(Commands.literal("reload").executes(context -> {
-            Schematics.loadAll();
-            MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.GREEN + "Reloaded schematics."), context);
-            return Schematics.ids().size();
+            var source = context.getSource();
+            Schematics.reload().whenCompleteAsync((result, error) -> {
+                if (error != null) {
+                    MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.RED + "Failed to reload schematics!"), source);
+                } else if (result.failed() > 0) {
+                    MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.RED + "Reloaded " + ChatFormatting.WHITE + TextUtils.count(result.loaded(), "schematic", "schematics") + ChatFormatting.RED + ", but " + ChatFormatting.WHITE + result.failed() + ChatFormatting.RED + (result.failed() == 1 ? " file" : " files") + " could not be read. See the log!"), source);
+                } else {
+                    MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.GREEN + "Reloaded " + ChatFormatting.WHITE + TextUtils.count(result.loaded(), "schematic", "schematics") + ChatFormatting.GREEN + "."), source);
+                }
+            }, source.getServer());
+            return 1;
         }));
         schematics.then(Commands.literal("place")
                 .then(Commands.argument("schematic", StringArgumentType.string()).suggests(BrigadierUtils.suggest(Schematics.ids(), SuggestionsBuilder::suggest))
@@ -310,8 +331,14 @@ public class AtlantisCommand {
                                     MessageUtils.send(AtlantisCommand.PREFIX.append(ChatFormatting.RED + "There is no level " + ChatFormatting.WHITE + key.location() + ChatFormatting.RED + " that players can enter!"), context.getSource());
                                     return -1;
                                 }
-                                entity.teleportTo(level, entity.getX(), entity.getY(), entity.getZ(), entity.getYRot(), entity.getXRot());
-                                MessageUtils.send(AtlantisCommand.PREFIX.append(ChatFormatting.GRAY + "Teleported to " + ChatFormatting.WHITE + level.dimension().location() + ChatFormatting.GRAY + "."), context.getSource());
+                                var safe = AtlantisCommand.gotoTarget(level, entity.blockPosition());
+                                var target = safe == null ? LevelUtils.clampToLevel(level, entity.blockPosition()) : safe;
+                                boolean sameColumn = target.getX() == entity.getBlockX() && target.getZ() == entity.getBlockZ();
+                                double x = sameColumn ? entity.getX() : target.getX() + 0.5;
+                                double z = sameColumn ? entity.getZ() : target.getZ() + 0.5;
+                                entity.teleportTo(level, x, target.getY(), z, entity.getYRot(), entity.getXRot());
+                                var message = ChatFormatting.GRAY + "Teleported to " + ChatFormatting.WHITE + level.dimension().location() + ChatFormatting.GRAY;
+                                MessageUtils.send(AtlantisCommand.PREFIX.append(message + (safe == null ? ", but no safe position was found." : ".")), context.getSource());
                                 return 0;
                             }
                             return -1;
@@ -322,6 +349,19 @@ public class AtlantisCommand {
         root.then(RuntimeLevelCommand.build());
 
         dispatcher.register(root);
+    }
+
+    /**
+     * Finds where {@code /atlantis goto} puts a player: a safe position in the column of the player, else a safe
+     * position in the column of the spawn of the level.
+     *
+     * @param level the target level
+     * @param from the block position of the player
+     * @return the position of the feet of the player, or {@code null} if neither column has a safe position
+     */
+    private static @Nullable BlockPos gotoTarget(ServerLevel level, BlockPos from) {
+        var safe = LevelUtils.safeStandingPosition(level, from);
+        return safe != null ? safe : LevelUtils.safeStandingPosition(level, level.getSharedSpawnPos());
     }
 
     /**

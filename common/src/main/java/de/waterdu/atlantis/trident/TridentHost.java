@@ -2,6 +2,8 @@ package de.waterdu.atlantis.trident;
 
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
 
+import org.jspecify.annotations.Nullable;
+
 import java.net.URLClassLoader;
 import java.nio.file.Path;
 import java.util.List;
@@ -28,6 +30,22 @@ public interface TridentHost {
      * @return the info of the loaded mods
      */
     List<ModInfo> mods();
+
+    /**
+     * Gets the version of any loaded mod, also of mods that {@link #mods()} leaves out, such as built-in mods, nested
+     * mods and the modules of an API. By default, this reads {@link #mods()}.
+     *
+     * @param modId the ID of the mod
+     * @return the version of the mod, or {@code null} if no mod with the ID is loaded
+     */
+    default @Nullable String modVersion(String modId) {
+        for (var mod : this.mods()) {
+            if (mod.id().equals(modId)) {
+                return mod.version();
+            }
+        }
+        return null;
+    }
 
     /**
      * Makes the classes in the jars and directories loadable. By default, this creates a new class loader whose parent

@@ -33,6 +33,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.Rarity;
 import net.minecraft.world.item.component.CustomModelData;
 import net.minecraft.world.item.enchantment.Enchantment;
+import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.item.enchantment.ItemEnchantments;
 import net.minecraft.world.level.block.Blocks;
@@ -478,16 +479,106 @@ public final class ItemUtilsGameTest {
     }
 
     /**
-     * Checks that the methods of a builder without a stack do not throw, and do not change the shared empty stack.
+     * Checks that the methods of a builder without a stack, of a builder of an unknown item and of a builder of the
+     * shared empty stack do not throw, and do not change the shared empty stack.
      *
      * @param helper the GameTest helper
      */
     @AtlantisGameTest(batch = BATCH)
     public static void emptyBuilderMethodsDoNotThrow(GameTestHelper helper) {
-        var stack = ItemBuilder.builder().name("name").glow().buildAsStack();
+        ItemBuilder.builder().name("name").glow().buildAsStack();
+        ItemBuilder.builder("atlantis_test:not_an_item").name("name").tag(tag -> tag.putInt("value", 1)).buildAsStack();
+        ItemBuilder.builder(ItemStack.EMPTY).name("name").buildAsStack();
+        ItemBuilder.builder(Items.DIAMOND).stack(ItemStack.EMPTY).name("name").buildAsStack();
 
-        helper.assertTrue(stack != ItemStack.EMPTY, "the builder used the shared empty stack");
-        helper.assertTrue(ItemStack.EMPTY.getComponentsPatch().isEmpty(), "the shared empty stack changed");
+        helper.assertTrue(ItemStack.EMPTY.rawComponentsPatch().isEmpty(), "the shared empty stack changed: " + ItemStack.EMPTY.rawComponentsPatch());
+        helper.succeed();
+    }
+
+    /**
+     * Checks that removing the last value from the custom data removes the component, so the stack stacks with a plain
+     * stack of its item again.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void emptiedCustomDataIsRemoved(GameTestHelper helper) {
+        var stack = new ItemStack(Items.DIAMOND);
+        ItemUtils.tag(stack, tag -> tag.putInt("value", 1));
+        ItemUtils.tag(stack, tag -> tag.remove("value"));
+        var built = ItemBuilder.builder(Items.DIAMOND).tag(new CompoundTag()).buildAsStack();
+
+        helper.assertFalse(stack.has(DataComponents.CUSTOM_DATA), "custom data of ItemUtils.tag");
+        helper.assertFalse(built.has(DataComponents.CUSTOM_DATA), "custom data of ItemBuilder.tag");
+        helper.assertTrue(ItemStack.isSameItemSameComponents(stack, new ItemStack(Items.DIAMOND)), "the stack does not stack with a plain diamond");
+        helper.succeed();
+    }
+
+    /**
+     * Checks that item strings made from stacks keep enchantments, removed default components and names with braces.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void itemStringsRoundTripRegistryComponents(GameTestHelper helper) {
+        var sharpness = helper.getLevel().registryAccess().registryOrThrow(Registries.ENCHANTMENT).getHolderOrThrow(Enchantments.SHARPNESS);
+        var sword = new ItemStack(Items.DIAMOND_SWORD);
+        sword.enchant(sharpness, 3);
+        var apple = new ItemStack(Items.APPLE);
+        apple.remove(DataComponents.FOOD);
+        var named = ItemBuilder.builder(Items.DIAMOND).name("Smile :}").buildAsStack();
+
+        var swordCopy = ConfigurableItemStack.of(sword).newStack();
+        var appleCopy = ConfigurableItemStack.of(apple).newStack();
+        var namedCopy = ConfigurableItemStack.of(named).newStack();
+
+        helper.assertValueEqual(EnchantmentHelper.getItemEnchantmentLevel(sharpness, swordCopy), 3, "sharpness level of the copy");
+        helper.assertFalse(appleCopy.has(DataComponents.FOOD), "the copy of the apple has food again");
+        helper.assertTrue(ItemStack.isSameItemSameComponents(named, namedCopy), "the copy of the named stack differs");
+        helper.succeed();
+    }
+
+    /**
+     * Checks that the values of item string words keep their colons, and that lore turns {@code _} into spaces.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void itemStringValuesKeepTheirColons(GameTestHelper helper) {
+        var stack = ConfigurableItemStack.of("minecraft:paper name:%player:name% lore:Price:_5").stack();
+
+        helper.assertValueEqual(stack.get(DataComponents.ITEM_NAME).getString(), "%player:name%", "name");
+        helper.assertValueEqual(stack.get(DataComponents.LORE).lines().getFirst().getString(), "Price: 5", "lore");
+        helper.succeed();
+    }
+
+    /**
+     * Checks that {@link ItemBuilder#item(net.minecraft.world.level.ItemLike)} keeps the name and count that were set
+     * on the empty stack of {@link ItemBuilder#builder()}.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void itemKeepsWhatTheEmptyBuilderSet(GameTestHelper helper) {
+        var stack = ItemBuilder.builder().name("A").count(3).item(Items.DIAMOND).buildAsStack();
+
+        helper.assertValueEqual(stack.getCount(), 3, "count");
+        helper.assertValueEqual(stack.get(DataComponents.ITEM_NAME).getString(), "A", "name");
+        helper.succeed();
+    }
+
+    /**
+     * Checks that item string words that start with {@code x} or {@code #} reach their processor when they are not a
+     * count or a damage, and that equal item strings have equal hash codes.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void itemStringWordsReachTheirProcessors(GameTestHelper helper) {
+        var stack = ConfigurableItemStack.of("minecraft:diamond x3 x_offset:5").stack();
+
+        helper.assertValueEqual(stack.getCount(), 3, "count");
+        helper.assertValueEqual(ConfigurableItemStack.of("minecraft:Diamond").hashCode(), ConfigurableItemStack.of("minecraft:diamond").hashCode(), "hash codes of equal item strings");
         helper.succeed();
     }
 

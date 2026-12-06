@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.file.storage;
 
+import de.waterdu.atlantis.file.AtlantisConfigProxy;
 import de.waterdu.atlantis.file.ConfigFixtures.SamplePlayerData;
 import de.waterdu.atlantis.file.ConfigFixtures.ThreadRecorder;
 import de.waterdu.atlantis.file.ConfigFixtures.ThreadRecordingData;
@@ -58,6 +59,32 @@ class StorageSnapshotTest {
         config.put(new ThreadRecordingData());
 
         assertThat(await(config.storage().write(config))).isTrue();
+
+        assertThat(ThreadRecorder.lastWriter).isSameAs(Thread.currentThread());
+    }
+
+    /**
+     * Checks that a save of data through the config proxy serializes on the calling thread, before the call returns.
+     */
+    @Test
+    void aProxySaveOfDataSerializesOnTheCallingThread() {
+        StorageTestConfigs.register(ThreadRecordingData.class, "recorded", new Flatfile());
+
+        AtlantisConfigProxy.of(StorageTestConfigs.MOD).save(new ThreadRecordingData());
+
+        assertThat(ThreadRecorder.lastWriter).isSameAs(Thread.currentThread());
+    }
+
+    /**
+     * Checks that a save of a whole config through the config proxy serializes on the calling thread, before the call
+     * returns.
+     */
+    @Test
+    void aProxySaveOfAConfigSerializesOnTheCallingThread() {
+        var config = StorageTestConfigs.register(ThreadRecordingData.class, "recorded", new Flatfile());
+        config.put(new ThreadRecordingData());
+
+        AtlantisConfigProxy.of(StorageTestConfigs.MOD).save(ThreadRecordingData.class);
 
         assertThat(ThreadRecorder.lastWriter).isSameAs(Thread.currentThread());
     }

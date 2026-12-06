@@ -237,6 +237,34 @@ public final class DimensionTypeDeclarations {
     }
 
     /**
+     * Checks if two dimension types encode to the same JSON. {@link DimensionType#equals} is not enough, because the
+     * int providers in it, such as {@code UniformInt}, compare by identity.
+     *
+     * @param first the first dimension type
+     * @param second the second dimension type
+     * @return {@code true} if both encode the same
+     */
+    public static boolean sameType(DimensionType first, DimensionType second) {
+        if (first == second) {
+            return true;
+        }
+        var encodedFirst = DimensionType.DIRECT_CODEC.encodeStart(JsonOps.INSTANCE, first).result();
+        var encodedSecond = DimensionType.DIRECT_CODEC.encodeStart(JsonOps.INSTANCE, second).result();
+        return encodedFirst.isPresent() && encodedFirst.equals(encodedSecond);
+    }
+
+    /**
+     * Makes a new instance of a dimension type with the same values, by encoding and decoding it.
+     *
+     * @param type the dimension type
+     * @return a new instance that encodes the same
+     */
+    public static DimensionType copyOf(DimensionType type) {
+        var encoded = DimensionType.DIRECT_CODEC.encodeStart(JsonOps.INSTANCE, type).getOrThrow();
+        return DimensionType.DIRECT_CODEC.parse(JsonOps.INSTANCE, encoded).getOrThrow();
+    }
+
+    /**
      * Removes the dimension types declared from code. Tests call this.
      */
     static void clearForTesting() {

@@ -12,7 +12,9 @@ import com.cobblemon.mod.common.entity.pokemon.PokemonEntity;
 import com.cobblemon.mod.common.pokemon.Pokemon;
 import com.cobblemon.mod.common.trade.PlayerTradeParticipant;
 import com.cobblemon.mod.common.trade.TradeParticipant;
+import com.cobblemon.mod.common.util.PlayerExtensionsKt;
 import de.waterdu.atlantis.mod.Mods;
+import de.waterdu.atlantis.mod.impl.cobblemon.CobblemonProxy;
 import de.waterdu.atlantis.mod.impl.cobblemon.wrapper.pokemon.battle.CobblemonBattle;
 import de.waterdu.atlantis.mod.impl.cobblemon.wrapper.pokemon.battle.CobblemonBattleParticipant;
 import de.waterdu.atlantis.mod.impl.cobblemon.wrapper.pokemon.battle.CobblemonBattleResult;
@@ -46,10 +48,13 @@ import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.server.ServerUtils;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionResult;
 import org.jspecify.annotations.Nullable;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -58,6 +63,8 @@ import java.util.function.Function;
  */
 public final class CobblemonEventBridge {
 
+    private static final Map<UUID, UUID> OWNERS = new ConcurrentHashMap<>();
+
     private CobblemonEventBridge() {
         ExceptionUtils.throwCannotInstantiateClassException();
     }
@@ -65,7 +72,8 @@ public final class CobblemonEventBridge {
     /**
      * Subscribes to the Cobblemon events. Each handler emits the matching {@link UEvent}. For cancelable events, a
      * canceled payload cancels the Cobblemon event. Changed values, such as the new level, go back to the Cobblemon
-     * event.
+     * event. {@link UEvent#POKEMON_RECEIVED} fires only when a Pokémon gets a new owner, not when Cobblemon moves it
+     * between the party and the PC; the owners of the Pokémon of online players are known from their login.
      */
     public static void register() {
         on(CobblemonEvents.THROWN_POKEBALL_HIT, event -> {
@@ -122,6 +130,10 @@ public final class CobblemonEventBridge {
             event.setNewLevel(payload.newLevel());
         });
         on(CobblemonEvents.EXPERIENCE_GAINED_EVENT_PRE, event -> {
+            if (event.getSource() instanceof BattleExperienceSource source && !CobblemonProxy.givesExperience(source.getBattle())) {
+                event.cancel();
+                return;
+            }
             var payload = emit(UEvent.POKEMON_EXPERIENCE_GAIN, new ExperienceGainEventPayload(
                     event, event.getPokemon().getOwnerPlayer(), pokemon(event.getPokemon()), event.getExperience(), event.getSource() instanceof BattleExperienceSource
             ));
@@ -155,8 +167,8 @@ public final class CobblemonEventBridge {
         on(CobblemonEvents.TRADE_EVENT_PRE, event -> {
             var payload = emit(UEvent.POKEMON_TRADE_PRE, new TradeEventPayload.Pre(
                     event,
-                    player(event.getTradeParticipant1()), pokemon(event.getTradeParticipant1Pokemon()),
-                    player(event.getTradeParticipant2()), pokemon(event.getTradeParticipant2Pokemon())
+                    player(event.getTradeParticipant1()), pokemon(event.getTradeParticipant2Pokemon()),
+                    player(event.getTradeParticipant2()), pokemon(event.getTradeParticipant1Pokemon())
             ));
             if (payload.cancelled()) {
                 event.cancel();
@@ -164,8 +176,8 @@ public final class CobblemonEventBridge {
         });
         on(CobblemonEvents.TRADE_EVENT_POST, event -> emit(UEvent.POKEMON_TRADE_POST, new TradeEventPayload.Post(
                 event,
-                player(event.getTradeParticipant1()), pokemon(event.getTradeParticipant1Pokemon()),
-                player(event.getTradeParticipant2()), pokemon(event.getTradeParticipant2Pokemon())
+                player(event.getTradeParticipant1()), pokemon(event.getTradeParticipant2Pokemon()),
+                player(event.getTradeParticipant2()), pokemon(event.getTradeParticipant1Pokemon())
         )));
 
         on(CobblemonEvents.STARTER_CHOSEN, event -> {
@@ -174,9 +186,28 @@ public final class CobblemonEventBridge {
             }
         });
         on(CobblemonEvents.POKEMON_GAINED, event -> {
+            if (event.getPlayerId().equals(OWNERS.put(event.getPokemon().getUuid(), event.getPlayerId()))) {
+                return;
+            }
             var server = ServerUtils.server();
             var player = server == null ? null : server.getPlayerList().getPlayer(event.getPlayerId());
             emit(UEvent.POKEMON_RECEIVED, new ReceivedEventPayload(event, event.getPlayerId(), player, pokemon(event.getPokemon()), ReceivedEventPayload.UNKNOWN_CAUSE));
+        });
+        Mods.modLoader().event(UEvent.LOG_IN).listen(payload -> {
+            if (payload.player() instanceof ServerPlayer player) {
+                for (var owned : PlayerExtensionsKt.party(player)) {
+                    OWNERS.put(owned.getUuid(), player.getUUID());
+                }
+                for (var owned : PlayerExtensionsKt.pc(player)) {
+                    OWNERS.put(owned.getUuid(), player.getUUID());
+                }
+            }
+            return InteractionResult.PASS;
+        });
+        Mods.modLoader().event(UEvent.LOG_OUT).listen(payload -> {
+            var uuid = payload.player().getUUID();
+            OWNERS.values().removeIf(uuid::equals);
+            return InteractionResult.PASS;
         });
         on(CobblemonEvents.POKEMON_RELEASED_EVENT_POST, event -> emit(UEvent.POKEMON_RELEASE, new ReleaseEventPayload(event, event.getPlayer(), pokemon(event.getPokemon()))));
         on(CobblemonEvents.POKEMON_NICKNAMED, event -> {

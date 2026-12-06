@@ -15,7 +15,6 @@ import de.waterdu.atlantis.file.DatabaseSerializable;
 import de.waterdu.atlantis.file.FieldHolder;
 import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.file.datatypes.Data;
-import de.waterdu.atlantis.file.datatypes.NamedData;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.text.TextUtils;
 import org.jspecify.annotations.Nullable;
@@ -47,9 +46,11 @@ public class Database implements Storage {
 
 
     private final HikariConfig config;
+    private final StorageTasks.Sequencer sequencer = new StorageTasks.Sequencer();
     private HikariDataSource hikari;
     private Schema schema;
     private @Nullable Queries queries;
+    private volatile Set<String> nullableColumns = Set.of();
 
     /**
      * @param properties data source properties in the form {@code key=value}
@@ -221,6 +222,41 @@ public class Database implements Storage {
                 throw e;
             }
             this.addMissingColumns(config, connection);
+            this.requireUniqueUuid(config, connection);
+        }
+    }
+
+    /**
+     * Makes sure that the table has a unique index on the {@code uuid} column alone, which the insert needs to update
+     * a row instead of adding a second one. If there is none, it adds one. A table that already has rows with the
+     * same UUID cannot get the index, and the registration fails.
+     *
+     * @param config the config that uses this storage
+     * @param connection the connection to use
+     * @param <T> the configuration type
+     * @throws SQLException if the index cannot be read or added, or the table has rows with the same UUID
+     */
+    private <T extends Configuration> void requireUniqueUuid(Config<T> config, Connection connection) throws SQLException {
+        try (var stmt = this.prepareStatement(connection, Queries.SELECT_UNIQUE_UUID_INDEX, List.of(this.queries.database, this.queries.table))) {
+            try (var rs = stmt.executeQuery()) {
+                if (rs.next()) {
+                    return;
+                }
+            }
+        }
+        try (var stmt = this.createStatement(connection)) {
+            try (var rs = stmt.executeQuery(this.queries.selectDuplicateUuid)) {
+                if (rs.next()) {
+                    throw new SQLException("The table of " + config.name() + " has no unique index on uuid, and it has more than one row with the UUID " + rs.getString(1) + ". Remove the extra rows, then start the server again.");
+                }
+            }
+        }
+        try (var stmt = this.createStatement(connection)) {
+            stmt.execute(this.queries.addUniqueUuid(this.schema));
+            AtlantisLogger.info("Added a unique index on uuid to the table of {}", config.name());
+        } catch (SQLException e) {
+            AtlantisLogger.error("Failed to add a unique index on uuid to the table of {}: {}", config.name(), e.getMessage());
+            throw e;
         }
     }
 
@@ -236,13 +272,24 @@ public class Database implements Storage {
      */
     private <T extends Configuration> void addMissingColumns(Config<T> config, Connection connection) throws SQLException {
         var existing = new HashSet<String>();
+        var nullable = new HashSet<String>();
         try (var stmt = this.prepareStatement(connection, Queries.SELECT_COLUMNS, List.of(this.queries.database, this.queries.table))) {
             try (var rs = stmt.executeQuery()) {
                 while (rs.next()) {
-                    existing.add(rs.getString(1).toLowerCase());
+                    var name = rs.getString(1).toLowerCase();
+                    existing.add(name);
+                    if ("YES".equalsIgnoreCase(rs.getString(2))) {
+                        nullable.add(name);
+                    }
                 }
             }
         }
+        for (var element : this.schema.elements) {
+            if (!existing.contains(element.name)) {
+                nullable.add(element.name);
+            }
+        }
+        this.nullableColumns = Set.copyOf(nullable);
         for (var element : this.schema.elements) {
             if (!existing.contains(element.name)) {
                 try (var stmt = this.createStatement(connection)) {
@@ -303,12 +350,14 @@ public class Database implements Storage {
 
     /**
      * Inserts the data instance into the table, or updates the row if the key already exists. The query and its
-     * values are created on the calling thread, and the query runs on {@link Atlantis#THREAD_POOL}.
+     * values are created on the calling thread, and the query runs on {@link Atlantis#THREAD_POOL}. Writes and deletes
+     * of the same row run one at a time, and a write of an older snapshot than the last write or delete of the row is
+     * skipped.
      *
      * @param config the config of the data
      * @param data the data instance to write
      * @param <T> the configuration type
-     * @return a future of {@code true} if the query was successful
+     * @return a future of {@code true} if the query was successful or the write was skipped as old
      */
     @Override
     public <T extends Configuration> CompletableFuture<Boolean> writeSpecific(Config<T> config, T data) {
@@ -317,23 +366,46 @@ public class Database implements Storage {
             result.complete(false);
             return result;
         }
-        var values = StorageTasks.snapshot(() -> this.queries.values(config, data, this.schema), "an instance of " + config.name());
+        var ticket = StorageTasks.Sequencer.ticket();
+        var values = StorageTasks.snapshot(() -> this.queries.values(config, data, this.schema, this.nullableColumns), "an instance of " + config.name());
         if (values == null) {
             result.complete(false);
             return result;
         }
+        var key = Database.rowKey(config, data.uuid());
         Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "save an instance of " + config.name(), () -> {
+            var lock = this.sequencer.lockOf(key);
+            lock.lock();
             try (var connection = this.connection()) {
+                if (this.sequencer.isStale(key, ticket)) {
+                    AtlantisLogger.debug("Skipped an old snapshot of {} for row {}, a newer one or a delete came first", config.name(), data.uuid());
+                    result.complete(true);
+                    return;
+                }
                 try (var stmt = this.prepareStatement(connection, this.queries.insertElement, values)) {
                     stmt.execute();
+                    this.sequencer.record(key, ticket);
                     result.complete(true);
                 }
             } catch (SQLException | IllegalArgumentException e) {
                 AtlantisLogger.error("SQL error in writeSpecific on {}: {}", config.name(), e.getMessage());
                 result.complete(false);
+            } finally {
+                lock.unlock();
             }
         }));
         return result;
+    }
+
+    /**
+     * Gets the key of a row for the write order.
+     *
+     * @param config the config of the data
+     * @param uuid the UUID of the row
+     * @return the key
+     */
+    private static String rowKey(Config<?> config, UUID uuid) {
+        return config.name() + "/" + uuid;
     }
 
     /**
@@ -549,22 +621,22 @@ public class Database implements Storage {
             result.complete(null);
             return result;
         }
+        var key = Database.rowKey(config, uuid);
         Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, null, "delete an instance of " + config.name(), () -> {
+            var lock = this.sequencer.lockOf(key);
+            lock.lock();
             try (var connection = this.connection()) {
                 try (var stmt = this.prepareStatement(connection, this.queries.deleteElementUUID, List.of(uuid.toString()))) {
                     stmt.execute();
-                    T removed = config.uuidDataMap().remove(uuid);
-                    if (removed != null) {
-                        config.filenameDataMap().remove(config.filename((Data) removed));
-                        if (removed instanceof NamedData namedData) {
-                            config.nameDataMap().remove(namedData.name());
-                        }
-                    }
+                    this.sequencer.record(key, StorageTasks.Sequencer.ticket());
+                    T removed = config.evict(uuid);
                     result.complete(removed);
                 }
             } catch (SQLException e) {
                 AtlantisLogger.error("SQL error in deleteFromUUID on {}: {}", config.name(), e.getMessage());
                 result.complete(null);
+            } finally {
+                lock.unlock();
             }
         }));
         return result;
@@ -777,7 +849,8 @@ public class Database implements Storage {
      */
     public static final class Queries {
 
-        static final String SELECT_COLUMNS = "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?";
+        static final String SELECT_COLUMNS = "SELECT COLUMN_NAME, IS_NULLABLE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?";
+        static final String SELECT_UNIQUE_UUID_INDEX = "SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND NON_UNIQUE = 0 GROUP BY INDEX_NAME HAVING COUNT(*) = 1 AND LOWER(MAX(COLUMN_NAME)) = 'uuid'";
 
         public final String database;
         public final String table;
@@ -788,6 +861,7 @@ public class Database implements Storage {
         public final String deleteElementUUID;
         public final String selectElementName;
         public final String selectAll;
+        public final String selectDuplicateUuid;
 
         /**
          * Completes every query for the database and the schema.
@@ -839,6 +913,24 @@ public class Database implements Storage {
             this.deleteElementUUID = "DELETE FROM " + table + " WHERE " + Queries.quote("uuid") + " = ?";
             this.selectElementName = "SELECT * FROM " + table + " WHERE " + Queries.quote("name") + " = ?";
             this.selectAll = "SELECT * FROM " + table;
+            this.selectDuplicateUuid = "SELECT " + Queries.quote("uuid") + " FROM " + table + " GROUP BY " + Queries.quote("uuid") + " HAVING COUNT(*) > 1 LIMIT 1";
+        }
+
+        /**
+         * Creates the statement that adds a unique index on the {@code uuid} column. Text and blob columns get an index
+         * on their first 36 characters, which hold the whole UUID.
+         *
+         * @param schema the schema of the table
+         * @return the statement
+         */
+        public String addUniqueUuid(Schema schema) {
+            var column = Queries.quote("uuid");
+            for (var element : schema.elements) {
+                if (element.name.equals("uuid") && (element.type.contains("TEXT") || element.type.contains("BLOB"))) {
+                    column = column + "(36)";
+                }
+            }
+            return "ALTER TABLE " + this.qualifiedTable() + " ADD UNIQUE (" + column + ")";
         }
 
         /**
@@ -887,9 +979,8 @@ public class Database implements Storage {
         }
 
         /**
-         * Encodes the field values of the data for the parameters of {@link #insertElement}, in order.
-         * Auto-increment columns are skipped. A {@code null} field gives a {@code null} value, which is stored as SQL
-         * {@code NULL}.
+         * Encodes the field values of the data for the parameters of {@link #insertElement}, in order, with the
+         * nullability that the schema declares. See {@link #values(Config, Object, Schema, Set)}.
          *
          * @param config the config of the data
          * @param data the data instance
@@ -897,12 +988,43 @@ public class Database implements Storage {
          * @param <T> the configuration type
          * @return the encoded values
          * @throws IllegalStateException if a field cannot be read
+         * @throws IllegalArgumentException if a field is {@code null}, its column cannot hold {@code NULL} and its
+         *     encoder is not the JSON encoder
          */
         public <T extends Configuration> List<@Nullable String> values(Config<T> config, Object data, Schema schema) {
+            return this.values(config, data, schema, null);
+        }
+
+        /**
+         * Encodes the field values of the data for the parameters of {@link #insertElement}, in order.
+         * Auto-increment columns are skipped. A {@code null} field gives a {@code null} value, which is stored as SQL
+         * {@code NULL}, if its column can hold {@code NULL}. If it cannot, a field with the JSON encoder gives the
+         * text {@code null}, which reads back as {@code null}, and any other field fails the write.
+         *
+         * @param config the config of the data
+         * @param data the data instance
+         * @param schema the schema of the table
+         * @param nullableColumns the columns of the table that can hold {@code NULL}, or {@code null} to use the
+         *     nullability that the schema declares
+         * @param <T> the configuration type
+         * @return the encoded values
+         * @throws IllegalStateException if a field cannot be read
+         * @throws IllegalArgumentException if a field is {@code null}, its column cannot hold {@code NULL} and its
+         *     encoder is not the JSON encoder
+         */
+        public <T extends Configuration> List<@Nullable String> values(Config<T> config, Object data, Schema schema, @Nullable Set<String> nullableColumns) {
             var values = new ArrayList<@Nullable String>();
             for (var element : schema.elements) {
                 if (!element.autoIncrement) {
-                    values.add(Queries.encode(element, config, data));
+                    var value = Queries.encode(element, config, data);
+                    var nullable = nullableColumns != null ? nullableColumns.contains(element.name) : !element.notNull;
+                    if (value == null && !nullable) {
+                        if (element.encoder != DatabaseEncoders.getEncoder(DatabaseEncoders.Defaults.JSON).orElse(null)) {
+                            throw new IllegalArgumentException("Field " + element.name + " of " + config.name() + " is null, but its column cannot hold NULL");
+                        }
+                        value = "null";
+                    }
+                    values.add(value);
                 }
             }
             return values;

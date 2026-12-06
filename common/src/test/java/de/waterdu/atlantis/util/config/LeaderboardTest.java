@@ -8,16 +8,20 @@ import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import de.waterdu.atlantis.test.MockServers;
 import de.waterdu.atlantis.test.TestModLoader;
+import de.waterdu.atlantis.trident.TineContext;
+import de.waterdu.atlantis.trident.TineOwnership;
 import net.minecraft.world.InteractionResult;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
@@ -32,6 +36,23 @@ class LeaderboardTest {
     private static final UUID A = new UUID(0, 1);
     private static final UUID B = new UUID(0, 2);
     private static final UUID C = new UUID(0, 3);
+
+    /**
+     * Checks that the teardown of the Tine that owns the data class removes the leaderboard, so that
+     * {@link Leaderboard#recalculateAll(boolean)} no longer sorts it.
+     *
+     * @throws NoSuchMethodException if the getter is not found
+     */
+    @Test
+    void aTineTeardownRemovesItsLeaderboards() throws NoSuchMethodException {
+        TineOwnership.register("leaderboardtine", List.of(Score.class.getName()));
+        var leaderboard = Leaderboard.create("leaderboardtine", Score.class, "points", Integer.class, false);
+        assertThat(Leaderboard.ALL_LEADERBOARDS).containsValue(leaderboard);
+
+        TineContext.of("leaderboardtine").teardown();
+
+        assertThat(Leaderboard.ALL_LEADERBOARDS).doesNotContainValue(leaderboard);
+    }
 
     /**
      * Checks that a new entry is queued and not ranked, but still counts as on the leaderboard.
@@ -72,6 +93,87 @@ class LeaderboardTest {
 
         assertThat(leaderboard.update(new Score(A, 5))).isFalse();
         assertThat(leaderboard.isOnLeaderboard(A)).isFalse();
+    }
+
+    /**
+     * Checks that an update fails when the getter gives a comparable value of another class than the value class, so
+     * that a later recalculation cannot fail on it.
+     *
+     * @throws Exception if the getter is not found or the recalculation fails
+     */
+    @Test
+    void anUpdateWithAValueOfAnotherClassFails() throws Exception {
+        var leaderboard = Leaderboard.create("test", Score.class, "name", Integer.class, false);
+
+        assertThat(leaderboard.update(new Score(A, 5))).isFalse();
+        assertThat(leaderboard.isOnLeaderboard(A)).isFalse();
+        leaderboard.recalculate(false).get(5, TimeUnit.SECONDS);
+    }
+
+    /**
+     * Checks that an update fails when the getter gives {@code null}.
+     *
+     * @throws NoSuchMethodException if the getter is not found
+     */
+    @Test
+    void anUpdateWithANullValueFails() throws NoSuchMethodException {
+        var leaderboard = Leaderboard.create("test", Score.class, "nothing", Integer.class, false);
+
+        assertThat(leaderboard.update(new Score(A, 5))).isFalse();
+        assertThat(leaderboard.isOnLeaderboard(A)).isFalse();
+    }
+
+    /**
+     * Checks that the list of ranked players is an unmodifiable snapshot that a later recalculation replaces.
+     *
+     * @throws Exception if the getter is not found or a recalculation fails
+     */
+    @Test
+    void theRankingsListIsAnUnmodifiableSnapshot() throws Exception {
+        var leaderboard = Leaderboard.create("test", Score.class, "points", Integer.class, false);
+        leaderboard.update(new Score(A, 1));
+        leaderboard.recalculate(false).get(5, TimeUnit.SECONDS);
+        var before = leaderboard.rankingsList();
+
+        leaderboard.update(new Score(B, 2));
+        leaderboard.recalculate(false).get(5, TimeUnit.SECONDS);
+
+        assertThat(before).containsExactly(A);
+        assertThat(leaderboard.rankingsList()).containsExactly(A, B);
+        assertThatExceptionOfType(UnsupportedOperationException.class).isThrownBy(() -> leaderboard.rankingsList().add(C));
+    }
+
+    /**
+     * Checks that updates during recalculations are not lost, and that the rankings never shrink while they run.
+     *
+     * @throws Exception if the getter is not found, a recalculation fails or the wait is interrupted
+     */
+    @Test
+    void updatesDuringRecalculationsAreNotLost() throws Exception {
+        var leaderboard = Leaderboard.create("test", Score.class, "points", Integer.class, false);
+        var players = 500;
+        var updater = new Thread(() -> {
+            for (var i = 0; i < players; i++) {
+                leaderboard.update(new Score(new UUID(1, i), i));
+            }
+        });
+        var shrank = new AtomicBoolean();
+        updater.start();
+        var last = 0;
+        while (updater.isAlive()) {
+            leaderboard.recalculate(false).get(5, TimeUnit.SECONDS);
+            var size = leaderboard.rankingsList().size();
+            if (size < last) {
+                shrank.set(true);
+            }
+            last = size;
+        }
+        updater.join();
+        leaderboard.recalculate(false).get(5, TimeUnit.SECONDS);
+
+        assertThat(shrank).isFalse();
+        assertThat(leaderboard.rankingsList()).hasSize(players);
+        assertThat(leaderboard.queued()).isEmpty();
     }
 
     /**
@@ -334,6 +436,20 @@ class LeaderboardTest {
          */
         public Object label() {
             return new Object();
+        }
+
+        /**
+         * @return a comparable value that is not an {@link Integer}
+         */
+        public String name() {
+            return "name";
+        }
+
+        /**
+         * @return no value
+         */
+        public Integer nothing() {
+            return null;
         }
 
         /**

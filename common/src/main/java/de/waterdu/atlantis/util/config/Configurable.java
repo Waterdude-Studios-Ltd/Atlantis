@@ -27,6 +27,7 @@ import net.minecraft.world.item.alchemy.Potion;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.levelgen.flat.FlatLayerInfo;
+import org.jspecify.annotations.Nullable;
 
 import java.awt.Color;
 import java.lang.reflect.Type;
@@ -39,12 +40,24 @@ import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 /**
- * Holds a lazy config value that is computed on the first {@link #get()} and can be reset.
+ * Holds a lazy config value that is computed on the first {@link #get()} and can be reset. A configurable that was
+ * read from JSON keeps that JSON and writes it back unchanged, so a value that cannot be resolved now, for example the
+ * ID of an item of a mod that is not installed, is not lost.
  *
  * @param <T> the type of the value
  * @param value the lazy value
+ * @param source the JSON that the value was read from, or {@code null} if it was not read from JSON
  */
-public record Configurable<T>(ResettableLazy<T> value) {
+public record Configurable<T>(ResettableLazy<T> value, @Nullable JsonElement source) {
+
+    /**
+     * Creates a configurable from a lazy value that was not read from JSON.
+     *
+     * @param value the lazy value
+     */
+    public Configurable(ResettableLazy<T> value) {
+        this(value, null);
+    }
 
     /**
      * Creates a configurable with a fixed value.
@@ -52,7 +65,7 @@ public record Configurable<T>(ResettableLazy<T> value) {
      * @param value the value
      */
     private Configurable(T value) {
-        this(ResettableLazy.of(() -> value));
+        this(ResettableLazy.of(() -> value), null);
     }
 
     /**
@@ -61,7 +74,7 @@ public record Configurable<T>(ResettableLazy<T> value) {
      * @param value the supplier of the value
      */
     private Configurable(Supplier<T> value) {
-        this(ResettableLazy.of(value));
+        this(ResettableLazy.of(value), null);
     }
 
     /**
@@ -437,7 +450,8 @@ public record Configurable<T>(ResettableLazy<T> value) {
     ) implements JsonSerializer<Configurable<T>>, JsonDeserializer<Configurable<T>> {
 
         /**
-         * Creates a configurable that deserializes the JSON when its value is first read.
+         * Creates a configurable that deserializes the JSON when its value is first read. The configurable keeps the
+         * JSON.
          *
          * @param json the JSON of the value
          * @param typeOfT the type to deserialize to
@@ -446,11 +460,12 @@ public record Configurable<T>(ResettableLazy<T> value) {
          */
         @Override
         public Configurable<T> deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context) throws JsonParseException {
-            return Configurable.of(() -> this.deserializer.apply(json, context));
+            return new Configurable<>(ResettableLazy.of(() -> this.deserializer.apply(json, context)), json.deepCopy());
         }
 
         /**
-         * Writes the current value of the configurable. This computes the value if it is not cached.
+         * Writes the JSON that the configurable was read from, unchanged. A configurable that was not read from JSON
+         * is written from its current value, which computes the value if it is not cached.
          *
          * @param src the configurable to serialize
          * @param typeOfSrc the type of the configurable
@@ -459,6 +474,9 @@ public record Configurable<T>(ResettableLazy<T> value) {
          */
         @Override
         public JsonElement serialize(Configurable<T> src, Type typeOfSrc, JsonSerializationContext context) {
+            if (src.source() != null) {
+                return src.source().deepCopy();
+            }
             return this.serializer.apply(src.get(), context);
         }
     }

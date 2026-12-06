@@ -1,12 +1,16 @@
 package de.waterdu.atlantis.mod.plugin;
 
+import com.google.common.annotations.VisibleForTesting;
 import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.mod.plugin.reflection.PluginField;
 import de.waterdu.atlantis.mod.plugin.reflection.PluginMethod;
 import org.bukkit.Bukkit;
 import org.bukkit.plugin.IllegalPluginAccessException;
+import org.bukkit.plugin.Plugin;
+import org.bukkit.plugin.PluginManager;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.plugin.java.JavaPluginLoader;
+import org.jspecify.annotations.Nullable;
 
 import java.lang.reflect.InvocationTargetException;
 import java.net.URLClassLoader;
@@ -25,6 +29,7 @@ public class PluginBridge {
 
     private static final List<String> SERVER_IMPLEMENTATIONS = List.of("org.bukkit.craftbukkit.CraftServer", "org.bukkit.craftbukkit.v1_21_R1.CraftServer");
 
+    private final String name;
     private final JavaPlugin plugin;
     private final List<?> loaders;
     private final Map<String, Optional<Class<?>>> classes = new ConcurrentHashMap<>();
@@ -38,11 +43,13 @@ public class PluginBridge {
      * @throws IllegalPluginAccessException if the plugin is not loaded and enabled
      */
     protected PluginBridge(String name) throws NoSuchMethodException, NoSuchFieldException, InvocationTargetException, IllegalAccessException {
-        if (!canMake(name)) {
+        var found = PluginBridge.findPlugin(name);
+        if (found == null || !found.isEnabled()) {
             throw new IllegalPluginAccessException("No such enabled plugin: " + name);
         }
 
-        this.plugin = (JavaPlugin) Bukkit.getPluginManager().getPlugin(name);
+        this.name = name;
+        this.plugin = (JavaPlugin) found;
         var method = JavaPlugin.class.getDeclaredMethod("getPluginLoader");
         method.setAccessible(true);
         var pluginLoader = (JavaPluginLoader) method.invoke((Object) this.plugin, new Object[0]);
@@ -81,12 +88,55 @@ public class PluginBridge {
     /**
      * Checks if the plugin is loaded and enabled. Call this only after the Bukkit server exists.
      *
-     * @param name the name of the plugin
+     * @param name the name of the plugin, in any case
      * @return {@code true} if the plugin is loaded and enabled
      */
     public static boolean canMake(String name) {
-        var plugin = Bukkit.getPluginManager().getPlugin(name);
+        var plugin = PluginBridge.findPlugin(name);
         return plugin != null && plugin.isEnabled();
+    }
+
+    /**
+     * Finds a loaded plugin by name. Call this only after the Bukkit server exists.
+     *
+     * @param name the name of the plugin, in any case
+     * @return the plugin, or {@code null} if no plugin has the name
+     */
+    public static @Nullable Plugin findPlugin(String name) {
+        return PluginBridge.findPlugin(Bukkit.getPluginManager(), name);
+    }
+
+    /**
+     * Finds a loaded plugin by name. It tries the exact name first, then any plugin whose name differs only in case,
+     * because {@link PluginManager#getPlugin(String)} is case-sensitive.
+     *
+     * @param manager the plugin manager
+     * @param name the name of the plugin, in any case
+     * @return the plugin, or {@code null} if no plugin has the name
+     */
+    @VisibleForTesting
+    static @Nullable Plugin findPlugin(PluginManager manager, String name) {
+        var exact = manager.getPlugin(name);
+        if (exact != null) {
+            return exact;
+        }
+        for (var plugin : manager.getPlugins()) {
+            if (plugin.getName().equalsIgnoreCase(name)) {
+                return plugin;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Checks if the plugin of this bridge is still the loaded and enabled plugin with its name. After a plugin is
+     * reloaded, the plugin with the name is a new instance, and the bridge is out of date.
+     *
+     * @return {@code true} if the bridge can be used
+     */
+    public boolean isCurrent() {
+        var current = PluginBridge.findPlugin(this.name);
+        return current == this.plugin && current.isEnabled();
     }
 
     /**
@@ -118,13 +168,7 @@ public class PluginBridge {
     public <T> Optional<PluginField<T>> findField(Class<?> clazz, String field) {
         return Optional.ofNullable((PluginField<T>) this.fields.computeIfAbsent(clazz, k -> new ConcurrentHashMap<>()).computeIfAbsent(field, s -> {
             try {
-                return PluginField.of(clazz.getName() + "#" + s, () -> {
-                    try {
-                        return clazz.getDeclaredField(s);
-                    } catch (NoSuchFieldException e) {
-                        throw new RuntimeException(e);
-                    }
-                });
+                return PluginField.wrap(clazz.getName() + "#" + s, clazz.getDeclaredField(s));
             } catch (Exception e) {
                 AtlantisLogger.error("Failed to find field {} in plugin {}: {}", field, this.plugin, e.getMessage());
                 return null;
@@ -149,13 +193,7 @@ public class PluginBridge {
     public <T> Optional<PluginMethod<T>> findMethod(Class<?> clazz, String identifier, String method, Class<?>... parameters) {
         return Optional.ofNullable((PluginMethod<T>) this.methods.computeIfAbsent(clazz, k -> new ConcurrentHashMap<>()).computeIfAbsent(identifier, s -> {
             try {
-                return PluginMethod.of(clazz.getName() + "#" + identifier, () -> {
-                    try {
-                        return clazz.getDeclaredMethod(method, parameters);
-                    } catch (NoSuchMethodException e) {
-                        throw new RuntimeException(e);
-                    }
-                });
+                return PluginMethod.wrap(clazz.getName() + "#" + identifier, clazz.getDeclaredMethod(method, parameters));
             } catch (Exception e) {
                 AtlantisLogger.error("Failed to find method {} in plugin {}: {}", identifier, this.plugin, e.getMessage());
                 return null;

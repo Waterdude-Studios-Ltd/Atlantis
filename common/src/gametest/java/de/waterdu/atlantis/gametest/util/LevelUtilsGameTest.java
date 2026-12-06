@@ -85,6 +85,50 @@ public final class LevelUtilsGameTest {
     }
 
     /**
+     * Checks that {@link LevelUtils#safeStandingPosition} searches down from the start first, skips blocks without
+     * room or with fluid, and finds the top of the column when it starts above it.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void safeStandingPositionSearchesDownFirst(GameTestHelper helper) {
+        helper.setBlock(1, 1, 1, Blocks.STONE);
+        helper.setBlock(1, 2, 1, Blocks.AIR);
+        helper.setBlock(1, 3, 1, Blocks.AIR);
+        helper.setBlock(1, 4, 1, Blocks.STONE);
+        helper.setBlock(1, 5, 1, Blocks.WATER);
+        helper.setBlock(1, 6, 1, Blocks.AIR);
+        helper.setBlock(1, 7, 1, Blocks.STONE);
+        var level = helper.getLevel();
+
+        var fromStone = LevelUtils.safeStandingPosition(level, helper.absolutePos(new BlockPos(1, 4, 1)));
+        var fromWater = LevelUtils.safeStandingPosition(level, helper.absolutePos(new BlockPos(1, 5, 1)));
+
+        helper.assertValueEqual(fromStone, helper.absolutePos(new BlockPos(1, 2, 1)), "position from the stone");
+        helper.assertValueEqual(fromWater, helper.absolutePos(new BlockPos(1, 2, 1)), "position from the water");
+        helper.succeed();
+    }
+
+    /**
+     * Checks that {@link LevelUtils#clampToLevel} moves a position below the level into the build height, and that
+     * {@link LevelUtils#safeStandingPosition} starts from the bottom of the level for such a position.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void positionsBelowTheLevelAreClamped(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var below = new BlockPos(0, level.getMinBuildHeight() - 40, 0);
+
+        var clamped = LevelUtils.clampToLevel(level, below);
+        var safe = LevelUtils.safeStandingPosition(level, below);
+
+        helper.assertValueEqual(clamped.getY(), level.getMinBuildHeight(), "clamped Y");
+        helper.assertTrue(safe == null || safe.getY() > level.getMinBuildHeight(), "safe position below the level: " + safe);
+        helper.succeed();
+    }
+
+    /**
      * Checks that every factory of {@link ConfigurableLevel} gives an equal level that resolves to the overworld, and
      * that {@code matches} and {@code contains} compare correctly.
      *

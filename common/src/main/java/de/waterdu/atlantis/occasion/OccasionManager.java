@@ -5,6 +5,8 @@ import de.waterdu.atlantis.Settings;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.EventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
+import de.waterdu.atlantis.trident.TineContext;
+import de.waterdu.atlantis.trident.TineOwnership;
 import de.waterdu.atlantis.util.config.Key;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
@@ -50,18 +52,33 @@ public final class OccasionManager {
     }
 
     /**
-     * Forwards the event to all occasions. Each event is registered only once for each priority.
-     * The event handler methods of the builders call this.
+     * Forwards the event to all occasions. Each event is registered only once for each priority. The event handler
+     * methods of the builders call this. The forwarder belongs to no Tine, because all occasions share it.
+     * {@code LOG_IN} and {@code LOG_OUT} are skipped, because {@link OccasionListeners} forwards them already.
      */
     public static <Payload extends EventPayload> void registerEventHandlers(UEvent.Priority priority, Key<UEvent<Payload>> event) {
-        if (REGISTERED_HANDLERS.computeIfAbsent(priority, key -> new HashSet<>()).add(event)) {
+        if ((Key<?>) event == UEvent.LOG_IN || (Key<?>) event == UEvent.LOG_OUT) {
+            return;
+        }
+        if (OccasionManager.markRegistered(priority, event)) {
             @SuppressWarnings("unchecked")
             Key<UEvent<EventPayload>> castKey = (Key<UEvent<EventPayload>>) (Key<?>) event;
-            Mods.modLoader().event(castKey).listen(priority, payload -> {
+            TineOwnership.runUnowned(() -> Mods.modLoader().event(castKey).listen(priority, payload -> {
                 handleEvent(payload);
                 return InteractionResult.PASS;
-            });
+            }));
         }
+    }
+
+    /**
+     * Records that the event is forwarded at the priority.
+     *
+     * @param priority the priority of the forwarder
+     * @param event the key of the event
+     * @return {@code true} if the event was not forwarded at the priority before
+     */
+    private static synchronized boolean markRegistered(UEvent.Priority priority, Key<?> event) {
+        return REGISTERED_HANDLERS.computeIfAbsent(priority, key -> new HashSet<>()).add(event);
     }
 
     /**
@@ -104,13 +121,17 @@ public final class OccasionManager {
      */
     public static void registerEventHandlers(UEvent.Priority priority, UEvent<?>... events) {
         for (var event : events) {
-            if (REGISTERED_HANDLERS.computeIfAbsent(priority, key -> new HashSet<>()).add(event.eventType())) {
+            Key<?> type = event.eventType();
+            if (type == UEvent.LOG_IN || type == UEvent.LOG_OUT) {
+                continue;
+            }
+            if (OccasionManager.markRegistered(priority, event.eventType())) {
                 @SuppressWarnings("unchecked")
                 UEvent<EventPayload> castEvent = (UEvent<EventPayload>) event;
-                castEvent.listen(priority, payload -> {
+                TineOwnership.runUnowned(() -> castEvent.listen(priority, payload -> {
                     handleEvent(payload);
                     return InteractionResult.PASS;
-                });
+                }));
             }
         }
     }
@@ -127,7 +148,8 @@ public final class OccasionManager {
     }
 
     /**
-     * Registers the occasion so that it ticks and gets events.
+     * Registers the occasion so that it ticks and gets events. If a Tine builds it, the teardown of the Tine stops
+     * it.
      *
      * @param occasion the occasion to add
      * @return the occasion
@@ -135,7 +157,38 @@ public final class OccasionManager {
     static Occasion add(Occasion occasion) {
         OCCASIONS.add(occasion);
         UUID_MAP.put(occasion.uuid(), occasion);
+        TineOwnership.callerTine().ifPresent(tine -> TineContext.of(tine).record(() -> OccasionManager.discard(occasion)));
         return occasion;
+    }
+
+    /**
+     * Stops an occasion at once, for example because the Tine that built it is torn down. Its members are not
+     * teleported, and no callback runs. The boss bars of its current moment are hidden.
+     *
+     * @param occasion the occasion to stop
+     */
+    static void discard(Occasion occasion) {
+        if (!OCCASIONS.remove(occasion)) {
+            return;
+        }
+        UUID_MAP.remove(occasion.uuid(), occasion);
+        for (var reference : occasion.membersDirect()) {
+            OccasionManager.removePlayer(reference, occasion);
+        }
+        var moment = occasion.currentMoment();
+        if (moment != null) {
+            moment.reset();
+        }
+    }
+
+    /**
+     * Forgets every occasion and member. Atlantis calls this when the server stops, so that the occasions of one world
+     * do not run in the next one.
+     */
+    public static void onServerStopped() {
+        OCCASIONS.clear();
+        UUID_MAP.clear();
+        PLAYER_MAP.clear();
     }
 
     /**
@@ -147,7 +200,7 @@ public final class OccasionManager {
         OCCASIONS.remove(occasion);
         UUID_MAP.remove(occasion.uuid());
         for (var reference : occasion.membersDirect()) {
-            OccasionManager.removePlayer(reference);
+            OccasionManager.removePlayer(reference, occasion);
         }
     }
 
@@ -187,12 +240,13 @@ public final class OccasionManager {
     }
 
     /**
-     * Removes the record of the occasion of the player.
+     * Removes the record of the occasion of the player, if it is this occasion. A later occasion of the player stays.
      *
      * @param reference the player
+     * @param occasion the occasion that the player leaves
      */
-    static void removePlayer(PlayerReference reference) {
-        PLAYER_MAP.remove(reference);
+    static void removePlayer(PlayerReference reference, Occasion occasion) {
+        PLAYER_MAP.remove(reference, occasion);
     }
 
     /**
@@ -204,7 +258,7 @@ public final class OccasionManager {
             if (occasion.tick()) {
                 UUID_MAP.remove(occasion.uuid());
                 for (var reference : occasion.membersDirect()) {
-                    OccasionManager.removePlayer(reference);
+                    OccasionManager.removePlayer(reference, occasion);
                 }
                 return true;
             }

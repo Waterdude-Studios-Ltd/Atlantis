@@ -1,6 +1,7 @@
 package de.waterdu.atlantis.util.concurrency;
 
 import de.waterdu.atlantis.Atlantis;
+import de.waterdu.atlantis.AtlantisLogger;
 
 import java.time.Duration;
 import java.time.temporal.ChronoUnit;
@@ -20,13 +21,14 @@ public class Task implements Runnable {
     private final Duration originalDuration;
     private final Runnable task;
 
-    private boolean repeats;
-    private Duration duration;
+    private volatile boolean repeats;
+    private volatile Duration duration;
 
-    private boolean cancelled = false;
+    private volatile boolean cancelled = false;
 
     /**
-     * Creates a task. The task does nothing after it is cancelled.
+     * Creates a task. The task does nothing after it is cancelled. A run that throws is logged, and a repeating task
+     * still schedules itself again.
      *
      * @param id the ID of the task
      * @param executor the pool that waits for the duration
@@ -46,9 +48,14 @@ public class Task implements Runnable {
             if (this.cancelled) {
                 return;
             }
-            task.accept(this);
-            if (this.repeats && !this.cancelled) {
-                this.schedule();
+            try {
+                task.accept(this);
+            } catch (Throwable e) {
+                AtlantisLogger.error("Task {} failed: {}", this.id, e.toString(), e);
+            } finally {
+                if (this.repeats && !this.cancelled) {
+                    this.schedule();
+                }
             }
         };
     }

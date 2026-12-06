@@ -11,12 +11,17 @@ import net.minecraft.nbt.NbtIo;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
+import org.jspecify.annotations.Nullable;
 
 import java.io.File;
 import java.io.IOException;
 import java.util.Deque;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
 
@@ -33,38 +38,105 @@ public final class Schematics {
     }
 
     /**
-     * Loads every file in the {@code atlantis/schematics} directory of the config directory with {@link #load(File)}.
+     * Starts {@link #reload()} and returns at once.
      */
     public static void loadAll() {
+        Schematics.reload();
+    }
+
+    /**
+     * Reads every {@code .schem} and {@code .schematic} file in the {@code atlantis/schematics} directory of the config
+     * directory on the Atlantis thread pool. When all are read, the loaded schematics are replaced by them, so a
+     * deleted file is no longer placeable. A file that cannot be read is logged with its name and skipped.
+     *
+     * @return a future of the number of schematics that loaded and that failed
+     */
+    public static CompletableFuture<LoadResult> reload() {
         var dir = Mods.modLoader().configDir().resolve(Atlantis.ID).resolve("schematics").toFile();
         if (dir.mkdirs()) {
             AtlantisLogger.info("Created schematics directory at {}", dir.getPath());
         }
-        var files = dir.listFiles();
-        if (files == null) {
-            files = new File[0];
-        }
+        var listed = dir.listFiles(file -> file.isFile() && Schematics.schematicName(file) != null);
+        var files = listed == null ? new File[0] : listed;
         AtlantisLogger.info("Attempting to load {} schematic{}", files.length, files.length == 1 ? "" : "s");
-        for (var file : files) {
-            Schematics.load(file);
-        }
+        return CompletableFuture.supplyAsync(() -> {
+            var loaded = new HashMap<String, Schematic>();
+            var failed = 0;
+            for (var file : files) {
+                var schematic = Schematics.read(file);
+                if (schematic == null) {
+                    failed++;
+                } else {
+                    loaded.put(schematic.name(), schematic);
+                }
+            }
+            LOADED_SCHEMATICS.putAll(loaded);
+            LOADED_SCHEMATICS.keySet().retainAll(loaded.keySet());
+            return new LoadResult(loaded.size(), failed);
+        }, Atlantis.THREAD_POOL.getPool());
     }
 
     /**
      * Loads a compressed NBT schematic on the Atlantis thread pool, so it is not available when this returns.
      * The schematic id is the file name without its extension.
+     *
+     * @param file the schematic file
      */
     public static void load(File file) {
         Atlantis.THREAD_POOL.submit(() -> {
-            try {
-                var name = file.getName().substring(0, file.getName().lastIndexOf("."));
-                LOADED_SCHEMATICS.put(name, new Schematic(name, NbtIo.readCompressed(file.toPath(), NbtAccounter.unlimitedHeap())));
-                AtlantisLogger.info("Loaded schematic from file {}", file.getName());
-            } catch (IOException e) {
-                AtlantisLogger.error("Failed to load schematic from file {}, exception: {}", file.getName(), e);
+            var schematic = Schematics.read(file);
+            if (schematic != null) {
+                LOADED_SCHEMATICS.put(schematic.name(), schematic);
             }
         });
     }
+
+    /**
+     * Reads and checks a schematic file. A failure is logged with the name of the file.
+     *
+     * @param file the schematic file
+     * @return the schematic, or {@code null} if the file is not a schematic or cannot be read
+     */
+    private static @Nullable Schematic read(File file) {
+        var name = Schematics.schematicName(file);
+        if (name == null) {
+            AtlantisLogger.warn("Skipped {}, schematics must end in .schem or .schematic", file.getName());
+            return null;
+        }
+        try {
+            var schematic = Schematic.read(name, NbtIo.readCompressed(file.toPath(), NbtAccounter.unlimitedHeap()));
+            AtlantisLogger.info("Loaded schematic from file {}", file.getName());
+            return schematic;
+        } catch (IOException | RuntimeException e) {
+            AtlantisLogger.error("Failed to load schematic from file {}: {}", file.getName(), e.toString());
+            return null;
+        }
+    }
+
+    /**
+     * Gets the id of a schematic file, which is its name without the extension.
+     *
+     * @param file the file
+     * @return the id, or {@code null} if the file does not end in {@code .schem} or {@code .schematic}
+     */
+    private static @Nullable String schematicName(File file) {
+        var name = file.getName();
+        var lower = name.toLowerCase(Locale.ROOT);
+        for (var extension : List.of(".schematic", ".schem")) {
+            if (lower.endsWith(extension) && name.length() > extension.length()) {
+                return name.substring(0, name.length() - extension.length());
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Holds the result of {@link #reload()}.
+     *
+     * @param loaded the number of schematics that loaded
+     * @param failed the number of files that could not be read
+     */
+    public record LoadResult(int loaded, int failed) {}
 
     /**
      * @return the ids of the loaded schematics

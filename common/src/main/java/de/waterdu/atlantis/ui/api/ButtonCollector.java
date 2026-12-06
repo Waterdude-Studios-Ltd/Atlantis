@@ -5,11 +5,12 @@ import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.util.concurrency.AtlantisThreadPool;
 
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.Semaphore;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -25,7 +26,7 @@ public class ButtonCollector {
 
     private final Set<ScheduledFuture<?>> futures;
 
-    private final Semaphore semaphore = new Semaphore(0);
+    private final List<Supplier<Button>> pending = new ArrayList<>();
 
     private volatile boolean unlocked = false;
 
@@ -121,13 +122,33 @@ public class ButtonCollector {
 
     /**
      * Runs the supplier on a separate thread pool after {@link #unlock()}. The button is collected when the supplier
-     * completes. This can be after the page opens.
+     * completes. This can be after the page opens. Until then the supplier waits in a list, so it holds no thread. A
+     * supplier that throws is logged, and the other suppliers still run.
+     *
+     * @param supplier makes the button to collect
      */
     public void collectLater(Supplier<Button> supplier) {
+        synchronized (this.pending) {
+            if (!this.unlocked) {
+                this.pending.add(supplier);
+                return;
+            }
+        }
+        this.submit(supplier);
+    }
+
+    /**
+     * Runs the supplier on the thread pool of the collector and collects its button.
+     *
+     * @param supplier makes the button to collect
+     */
+    private void submit(Supplier<Button> supplier) {
         this.futures.add(THREAD_POOL.submit(() -> {
-            this.semaphore.acquireUninterruptibly();
-            this.collect(supplier.get());
-            this.semaphore.release();
+            try {
+                this.collect(supplier.get());
+            } catch (RuntimeException e) {
+                AtlantisLogger.error("A button that a page collects later failed: {}", e.toString());
+            }
         }));
     }
 
@@ -141,11 +162,20 @@ public class ButtonCollector {
     }
 
     /**
-     * Lets the {@link #collectLater(Supplier)} tasks run. Atlantis calls this after the page adds its buttons.
+     * Lets the {@link #collectLater(Supplier)} tasks run. Atlantis calls this after the page adds its buttons. Calls
+     * after the first do nothing.
      */
     public void unlock() {
-        this.semaphore.release();
-        this.unlocked = true;
+        List<Supplier<Button>> waiting;
+        synchronized (this.pending) {
+            if (this.unlocked) {
+                return;
+            }
+            this.unlocked = true;
+            waiting = List.copyOf(this.pending);
+            this.pending.clear();
+        }
+        waiting.forEach(this::submit);
     }
 
     /**

@@ -9,6 +9,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.util.valueproviders.ConstantInt;
+import net.minecraft.util.valueproviders.UniformInt;
 import net.minecraft.world.level.dimension.BuiltinDimensionTypes;
 import net.minecraft.world.level.dimension.DimensionType;
 import org.junit.jupiter.api.AfterEach;
@@ -167,5 +168,42 @@ class DimensionTypeDeclarationsTest {
 
         assertThat(parsed).containsOnlyKeys(ResourceLocation.fromNamespaceAndPath("atlantis", "tall"));
         assertThat(parsed.get(ResourceLocation.fromNamespaceAndPath("atlantis", "tall")).height()).isEqualTo(384);
+    }
+
+    /**
+     * Checks that two instances of a dimension type with the same values are the same type, although their
+     * {@code UniformInt} values are not equal, and that a type with other values is not.
+     */
+    @Test
+    void typesWithTheSameValuesAreTheSame() {
+        var first = DimensionTypeDeclarationsTest.uniform(0.25F);
+        var second = DimensionTypeDeclarationsTest.uniform(0.25F);
+
+        assertThat(first).isNotEqualTo(second);
+        assertThat(DimensionTypeDeclarations.sameType(first, second)).isTrue();
+        assertThat(DimensionTypeDeclarations.sameType(first, DimensionTypeDeclarationsTest.uniform(0.5F))).isFalse();
+    }
+
+    /**
+     * Checks that a copy is a new instance that encodes the same.
+     */
+    @Test
+    void aCopyIsANewInstanceOfTheSameType() {
+        var type = DimensionTypeDeclarationsTest.uniform(0.25F);
+
+        var copy = DimensionTypeDeclarations.copyOf(type);
+
+        assertThat(copy).isNotSameAs(type);
+        assertThat(DimensionTypeDeclarations.sameType(copy, type)).isTrue();
+    }
+
+    /**
+     * Creates a dimension type whose monster spawn light level is a new {@code UniformInt}.
+     *
+     * @param ambientLight the ambient light of the type
+     * @return the dimension type
+     */
+    private static DimensionType uniform(float ambientLight) {
+        return new DimensionType(OptionalLong.of(18000L), false, false, false, false, 1.0, true, false, -32, 288, 288, BlockTags.INFINIBURN_OVERWORLD, BuiltinDimensionTypes.OVERWORLD_EFFECTS, ambientLight, new DimensionType.MonsterSettings(false, false, UniformInt.of(0, 7), 0));
     }
 }

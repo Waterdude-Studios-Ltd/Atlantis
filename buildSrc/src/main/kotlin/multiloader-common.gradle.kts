@@ -97,7 +97,8 @@ tasks {
             "modHomepage" to commonMod.homepage,
             "modUpdatesUrl" to commonMod.updatesUrl,
             "minecraftVersion" to commonMod.propOrNull("minecraft_version"),
-            "minMinecraftVersion" to commonMod.propOrNull("min_minecraft_version"),
+            "minecraftVersionRange" to commonMod.propOrNull("minecraft_version_range"),
+            "neoForgeVersionRange" to commonMod.propOrNull("neoforge_version_range"),
             "fabricLoaderVersion" to (commonMod.depOrNull("fabric_loader") ?: commonMod.depOrNull("fabric-loader")),
             "fabricLoaderMinVersion" to (commonMod.depOrNull("fabric_loader_min") ?: commonMod.depOrNull("fabric_loader") ?: commonMod.depOrNull("fabric-loader")),
             "fabricApiVersion" to (commonMod.depOrNull("fabric_api") ?: commonMod.depOrNull("fabric-api")),
@@ -107,14 +108,10 @@ tasks {
             "modMenuVersion" to commonMod.depOrNull("modmenu")
         ).filterValues { it?.isNotEmpty() == true }.mapValues { (_, v) -> v!! }
 
-        val jsonExpandProps = expandProps.mapValues { (_, v) -> v.replace("\n", "\\\\n") }
+        val quotedExpandProps = expandProps.mapValues { (_, v) -> escapeQuoted(v) }
 
-        filesMatching(listOf("META-INF/mods.toml", "META-INF/neoforge.mods.toml")) {
-            expand(expandProps)
-        }
-
-        filesMatching(listOf("pack.mcmeta", "fabric.mod.json", "*.mixins.json")) {
-            expand(jsonExpandProps)
+        filesMatching(listOf("META-INF/mods.toml", "META-INF/neoforge.mods.toml", "pack.mcmeta", "fabric.mod.json", "*.mixins.json")) {
+            expand(quotedExpandProps)
         }
 
         inputs.properties(expandProps)
@@ -158,5 +155,25 @@ tasks.register<Test>("integrationTest") {
     classpath = test.classpath
     useJUnitPlatform {
         includeTags("integration")
+    }
+}
+
+/**
+ * Escapes a value for a JSON string or a TOML basic string. Both formats use the same escapes for a backslash, a
+ * double quote and control characters.
+ *
+ * @param value the value
+ * @return the value, escaped to go between double quotes
+ */
+fun escapeQuoted(value: String): String = buildString(value.length) {
+    for (c in value) {
+        when (c) {
+            '\\' -> append("\\\\")
+            '"' -> append("\\\"")
+            '\n' -> append("\\n")
+            '\r' -> append("\\r")
+            '\t' -> append("\\t")
+            else -> if (c < ' ' || c == '\u007f') append("\\u%04x".format(c.code)) else append(c)
+        }
     }
 }

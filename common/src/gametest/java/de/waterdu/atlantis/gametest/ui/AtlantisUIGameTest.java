@@ -101,7 +101,7 @@ public final class AtlantisUIGameTest {
 
     /**
      * Checks that every form factor and every chest size from one to six rows builds a menu of the correct type and
-     * slot count.
+     * slot count. The lectern has no player inventory slots, as on the client.
      *
      * @param helper the GameTest helper
      */
@@ -132,15 +132,15 @@ public final class AtlantisUIGameTest {
             var factor = entry.getKey();
             var page = AtlantisUI.createPage(PageOptions.builder().formFactor(factor).build());
             var inventory = new AtlantisInventoryInternal(page, player, factor.slots());
-            var menu = new AtlantisContainerMenuInternal(inventory, player);
+            var menu = new AtlantisContainerMenuInternal(inventory, player, 1);
             helper.assertTrue(menu.getType() == entry.getValue(), "menu type of " + entry.getValue());
             helper.assertValueEqual(inventory.getContainerSize(), factor.slots(), "slots of " + entry.getValue());
-            helper.assertValueEqual(menu.slots.size(), factor.slots() + 36, "menu slots of " + entry.getValue());
+            helper.assertValueEqual(menu.slots.size(), factor.slots() + (factor.hasPlayerInventory() ? 36 : 0), "menu slots of " + entry.getValue());
         }
         for (var rows = 1; rows <= 6; rows++) {
             var page = AtlantisUI.createPage(PageOptions.builder().rows(rows).build());
             var inventory = new AtlantisInventoryInternal(page, player, rows * 9);
-            var menu = new AtlantisContainerMenuInternal(inventory, player);
+            var menu = new AtlantisContainerMenuInternal(inventory, player, 1);
             helper.assertValueEqual(inventory.getContainerSize(), rows * 9, "slots of " + rows + " rows");
             helper.assertValueEqual(menu.slots.size(), rows * 9 + 36, "menu slots of " + rows + " rows");
         }
@@ -473,8 +473,9 @@ public final class AtlantisUIGameTest {
 
                     helper.assertTrue(AtlantisUI.nextPage(player), "nextPage");
                     helper.assertValueEqual(AtlantisUI.currentPage(player, 0), 1, "after nextPage");
-                    helper.assertTrue(inventory.getItem(0).is(PagedPage.ITEMS[1]), "page 1 shown");
-
+                })
+                .thenWaitUntil(() -> helper.assertTrue(container(helper, player).atlantisInventory().getItem(0).is(PagedPage.ITEMS[1]), "page 1 shown"))
+                .thenExecute(() -> {
                     helper.assertTrue(AtlantisUI.setPage(player, 2), "setPage");
                     helper.assertValueEqual(AtlantisUI.currentPage(player, 0), 2, "after setPage");
                     helper.assertFalse(AtlantisUI.nextPage(player, false), "nextPage past the end without looping");
@@ -490,8 +491,8 @@ public final class AtlantisUIGameTest {
                     helper.assertTrue(AtlantisUI.nextPage(player, 1), "nextPage of group 1");
                     helper.assertValueEqual(AtlantisUI.currentPage(player, 1), 1, "group 1 page");
                     helper.assertValueEqual(AtlantisUI.currentPage(player, 0), 0, "group 0 page after paging group 1");
-                    helper.assertTrue(inventory.getItem(9).is(PagedPage.ITEMS[1]), "group 1 page 1 shown");
                 })
+                .thenWaitUntil(() -> helper.assertTrue(container(helper, player).atlantisInventory().getItem(9).is(PagedPage.ITEMS[1]), "group 1 page 1 shown"))
                 .thenSucceed();
     }
 
@@ -713,6 +714,176 @@ public final class AtlantisUIGameTest {
                     helper.assertTrue(menu.atlantisInventory().getItem(0).is(Items.APPLE), "item was not moved into the page");
                     helper.assertTrue(player.getInventory().getItem(0).isEmpty(), "item still in the hotbar");
                 })
+                .thenSucceed();
+    }
+
+    /**
+     * Checks that a new Atlantis page gets a new container ID, so that a click for the old page cannot run on the new
+     * one.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void eachPageGetsANewContainerId(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var first = new AtomicReference<AtlantisContainerMenuInternal>();
+
+        AtlantisUI.open(player, AtlantisUI.createPage(PageOptions.builder().build()));
+
+        helper.startSequence()
+                .thenWaitUntil(() -> first.set(container(helper, player)))
+                .thenExecute(() -> AtlantisUI.open(player, AtlantisUI.createPage(PageOptions.builder().build())))
+                .thenWaitUntil(() -> helper.assertTrue(container(helper, player) != first.get(), "the second page did not open"))
+                .thenExecute(() -> helper.assertFalse(container(helper, player).containerId == first.get().containerId, "both pages have container ID " + first.get().containerId))
+                .thenSucceed();
+    }
+
+    /**
+     * Checks that two clicks in the same tick run a button once, and that a click while the player is locked uses no
+     * press.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void clicksInOneTickAndLockedClicksDoNotRunTwice(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var clicks = new AtomicInteger();
+        var single = new AtomicInteger();
+        var page = AtlantisUI.createPage(
+                PageOptions.builder().build(),
+                Button.builder().item(Items.STONE).index(0).onClick(__ -> clicks.incrementAndGet()).build(),
+                Button.builder().item(Items.DIRT).index(1).singlePress().onClick(__ -> single.incrementAndGet()).build()
+        );
+
+        AtlantisUI.open(player, page);
+
+        helper.startSequence()
+                .thenWaitUntil(() -> unlocked(helper, player))
+                .thenExecute(() -> {
+                    var menu = container(helper, player);
+                    menu.clicked(0, 0, ClickType.PICKUP, player);
+                    menu.clicked(0, 1, ClickType.PICKUP, player);
+                    menu.clicked(1, 0, ClickType.PICKUP, player);
+                })
+                .thenIdle(10)
+                .thenExecute(() -> {
+                    helper.assertValueEqual(clicks.get(), 1, "clicks of the button");
+                    helper.assertValueEqual(single.get(), 0, "clicks of the single-press button while locked");
+                })
+                .thenWaitUntil(() -> unlocked(helper, player))
+                .thenExecute(() -> container(helper, player).clicked(1, 0, ClickType.PICKUP, player))
+                .thenWaitUntil(() -> helper.assertValueEqual(single.get(), 1, "clicks of the single-press button"))
+                .thenSucceed();
+    }
+
+    /**
+     * Checks that a page that opens over a vanilla menu closes that menu through the vanilla close path, so the item
+     * on the cursor goes back to the player.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void openingAPageClosesTheVanillaMenu(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var other = new ChestMenu(MenuType.GENERIC_9x1, 7, player.getInventory(), new SimpleContainer(9), 1);
+        other.setCarried(new net.minecraft.world.item.ItemStack(Items.EMERALD, 5));
+        player.containerMenu = other;
+
+        AtlantisUI.open(player, AtlantisUI.createPage(PageOptions.builder().build()));
+
+        helper.startSequence()
+                .thenWaitUntil(() -> container(helper, player))
+                .thenExecute(() -> {
+                    helper.assertValueEqual(player.getInventory().countItem(Items.EMERALD), 5, "emeralds returned from the cursor");
+                    helper.assertTrue(other.getCarried().isEmpty(), "the old menu still has the cursor item");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Checks that a draggable page shows its buttons without putting them in its slots, and that they cannot be
+     * taken.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void draggableButtonsCannotBeTaken(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var page = AtlantisUI.createPage(PageOptions.builder().rows(1).draggable(true).build(), Button.builder().item(Items.DIAMOND).index(0).build());
+
+        AtlantisUI.open(player, page);
+
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(container(helper, player).getSlot(0).getItem().is(Items.DIAMOND), "the button is not shown"))
+                .thenExecute(() -> {
+                    var menu = container(helper, player);
+                    menu.clicked(0, 0, ClickType.PICKUP, player);
+                    helper.assertTrue(menu.getCarried().isEmpty(), "the button was picked up");
+                    helper.assertTrue(menu.quickMoveStack(player, 0).isEmpty(), "the button was moved");
+                    helper.assertTrue(menu.atlantisInventory().getItem(0).isEmpty(), "the button is a real item in the page");
+                    helper.assertValueEqual(player.getInventory().countItem(Items.DIAMOND), 0, "diamonds in the inventory");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Checks that a close leaves a vanilla menu open, and that a close with {@code waitForScreen} and no page closes the
+     * Atlantis page.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void closesOnlyCloseAtlantisPages(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var other = new ChestMenu(MenuType.GENERIC_9x1, 7, player.getInventory(), new SimpleContainer(9), 1);
+        player.containerMenu = other;
+
+        AtlantisUI.close(player);
+        helper.assertTrue(player.containerMenu == other, "the vanilla menu was closed");
+        player.containerMenu = player.inventoryMenu;
+        AtlantisUI.open(player, AtlantisUI.createPage(PageOptions.builder().build()));
+
+        helper.startSequence()
+                .thenWaitUntil(() -> container(helper, player))
+                .thenExecute(() -> AtlantisUI.open(player, null, true))
+                .thenWaitUntil(() -> helper.assertTrue(player.containerMenu == player.inventoryMenu, "the page is still open"))
+                .thenSucceed();
+    }
+
+    /**
+     * Checks that a page that refuses to close opens again on the same pagination page.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void aRefusedCloseKeepsThePagination(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var page = new Page() {
+            @Override
+            public void addButtons(PlayerReference player, ButtonCollector collector) {
+                for (var index = 0; index < 3; index++) {
+                    collector.collect(Button.builder().item(PagedPage.ITEMS[index]).index(0).page(index).build());
+                }
+            }
+
+            @Override
+            public boolean onClose(PlayerReference player) {
+                return false;
+            }
+        };
+        var first = new AtomicReference<AtlantisContainerMenuInternal>();
+
+        AtlantisUI.open(player, page);
+
+        helper.startSequence()
+                .thenWaitUntil(() -> unlocked(helper, player))
+                .thenExecute(() -> {
+                    first.set(container(helper, player));
+                    AtlantisUI.nextPage(player);
+                    player.closeContainer();
+                })
+                .thenWaitUntil(() -> helper.assertTrue(AtlantisUI.currentContainer(player) != null && container(helper, player) != first.get(), "the page did not open again"))
+                .thenExecute(() -> helper.assertValueEqual(AtlantisUI.currentPage(player, 0), 1, "pagination page after the refused close"))
                 .thenSucceed();
     }
 

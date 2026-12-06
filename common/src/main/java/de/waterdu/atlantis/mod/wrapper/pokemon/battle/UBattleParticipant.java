@@ -54,9 +54,24 @@ public abstract class UBattleParticipant<T> extends ModWrapper<T> {
     public abstract @Nullable Entity entity();
 
     /**
+     * Gets the Pokémon of the participant as the battle sees them. On Cobblemon these are the Pokémon themselves. On
+     * Pixelmon they are battle copies, and at the end Pixelmon copies back only the held item, health, status,
+     * friendship, level, experience, form and PP; use {@link #original()} to read or change other data, such as the
+     * nickname, the IVs and EVs or the persistent data.
+     *
      * @return the Pokémon of the participant in the battle
      */
     public abstract List<? extends UPokemon<?>> pokemon();
+
+    /**
+     * Gets the Pokémon of the participant outside the battle, for example to change data that the battle does not
+     * copy back.
+     *
+     * @return the original Pokémon of the participant, in the order of {@link #pokemon()}
+     */
+    public List<? extends UPokemon<?>> original() {
+        return this.pokemon();
+    }
 
     /**
      * Checks if the participant is a player.

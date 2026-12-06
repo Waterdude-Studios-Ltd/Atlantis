@@ -15,6 +15,7 @@ public class ButtonUpdateTask {
     private int tickrate;
     private int delay;
     private int tick = 0;
+    private long lastServerTick = Long.MIN_VALUE;
     private TriConsumer<Button, Long, ButtonUpdateTask> task;
     private final Map<Integer, Object> valueStore = new HashMap<>();
 
@@ -45,6 +46,35 @@ public class ButtonUpdateTask {
      * @param button the button of this task
      * @param tick the tick that is given to the task
      */
+    /**
+     * Runs {@link #invoke(Button, long)} at most once for each tick. Viewers that share the button share the task,
+     * so the task keeps its tick rate however many players see it.
+     *
+     * @param button the button of the task
+     * @param tick the game time of the update
+     */
+    public synchronized void invokeOnce(Button button, long tick) {
+        if (this.lastServerTick == tick) {
+            return;
+        }
+        this.lastServerTick = tick;
+        this.invoke(button, tick);
+    }
+
+    /**
+     * Copies the counter, the delay and the stored values of another task, but not its tick rate or its action.
+     *
+     * @param other the task to copy the state of
+     */
+    public synchronized void copyStateFrom(ButtonUpdateTask other) {
+        synchronized (other) {
+            this.tick = other.tick;
+            this.delay = other.delay;
+            this.valueStore.clear();
+            this.valueStore.putAll(other.valueStore);
+        }
+    }
+
     public void invoke(Button button, long tick) {
         if (this.delay > 0) {
             this.delay--;

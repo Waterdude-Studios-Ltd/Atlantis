@@ -42,16 +42,20 @@ public class PluginBridgeFactory {
     }
 
     /**
-     * Gets the cached bridge for the key, or creates and caches a new bridge for the plugin. Logs the error if the
-     * bridge cannot be created.
+     * Gets the cached bridge for the key, or creates and caches a new bridge for the plugin. A cached bridge whose
+     * plugin was reloaded or disabled is replaced. Logs the error if the bridge cannot be created.
      *
      * @param key the cache key of the bridge
      * @param plugin the name of the plugin
      * @return the bridge, or {@code null} if it cannot be created
      */
     private static @Nullable PluginBridge make(Key<PluginBridge> key, String plugin) {
-        if (BRIDGES.containsKey(key)) {
-            return BRIDGES.get(key);
+        var cached = BRIDGES.get(key);
+        if (cached != null) {
+            if (cached.isCurrent()) {
+                return cached;
+            }
+            BRIDGES.remove(key, cached);
         }
 
         try {

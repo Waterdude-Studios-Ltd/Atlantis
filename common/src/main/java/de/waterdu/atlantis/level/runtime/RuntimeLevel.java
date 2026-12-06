@@ -20,7 +20,7 @@ public final class RuntimeLevel {
     private final String owner;
     private final @Nullable String tineOwner;
     private final Instant created;
-    private final @Nullable Instant expiresAt;
+    private @Nullable Instant expiresAt;
     private volatile RuntimeLevelState state = RuntimeLevelState.PREPARING;
 
     private @Nullable Path directory;
@@ -32,6 +32,10 @@ public final class RuntimeLevel {
     private RemoveOptions removeOptions = RemoveOptions.defaults();
     private @Nullable CompletableFuture<Void> removal;
     private int drainTicks;
+    private boolean createdFolder;
+    private volatile boolean cancelled;
+    private boolean teardownRecorded;
+    private volatile @Nullable Path trashedTo;
 
     /**
      * Creates the handle in the {@link RuntimeLevelState#PREPARING} state.
@@ -100,6 +104,84 @@ public final class RuntimeLevel {
      */
     public @Nullable Instant expiresAt() {
         return this.expiresAt;
+    }
+
+    /**
+     * Replaces the time of expiry with the stored time of an earlier creation of the same persistent level, so that
+     * the expiry counts from the first creation and goes on while the server is stopped.
+     *
+     * @param expiresAt the stored time of expiry
+     */
+    void inheritExpiry(Instant expiresAt) {
+        this.expiresAt = expiresAt;
+    }
+
+    /**
+     * Checks if the creation of this persistent level made its folder, so that a failed creation deletes it.
+     *
+     * @return {@code true} if the folder did not exist before the creation
+     */
+    boolean createdFolder() {
+        return this.createdFolder;
+    }
+
+    /**
+     * Records whether the creation of this persistent level made its folder.
+     *
+     * @param createdFolder {@code true} if the folder did not exist before the creation
+     */
+    void setCreatedFolder(boolean createdFolder) {
+        this.createdFolder = createdFolder;
+    }
+
+    /**
+     * Checks if the teardown of the Tine that owns this level was recorded when its creation began.
+     *
+     * @return {@code true} if the teardown is recorded
+     */
+    boolean teardownRecorded() {
+        return this.teardownRecorded;
+    }
+
+    /**
+     * Records that the teardown of the Tine that owns this level is recorded in its context.
+     */
+    void markTeardownRecorded() {
+        this.teardownRecorded = true;
+    }
+
+    /**
+     * Cancels a creation that has not finished, for example because its Tine was torn down.
+     */
+    void cancel() {
+        this.cancelled = true;
+    }
+
+    /**
+     * Checks if the creation was cancelled.
+     *
+     * @return {@code true} if the creation was cancelled
+     */
+    boolean isCancelled() {
+        return this.cancelled;
+    }
+
+    /**
+     * Gets the folder in the trash that the files of this level were moved to when it was removed.
+     *
+     * @return the folder in the trash, or {@code null} if the files were not moved to the trash
+     */
+    public @Nullable Path trashedTo() {
+        return this.trashedTo;
+    }
+
+    /**
+     * Records the folder in the trash that the files of this level were moved to.
+     *
+     * @param trashedTo the folder in the trash, or {@code null} if the move failed
+     */
+    void setTrashedTo(@Nullable Path trashedTo) {
+        this.trashedTo = trashedTo;
     }
 
     /**

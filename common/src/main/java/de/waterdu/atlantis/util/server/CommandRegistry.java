@@ -16,11 +16,14 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.WeakHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 
@@ -46,7 +49,7 @@ public final class CommandRegistry {
      */
     public static void register(Consumer<CommandDispatcher<CommandSourceStack>> registrant) {
         var owner = TineOwnership.callerTine().orElse(null);
-        var entry = new Registrant(owner, registrant, ConcurrentHashMap.newKeySet());
+        var entry = new Registrant(owner, registrant, ConcurrentHashMap.newKeySet(), Collections.synchronizedMap(new WeakHashMap<>()));
         REGISTRANTS.add(entry);
         if (owner == null) {
             return;
@@ -71,8 +74,8 @@ public final class CommandRegistry {
     }
 
     /**
-     * Removes the registrants of the Tine and their top-level command nodes from the live dispatcher, then sends the
-     * new command tree to the online players.
+     * Removes the registrants of the Tine and every command node they added, also below existing commands, from the
+     * live dispatcher, then sends the new command tree to the online players.
      *
      * @param owner the ID of the Tine
      * @return the number of removed registrants
@@ -89,9 +92,7 @@ public final class CommandRegistry {
         }
 
         REGISTRANTS.removeAll(removed);
-        var names = new HashSet<String>();
-        removed.forEach(registrant -> names.addAll(registrant.nodes()));
-        CommandRegistry.removeFromLiveDispatcher(names);
+        CommandRegistry.removeFromLiveDispatcher(removed);
         return removed.size();
     }
 
@@ -111,7 +112,8 @@ public final class CommandRegistry {
 
     /**
      * @param owner the ID of the Tine
-     * @return the names of the top-level command nodes that the registrants of the Tine added
+     * @return the names of the command nodes that the registrants of the Tine added. A node below an existing
+     *     command is named by its path, such as {@code atlantis mytine}.
      */
     public static Set<String> nodesOwnedBy(String owner) {
         var names = new HashSet<String>();
@@ -179,56 +181,138 @@ public final class CommandRegistry {
     }
 
     /**
-     * Removes the registrant and its top-level command nodes from the live dispatcher.
+     * Removes the registrant and its command nodes from the live dispatcher.
      *
      * @param registrant the registrant
      */
     private static void remove(Registrant registrant) {
         if (REGISTRANTS.remove(registrant)) {
-            CommandRegistry.removeFromLiveDispatcher(registrant.nodes());
+            CommandRegistry.removeFromLiveDispatcher(List.of(registrant));
         }
     }
 
     /**
-     * Removes the top-level command nodes from the dispatcher of the live server and sends the new tree to the
-     * players.
+     * Runs the registrant again on the live dispatcher: the nodes that it added before are removed, then it adds its
+     * nodes again, and the players get the new tree. Use it when the commands of a registrant change, for example
+     * after the config that names them loaded. Does nothing if no server runs or the registrant is not registered.
      *
-     * @param names the names of the nodes
+     * @param registrant the registrant that {@link #register(Consumer)} got
      */
-    private static void removeFromLiveDispatcher(Collection<String> names) {
+    public static void refresh(Consumer<CommandDispatcher<CommandSourceStack>> registrant) {
         var server = CommandRegistry.server();
-        if (server == null || names.isEmpty()) {
+        if (server == null) {
             return;
         }
-
-        CommandRegistry.removeNodes(server.getCommands().getDispatcher(), names);
+        var dispatcher = server.getCommands().getDispatcher();
+        for (var entry : REGISTRANTS) {
+            if (entry.registrant() == registrant) {
+                CommandRegistry.removeEdges(dispatcher, entry);
+                CommandRegistry.run(entry, dispatcher);
+            }
+        }
         CommandRegistry.resendCommands();
     }
 
     /**
-     * Runs the registrant on the dispatcher and records the top-level nodes that it added.
+     * Removes the command nodes of the registrants from the dispatcher of the live server and sends the new tree to
+     * the players.
+     *
+     * @param registrants the registrants
+     */
+    private static void removeFromLiveDispatcher(Collection<Registrant> registrants) {
+        var server = CommandRegistry.server();
+        if (server == null || registrants.isEmpty()) {
+            return;
+        }
+        var dispatcher = server.getCommands().getDispatcher();
+        for (var registrant : registrants) {
+            CommandRegistry.removeEdges(dispatcher, registrant);
+        }
+        CommandRegistry.resendCommands();
+    }
+
+    /**
+     * Removes the command nodes that the registrant added to the dispatcher. A node is removed only if its parent
+     * still holds that same node, so a node that another mod put in its place stays.
+     *
+     * @param dispatcher the dispatcher
+     * @param registrant the registrant
+     */
+    private static void removeEdges(CommandDispatcher<CommandSourceStack> dispatcher, Registrant registrant) {
+        var edges = registrant.edges().remove(dispatcher.getRoot());
+        if (edges == null) {
+            return;
+        }
+        try {
+            for (var edge : edges) {
+                var name = edge.child().getName();
+                if (edge.parent().getChild(name) != edge.child()) {
+                    continue;
+                }
+                for (var getter : CommandRegistry.nodeMapGetters()) {
+                    @SuppressWarnings("unchecked")
+                    var map = (Map<String, ?>) getter.invoke(edge.parent());
+                    if (map.get(name) == edge.child()) {
+                        map.remove(name);
+                    }
+                }
+            }
+        } catch (Throwable e) {
+            TridentLogger.error("Cannot remove commands " + registrant.nodes() + " from the command dispatcher", e);
+        }
+    }
+
+    /**
+     * Runs the registrant on the dispatcher and records each node that it added, with its parent, also below an
+     * existing command.
      *
      * @param registrant the registrant
      * @param dispatcher the dispatcher
      */
     private static void run(Registrant registrant, CommandDispatcher<CommandSourceStack> dispatcher) {
-        var before = CommandRegistry.childNames(dispatcher);
+        var before = Collections.newSetFromMap(new IdentityHashMap<CommandNode<CommandSourceStack>, Boolean>());
+        CommandRegistry.collect(dispatcher.getRoot(), before);
         registrant.registrant().accept(dispatcher);
-        var after = CommandRegistry.childNames(dispatcher);
-        after.removeAll(before);
-        registrant.nodes().addAll(after);
+        var added = new ArrayList<NodeEdge>();
+        CommandRegistry.findAdded(dispatcher.getRoot(), "", before, added);
+        registrant.edges().computeIfAbsent(dispatcher.getRoot(), root -> new CopyOnWriteArrayList<>()).addAll(added);
+        for (var edge : added) {
+            registrant.nodes().add(edge.path());
+        }
     }
 
     /**
-     * @param dispatcher the dispatcher
-     * @return the names of the top-level nodes of the dispatcher
+     * Adds the node and all nodes below it to the set.
+     *
+     * @param node the node
+     * @param nodes the set
      */
-    private static Set<String> childNames(CommandDispatcher<CommandSourceStack> dispatcher) {
-        var names = new HashSet<String>();
-        for (var child : dispatcher.getRoot().getChildren()) {
-            names.add(child.getName());
+    private static void collect(CommandNode<CommandSourceStack> node, Set<CommandNode<CommandSourceStack>> nodes) {
+        if (nodes.add(node)) {
+            for (var child : node.getChildren()) {
+                CommandRegistry.collect(child, nodes);
+            }
         }
-        return names;
+    }
+
+    /**
+     * Finds the nodes below the node that were not there before. Only the top new node of a branch is recorded,
+     * because removing it removes the nodes below it.
+     *
+     * @param node the node to search below
+     * @param path the path of the node, empty for the root
+     * @param before the nodes that were there before
+     * @param added receives the new nodes with their parents
+     */
+    private static void findAdded(CommandNode<CommandSourceStack> node, String path, Set<CommandNode<CommandSourceStack>> before, List<NodeEdge> added) {
+        for (var child : node.getChildren()) {
+            var childPath = path.isEmpty() ? child.getName() : path + " " + child.getName();
+            if (!before.contains(child)) {
+                added.add(new NodeEdge(node, child, childPath));
+            } else {
+                CommandRegistry.findAdded(child, childPath, before, added);
+            }
+        }
     }
 
     /**
@@ -262,9 +346,15 @@ public final class CommandRegistry {
      *
      * @param owner the ID of the Tine that registered it, or {@code null} if no Tine registered it
      * @param registrant the registrant
-     * @param nodes the names of the top-level nodes that the registrant added to a dispatcher
+     * @param nodes the paths of the nodes that the registrant added to a dispatcher
+     * @param edges the nodes that the registrant added, with their parents, for each dispatcher by its root node
      */
-    private record Registrant(@Nullable String owner, Consumer<CommandDispatcher<CommandSourceStack>> registrant, Set<String> nodes) {
+    private record Registrant(
+            @Nullable String owner,
+            Consumer<CommandDispatcher<CommandSourceStack>> registrant,
+            Set<String> nodes,
+            Map<CommandNode<CommandSourceStack>, List<NodeEdge>> edges
+    ) {
 
         /**
          * @param other the other object
@@ -283,4 +373,13 @@ public final class CommandRegistry {
             return System.identityHashCode(this);
         }
     }
+
+    /**
+     * Holds a command node that a registrant added and the node it was added to.
+     *
+     * @param parent the node that holds the added node
+     * @param child the added node
+     * @param path the names of the nodes from the root to the added node, separated by spaces
+     */
+    private record NodeEdge(CommandNode<CommandSourceStack> parent, CommandNode<CommandSourceStack> child, String path) {}
 }

@@ -1,8 +1,12 @@
 package de.waterdu.atlantis.permission;
 
+import de.waterdu.atlantis.mod.wrapper.modloader.permission.UPermissionNode;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -62,6 +66,21 @@ class AtlantisPermissionGroupTest {
         assertThat(everyone.get(null)).isTrue();
         assertThat(nobody.key()).isEqualTo("atlantis.none");
         assertThat(nobody.get(null)).isFalse();
+    }
+
+    /**
+     * Checks that two groups with the same node share one node, and that the node is given to the sink once.
+     */
+    @Test
+    void groupsWithTheSameNodeShareOneNode() {
+        var admin = new AtlantisPermissionGroup("admin", "admin", DefaultPermissionUser.OP, 2, "*.admin.+");
+        var copy = new AtlantisPermissionGroup("moderator", "admin", DefaultPermissionUser.OP, 2, "*.admin.+");
+        var sunk = new ArrayList<UPermissionNode<?, Boolean>>();
+
+        var nodes = Permissions.makeNodes(List.of(admin, copy), sunk::add);
+
+        assertThat(sunk).hasSize(1);
+        assertThat(nodes.get(copy)).isSameAs(nodes.get(admin));
     }
 
     /**

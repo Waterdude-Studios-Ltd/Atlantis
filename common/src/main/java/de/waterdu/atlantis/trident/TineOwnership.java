@@ -6,6 +6,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.Collection;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -16,12 +17,14 @@ import java.util.function.Supplier;
  * Tells which Tine owns a class, and which Tine makes the current call. All Tines share one class loader on Fabric,
  * so the owner comes from the class names that the scan of each Tine found, not from the class loader.
  * Registries use {@link #callerTine()} to attribute registrations to a Tine, so that {@link TineContext} can undo
- * them on teardown.
+ * them on teardown. A class name that more than one Tine has, for example a library that two Tines shade without
+ * relocating it, belongs to no Tine.
  */
 public final class TineOwnership {
 
     private static final StackWalker WALKER = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
-    private static final Map<String, String> OWNERS = new ConcurrentHashMap<>();
+    private static final String UNOWNED = "";
+    private static final Map<String, Set<String>> OWNERS = new ConcurrentHashMap<>();
     private static final ThreadLocal<@Nullable String> CURRENT = new ThreadLocal<>();
 
     private TineOwnership() {
@@ -29,7 +32,8 @@ public final class TineOwnership {
     }
 
     /**
-     * Records the Tine as the owner of the classes. It replaces the classes that the Tine owned before.
+     * Records the Tine as an owner of the classes. It replaces the classes that the Tine had before. Other Tines that
+     * have a class with the same name keep it.
      *
      * @param tineId the ID of the Tine
      * @param classNames the binary names of the classes of the Tine
@@ -37,27 +41,40 @@ public final class TineOwnership {
     public static void register(String tineId, Collection<String> classNames) {
         TineOwnership.unregister(tineId);
         for (var name : classNames) {
-            OWNERS.put(name, tineId);
+            OWNERS.compute(name, (key, owners) -> {
+                var updated = owners == null ? new HashSet<String>() : new HashSet<>(owners);
+                updated.add(tineId);
+                return Set.copyOf(updated);
+            });
         }
     }
 
     /**
-     * Removes all classes of the Tine.
+     * Removes the Tine from the owners of all its classes. Other Tines that have a class with the same name keep it.
      *
      * @param tineId the ID of the Tine
      */
     public static void unregister(String tineId) {
-        OWNERS.values().removeIf(tineId::equals);
+        for (var name : List.copyOf(OWNERS.keySet())) {
+            OWNERS.computeIfPresent(name, (key, owners) -> {
+                if (!owners.contains(tineId)) {
+                    return owners;
+                }
+                var updated = new HashSet<>(owners);
+                updated.remove(tineId);
+                return updated.isEmpty() ? null : Set.copyOf(updated);
+            });
+        }
     }
 
     /**
      * @param tineId the ID of the Tine
-     * @return the binary names of the classes that the Tine owns
+     * @return the binary names of the classes that the Tine has, including names that other Tines have too
      */
     public static Set<String> classesOf(String tineId) {
         var classes = new HashSet<String>();
-        OWNERS.forEach((name, owner) -> {
-            if (owner.equals(tineId)) {
+        OWNERS.forEach((name, owners) -> {
+            if (owners.contains(tineId)) {
                 classes.add(name);
             }
         });
@@ -86,28 +103,27 @@ public final class TineOwnership {
 
     /**
      * Finds the Tine that owns the class with the name. Nested, anonymous, lambda and hidden classes belong to the
-     * Tine of their outermost class.
+     * Tine of their outermost class. A name that more than one Tine has belongs to no Tine.
      *
      * @param className the binary name of the class
-     * @return the ID of the owning Tine, or an empty optional if no Tine owns the class
+     * @return the ID of the owning Tine, or an empty optional if no Tine or more than one Tine has the class
      */
     public static Optional<String> ownerOf(String className) {
         if (OWNERS.isEmpty()) {
             return Optional.empty();
         }
 
-        var owner = OWNERS.get(className);
-        if (owner != null) {
-            return Optional.of(owner);
+        var owners = OWNERS.get(className);
+        if (owners == null) {
+            var hidden = className.indexOf('/');
+            var name = hidden < 0 ? className : className.substring(0, hidden);
+            var nested = name.indexOf('$');
+            if (nested > 0) {
+                name = name.substring(0, nested);
+            }
+            owners = OWNERS.get(name);
         }
-
-        var hidden = className.indexOf('/');
-        var name = hidden < 0 ? className : className.substring(0, hidden);
-        var nested = name.indexOf('$');
-        if (nested > 0) {
-            name = name.substring(0, nested);
-        }
-        return Optional.ofNullable(OWNERS.get(name));
+        return owners != null && owners.size() == 1 ? Optional.of(owners.iterator().next()) : Optional.empty();
     }
 
     /**
@@ -122,14 +138,15 @@ public final class TineOwnership {
 
     /**
      * Finds the Tine that makes the current call. A Tine that {@link #runAs(String, Supplier)} sets for this thread
-     * comes first. Otherwise, this is the Tine that owns the first class on the stack that a Tine owns.
+     * comes first, and inside {@link #runUnowned(Supplier)} there is none. Otherwise, this is the Tine that owns the
+     * first class on the stack that exactly one Tine owns.
      *
      * @return the ID of the calling Tine, or an empty optional if no Tine is on the stack
      */
     public static Optional<String> callerTine() {
         var current = CURRENT.get();
         if (current != null) {
-            return Optional.of(current);
+            return current.equals(UNOWNED) ? Optional.empty() : Optional.of(current);
         }
 
         if (OWNERS.isEmpty()) {
@@ -163,6 +180,31 @@ public final class TineOwnership {
                 CURRENT.set(previous);
             }
         }
+    }
+
+    /**
+     * Runs the task with no Tine as the caller of this thread, so that the registrations that the task makes belong
+     * to no Tine, even if a Tine is on the stack. Use it for registrations that Atlantis makes for itself while a
+     * Tine calls it.
+     *
+     * @param task the task to run
+     * @param <T> the type of the result
+     * @return the result of the task
+     */
+    public static <T> T runUnowned(Supplier<T> task) {
+        return TineOwnership.runAs(UNOWNED, task);
+    }
+
+    /**
+     * Runs the task with no Tine as the caller of this thread. See {@link #runUnowned(Supplier)}.
+     *
+     * @param task the task to run
+     */
+    public static void runUnowned(Runnable task) {
+        TineOwnership.runUnowned(() -> {
+            task.run();
+            return null;
+        });
     }
 
     /**

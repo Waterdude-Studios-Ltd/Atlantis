@@ -204,7 +204,8 @@ public class Occasion extends EventHandler<Occasion> {
     }
 
     /**
-     * Inserts the moment at the index. The moments after it move up by one, and their ordinals change to match.
+     * Inserts the moment at the index. The moments after it move up by one, and their ordinals change to match. If the
+     * occasion runs and the index is at or before the current moment, the current moment stays the same moment.
      *
      * @param index the position of the moment in the sequence
      * @param moment the moment to add
@@ -212,6 +213,12 @@ public class Occasion extends EventHandler<Occasion> {
      */
     public Moment addMoment(int index, Moment moment) {
         this.moments.add(index, moment);
+        var current = this.currentMoment.get();
+        if (current > 0 || this.tick.get() > 0) {
+            if (index <= current && current < this.moments.size() - 1) {
+                this.currentMoment.incrementAndGet();
+            }
+        }
         for (var i = index; i < this.moments.size(); i++) {
             var later = this.moments.get(i);
             this.momentMap.put(later.uuid(), Pair.of(i, later));
@@ -344,7 +351,8 @@ public class Occasion extends EventHandler<Occasion> {
     }
 
     /**
-     * Ends the current moment and starts the moment at the index.
+     * Ends the current moment and starts the moment at the index. Both moments are reset, so the new moment starts with
+     * a tick count of 0 and shows its boss bars again.
      *
      * @return {@code false} when the index is out of range. Then nothing changes.
      */
@@ -356,14 +364,14 @@ public class Occasion extends EventHandler<Occasion> {
         var prevMoment = this.currentMoment();
         if (prevMoment != null) {
             prevMoment.onEnd.get().accept(prevMoment);
-            prevMoment.updateBossBar(ServerBossEvent::removeAllPlayers);
-            this.forEachMember(member -> prevMoment.updateIndividualBossBar(member, ServerBossEvent::removeAllPlayers));
+            prevMoment.reset();
         }
 
         this.currentMoment.set(index);
 
         var nextMoment = this.currentMoment();
         if (nextMoment != null) {
+            nextMoment.reset();
             nextMoment.onStart.get().accept(nextMoment);
         }
 
@@ -434,10 +442,10 @@ public class Occasion extends EventHandler<Occasion> {
     private void removePlayer(@Nullable Moment moment, PlayerReference player) {
         this.memberSet.remove(player);
         this.logouts.remove(player);
-        OccasionManager.removePlayer(player);
+        OccasionManager.removePlayer(player, this);
         var recovery = this.recoveryPosition(player);
         if (player.entity().isPresent()) {
-            recovery.teleport(player);
+            OccasionRecovery.restore(player, -1, recovery);
         } else {
             OccasionRecovery.add(player, -1, recovery);
         }

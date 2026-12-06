@@ -40,6 +40,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerConfigurationPacketListenerImpl;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.util.valueproviders.ConstantInt;
+import net.minecraft.util.valueproviders.UniformInt;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.Biomes;
@@ -288,6 +289,63 @@ public final class RuntimeLevelGameTest {
                         helper.assertTrue(server.getLevel(spec.key()) == null, spec.key() + " was added");
                         helper.assertFalse(RuntimeLevels.isRuntime(spec.key()), spec.key() + " is still recorded");
                     }
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Checks that a structure grid level places its structure in a grid chunk, and that an offset of 0 is refused.
+     * The GameTest world does not generate structures, so the test calls the structure step of the generator itself.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void aStructureGridPlacesItsStructure(GameTestHelper helper) {
+        var spec = RuntimeLevelSpec.builder(AtlantisGameTests.NAMESPACE, "rt_grid_" + UUID.randomUUID().toString().substring(0, 8))
+                .generator(AtlantisLevelRegistry.VOID_STRUCTURE_GRID_CHUNK_GENERATOR, "4", "minecraft:igloo").build();
+        var zero = RuntimeLevelSpec.builder(AtlantisGameTests.NAMESPACE, "rt_grid_zero_" + UUID.randomUUID().toString().substring(0, 8))
+                .generator(AtlantisLevelRegistry.VOID_STRUCTURE_GRID_CHUNK_GENERATOR, "0", "minecraft:igloo").build();
+        var created = RuntimeLevels.create(spec);
+        var refused = RuntimeLevels.create(zero);
+        var removed = new AtomicReference<CompletableFuture<Void>>();
+
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(created.isDone() && refused.isDone(), "not done"))
+                .thenExecute(() -> {
+                    helper.assertTrue(failure(helper, refused) == RuntimeLevelException.Reason.GENERATOR_FAILED, "offset 0 not refused");
+                    var level = result(helper, created).level();
+                    var igloo = level.registryAccess().registryOrThrow(Registries.STRUCTURE).get(ResourceLocation.withDefaultNamespace("igloo"));
+                    var chunk = level.getChunk(0, 0);
+                    var chunks = level.getChunkSource();
+                    chunks.getGenerator().createStructures(level.registryAccess(), chunks.getGeneratorState(), level.structureManager(), chunk, level.getStructureManager());
+                    var start = chunk.getStartForStructure(igloo);
+                    helper.assertTrue(start != null && start.isValid(), "no igloo start in the grid chunk");
+                    removed.set(RuntimeLevels.remove(spec.key()));
+                })
+                .thenWaitUntil(() -> helper.assertTrue(removed.get() != null && removed.get().isDone(), "not removed"))
+                .thenSucceed();
+    }
+
+    /**
+     * Checks that a level key or a copy source with a {@code ..} part is refused, so that no folder outside the
+     * dimensions folder is used.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void refusesKeysThatLeaveTheirFolder(GameTestHelper helper) {
+        var server = helper.getLevel().getServer();
+        var escaping = RuntimeLevelSpec.builder(AtlantisGameTests.NAMESPACE, "rt_escape/../../..").generator(AtlantisLevelRegistry.SUPERFLAT_CHUNK_GENERATOR).storage(StorageMode.PERSISTENT).build();
+        var escapingSource = spec("escaping_source").copyOf(ResourceKey.create(Registries.DIMENSION, ResourceLocation.fromNamespaceAndPath(AtlantisGameTests.NAMESPACE, "../.."))).build();
+        var key = RuntimeLevels.create(escaping);
+        var source = RuntimeLevels.create(escapingSource);
+
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(key.isDone() && source.isDone(), "not done"))
+                .thenExecute(() -> {
+                    helper.assertTrue(failure(helper, key) == RuntimeLevelException.Reason.INVALID_SPEC, "key with .. not refused");
+                    helper.assertTrue(failure(helper, source) == RuntimeLevelException.Reason.INVALID_SPEC, "copy source with .. not refused");
+                    helper.assertTrue(server.getLevel(escaping.key()) == null, "level with .. was added");
                 })
                 .thenSucceed();
     }
@@ -725,10 +783,16 @@ public final class RuntimeLevelGameTest {
             helper.startSequence()
                     .thenWaitUntil(() -> helper.assertTrue(created.isDone(), "copy not created"))
                     .thenExecute(() -> {
-                        var level = result(helper, created).level();
+                        var runtime = result(helper, created);
+                        var level = runtime.level();
                         helper.assertTrue(level.getBlockState(new BlockPos(1, -59, 1)).is(Blocks.GOLD_BLOCK), "copied block missing");
                         helper.assertTrue(level.getBlockState(new BlockPos(1, -62, 1)).is(Blocks.STONE), "copied floor missing");
                         helper.assertTrue(level.getBlockState(new BlockPos(1600, -62, 1600)).isAir(), "chunk outside the copy is not void");
+                        try (var siblings = Files.list(runtime.directory().getParent())) {
+                            helper.assertTrue(siblings.noneMatch(path -> path.getFileName().toString().contains(".staging-")), "staging folder next to the level");
+                        } catch (IOException e) {
+                            throw new IllegalStateException(e);
+                        }
                         removed.set(RuntimeLevels.remove(spec.key()));
                     })
                     .thenWaitUntil(() -> helper.assertTrue(removed.get() != null && removed.get().isDone(), "copy not removed"))
@@ -1047,7 +1111,7 @@ public final class RuntimeLevelGameTest {
      * @return the dimension type
      */
     private static DimensionType testDimensionType() {
-        return new DimensionType(OptionalLong.of(18000L), false, false, false, false, 1.0, true, false, -32, 288, 288, BlockTags.INFINIBURN_OVERWORLD, BuiltinDimensionTypes.OVERWORLD_EFFECTS, 0.25F, new DimensionType.MonsterSettings(false, false, ConstantInt.ZERO, 0));
+        return new DimensionType(OptionalLong.of(18000L), false, false, false, false, 1.0, true, false, -32, 288, 288, BlockTags.INFINIBURN_OVERWORLD, BuiltinDimensionTypes.OVERWORLD_EFFECTS, 0.25F, new DimensionType.MonsterSettings(false, false, UniformInt.of(0, 7), 0));
     }
 
     /**

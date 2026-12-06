@@ -4,7 +4,6 @@ import de.waterdu.atlantis.mod.plugin.PluginBridge;
 import de.waterdu.atlantis.mod.plugin.PluginBridgeFactory;
 import de.waterdu.atlantis.mod.proxy.delegate.EconomyDelegate;
 import de.waterdu.atlantis.util.entity.PlayerReference;
-import de.waterdu.atlantis.util.java.interfaces.Lazy;
 import de.waterdu.atlantis.util.server.ServerUtils;
 import org.bukkit.Bukkit;
 import org.bukkit.OfflinePlayer;
@@ -22,8 +21,6 @@ import java.util.function.Function;
 public class VaultProxy implements EconomyDelegate<OfflinePlayer> {
 
     public static final String VAULT = "Vault";
-    private static final Lazy<PluginBridge> BRIDGE = Lazy.concurrentOf(() -> PluginBridgeFactory.make(VAULT));
-    private static final Lazy<Economy> ECONOMY = Lazy.concurrentOf(Economy::find);
 
     private static final String VAULT_ECONOMY_CLASSPATH = "net.milkbowl.vault.economy.Economy";
     private static final String VAULT_ECONOMY_RESPONSE_CLASSPATH = "net.milkbowl.vault.economy.EconomyResponse";
@@ -123,7 +120,7 @@ public class VaultProxy implements EconomyDelegate<OfflinePlayer> {
             return CompletableFuture.failedFuture(new IllegalStateException("Vault economy used without a running server"));
         }
         Executor executor = server.isSameThread() ? Runnable::run : server;
-        return CompletableFuture.supplyAsync(() -> action.apply(ECONOMY.get()), executor);
+        return CompletableFuture.supplyAsync(() -> action.apply(Economy.find()), executor);
     }
 
     /**
@@ -146,7 +143,7 @@ public class VaultProxy implements EconomyDelegate<OfflinePlayer> {
             if (!Bukkit.getPluginManager().isPluginEnabled(VAULT)) {
                 throw new IllegalStateException("Vault is not enabled");
             }
-            var bridge = BRIDGE.get();
+            var bridge = PluginBridgeFactory.make(VAULT);
             if (bridge == null) {
                 throw new IllegalStateException("Bridge is not initialized");
             }

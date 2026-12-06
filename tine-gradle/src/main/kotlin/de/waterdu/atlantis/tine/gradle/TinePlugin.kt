@@ -46,13 +46,16 @@ import java.util.jar.JarFile
  *
  * The `tine { updates { } }` extension configures the Tine's update JSON. `generateUpdateJson` writes it to
  * `build/tine/updates/<id>.json`, and `uploadUpdateJson` uploads it over SFTP. The upload reads the Gradle properties
- * `tine.updates.sftp.host`, `.port`, `.user`, `.password` and `.path`, which fall back to `waterdude.sftp.host`,
- * `.port`, `.user`, `.password` and `waterdude.sftp.updatesPath`.
+ * `tine.updates.sftp.host`, `.port`, `.user`, `.password` and `.path`. Each one falls back to the `waterdude.sftp.*`
+ * property of the same name (`waterdude.sftp.updatesPath` for the path), if it is set, for example in
+ * `~/.gradle/gradle.properties`. Without a path, the upload fails. `-PnewUpdateJson` starts a new update JSON when the
+ * URL is not set or the file does not exist yet.
  *
  * The `tine { hotswap { } }` extension configures hotswap for the Tine Server run. By default, the run loads Atlantis'
- * agent with `-javaagent`, turns on Mixin's hotswap mode and Trident's hotswap, reload and file watcher, and turns on
- * RCON. With `jbr = true`, the Gradle run uses a JetBrains Runtime with enhanced class redefinition. `tineReload`
- * compiles the Tine and sends `atlantis trident reload <id>` to the running server over RCON.
+ * agent with `-javaagent`, turns on Trident's hotswap, reload and file watcher, and turns on RCON. It does not turn on
+ * Mixin's own hotswap mode, because that mode does not work with Trident's reload. With `jbr = true`, the Gradle run
+ * uses a JetBrains Runtime with enhanced class redefinition. `tineReload` compiles the Tine, sends
+ * `atlantis trident reload <id>` to the running server over RCON and waits for the result.
  */
 class TinePlugin : Plugin<Project> {
 
@@ -154,7 +157,8 @@ class TinePlugin : Plugin<Project> {
     }
 
     /**
-     * Adds the Tine Server and Tine Client runs and the `tineReload` task.
+     * Adds the Tine Server and Tine Client runs and the `tineReload` task. The Tine Server run gets the Tine's output
+     * folders after evaluation, so that folders that other plugins add later, such as Kotlin's, are included.
      *
      * @param loom the Loom extension of the project
      * @param versions the versions that the Tine builds against
@@ -217,7 +221,6 @@ class TinePlugin : Plugin<Project> {
             source(tineRun)
             runDir(SERVER_RUN_DIR)
             ideConfigGenerated(true)
-            vmArg("-D$DEV_PROPERTY=${tinePaths.get()}")
             programArg("nogui")
         }
 
@@ -233,6 +236,9 @@ class TinePlugin : Plugin<Project> {
         }
 
         afterEvaluate {
+            loom.runs.named("server") {
+                vmArg("-D$DEV_PROPERTY=${tinePaths.get()}")
+            }
             configureHotswap(loom, versions, hotswap, tineRun)
         }
     }
@@ -326,6 +332,7 @@ class TinePlugin : Plugin<Project> {
             recommended.set(settings.recommended)
             minecraft.set(settings.minecraft)
             force.set(flag("force"))
+            newFile.set(flag("newUpdateJson"))
             outputDirectory.set(layout.buildDirectory.dir(UPDATES_DIR))
         }
 
@@ -334,6 +341,7 @@ class TinePlugin : Plugin<Project> {
             description = "Uploads the Tine's update JSON over SFTP."
             updates.set(generate.flatMap { it.outputDirectory })
             remotePath.set(sftp("path", "updatesPath"))
+            force.set(flag("force"))
             host.set(sftp("host"))
             port.set(sftp("port").orElse("22").map(String::toInt))
             user.set(sftp("user"))

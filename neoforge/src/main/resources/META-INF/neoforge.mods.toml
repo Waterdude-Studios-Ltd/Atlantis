@@ -23,13 +23,13 @@ config = "${modId}.neoforge.mixins.json"
 [[dependencies.${modId}]]
 modId = "neoforge"
 type = "required"
-versionRange = "*"
+versionRange = "${neoForgeVersionRange}"
 ordering = "NONE"
 side = "BOTH"
 
 [[dependencies.${modId}]]
 modId = "minecraft"
 type = "required"
-versionRange = "[${minMinecraftVersion},)"
+versionRange = "${minecraftVersionRange}"
 ordering = "NONE"
 side = "BOTH"

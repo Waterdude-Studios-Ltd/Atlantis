@@ -87,4 +87,17 @@ class RandomUtilsTest {
         }
         assertThat(sawAboveInt).isTrue();
     }
+
+    /**
+     * Checks that the widest ranges of ints and longs do not overflow.
+     */
+    @Test
+    void theWidestRangesWork() {
+        for (var i = 0; i < SAMPLES; i++) {
+            assertThat(RandomUtils.getBetween(0, Integer.MAX_VALUE)).isNotNegative();
+            assertThat(RandomUtils.getBetween(Integer.MIN_VALUE, Integer.MAX_VALUE)).isBetween(Integer.MIN_VALUE, Integer.MAX_VALUE);
+            assertThat(RandomUtils.getBetween(0L, Long.MAX_VALUE)).isNotNegative();
+            RandomUtils.getBetween(Long.MIN_VALUE, Long.MAX_VALUE);
+        }
+    }
 }

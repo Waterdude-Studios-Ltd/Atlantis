@@ -6,6 +6,7 @@ import de.waterdu.atlantis.mod.proxy.delegate.ModLoaderDelegate;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEventBus;
 import de.waterdu.atlantis.mod.wrapper.modloader.permission.UPermissionNode;
 import de.waterdu.atlantis.permission.Permissions;
+import de.waterdu.atlantis.util.bootstrap.AnnotationScanner;
 import de.waterdu.atlantis.util.server.CommandRegistry;
 import io.github.classgraph.ClassGraph;
 import net.fabricmc.api.EnvType;
@@ -17,7 +18,6 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerWorldEvents;
 import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.loader.api.metadata.ModOrigin;
 import net.minecraft.core.BlockPos;
@@ -47,11 +47,13 @@ import java.util.function.Predicate;
  */
 public class FabricProxy extends FabricTridentHost implements ModLoaderDelegate {
 
+    private static final String LOOM_GENERATED = "fabric-loom:generated";
+
     private volatile @Nullable MinecraftServer server;
 
     /**
      * Registers the command, server lifecycle, tick and player listeners, runs the default setup, then runs
-     * {@code init} directly.
+     * {@code init} directly. The login and logout hooks run from {@code MixinFabricPlayerList}.
      */
     @Override
     public void setup() {
@@ -72,8 +74,6 @@ public class FabricProxy extends FabricTridentHost implements ModLoaderDelegate 
         ServerTickEvents.START_SERVER_TICK.register(this::onServerTickPre);
         ServerTickEvents.END_SERVER_TICK.register(this::onServerTickPost);
 
-        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> this.onPlayerLogin(handler.player));
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> this.onPlayerLogout(handler.player));
         ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> this.onPlayerRespawn(newPlayer));
         ServerEntityWorldChangeEvents.AFTER_PLAYER_CHANGE_WORLD.register((player, origin, destination) -> this.onPlayerChangeDimension(player));
 
@@ -128,8 +128,10 @@ public class FabricProxy extends FabricTridentHost implements ModLoaderDelegate 
     }
 
     /**
-     * Scans the paths of each mod that is not built in with ClassGraph, because a plain classpath scan does not see
-     * mods that Knot loads. Minecraft, Mojang and Fabric packages are not scanned.
+     * Scans the paths of each mod that is not built in, because a plain classpath scan does not see mods that Knot
+     * loads. Mods on the default file system are scanned with ClassGraph. Mods nested in another jar have roots in a
+     * zip file system, which ClassGraph cannot read, so {@link AnnotationScanner} reads them. Libraries that Loom
+     * wraps as nested mods are skipped. Minecraft, Mojang and Fabric packages are not scanned.
      *
      * @param annotations the annotations to find
      * @return the binary names of the annotated classes, keyed by annotation. Each annotation has an entry, which can
@@ -138,13 +140,16 @@ public class FabricProxy extends FabricTridentHost implements ModLoaderDelegate 
     @Override
     public Map<Class<? extends Annotation>, List<String>> scanAnnotatedClasses(Collection<Class<? extends Annotation>> annotations) {
         var paths = new LinkedHashSet<Path>();
+        var nestedRoots = new LinkedHashSet<Path>();
         for (var mod : FabricLoader.getInstance().getAllMods()) {
-            if (FabricTridentHost.isBuiltin(mod)) {
+            if (FabricTridentHost.isBuiltin(mod) || mod.getMetadata().containsCustomValue(LOOM_GENERATED)) {
                 continue;
             }
             for (var root : mod.getRootPaths()) {
                 if (root.getFileSystem() == FileSystems.getDefault()) {
                     paths.add(root);
+                } else {
+                    nestedRoots.add(root);
                 }
             }
             if (mod.getOrigin().getKind() == ModOrigin.Kind.PATH) {
@@ -163,6 +168,16 @@ public class FabricProxy extends FabricTridentHost implements ModLoaderDelegate 
             for (var annotation : annotations) {
                 classes.put(annotation, new ArrayList<>(scan.getClassesWithAnnotation(annotation.getName()).getNames()));
             }
+        }
+        if (!nestedRoots.isEmpty()) {
+            AnnotationScanner.scan(nestedRoots, annotations).forEach((annotation, names) -> {
+                var found = classes.computeIfAbsent(annotation, __ -> new ArrayList<>());
+                for (var name : names) {
+                    if (!found.contains(name)) {
+                        found.add(name);
+                    }
+                }
+            });
         }
         return classes;
     }

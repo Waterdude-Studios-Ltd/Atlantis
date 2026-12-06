@@ -3,10 +3,13 @@ package de.waterdu.atlantis.trident;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.TestModLoader;
+import net.minecraft.server.MinecraftServer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mockito;
 
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -40,6 +43,9 @@ public class TineReloaderTest {
                 @Tine.Barb
                 static void barb() {
                     TineReloaderTest.CALLS.add("%1$s.barb");
+                    if (Boolean.getBoolean("atlantis.test.fail.%1$s")) {
+                        throw new IllegalStateException("broken");
+                    }
                     Mods.modLoader().event(UEvent.SERVER_TICK_POST).listen(payload -> InteractionResult.PASS);
                 }
 
@@ -194,6 +200,91 @@ public class TineReloaderTest {
         } finally {
             System.clearProperty("atlantis.trident.hotswap.enabled");
         }
+    }
+
+    /**
+     * Checks that a Tine whose dependency failed to set up stays torn down, and that it keeps its persisted state for
+     * the setup after the dependency works again.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void aFailedDependencyBlocksItsDependentAndKeepsItsState(TestModLoader loader) throws Exception {
+        var classes = TridentTest.compile(Map.of("a.Main", MAIN.formatted("a"), "b.Main", MAIN.formatted("b")));
+        TridentTest.jar(loader, "a.jar", """
+                {"id": "a", "version": "1.0.0", "reloadable": true}
+                """, only(classes, "a/"));
+        TridentTest.jar(loader, "b.jar", """
+                {"id": "b", "version": "1.0.0", "reloadable": true, "depends": {"a": "*"}}
+                """, only(classes, "b/"));
+        TridentTest.bootstrap(loader);
+        CALLS.clear();
+
+        System.setProperty("atlantis.test.fail.a", "true");
+        try {
+            var failed = TineReloader.reinit("a", false).get(30, TimeUnit.SECONDS);
+            assertThat(failed.success()).isFalse();
+            assertThat(TineReloader.state("b")).isEqualTo(TineReloader.State.FAILED);
+            assertThat(CALLS).doesNotContain("b.barb");
+        } finally {
+            System.clearProperty("atlantis.test.fail.a");
+        }
+        CALLS.clear();
+
+        var fixed = TineReloader.reinit("a", false).get(30, TimeUnit.SECONDS);
+
+        assertThat(fixed.success()).as(String.join("\n", fixed.messages())).isTrue();
+        assertThat(CALLS).containsSubsequence("a.barb", "b.barb", "b.restore:b.state");
+    }
+
+    /**
+     * Checks that a hotswap finds the jar of a Tine after it was replaced by a jar with another file name.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void aHotswapFindsARenamedJar(TestModLoader loader) throws Exception {
+        var classes = TridentTest.compile(Map.of("a.Main", MAIN.formatted("a")));
+        var json = """
+                {"id": "a", "version": "1.0.0", "reloadable": true}
+                """;
+        var old = TridentTest.jar(loader, "a-1.0.jar", json, classes);
+        TridentTest.bootstrap(loader);
+        Files.move(old, old.resolveSibling("a-1.1.jar"));
+
+        System.setProperty("atlantis.trident.hotswap.enabled", "true");
+        try {
+            var result = TineReloader.hotswap("a").get(30, TimeUnit.SECONDS);
+
+            assertThat(result.success()).as(String.join("\n", result.messages())).isTrue();
+        } finally {
+            System.clearProperty("atlantis.trident.hotswap.enabled");
+        }
+    }
+
+    /**
+     * Checks that a change whose server-thread step never runs fails when the server stops, so that later changes do
+     * not wait on it.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void aStepThatNeverRunsFailsWhenTheServerStops(TestModLoader loader) throws Exception {
+        TridentTest.jar(loader, "a.jar", """
+                {"id": "a", "version": "1.0.0", "reloadable": true}
+                """, TridentTest.compile(Map.of("a.Main", MAIN.formatted("a"))));
+        TridentTest.bootstrap(loader);
+        loader.server(Mockito.mock(MinecraftServer.class));
+
+        var pending = TineReloader.reinit("a", false);
+        Thread.sleep(200);
+        assertThat(pending).isNotDone();
+
+        TineReloader.onServerStopped();
+
+        var result = pending.get(30, TimeUnit.SECONDS);
+        assertThat(result.success()).isFalse();
+        assertThat(result.messages().getLast()).contains("server stopped");
     }
 
     /**

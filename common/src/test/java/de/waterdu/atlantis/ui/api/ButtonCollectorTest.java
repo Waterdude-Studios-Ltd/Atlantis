@@ -47,4 +47,23 @@ class ButtonCollectorTest {
 
         assertThat(collector.gather()).containsExactlyInAnyOrderElementsOf(expected);
     }
+
+    /**
+     * Checks that a supplier that throws does not stop the later suppliers of the collector, and that
+     * {@link ButtonCollector#gather()} returns.
+     */
+    @Test
+    void aThrowingSupplierDoesNotStopTheOthers() {
+        var collector = ButtonCollector.of(button -> {});
+        collector.collectLater(() -> {
+            throw new IllegalStateException("expected by the test");
+        });
+        var later = Button.builder().index(1).build();
+        collector.collectLater(() -> later);
+        collector.collectLater(() -> later);
+
+        collector.unlock();
+
+        assertThat(collector.gather()).containsExactly(later);
+    }
 }

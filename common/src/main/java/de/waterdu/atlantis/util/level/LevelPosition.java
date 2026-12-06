@@ -233,6 +233,17 @@ public class LevelPosition {
     }
 
     /**
+     * Teleports the player to this position and rotation in the level, and tells if it did.
+     *
+     * @param reference the player
+     * @return {@code true} if the player is online and was teleported, {@code false} if the player is offline or the
+     *     level is not loaded
+     */
+    public boolean tryTeleport(PlayerReference reference) {
+        return reference != null && reference.entity().map(entity -> this.position.tryTeleport(entity, this.level.get(), false)).orElse(false);
+    }
+
+    /**
      * Gets the hash code of the level and the position.
      *
      * @return the hash code

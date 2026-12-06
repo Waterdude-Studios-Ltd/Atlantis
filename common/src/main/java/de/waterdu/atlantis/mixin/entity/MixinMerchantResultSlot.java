@@ -77,22 +77,30 @@ public abstract class MixinMerchantResultSlot {
     }
 
     /**
-     * Undoes a cancelled trade. If the taken stack is not empty, sets its count to {@code 0}. If not, removes the
-     * result from the inventory of the player and updates the slots on the next tick.
+     * Undoes a cancelled trade. A stack on the cursor loses its items. For a shift click, the stack is what stayed in
+     * the result slot, so exactly the part that moved into the inventory is removed from the inventory. Then the
+     * slots are updated on the next tick.
      *
      * @param player the player who traded
-     * @param stack the taken stack
+     * @param stack the taken stack, or the part of it that stayed in the result slot after a shift click
      * @param offer the active offer
      */
     @Unique
     private void atlantis$returnResult(Player player, ItemStack stack, MerchantOffer offer) {
-        if (!stack.isEmpty()) {
+        var result = offer.getResult();
+        int moved;
+        if (stack.isEmpty()) {
+            moved = result.getCount();
+        } else if (stack == this.slots.getItem(RESULT_SLOT)) {
+            moved = result.getCount() - stack.getCount();
+        } else {
             stack.setCount(0);
             this.slots.updateSellItem();
             return;
         }
-        var result = offer.getResult();
-        player.getInventory().clearOrCountMatchingItems(it -> ItemStack.isSameItemSameComponents(it, result), result.getCount(), player.inventoryMenu.getCraftSlots());
+        if (moved > 0) {
+            player.getInventory().clearOrCountMatchingItems(it -> ItemStack.isSameItemSameComponents(it, result), moved, player.inventoryMenu.getCraftSlots());
+        }
         this.slots.setItem(RESULT_SLOT, ItemStack.EMPTY);
         var server = player.getServer();
         if (server != null) {

@@ -53,7 +53,8 @@ public final class UpdateChecker {
 
     /**
      * Registers a mod for an update check. If the checks have started, the check of the mod starts at once. A mod
-     * that is already registered keeps its first registration. This method touches no Minecraft classes.
+     * that is registered again with another version or URL, for example a Tine after a reload, replaces its
+     * registration, and its earlier result is dropped. This method touches no Minecraft classes.
      *
      * @param modId the ID of the mod
      * @param version the installed version of the mod
@@ -62,13 +63,27 @@ public final class UpdateChecker {
      */
     public static Supplier<VersionCheck> track(String modId, String version, @Nullable String url) {
         var target = new Target(modId, version, url == null || url.isBlank() ? null : url);
-        if (UpdateChecker.TARGETS.putIfAbsent(modId, target) == null) {
+        var previous = UpdateChecker.TARGETS.put(modId, target);
+        if (!target.equals(previous)) {
+            if (previous != null) {
+                UpdateChecker.RESULTS.remove(modId);
+            }
             var current = UpdateChecker.context;
             if (current != null) {
                 UpdateChecker.check(current, target);
             }
         }
         return () -> UpdateChecker.result(modId);
+    }
+
+    /**
+     * Forgets a mod and the result of its check, for example a Tine that unloads.
+     *
+     * @param modId the ID of the mod
+     */
+    public static void forget(String modId) {
+        UpdateChecker.TARGETS.remove(modId);
+        UpdateChecker.RESULTS.remove(modId);
     }
 
     /**

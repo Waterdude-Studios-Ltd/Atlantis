@@ -337,8 +337,9 @@ public record TineDiff(Set<String> added, Set<String> removed, Map<String, Class
     }
 
     /**
-     * Lists the differences that a stock JVM refuses on redefinition: superclass, interfaces, class modifiers, nest
-     * attributes, permitted subclasses, record components, and the fields and methods with their modifiers.
+     * Lists the differences that a stock JVM refuses on redefinition: superclass, interfaces and their order, class
+     * modifiers, nest attributes, permitted subclasses, record components with their generic signatures, the fields
+     * with their modifiers and order, and the methods with their modifiers.
      *
      * @param oldNode the old class
      * @param newNode the new class
@@ -361,6 +362,11 @@ public record TineDiff(Set<String> added, Set<String> removed, Map<String, Class
             if (!newInterfaces.contains(name)) {
                 differences.add("removed interface " + name);
             }
+        }
+        var oldInterfaceOrder = Objects.requireNonNullElse(oldNode.interfaces, List.<String>of());
+        var newInterfaceOrder = Objects.requireNonNullElse(newNode.interfaces, List.<String>of());
+        if (oldInterfaces.equals(newInterfaces) && !oldInterfaceOrder.equals(newInterfaceOrder)) {
+            differences.add("reordered interfaces: " + oldInterfaceOrder + " -> " + newInterfaceOrder);
         }
 
         var oldAccess = oldNode.access & ~IGNORED_ACCESS;
@@ -407,6 +413,11 @@ public record TineDiff(Set<String> added, Set<String> removed, Map<String, Class
             if (!newFields.containsKey(entry.getKey())) {
                 differences.add("removed field " + entry.getValue().name + " " + entry.getValue().desc);
             }
+        }
+        var oldFieldOrder = oldFields.keySet().stream().filter(newFields::containsKey).toList();
+        var newFieldOrder = newFields.keySet().stream().filter(oldFields::containsKey).toList();
+        if (!oldFieldOrder.equals(newFieldOrder)) {
+            differences.add("reordered fields: " + oldFieldOrder + " -> " + newFieldOrder);
         }
 
         var oldMethods = TineDiff.methods(oldNode);
@@ -456,7 +467,7 @@ public record TineDiff(Set<String> added, Set<String> removed, Map<String, Class
 
     /**
      * @param node the class node
-     * @return the record components of the class as name and descriptor, in declaration order
+     * @return the record components of the class as name, descriptor and generic signature, in declaration order
      */
     private static List<String> recordComponents(ClassNode node) {
         if (node.recordComponents == null) {
@@ -467,10 +478,10 @@ public record TineDiff(Set<String> added, Set<String> removed, Map<String, Class
 
     /**
      * @param component the record component
-     * @return the name and descriptor of the component
+     * @return the name, descriptor and generic signature of the component
      */
     private static String recordComponent(RecordComponentNode component) {
-        return component.name + " " + component.descriptor;
+        return component.name + " " + component.descriptor + (component.signature == null ? "" : " " + component.signature);
     }
 
     /**

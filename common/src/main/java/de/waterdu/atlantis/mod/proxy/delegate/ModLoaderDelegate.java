@@ -8,6 +8,7 @@ import de.waterdu.atlantis.file.AtlantisConfigFinder;
 import de.waterdu.atlantis.file.AtlantisData;
 import de.waterdu.atlantis.file.storage.Storage;
 import de.waterdu.atlantis.level.chunk.AtlantisChunkLoader;
+import de.waterdu.atlantis.level.chunk.AtlantisChunkStorage;
 import de.waterdu.atlantis.level.runtime.RuntimeDimensionTypes;
 import de.waterdu.atlantis.level.runtime.RuntimeLevels;
 import de.waterdu.atlantis.level.schematic.Schematics;
@@ -23,12 +24,12 @@ import de.waterdu.atlantis.mod.wrapper.modloader.event.UEventBus;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
 import de.waterdu.atlantis.mod.wrapper.modloader.permission.UPermissionNode;
 import de.waterdu.atlantis.occasion.OccasionManager;
+import de.waterdu.atlantis.occasion.OccasionRecovery;
 import de.waterdu.atlantis.playerdata.UUIDNameCache;
 import de.waterdu.atlantis.self.AtlantisCommand;
 import de.waterdu.atlantis.trident.TineReloader;
 import de.waterdu.atlantis.trident.TridentHost;
 import de.waterdu.atlantis.ui.api.AtlantisUI;
-import de.waterdu.atlantis.ui.api.Decorations;
 import de.waterdu.atlantis.ui.api.PageOptions;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
 import de.waterdu.atlantis.util.config.Key;
@@ -52,7 +53,6 @@ import java.nio.file.Path;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -87,25 +87,27 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
 
         OccasionManager.register();
 
-        Runtime.getRuntime().addShutdownHook(new Thread(AtlantisConfig::destructAll, "Atlantis Storage Shutdown"));
+        Runtime.getRuntime().addShutdownHook(new Thread(ServerSession::onJvmShutdown, "Atlantis Storage Shutdown"));
 
-        enqueue.accept(() -> {
-            PageOptions.FormFactor.createDefaults(ServerUtils.registryAccess());
-            Atlantis.CONFIG.config(Decorations.class).addAfterLoadTask(AtlantisData::mapDecorations);
-        });
+        enqueue.accept(() -> PageOptions.FormFactor.createDefaults(ServerUtils.registryAccess()));
 
         AtlantisLogger.info("Welcome to Atlantis " + Atlantis.VERSION);
     }
 
     /**
-     * Loads the configs, sets up the runtime levels of the world with {@link RuntimeLevels}, starts the update checks
-     * of {@link UpdateChecker}, then fires {@link UEvent#SERVER_STARTING}.
+     * Loads the configs, reads the chunks and occasion recoveries of the world, sets up the runtime levels of the world
+     * with {@link RuntimeLevels}, starts the update checks of {@link UpdateChecker}, then fires
+     * {@link UEvent#SERVER_STARTING}. From now on, the JVM shutdown hook waits for {@link #onServerStopped()} before it
+     * releases the storages.
      */
     default void onServerStarting() {
+        ServerSession.markStarting();
         TineReloader.onServerStarting();
         AtlantisConfigFinder.init(true);
         var server = this.server();
         if (server != null) {
+            AtlantisChunkStorage.load(server);
+            OccasionRecovery.load(server);
             RuntimeLevels.onServerStarting(server);
         }
         UpdateChecker.start();
@@ -153,24 +155,38 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     }
 
     /**
-     * Stops the runtime Tine changes of {@link TineReloader}, removes the runtime levels that are not persistent with
-     * {@link RuntimeLevels}, fires {@link UEvent#SERVER_STOPPING}, then saves the queued data of every config. It waits for the saves up to
-     * {@link Settings#getShutdownSaveTimeout()} seconds. The storages accept the writes, although the server no
-     * longer runs.
+     * Runs once when the server stops, before the levels and the players are saved. It stops the runtime Tine changes
+     * of {@link TineReloader}, fires {@link UEvent#SERVER_STOPPING}, and runs {@link #onPlayerLogout(ServerPlayer)}
+     * for each player that is still online, so that the logout callbacks and writes run before the storages close.
+     * Then it removes the runtime levels that are not persistent with {@link RuntimeLevels}, and writes the queued
+     * data of every config. It waits for the writes, the logout writes included, up to
+     * {@link Settings#getShutdownSaveTimeout()} seconds. The storages accept the writes, although the server no longer
+     * runs. Further calls before the next start do nothing, so a loader can call it from more than one hook.
      */
     default void onServerStopping() {
+        if (!ServerSession.beginStopping()) {
+            return;
+        }
         TineReloader.onServerStopping();
         var stoppingServer = this.server();
+        this.event(UEvent.SERVER_STOPPING).emit(new ServerLifecycleEventPayload.Stopping(stoppingServer));
+        Storage.SHUTTING_DOWN.set(true);
+        var playerList = stoppingServer != null ? stoppingServer.getPlayerList() : null;
+        if (playerList != null) {
+            for (var player : List.copyOf(playerList.getPlayers())) {
+                try {
+                    this.onPlayerLogout(player);
+                } catch (RuntimeException e) {
+                    AtlantisLogger.error("Failed to log out {} while the server stopped: {}", player.getGameProfile().getName(), e.toString());
+                }
+            }
+        }
         if (stoppingServer != null) {
             RuntimeLevels.onServerStopping(stoppingServer);
         }
-        this.event(UEvent.SERVER_STOPPING).emit(new ServerLifecycleEventPayload.Stopping(this.server()));
-        Storage.SHUTTING_DOWN.set(true);
-        var saves = AtlantisConfig.allInstances().stream().map(AtlantisConfig::asyncSaveInner).toList();
         var timeout = Settings.get().getShutdownSaveTimeout();
         try {
-            CompletableFuture.allOf(saves.toArray(CompletableFuture[]::new)).get(timeout, TimeUnit.SECONDS);
-            if (!saves.stream().allMatch(CompletableFuture::join)) {
+            if (!AtlantisConfig.flushAll().get(timeout, TimeUnit.SECONDS)) {
                 AtlantisLogger.error("Some data failed to save while the server stopped");
             }
         } catch (TimeoutException e) {
@@ -183,28 +199,37 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     }
 
     /**
-     * Fires {@link UEvent#SERVER_STOPPED}, ends the runtime level operations that did not finish, then resets the
-     * server state of the storages for the next server start. On
-     * a dedicated server, the game ends after the stop, so the storages also release their resources. On a client,
-     * they release them when the game closes.
+     * Fires {@link UEvent#SERVER_STOPPED}, ends the runtime level operations and the runtime Tine changes that did not
+     * finish, forgets the occasions, the chunk tickets and the files of the world, then resets the server state of the
+     * storages for the next server start. On a dedicated server, the game ends after the stop, so the storages also
+     * release their resources. On a client, they release them when the game closes.
      */
     default void onServerStopped() {
         this.event(UEvent.SERVER_STOPPED).emit(new ServerLifecycleEventPayload.Stopped(this.server()));
         RuntimeLevels.onServerStopped();
+        TineReloader.onServerStopped();
+        OccasionManager.onServerStopped();
+        AtlantisChunkLoader.onServerStopped();
+        AtlantisChunkStorage.unload();
+        OccasionRecovery.unload();
         Storage.SHUTTING_DOWN.set(false);
         Storage.SERVER_STARTED.set(false);
         if (this.isDedicatedServer()) {
             AtlantisConfig.destructAll();
         }
+        ServerSession.markStopped();
     }
 
     /**
      * Caches the name and address of the player, resets its {@link PlayerReference} and tells the player data storages
-     * that it joined. Sends the update notice if Atlantis is outdated, then fires {@link UEvent#LOG_IN}.
+     * that it joined. Sends the update notice if Atlantis is outdated, then fires {@link UEvent#LOG_IN}. On both
+     * loaders, it runs on the server thread at the end of {@code PlayerList.placeNewPlayer}, when the player is in the
+     * player list and in its level. A reconfiguration logs the player out and in again.
      *
      * @param player the player that logged in
      */
     default void onPlayerLogin(ServerPlayer player) {
+        ServerSession.login(player.getUUID());
         UUIDNameCache.add(player);
         PlayerReference.getSafely(player).ifPresent(reference -> reference.reset(player));
         AtlantisConfig.onPlayerJoin(player);
@@ -234,11 +259,17 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
 
     /**
      * Tells the player data storages that the player left, clears its {@link PlayerReference}, then fires
-     * {@link UEvent#LOG_OUT}.
+     * {@link UEvent#LOG_OUT}. On both loaders, it runs on the server thread at the start of
+     * {@code PlayerList.remove}, when the player is still in its level. For the players that are online when the
+     * server stops, {@link #onServerStopping()} runs it. It does nothing for a player that is not logged in, so each
+     * login has one logout.
      *
      * @param player the player that logged out
      */
     default void onPlayerLogout(ServerPlayer player) {
+        if (!ServerSession.logout(player.getUUID())) {
+            return;
+        }
         AtlantisConfig.onPlayerLeave(player);
         PlayerReference.getSafely(player).ifPresent(PlayerReference::reset);
         RuntimeDimensionTypes.onPlayerLogout(player);
@@ -326,6 +357,25 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     }
 
     /**
+     * Places the block as the player. It fires {@link UEvent#BLOCK_PLACE} first, and does not place the block if a
+     * listener cancels it. On NeoForge, the block place event fires after the block is set, so that its listeners see
+     * the new block, and the old block is restored if a listener cancels it.
+     *
+     * @param player the player that places the block
+     * @param pos the position of the block
+     * @param state the block state to place
+     * @param flags the update flags of {@code Level.setBlock}
+     * @return {@code true} if the block was placed
+     */
+    default boolean placeBlock(ServerPlayer player, BlockPos pos, BlockState state, int flags) {
+        if (!this.canPlaceBlock(player, pos)) {
+            return false;
+        }
+        player.serverLevel().setBlock(pos, state, flags);
+        return true;
+    }
+
+    /**
      * Fires {@link UEvent#BLOCK_PLACE} and the loader's block place event, if the loader has one.
      *
      * @param player the player that places the block
@@ -352,8 +402,12 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     void afterBlockBreak(ServerPlayer player, BlockPos pos, BlockState state, @Nullable BlockEntity blockEntity);
 
     /**
-     * On NeoForge, listeners of the harvest check event can change the result.
+     * Checks if the block drops items when the player breaks it. On NeoForge, the block and the listeners of the
+     * harvest check event can change the result in both directions.
      *
+     * @param player the player that breaks the block
+     * @param pos the position of the block
+     * @param state the state of the block
      * @return {@code true} if the block drops items when the player breaks it
      */
     boolean canHarvest(ServerPlayer player, BlockPos pos, BlockState state);

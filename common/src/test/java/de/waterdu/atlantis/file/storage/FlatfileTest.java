@@ -112,6 +112,22 @@ class FlatfileTest {
     class SingleFile {
 
         /**
+         * Checks that an AON config whose path ends in {@code .json} keeps its own file after a read and a write. The
+         * migration from an old JSON file must not take the config file for the old file and delete it.
+         */
+        @Test
+        void anAonConfigWithAJsonPathKeepsItsFile() {
+            var config = StorageTestConfigs.registerAon(ConfigFixtures.SampleConfiguration.class, "selfref.json", new Flatfile());
+            var file = modDir().resolve("selfref.json");
+
+            assertThat(await(config.write())).isTrue();
+            assertThat(await(config.read())).isTrue();
+            assertThat(await(config.write())).isTrue();
+
+            assertThat(file).exists();
+        }
+
+        /**
          * Checks that a write puts the configuration in its file as JSON.
          */
         @Test
@@ -341,6 +357,32 @@ class FlatfileTest {
 
             assertThat(read(file(data.uuid().toString()))).contains("\"value\": 4");
             assertThat(dir().resolve(data.uuid() + ".json.temp")).doesNotExist();
+        }
+
+        /**
+         * Checks that a full write, whose snapshot is older than a later specific write, does not replace the newer
+         * file when its delayed write runs last.
+         *
+         * @throws InterruptedException if the wait for a write is interrupted
+         */
+        @Test
+        void anOldFullWriteDoesNotReplaceANewerWrite() throws InterruptedException {
+            var delay = Settings.get().getDataSaveDelay();
+            Settings.get().setDataSaveDelay(500);
+            try {
+                var config = StorageTestConfigs.data(new Flatfile());
+                var data = StorageTestConfigs.newData(1);
+                config.put(data);
+
+                var full = config.storage().write(config);
+                data.value = 2;
+                assertThat(await(config.storage().writeSpecific(config, data))).isTrue();
+
+                assertThat(await(full)).isTrue();
+                assertThat(read(file(data.uuid().toString()))).contains("\"value\": 2");
+            } finally {
+                Settings.get().setDataSaveDelay(delay);
+            }
         }
 
         /**
@@ -599,6 +641,118 @@ class FlatfileTest {
         }
 
         /**
+         * Checks that a read by UUID still finds a file in a subdirectory that a write created after an earlier read
+         * found no subdirectories.
+         *
+         * @throws InterruptedException if the wait for the write is interrupted
+         */
+        @Test
+        void readFromUuidFindsAFileInASubdirectoryCreatedLater() throws InterruptedException {
+            var config = StorageTestConfigs.register(ConfigFixtures.SampleGroupedData.class, "lategroupeddata", new Flatfile());
+            assertThat(await(config.storage().readFromUUID(config, UUID.randomUUID()))).isNull();
+            var data = new ConfigFixtures.SampleGroupedData();
+            data.value = 8;
+            await(config.storage().writeSpecific(config, data));
+            config.evict(data.uuid());
+
+            var read = await(config.storage().readFromUUID(config, data.uuid()));
+
+            assertThat(read).isNotNull();
+            assertThat(StorageTestConfigs.value(read)).isEqualTo(8);
+        }
+
+        /**
+         * Checks that a write of an instance that moved to another file removes its old file, so that the next start
+         * cannot read the old state.
+         *
+         * @throws InterruptedException if the wait for a write is interrupted
+         */
+        @Test
+        void aMovedInstanceRemovesItsOldFile() throws InterruptedException {
+            var config = StorageTestConfigs.register(ConfigFixtures.MovableData.class, "movable", new Flatfile());
+            var data = new ConfigFixtures.MovableData();
+            await(config.storage().writeSpecific(config, data));
+            var first = modDir().resolve("movable/first/" + data.uuid() + ".json");
+            assertThat(first).exists();
+
+            data.folder = "second";
+            await(config.storage().writeSpecific(config, data));
+
+            assertThat(modDir().resolve("movable/second/" + data.uuid() + ".json")).exists();
+            awaitUntil("the old file is removed", () -> !Files.exists(first));
+        }
+
+        /**
+         * Checks that a write of an instance whose directory leaves the data directory fails and writes no file.
+         *
+         * @throws InterruptedException if the wait for the write is interrupted
+         */
+        @Test
+        void aDirectoryThatLeavesTheDataDirectoryIsRefused() throws InterruptedException {
+            var config = StorageTestConfigs.register(ConfigFixtures.MovableData.class, "contained", new Flatfile());
+            var data = new ConfigFixtures.MovableData();
+            data.folder = "../escaped";
+
+            assertThat(await(config.storage().writeSpecific(config, data))).isFalse();
+
+            assertThat(modDir().resolve("escaped/" + data.uuid() + ".json")).doesNotExist();
+        }
+
+        /**
+         * Checks that a read by a name that leaves the data directory reads nothing.
+         *
+         * @throws IOException if the file outside the data directory cannot be written
+         */
+        @Test
+        void aReadByANameThatLeavesTheDataDirectoryReadsNothing() throws IOException {
+            var config = StorageTestConfigs.data(new Flatfile());
+            var data = StorageTestConfigs.newData(3);
+            Files.createDirectories(dir());
+            Files.writeString(dir().resolveSibling("outside.json"), "{\"uuid\": \"" + data.uuid() + "\", \"value\": 3}");
+
+            assertThat(await(config.storage().readFromName(config, "../outside"))).isNull();
+        }
+
+        /**
+         * Checks which names can be one part of a path in the data directory.
+         */
+        @Test
+        void onlyPlainNamesAreSafe() {
+            assertThat(Flatfile.isSafeName("player")).isTrue();
+            assertThat(Flatfile.isSafeName("a.b-c_d")).isTrue();
+            assertThat(Flatfile.isSafeName("")).isFalse();
+            assertThat(Flatfile.isSafeName(".")).isFalse();
+            assertThat(Flatfile.isSafeName("..")).isFalse();
+            assertThat(Flatfile.isSafeName("a/b")).isFalse();
+            assertThat(Flatfile.isSafeName("a\\b")).isFalse();
+            assertThat(Flatfile.isSafeName("C:")).isFalse();
+            assertThat(Flatfile.isSafeName("a\0b")).isFalse();
+            assertThat(Flatfile.isSafeName(null)).isFalse();
+        }
+
+        /**
+         * Checks that a full read keeps the newer of two files that hold the same instance.
+         *
+         * @throws Exception if a file cannot be written or a wait fails
+         */
+        @Test
+        void aReadKeepsTheNewerOfTwoFilesWithTheSameUuid() throws Exception {
+            var config = StorageTestConfigs.register(ConfigFixtures.MovableData.class, "duplicated", new Flatfile());
+            var data = new ConfigFixtures.MovableData();
+            data.value = 1;
+            await(config.storage().writeSpecific(config, data));
+            var older = modDir().resolve("duplicated/first/" + data.uuid() + ".json");
+            var newer = Files.createDirectories(modDir().resolve("duplicated/second")).resolve(data.uuid() + ".json");
+            Files.writeString(newer, read(older).replace("\"value\": 1", "\"value\": 2").replace("\"folder\": \"first\"", "\"folder\": \"second\""));
+            Files.setLastModifiedTime(older, FileTime.fromMillis(1_000_000L));
+            Files.setLastModifiedTime(newer, FileTime.fromMillis(2_000_000L));
+
+            assertThat(await(config.read())).isTrue();
+
+            assertThat(StorageTestConfigs.value(config.now(data.uuid()))).isEqualTo(2);
+        }
+
+        /**
          * Checks that a read by name finds an instance whose file is named after its UUID.
          *
          * @throws InterruptedException if the wait for the write is interrupted
@@ -805,6 +959,28 @@ class FlatfileTest {
             awaitScheduledTasks();
             assertThat(dir().resolve(first.uuid() + ".json")).exists();
             assertThat(dir().resolve(second.uuid() + ".json")).exists();
+        }
+
+        /**
+         * Checks that a file that reads, but whose instance is not in memory, stays after the cleanup. Its instance can
+         * have been evicted, or a put listener can have kept it out.
+         *
+         * @throws Exception if a file cannot be written or a wait fails
+         */
+        @Test
+        void readableFilesOfInstancesNotInMemoryAreKept() throws Exception {
+            var config = StorageTestConfigs.data(new Flatfile());
+            var outside = StorageTestConfigs.newData(7);
+            await(config.storage().writeSpecific(config, outside));
+            config.addPutListener(data -> data.uuid().equals(outside.uuid()));
+            Files.writeString(dir().resolve("corrupt.json"), "{\"value\": \"oops\"}");
+
+            assertThat(await(config.read())).isTrue();
+
+            awaitUntil("the cleanup has run", () -> Files.exists(dir().resolve("corrupt.json.invalid")));
+            awaitScheduledTasks();
+            assertThat(config.uuidDataMap()).doesNotContainKey(outside.uuid());
+            assertThat(dir().resolve(outside.uuid() + ".json")).exists();
         }
 
         /**

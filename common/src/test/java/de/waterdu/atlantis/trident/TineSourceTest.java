@@ -5,6 +5,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -12,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Tests that {@link TineSource} reads jars into memory and directories from disk.
@@ -128,5 +130,84 @@ public class TineSourceTest {
         assertThat(target.resolve("a/Main.class")).hasBinaryContent(MAIN_V2);
         assertThat(target.resolve("tine.json")).exists();
         assertThat(target.resolve("a/old")).doesNotExist();
+    }
+
+    /**
+     * Checks that a jar with an entry that leaves the jar folder is refused.
+     *
+     * @param directory a temporary directory
+     * @throws IOException if the jar cannot be written
+     */
+    @Test
+    void aJarEntryThatLeavesTheFolderIsRefused(@TempDir Path directory) throws IOException {
+        var jar = TridentTest.jar(directory, "evil.jar", """
+                {"id": "evil", "version": "1.0.0"}
+                """, Map.of("../../mods/x.jar", MAIN));
+
+        assertThatThrownBy(() -> TineSource.of(List.of(jar), 1)).isInstanceOf(UncheckedIOException.class);
+    }
+
+    /**
+     * Checks that a sync refuses an entry that would leave the target folder, and writes nothing there.
+     *
+     * @param directory a temporary directory
+     */
+    @Test
+    void aSyncRefusesEntriesThatLeaveTheFolder(@TempDir Path directory) {
+        var target = directory.resolve("live");
+        var source = TineSource.ofEntries(directory, Map.of("../outside.class", MAIN), 1);
+
+        assertThatThrownBy(() -> source.syncTo(target)).isInstanceOf(UncheckedIOException.class);
+        assertThat(directory.resolve("outside.class")).doesNotExist();
+    }
+
+    /**
+     * Checks which entry names can be paths inside a folder.
+     */
+    @Test
+    void onlyRelativeEntryNamesAreSafe() {
+        assertThat(TineSource.isSafeEntry("a/Main.class")).isTrue();
+        assertThat(TineSource.isSafeEntry("../x")).isFalse();
+        assertThat(TineSource.isSafeEntry("a/../../x")).isFalse();
+        assertThat(TineSource.isSafeEntry("/abs/x")).isFalse();
+        assertThat(TineSource.isSafeEntry("a//b")).isFalse();
+        assertThat(TineSource.isSafeEntry("a\\b")).isFalse();
+        assertThat(TineSource.isSafeEntry("C:/x")).isFalse();
+    }
+
+    /**
+     * Checks that entries whose names differ only in case are refused on a file system that ignores case, and are
+     * written as two files on one that does not.
+     *
+     * @param directory a temporary directory
+     * @throws IOException if the probe file cannot be written
+     */
+    @Test
+    void entriesThatDifferOnlyInCaseNeedACaseSensitiveFileSystem(@TempDir Path directory) throws IOException {
+        var target = directory.resolve("live");
+        var source = TineSource.ofEntries(directory, Map.of("a/A.class", MAIN, "a/a.class", MAIN_V2), 1);
+        var probe = Files.createFile(directory.resolve("Probe"));
+        var ignoresCase = Files.exists(directory.resolve("probe"));
+        Files.delete(probe);
+
+        if (ignoresCase) {
+            assertThatThrownBy(() -> source.syncTo(target)).isInstanceOf(UncheckedIOException.class).hasStackTraceContaining("ignores case");
+        } else {
+            source.syncTo(target);
+            assertThat(target.resolve("a/A.class")).hasBinaryContent(MAIN);
+            assertThat(target.resolve("a/a.class")).hasBinaryContent(MAIN_V2);
+        }
+    }
+
+    /**
+     * Checks that the entries under a prefix are read, and that other entries are not.
+     *
+     * @param directory a temporary directory
+     */
+    @Test
+    void readsEntriesUnderAPrefix(@TempDir Path directory) {
+        var source = TineSource.ofEntries(directory, Map.of("data/a/one.json", MAIN, "data/a/two.json", MAIN_V2, "data/b/three.json", MAIN), 1);
+
+        assertThat(source.entriesUnder("data/a/")).containsOnlyKeys("data/a/one.json", "data/a/two.json");
     }
 }
