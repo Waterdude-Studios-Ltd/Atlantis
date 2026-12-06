@@ -32,7 +32,7 @@ import java.util.function.Function;
 public final class ShowdownFormat {
 
     private static final String[] STAT_NAMES = {"HP", "Atk", "Def", "SpA", "SpD", "Spe"};
-    private static final String[] STATS = {UStat.HP, UStat.ATTACK, UStat.DEFENCE, UStat.SPECIAL_ATTACK, UStat.SPECIAL_DEFENCE, UStat.SPEED};
+    private static final String[] STATS = {UStat.HP, UStat.ATTACK, UStat.DEFENSE, UStat.SPECIAL_ATTACK, UStat.SPECIAL_DEFENSE, UStat.SPEED};
     private static final int DEFAULT_LEVEL = 100;
     private static final int MAX_IV = 31;
     private static final int MAX_FRIENDSHIP = 255;
@@ -183,7 +183,7 @@ public final class ShowdownFormat {
             return species;
         }
 
-        return species + "-" + capitalise(form.name());
+        return species + "-" + capitalize(form.name());
     }
 
     /**
@@ -211,7 +211,7 @@ public final class ShowdownFormat {
      * @param text the text to capitalize
      * @return the words, joined with {@code -}
      */
-    private static String capitalise(String text) {
+    private static String capitalize(String text) {
         var words = text.replace('_', '-').split("-");
         var out = new ArrayList<String>();
         for (var word : words) {

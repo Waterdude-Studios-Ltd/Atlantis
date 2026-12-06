@@ -33,9 +33,9 @@ class ProjectFilesConsistencyTest {
      */
     @Test
     void interfaceInjectionsAgree() throws IOException {
-        var neoForge = normalise(JsonParser.parseString(Files.readString(ROOT.resolve("common/interfaces.json"))).getAsJsonObject());
-        var commonFabric = normalise(loomInjections(COMMON_RESOURCES.resolve("fabric.mod.json")));
-        var fabric = normalise(loomInjections(ROOT.resolve("fabric/src/main/resources/fabric.mod.json")));
+        var neoForge = normalize(JsonParser.parseString(Files.readString(ROOT.resolve("common/interfaces.json"))).getAsJsonObject());
+        var commonFabric = normalize(loomInjections(COMMON_RESOURCES.resolve("fabric.mod.json")));
+        var fabric = normalize(loomInjections(ROOT.resolve("fabric/src/main/resources/fabric.mod.json")));
 
         assertThat(neoForge).isNotEmpty();
         assertThat(commonFabric).as("common/src/main/resources/fabric.mod.json").isEqualTo(neoForge);
@@ -49,7 +49,7 @@ class ProjectFilesConsistencyTest {
      */
     @Test
     void injectedInterfacesExist() throws IOException {
-        var injections = normalise(JsonParser.parseString(Files.readString(ROOT.resolve("common/interfaces.json"))).getAsJsonObject());
+        var injections = normalize(JsonParser.parseString(Files.readString(ROOT.resolve("common/interfaces.json"))).getAsJsonObject());
         for (var interfaces : injections.values()) {
             for (var name : interfaces) {
                 var erased = name.replaceAll("<.*>", "");
@@ -193,7 +193,7 @@ class ProjectFilesConsistencyTest {
      * @param injections the injections, with target classes as keys and arrays of interfaces as values
      * @return the sorted interfaces of each target class
      */
-    private static Map<String, Set<String>> normalise(JsonObject injections) {
+    private static Map<String, Set<String>> normalize(JsonObject injections) {
         var result = new TreeMap<String, Set<String>>();
         for (var entry : injections.entrySet()) {
             var interfaces = new TreeSet<String>();

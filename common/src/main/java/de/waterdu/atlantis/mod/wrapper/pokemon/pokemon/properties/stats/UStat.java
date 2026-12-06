@@ -14,9 +14,15 @@ public abstract class UStat<T> extends ModWrapper<T> {
 
     public static final String HP = "hp";
     public static final String ATTACK = "attack";
-    public static final String DEFENCE = "defence";
+    /**
+     * The name of the defense stat. The value uses the spelling of the Cobblemon identifier.
+     */
+    public static final String DEFENSE = "defence";
     public static final String SPECIAL_ATTACK = "special_attack";
-    public static final String SPECIAL_DEFENCE = "special_defence";
+    /**
+     * The name of the special defense stat. The value uses the spelling of the Cobblemon identifier.
+     */
+    public static final String SPECIAL_DEFENSE = "special_defence";
     public static final String SPEED = "speed";
     public static final String ACCURACY = "accuracy";
     public static final String EVASION = "evasion";

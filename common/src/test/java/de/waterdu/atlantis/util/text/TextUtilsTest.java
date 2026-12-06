@@ -47,7 +47,7 @@ class TextUtilsTest {
      * @param component the component to read
      * @return the RGB value
      */
-    private static int colour(Component component) {
+    private static int color(Component component) {
         return component.getStyle().getColor().getValue();
     }
 
@@ -56,7 +56,7 @@ class TextUtilsTest {
      * unchanged.
      */
     @Test
-    void legacyColourCodesAreKept() {
+    void legacyColorCodesAreKept() {
         assertThat(TextUtils.colorize("&aGreen &lBold").getString()).isEqualTo("§aGreen §lBold");
         assertThat(TextUtils.colorize("plain").getString()).isEqualTo("plain");
         assertThat(TextUtils.colorize("").getString()).isEmpty();
@@ -66,37 +66,37 @@ class TextUtilsTest {
      * Checks that a {@code &#rrggbb} code is removed from the text and sets the color.
      */
     @Test
-    void hexColour() {
+    void hexColor() {
         var component = TextUtils.colorize("&#ff0000Red");
 
         assertThat(component.getString()).isEqualTo("Red");
-        assertThat(colour(segments(component).getFirst())).isEqualTo(0xff0000);
+        assertThat(color(segments(component).getFirst())).isEqualTo(0xff0000);
     }
 
     /**
      * Checks that text before a hex code stays uncolored and the text after it gets the color.
      */
     @Test
-    void hexColourAfterPlainText() {
+    void hexColorAfterPlainText() {
         var component = TextUtils.colorize("Plain &#00ff00Green");
         var segments = segments(component);
 
         assertThat(component.getString()).isEqualTo("Plain Green");
         assertThat(segments).hasSize(2);
         assertThat(segments.getFirst().getStyle().getColor()).isNull();
-        assertThat(colour(segments.get(1))).isEqualTo(0x00ff00);
+        assertThat(color(segments.get(1))).isEqualTo(0x00ff00);
     }
 
     /**
      * Checks that each hex code starts a new segment with its own color, and that a legacy code after them is kept.
      */
     @Test
-    void consecutiveHexColours() {
+    void consecutiveHexColors() {
         var segments = segments(TextUtils.colorize("&#ff0000Red&#0000ffBlue&aLegacy"));
 
         assertThat(segments).extracting(Component::getString).containsExactly("Red", "Blue", "§aLegacy");
-        assertThat(colour(segments.get(0))).isEqualTo(0xff0000);
-        assertThat(colour(segments.get(1))).isEqualTo(0x0000ff);
+        assertThat(color(segments.get(0))).isEqualTo(0xff0000);
+        assertThat(color(segments.get(1))).isEqualTo(0x0000ff);
     }
 
     /**
@@ -135,12 +135,12 @@ class TextUtilsTest {
             var segments = segments(TextUtils.colorize("&#@FF0000-00FF00-0000FF" + text));
 
             assertThat(segments).hasSize(text.length());
-            assertThat(colour(segments.getFirst())).isEqualTo(0xFF0000);
-            assertThat(colour(segments.getLast())).isEqualTo(0x0000FF);
+            assertThat(color(segments.getFirst())).isEqualTo(0xFF0000);
+            assertThat(color(segments.getLast())).isEqualTo(0x0000FF);
         }
 
         var odd = segments(TextUtils.colorize("&#@FF0000-00FF00-0000FFABCDE"));
-        assertThat(colour(odd.get(2))).isEqualTo(0x00FF00);
+        assertThat(color(odd.get(2))).isEqualTo(0x00FF00);
     }
 
     /**
@@ -148,10 +148,10 @@ class TextUtilsTest {
      */
     @Test
     void shortGradientsUseTheFirstColor() {
-        assertThat(colour(segments(TextUtils.colorize("&#@ff0000-0000ffA")).getFirst())).isEqualTo(0xff0000);
+        assertThat(color(segments(TextUtils.colorize("&#@ff0000-0000ffA")).getFirst())).isEqualTo(0xff0000);
         var solid = segments(TextUtils.colorize("&#@00ff00abc"));
         assertThat(solid).extracting(Component::getString).containsExactly("abc");
-        assertThat(colour(solid.getFirst())).isEqualTo(0x00ff00);
+        assertThat(color(solid.getFirst())).isEqualTo(0x00ff00);
     }
 
     /**
@@ -216,14 +216,14 @@ class TextUtilsTest {
      * Checks that a gradient code gives one segment for each character, from the start color to the end color.
      */
     @Test
-    void gradientRunsFromStartToEndColour() {
+    void gradientRunsFromStartToEndColor() {
         var component = TextUtils.colorize("&#@ff0000-0000ffABCD");
         var segments = segments(component);
 
         assertThat(component.getString()).isEqualTo("ABCD");
         assertThat(segments).hasSize(4);
-        assertThat(colour(segments.getFirst())).isEqualTo(0xff0000);
-        assertThat(colour(segments.getLast())).isEqualTo(0x0000ff);
+        assertThat(color(segments.getFirst())).isEqualTo(0xff0000);
+        assertThat(color(segments.getLast())).isEqualTo(0x0000ff);
     }
 
     /**
@@ -442,13 +442,13 @@ class TextUtilsTest {
     void compileAppliesFormattingTags() {
         var red = segments(TextUtils.compile("<red>Red</red> plain"));
         assertThat(red.getFirst().getString()).isEqualTo("Red");
-        assertThat(colour(red.getFirst())).isEqualTo(0xFF5555);
+        assertThat(color(red.getFirst())).isEqualTo(0xFF5555);
         assertThat(red.getLast().getString()).isEqualTo(" plain");
         assertThat(red.getLast().getStyle().getColor()).isNull();
 
         var mixed = segments(TextUtils.compile("<bold>&#00ff00Green</bold>"));
         assertThat(mixed.getFirst().getString()).isEqualTo("Green");
-        assertThat(colour(mixed.getFirst())).isEqualTo(0x00FF00);
+        assertThat(color(mixed.getFirst())).isEqualTo(0x00FF00);
         assertThat(TextUtils.compile("<bold>&#00ff00Green</bold>").getStyle().isBold()).isTrue();
 
         assertThat(TextUtils.compile("<#123456>Hex").getString()).isEqualTo("Hex");

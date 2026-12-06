@@ -523,7 +523,7 @@ public final class LevelUtilsGameTest {
         var stand = EntityUtils.createEntity(EntityType.ARMOR_STAND, LevelPosition.of(OVERWORLD, target.x, target.y, target.z), true, false, entity -> {});
 
         helper.assertTrue(stand != null, "no entity was created");
-        helper.assertTrue(stand.isMarker(), "no-op armour stand is not a marker (flags " + stand.getEntityData().get(ArmorStand.DATA_CLIENT_FLAGS) + ")");
+        helper.assertTrue(stand.isMarker(), "no-op armor stand is not a marker (flags " + stand.getEntityData().get(ArmorStand.DATA_CLIENT_FLAGS) + ")");
         helper.succeed();
     }
 
@@ -578,12 +578,12 @@ public final class LevelUtilsGameTest {
      * @param helper the GameTest helper
      */
     @AtlantisGameTest(batch = BATCH)
-    public static void areaAroundAnEntityIsCentredOnIt(GameTestHelper helper) {
+    public static void areaAroundAnEntityIsCenteredOnIt(GameTestHelper helper) {
         var pig = helper.spawnWithNoFreeWill(EntityType.PIG, new BlockPos(2, 2, 2));
 
         var area = EntityUtils.getAreaAround(pig, 1.5);
 
-        helper.assertValueEqual(area.getCenter(), pig.position(), "centre");
+        helper.assertValueEqual(area.getCenter(), pig.position(), "center");
         helper.assertValueEqual(area.getXsize(), 3.0, "x size");
         helper.assertValueEqual(area.getYsize(), 3.0, "y size");
         helper.assertTrue(helper.getLevel().getEntitiesOfClass(Pig.class, area).contains(pig), "area does not contain the entity");

@@ -16,7 +16,7 @@ class EntityUtilsTest {
      * Checks that the area is a cube that extends the radius in each direction from the point.
      */
     @Test
-    void areaAroundIsACubeCentredOnThePoint() {
+    void areaAroundIsACubeCenteredOnThePoint() {
         assertThat(EntityUtils.getAreaAround(1, 2, 3, 2.5)).isEqualTo(new AABB(-1.5, -0.5, 0.5, 3.5, 4.5, 5.5));
     }
 

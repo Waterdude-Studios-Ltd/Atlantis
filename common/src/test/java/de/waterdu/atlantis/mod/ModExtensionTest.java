@@ -212,12 +212,12 @@ class ModExtensionTest {
      * {@link ClassNotFoundException}.
      */
     @Test
-    void mainClassPresenceDoesNotInitialiseTheClass() {
-        var present = complete().mainClass("de.waterdu.atlantis.mod.ModExtensionTest$NotInitialised").build();
+    void mainClassPresenceDoesNotInitializeTheClass() {
+        var present = complete().mainClass("de.waterdu.atlantis.mod.ModExtensionTest$NotInitialized").build();
         var absent = complete().mainClass("de.waterdu.atlantis.DoesNotExist").build();
 
         assertThat(present.mainClassPresent()).isTrue();
-        assertThat(NotInitialisedProbe.INITIALISED).isFalse();
+        assertThat(NotInitializedProbe.INITIALIZED).isFalse();
         assertThat(absent.mainClassPresent()).isFalse();
         assertThatThrownBy(absent::mainClass).isInstanceOf(ClassNotFoundException.class);
     }
@@ -258,21 +258,21 @@ class ModExtensionTest {
     }
 
     /**
-     * Records if {@link NotInitialised} was initialized.
+     * Records if {@link NotInitialized} was initialized.
      */
-    static final class NotInitialisedProbe {
+    static final class NotInitializedProbe {
 
-        static boolean INITIALISED = false;
+        static boolean INITIALIZED = false;
     }
 
     /**
-     * Sets {@link NotInitialisedProbe#INITIALISED} when it is initialized.
+     * Sets {@link NotInitializedProbe#INITIALIZED} when it is initialized.
      */
     @SuppressWarnings("unused")
-    static final class NotInitialised {
+    static final class NotInitialized {
 
         static {
-            NotInitialisedProbe.INITIALISED = true;
+            NotInitializedProbe.INITIALIZED = true;
         }
     }
 }
