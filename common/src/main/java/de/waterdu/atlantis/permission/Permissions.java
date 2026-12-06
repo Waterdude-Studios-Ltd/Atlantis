@@ -19,8 +19,8 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * Checks permission nodes through the permission system of the platform: NeoForge's {@code PermissionAPI} or
- * fabric-permissions-api. When no permission mod sets a node, the default of the check
+ * Checks permission nodes through the permission system of the platform: NeoForge's {@code PermissionAPI},
+ * fabric-permissions-api, or Bukkit on a hybrid server. When no permission mod sets a node, the default of the check
  * decides. Players are checked through the platform. Other sources are checked against the default with their permission
  * level: command blocks have level 2, functions have the function permission level, and other entities have their own
  * level. The server console has every permission.
@@ -34,7 +34,8 @@ public final class Permissions {
     }
 
     /**
-     * Checks if the player has the permission node.
+     * Checks if the player has the permission node. On a hybrid server, the check also follows the rules of
+     * {@code BukkitPermissions}, so that the operator level of the default counts there too.
      *
      * @param player the player to check
      * @param node the permission node
@@ -42,6 +43,9 @@ public final class Permissions {
      * @return {@code true} if the player has the node
      */
     public static boolean check(ServerPlayer player, String node, PermissionDefault fallback) {
+        if (Hybrid.PRESENT) {
+            return BukkitPermissions.check(player, node, fallback, () -> Mods.modLoader().checkPermission(player, node, fallback));
+        }
         return Mods.modLoader().checkPermission(player, node, fallback);
     }
 
@@ -245,5 +249,17 @@ public final class Permissions {
 
         var entry = list.getOps().get(player.getGameProfile());
         return (entry != null && entry.getLevel() >= permissionLevel) || (server != null && server.isSingleplayer() && player.isCreative());
+    }
+
+    /**
+     * Holds whether the Bukkit API is present. The lookup runs once, when the first player is checked.
+     */
+    private static final class Hybrid {
+
+        private static final boolean PRESENT = Mods.modLoader().isHybrid();
+
+        private Hybrid() {
+            ExceptionUtils.throwCannotInstantiateClassException();
+        }
     }
 }
