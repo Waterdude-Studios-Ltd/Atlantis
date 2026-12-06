@@ -10,6 +10,7 @@ import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.network.chat.contents.PlainTextContents;
 import net.minecraft.util.Mth;
 import org.apache.commons.lang3.StringUtils;
 import org.jspecify.annotations.Nullable;
@@ -138,16 +139,86 @@ public final class TextUtils {
     }
 
     /**
-     * Escapes text so that {@link #colorize(String)} shows it as it is: each {@code &} becomes {@code &&}, and a
-     * {@code [} at the start becomes {@code \[}, so that the text cannot start a style group after a color code.
-     * Use it for text that players can change, such as names, before it is put into a message.
+     * Escapes text so that {@link #compile(String)} shows it as it is: each {@code &} becomes {@code &&}, each
+     * formatting tag such as {@code <red>} becomes {@code \<red>}, and a {@code [} at the start becomes {@code \[}, so
+     * that the text cannot start a style group after a color code. Use it for text that players can change, such as
+     * names, before it is put into a message.
      *
      * @param in the text to escape
      * @return the escaped text
      */
     public static String escape(String in) {
-        var escaped = in.replace(TextUtils.COLOR_CHAR, TextUtils.COLOR_CHAR + TextUtils.COLOR_CHAR);
+        var escaped = Adventure.formatting().escapeTags(in.replace(TextUtils.COLOR_CHAR, TextUtils.COLOR_CHAR + TextUtils.COLOR_CHAR));
         return escaped.startsWith("[") ? "\\" + escaped : escaped;
+    }
+
+    /**
+     * Turns a string with color codes and Adventure formatting tags into a component. {@link Text#compile()} uses it.
+     * <ul>
+     *     <li>A string without formatting tags is colorized with {@link #colorize(String)}, as before tags were
+     *     supported.</li>
+     *     <li>Otherwise, the tags of {@link Adventure#formatting()} are parsed first, for example {@code <red>},
+     *     {@code <bold>} or {@code <gradient:red:blue>}, and the color codes in the text between the tags are
+     *     colorized. A color code applies up to the next tag. Other tags, such as {@code <click>}, stay text.</li>
+     *     <li>{@code \<red>} is a literal {@code <red>}. See {@link #escape(String)}.</li>
+     * </ul>
+     *
+     * @param in the string to compile
+     * @return the component
+     */
+    public static MutableComponent compile(String in) {
+        if (!TextUtils.hasFormattingTags(in)) {
+            return TextUtils.colorize(in);
+        }
+
+        return TextUtils.colorizeText(Adventure.toNative(Adventure.formatting().deserialize(in)));
+    }
+
+    /**
+     * Checks whether a string holds a formatting tag, or an escaped one such as {@code \<red>}.
+     *
+     * @param in the string to check
+     * @return {@code true} if the string holds a formatting tag
+     */
+    private static boolean hasFormattingTags(String in) {
+        if (in.indexOf('<') < 0) {
+            return false;
+        }
+
+        var unescaped = in.replace("\\<", "<");
+        return !Adventure.formatting().stripTags(unescaped).equals(unescaped);
+    }
+
+    /**
+     * Colorizes the color codes in the literal text of a component and its siblings. A literal with codes becomes an
+     * empty component with the style of the literal, which holds the colorized text.
+     *
+     * @param component the component
+     * @return a new component with the codes colorized
+     */
+    private static MutableComponent colorizeText(Component component) {
+        MutableComponent result;
+        if (component.getContents() instanceof PlainTextContents plain && TextUtils.hasColorCodes(plain.text())) {
+            result = Component.empty().withStyle(component.getStyle()).append(TextUtils.colorize(plain.text()));
+        } else {
+            result = MutableComponent.create(component.getContents()).withStyle(component.getStyle());
+        }
+
+        for (var sibling : component.getSiblings()) {
+            result.append(TextUtils.colorizeText(sibling));
+        }
+
+        return result;
+    }
+
+    /**
+     * Checks whether a string can hold a color code.
+     *
+     * @param in the string to check
+     * @return {@code true} if the string holds {@code &} or {@code §}
+     */
+    private static boolean hasColorCodes(String in) {
+        return in.contains(TextUtils.COLOR_CHAR) || in.contains(TextUtils.TRUE_COLOR_CHAR);
     }
 
     /**

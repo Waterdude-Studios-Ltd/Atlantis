@@ -6,6 +6,7 @@ import net.minecraft.network.chat.MutableComponent;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -416,5 +417,53 @@ class TextUtilsTest {
         assertThat(TextUtils.count(0, "player", "players")).isEqualTo("0 players");
         assertThat(TextUtils.count(1, "player", "players")).isEqualTo("1 player");
         assertThat(TextUtils.count(2, "entity", "entities")).isEqualTo("2 entities");
+    }
+
+    /**
+     * Checks that {@link TextUtils#compile} gives the same component as {@link TextUtils#colorize} for strings without
+     * formatting tags, including strings with angle brackets and tags that are not formatting tags.
+     *
+     * @param in the string to compile
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "", "plain", "&aGreen &lBold", "&#ff0000Red", "&#@FF0000-0000FF[Admin] Bob", "AT&&T &&a", "Tom & Jerry",
+            "I <3 you", "a < b > c", "<", "<>", "<click:run_command:/op me>Click", "<hover:show_text:'x'>Hover",
+            "<unknown>tag", "&c<3 &#FFAA00[lo]Steve", "%player% <not a tag>"
+    })
+    void compileWithoutTagsIsColorize(String in) {
+        assertThat(TextUtils.compile(in)).isEqualTo(TextUtils.colorize(in));
+    }
+
+    /**
+     * Checks that {@link TextUtils#compile} applies formatting tags and the color codes between them.
+     */
+    @Test
+    void compileAppliesFormattingTags() {
+        var red = segments(TextUtils.compile("<red>Red</red> plain"));
+        assertThat(red.getFirst().getString()).isEqualTo("Red");
+        assertThat(colour(red.getFirst())).isEqualTo(0xFF5555);
+        assertThat(red.getLast().getString()).isEqualTo(" plain");
+        assertThat(red.getLast().getStyle().getColor()).isNull();
+
+        var mixed = segments(TextUtils.compile("<bold>&#00ff00Green</bold>"));
+        assertThat(mixed.getFirst().getString()).isEqualTo("Green");
+        assertThat(colour(mixed.getFirst())).isEqualTo(0x00FF00);
+        assertThat(TextUtils.compile("<bold>&#00ff00Green</bold>").getStyle().isBold()).isTrue();
+
+        assertThat(TextUtils.compile("<#123456>Hex").getString()).isEqualTo("Hex");
+        assertThat(TextUtils.compile("<gradient:red:blue>Gradient</gradient> &aLegacy").getString()).isEqualTo("Gradient §aLegacy");
+        assertThat(TextUtils.compile("<red>Red <click:run_command:/op me>Click").getString()).isEqualTo("Red <click:run_command:/op me>Click");
+    }
+
+    /**
+     * Checks that {@link TextUtils#escape} makes formatting tags and color codes literal, alone and next to tags.
+     */
+    @Test
+    void escapeMakesTagsLiteral() {
+        assertThat(TextUtils.escape("<red>&aName")).isEqualTo("\\<red>&&aName");
+        assertThat(TextUtils.compile(TextUtils.escape("<red>&aName")).getString()).isEqualTo("<red>&aName");
+        assertThat(TextUtils.compile("<gold>" + TextUtils.escape("<red>Steve")).getString()).isEqualTo("<red>Steve");
+        assertThat(TextUtils.escape("<click:run_command:/op me>")).isEqualTo("<click:run_command:/op me>");
     }
 }

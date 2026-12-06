@@ -64,8 +64,14 @@ Audiences.permission("mymod.notify", PermissionDefault.GAMEMASTER).sendActionBar
 
 `Text` works with Adventure too:
 
-- `Text.of("<red>Hello").miniMessage()` compiles as MiniMessage instead of color codes. Placeholders are replaced
-  before the text is parsed.
+- Text understands the MiniMessage formatting tags next to color codes: `Text.of("<gold>Rank: <bold>&#FF5555Admin")`.
+  These are the color and decoration tags, `gradient`, `rainbow`, `transition`, `reset`, `font` and `newline`. A
+  color code applies up to the next tag. Other tags, such as `click` and `hover`, stay text, so text from players
+  cannot add events. Text without formatting tags compiles exactly as before.
+- `TextUtils.escape` makes color codes and formatting tags literal. Use it for names and other text that players can
+  change. `\<red>` is a literal `<red>`.
+- `Text.of("<click:run_command:/spawn>Spawn").miniMessage()` compiles with every MiniMessage tag and ignores color
+  codes. Do not use it for text that players can change. Placeholders are replaced before the text is parsed.
 - `Text.of(component)` keeps the styling of an Adventure component as MiniMessage.
 - `MessageUtils`, `TextUtils.asComponent` and `TextUtils.asText` accept Adventure components.
 
