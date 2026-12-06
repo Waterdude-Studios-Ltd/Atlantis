@@ -26,6 +26,40 @@ class SkinTest {
     }
 
     /**
+     * Checks that the URLs and the model come from the texture value.
+     */
+    @Test
+    void theTexturesComeFromTheValue() {
+        var slim = new Skin(SkinTest.encode("{\"profileId\":\"abc\",\"textures\":{\"SKIN\":{\"url\":\"skin\",\"metadata\":{\"model\":\"slim\"}},\"CAPE\":{\"url\":\"cape\"}}}"), "");
+        var classic = new Skin(SkinTest.encode("{\"profileId\":\"abc\",\"textures\":{\"SKIN\":{\"url\":\"skin\"}}}"), "");
+        var broken = new Skin("not base64!", "");
+
+        assertThat(slim.skinUrl()).isEqualTo("skin");
+        assertThat(slim.capeUrl()).isEqualTo("cape");
+        assertThat(slim.isSlim()).isTrue();
+        assertThat(classic.skinUrl()).isEqualTo("skin");
+        assertThat(classic.capeUrl()).isNull();
+        assertThat(classic.isSlim()).isFalse();
+        assertThat(broken.skinUrl()).isNull();
+        assertThat(broken.isSlim()).isFalse();
+        assertThat(new Skin().skinUrl()).isNull();
+    }
+
+    /**
+     * Checks that the property holds the value, and the signature only if there is one.
+     */
+    @Test
+    void thePropertyHoldsTheSignatureIfThereIsOne() {
+        var signed = new Skin("value", "signature").toProperty();
+        var unsigned = new Skin("value", "").toProperty();
+
+        assertThat(signed.name()).isEqualTo("textures");
+        assertThat(signed.value()).isEqualTo("value");
+        assertThat(signed.signature()).isEqualTo("signature");
+        assertThat(unsigned.signature()).isNull();
+    }
+
+    /**
      * Encodes the text as Base64.
      *
      * @param json the text

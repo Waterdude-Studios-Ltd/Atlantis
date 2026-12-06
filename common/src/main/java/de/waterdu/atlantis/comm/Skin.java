@@ -1,6 +1,9 @@
 package de.waterdu.atlantis.comm;
 
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.mojang.authlib.properties.Property;
+import org.jspecify.annotations.Nullable;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
@@ -82,6 +85,47 @@ public class Skin {
     }
 
     /**
+     * Gets the URL of the skin texture from the texture value.
+     *
+     * @return the URL, or {@code null} if there is no skin texture or the value cannot be read
+     */
+    public @Nullable String skinUrl() {
+        return this.textureUrl("SKIN");
+    }
+
+    /**
+     * Gets the URL of the cape texture from the texture value.
+     *
+     * @return the URL, or {@code null} if there is no cape or the value cannot be read
+     */
+    public @Nullable String capeUrl() {
+        return this.textureUrl("CAPE");
+    }
+
+    /**
+     * Checks if the skin texture uses the slim model, with arms 3 pixels wide.
+     *
+     * @return {@code true} if the model of the skin texture is {@code slim}
+     */
+    public boolean isSlim() {
+        var textures = this.textures();
+        if (textures == null || !(textures.get("SKIN") instanceof JsonObject skin) || !(skin.get("metadata") instanceof JsonObject metadata)) {
+            return false;
+        }
+        return metadata.has("model") && "slim".equals(metadata.get("model").getAsString());
+    }
+
+    /**
+     * Creates the {@code textures} property of a game profile from this skin, so that a player head or a player
+     * entity shows it.
+     *
+     * @return the property, with no signature if this skin has none
+     */
+    public Property toProperty() {
+        return new Property("textures", this.skin, this.hasSignature() ? this.signature : null);
+    }
+
+    /**
      * Checks if the value was rebuilt by an older Atlantis version, which kept only the skin URL. Such a value has no
      * {@code profileId}, and its signature does not match it.
      *
@@ -91,11 +135,49 @@ public class Skin {
         if (!this.hasSkin()) {
             return false;
         }
+
+        var json = this.decode();
+        return json == null || !json.has("profileId");
+    }
+
+    /**
+     * Gets the URL of one texture from the texture value.
+     *
+     * @param type the type of the texture, {@code SKIN} or {@code CAPE}
+     * @return the URL, or {@code null} if there is no such texture or the value cannot be read
+     */
+    private @Nullable String textureUrl(String type) {
+        var textures = this.textures();
+        if (textures == null || !(textures.get(type) instanceof JsonObject texture) || !texture.has("url")) {
+            return null;
+        }
+        return texture.get("url").getAsString();
+    }
+
+    /**
+     * Gets the {@code textures} object from the texture value.
+     *
+     * @return the object, or {@code null} if there is none or the value cannot be read
+     */
+    private @Nullable JsonObject textures() {
+        var json = this.decode();
+        return json != null && json.get("textures") instanceof JsonObject textures ? textures : null;
+    }
+
+    /**
+     * Decodes the Base64 texture value as JSON.
+     *
+     * @return the JSON object, or {@code null} if there is no value or the value cannot be read
+     */
+    private @Nullable JsonObject decode() {
+        if (!this.hasSkin()) {
+            return null;
+        }
+
         try {
-            var json = JsonParser.parseString(new String(Base64.getDecoder().decode(this.skin()), StandardCharsets.UTF_8)).getAsJsonObject();
-            return !json.has("profileId");
+            return JsonParser.parseString(new String(Base64.getDecoder().decode(this.skin), StandardCharsets.UTF_8)) instanceof JsonObject json ? json : null;
         } catch (RuntimeException e) {
-            return true;
+            return null;
         }
     }
 }
