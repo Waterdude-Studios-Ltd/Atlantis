@@ -1,5 +1,7 @@
 package de.waterdu.atlantis.util.java;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Random;
 
 /**
@@ -104,5 +106,31 @@ public final class RandomUtils {
             max = temp;
         }
         return RandomUtils.getRandom().nextDouble() * (max - min) + min;
+    }
+
+    /**
+     * Picks a random element of a collection.
+     *
+     * @param collection the collection to pick from
+     * @param <T> the type of the elements
+     * @return a random element of the collection
+     * @throws IllegalArgumentException if the collection is empty
+     */
+    public static <T> T element(Collection<T> collection) {
+        if (collection.isEmpty()) {
+            throw new IllegalArgumentException("Cannot pick an element of an empty collection");
+        }
+
+        var index = RandomUtils.RANDOM.nextInt(collection.size());
+        if (collection instanceof List<T> list) {
+            return list.get(index);
+        }
+
+        var iterator = collection.iterator();
+        for (var i = 0; i < index; i++) {
+            iterator.next();
+        }
+
+        return iterator.next();
     }
 }

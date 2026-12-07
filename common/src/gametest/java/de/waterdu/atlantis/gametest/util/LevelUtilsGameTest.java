@@ -62,6 +62,19 @@ public final class LevelUtilsGameTest {
     private LevelUtilsGameTest() {}
 
     /**
+     * Checks that {@link ConfigurableLevel#getOrOverworld} gives a live level, and the overworld in place of a level
+     * that does not exist.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void getOrOverworldFallsBackToTheOverworld(GameTestHelper helper) {
+        helper.assertTrue(ConfigurableLevel.of("minecraft:the_nether").getOrOverworld() == LevelUtils.level("minecraft:the_nether"), "the nether");
+        helper.assertTrue(ConfigurableLevel.of("atlantis_test:no_such_level").getOrOverworld() == LevelUtils.overworld(), "the fallback");
+        helper.succeed();
+    }
+
+    /**
      * Checks that {@link LevelUtils} resolves the loaded levels and their IDs, and returns {@code null} for unknown
      * levels.
      *

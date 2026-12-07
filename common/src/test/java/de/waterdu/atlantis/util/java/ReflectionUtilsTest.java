@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Tests {@link ReflectionUtils}.
@@ -121,5 +122,28 @@ class ReflectionUtilsTest {
 
         assertThat(wrongType).isNull();
         assertThat(noTarget).isNull();
+    }
+
+    /**
+     * Checks that {@link ReflectionUtils#declaredField} finds a declared field, and throws an unchecked exception
+     * for a missing one.
+     */
+    @Test
+    void declaredFieldFindsTheFieldOrThrowsUnchecked() {
+        assertThat(ReflectionUtils.declaredField(Fields.class, "plain").getName()).isEqualTo("plain");
+        assertThatThrownBy(() -> ReflectionUtils.declaredField(Fields.class, "missing")).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    /**
+     * Checks that {@link ReflectionUtils#write} and {@link ReflectionUtils#read} write and read a field.
+     */
+    @Test
+    void writeAndReadAField() {
+        var fields = new Fields();
+        var field = ReflectionUtils.declaredField(Fields.class, "plain");
+
+        ReflectionUtils.write(field, fields, "value");
+
+        assertThat(ReflectionUtils.read(field, fields)).isEqualTo("value");
     }
 }
