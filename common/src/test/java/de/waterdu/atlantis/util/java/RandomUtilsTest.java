@@ -4,8 +4,11 @@ import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Tests {@link RandomUtils}.
@@ -101,5 +104,15 @@ class RandomUtilsTest {
             assertThat(RandomUtils.getBetween(0L, Long.MAX_VALUE)).isNotNegative();
             RandomUtils.getBetween(Long.MIN_VALUE, Long.MAX_VALUE);
         }
+    }
+
+    /**
+     * Checks that {@link RandomUtils#element} picks an element of a list or a set, and refuses an empty collection.
+     */
+    @Test
+    void elementPicksAnElementOfTheCollection() {
+        assertThat(RandomUtils.element(List.of("only"))).isEqualTo("only");
+        assertThat(RandomUtils.element(Set.of(1, 2, 3))).isIn(1, 2, 3);
+        assertThatThrownBy(() -> RandomUtils.element(List.of())).isInstanceOf(IllegalArgumentException.class);
     }
 }

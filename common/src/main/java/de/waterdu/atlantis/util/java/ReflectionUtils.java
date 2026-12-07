@@ -2,6 +2,7 @@ package de.waterdu.atlantis.util.java;
 
 import com.google.gson.reflect.TypeToken;
 import de.waterdu.atlantis.AtlantisLogger;
+import org.jspecify.annotations.Nullable;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.GenericArrayType;
@@ -34,6 +35,54 @@ public final class ReflectionUtils {
             return TypeToken.getArray(gaType.getGenericComponentType()).getType();
         } else {
             return TypeToken.get(field.getType()).getType();
+        }
+    }
+
+    /**
+     * Gets a field that the class itself declares, for code that cannot handle a checked exception, such as a lambda.
+     *
+     * @param type the class that declares the field
+     * @param name the name of the field
+     * @return the field
+     * @throws IllegalArgumentException if the class does not declare the field
+     */
+    public static Field declaredField(Class<?> type, String name) {
+        try {
+            return type.getDeclaredField(name);
+        } catch (NoSuchFieldException e) {
+            throw new IllegalArgumentException(type.getName() + " does not declare the field " + name, e);
+        }
+    }
+
+    /**
+     * Reads the value of a field, for code that cannot handle a checked exception, such as a lambda.
+     *
+     * @param field the field
+     * @param target the object that holds the field, or {@code null} for a static field
+     * @return the value of the field
+     * @throws IllegalArgumentException if the field is not accessible
+     */
+    public static @Nullable Object read(Field field, @Nullable Object target) {
+        try {
+            return field.get(target);
+        } catch (IllegalAccessException e) {
+            throw new IllegalArgumentException("Cannot read the field " + field.getName(), e);
+        }
+    }
+
+    /**
+     * Writes the value of a field, for code that cannot handle a checked exception, such as a lambda.
+     *
+     * @param field the field
+     * @param target the object that holds the field, or {@code null} for a static field
+     * @param value the new value
+     * @throws IllegalArgumentException if the field is not accessible
+     */
+    public static void write(Field field, @Nullable Object target, @Nullable Object value) {
+        try {
+            field.set(target, value);
+        } catch (IllegalAccessException e) {
+            throw new IllegalArgumentException("Cannot write the field " + field.getName(), e);
         }
     }
 

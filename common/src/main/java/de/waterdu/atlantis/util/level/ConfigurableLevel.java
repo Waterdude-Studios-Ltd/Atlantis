@@ -101,6 +101,16 @@ public class ConfigurableLevel {
     }
 
     /**
+     * Gets the level like {@link #get()}, with the overworld in place of a level that does not exist.
+     *
+     * @return the level, or the overworld when the level does not exist
+     */
+    public ServerLevel getOrOverworld() {
+        var level = this.get();
+        return level == null ? LevelUtils.overworld() : level;
+    }
+
+    /**
      * Checks if the entity is in this level.
      *
      * @param entity the entity to check
