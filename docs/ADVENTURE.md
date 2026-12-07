@@ -68,6 +68,9 @@ Audiences.permission("mymod.notify", PermissionDefault.GAMEMASTER).sendActionBar
   These are the color and decoration tags, `gradient`, `rainbow`, `transition`, `reset`, `font` and `newline`. A
   color code applies up to the next tag. Other tags, such as `click` and `hover`, stay text, so text from players
   cannot add events. Text without formatting tags compiles exactly as before.
+- A formatting tag sets only what it names, but a color code also turns bold, italic and the other decorations off.
+  So `<gray>` keeps the bold of an earlier `<bold>`, and `&7` does not.
+- Button lore lines are not italic unless a line sets italic. Minecraft shows other lore lines in italic.
 - `TextUtils.escape` makes color codes and formatting tags literal. Use it for names and other text that players can
   change. `\<red>` is a literal `<red>`.
 - `Text.of("<click:run_command:/spawn>Spawn").miniMessage()` compiles with every MiniMessage tag and ignores color
