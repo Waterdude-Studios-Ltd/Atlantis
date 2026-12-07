@@ -236,7 +236,6 @@ public final class Adventure {
                     .append(children)
                     .build();
         }
-
         return component.children(children);
     }
 

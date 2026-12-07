@@ -455,7 +455,6 @@ public class Text implements Serializable, Comparable<Text>, CharSequence, Compo
         if (this.miniMessage && !this.raw && !this.translate) {
             return Adventure.parse(this.value);
         }
-
         return Adventure.toAdventure(this.compile(false));
     }
 

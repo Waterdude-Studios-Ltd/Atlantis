@@ -33,7 +33,6 @@ public final class LevelUtils {
         if (server == null) {
             throw new NullPointerException("Server is null");
         }
-
         return server.overworld();
     }
 
@@ -70,7 +69,6 @@ public final class LevelUtils {
         if (server == null) {
             return null;
         }
-
         return server.getLevel(key);
     }
 

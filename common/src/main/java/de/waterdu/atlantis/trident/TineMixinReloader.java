@@ -445,14 +445,12 @@ public final class TineMixinReloader {
             if (PREPARING.get() && method.getName().equals("isClassLoaded") && method.getParameterCount() == 1) {
                 return false;
             }
-
             return TineMixinReloader.delegate(tracker, method, args);
         });
         return (IMixinService) Proxy.newProxyInstance(loader, new Class<?>[] {IMixinService.class}, (proxy, method, args) -> {
             if (method.getName().equals("getClassTracker") && method.getParameterCount() == 0) {
                 return untrackedTracker;
             }
-
             return TineMixinReloader.delegate(service, method, args);
         });
     }

@@ -941,7 +941,6 @@ public final class AtlantisUI {
         if (container == null) {
             return false;
         }
-
         return container.atlantisInventory().group(groupId).currentPageId() > 0;
     }
 
@@ -968,7 +967,6 @@ public final class AtlantisUI {
         if (container == null) {
             return -1;
         }
-
         return container.atlantisInventory().group(groupId).currentPageId();
     }
 
