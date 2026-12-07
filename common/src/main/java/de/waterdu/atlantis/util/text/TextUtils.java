@@ -171,7 +171,6 @@ public final class TextUtils {
         if (!TextUtils.hasFormattingTags(in)) {
             return TextUtils.colorize(in);
         }
-
         return TextUtils.colorizeText(Adventure.toNative(Adventure.formatting().deserialize(in)));
     }
 

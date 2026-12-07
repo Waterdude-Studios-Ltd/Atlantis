@@ -182,7 +182,6 @@ public final class ShowdownFormat {
         if (form.name().equalsIgnoreCase(pokemon.species().defaultForm().name()) || form.name().isBlank()) {
             return species;
         }
-
         return species + "-" + capitalize(form.name());
     }
 

@@ -44,7 +44,6 @@ public final class PokemonItems {
         if (PokemonItems.isPixelmon()) {
             return Mods.PIXELMON.modId();
         }
-
         return PokemonItems.isCobblemon() ? Mods.COBBLEMON.modId() : "minecraft";
     }
 

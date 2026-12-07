@@ -63,7 +63,6 @@ public final class Colors {
         if (color == null) {
             return tag;
         }
-
         return Arrays.stream(color.name().split("_")).map(StringUtils::capitalize).collect(Collectors.joining(" "));
     }
 
