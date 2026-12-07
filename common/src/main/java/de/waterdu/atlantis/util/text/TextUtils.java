@@ -6,6 +6,7 @@ import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.placeholder.AtlantisPlaceholderProxy;
 import de.waterdu.atlantis.util.text.adventure.Adventure;
 import net.kyori.adventure.text.ComponentLike;
+import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
@@ -707,6 +708,16 @@ public final class TextUtils {
         } else {
             return textLike.toString();
         }
+    }
+
+    /**
+     * Turns text into plain text, without its color codes and formatting tags.
+     *
+     * @param textLike the text, as any value that {@link #asText(Object)} accepts
+     * @return the plain text
+     */
+    public static String plain(Object textLike) {
+        return ChatFormatting.stripFormatting(TextUtils.asText(textLike).compile(false).getString());
     }
 
     /**

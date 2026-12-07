@@ -71,6 +71,8 @@ Audiences.permission("mymod.notify", PermissionDefault.GAMEMASTER).sendActionBar
 - A formatting tag sets only what it names, but a color code also turns bold, italic and the other decorations off.
   So `<gray>` keeps the bold of an earlier `<bold>`, and `&7` does not.
 - Button lore lines are not italic unless a line sets italic. Minecraft shows other lore lines in italic.
+- `Colors` works with colors stored as tags such as `<light_purple>`: `named()` lists the 16 named colors, and
+  `friendlyName`, `next` and `wool` give the name, the next named color and the wool that shows a color.
 - `TextUtils.escape` makes color codes and formatting tags literal. Use it for names and other text that players can
   change. `\<red>` is a literal `<red>`.
 - `Text.of("<click:run_command:/spawn>Spawn").miniMessage()` compiles with every MiniMessage tag and ignores color
