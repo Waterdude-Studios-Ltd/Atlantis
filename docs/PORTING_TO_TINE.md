@@ -3,7 +3,7 @@
 This guide is for turning an old Forge (1.16–1.20) Atlantis mod, usually one built on Pixelmon, into a **Tine**: a
 single loader-agnostic jar that Atlantis loads on Minecraft 1.21.1 under NeoForge or Fabric, with Pixelmon or
 Cobblemon. AquaGyms was the first mod ported this way, and its port is used as the worked example throughout (see
-[Worked example](#12-worked-example-aquagyms)).
+[Worked example](#13-worked-example-aquagyms)).
 
 Firstly, read the [`tine-example`](../../tine-example) README for the basics of a Tine project.
 
@@ -18,10 +18,11 @@ Firstly, read the [`tine-example`](../../tine-example) README for the basics of 
 7. [Pixelmon to the Atlantis Pokémon API](#7-pixelmon-to-the-atlantis-pokémon-api)
 8. [Features only one Pokémon mod has](#8-features-only-one-pokémon-mod-has)
 9. [Minecraft 1.20 to 1.21.1](#9-minecraft-120-to-1211)
-10. [Mixins in a Tine](#10-mixins-in-a-tine)
-11. [Testing](#11-testing)
-12. [Worked example: AquaGyms](#12-worked-example-aquagyms)
-13. [Porting checklist](#13-porting-checklist)
+10. [Java cleanup](#10-java-cleanup)
+11. [Mixins in a Tine](#11-mixins-in-a-tine)
+12. [Testing](#12-testing)
+13. [Worked example: AquaGyms](#13-worked-example-aquagyms)
+14. [Porting checklist](#14-porting-checklist)
 
 ## 1. Is a Tine the right fit?
 
@@ -60,7 +61,8 @@ If a mod needs any of those, it should stay a normal per-loader mod.
    ```
    `${version}` and `${atlantisVersion}` are filled in at build time. Nothing else in the jar is templated, so
    constants like `"${mod_id}"` in Java code must become literals.
-5. If the mod uses Lombok, add it yourself; the Tine plugin doesn't:
+5. If the mod uses Lombok, remove it (see [§10](#lombok)). The Tine plugin does not add it. To compile while you
+   port, add it for a short time:
    ```kotlin
    dependencies {
        compileOnly("org.projectlombok:lombok:1.18.34")
@@ -132,7 +134,7 @@ library to the Tine. The symptoms if any of these is missing:
 
 None of this changes the built jar; it only affects the dev run. If you change the Atlantis or Cobblemon version
 without changing the version string, delete `.gradle/loom-cache/remapped_mods/remapped/<group>` so Loom remaps them
-again. Pixelmon is NeoForge-only; see [§11](#11-testing) for testing on NeoForge.
+again. Pixelmon is NeoForge-only; see [§12](#12-testing) for testing on NeoForge.
 
 ## 3. Lifecycle
 
@@ -188,27 +190,29 @@ these first, then fix what's left by hand.
 | `clickState.getButton() == ClickState.MouseButton.MIDDLE` | `click.button().isMiddle()` |
 | `Button.builder().setName(...).setItem(...).setIndex(...).setLore(...).addLoreLine(...)` | `Button.builder().name(...).item(...).index(...).lore(...).loreLine(...)` |
 | `Button.of(name, lore, item, index)` | `Button.builder()` (see below) |
+| `.item(new ItemStack(Items.PAPER))` | `.item(Items.PAPER)`. `item(...)` also takes a `Block`, an item ID or a `ConfigurableItemStack`. |
 | `container.getInnerContainer().getPage()` | `container.atlantisInventory().page()`; `AtlantisUI.currentContainer(player)` returns the container or `null` |
 
 `Button` *instances* still have `setName`/`setItem`/`setIndex`; only the builder methods were renamed. Rename them
 inside `Button.builder() ... .build()` and `new Button.Builder() ... .build()` chains only.
 
 **Use the builder instead of `Button.of`.** `Button.of(name, lore, item, index)` is
-`Button.builder().name(name).lore(lore).item(item).index(index)`, and `lore(...)` splits its text at each `\n`. To
-convert a call, give each line of the lore its own `.lore(...)`, and each empty line `.blankLoreLine()`:
+`Button.builder().name(name).lore(lore).item(item).index(index)`, and `lore(...)` splits its text at each `\n`. But
+`lore(...)` also replaces the lore, so a second `lore(...)` removes the first lines. To convert a call, give each line
+of the lore its own `.loreLines(...)` (Atlantis 9.3.2 and later), and each empty line `.blankLoreLine()`:
 
 ```java
 buttons.collect(Button.builder()
-        .name(ChatFormatting.YELLOW + "Display Index")
-        .lore(ChatFormatting.DARK_GRAY + "Left click +1")
-        .lore(ChatFormatting.DARK_GRAY + "Shift click -1")
+        .name("<yellow>Display Index")
+        .loreLines("<dark_gray>Left click +1")
+        .loreLines("<dark_gray>Shift click -1")
         .item(Blocks.YELLOW_STAINED_GLASS_PANE)
         .index(19)
         .build()
 );
 ```
 
-- Use `.lore(...)` for a line with config or lang text. It splits a `\n` in that text into lines, as `Button.of` did.
+- `.loreLines(...)` adds to the lore and splits a `\n` in config or lang text into lines, as `Button.of` did.
   `.loreLine(...)` adds the text as one line.
 - Keep the arguments in their old order. A counter such as `index(i++)` then counts as before.
 - AquaGyms converted 243 calls with a script that reads the source with the JDK's parser (`com.sun.source`). It split
@@ -219,7 +223,7 @@ buttons.collect(Button.builder()
 
 ```java
 buttons.collect(Button.builder()
-        .name(ChatFormatting.YELLOW + "Display Index")
+        .name("<yellow>Display Index")
         .item(Blocks.YELLOW_STAINED_GLASS_PANE)
         .index(19)
         .sync()
@@ -242,8 +246,9 @@ buttons.collect(Button.builder()
 - A check that ran before every click can be one `UEvent.PRESS_PAGE` listener. It runs before the handlers, and a
   result other than `InteractionResult.PASS` stops the click. AquaGyms stops clicks on slots that `PermGates` locks on
   pages that implement its `GatedPage` interface.
-- A lambda cannot throw a checked exception. Move a body that throws one into a private `@SneakyThrows` method. For
-  `getDeclaredField`, AquaGyms uses `ReflectionHelper.field(type, name)`.
+- A lambda cannot throw a checked exception. For reflection, use `ReflectionUtils.declaredField(type, name)`,
+  `read(field, target)` and `write(field, target, value)` (Atlantis 9.3.3 and later). They throw unchecked exceptions.
+  Move other bodies that throw into a private method that catches the exception.
 - In a loop, copy the counter into an effectively final local before `index(i++)` changes it: `int slot = i;`.
 - A method that makes a button for more than one page should return a `Button.Builder`, so that each page adds its own
   handler. `ButtonCollector.collect` takes a builder. AquaGyms keeps these methods in `helper/Buttons`. Its
@@ -282,6 +287,44 @@ Impactor, for example), so check `Mods.isDelegatePresent(EconomyDelegate.class)`
 `balance` return futures; finish the work with `Concurrency.sync(...)`. AquaGyms' `helper/EconomyHelper` wraps this:
 fees are free when there's no economy, and menus use a cached balance (`canProbablyAfford`) because they can't
 wait. The real check happens when the fee is taken.
+
+### Text: `ChatFormatting` to MiniMessage
+
+`Text` compiles MiniMessage formatting tags in Atlantis 9.3.1 and later (see [Adventure](ADVENTURE.md)). Replace each
+`ChatFormatting` in a string with a tag:
+
+| Old | Atlantis 9.3 |
+|---|---|
+| `ChatFormatting.AQUA + "Gyms"` | `"<aqua>Gyms"` |
+| `ChatFormatting.GRAY + " - " + name + ChatFormatting.GRAY + " "` | `"<gray> - " + name + "<gray> "` |
+| `(open ? ChatFormatting.GREEN : ChatFormatting.RED) + "Open"` | `(open ? "<green>" : "<red>") + "Open"` |
+| `ChatFormatting.RESET + "" + ChatFormatting.GRAY + line` in lore | `"<gray>" + line` |
+| `text.prepend(ChatFormatting.GRAY)` | `text.prepend("<gray>")` |
+| a `ChatFormatting` color field in a config | a `String` field that holds a tag, such as `"<white>"` |
+| `ChatFormatting.values()`, `getFriendlyName()`, wool from the color's metadata | `Colors.named()`, `Colors.friendlyName(tag)`, `Colors.wool(tag)` (Atlantis 9.3.3 and later) |
+
+- Remove the `RESET` at the start of lore lines. Button lore lines are not italic unless a line sets italic.
+- A tag sets only what it names. `<gray>` keeps the bold of an earlier `<bold>`, but `ChatFormatting.GRAY` turned it
+  off. Where the old text relied on this, add `<reset>`. AquaGyms' `TextHelper.NEWLINE` is `"\n<reset><gray>"`.
+- Color codes such as `&b` still compile. AquaGyms kept them in its config and lang defaults, so existing configs
+  look the same.
+- Pass names and other text that players can change through `TextUtils.escape`, so that tags in them stay text.
+- Delete the mod's own copy of `ChatFormatting`, such as AquaGyms' `helper/ChatFormatting`.
+
+### Helpers that Atlantis has
+
+Old mods have their own copies of helpers that Atlantis now has. Delete the copy and use Atlantis 9.3.3 or later:
+
+| Mod helper (AquaGyms) | Atlantis |
+|---|---|
+| `GuiHelper.getWoolForMetadata(metadata)` | `Colors.wool(tag)` |
+| `LevelHelper.getWorldOrOverworld(level)` | `level.getOrOverworld()` on the `ConfigurableLevel` |
+| `ModItems.pick`, `shared`, `namespace`, `isPixelmon` | `PokemonItems`, with the same methods |
+| `Position` | `LocalPosition`: `new LocalPosition(blockPos, xRot, yRot)`, `LocalPosition.ZERO` |
+| `RandomHelper.getRandomElementFromCollection(collection)` | `RandomUtils.element(collection)` |
+| `RandomHelper.nextInt(bound)` | `RandomUtils.getRandom().nextInt(bound)` |
+| `ReflectionHelper.field(type, name)` | `ReflectionUtils.declaredField(type, name)` |
+| `field.get(target)`, `field.set(target, value)` in a `@SneakyThrows` method | `ReflectionUtils.read(field, target)`, `write(field, target, value)` |
 
 ### Commands: `ArgumentCommand`
 
@@ -497,8 +540,8 @@ Patterns that worked in AquaGyms:
 - **Keep menus stable.** Editors that address buttons by slot shouldn't hide unsupported options, or every later
   slot shifts. Show a grayed-out "Not supported by this Pokémon mod" button in the same slot and ignore its clicks.
 - **Pick mod-specific defaults.** Config defaults that name items should come from whichever mod is installed when
-  the default config is written. AquaGyms' `helper/ModItems.pick(pixelmonId, cobblemonId, vanillaId)` and
-  `shared(path, vanillaId)` (for items both mods name the same, like `rare_candy`) do this.
+  the default config is written. `PokemonItems.pick(pixelmonId, cobblemonId, vanillaId)` and
+  `shared(path, vanillaId)` (for items both mods name the same, like `rare_candy`) do this, in Atlantis 9.3.3 and later.
 - **Store your own types, not the mod's.** Replace `Element` fields with your own enum (AquaGyms reuses its
   `TypeHelper`) and convert from `UElementalType.name()`.
 - **Hide fees without an economy.**
@@ -552,7 +595,74 @@ with no Atlantis annotations, behind an interface, entered only after `Mods.isPr
   saved under `AtlantisData`).
 - **`javax.annotation.Nullable` isn't on the classpath.** Use `org.jspecify.annotations.Nullable`.
 
-## 10. Mixins in a Tine
+## 10. Java cleanup
+
+These changes do not depend on Atlantis, but every Aqua mod needs them. Make them after the port compiles, and
+commit each one alone so that the diff stays easy to review.
+
+### Lombok
+
+Remove Lombok and write its members by hand. Java with Lombok is hard to convert to Kotlin, because the converter
+cannot see the members that Lombok makes.
+
+| Lombok | By hand |
+|---|---|
+| `@Getter` on `displayIndex` | `public int displayIndex()`. Name an accessor after its field, without `get`. |
+| `@Getter` on a `boolean` such as `gym` | `public boolean isGym()` |
+| `@Setter` | `public void setDisplayIndex(int displayIndex)` |
+| `@NoArgsConstructor` | `public Category() {}`. Configs and data need it. |
+| `@SneakyThrows` | `ReflectionUtils.read` and `write` (see [§4](#helpers-that-atlantis-has)), or a `try`/`catch` |
+
+- Rename only the accessors that Lombok made. A method that calculates a value keeps its name. For example,
+  AquaGyms' `Category.getName()` adds the color to the name.
+- Remove `lombok.version` from `gradle.properties` and the Lombok dependencies from `build.gradle.kts`.
+
+### `var`
+
+Declare a local variable with `var` when its initializer gives the type:
+
+```java
+var sender = context.getSource();
+for (var i = 0; i < colors.size(); i++) { ... }
+for (var gate : gates) { ... }
+```
+
+Keep the type when the initializer is `null`, uses the diamond (`List<String> names = new ArrayList<>();`), or is a
+lambda or a method reference. With `var`, these give no type or the wrong type. AquaGyms changed 1,107 declarations.
+
+### Guava collection factories
+
+Replace Guava's collection factories with the constructors of the collections:
+
+| Guava | Java |
+|---|---|
+| `Lists.newArrayList()` | `new ArrayList<>()` |
+| `Lists.newArrayList(collection)` | `new ArrayList<>(collection)` |
+| `Lists.newArrayList(1, 2, 3)` | `new ArrayList<>(List.of(1, 2, 3))` |
+| `list.addAll(Lists.newArrayList(array))` | `list.addAll(Arrays.asList(array))` |
+| `Lists.newCopyOnWriteArrayList(collection)` | `new CopyOnWriteArrayList<>(collection)` |
+| `Maps.newHashMap()` | `new HashMap<>()` |
+| `Sets.newHashSet()` | `new HashSet<>()` |
+
+- `List.of` makes a list that cannot change. Keep the `new ArrayList<>(...)` around it where code can change the
+  list, such as a config default.
+- `List.of` does not accept `null` elements. Use `Arrays.asList` for an array.
+- Remove the Guava imports, and add the `java.util` imports to the group of `java` imports.
+
+### Code style
+
+Format the code to the Atlantis style:
+
+- Put a space between `if`, `for`, `while`, `switch` or `catch` and its opening parenthesis.
+- When a chain of calls continues over more than one line, put the closing parenthesis of the enclosing call on a new
+  line, at the indent of the parent.
+- Put a blank line after a guard clause. There is no blank line when only variable declarations come before it, or
+  when the final `return` comes after it.
+- Put a blank line between the logical sections of a method. Variable declarations can be part of a section. A method
+  with only a guard and one other statement has no blank lines.
+- Use the arrow form of `switch`.
+
+## 11. Mixins in a Tine
 
 Most legacy mods only needed mixins for things Atlantis events now cover. If you do need one:
 
@@ -564,7 +674,7 @@ Most legacy mods only needed mixins for things Atlantis events now cover. If you
 - Reflection that looks up Minecraft members by name breaks on Fabric production, because only bytecode references
   are remapped.
 
-## 11. Testing
+## 12. Testing
 
 Test on every combination you claim to support: Fabric + Cobblemon, NeoForge + Pixelmon, NeoForge + Cobblemon.
 
@@ -599,7 +709,7 @@ runtime gives it.
 - Mod-specific options are hidden or disabled where they aren't supported.
 - On a Fabric production server, the jar is remapped on first load (`config/atlantis/trident/.cache`).
 
-## 12. Worked example: AquaGyms
+## 13. Worked example: AquaGyms
 
 The AquaGyms port touched almost every file. The interesting parts:
 
@@ -619,8 +729,11 @@ The AquaGyms port touched almost every file. The interesting parts:
 | Editor chat input | `ServerChatEvent` | `UEvent.CHAT` |
 | Quests | three Pixelmon quest objectives | removed (no quest API in Pixelmon 9.4) |
 | Permissions (9.3) | permission groups | nodes with `GAMEMASTER` defaults; `Command.adminNodes()` and `PermGates.gateNodes()` list the runtime nodes |
-| Buttons (9.3) | 243 `Button.of(...)` calls; buttons copied between pages | `Button.builder()` chains with one `.lore(...)` for each line; shared buttons in `helper/Buttons` |
+| Buttons (9.3) | 243 `Button.of(...)` calls; buttons copied between pages | `Button.builder()` chains with one `.loreLines(...)` for each line; shared buttons in `helper/Buttons` |
 | Clicks (9.3) | `onButtonClick` in 41 pages | `.sync().onClick(...)` on each button; `GatedPage` and a `UEvent.PRESS_PAGE` listener for the `PermGates` check |
+| Text (9.3) | `ChatFormatting` and a copy of it in `helper/ChatFormatting` | MiniMessage tags; color fields hold tags, and `ColorFieldUI` uses `Colors` |
+| Helpers (9.3) | `GuiHelper`, `LevelHelper`, `ModItems`, `Position`, `RandomHelper`, `ReflectionHelper` | `Colors`, `ConfigurableLevel.getOrOverworld`, `PokemonItems`, `LocalPosition`, `RandomUtils`, `ReflectionUtils` |
+| Java | Lombok, explicit local types, Guava collection factories | accessors by hand, `var`, constructors of `java.util` collections |
 
 Testing found three Atlantis bugs that only show on a real server, all fixed in the same effort: Pixelmon battles
 never started (`BattleBuilder` needed `registryAccess`), the Cobblemon integration never activated on 1.8 (Atlantis
@@ -632,9 +745,9 @@ command, entity interaction and entity join events, `EntityUtils.persistentData`
 `BattleSettings`, `UTrainer`, battle clauses, `PokemonFeature`, Showdown import and export, `containedItems`,
 `PlayerSkins`, and `ArgumentCommand`.
 
-## 13. Porting checklist
+## 14. Porting checklist
 
-- [ ] Tine project builds with the right plugin version; `tine.json` is correct; Lombok added if used.
+- [ ] Tine project builds with the right plugin version; `tine.json` is correct.
 - [ ] `@Mod` → `@Tine` + `@Tine.Barb`; no templated constants or Atlantis checker left.
 - [ ] Mechanical renames done ([§4](#4-old-atlantis-api-to-atlantis-9)).
 - [ ] All Forge events moved to `UEvent`s; own events are payloads with own keys.
@@ -646,7 +759,12 @@ command, entity interaction and entity join events, `EntityUtils.persistentData`
 - [ ] Buttons use `Button.builder()`, not `Button.of`.
 - [ ] No `onButtonClick` override is left; handlers that need the server thread are `.sync()`; clicks outside the
   screen use `outsideScreenClick`.
+- [ ] Text uses MiniMessage tags; no `ChatFormatting` is left.
+- [ ] The mod's copies of Atlantis helpers are deleted.
 - [ ] Economy optional and asynchronous.
 - [ ] Commands on `ArgumentCommand` or Brigadier; config-driven names use `CONFIG.orElse`.
 - [ ] Item NBT replaced with data components.
-- [ ] Tested on Fabric + Cobblemon, NeoForge + Pixelmon and NeoForge + Cobblemon ([§11](#11-testing)).
+- [ ] Lombok removed; accessors are named after their fields.
+- [ ] Locals use `var` where the initializer gives the type; no Guava collection factories are left.
+- [ ] Code follows the Atlantis style ([§10](#code-style)).
+- [ ] Tested on Fabric + Cobblemon, NeoForge + Pixelmon and NeoForge + Cobblemon ([§12](#12-testing)).
