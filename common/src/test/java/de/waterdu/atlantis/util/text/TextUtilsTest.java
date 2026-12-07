@@ -466,4 +466,14 @@ class TextUtilsTest {
         assertThat(TextUtils.compile("<gold>" + TextUtils.escape("<red>Steve")).getString()).isEqualTo("<red>Steve");
         assertThat(TextUtils.escape("<click:run_command:/op me>")).isEqualTo("<click:run_command:/op me>");
     }
+
+    /**
+     * Checks that {@link TextUtils#plain} removes formatting tags, color codes and hex color codes.
+     */
+    @Test
+    void plainRemovesTagsAndColorCodes() {
+        assertThat(TextUtils.plain("<gold>Rank: &cAdmin")).isEqualTo("Rank: Admin");
+        assertThat(TextUtils.plain("&#FF5555Red &lbold")).isEqualTo("Red bold");
+        assertThat(TextUtils.plain(Text.of("\u00A7aGreen"))).isEqualTo("Green");
+    }
 }
