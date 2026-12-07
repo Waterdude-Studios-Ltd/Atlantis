@@ -28,6 +28,8 @@ import de.waterdu.atlantis.util.item.ConfigurableItemStack;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.Style;
 import net.minecraft.network.protocol.game.ClientboundOpenScreenPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
@@ -41,6 +43,7 @@ import net.minecraft.world.item.Items;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -550,6 +553,61 @@ public final class AtlantisUIGameTest {
         contexts.setAccessible(true);
         helper.assertTrue(((List<?>) contexts.get(button)).isEmpty(), "the viewers were kept as placeholder contexts");
         helper.succeed();
+    }
+
+    /**
+     * Checks that {@link Button#display} shows a lore line without an italic style as not italic, and keeps the italic
+     * of a line that sets it.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void displayShowsLoreNotItalicByDefault(GameTestHelper helper) {
+        var button = Button.builder().item(ConfigurableItemStack.of(Items.STONE), 1).name("name").loreLines("<gray>plain").loreLines("<italic>slanted").build();
+        var lore = button.display(PlayerReference.get(UUID.randomUUID())).get(DataComponents.LORE);
+
+        helper.assertTrue(lore != null && lore.lines().size() == 2, "the lore has not two lines");
+        helper.assertFalse(AtlantisUIGameTest.italic(lore.styledLines().get(0), "plain"), "a line without italic is italic");
+        helper.assertTrue(AtlantisUIGameTest.italic(lore.styledLines().get(1), "slanted"), "a line with italic is not italic");
+        helper.succeed();
+    }
+
+    /**
+     * Checks that {@link Button.Builder#loreLines} adds to the lore and splits the text at each {@code \n}, and that
+     * {@link Button.Builder#lore(Object)} replaces the lore.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void loreLinesAddsToTheLoreAndSplitsIt(GameTestHelper helper) {
+        var added = Button.builder().item(ConfigurableItemStack.of(Items.STONE), 1).name("name").lore("first").loreLines("second\nthird").build();
+        var replaced = Button.builder().item(ConfigurableItemStack.of(Items.STONE), 1).name("name").lore("first").lore("second").build();
+        var addedLore = added.display(PlayerReference.get(UUID.randomUUID())).get(DataComponents.LORE);
+        var replacedLore = replaced.display(PlayerReference.get(UUID.randomUUID())).get(DataComponents.LORE);
+
+        helper.assertTrue(addedLore != null && addedLore.lines().size() == 3, "loreLines did not add two lines");
+        helper.assertTrue(addedLore.lines().get(2).getString().equals("third"), "the last line is not the second part of the text");
+        helper.assertTrue(replacedLore != null && replacedLore.lines().size() == 1, "lore did not replace the lore");
+        helper.succeed();
+    }
+
+    /**
+     * Finds the part of a line that holds the text, and checks its style as the client shows it.
+     *
+     * @param line the line
+     * @param text the text to find
+     * @return {@code true} if the part is italic
+     */
+    private static boolean italic(Component line, String text) {
+        var italic = new AtomicBoolean();
+        line.visit((style, part) -> {
+            if (part.contains(text)) {
+                italic.set(style.isItalic());
+            }
+
+            return Optional.empty();
+        }, Style.EMPTY);
+        return italic.get();
     }
 
     /**

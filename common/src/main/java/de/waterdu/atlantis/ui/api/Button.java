@@ -14,9 +14,11 @@ import de.waterdu.atlantis.util.item.ItemUtils;
 import de.waterdu.atlantis.util.java.interfaces.TriConsumer;
 import de.waterdu.atlantis.util.text.Text;
 import de.waterdu.atlantis.util.text.TextUtils;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.ItemLore;
 import net.minecraft.world.level.block.Block;
 
 import java.util.ArrayList;
@@ -280,6 +282,7 @@ public class Button {
         if (this.directLore != null) {
             if (!this.directLore.isEmpty()) {
                 ItemUtils.setDisplayLore(stack, this.directLore);
+                Button.removeDefaultItalic(stack);
             }
         } else if (!this.lore.isEmpty()) {
             if (placeholders) {
@@ -287,6 +290,8 @@ public class Button {
             } else {
                 ItemUtils.setDisplayLore(stack, this.lore);
             }
+
+            Button.removeDefaultItalic(stack);
         }
 
         if (this.tooltip != null && !this.tooltip.isEmpty()) {
@@ -308,6 +313,27 @@ public class Button {
         stack.sanitizeComponents();
 
         return stack;
+    }
+
+    /**
+     * Makes the lore lines of a stack not italic, unless a line sets italic itself. Minecraft shows a lore line in
+     * italic when no style of the line sets italic, for example a line with only formatting tags such as
+     * {@code <gray>}. A color code already turns italic off, so lines that start with one look the same as before.
+     *
+     * @param stack the stack with the lore of the button
+     */
+    private static void removeDefaultItalic(ItemStack stack) {
+        var lore = stack.get(DataComponents.LORE);
+        if (lore == null) {
+            return;
+        }
+
+        var lines = new ArrayList<Component>();
+        for (var line : lore.lines()) {
+            lines.add(Component.empty().withStyle(style -> style.withItalic(false)).append(line));
+        }
+
+        stack.set(DataComponents.LORE, new ItemLore(lines));
     }
 
     /**
@@ -1369,6 +1395,24 @@ public class Button {
                     this.button.lore.add(TextUtils.asText(line));
                 }
             }
+            return this;
+        }
+
+        /**
+         * Adds the text to the end of the lore. Unlike {@link #lore(Object)}, it does not clear the lore first. Like
+         * {@link #lore(Object)}, it splits the text into lines at each {@code \n}.
+         *
+         * @param text the text to add, or {@code null} to add nothing
+         * @param <T> the type of the text
+         * @return this builder
+         */
+        public <T> Builder loreLines(T text) {
+            if (text != null) {
+                for (String line : TextUtils.asString(text).split("\\n")) {
+                    this.button.lore.add(Text.of(line));
+                }
+            }
+
             return this;
         }
 

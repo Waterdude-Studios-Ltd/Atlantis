@@ -43,7 +43,7 @@ If a mod needs any of those, it should stay a normal per-loader mod.
    Gradle wrapper, `settings.gradle.kts` and `build.gradle.kts`.
 2. Set the plugin version to the Atlantis version you target, in `build.gradle.kts`:
    ```kotlin
-   plugins { id("de.waterdu.atlantis.tine") version "9.1.0" }
+   plugins { id("de.waterdu.atlantis.tine") version "9.3.0" }
    ```
 3. Delete `mods.toml`, `pack.mcmeta`, `META-INF/accesstransformer.cfg`, and any Forge-only resources.
 4. Describe the mod in `src/main/resources/tine.json`. Only list `mixins` if the Tine actually has mixins; Tine
@@ -98,7 +98,7 @@ things are needed beyond the dependency itself, each found the hard way while po
 
 ```kotlin
 plugins {
-    id("de.waterdu.atlantis.tine") version "9.1.0"
+    id("de.waterdu.atlantis.tine") version "9.3.0"
     // No Kotlin sources: Loom only remaps the Kotlin metadata of Kotlin mods, such as Cobblemon on the dev runtime, when this is applied.
     kotlin("jvm") version "2.2.20"
 }
@@ -182,16 +182,72 @@ these first, then fix what's left by hand.
 | `getPageOptions(PlayerReference)` | `options(PlayerReference)` |
 | `PageOptions.builder().setTitle(...).setRows(...).setInventoryHidden(...)` | `.title(...).rows(...).inventoryHidden(...)` |
 | `options.getRows()` | `options.rows()` |
-| `addButtons(PlayerReference, Set<Button>)` | `addButtons(PlayerReference, ButtonCollector)`; `collector.add(button)` |
-| `onButtonClick(PlayerReference, int, ClickState)` | `onButtonClick(PlayerReference, int, Click)` (deprecated but supported; it runs on the server thread) |
+| `addButtons(PlayerReference, Set<Button>)` | `addButtons(PlayerReference, ButtonCollector)`; `collector.collect(button)` |
+| `onButtonClick(PlayerReference, int, ClickState)` | click handlers on the buttons (see below). `onButtonClick(PlayerReference, int, Click)` is deprecated. |
 | `clickState.getStyle() == ClickState.ClickStyle.SHIFT` | `click.style().isShift()` (also `isNormal()`) |
 | `clickState.getButton() == ClickState.MouseButton.MIDDLE` | `click.button().isMiddle()` |
 | `Button.builder().setName(...).setItem(...).setIndex(...).setLore(...).addLoreLine(...)` | `Button.builder().name(...).item(...).index(...).lore(...).loreLine(...)` |
-| `Button.of(name, lore, item, index)` | unchanged, but it returns a builder: `.effect(...)` instead of `.setEffect(...)` |
-| `container.getInnerContainer().getPage()` | `container.getAquaUIInventory().page()` |
+| `Button.of(name, lore, item, index)` | `Button.builder()` (see below) |
+| `container.getInnerContainer().getPage()` | `container.atlantisInventory().page()`; `AtlantisUI.currentContainer(player)` returns the container or `null` |
 
 `Button` *instances* still have `setName`/`setItem`/`setIndex`; only the builder methods were renamed. Rename them
 inside `Button.builder() ... .build()` and `new Button.Builder() ... .build()` chains only.
+
+**Use the builder instead of `Button.of`.** `Button.of(name, lore, item, index)` is
+`Button.builder().name(name).lore(lore).item(item).index(index)`, and `lore(...)` splits its text at each `\n`. To
+convert a call, give each line of the lore its own `.lore(...)`, and each empty line `.blankLoreLine()`:
+
+```java
+buttons.collect(Button.builder()
+        .name(ChatFormatting.YELLOW + "Display Index")
+        .lore(ChatFormatting.DARK_GRAY + "Left click +1")
+        .lore(ChatFormatting.DARK_GRAY + "Shift click -1")
+        .item(Blocks.YELLOW_STAINED_GLASS_PANE)
+        .index(19)
+        .build()
+);
+```
+
+- Use `.lore(...)` for a line with config or lang text. It splits a `\n` in that text into lines, as `Button.of` did.
+  `.loreLine(...)` adds the text as one line.
+- Keep the arguments in their old order. A counter such as `index(i++)` then counts as before.
+- AquaGyms converted 243 calls with a script that reads the source with the JDK's parser (`com.sun.source`). It split
+  the lore at literal `\n` and at `TextHelper.NEWLINE`. A regex cannot find the end of a multi-line call reliably.
+
+**Put the click logic on the buttons.** `Page.onButtonClick` is deprecated. Move each branch of it to the button that
+`addButtons` makes at that slot in the same state, then delete the override:
+
+```java
+buttons.collect(Button.builder()
+        .name(ChatFormatting.YELLOW + "Display Index")
+        .item(Blocks.YELLOW_STAINED_GLASS_PANE)
+        .index(19)
+        .sync()
+        .onClick(click -> this.changeDisplayIndex(player, click))
+        .build()
+);
+```
+
+- `onClick(...)` runs for every click on the button. Keep the old `click.style()` and `click.button()` checks in the
+  handler.
+- `onButtonClick` ran on the server thread. A handler runs on the Atlantis thread pool, unless the button is `.sync()`.
+  To keep the old thread, put `.sync()` before `.onClick(...)`.
+- A click outside the screen (slot `-999`) has no button. Give the handler to
+  `PageOptions.builder().outsideScreenClick(...)`. It runs off the server thread, so put the work in
+  `Concurrency.sync(...)`. AquaGyms uses `LastEditorUI.saveOnOutsideClick(this)`.
+- A handler runs only on a slot that has a button, but `onButtonClick` ran for every slot. Look for old logic that also
+  reacted to empty slots, for example page buttons that are not shown on the first page, or list code that computed an
+  entry from any slot. Give that logic a button, or remove it. AquaGyms removed it in several pages, because it was
+  accidental.
+- A check that ran before every click can be one `UEvent.PRESS_PAGE` listener. It runs before the handlers, and a
+  result other than `InteractionResult.PASS` stops the click. AquaGyms stops clicks on slots that `PermGates` locks on
+  pages that implement its `GatedPage` interface.
+- A lambda cannot throw a checked exception. Move a body that throws one into a private `@SneakyThrows` method. For
+  `getDeclaredField`, AquaGyms uses `ReflectionHelper.field(type, name)`.
+- In a loop, copy the counter into an effectively final local before `index(i++)` changes it: `int slot = i;`.
+- A method that makes a button for more than one page should return a `Button.Builder`, so that each page adds its own
+  handler. `ButtonCollector.collect` takes a builder. AquaGyms keeps these methods in `helper/Buttons`. Its
+  `Buttons.gated(player, page)` shows a barrier on the slots that `PermGates` locks.
 
 ### Items, levels, text, permissions
 
@@ -210,8 +266,16 @@ inside `Button.builder() ... .build()` and `new Button.Builder() ... .build()` c
 **Each permission is a node with a default.** Give the default at the check, for example
 `Permissions.check(source, "aquagyms.viewteams", PermissionDefault.GAMEMASTER)`, so that servers without a permission
 mod behave as before. The Tine plugin registers every constant node. Nodes from a config or from command arguments
-(AquaGyms' `PermGates` and `"aquagyms.admin." + args[0]`) need a `@DynamicPermissions` method that lists them. See
-[Permissions](PERMISSIONS.md).
+(AquaGyms' `PermGates` and its `aquagyms.admin.<subcommand>` nodes) need a `@DynamicPermissions` method that lists
+them. See [Permissions](PERMISSIONS.md).
+
+- **Do not make a node from typed text.** `match` ignores case, so `"aquagyms.admin." + args[0]` checks
+  `aquagyms.admin.Reload` for `/aquagyms Reload`. That node is not valid, and no permission mod or manifest knows it.
+  Compare the argument with a list of the known subcommands, and let the `@DynamicPermissions` method return the
+  same list. AquaGyms does this in `Command.isAdmin`.
+- **Check nodes from a config.** `PermissionRegistry.isValid(node)` tells if a node from a config is valid.
+- **Check offline players through a `PlayerReference`.** `Permissions.check(PlayerReference, ...)` returns `false`
+  when the player is offline.
 
 **The economy is asynchronous and optional.** `Mods.economy()` throws if there is no economy (Cobblemon without
 Impactor, for example), so check `Mods.isDelegatePresent(EconomyDelegate.class)` first. `withdraw`, `deposit` and
@@ -236,6 +300,37 @@ keeps that style on Brigadier, so a large command class ports with a few signatu
 
 `register()` re-registers the command once the server has started, so names and aliases read from a config
 (through `CONFIG.orElse`, see [§3](#3-lifecycle)) take effect without a reload.
+
+### Atlantis 9.1 to 9.3
+
+A Tine that was ported to Atlantis 9.1 needs these changes for 9.3. Set the plugin version, then fix the compile
+errors. javac shows only 100 errors. To see all of them, add
+`tasks.withType<JavaCompile>().configureEach { options.compilerArgs.addAll(listOf("-Xmaxerrs", "2000")) }` for the
+time of the move.
+
+| Atlantis 9.1 | Atlantis 9.3 |
+|---|---|
+| `ButtonCollector.add(button)`, `addAll(...)` | `collect(...)`. It also takes a `Button.Builder`. |
+| `Permissions.canUse(source, node)`, `hasPermission(source, node)` | `Permissions.check(source, node, PermissionDefault.X)` |
+| `AtlantisUI.currentContainer(player)` returns an `Optional` | It returns the container or `null`. |
+| `container.getAquaUIInventory()` | `container.atlantisInventory()` |
+
+- Rename `add` only where the receiver is a `ButtonCollector`. AquaGyms took the file and line of each error from
+  the compile log and renamed only those 800 calls. A `List<Button>` called `buttons` stayed unchanged.
+- Atlantis 9.3 does not read the permission groups in `config/atlantis/permissions/` anymore. Without a permission
+  mod, the default of each check decides. These defaults keep what the 9.1 default groups gave:
+
+  | Node | 9.1 default group | Default in 9.3 |
+  |---|---|---|
+  | `<mod>.user` and the nodes below it | `user` (all players) | `ALL` |
+  | `<mod>.admin` and the nodes below it | `admin` (operators of level 2) | `GAMEMASTER` |
+  | any other node | none (only the console) | `NONE` |
+
+- 9.1's `hasPermission(Player, node)` returned `true` for a `null` player. Where the player can be offline, use
+  `Permissions.check(PlayerReference, node, default)` instead. It returns `false` for an offline player.
+- `generatePermissionManifest` lists each check whose node is built at runtime. The notice stays after a
+  `@DynamicPermissions` method lists those nodes. To see the nodes that Atlantis knows, run
+  `/atlantis permissions <tine id>` on the dev server.
 
 ## 5. Forge events to Atlantis events
 
@@ -523,6 +618,9 @@ The AquaGyms port touched almost every file. The interesting parts:
 | Commands | `AtlantisCommand` | `ArgumentCommand` |
 | Editor chat input | `ServerChatEvent` | `UEvent.CHAT` |
 | Quests | three Pixelmon quest objectives | removed (no quest API in Pixelmon 9.4) |
+| Permissions (9.3) | permission groups | nodes with `GAMEMASTER` defaults; `Command.adminNodes()` and `PermGates.gateNodes()` list the runtime nodes |
+| Buttons (9.3) | 243 `Button.of(...)` calls; buttons copied between pages | `Button.builder()` chains with one `.lore(...)` for each line; shared buttons in `helper/Buttons` |
+| Clicks (9.3) | `onButtonClick` in 41 pages | `.sync().onClick(...)` on each button; `GatedPage` and a `UEvent.PRESS_PAGE` listener for the `PermGates` check |
 
 Testing found three Atlantis bugs that only show on a real server, all fixed in the same effort: Pixelmon battles
 never started (`BattleBuilder` needed `registryAccess`), the Cobblemon integration never activated on 1.8 (Atlantis
@@ -544,6 +642,10 @@ command, entity interaction and entity join events, `EntityUtils.persistentData`
 - [ ] Removed Pixelmon features (quests, temporary parties) removed, not stubbed.
 - [ ] Mod-specific features gated by `supports(...)`; config defaults picked per mod.
 - [ ] Every permission check gives a `PermissionDefault`; nodes from configs are listed by a `@DynamicPermissions` method.
+- [ ] No node is made from typed text; offline players are checked through a `PlayerReference`.
+- [ ] Buttons use `Button.builder()`, not `Button.of`.
+- [ ] No `onButtonClick` override is left; handlers that need the server thread are `.sync()`; clicks outside the
+  screen use `outsideScreenClick`.
 - [ ] Economy optional and asynchronous.
 - [ ] Commands on `ArgumentCommand` or Brigadier; config-driven names use `CONFIG.orElse`.
 - [ ] Item NBT replaced with data components.
