@@ -5,9 +5,14 @@ single loader-agnostic jar that Atlantis loads on Minecraft 1.21.1 under NeoForg
 Cobblemon. AquaGyms was the first mod ported this way, and its port is used as the worked example throughout (see
 [Worked example](#16-worked-example-aquagyms)).
 
-This guide tells you how to move old code. The [Tine style guide](TINE_STYLE_GUIDE.md) gives the rules that the code
-must obey when you are done: read it before you start. Firstly, read the [`tine-example`](../../tine-example) README
-for the basics of a Tine project.
+This guide tells you how to move old code, and what to review and redesign on the way. The
+[Tine style guide](TINE_STYLE_GUIDE.md) gives the rules that the code must obey when you are done: read it before you
+start. Firstly, read the [`tine-example`](../../tine-example) README for the basics of a Tine project.
+
+Work in this order: move the code ([§2](#2-project-setup) to [§10](#10-mixins)), review its logic
+([§11](#11-bugs-that-a-port-carries)), redesign what has no local fix ([§12](#12-redesign-during-a-port)), test
+([§14](#14-testing)) and deploy ([§15](#15-deployment)). The [working method](#13-working-method) applies to each
+step.
 
 ## Contents
 
@@ -586,17 +591,18 @@ Most legacy mods only needed mixins for things that Atlantis events now cover. I
 ## 11. Bugs that a port carries
 
 A mechanical port moves the API calls and keeps the logic, with its bugs. Most defects that the review of the AquaGyms
-port found were in the legacy mod too. Some came from the port itself: a reader of a setting that the port dropped, or
-a reflective name that a rename broke. So after the port compiles, review the logic, not only the API moves.
+port found were in the legacy mod too. Some came from the port itself, such as a setting whose reader the port
+dropped. So after the port compiles, review the logic, not only the API moves.
 
-Look for the patterns in these tables. Each one comes from the review of AquaGyms. Fix each one in its own commit (see
+Look for the patterns in these tables. Each one comes from the review of AquaGyms. The
+[style guide](TINE_STYLE_GUIDE.md) gives the rules that the fixed code obeys. Fix each one in its own commit (see
 [Working method](#13-working-method)), and do the larger fixes in the order of [§12](#12-redesign-during-a-port).
 
 ### Stored data
 
 | Look for | Why it breaks | In AquaGyms |
 |---|---|---|
-| A getter that removes entries, or that saves | A reload empties the data for a moment, and a file that failed to read hides its data. The getter then deletes good data for good. A save in a getter runs once for each button of a menu. | `getBadges()` removed each badge whose gym it could not find. `isOnCooldown` removed old entries and saved the whole gym on each call. |
+| A getter that removes entries, or that saves | A reload empties the data for a moment, and a file that failed to read hides its data. The getter then deletes good data for good. A save in a getter runs once for each button of a menu. | `badges()` removed each badge whose gym it could not find, and saved. `isOnCooldown` removed old entries and saved the whole gym on each call. |
 | `prepend` or `append` on a `Text` field that Gson read | The field changes in place. Each call adds the tag again, and the next save writes it to the file. | `Difficulty.formattedName()` |
 | A reference by list index or by display name | A reorder, a delete or a rename makes it point at another thing. | gym data IDs `<gym>-<index of the difficulty>#G`, stored in badges, requirements, challenges and NPC tags |
 | Text that the code parses | Each read can fail, and a bad entry is lost or throws. | badges as strings with `\n` between the values; banned items as `held@<item>` |
@@ -606,6 +612,22 @@ Look for the patterns in these tables. Each one comes from the review of AquaGym
 | A copy constructor | The copy shares state with the original, or loses a field. | A copied gym kept the NPC of the original. A copy of a reward lost `repeat`. |
 | A setting or a field that no code reads | An admin changes it, and nothing happens. Compare the readers of each setting with the legacy code: the port can drop one. | `challengerLoseOnEndbattle` lost its reader in the port; `crownedAt` and `championSince` were never read |
 | A delete that leaves references, or a delete as a side effect | The references throw later. Data goes when an admin only looks. | The constructor of the "Gym Data" page removed the data of each difficulty that the gym did not allow. A deleted Elite Four left the run of each player pointing at it. |
+
+The legacy `Difficulty.formattedName()` added the colour to the stored name at each call:
+
+```java
+public Text formattedName() {
+    return this.name.prepend(this.color);
+}
+```
+
+AquaGyms now adds it to a copy:
+
+```java
+public Text formattedName() {
+    return this.name.immutable().prepend(this.color);
+}
+```
 
 ### Logic
 
@@ -623,20 +645,6 @@ Look for the patterns in these tables. Each one comes from the review of AquaGym
 | A copy of a helper that Atlantis has | It has its own bugs. | ordinals gave `11st`; durations gave `0 minutes ` with a space at the end; the CSV log did not escape commas; on an offline-mode server, `@p` in a reward command became the selector `@a` for a player named `@a` |
 | Defaults that name Pixelmon items | The item is air on Cobblemon. | the default item of a category was `pixelmon:poke_ball` |
 | Lang text and its arguments | A wrong argument or key shows wrong text or nothing. | `%22` for argument 2, two arguments in the wrong order, a key with no field |
-
-```java
-public Text formattedName() {
-    return this.name.prepend(this.color);
-}
-```
-
-becomes
-
-```java
-public Text formattedName() {
-    return this.name.immutable().prepend(this.color);
-}
-```
 
 ### Battle flow
 
@@ -722,8 +730,8 @@ The order matters because each step is then written once, on the final shape:
 - Menus, commands and editors read the model. If they come before it, they are written twice. The briefs for the
   AquaGyms menus were written before the model changed, and when they ran, most of their names and line numbers were
   wrong.
-- Each later step uses the IDs and the save path of step 2, and the delete rules of step 4 need to know which code
-  writes data.
+- Each later step uses the IDs and the save path of step 2, and the deletes of step 4 use the one remove path of
+  step 3.
 - A cleanup before the redesign removes code that the redesign deletes anyway, and a style pass on code that a later
   step rewrites is lost.
 
@@ -766,7 +774,8 @@ This method held up:
    finding is wrong, or an earlier commit already fixed it, change nothing, and write `skipped` with the reason.
 4. **Check each name that a string binds.** The compiler does not see editor bindings (`field("turnSeconds")`), lang
    keys, `providerMethod` names, NBT keys or permission nodes. After a rename, search the strings for the old name.
-   Build each editor page in a unit test, so that a wrong field name fails there.
+   A unit test that builds each editor page finds a wrong field name (see
+   [Editors](#editors-field-pages-to-the-editor-kit)).
 5. **Write down what is not verified.** Without a server, a change to a page, a battle or a file format is only read
    and compiled. Write each such point in the ledger. The list is the test plan for the first run on a server (see
    [§14](#14-testing)).
@@ -778,8 +787,8 @@ This method held up:
    rewrite of the AquaGyms queue and battle start, an independent review found eight more defects. Among them: a
    stale queue page made a challenge for a player who had left the queue, players in another battle were matched
    and teleported to the arena, and an Elite Four run gave the badge of the wrong stage.
-8. **Run the mod on a real server before the release.** Unit tests and a compiler do not load the jar as a server
-   does, and do not run a battle.
+8. **Run the mod on a real server before the release** (see [§14](#14-testing)). Unit tests and a compiler do not
+   load the jar as a server does, and do not run a battle.
 
 ## 14. Testing
 
@@ -866,11 +875,11 @@ lifecycle, chat, command, entity interaction and entity join events, `EntityUtil
 `BattleSettings`, `UTrainer`, battle clauses, `PokemonFeature`, Showdown import and export, `containedItems`,
 `PlayerSkins`, and `ArgumentCommand`.
 
-Atlantis 9.4.0 came from the review and rework of the port: `TineCommand`, `ChatPrompt`, the editor kit, `ConfirmedButtons`,
-`CONFIG.loaded()`, `reload(...)`, `readFailures()`, `loadedData` and `byIdentifier`, `BattleEndReason` and the cause of
-an end, `keepExperience`, `endBattles`, `CsvLog`, `TextUtils.ordinal`, `TimeUtils.formatDuration`, the executor and
-scheduler of `TineContext`, the logger prefix, `TineTesting`, `VanillaArguments`, the universal jar, and Tines in
-`mods/`.
+Atlantis 9.4.0 came from the review and rework of the port: `TineCommand`, `ChatPrompt`, the editor kit,
+`ConfirmedButtons`, `CONFIG.loaded()`, `reload(...)`, `readFailures()`, `loadedData` and `byIdentifier`,
+`BattleEndReason` and the cause of an end, `keepExperience`, `endBattles`, `CsvLog`, `TextUtils.ordinal`,
+`TimeUtils.formatDuration`, the executor and scheduler of `TineContext`, the logger prefix, `TineTesting`,
+`VanillaArguments`, the universal jar, and Tines in `mods/` and in `*.tine` files.
 
 ## 17. Porting checklist
 
@@ -885,12 +894,12 @@ scheduler of `TineContext`, the logger prefix, `TineTesting`, `VanillaArguments`
 - [ ] No `ChatFormatting` is left; the mod's copies of Atlantis helpers are deleted.
 - [ ] Item NBT replaced with data components.
 - [ ] Java cleanup done ([§9](#9-java-cleanup)).
+- [ ] The logic is reviewed for the bugs of [§11](#11-bugs-that-a-port-carries), not only the API moves.
 - [ ] Config data simplified ([§12](#12-redesign-during-a-port)), or the old shape kept on purpose. The owner accepts
   that old files do not load, or a migration exists.
+- [ ] Each change is its own commit that compiles, and a ledger lists the decisions and what is not verified
+  ([§13](#13-working-method)).
 - [ ] Every item of the [review checklist](TINE_STYLE_GUIDE.md#15-review-checklist) of the style guide is done.
 - [ ] Tested on Fabric + Cobblemon, NeoForge + Pixelmon and NeoForge + Cobblemon ([§14](#14-testing)).
 - [ ] The Atlantis version that the Tine needs is published, and the Tine starts on a production server of each loader
   from `mods/` ([§15](#15-deployment)).
-- [ ] Each change is its own commit that compiles, and a ledger lists the decisions and what is not verified
-  ([§13](#13-working-method)).
-- [ ] The logic is reviewed for the bugs of [§11](#11-bugs-that-a-port-carries), not only the API moves.
