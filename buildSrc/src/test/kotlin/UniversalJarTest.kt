@@ -51,9 +51,9 @@ class UniversalJarTest {
      */
     @Test
     fun theUniversalJarNestsBothLoaderJars(@TempDir directory: File) {
-        val (fabric, neoForge) = loaderJars(directory)
+        val (fabric, neoForge, locator) = loaderJars(directory)
         val output = directory.resolve(spec.fileName)
-        UniversalJars.write(output, fabric, neoForge, spec)
+        UniversalJars.write(output, fabric, neoForge, locator, spec)
 
         assertEquals(listOf<String>(), UniversalJars.verify(output, spec))
         JarFile(output).use { jar ->
@@ -66,6 +66,10 @@ class UniversalJarTest {
                     "atlantis.png",
                     "atlantis.accesswidener",
                     "META-INF/atlantis/permissions.json",
+                    "de/waterdu/atlantis/locator/TineJarLocator.class",
+                    "de/waterdu/atlantis/locator/UniversalJarLocator.class",
+                    "META-INF/services/net.neoforged.neoforgespi.locating.IDependencyLocator",
+                    "META-INF/services/net.neoforged.neoforgespi.locating.IModFileCandidateLocator",
                     "META-INF/jarjar/metadata.json",
                     "META-INF/jarjar/atlantis-neoforge-9.4.0+1.21.1.jar",
                     "META-INF/jars/atlantis-fabric-9.4.0+1.21.1.jar",
@@ -160,11 +164,11 @@ class UniversalJarTest {
      */
     @Test
     fun theJarIsReproducible(@TempDir directory: File) {
-        val (fabric, neoForge) = loaderJars(directory)
+        val (fabric, neoForge, locator) = loaderJars(directory)
         val first = directory.resolve("first.jar")
         val second = directory.resolve("second.jar")
-        UniversalJars.write(first, fabric, neoForge, spec)
-        UniversalJars.write(second, fabric, neoForge, spec)
+        UniversalJars.write(first, fabric, neoForge, locator, spec)
+        UniversalJars.write(second, fabric, neoForge, locator, spec)
 
         assertArrayEquals(first.readBytes(), second.readBytes())
     }
@@ -175,9 +179,9 @@ class UniversalJarTest {
      */
     @Test
     fun theCheckFindsAWrongLayout(@TempDir directory: File) {
-        val (fabric, neoForge) = loaderJars(directory)
+        val (fabric, neoForge, locator) = loaderJars(directory)
         val good = directory.resolve("good.jar")
-        UniversalJars.write(good, fabric, neoForge, spec)
+        UniversalJars.write(good, fabric, neoForge, locator, spec)
 
         val bad = rewrite(good, directory.resolve("bad.jar"), setOf(spec.fabricEntry, "atlantis.accesswidener"), mapOf(
             "de/waterdu/atlantis/Atlantis.class" to classFile(),
@@ -197,9 +201,9 @@ class UniversalJarTest {
      */
     @Test
     fun theCheckFindsANestedJarThatIsStillTheMod(@TempDir directory: File) {
-        val (fabric, neoForge) = loaderJars(directory)
+        val (fabric, neoForge, locator) = loaderJars(directory)
         val good = directory.resolve("good.jar")
-        UniversalJars.write(good, fabric, neoForge, spec)
+        UniversalJars.write(good, fabric, neoForge, locator, spec)
 
         val bad = rewrite(good, directory.resolve("bad.jar"), setOf(spec.fabricEntry), mapOf(spec.fabricEntry to fabric.readBytes()))
 
@@ -215,11 +219,11 @@ class UniversalJarTest {
      */
     @Test
     fun aNeoForgeJarWithoutTheAgentFails(@TempDir directory: File) {
-        val (fabric, _) = loaderJars(directory)
+        val (fabric, _, locator) = loaderJars(directory)
         val neoForge = jar(directory.resolve("plain-neoforge.jar"), mapOf("META-INF/neoforge.mods.toml" to ByteArray(0)))
 
         assertThrows(GradleException::class.java) {
-            UniversalJars.write(directory.resolve("out.jar"), fabric, neoForge, spec)
+            UniversalJars.write(directory.resolve("out.jar"), fabric, neoForge, locator, spec)
         }
     }
 
@@ -228,22 +232,57 @@ class UniversalJarTest {
      */
     @Test
     fun aFabricJarWithoutMetadataFails(@TempDir directory: File) {
-        val (_, neoForge) = loaderJars(directory)
+        val (_, neoForge, locator) = loaderJars(directory)
         val fabric = jar(directory.resolve("plain-fabric.jar"), mapOf("de/waterdu/atlantis/Atlantis.class" to classFile()))
 
         assertThrows(GradleException::class.java) {
-            UniversalJars.write(directory.resolve("out.jar"), fabric, neoForge, spec)
+            UniversalJars.write(directory.resolve("out.jar"), fabric, neoForge, locator, spec)
         }
     }
 
     /**
-     * Makes a small Fabric jar with its metadata, a nested library, an access widener and a permission manifest, and a
-     * small NeoForge jar with the agent classes.
+     * Checks that a locator jar without a service file, or with a file outside the locator folder, fails the build.
+     */
+    @Test
+    fun aLocatorJarWithoutServicesOrWithOtherFilesFails(@TempDir directory: File) {
+        val (fabric, neoForge, locator) = loaderJars(directory)
+        val noServices = rewrite(locator, directory.resolve("no-services.jar"), UniversalJars.LOCATOR_SERVICES.toSet(), mapOf())
+        val otherFile = rewrite(locator, directory.resolve("other-file.jar"), setOf(), mapOf("de/waterdu/atlantis/Atlantis.class" to classFile()))
+
+        assertThrows(GradleException::class.java) {
+            UniversalJars.write(directory.resolve("out.jar"), fabric, neoForge, noServices, spec)
+        }
+        assertThrows(GradleException::class.java) {
+            UniversalJars.write(directory.resolve("out.jar"), fabric, neoForge, otherFile, spec)
+        }
+    }
+
+    /**
+     * Checks that the check finds a service file that names a missing class, and a locator class in the nested
+     * NeoForge jar, which would put the locator package in two layers.
+     */
+    @Test
+    fun theCheckFindsBrokenLocators(@TempDir directory: File) {
+        val (fabric, neoForge, locator) = loaderJars(directory)
+        val good = directory.resolve("good.jar")
+        UniversalJars.write(good, fabric, neoForge, locator, spec)
+
+        val nested = rewrite(neoForge, directory.resolve("nested.jar"), setOf(), mapOf("${UniversalJars.LOCATOR_FOLDER}TineJarLocator.class" to classFile()))
+        val bad = rewrite(good, directory.resolve("bad.jar"), setOf("${UniversalJars.LOCATOR_FOLDER}UniversalJarLocator.class", spec.neoForgeEntry), mapOf(spec.neoForgeEntry to nested.readBytes()))
+
+        val problems = UniversalJars.verify(bad, spec)
+        assertTrue(problems.any { "names de/waterdu/atlantis/locator/UniversalJarLocator.class" in it }, problems.toString())
+        assertTrue(problems.any { "locator package would be in two layers" in it }, problems.toString())
+    }
+
+    /**
+     * Makes a small Fabric jar with its metadata, a nested library, an access widener and a permission manifest, a
+     * small NeoForge jar with the agent classes, and a locator jar as Gradle builds it, with folders and a manifest.
      *
      * @param directory the directory for the jars
-     * @return the Fabric jar and the NeoForge jar
+     * @return the Fabric jar, the NeoForge jar and the locator jar
      */
-    private fun loaderJars(directory: File): Pair<File, File> {
+    private fun loaderJars(directory: File): Triple<File, File, File> {
         val agent = mapOf(
             "de/waterdu/atlantis/agent/AtlantisAgent.class" to classFile(),
             "de/waterdu/atlantis/agent/Attacher.class" to classFile(),
@@ -262,7 +301,15 @@ class UniversalJarTest {
             "META-INF/neoforge.mods.toml" to ByteArray(0),
             "atlantis.png" to byteArrayOf(1, 2, 3),
         ))
-        return fabric to neoForge
+        val locator = jar(directory.resolve("locator.jar"), mapOf(
+            JarFile.MANIFEST_NAME to "Manifest-Version: 1.0\r\n\r\n".toByteArray(),
+            "de/" to ByteArray(0),
+            "${UniversalJars.LOCATOR_FOLDER}TineJarLocator.class" to classFile(),
+            "${UniversalJars.LOCATOR_FOLDER}UniversalJarLocator.class" to classFile(),
+            UniversalJars.LOCATOR_SERVICES[0] to "de.waterdu.atlantis.locator.TineJarLocator\n".toByteArray(),
+            UniversalJars.LOCATOR_SERVICES[1] to "de.waterdu.atlantis.locator.UniversalJarLocator\n".toByteArray(),
+        ))
+        return Triple(fabric, neoForge, locator)
     }
 
     /**

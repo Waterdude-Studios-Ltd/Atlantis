@@ -102,6 +102,10 @@ With a loader jar, the path is `mods/atlantis-fabric-<version>+<mc>.jar` or `mod
 With the universal jar, Fabric loads one mod, `atlantis`. Its classes are in a nested library jar, which Fabric's log
 lists under it as `de_waterdu_atlantis_atlantis-fabric` and which Mod Menu hides with the other libraries.
 
+With the universal jar, NeoForge puts the jar in its service layer, because the jar holds two FML locators. The log
+shows the NeoForge jar as `atlantis-neoforge-<version>+<mc>.jar` with `[parent: atlantis-<version>+<mc>.jar, locator:
+Atlantis universal jar]`, and no line for the universal jar itself.
+
 **Atlantis' own dev runs:** do not use the mod jar as the agent. Fabric Loader then sees Atlantis twice and can
 pick the intermediary jar, which crashes the named dev runtime. Build the agent-only jar with
 `./gradlew :fabric:1.21.1:agentJar` (or `:neoforge:1.21.1:agentJar`) and use

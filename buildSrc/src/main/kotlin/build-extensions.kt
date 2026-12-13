@@ -145,7 +145,23 @@ const val LOADER_JAR = "loaderJar"
  * The root project resolves it, so Gradle builds the jar first.
  */
 fun Project.offerLoaderJar(jar: String) {
-    val configuration = configurations.create(LOADER_JAR) {
+    offerJar(LOADER_JAR, jar)
+}
+
+/**
+ * The configuration through which the NeoForge module gives the jar of its FML locators to the universal jar of the
+ * root project.
+ */
+const val LOCATOR_JAR = "locatorJar"
+
+/**
+ * Gives the jar that [jar] builds to the root project, through a consumable configuration.
+ *
+ * @param configurationName the name of the configuration to create
+ * @param jar the name of the task that builds the jar
+ */
+fun Project.offerJar(configurationName: String, jar: String) {
+    val configuration = configurations.create(configurationName) {
         isCanBeConsumed = true
         isCanBeResolved = false
     }

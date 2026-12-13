@@ -69,10 +69,15 @@ val universalNeoForge: Configuration = configurations.create("universalNeoForge"
     isCanBeConsumed = false
     isCanBeResolved = true
 }
+val universalLocator: Configuration = configurations.create("universalLocator") {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
 
 dependencies {
     universalFabric(project(path = ":fabric:$publishMinecraft", configuration = LOADER_JAR))
     universalNeoForge(project(path = ":neoforge:$publishMinecraft", configuration = LOADER_JAR))
+    universalLocator(project(path = ":neoforge:$publishMinecraft", configuration = LOCATOR_JAR))
 }
 
 fun modProperty(key: String) = providers.gradleProperty("mod.$key")
@@ -80,9 +85,10 @@ fun modProperty(key: String) = providers.gradleProperty("mod.$key")
 val universalJar = tasks.register<UniversalJar>("universalJar") {
     group = "build"
     description = "Builds build/libs/atlantis-<version>+<mc>.jar, which holds the Fabric and NeoForge jars and runs on both loaders."
-    dependsOn(universalFabric, universalNeoForge)
+    dependsOn(universalFabric, universalNeoForge, universalLocator)
     fabricJar.fileProvider(universalFabric.elements.map { it.single().asFile })
     neoForgeJar.fileProvider(universalNeoForge.elements.map { it.single().asFile })
+    locatorJar.fileProvider(universalLocator.elements.map { it.single().asFile })
     modId = modProperty("id")
     modName = modProperty("name")
     modVersion = modProperty("version")

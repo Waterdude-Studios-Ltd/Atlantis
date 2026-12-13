@@ -32,12 +32,15 @@ import java.util.zip.ZipOutputStream
  *   entrypoints, mixin configs, access widener and dependencies. The nested Fabric jar holds the classes and the other
  *   resources. Its `fabric.mod.json` is a library entry of the kind that Loom makes for a nested jar that is not a mod,
  *   so mod lists hide it. The files that Fabric Loader and Atlantis read from the mod itself move to the root.
- * - NeoForge reads `FMLModType: LIBRARY` from the manifest, takes the jar as a library without mods, and loads the
- *   nested NeoForge jar, which is unchanged, from `META-INF/jarjar/metadata.json`.
+ * - NeoForge finds the FML locators at the root (`de/waterdu/atlantis/locator/` and their `META-INF/services` files),
+ *   so it puts the jar in its service layer. The locators keep Tine jars in the mods folder away from FML, and load
+ *   the nested NeoForge jar, which is unchanged, from `META-INF/jarjar/metadata.json`. The manifest keeps
+ *   `FMLModType: LIBRARY`, so FML reads the jar as a library without mods when the locators ask it to.
  *
- * The root holds no classes, because NeoForge would see them as packages of the library. The classes of the Atlantis
- * agent are in `META-INF/versions/<java>/`, and the manifest marks the jar as a multi-release jar. The JVM finds them
- * there for `-javaagent` and for a dynamic attach. NeoForge does not count classes in `META-INF` as packages.
+ * The root holds no other classes. The locator package exists only here, so no other layer has it. The classes of the
+ * Atlantis agent are in `META-INF/versions/<java>/`, and the manifest marks the jar as a multi-release jar. The JVM
+ * finds them there for `-javaagent` and for a dynamic attach. NeoForge does not count classes in `META-INF` as
+ * packages.
  */
 abstract class UniversalJar : DefaultTask() {
 
@@ -54,6 +57,13 @@ abstract class UniversalJar : DefaultTask() {
     @get:InputFile
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val neoForgeJar: RegularFileProperty
+
+    /**
+     * The jar of the FML locators that the NeoForge module builds. Its classes and service files go to the root.
+     */
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val locatorJar: RegularFileProperty
 
     /**
      * The mod ID of Atlantis.
@@ -104,7 +114,7 @@ abstract class UniversalJar : DefaultTask() {
             group = mavenGroup.get(),
         )
         val output = archiveFile.get().asFile
-        UniversalJars.write(output, fabricJar.get().asFile, neoForgeJar.get().asFile, spec)
+        UniversalJars.write(output, fabricJar.get().asFile, neoForgeJar.get().asFile, locatorJar.get().asFile, spec)
 
         val problems = UniversalJars.verify(output, spec)
         if (problems.isNotEmpty()) {
@@ -127,6 +137,19 @@ object UniversalJars {
      * The agent classes that the universal jar must hold.
      */
     val AGENT_CLASSES = listOf("AtlantisAgent.class", "Attacher.class")
+
+    /**
+     * The folder of the FML locators, at the root of the universal jar. No other jar of Atlantis has this package.
+     */
+    const val LOCATOR_FOLDER = "de/waterdu/atlantis/locator/"
+
+    /**
+     * The service files of the FML locators. Each must name classes in [LOCATOR_FOLDER].
+     */
+    val LOCATOR_SERVICES = listOf(
+        "META-INF/services/net.neoforged.neoforgespi.locating.IModFileCandidateLocator",
+        "META-INF/services/net.neoforged.neoforgespi.locating.IDependencyLocator",
+    )
 
     /**
      * The custom value in the root `fabric.mod.json` that marks Atlantis in the universal jar, whose own root holds no
@@ -289,15 +312,18 @@ object UniversalJars {
      * @param output the jar to write
      * @param fabricJar the jar of the Fabric module, which gives the root `fabric.mod.json` and the nested Fabric jar
      * @param neoForgeJar the jar of the NeoForge module, which gives the agent classes and the icon
+     * @param locatorJar the jar of the FML locators, whose classes and service files go to the root
      * @param spec the description of Atlantis
-     * @throws GradleException if the NeoForge jar has no agent classes, or the Fabric jar has no `fabric.mod.json`
+     * @throws GradleException if the NeoForge jar has no agent classes, the Fabric jar has no `fabric.mod.json`, or the
+     *     locator jar lacks a service file or holds a file outside the locator folder and the service files
      */
-    fun write(output: File, fabricJar: File, neoForgeJar: File, spec: Spec) {
+    fun write(output: File, fabricJar: File, neoForgeJar: File, locatorJar: File, spec: Spec) {
         val neoForge = entries(neoForgeJar.readBytes())
         val agent = AGENT_CLASSES.associateWith { name ->
             neoForge[AGENT_FOLDER + name] ?: throw GradleException("$neoForgeJar has no $AGENT_FOLDER$name")
         }
         val release = agent.values.maxOf(::javaRelease)
+        val locators = locatorEntries(locatorJar)
 
         val fabric = entries(fabricJar.readBytes())
         val metadata = fabric[FABRIC_MOD_JSON]?.let { JsonSlurper().parse(it) as? Map<*, *> }
@@ -317,6 +343,7 @@ object UniversalJars {
             put(FABRIC_MOD_JSON, fabricModJson(metadata, spec).toByteArray())
             neoForge[ICON]?.let { put(ICON, it) }
             moved.forEach { put(it, fabric.getValue(it)) }
+            locators.forEach { (name, bytes) -> put(name, bytes) }
             put(JAR_JAR_METADATA, jarJarMetadata(spec).toByteArray())
             put(spec.neoForgeEntry, neoForgeJar.readBytes())
             put(spec.fabricEntry, zip(library))
@@ -374,17 +401,69 @@ object UniversalJars {
         } else if (NEOFORGE_MODS_TOML !in neoForge) {
             problems += "The nested jar ${spec.neoForgeEntry} has no $NEOFORGE_MODS_TOML"
         }
+        neoForge.orEmpty().keys.filter { it.startsWith(LOCATOR_FOLDER) }.forEach {
+            problems += "The nested jar ${spec.neoForgeEntry} holds $it, so the locator package would be in two layers"
+        }
 
         val classes = root.keys.filter { it.endsWith(".class") }
         val agentPattern = Regex("^${Regex.escape(VERSIONS)}\\d+/${Regex.escape(AGENT_FOLDER)}[^/]+\\.class$")
-        classes.filterNot(agentPattern::matches).forEach { problems += "$it is a class outside the agent folder of $VERSIONS" }
+        classes.filterNot { agentPattern.matches(it) || it.startsWith(LOCATOR_FOLDER) }.forEach {
+            problems += "$it is a class outside the agent folder of $VERSIONS and the locator folder $LOCATOR_FOLDER"
+        }
         for (name in AGENT_CLASSES) {
             if (classes.none { it.endsWith("/$AGENT_FOLDER$name") }) {
                 problems += "The agent class $name is missing"
             }
         }
+        problems += locatorProblems(root)
         return problems
     }
+
+    /**
+     * Checks the FML locators at the root: each service file exists and names classes that the root holds.
+     *
+     * @param root the entries of the universal jar
+     * @return the problems found, or an empty list
+     */
+    private fun locatorProblems(root: Map<String, ByteArray>): List<String> {
+        val problems = mutableListOf<String>()
+        for (service in LOCATOR_SERVICES) {
+            val names = root[service]?.let(::serviceNames)
+            if (names.isNullOrEmpty()) {
+                problems += "The service file $service is missing or empty"
+                continue
+            }
+
+            names.map { it.replace('.', '/') + ".class" }
+                .filterNot { it.startsWith(LOCATOR_FOLDER) && it in root }
+                .forEach { problems += "$service names $it, which is not a class in $LOCATOR_FOLDER" }
+        }
+        return problems
+    }
+
+    /**
+     * Reads the classes and service files of the locator jar, sorted by name. Folders and the manifest are left out.
+     *
+     * @param locatorJar the jar of the FML locators
+     * @return the entries for the root of the universal jar
+     * @throws GradleException if a service file is missing, or the jar holds another file
+     */
+    private fun locatorEntries(locatorJar: File): Map<String, ByteArray> {
+        val entries = entries(locatorJar.readBytes()).filterKeys { !it.endsWith("/") && it != JarFile.MANIFEST_NAME }
+        LOCATOR_SERVICES.filterNot { it in entries }.forEach { throw GradleException("$locatorJar has no $it") }
+        entries.keys.filterNot { it.startsWith(LOCATOR_FOLDER) || it in LOCATOR_SERVICES }.forEach {
+            throw GradleException("$locatorJar holds $it, which is neither in $LOCATOR_FOLDER nor a locator service file")
+        }
+        return entries.toSortedMap()
+    }
+
+    /**
+     * Reads the class names of a service file, without comments and blank lines.
+     *
+     * @param bytes the service file
+     * @return the class names
+     */
+    private fun serviceNames(bytes: ByteArray): List<String> = String(bytes).lines().map { it.substringBefore('#').trim() }.filter { it.isNotEmpty() }
 
     /**
      * Checks the root `fabric.mod.json` and the files that must be next to it.
