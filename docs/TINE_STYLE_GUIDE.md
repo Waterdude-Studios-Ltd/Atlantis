@@ -1641,18 +1641,31 @@ and `names(page, player)` gives the plain names of `TineTesting.buttons(page, pl
 | Call | Gives |
 |---|---|
 | `TineTesting.bootstrap()` | the registries of Minecraft (`SharedConstants`, `Bootstrap`), and a mod loader of Atlantis without a server. Call it before anything else; a second call does nothing. |
-| `TineTesting.player(nodes...)` | a test player without an operator level: the given nodes, and the nodes whose default is `ALL`. Each test player has a name, such as `Player1`. |
+| `TineTesting.player(nodes...)` | a test player without an operator level: the given nodes, and the nodes whose default is `ALL`. Each test player has a name, such as `Player1`, and Atlantis player data, so `skull()` gives a head with its name and UUID. |
 | `TineTesting.operator(nodes...)` | a test player at operator level 4: the given nodes, and every node whose default is not `NONE` |
 | `TineTesting.buttons(page, player)` | the buttons of a page, as the page builds them for the player |
 | `TineTesting.navigationInChest(page, player)` | the navigation buttons that a page puts in its chest rows; empty for a page that keeps its navigation below the chest |
-| `TineTesting.pokemon()` | a Pokémon mod for `Mods.pokemon()`, without features: `.supports(features...)`, `.supportsAll()`, `.trainerAIs(...)`, `.bossTiers(...)`, `.battleGimmicks(...)`. Each call starts from none. Other methods throw. |
+| `TineTesting.pokemon()` | a Pokémon mod for `Mods.pokemon()`, without features: `.supports(features...)`, `.supportsAll()`, `.trainerAIs(...)`, `.bossTiers(...)`, `.battleGimmicks(...)`, `.party(player, pokemon...)`, `.pc(player, pokemon...)`. Each call starts from none, with an empty party and PC for each player. Other methods throw. |
 | `TineTesting.noPokemon()` | no Pokémon mod again: `Mods.pokemon()` throws |
 | `TineTesting.configs(classes...)` | the configs of the Tine in memory, each with a new default instance, and their mods ready: `CONFIG.get(...)`, `format(...)`, `all(...)`, `loadedData(...)`, `isLoading()` work as on a server. No file is read or written. A second call of a class starts it from its defaults. |
 | `TineTesting.put(instance)` | adds data (`Data`) to its config, or replaces a config such as the settings or the lang class; the lang text follows. Returns the instance. |
 | `TineTesting.playerData(player, data)` | gives the data the UUID and the name of the test player and puts it, so `CONFIG.loadedData(Player.class, uuid)` gives it |
-| `TineTesting.clearConfigs()` | removes the configs of `configs(...)`; call it after each test |
+| `TineTesting.clearConfigs()` | gives each mod of `configs(...)` the configs and the ready state that it had before the first call, also Atlantis; call it after each test |
 | `TineTesting.placeholders(langClass)` | the names of the placeholders of each text of a lang class, by field name, such as `{viewTeamTitle=[player, facility], ...}`. A text without placeholders has an empty set. Needs no `bootstrap()`. |
 | `TineTesting.oldPlaceholders(langClass)` | the numbered (`%1`) and single-letter (`%p`) placeholders of each text that has one, by field name; empty when every text uses names. Needs no `bootstrap()`. |
+
+| Need | In a test |
+|---|---|
+| The head of a player | Make the player with `TineTesting.player()`; `skull()` gives a head with its name and UUID. Any other UUID gives a plain head. |
+| A party or a PC | `TineTesting.pokemon().party(player, pokemon...)`, `.pc(player, pokemon...)` with your own `UPokemon` objects, for example Mockito mocks. They are empty until set, and `pokeBallItem` gives a snowball. |
+| Configs of Atlantis | `TineTesting.configs(de.waterdu.atlantis.Settings.class)` works. `clearConfigs()` gives Atlantis back its state, so later tests see the defaults again. |
+
+**Pages take players as `PlayerReference`.** A page takes each player that it shows or changes, such as the target
+of a "give badges" page, as a `PlayerReference`, never as a `ServerPlayer`. Pages get their viewer as a
+`PlayerReference` too. A `ServerPlayer` exists only on a running server, so a page that needs one cannot build in a
+unit test, and it keeps an object that a respawn or a logout makes stale. Use `name()` and `uuid()`, `skull()` for
+the head, and `entity() == null` where the page must know if the player is online, such as before a click changes
+the player. A command that opens the page passes `PlayerReference.get(serverPlayer)`.
 
 **Pages that read the configs of the Tine.** Register the configs in `@BeforeEach`, put the data of the test, and
 build the page:
@@ -1783,6 +1796,7 @@ server only. A dev client joins at start with `--quickPlayMultiplayer 127.0.0.1:
 - [ ] Placeholders are descriptive names between two `%`, such as `%player%`, never `%1`, `%p` or `@p`, in lang texts
   too. Each meaning has one name in the whole Tine, declared once as a `Placeholder` constant, and each call fills it
   with `CONSTANT.with(value)`. A test asserts `TineTesting.oldPlaceholders(Messages.class)` is empty.
+- [ ] A page takes the players it shows or changes as `PlayerReference`, never `ServerPlayer`.
 - [ ] Stored `Text` is never changed in place. Text that players see comes from the lang file, except on editor pages
   for admins.
 - [ ] Each click checks the live state, and a refused click says why. A button and its click use one rule. No action
