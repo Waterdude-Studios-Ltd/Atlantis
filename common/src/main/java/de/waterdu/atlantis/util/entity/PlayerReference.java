@@ -299,7 +299,7 @@ public final class PlayerReference {
      * @return the address, or empty if it is not known
      */
     public Optional<SocketAddress> address() {
-        return NetworkUtils.address(this);
+        return Optional.ofNullable(NetworkUtils.address(this));
     }
 
     /**
@@ -308,7 +308,7 @@ public final class PlayerReference {
      * @return the IP address, or empty if it is not known
      */
     public Optional<String> ip() {
-        return NetworkUtils.ip(this);
+        return Optional.ofNullable(NetworkUtils.ip(this));
     }
 
     /**
