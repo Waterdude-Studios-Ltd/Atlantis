@@ -742,7 +742,9 @@ hotbar row          navigation bar   [◀]  ...  [Go Back]  ...  [▶]
   navigation button with `.navigation()`; `prevPage()`, `nextPage()` and `closePage()` mark it.
 - **The action row** is the first inventory row. Put the action that makes something, such as "Add" or "Clone", at
   `action(0)`, the other actions after it, such as "Search", and a destructive action, such as "Delete" or "Reset",
-  last at `action(8)`, with a confirmation.
+  last at `action(8)`, with a confirmation. An action that more than one page has, such as "Join" or "Forfeit", is
+  in the same column on each of these pages. Keep the columns in named constants, and leave a column empty on a page
+  that does not have its action.
 - `contentSlots()` is the number of slots for content, from slot 0.
 - `PageOptions.navigation()` gives the places for the options of a page. `Navigation.of(rows)` gives them for a chest
   page whose rows come from a config.
@@ -804,6 +806,28 @@ public static Button.Builder previousPage() {
             .name(Config.format("prevPage").prepend(Config.menus().colour(MenuButton.PREVIOUS_PAGE)))
             .item(Config.menus().item(MenuButton.PREVIOUS_PAGE));
 }
+```
+
+AquaGyms' `ui/Pages` names the columns that its pages for players and leaders share: `MAIN_ACTION_COLUMN` (0),
+`SETTING_COLUMN` (1), `TRAVEL_COLUMN` (2) and `LEAVE_COLUMN` (8). `EliteFourChallengeUI` has no setting, so its
+column 1 stays empty:
+
+```java
+var navigation = Config.menus().navigation(Menu.ELITE_FOUR);
+...
+buttons.collect(join.button(player, navigation.action(Pages.MAIN_ACTION_COLUMN))
+        ...
+);
+...
+buttons.collect(ConfirmedButtons.shiftConfirmed(Button.builder()
+                .name(Config.format("forfeit").prepend(Tags.DARK_RED))
+                .item(Blocks.TNT)
+                .index(navigation.action(Pages.LEAVE_COLUMN)),
+        Config.format("forfeitE4Lore").prepend(Tags.DARK_GRAY),
+        click -> this.forfeit(player)
+));
+...
+buttons.collect(Buttons.warpE4(data, run.player(), navigation.action(Pages.TRAVEL_COLUMN)).sync().onClick(click -> this.warp(player)));
 ```
 
 ### Players on pages
@@ -2005,8 +2029,9 @@ the Tine plugin does. Use `127.0.0.1`, because `localhost` can resolve to IPv6, 
 - [ ] Exceptions are logged with `TridentLogger`, never with `printStackTrace()` or dropped ([§5](#exceptions)).
 - [ ] The code obeys the [code style](#code-style).
 - [ ] The chest rows hold only content. Navigation is on the navigation bar in the inventory section, and actions are
-  in the action row, at the places of `Navigation`, never at counted slots. Only a page where the player uses the
-  items of their inventory shows it, with its navigation in the last chest row ([§6](#navigation)).
+  in the action row, each in the same column on every page, at the places of `Navigation`, never at counted slots.
+  Only a page where the player uses the items of their inventory shows it, with its navigation in the last chest row
+  ([§6](#navigation)).
 - [ ] A page takes the players it shows or changes as `PlayerReference`, never `ServerPlayer`
   ([§6](#players-on-pages)).
 - [ ] Buttons use `Button.builder()` with the correct lore method for each line. An option that the Pokémon mod does
