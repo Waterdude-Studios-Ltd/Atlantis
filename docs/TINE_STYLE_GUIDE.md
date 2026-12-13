@@ -573,7 +573,10 @@ NAME.ask(player, name -> {
 - A chat line holds at most 256 characters. For longer text, players type `/atlantis prompt append <text>` for each
   part, and then the last part. `/atlantis prompt answer <text>` and `/atlantis prompt cancel` work too. For a command
   of your own, call `ChatPrompt.answer(uuid, text)`.
-- In an `EditorPage`, use `this.ask(player, prompt, answer -> ...)`. It closes the page, asks, and opens the page again.
+- For an `EditorPage`, use `page.ask(player, prompt, answer -> ...)`. It closes the page, asks, and opens the page
+  again. `page.askThen(player, prompt, answer -> ...)` does not open the page again after the answer, so the handler
+  opens the next page, for example a new entry, or the page after work that ends later. Both open the page again after
+  a cancel or a timeout, and code outside the page, such as the `onAdd` action of a `ListPage`, can call them.
 
 ### Editors
 

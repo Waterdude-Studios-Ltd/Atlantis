@@ -5,6 +5,7 @@ import de.waterdu.atlantis.gametest.GameTestPlayers;
 import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.ui.api.AtlantisUI;
 import de.waterdu.atlantis.ui.api.Button;
+import de.waterdu.atlantis.ui.api.ChatPrompt;
 import de.waterdu.atlantis.ui.api.ConfirmedButtons;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.ui.api.PageOptions;
@@ -271,6 +272,40 @@ public final class EditorGameTest {
                 .thenExecute(() -> helper.assertTrue(EditorHistory.reopen(PlayerReference.get(player)), "nothing to reopen"))
                 .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.page(player) == page, "the kept page did not open"))
                 .thenExecute(() -> helper.assertTrue(EditorHistory.last(player.getUUID()) == null, "the page is still kept"))
+                .thenSucceed();
+    }
+
+    /**
+     * Checks that {@code askThen} from the "Add" action of a list does not open the list again after the answer, and
+     * that {@code ask} from outside the page opens it again.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void aPromptReturnsToThePageOnlyWithAsk(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var reference = PlayerReference.get(player);
+        var values = new Values();
+        List<String> answers = new ArrayList<>();
+        var prompt = ChatPrompt.builder().build();
+        var page = new ListPage<>("Names", Binding.<List<String>>field(values, "names", () -> {}), name -> Button.builder().name(name).item(Items.PAPER), null);
+        page.onAdd(clicker -> page.askThen(clicker, prompt, answers::add));
+        AtlantisUI.open(player, page);
+
+        helper.startSequence()
+                .thenWaitUntil(() -> EditorGameTest.unlocked(player))
+                .thenExecute(() -> EditorGameTest.click(player, 47))
+                .thenWaitUntil(() -> helper.assertTrue(ChatPrompt.isWaiting(player.getUUID()), "the prompt does not wait"))
+                .thenExecute(() -> helper.assertTrue(AtlantisUI.currentContainer(player) == null, "the page did not close"))
+                .thenExecute(() -> ChatPrompt.answer(player.getUUID(), "first"))
+                .thenWaitUntil(() -> helper.assertValueEqual(answers, List.of("first"), "answers after askThen"))
+                .thenIdle(5)
+                .thenExecute(() -> helper.assertTrue(AtlantisUI.currentContainer(player) == null, "askThen opened the page again"))
+                .thenExecute(() -> page.ask(reference, prompt, answers::add))
+                .thenWaitUntil(() -> helper.assertTrue(ChatPrompt.isWaiting(player.getUUID()), "the second prompt does not wait"))
+                .thenExecute(() -> ChatPrompt.answer(player.getUUID(), "second"))
+                .thenWaitUntil(() -> helper.assertValueEqual(answers, List.of("first", "second"), "answers after ask"))
+                .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.page(player) == page, "ask did not open the page again"))
                 .thenSucceed();
     }
 

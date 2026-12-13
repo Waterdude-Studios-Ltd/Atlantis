@@ -229,13 +229,43 @@ public abstract class EditorPage implements Page {
     /**
      * Closes the page, asks the player in chat, and opens the page again after the answer. If the player cancels or
      * the time runs out, the page opens again without a change. If another page opens, another prompt asks, or the
-     * player logs out, the page does not open again. The prompt belongs to the Tine that owns the page.
+     * player logs out, the page does not open again. The prompt belongs to the Tine that owns the page. Code outside
+     * the page can call it too, for example the "Add" action of a {@link ListPage}.
      *
      * @param player the player
      * @param prompt the prompt
      * @param onAnswer gets the valid answer, on the server thread, before the page opens again
      */
-    protected final void ask(PlayerReference player, ChatPrompt prompt, Consumer<String> onAnswer) {
+    public final void ask(PlayerReference player, ChatPrompt prompt, Consumer<String> onAnswer) {
+        this.ask(player, prompt, onAnswer, true);
+    }
+
+    /**
+     * Closes the page and asks the player in chat, as {@link #ask} does, but does not open the page again after the
+     * answer: the handler opens the next page, for example a new entry, or this page after work that ends later. If
+     * the player cancels or the time runs out, the page opens again.
+     *
+     * <pre>{@code
+     * list.onAdd(player -> list.askThen(player, NAME, name -> AtlantisUI.open(player, new CategoryEditor(Categories.add(name), list))));
+     * }</pre>
+     *
+     * @param player the player
+     * @param prompt the prompt
+     * @param onAnswer gets the valid answer on the server thread, and opens the next page
+     */
+    public final void askThen(PlayerReference player, ChatPrompt prompt, Consumer<String> onAnswer) {
+        this.ask(player, prompt, onAnswer, false);
+    }
+
+    /**
+     * Closes the page and asks the player in chat, as the Tine that owns the page.
+     *
+     * @param player the player
+     * @param prompt the prompt
+     * @param onAnswer gets the valid answer
+     * @param reopen {@code true} to open the page again after the answer
+     */
+    private void ask(PlayerReference player, ChatPrompt prompt, Consumer<String> onAnswer, boolean reopen) {
         var entity = player.entityDirect();
         if (entity == null) {
             return;
@@ -244,7 +274,9 @@ public abstract class EditorPage implements Page {
         AtlantisUI.close(entity);
         Runnable ask = () -> prompt.ask(entity, answer -> {
             onAnswer.accept(answer);
-            AtlantisUI.open(entity, this);
+            if (reopen) {
+                AtlantisUI.open(entity, this);
+            }
         }, reason -> {
             if (reason == ChatPrompt.EndReason.CANCELLED || reason == ChatPrompt.EndReason.TIMED_OUT) {
                 AtlantisUI.open(entity, this);
