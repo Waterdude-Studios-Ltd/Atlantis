@@ -242,7 +242,9 @@ public final class AtlantisUI {
     }
 
     /**
-     * Updates a UI page. Keeps the page and group positions and updates the button contents.
+     * Updates a UI page. Keeps the page and group positions and updates the button contents. It opens the page also
+     * if the player closed it or opened another page in the meantime, so use {@link #refresh(PlayerReference, Page)}
+     * in update tasks and in work that ends later.
      *
      * @param player the user to display the page to
      * @param page the page to display. null closes any currently open page.
@@ -261,6 +263,72 @@ public final class AtlantisUI {
      */
     public static boolean update(Player player, @Nullable Page page) {
         return AtlantisUI.open(player, page, null, false, true);
+    }
+
+    /**
+     * Shows the page again with new contents, but only while the player looks at it. Use it in update tasks and in
+     * other work that ends later, where the player can close the page or open another one in the meantime. It keeps the
+     * page and group positions, as {@link #update(Player, Page)} does, but it never opens a page: it does nothing if
+     * the open menu of the player does not show the page now, or no longer shows it when the new contents are ready.
+     * It also does nothing if an open or a close for the player comes before the new contents are ready.
+     *
+     * <pre>{@code
+     * button.updateTask(20, (updated, tick, task) -> {
+     *     if (!State.of(player.uuid()).equals(this.shown)) {
+     *         AtlantisUI.refresh(player, this);
+     *     }
+     * });
+     * }</pre>
+     *
+     * @param player the player
+     * @param page the page to show again
+     * @return {@code true} if the open menu of the player shows the page now, so that the new contents are built
+     */
+    public static boolean refresh(PlayerReference player, Page page) {
+        return AtlantisUI.refresh(player.entityDirect(), page);
+    }
+
+    /**
+     * Shows the page again with new contents, but only while the player looks at it. See
+     * {@link #refresh(PlayerReference, Page)}.
+     *
+     * @param player the player, or {@code null} for a player who is offline
+     * @param page the page to show again
+     * @return {@code true} if the open menu of the player shows the page now, so that the new contents are built
+     */
+    public static boolean refresh(@Nullable Player player, Page page) {
+        if (!(player instanceof ServerPlayer serverPlayer) || !AtlantisUI.shows(serverPlayer, page)) {
+            return false;
+        }
+
+        var sequence = AtlantisUI.currentSequence(serverPlayer.getUUID());
+        var reference = PlayerReference.get(serverPlayer);
+        Atlantis.THREAD_POOL.submit(() -> {
+            var inventory = AtlantisUI.build(reference, serverPlayer, page, null);
+            if (inventory == null) {
+                return;
+            }
+
+            inventory.prepareDisplays();
+            Concurrency.sync(() -> {
+                if (AtlantisUI.shows(serverPlayer, page)) {
+                    AtlantisUI.install(serverPlayer, inventory, sequence, true);
+                }
+            });
+        });
+
+        return true;
+    }
+
+    /**
+     * Checks if the open menu of the player shows the page.
+     *
+     * @param player the player
+     * @param page the page
+     * @return {@code true} if the open menu is an Atlantis menu of the page
+     */
+    private static boolean shows(ServerPlayer player, Page page) {
+        return player.containerMenu instanceof AtlantisContainerMenuInternal menu && menu.atlantisInventory().page() == page;
     }
 
     /**

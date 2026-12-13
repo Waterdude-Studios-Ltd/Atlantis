@@ -714,7 +714,11 @@ leaves the queue, a leader declines, an admin deletes a gym.
 - **A refused click says why.** Send the reason in chat, and keep the page open. A button that does nothing on a
   click looks broken.
 - **A page that shows changing state refreshes itself.** Give a button an update task, as above. The task compares
-  what the page shows with the live state, and calls `AtlantisUI.update(player, this)` only when it changed.
+  what the page shows with the live state, and calls `AtlantisUI.refresh(player, this)` only when it changed. Update
+  tasks run on the pool, so the player can close the page or open another one while the new contents build.
+  `refresh` shows the page again only while the open menu of the player shows it; `AtlantisUI.update` would open it
+  again. Use `refresh` also after other work that ends later, such as a download, and `update` after a click on the
+  page.
 - **Do slow work once for each page.** Build what costs a request or a parse, such as the views of Pokémon from
   Showdown text, at the first build, and keep it in the page. A refresh uses it again.
 - **A page without its data closes.** If a build cannot find its data, such as player data that loads or a deleted

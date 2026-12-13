@@ -604,6 +604,81 @@ public final class AtlantisUIGameTest {
     }
 
     /**
+     * Checks that {@link AtlantisUI#refresh(PlayerReference, Page)} shows an open page again and keeps its current
+     * page.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void refreshShowsTheOpenPageAgain(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var page = new PagedPage();
+        var before = new AtomicReference<AbstractContainerMenu>();
+
+        AtlantisUI.open(player, page);
+
+        helper.startSequence()
+                .thenWaitUntil(() -> container(helper, player))
+                .thenExecute(() -> {
+                    helper.assertTrue(AtlantisUI.nextPage(player), "nextPage");
+                    before.set(player.containerMenu);
+                    helper.assertTrue(AtlantisUI.refresh(PlayerReference.get(player), page), "refresh of the open page");
+                })
+                .thenWaitUntil(() -> helper.assertTrue(player.containerMenu != before.get(), "the page did not show again"))
+                .thenExecute(() -> {
+                    helper.assertTrue(container(helper, player).atlantisInventory().page() == page, "the same page");
+                    helper.assertValueEqual(AtlantisUI.currentPage(player, 0), 1, "page after refresh");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Checks that {@link AtlantisUI#refresh(PlayerReference, Page)} never opens a page: not after the player closed
+     * it, not while another page shows, and not when the player closes the page or opens another while the new
+     * contents build.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void refreshOpensNoPageThatThePlayerLeft(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var first = new CountingPage();
+        var second = new CountingPage();
+
+        AtlantisUI.open(player, first);
+
+        helper.startSequence()
+                .thenWaitUntil(() -> container(helper, player))
+                .thenExecute(() -> {
+                    helper.assertTrue(AtlantisUI.refresh(player, first), "refresh of the open page");
+                    player.closeContainer();
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(first.builds.get(), 2, "builds of the first page"))
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    helper.assertTrue(player.containerMenu == player.inventoryMenu, "a page opened after the close");
+                    helper.assertFalse(AtlantisUI.refresh(player, first), "refresh of a closed page");
+                    AtlantisUI.open(player, first);
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(first.builds.get(), 3, "builds of the first page"))
+                .thenWaitUntil(() -> container(helper, player))
+                .thenExecute(() -> {
+                    helper.assertTrue(AtlantisUI.refresh(player, first), "refresh of the open page");
+                    AtlantisUI.open(player, second);
+                })
+                .thenWaitUntil(() -> helper.assertTrue(container(helper, player).atlantisInventory().page() == second, "the second page did not open"))
+                .thenWaitUntil(() -> helper.assertValueEqual(first.builds.get(), 4, "builds of the first page"))
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    helper.assertTrue(container(helper, player).atlantisInventory().page() == second, "the first page came back");
+                    helper.assertFalse(AtlantisUI.refresh(player, first), "refresh of a page that another page replaced");
+                })
+                .thenIdle(5)
+                .thenExecute(() -> helper.assertValueEqual(first.builds.get(), 4, "builds of the first page"))
+                .thenSucceed();
+    }
+
+    /**
      * Checks that {@link Button#display} gives a new copy each time, does not keep the viewers as placeholder contexts,
      * and writes no Pixelmon tooltip tag when the button has no tooltip.
      *
@@ -1150,6 +1225,25 @@ public final class AtlantisUIGameTest {
     /**
      * A page with two button groups. Group 0 has three pages and group 1 has two pages.
      */
+    /**
+     * A page with one row and one button that counts its builds.
+     */
+    private static final class CountingPage implements Page {
+
+        private final AtomicInteger builds = new AtomicInteger();
+
+        @Override
+        public PageOptions options(PlayerReference player) {
+            return PageOptions.builder().rows(1).build();
+        }
+
+        @Override
+        public void addButtons(PlayerReference player, ButtonCollector buttons) {
+            this.builds.incrementAndGet();
+            buttons.collect(Button.builder().item(Items.STONE).index(0));
+        }
+    }
+
     private static final class PagedPage implements Page {
 
         static final net.minecraft.world.item.Item[] ITEMS = {Items.RED_WOOL, Items.GREEN_WOOL, Items.BLUE_WOOL};
