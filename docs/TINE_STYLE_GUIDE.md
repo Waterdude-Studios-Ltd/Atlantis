@@ -708,7 +708,14 @@ public void addButtons(PlayerReference player, ButtonCollector buttons) {
     var pages = EditorButtons.paged(buttons, this.gyms, EditorButtons.slots(navigation.contentSlots()), (gym, slot) -> GymViews.button(gym, slot));
     EditorButtons.pageButtons(buttons, pages, navigation);
     buttons.collect(Buttons.categories(navigation.bar(3)).navigation().sync().onClick(click -> this.openCategories(player)));
-    buttons.collect(Buttons.back(navigation.back()).navigation().sync().onClick(click -> AtlantisUI.open(player, this.parent)));
+    buttons.collect(Button.builder()
+            .name(Config.format("back"))
+            .item(Config.menus().item(MenuButton.BACK))
+            .index(navigation.back())
+            .navigation()
+            .sync()
+            .onClick(click -> AtlantisUI.open(player, this.parent))
+    );
 }
 ```
 
