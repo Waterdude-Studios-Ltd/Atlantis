@@ -149,6 +149,25 @@ class BindingTest {
     }
 
     /**
+     * Checks that the tasks of {@link Binding#onChange} run in order after each write and its save, also through a
+     * mapped binding, and not for a save alone.
+     */
+    @Test
+    void changeTasksRunAfterTheSave() {
+        var order = new ArrayList<String>();
+        Binding<Integer> turnTime = Binding.<Integer>field(new Settings(), "turnTime", () -> order.add("save"))
+                .onChange(() -> order.add("first"))
+                .onChange(() -> order.add("second"));
+
+        turnTime.set(10);
+        turnTime.map(String.class, String::valueOf, Integer::valueOf).set("20");
+        turnTime.save();
+
+        assertThat(order).containsExactly("save", "first", "second", "save", "first", "second", "save");
+        assertThat(turnTime.get()).isEqualTo(20);
+    }
+
+    /**
      * A configuration with fields that editors bind.
      */
     private static final class Settings {

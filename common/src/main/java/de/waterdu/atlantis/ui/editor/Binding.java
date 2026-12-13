@@ -50,6 +50,7 @@ public final class Binding<T> {
     private final Supplier<? extends @Nullable T> getter;
     private final Consumer<? super @Nullable T> setter;
     private final Runnable save;
+    private final Runnable changed;
 
     /**
      * Creates a binding.
@@ -62,12 +63,28 @@ public final class Binding<T> {
      * @param save saves the value
      */
     private Binding(String name, Class<?> type, boolean nullable, Supplier<? extends @Nullable T> getter, Consumer<? super @Nullable T> setter, Runnable save) {
+        this(name, type, nullable, getter, setter, save, () -> {});
+    }
+
+    /**
+     * Creates a binding with a task after each write.
+     *
+     * @param name the name of the value, for messages
+     * @param type the type of the value, with primitive types boxed
+     * @param nullable {@code true} if the value can be {@code null}
+     * @param getter gets the value
+     * @param setter sets the value
+     * @param save saves the value
+     * @param changed runs after each write and its save
+     */
+    private Binding(String name, Class<?> type, boolean nullable, Supplier<? extends @Nullable T> getter, Consumer<? super @Nullable T> setter, Runnable save, Runnable changed) {
         this.name = name;
         this.type = type;
         this.nullable = nullable;
         this.getter = getter;
         this.setter = setter;
         this.save = save;
+        this.changed = changed;
     }
 
     /**
@@ -157,6 +174,7 @@ public final class Binding<T> {
 
         this.setter.accept(value);
         this.save.run();
+        this.changed.run();
     }
 
     /**
@@ -222,7 +240,26 @@ public final class Binding<T> {
      * @return the new binding
      */
     public <U> Binding<U> map(Class<U> type, Function<@Nullable T, @Nullable U> to, Function<@Nullable U, @Nullable T> from) {
-        return new Binding<>(this.name, Binding.box(type), this.nullable, () -> to.apply(this.get()), value -> this.setter.accept(from.apply(value)), this.save);
+        return new Binding<>(this.name, Binding.box(type), this.nullable, () -> to.apply(this.get()), value -> this.setter.accept(from.apply(value)), this.save, this.changed);
+    }
+
+    /**
+     * Makes a binding that runs a task after each write and its save, for example to rebuild a command whose name
+     * changed. {@link #save()} alone does not run the task.
+     *
+     * <pre>{@code
+     * fields.text("Command Name", command.<String>field("name").onChange(COMMAND::refresh));
+     * }</pre>
+     *
+     * @param task the task
+     * @return the new binding
+     */
+    public Binding<T> onChange(Runnable task) {
+        var before = this.changed;
+        return new Binding<>(this.name, this.type, this.nullable, this.getter, this.setter, this.save, () -> {
+            before.run();
+            task.run();
+        });
     }
 
     /**
