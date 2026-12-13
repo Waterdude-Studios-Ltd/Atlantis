@@ -3,7 +3,7 @@
 This guide is for turning an old Forge (1.16–1.20) Atlantis mod, usually one built on Pixelmon, into a **Tine**: a
 single loader-agnostic jar that Atlantis loads on Minecraft 1.21.1 under NeoForge or Fabric, with Pixelmon or
 Cobblemon. AquaGyms was the first mod ported this way, and its port is used as the worked example throughout (see
-[Worked example](#15-worked-example-aquagyms)).
+[Worked example](#16-worked-example-aquagyms)).
 
 This guide tells you how to move old code. The [Tine style guide](TINE_STYLE_GUIDE.md) gives the rules that the code
 must obey when you are done: read it before you start. Firstly, read the [`tine-example`](../../tine-example) README
@@ -25,8 +25,9 @@ for the basics of a Tine project.
 12. [Redesign during a port](#12-redesign-during-a-port)
 13. [Working method](#13-working-method)
 14. [Testing](#14-testing)
-15. [Worked example: AquaGyms](#15-worked-example-aquagyms)
-16. [Porting checklist](#16-porting-checklist)
+15. [Deployment](#15-deployment)
+16. [Worked example: AquaGyms](#16-worked-example-aquagyms)
+17. [Porting checklist](#17-porting-checklist)
 
 ## 1. Is a Tine the right fit?
 
@@ -783,14 +784,46 @@ This method held up:
 ## 14. Testing
 
 Test as [Testing](TINE_STYLE_GUIDE.md#14-testing) says. A port that compiles is not a port that works: testing the
-AquaGyms port found three Atlantis bugs that only show on a real server (see [§15](#15-worked-example-aquagyms)).
+AquaGyms port found three Atlantis bugs that only show on a real server (see [§16](#16-worked-example-aquagyms)).
 
 Legacy mods have no unit tests. From Atlantis 9.4.0, a Tine has JUnit 5 in `src/test/java`, and `TineTesting` builds
 pages without a server. Write tests for the rules that the port changes or that a redesign makes pure. AquaGyms tests
 its outcome table, its ID rule, cooldowns, fees, the battle settings of each side, the join state of the player pages,
 the team slots and its command tree (`VanillaArguments`), and it builds its main editor pages.
 
-## 15. Worked example: AquaGyms
+Unit tests cannot load the jar as a server does, join a client or run a battle. For the first run on a server, start
+from the list of what is not verified (see [§13](#13-working-method)). After its review run, AquaGyms' list held:
+
+- each click path of the menus and the editor pages, and the pages that refresh themselves;
+- the command tree that a client gets: the nodes that each sender sees, and the suggestions;
+- the end of each type of battle on both Pokémon mods, with the reason and the cause that Atlantis gives;
+- the experience that the real Pokémon get from their copies;
+- a Pixelmon team selection that a logout or a server stop ends;
+- a reload and a teardown while battles and battle starts run;
+- the new data shapes, read and written by Gson in real files and in a database.
+
+## 15. Deployment
+
+The style guide tells where each file goes (see [Project](TINE_STYLE_GUIDE.md#2-project) and
+[Testing](TINE_STYLE_GUIDE.md#14-testing)). For a port, also do this:
+
+1. **Publish the Atlantis that the Tine needs.** The plugin version is the Atlantis version, and the build puts
+   `"atlantis": ">=<version>"` in `tine.json`. A Tine that uses API of an Atlantis that is not released does not
+   build for others, and does not load with an older Atlantis. While you work, publish Atlantis to the local Maven
+   repository, and put `mavenLocal()` first in `pluginManagement.repositories` of `settings.gradle.kts`. After a
+   second local publish of the same version, delete the Loom cache, as
+   [Dev runtime with a Pokémon mod](TINE_STYLE_GUIDE.md#dev-runtime-with-a-pokémon-mod) says.
+2. **Install one Atlantis jar.** From Atlantis 9.4.0, the universal jar `atlantis-<version>+<mc>.jar` runs on NeoForge
+   and on Fabric. Put it in `mods/`.
+3. **Ship the Tine as a `.tine` file for `mods/`.** From Atlantis 9.4.0, Trident loads Tines from `mods/` too, and
+   from `*.tine` files. No loader reads a `*.tine` file, so no loader warns about it. Set `tine { tineFile = true }`,
+   or run `./gradlew tineFile`, and give server owners `<name>-<version>.tine`. Publish the jar to Maven, not the
+   `.tine` file.
+4. **Remove the legacy mod.** Take the Forge jar of the legacy mod out of `mods/`. Tell server owners what happens to
+   their old files: which keys the Tine ignores and replaces with defaults, and what they must make again.
+5. **Start the Tine once on a production server of each loader** before the release.
+
+## 16. Worked example: AquaGyms
 
 The AquaGyms port touched almost every file. The interesting parts:
 
@@ -839,7 +872,7 @@ an end, `keepExperience`, `endBattles`, `CsvLog`, `TextUtils.ordinal`, `TimeUtil
 scheduler of `TineContext`, the logger prefix, `TineTesting`, `VanillaArguments`, the universal jar, and Tines in
 `mods/`.
 
-## 16. Porting checklist
+## 17. Porting checklist
 
 - [ ] Tine project builds with the right plugin version; `tine.json` is correct.
 - [ ] `@Mod` → `@Tine` + `@Tine.Barb`; no templated constants or Atlantis checker left.
@@ -856,6 +889,8 @@ scheduler of `TineContext`, the logger prefix, `TineTesting`, `VanillaArguments`
   that old files do not load, or a migration exists.
 - [ ] Every item of the [review checklist](TINE_STYLE_GUIDE.md#15-review-checklist) of the style guide is done.
 - [ ] Tested on Fabric + Cobblemon, NeoForge + Pixelmon and NeoForge + Cobblemon ([§14](#14-testing)).
+- [ ] The Atlantis version that the Tine needs is published, and the Tine starts on a production server of each loader
+  from `mods/` ([§15](#15-deployment)).
 - [ ] Each change is its own commit that compiles, and a ledger lists the decisions and what is not verified
   ([§13](#13-working-method)).
 - [ ] The logic is reviewed for the bugs of [§11](#11-bugs-that-a-port-carries), not only the API moves.
