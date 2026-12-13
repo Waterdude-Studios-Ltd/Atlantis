@@ -31,14 +31,35 @@ AquaGyms, the first Tine.
 A Tine compiles against `atlantis-common` and vanilla Minecraft only. It never sees NeoForge, Fabric, Pixelmon or
 Cobblemon classes. Because of this, one jar runs on all of them, and these limits apply:
 
-- **Server side only.** Atlantis does not load Tines on the client. All that a player sees must come from vanilla
-  packets: chest menus (Atlantis pages), chat, items, and entities that the Pokémon mod already syncs.
+- **Server side only.** A client needs neither the Tine nor Atlantis. All that a player sees must come from vanilla
+  packets: chest menus (Atlantis pages), chat, items with vanilla data components, sounds and particles of Minecraft,
+  and entities that the Pokémon mod already syncs. Atlantis on a client loads only the Tines in the client's own
+  folders, for single player.
 - **No access transformers or access wideners.** Use `@Accessor` and `@Invoker` mixins.
 - **No direct calls to a Pokémon mod.** Use `Mods.pokemon()` (see [§11](#11-pokémon-mods)). If a feature is missing,
   add it to Atlantis (see [When a feature is missing](#when-a-feature-is-missing)).
 - **No registries.** A Tine cannot register blocks, items, entities or menus, because clients do not know them.
 
 A mod that needs one of these cannot be a Tine. Keep it as a mod for each loader.
+
+### Clients of every loader
+
+A server with Atlantis and Tines takes vanilla clients, NeoForge clients and Fabric clients, each with or without
+Atlantis, on NeoForge and on Fabric. Atlantis and its Tines must never be the reason that a client cannot join. At a
+join, the loaders check:
+
+- **Network channels.** NeoForge refuses a client that does not have a channel that is not optional. Fabric sends on a
+  channel only if the client has it. Atlantis has no channels, and a Tine adds none. Send only vanilla packets (see
+  [§10](#10-events)).
+- **Registries.** An entry of a built-in registry (an item, block, entity, menu, argument type or data component)
+  exists only on clients with the mod that adds it. A Tine adds none. Data-driven registries are safe: the server
+  sends their entries in full, as for a data pack, so dimension types and levels of runtime levels reach every client.
+- **Commands.** The server sends the command tree with the type of each argument. Use only the argument types of
+  Brigadier and Minecraft (see [§9](#9-commands)).
+
+A mod with content on the server, such as Cobblemon or Pixelmon, or any mod that adds items, blocks or entities,
+decides for itself which clients can join. Such a mod usually needs itself on the client, and it decides if a client
+of another loader works. Atlantis cannot change that.
 
 ## 2. Project
 
@@ -777,6 +798,9 @@ it.
 - **Do not cancel chat with `INTERCEPT_PACKET`.** That hook runs on the network thread before the server checks the
   chain of signed messages. If you drop a chat packet there, the chain breaks and the server kicks the player. Use
   `UEvent.CHAT`.
+- **Send only vanilla packets.** Do not send a `ClientboundCustomPayloadPacket` of your own, with `INTERCEPT_PACKET`
+  or with `connection.send`. A NeoForge server throws when code sends a payload on a channel that the client did not
+  open, and a client ignores a payload that it does not know.
 - **Commands from all sources go through `COMMAND`,** also from the console and from command blocks. Check
   `source()`.
 - **Find a command by its root literal,** and remove the namespace, so that `/pixelmon:endbattle` and `/endbattle`
@@ -1029,6 +1053,20 @@ shows Atlantis once, as `atlantis`, with its classes in the nested library `de_w
 dev servers of Atlantis load Atlantis from the class path, without the FML locator of the universal jar, so there put
 the Tine in `config/atlantis/trident/`.
 
+**Clients of the other loader.** These four cases work, and stay working with any Tine that obeys
+[Clients of every loader](#clients-of-every-loader):
+
+| Server | Client |
+|---|---|
+| Fabric + Atlantis + Tines | NeoForge, without Atlantis or with it |
+| NeoForge + Atlantis + Tines | Fabric (with Fabric API), without Atlantis or with it |
+
+Vanilla clients and clients of the same loader join too. A mod with content on the server, such as a Pokémon mod,
+decides for itself which clients can join; Atlantis cannot change that. To check a Tine, join each production server
+with a client of the other loader without Atlantis, and run a command of the Tine. Use `online-mode=false` on a test
+server only. A dev client joins at start with `--quickPlayMultiplayer 127.0.0.1:<port>`; use `127.0.0.1`, because
+`localhost` can resolve to IPv6, which the server does not listen on.
+
 ## 15. Review checklist
 
 - [ ] `tine.json` is correct. Constants in Java are literals.
@@ -1052,5 +1090,8 @@ the Tine in `config/atlantis/trident/`.
   has a private constructor that calls `ExceptionUtils.throwCannotInstantiateClassException()`.
 - [ ] Data has no text that the code parses, no list indexes or display names as references, and no fields that no
   code reads. Things that admins name have a `String` ID that they choose.
+- [ ] Vanilla clients and clients of each loader can join: the Tine sends only vanilla packets, adds no registry
+  entries or channels, and its commands use only argument types of Brigadier and Minecraft
+  ([§1](#clients-of-every-loader)).
 - [ ] The code obeys the [code style](#code-style).
 - [ ] The Tine works on each supported combination ([§14](#14-testing)).
