@@ -10,6 +10,7 @@ import de.waterdu.atlantis.util.item.ConfigurableItemStack;
 import de.waterdu.atlantis.util.level.LocalPosition;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.Items;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -88,6 +89,52 @@ class KitNavigationTest {
             assertThat(buttons).as("buttons below the chest of %s", page.getClass().getSimpleName())
                     .filteredOn(button -> !navigation.isInChest(button.index()))
                     .allMatch(button -> navigation.isOnBar(button.index()) || KitNavigationTest.isAction(navigation, button.index()));
+        }
+    }
+
+    /**
+     * Checks that no kit page has an empty chest row on its first page, with each of its options: the value pages
+     * have only the rows that their content needs, and the pages of entries fill each row.
+     */
+    @Test
+    void noKitPageHasAnEmptyChestRow() {
+        var values = new Values();
+        var target = Binding.target(values, () -> {});
+        values.names = new ArrayList<>(IntStream.range(0, 120).mapToObj(Integer::toString).toList());
+        List<EditorPage> pages = new ArrayList<>();
+        pages.add(new NumberPage<>("Number", target.<Integer>field("number"), null));
+        pages.add(new NumberPage<>("Number", target.<Integer>field("number"), null).steps(1).range(3, 3).unit("%"));
+        pages.add(new NumberPage<>("Number", target.<Integer>field("number"), null).steps(1, 5).min(0));
+        pages.add(new TextPage("Text", target.field("text"), null));
+        pages.add(new TextPage("Text", target.field("text"), null).clearable());
+        pages.add(new ColorPage("Color", target.field("color"), null));
+        pages.add(new ColorPage("Dye", target.field("dye"), null));
+        pages.add(new LocationPage("Location", target.field("location"), null).clearable());
+        pages.add(new LocationPage("Location", target.field("noLocation"), null));
+        pages.add(new ItemPage("Item", target.field("item"), null));
+        pages.add(ChoicePage.of("Choice", target.field("dye"), null));
+        pages.add(new ChoicePage<>("Many", target.field("text"), values.names, name -> name, null));
+        pages.add(new ListPage<>("List", target.<List<String>>field("names"), name -> Button.builder().name(name).item(Items.PAPER), null).adds(() -> "new"));
+        pages.add(SettingsPage.of("Group", null, EditorFields.rows(10), (page, fields) -> {
+            for (var i = 0; i < 10; i++) {
+                fields.number("Number " + i, target.field("number"));
+            }
+        }));
+        for (var rows = 1; rows <= 6; rows++) {
+            pages.add(new SlotPage("Slot", target.field("number"), rows, null).none(-1));
+            pages.add(new SlotListPage("Slots", target.field("slots"), rows, 0, null));
+        }
+
+        var player = TineTesting.operator();
+        for (var page : pages) {
+            var navigation = page.navigation();
+            var rows = page.options(player).rows();
+            var filled = TineTesting.buttons(page, player).stream()
+                    .filter(button -> button.page() <= 0 && navigation.isInChest(button.index()))
+                    .map(button -> button.index() / Navigation.COLUMNS)
+                    .distinct()
+                    .count();
+            assertThat(filled).as("chest rows with a button of %s (%s rows)", page.title(), rows).isEqualTo(rows);
         }
     }
 
@@ -245,6 +292,7 @@ class KitNavigationTest {
         DyeColor dye = DyeColor.RED;
         ConfigurableItemStack item = ConfigurableItemStack.of("minecraft:stone");
         LocalPosition location = new LocalPosition(1, 2, 3);
+        @Nullable LocalPosition noLocation;
         List<Integer> slots = new ArrayList<>(List.of(0));
         List<String> names = new ArrayList<>();
     }
