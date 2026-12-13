@@ -401,8 +401,13 @@ public final class TineTesting {
     }
 
     /**
-     * Gives {@code Mods.pokemon()} the Pokémon mod of the tests, without features and names. Each call starts from
-     * none again, so give the features of each test after the call.
+     * Gives {@code Mods.pokemon()} the Pokémon mod of the tests, without features and names, and with an empty party
+     * and PC for each player. Each call starts from none again, so give the features and the Pokémon of each test after
+     * the call:
+     *
+     * <pre>{@code
+     * TineTesting.pokemon().party(challenger, pikachu).pc(challenger, eevee);
+     * }</pre>
      *
      * @return the Pokémon mod of the tests
      */
