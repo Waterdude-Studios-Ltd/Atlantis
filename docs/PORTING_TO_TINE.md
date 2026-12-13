@@ -3,7 +3,7 @@
 This guide is for turning an old Forge (1.16–1.20) Atlantis mod, usually one built on Pixelmon, into a **Tine**: a
 single loader-agnostic jar that Atlantis loads on Minecraft 1.21.1 under NeoForge or Fabric, with Pixelmon or
 Cobblemon. AquaGyms was the first mod ported this way, and its port is used as the worked example throughout (see
-[Worked example](#14-worked-example-aquagyms)).
+[Worked example](#15-worked-example-aquagyms)).
 
 This guide tells you how to move old code. The [Tine style guide](TINE_STYLE_GUIDE.md) gives the rules that the code
 must obey when you are done: read it before you start. Firstly, read the [`tine-example`](../../tine-example) README
@@ -23,9 +23,10 @@ for the basics of a Tine project.
 10. [Mixins](#10-mixins)
 11. [Bugs that a port carries](#11-bugs-that-a-port-carries)
 12. [Redesign during a port](#12-redesign-during-a-port)
-13. [Testing](#13-testing)
-14. [Worked example: AquaGyms](#14-worked-example-aquagyms)
-15. [Porting checklist](#15-porting-checklist)
+13. [Working method](#13-working-method)
+14. [Testing](#14-testing)
+15. [Worked example: AquaGyms](#15-worked-example-aquagyms)
+16. [Porting checklist](#16-porting-checklist)
 
 ## 1. Is a Tine the right fit?
 
@@ -746,17 +747,50 @@ the owner chose `String` IDs for the things that admins name, so the references 
 | a tick counter for the weekly leader rewards | the time of the last payout, in `Payouts` |
 | `GymDataChampion.crownedAt`, `Player.championSince` and other fields that no code read | removed |
 
-## 13. Testing
+## 13. Working method
+
+The port of a large mod and its review are a long series of changes. AquaGyms' review run made about 400 commits.
+This method held up:
+
+1. **One change in each commit, and each commit compiles.** A refactor that a fix needs is a commit of its own,
+   before the fix. The title states the new behaviour, such as `fix(queue): the fee is taken after the team check`.
+   Before each commit, run `git status --short` and check that each changed file is staged. `git mv` and `git rm`
+   stage their change at once, and twice in the AquaGyms run a mistyped `git add` then left a commit with only the
+   move, which did not compile.
+2. **Keep a ledger.** Write one line for each finding: its status (fixed, skipped or partial), the commit and a note.
+   Also write each rename, changed signature and new helper, each decision about behaviour, each bug that you saw
+   but did not fix, what needs a change to Atlantis, and what is not verified. Read the ledger before each step: the
+   notes that started a step go stale while the code changes.
+3. **Verify a finding before you fix it.** Trace the path in the code. Line numbers drift, so search by name. If the
+   finding is wrong, or an earlier commit already fixed it, change nothing, and write `skipped` with the reason.
+4. **Check each name that a string binds.** The compiler does not see editor bindings (`field("turnSeconds")`), lang
+   keys, `providerMethod` names, NBT keys or permission nodes. After a rename, search the strings for the old name.
+   Build each editor page in a unit test, so that a wrong field name fails there.
+5. **Write down what is not verified.** Without a server, a change to a page, a battle or a file format is only read
+   and compiled. Write each such point in the ledger. The list is the test plan for the first run on a server (see
+   [§14](#14-testing)).
+6. **Ask the owner about behaviour.** Where the legacy behaviour is a bug, or a redesign changes it, the owner
+   decides. For AquaGyms, the owner decided that badges of a deleted gym stay, that old files need no migration, and
+   that admins choose the IDs. The run decided smaller points, such as "a leader who flees loses", and wrote each in
+   the ledger for the owner to check.
+7. **Have a rewritten core flow reviewed independently.** Give the reviewer the code, not your conclusions. After the
+   rewrite of the AquaGyms queue and battle start, an independent review found eight more defects. Among them: a
+   stale queue page made a challenge for a player who had left the queue, players in another battle were matched
+   and teleported to the arena, and an Elite Four run gave the badge of the wrong stage.
+8. **Run the mod on a real server before the release.** Unit tests and a compiler do not load the jar as a server
+   does, and do not run a battle.
+
+## 14. Testing
 
 Test as [Testing](TINE_STYLE_GUIDE.md#14-testing) says. A port that compiles is not a port that works: testing the
-AquaGyms port found three Atlantis bugs that only show on a real server (see [§14](#14-worked-example-aquagyms)).
+AquaGyms port found three Atlantis bugs that only show on a real server (see [§15](#15-worked-example-aquagyms)).
 
 Legacy mods have no unit tests. From Atlantis 9.4.0, a Tine has JUnit 5 in `src/test/java`, and `TineTesting` builds
 pages without a server. Write tests for the rules that the port changes or that a redesign makes pure. AquaGyms tests
 its outcome table, its ID rule, cooldowns, fees, the battle settings of each side, the join state of the player pages,
 the team slots and its command tree (`VanillaArguments`), and it builds its main editor pages.
 
-## 14. Worked example: AquaGyms
+## 15. Worked example: AquaGyms
 
 The AquaGyms port touched almost every file. The interesting parts:
 
@@ -805,7 +839,7 @@ an end, `keepExperience`, `endBattles`, `CsvLog`, `TextUtils.ordinal`, `TimeUtil
 scheduler of `TineContext`, the logger prefix, `TineTesting`, `VanillaArguments`, the universal jar, and Tines in
 `mods/`.
 
-## 15. Porting checklist
+## 16. Porting checklist
 
 - [ ] Tine project builds with the right plugin version; `tine.json` is correct.
 - [ ] `@Mod` → `@Tine` + `@Tine.Barb`; no templated constants or Atlantis checker left.
@@ -821,5 +855,7 @@ scheduler of `TineContext`, the logger prefix, `TineTesting`, `VanillaArguments`
 - [ ] Config data simplified ([§12](#12-redesign-during-a-port)), or the old shape kept on purpose. The owner accepts
   that old files do not load, or a migration exists.
 - [ ] Every item of the [review checklist](TINE_STYLE_GUIDE.md#15-review-checklist) of the style guide is done.
-- [ ] Tested on Fabric + Cobblemon, NeoForge + Pixelmon and NeoForge + Cobblemon ([§13](#13-testing)).
+- [ ] Tested on Fabric + Cobblemon, NeoForge + Pixelmon and NeoForge + Cobblemon ([§14](#14-testing)).
+- [ ] Each change is its own commit that compiles, and a ledger lists the decisions and what is not verified
+  ([§13](#13-working-method)).
 - [ ] The logic is reviewed for the bugs of [§11](#11-bugs-that-a-port-carries), not only the API moves.
