@@ -7,6 +7,7 @@ import de.waterdu.atlantis.ui.api.Navigation;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.item.ConfigurableItemStack;
+import de.waterdu.atlantis.util.text.Tags;
 import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.item.Item;
@@ -80,15 +81,15 @@ public final class ItemPage extends EditorPage {
         var current = this.binding.get();
         var shown = current == null || current.stack().isEmpty() ? null : current;
         buttons.collect(Button.builder()
-                .name("<aqua>Current Item")
-                .loreLines("<gray>" + (shown == null ? "None" : TextUtils.escape(shown.originalString())))
+                .name(Tags.AQUA + "Current Item")
+                .loreLines(Tags.GRAY + (shown == null ? "None" : TextUtils.escape(shown.originalString())))
                 .doIf(shown == null, builder -> builder.item(Blocks.BARRIER))
                 .doIf(shown != null, builder -> builder.item(shown))
                 .index(navigation.action(0))
         );
 
         buttons.collect(Button.builder()
-                .name("<green>Use the Item in Your Hand")
+                .name(Tags.GREEN + "Use the Item in Your Hand")
                 .item(Items.ITEM_FRAME)
                 .index(navigation.action(1))
                 .sync()
@@ -99,7 +100,7 @@ public final class ItemPage extends EditorPage {
                     }
 
                     if (entity.getMainHandItem().isEmpty()) {
-                        click.player().send("<red>Hold an item in your main hand!");
+                        click.player().send(Tags.RED + "Hold an item in your main hand!");
                         return;
                     }
 
@@ -108,8 +109,8 @@ public final class ItemPage extends EditorPage {
         );
 
         buttons.collect(Button.builder()
-                .name("<yellow>Search by Name")
-                .doIf(!this.filter.isEmpty(), builder -> builder.loreLine("<gray>Search: <white>" + TextUtils.escape(this.filter)))
+                .name(Tags.YELLOW + "Search by Name")
+                .doIf(!this.filter.isEmpty(), builder -> builder.loreLine(Tags.GRAY + "Search: " + Tags.WHITE + TextUtils.escape(this.filter)))
                 .item(Items.SPYGLASS)
                 .index(navigation.action(2))
                 .sync()
@@ -118,7 +119,7 @@ public final class ItemPage extends EditorPage {
 
         if (!this.filter.isEmpty()) {
             buttons.collect(Button.builder()
-                    .name("<red>Clear the Search")
+                    .name(Tags.RED + "Clear the Search")
                     .item(Blocks.RED_STAINED_GLASS_PANE)
                     .index(navigation.action(3))
                     .sync()
@@ -148,7 +149,7 @@ public final class ItemPage extends EditorPage {
      */
     private void search(PlayerReference player) {
         var prompt = ChatPrompt.builder()
-                .message("<gray>Type a part of the item ID or name, or <white>cancel<gray>:")
+                .message(Tags.GRAY + "Type a part of the item ID or name, or " + Tags.WHITE + "cancel" + Tags.GRAY + ":")
                 .build();
         this.ask(player, prompt, text -> this.filter = text);
     }

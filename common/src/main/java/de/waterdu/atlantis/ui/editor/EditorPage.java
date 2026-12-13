@@ -10,6 +10,7 @@ import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.ui.api.PageOptions;
 import de.waterdu.atlantis.util.concurrency.Concurrency;
 import de.waterdu.atlantis.util.entity.PlayerReference;
+import de.waterdu.atlantis.util.text.Tags;
 import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
@@ -221,7 +222,7 @@ public abstract class EditorPage implements Page {
             return editor.keptMessage();
         }
 
-        return "<gray>The editor page is kept. Open the editor again to return to it.";
+        return Tags.GRAY + "The editor page is kept. Open the editor again to return to it.";
     }
 
     /**

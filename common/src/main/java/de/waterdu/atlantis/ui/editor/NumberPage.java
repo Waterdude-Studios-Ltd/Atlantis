@@ -5,6 +5,7 @@ import de.waterdu.atlantis.ui.api.ButtonCollector;
 import de.waterdu.atlantis.ui.api.ChatPrompt;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.util.entity.PlayerReference;
+import de.waterdu.atlantis.util.text.Tags;
 import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.world.level.block.Blocks;
 import org.jspecify.annotations.Nullable;
@@ -145,9 +146,9 @@ public final class NumberPage<T extends Number> extends EditorPage {
         var value = this.binding.get();
         var range = this.rangeText();
         buttons.collect(Button.builder()
-                .name("<yellow>" + Unit.format(this.unit, value))
-                .doIf(!range.isEmpty(), builder -> builder.loreLine("<gray>" + range))
-                .loreLine("<dark_gray>Click to type a value")
+                .name(Tags.YELLOW + Unit.format(this.unit, value))
+                .doIf(!range.isEmpty(), builder -> builder.loreLine(Tags.GRAY + range))
+                .loreLine(Tags.DARK_GRAY + "Click to type a value")
                 .item(Blocks.YELLOW_STAINED_GLASS_PANE)
                 .index(VALUE_INDEX)
                 .sync()
@@ -175,14 +176,14 @@ public final class NumberPage<T extends Number> extends EditorPage {
         var next = Numbers.step(type, value, step, this.min, this.max);
         if (next.equals(value)) {
             return Button.builder()
-                    .name("<gray>" + label)
-                    .loreLine("<dark_gray>" + (step < 0 ? "At the minimum" : "At the maximum"))
+                    .name(Tags.GRAY + label)
+                    .loreLine(Tags.DARK_GRAY + (step < 0 ? "At the minimum" : "At the maximum"))
                     .item(Blocks.LIGHT_GRAY_STAINED_GLASS_PANE)
                     .index(index);
         }
 
         return Button.builder()
-                .name((step < 0 ? "<red>" : "<green>") + label)
+                .name((step < 0 ? Tags.RED : Tags.GREEN) + label)
                 .item(step < 0 ? Blocks.RED_STAINED_GLASS_PANE : Blocks.LIME_STAINED_GLASS_PANE)
                 .index(index)
                 .sync()
@@ -212,8 +213,8 @@ public final class NumberPage<T extends Number> extends EditorPage {
         var range = this.rangeText();
         var expected = (Numbers.isInteger(type) ? "a whole number" : "a number") + (range.isEmpty() ? "" : " " + Character.toLowerCase(range.charAt(0)) + range.substring(1));
         var prompt = ChatPrompt.builder()
-                .message("<gray>Type " + expected + ", or <white>cancel<gray>:")
-                .validator(text -> Numbers.parse(type, text, this.min, this.max) == null ? "<red>" + TextUtils.escape(text) + " is not " + expected + "!" : null)
+                .message(Tags.GRAY + "Type " + expected + ", or " + Tags.WHITE + "cancel" + Tags.GRAY + ":")
+                .validator(text -> Numbers.parse(type, text, this.min, this.max) == null ? Tags.RED + TextUtils.escape(text) + " is not " + expected + "!" : null)
                 .build();
         this.ask(player, prompt, text -> this.binding.set((T) Numbers.parse(type, text, this.min, this.max)));
     }

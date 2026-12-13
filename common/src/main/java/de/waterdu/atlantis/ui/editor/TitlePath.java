@@ -2,6 +2,7 @@ package de.waterdu.atlantis.ui.editor;
 
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import de.waterdu.atlantis.util.text.Tags;
 import de.waterdu.atlantis.util.text.TextUtils;
 
 import java.util.ArrayList;
@@ -44,7 +45,7 @@ final class TitlePath {
 
         var own = TextUtils.asString(page.title());
         var shown = TitlePath.shorten(parents, TextUtils.plain(page.title()));
-        return shown.isEmpty() ? own : "<dark_gray>" + TextUtils.escape(shown + SEPARATOR) + "</dark_gray>" + own;
+        return shown.isEmpty() ? own : Tags.DARK_GRAY + TextUtils.escape(shown + SEPARATOR) + Tags.close(Tags.DARK_GRAY) + own;
     }
 
     /**

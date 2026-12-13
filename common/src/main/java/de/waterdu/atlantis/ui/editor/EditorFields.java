@@ -8,6 +8,7 @@ import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.item.ConfigurableItemStack;
 import de.waterdu.atlantis.util.text.Colors;
+import de.waterdu.atlantis.util.text.Tags;
 import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.Item;
@@ -101,7 +102,7 @@ public final class EditorFields {
         TextPage.check(binding);
         return this.add(new Field<>(name, () -> {
             var raw = TextPage.raw(binding.get());
-            return raw.isEmpty() ? "<gray>Empty" : "<white>" + raw;
+            return raw.isEmpty() ? Tags.GRAY + "Empty" : Tags.WHITE + raw;
         }, EditorFields.setting(name, Blocks.PURPLE_STAINED_GLASS_PANE), () -> new TextPage(name, binding, this.page)));
     }
 
@@ -118,14 +119,14 @@ public final class EditorFields {
         return this.add(new Field<>(name, () -> {
             var value = binding.get();
             if (value instanceof DyeColor dye) {
-                return String.format("<#%06x>", dye.getTextColor() & 0xFFFFFF) + Colors.friendlyName(dye);
+                return Tags.hex(dye.getTextColor()) + Colors.friendlyName(dye);
             }
 
-            var tag = value == null ? "<white>" : value.toString();
+            var tag = value == null ? Tags.WHITE : value.toString();
             return tag + Colors.friendlyName(tag);
         }, (index, value) -> {
             var color = binding.get();
-            var item = color instanceof DyeColor dye ? Colors.pane(dye) : Colors.wool(color == null ? "<white>" : color.toString());
+            var item = color instanceof DyeColor dye ? Colors.pane(dye) : Colors.wool(color == null ? Tags.WHITE : color.toString());
             return EditorButtons.setting(name, value, item, index);
         }, () -> new ColorPage(name, binding, this.page)));
     }
@@ -142,7 +143,7 @@ public final class EditorFields {
         binding.require(ConfigurableItemStack.class, "item field");
         return this.add(new Field<>(name, () -> {
             var value = binding.get();
-            return value == null || value.stack().isEmpty() ? "<gray>None" : "<white>" + TextUtils.escape(value.originalString());
+            return value == null || value.stack().isEmpty() ? Tags.GRAY + "None" : Tags.WHITE + TextUtils.escape(value.originalString());
         }, (index, value) -> {
             var item = binding.get();
             return EditorButtons.setting(name, value, item == null || item.stack().isEmpty() ? Blocks.BARRIER : item, index);
@@ -189,7 +190,7 @@ public final class EditorFields {
         return this.add(new Field<>(name, () -> {
             var value = binding.get();
             var count = value == null ? 0 : value.size();
-            return (count == 0 ? "<gray>" : "<white>") + count + (count == 1 ? " slot" : " slots");
+            return (count == 0 ? Tags.GRAY : Tags.WHITE) + count + (count == 1 ? " slot" : " slots");
         }, EditorFields.setting(name, Blocks.YELLOW_STAINED_GLASS_PANE), () -> new SlotListPage(name, binding, rows, minimum, this.page)));
     }
 
@@ -220,7 +221,7 @@ public final class EditorFields {
      */
     public <T> Field<ChoicePage<T>> choice(Object name, Binding<T> binding, List<? extends T> values, Function<? super T, ?> label) {
         var copy = new ArrayList<T>(values);
-        return this.add(new Field<>(name, () -> "<white>" + TextUtils.asString(label.apply(binding.get())),
+        return this.add(new Field<>(name, () -> Tags.WHITE + TextUtils.asString(label.apply(binding.get())),
                 EditorFields.setting(name, Blocks.LIGHT_BLUE_STAINED_GLASS_PANE), () -> new ChoicePage<>(name, binding, copy, label, this.page)));
     }
 
@@ -432,17 +433,17 @@ public final class EditorFields {
             var name = field.name();
             var value = field.shownValue();
             if (lines.size() < SUMMARY_LINES && name != null && value != null) {
-                lines.add("<gray>" + TextUtils.escape(TextUtils.plain(name)) + ": " + EditorFields.shortValue(value));
+                lines.add(Tags.GRAY + TextUtils.escape(TextUtils.plain(name)) + ": " + EditorFields.shortValue(value));
             }
         }
 
         if (lines.isEmpty()) {
-            return "<white>" + shown.size() + (shown.size() == 1 ? " setting" : " settings");
+            return Tags.WHITE + shown.size() + (shown.size() == 1 ? " setting" : " settings");
         }
 
         var more = shown.size() - lines.size();
         if (more > 0) {
-            lines.add("<dark_gray>+" + more + " more");
+            lines.add(Tags.DARK_GRAY + "+" + more + " more");
         }
 
         return String.join("\n", lines);
@@ -495,7 +496,7 @@ public final class EditorFields {
             return line;
         }
 
-        return "<white>" + TextUtils.escape(plain.substring(0, SUMMARY_WIDTH - 1).stripTrailing()) + "…";
+        return Tags.WHITE + TextUtils.escape(plain.substring(0, SUMMARY_WIDTH - 1).stripTrailing()) + "…";
     }
 
     /**
@@ -573,7 +574,7 @@ public final class EditorFields {
 
         /**
          * Adds a line of lore after the value. Use it for one short line that says what the setting does, in
-         * {@code <dark_gray>}, such as {@code "<dark_gray>0 = none"}.
+         * {@link Tags#DARK_GRAY}, such as {@code Tags.DARK_GRAY + "0 = none"}.
          *
          * @param line the line. A {@code \n} starts a new line.
          * @return this field
@@ -928,7 +929,7 @@ public final class EditorFields {
         @Override
         @Nullable String kitValue() {
             var value = this.binding.get();
-            return (value == null ? "<gray>" : "<white>") + Unit.format(this.unit, value);
+            return (value == null ? Tags.GRAY : Tags.WHITE) + Unit.format(this.unit, value);
         }
 
         /**

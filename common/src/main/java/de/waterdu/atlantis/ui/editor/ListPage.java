@@ -8,6 +8,7 @@ import de.waterdu.atlantis.ui.api.Click;
 import de.waterdu.atlantis.ui.api.Navigation;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.util.entity.PlayerReference;
+import de.waterdu.atlantis.util.text.Tags;
 import net.minecraft.world.level.block.Blocks;
 import org.jspecify.annotations.Nullable;
 
@@ -32,10 +33,10 @@ import java.util.function.Supplier;
  * columns of the action row. {@link #empty} shows a message in 22 while the list has no entries.
  *
  * <pre>{@code
- * static final ChatPrompt ALIAS = ChatPrompt.builder().message("<gray>Type the alias, or <white>cancel<gray>:").build();
+ * static final ChatPrompt ALIAS = ChatPrompt.builder().message(Tags.GRAY + "Type the alias, or " + Tags.WHITE + "cancel" + Tags.GRAY + ":").build();
  *
  * fields.page("Command Aliases", () -> new ListPage<>("Command Aliases", command.<List<String>>field("aliases"),
- *         alias -> Button.builder().name("<white>" + TextUtils.escape(alias)).item(Items.PAPER), this)
+ *         alias -> Button.builder().name(Tags.WHITE + TextUtils.escape(alias)).item(Items.PAPER), this)
  *         .adds(ALIAS, text -> text)
  *         .removable()
  *         .reorderable());
@@ -131,7 +132,7 @@ public final class ListPage<T> extends EditorPage {
      * for, or why it cannot have entries. The page reads the message at each build.
      *
      * <pre>{@code
-     * list.empty(() -> TeamUI.team(data, leader) == null ? "<red>This leader is gone" : "<gray>No Pokémon yet");
+     * list.empty(() -> TeamUI.team(data, leader) == null ? Tags.RED + "This leader is gone" : Tags.GRAY + "No Pokémon yet");
      * }</pre>
      *
      * @param message gives the name of the message button, with its color, or {@code null} for no button
@@ -260,7 +261,7 @@ public final class ListPage<T> extends EditorPage {
         var adder = this.adder;
         if (adder != null) {
             buttons.collect(Button.builder()
-                    .name("<green>Add")
+                    .name(Tags.GREEN + "Add")
                     .item(Blocks.LIME_STAINED_GLASS_PANE)
                     .index(navigation.action(ADD_COLUMN))
                     .sync()
@@ -281,7 +282,7 @@ public final class ListPage<T> extends EditorPage {
         var builder = this.display.apply(entry).sync();
         var editor = this.editor;
         if (editor != null) {
-            builder.loreLine("<dark_gray>Click to edit");
+            builder.loreLine(Tags.DARK_GRAY + "Click to edit");
             builder.onClick(click -> ListPage.single(click) && click.button().isLeft() && !click.style().isShift(), click -> {
                 if (ListEdits.indexOf(this.current(), entry) < 0) {
                     this.refresh(click.player());
@@ -294,13 +295,13 @@ public final class ListPage<T> extends EditorPage {
         }
 
         if (this.reorderable) {
-            builder.loreLine("<dark_gray>Right click to move earlier");
-            builder.loreLine("<dark_gray>Shift right click to move later");
+            builder.loreLine(Tags.DARK_GRAY + "Right click to move earlier");
+            builder.loreLine(Tags.DARK_GRAY + "Shift right click to move later");
             builder.onClick(click -> ListPage.single(click) && click.button().isRight(), click -> this.write(click.player(), ListEdits.moved(this.current(), entry, click.style().isShift() ? 1 : -1)));
         }
 
         if (this.removable) {
-            builder.loreLine("<dark_gray>Shift click to remove");
+            builder.loreLine(Tags.DARK_GRAY + "Shift click to remove");
             builder.onClick(click -> ListPage.single(click) && click.button().isLeft() && click.style().isShift(), click -> this.remove(click.player(), entry));
         }
 

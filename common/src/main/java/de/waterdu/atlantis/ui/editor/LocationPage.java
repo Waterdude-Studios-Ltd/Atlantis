@@ -7,6 +7,7 @@ import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.level.ConfigurableLevel;
 import de.waterdu.atlantis.util.level.LevelPosition;
 import de.waterdu.atlantis.util.level.LocalPosition;
+import de.waterdu.atlantis.util.text.Tags;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.item.Items;
@@ -96,7 +97,7 @@ public final class LocationPage extends EditorPage {
     protected void addPageButtons(PlayerReference player, ButtonCollector buttons) {
         var value = this.binding.get();
         buttons.collect(Button.builder()
-                .name("<green>Set to Where You Stand")
+                .name(Tags.GREEN + "Set to Where You Stand")
                 .item(Blocks.LIME_STAINED_GLASS_PANE)
                 .index(NumberPage.VALUE_INDEX - 2)
                 .sync()
@@ -104,8 +105,8 @@ public final class LocationPage extends EditorPage {
         );
 
         buttons.collect(Button.builder()
-                .name("<green>Set to the Block Center")
-                .loreLine("<gray>Yaw to the nearest 90 degrees, pitch 0")
+                .name(Tags.GREEN + "Set to the Block Center")
+                .loreLine(Tags.GRAY + "Yaw to the nearest 90 degrees, pitch 0")
                 .item(Blocks.GREEN_STAINED_GLASS_PANE)
                 .index(NumberPage.VALUE_INDEX - 1)
                 .sync()
@@ -113,7 +114,7 @@ public final class LocationPage extends EditorPage {
         );
 
         buttons.collect(Button.builder()
-                .name("<dark_aqua>Current Location")
+                .name(Tags.DARK_AQUA + "Current Location")
                 .lore(LocationPage.describe(value))
                 .item(Items.COMPASS)
                 .index(NumberPage.VALUE_INDEX)
@@ -121,7 +122,7 @@ public final class LocationPage extends EditorPage {
 
         if (value != null) {
             buttons.collect(Button.builder()
-                    .name("<aqua>Teleport There")
+                    .name(Tags.AQUA + "Teleport There")
                     .item(Items.ENDER_PEARL)
                     .index(NumberPage.VALUE_INDEX + 1)
                     .sync()
@@ -131,7 +132,7 @@ public final class LocationPage extends EditorPage {
 
         if (this.clearable && value != null) {
             buttons.collect(Button.builder()
-                    .name("<red>Clear")
+                    .name(Tags.RED + "Clear")
                     .item(Blocks.RED_STAINED_GLASS_PANE)
                     .index(NumberPage.VALUE_INDEX + 2)
                     .sync()
@@ -220,14 +221,14 @@ public final class LocationPage extends EditorPage {
         }
 
         if (position == null) {
-            lines.add("<gray>Not set");
+            lines.add(Tags.GRAY + "Not set");
             return lines;
         }
 
-        lines.add("<gray>X <white>" + LocationPage.format(position.x) + " <gray>Y <white>" + LocationPage.format(position.y) + " <gray>Z <white>" + LocationPage.format(position.z));
-        lines.add("<gray>Yaw <white>" + LocationPage.format(position.yRot()) + " <gray>Pitch <white>" + LocationPage.format(position.xRot()));
+        lines.add(Tags.GRAY + "X " + Tags.WHITE + LocationPage.format(position.x) + " " + Tags.GRAY + "Y " + Tags.WHITE + LocationPage.format(position.y) + " " + Tags.GRAY + "Z " + Tags.WHITE + LocationPage.format(position.z));
+        lines.add(Tags.GRAY + "Yaw " + Tags.WHITE + LocationPage.format(position.yRot()) + " " + Tags.GRAY + "Pitch " + Tags.WHITE + LocationPage.format(position.xRot()));
         if (value instanceof LevelPosition level) {
-            lines.add("<gray>Level <white>" + level.levelKey().location());
+            lines.add(Tags.GRAY + "Level " + Tags.WHITE + level.levelKey().location());
         }
 
         return lines;

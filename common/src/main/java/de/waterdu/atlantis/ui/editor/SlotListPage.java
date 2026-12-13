@@ -4,6 +4,7 @@ import de.waterdu.atlantis.ui.api.Button;
 import de.waterdu.atlantis.ui.api.ButtonCollector;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.util.entity.PlayerReference;
+import de.waterdu.atlantis.util.text.Tags;
 import net.minecraft.world.item.Items;
 import org.jspecify.annotations.Nullable;
 
@@ -69,7 +70,7 @@ public final class SlotListPage extends EditorPage {
                     .onClick(click -> {
                         var changed = SlotListPage.toggle(this.current(), index, this.minimum);
                         if (changed == null) {
-                            click.player().send("<red>Keep at least " + this.minimum + (this.minimum == 1 ? " slot!" : " slots!"));
+                            click.player().send(Tags.RED + "Keep at least " + this.minimum + (this.minimum == 1 ? " slot!" : " slots!"));
                             return;
                         }
 
@@ -80,8 +81,8 @@ public final class SlotListPage extends EditorPage {
         }
 
         buttons.collect(Button.builder()
-                .name("<yellow>" + current.size() + (current.size() == 1 ? " Slot" : " Slots"))
-                .doIf(this.minimum > 0, builder -> builder.loreLine("<gray>At least " + this.minimum))
+                .name(Tags.YELLOW + current.size() + (current.size() == 1 ? " Slot" : " Slots"))
+                .doIf(this.minimum > 0, builder -> builder.loreLine(Tags.GRAY + "At least " + this.minimum))
                 .item(Items.PAPER)
                 .index(this.navigation().action(0))
         );

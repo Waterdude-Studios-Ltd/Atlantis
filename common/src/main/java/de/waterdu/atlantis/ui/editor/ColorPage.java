@@ -5,6 +5,7 @@ import de.waterdu.atlantis.ui.api.ButtonCollector;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.text.Colors;
+import de.waterdu.atlantis.util.text.Tags;
 import net.minecraft.world.item.DyeColor;
 import org.jspecify.annotations.Nullable;
 
@@ -111,7 +112,7 @@ public final class ColorPage extends EditorPage {
     static Button.Builder button(Object color, boolean selected) {
         if (color instanceof DyeColor dye) {
             return Button.builder()
-                    .name("<white>" + Colors.friendlyName(dye))
+                    .name(Tags.WHITE + Colors.friendlyName(dye))
                     .item(Colors.pane(dye))
                     .effect(selected);
         }

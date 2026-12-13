@@ -4,6 +4,7 @@ import de.waterdu.atlantis.ui.api.Button;
 import de.waterdu.atlantis.ui.api.ButtonCollector;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.util.entity.PlayerReference;
+import de.waterdu.atlantis.util.text.Tags;
 import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.world.item.Items;
 import org.apache.commons.lang3.StringUtils;
@@ -122,7 +123,7 @@ public final class ChoicePage<T> extends EditorPage {
         var pages = EditorButtons.paged(buttons, this.values, EditorButtons.slots(navigation.contentSlots()), (value, slot) -> {
             var selected = Objects.equals(value, current);
             var builder = Button.builder()
-                    .name((selected ? "<green>" : "<white>") + TextUtils.asString(this.label.apply(value)))
+                    .name((selected ? Tags.GREEN : Tags.WHITE) + TextUtils.asString(this.label.apply(value)))
                     .effect(selected)
                     .index(slot)
                     .sync()

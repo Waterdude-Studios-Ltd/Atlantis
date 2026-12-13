@@ -5,6 +5,7 @@ import de.waterdu.atlantis.ui.api.ButtonCollector;
 import de.waterdu.atlantis.ui.api.ChatPrompt;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.util.entity.PlayerReference;
+import de.waterdu.atlantis.util.text.Tags;
 import de.waterdu.atlantis.util.text.Text;
 import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.world.level.block.Blocks;
@@ -19,12 +20,12 @@ import java.util.function.Function;
  * <p>The page has one row: the value in the middle, slot 4, and "Clear" in slot 6 when the page is clearable.
  *
  * <pre>{@code
- * AtlantisUI.open(player, new TextPage("NPC Name", npc.field("name"), this).validator(text -> text.length() > 32 ? "<red>Too long!" : null));
+ * AtlantisUI.open(player, new TextPage("NPC Name", npc.field("name"), this).validator(text -> text.length() > 32 ? Tags.RED + "Too long!" : null));
  * }</pre>
  */
 public final class TextPage extends EditorPage {
 
-    private static final String MESSAGE = "<gray>Type the new value, or <white>cancel<gray>:";
+    private static final String MESSAGE = Tags.GRAY + "Type the new value, or " + Tags.WHITE + "cancel" + Tags.GRAY + ":";
 
     private final Binding<Object> binding;
     private @Nullable Function<String, @Nullable Object> validator;
@@ -119,9 +120,9 @@ public final class TextPage extends EditorPage {
     protected void addPageButtons(PlayerReference player, ButtonCollector buttons) {
         var raw = TextPage.raw(this.binding.get());
         buttons.collect(Button.builder()
-                .name(raw.isEmpty() ? "<gray>Empty" : "<white>" + raw)
-                .doIf(TextPage.isFormatted(raw), builder -> builder.loreLine("<gray>Raw: <white>" + TextUtils.escape(raw)))
-                .loreLine("<dark_gray>Click to type a value")
+                .name(raw.isEmpty() ? Tags.GRAY + "Empty" : Tags.WHITE + raw)
+                .doIf(TextPage.isFormatted(raw), builder -> builder.loreLine(Tags.GRAY + "Raw: " + Tags.WHITE + TextUtils.escape(raw)))
+                .loreLine(Tags.DARK_GRAY + "Click to type a value")
                 .item(Blocks.PURPLE_STAINED_GLASS_PANE)
                 .index(NumberPage.VALUE_INDEX)
                 .sync()
@@ -130,7 +131,7 @@ public final class TextPage extends EditorPage {
 
         if (this.clearable) {
             buttons.collect(Button.builder()
-                    .name("<red>Clear")
+                    .name(Tags.RED + "Clear")
                     .item(Blocks.RED_STAINED_GLASS_PANE)
                     .index(NumberPage.VALUE_INDEX + 2)
                     .sync()

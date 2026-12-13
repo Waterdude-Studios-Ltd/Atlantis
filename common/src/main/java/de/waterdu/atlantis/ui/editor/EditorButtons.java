@@ -8,6 +8,7 @@ import de.waterdu.atlantis.ui.api.ConfirmedButtons;
 import de.waterdu.atlantis.ui.api.Navigation;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import de.waterdu.atlantis.util.text.Tags;
 import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
@@ -24,7 +25,7 @@ import java.util.stream.IntStream;
  */
 public final class EditorButtons {
 
-    static final String SETTING_NAME = "<yellow>";
+    static final String SETTING_NAME = Tags.YELLOW;
 
     private EditorButtons() {
         ExceptionUtils.throwCannotInstantiateClassException();
@@ -40,7 +41,7 @@ public final class EditorButtons {
      */
     public static Button back(@Nullable Page parent, int index) {
         return Button.builder()
-                .name("<blue>Go Back")
+                .name(Tags.BLUE + "Go Back")
                 .item(Blocks.BLUE_STAINED_GLASS_PANE)
                 .index(index)
                 .navigation()
@@ -92,7 +93,7 @@ public final class EditorButtons {
      * @return {@code Yes} in green or {@code No} in red
      */
     static String yesNo(Binding<Boolean> binding) {
-        return Boolean.TRUE.equals(binding.get()) ? "<green>Yes" : "<red>No";
+        return Boolean.TRUE.equals(binding.get()) ? Tags.GREEN + "Yes" : Tags.RED + "No";
     }
 
     /**
@@ -123,7 +124,7 @@ public final class EditorButtons {
      * does not confirm. A lore line tells the rule. Set the name of the button before the call.
      *
      * <pre>{@code
-     * buttons.collect(EditorButtons.confirmed(Button.builder().name("<red>Delete Gym").item(Blocks.BARRIER).index(50), click -> {
+     * buttons.collect(EditorButtons.confirmed(Button.builder().name(Tags.RED + "Delete Gym").item(Blocks.BARRIER).index(50), click -> {
      *     Gyms.delete(gym);
      *     AtlantisUI.open(click.player(), new GymsEditor());
      * }));
@@ -190,8 +191,8 @@ public final class EditorButtons {
      */
     public static Button.Builder unsupported(Object name, int index) {
         return Button.builder()
-                .name("<dark_gray>" + TextUtils.asString(name))
-                .loreLine("<gray>Not supported by this Pokémon mod")
+                .name(Tags.DARK_GRAY + TextUtils.asString(name))
+                .loreLine(Tags.GRAY + "Not supported by this Pokémon mod")
                 .item(Blocks.GRAY_STAINED_GLASS_PANE)
                 .index(index);
     }
@@ -204,7 +205,7 @@ public final class EditorButtons {
      */
     public static Button.Builder noPermission(int index) {
         return Button.builder()
-                .name("<red>No Permission")
+                .name(Tags.RED + "No Permission")
                 .item(Blocks.BARRIER)
                 .index(index);
     }
@@ -217,7 +218,7 @@ public final class EditorButtons {
      */
     public static Button.Builder previousPage(int index) {
         return Button.builder()
-                .name("<blue>Previous Page")
+                .name(Tags.BLUE + "Previous Page")
                 .item(Items.ARROW)
                 .index(index)
                 .prevPage();
@@ -231,7 +232,7 @@ public final class EditorButtons {
      */
     public static Button.Builder nextPage(int index) {
         return Button.builder()
-                .name("<blue>Next Page")
+                .name(Tags.BLUE + "Next Page")
                 .item(Items.ARROW)
                 .index(index)
                 .nextPage();

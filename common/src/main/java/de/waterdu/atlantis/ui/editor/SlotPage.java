@@ -5,6 +5,7 @@ import de.waterdu.atlantis.ui.api.ButtonCollector;
 import de.waterdu.atlantis.ui.api.Navigation;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.util.entity.PlayerReference;
+import de.waterdu.atlantis.util.text.Tags;
 import net.minecraft.world.level.block.Blocks;
 import org.jspecify.annotations.Nullable;
 
@@ -195,8 +196,8 @@ public final class SlotPage extends EditorPage {
             var choice = this.choices.get(i);
             var picked = Objects.equals(current, choice.value());
             var builder = Button.builder()
-                    .name((picked ? "<green>" : choice.none() ? "<red>" : "<yellow>") + choice.name())
-                    .loreLine("<gray>" + choice.lore())
+                    .name((picked ? Tags.GREEN : choice.none() ? Tags.RED : Tags.YELLOW) + choice.name())
+                    .loreLine(Tags.GRAY + choice.lore())
                     .effect(picked)
                     .index(this.navigation().action(SlotPage.choiceColumn(i)))
                     .sync()
@@ -215,16 +216,16 @@ public final class SlotPage extends EditorPage {
         var value = this.binding.get();
         for (var choice : this.choices) {
             if (Objects.equals(value, choice.value())) {
-                return "<gray>" + choice.name();
+                return Tags.GRAY + choice.name();
             }
         }
 
         if (this.bar && value != null && Navigation.isBarSlot(value)) {
-            return "<white>Bar Slot " + (value - Navigation.BAR_SLOTS);
+            return Tags.WHITE + "Bar Slot " + (value - Navigation.BAR_SLOTS);
         }
 
         var slot = SlotPage.describe(value, this.rows);
-        return (slot.equals(NONE) ? "<gray>" : "<white>") + slot;
+        return (slot.equals(NONE) ? Tags.GRAY : Tags.WHITE) + slot;
     }
 
     /**
@@ -268,7 +269,7 @@ public final class SlotPage extends EditorPage {
      */
     static Button.Builder slotButton(int slot, boolean picked) {
         return Button.builder()
-                .name((picked ? "<green>" : "<gray>") + "Slot " + slot)
+                .name((picked ? Tags.GREEN : Tags.GRAY) + "Slot " + slot)
                 .item(picked ? Blocks.LIME_STAINED_GLASS_PANE : Blocks.GRAY_STAINED_GLASS_PANE)
                 .effect(picked)
                 .index(slot);
@@ -284,14 +285,14 @@ public final class SlotPage extends EditorPage {
      */
     private static Button.Builder barButton(int column, boolean picked) {
         var standard = switch (column) {
-            case Navigation.PREVIOUS_PAGE_COLUMN -> "\n<dark_gray>The place of Previous Page";
-            case Navigation.BACK_COLUMN -> "\n<dark_gray>The place of Go Back";
-            case Navigation.NEXT_PAGE_COLUMN -> "\n<dark_gray>The place of Next Page";
+            case Navigation.PREVIOUS_PAGE_COLUMN -> "\n" + Tags.DARK_GRAY + "The place of Previous Page";
+            case Navigation.BACK_COLUMN -> "\n" + Tags.DARK_GRAY + "The place of Go Back";
+            case Navigation.NEXT_PAGE_COLUMN -> "\n" + Tags.DARK_GRAY + "The place of Next Page";
             default -> "";
         };
         return Button.builder()
-                .name((picked ? "<green>" : "<aqua>") + "Bar Slot " + column)
-                .loreLines("<gray>Navigation bar" + standard)
+                .name((picked ? Tags.GREEN : Tags.AQUA) + "Bar Slot " + column)
+                .loreLines(Tags.GRAY + "Navigation bar" + standard)
                 .item(picked ? Blocks.LIME_STAINED_GLASS_PANE : Blocks.LIGHT_BLUE_STAINED_GLASS_PANE)
                 .effect(picked);
     }
