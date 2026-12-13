@@ -14,27 +14,28 @@ import java.util.stream.Collectors;
 
 /**
  * Works with colors that are stored as MiniMessage color tags, such as {@code <light_purple>}. It knows the 16 named
- * colors, their names, and the wool, dye and glass pane that show each one, for example in a color picker.
+ * colors, their names, and the wool, dye and glass pane that show each one, for example in a color picker. The tags
+ * are the constants of {@link Tags}.
  */
 public final class Colors {
 
     private static final List<NamedColor> NAMED = List.of(
-            new NamedColor("black", Blocks.BLACK_WOOL, DyeColor.BLACK),
-            new NamedColor("dark_blue", Blocks.BLUE_WOOL, DyeColor.BLUE),
-            new NamedColor("dark_green", Blocks.GREEN_WOOL, DyeColor.GREEN),
-            new NamedColor("dark_aqua", Blocks.CYAN_WOOL, DyeColor.CYAN),
-            new NamedColor("dark_red", Blocks.RED_WOOL, DyeColor.RED),
-            new NamedColor("dark_purple", Blocks.PURPLE_WOOL, DyeColor.PURPLE),
-            new NamedColor("gold", Blocks.ORANGE_WOOL, DyeColor.ORANGE),
-            new NamedColor("gray", Blocks.LIGHT_GRAY_WOOL, DyeColor.LIGHT_GRAY),
-            new NamedColor("dark_gray", Blocks.GRAY_WOOL, DyeColor.GRAY),
-            new NamedColor("blue", Blocks.BLUE_WOOL, DyeColor.BLUE),
-            new NamedColor("green", Blocks.LIME_WOOL, DyeColor.LIME),
-            new NamedColor("aqua", Blocks.LIGHT_BLUE_WOOL, DyeColor.LIGHT_BLUE),
-            new NamedColor("red", Blocks.RED_WOOL, DyeColor.RED),
-            new NamedColor("light_purple", Blocks.MAGENTA_WOOL, DyeColor.MAGENTA),
-            new NamedColor("yellow", Blocks.YELLOW_WOOL, DyeColor.YELLOW),
-            new NamedColor("white", Blocks.WHITE_WOOL, DyeColor.WHITE)
+            new NamedColor(Tags.BLACK, Blocks.BLACK_WOOL, DyeColor.BLACK),
+            new NamedColor(Tags.DARK_BLUE, Blocks.BLUE_WOOL, DyeColor.BLUE),
+            new NamedColor(Tags.DARK_GREEN, Blocks.GREEN_WOOL, DyeColor.GREEN),
+            new NamedColor(Tags.DARK_AQUA, Blocks.CYAN_WOOL, DyeColor.CYAN),
+            new NamedColor(Tags.DARK_RED, Blocks.RED_WOOL, DyeColor.RED),
+            new NamedColor(Tags.DARK_PURPLE, Blocks.PURPLE_WOOL, DyeColor.PURPLE),
+            new NamedColor(Tags.GOLD, Blocks.ORANGE_WOOL, DyeColor.ORANGE),
+            new NamedColor(Tags.GRAY, Blocks.LIGHT_GRAY_WOOL, DyeColor.LIGHT_GRAY),
+            new NamedColor(Tags.DARK_GRAY, Blocks.GRAY_WOOL, DyeColor.GRAY),
+            new NamedColor(Tags.BLUE, Blocks.BLUE_WOOL, DyeColor.BLUE),
+            new NamedColor(Tags.GREEN, Blocks.LIME_WOOL, DyeColor.LIME),
+            new NamedColor(Tags.AQUA, Blocks.LIGHT_BLUE_WOOL, DyeColor.LIGHT_BLUE),
+            new NamedColor(Tags.RED, Blocks.RED_WOOL, DyeColor.RED),
+            new NamedColor(Tags.LIGHT_PURPLE, Blocks.MAGENTA_WOOL, DyeColor.MAGENTA),
+            new NamedColor(Tags.YELLOW, Blocks.YELLOW_WOOL, DyeColor.YELLOW),
+            new NamedColor(Tags.WHITE, Blocks.WHITE_WOOL, DyeColor.WHITE)
     );
 
     /**
@@ -174,19 +175,19 @@ public final class Colors {
     /**
      * A named color.
      *
-     * @param name the name in MiniMessage, such as {@code light_purple}
+     * @param tag the tag of the color, a constant of {@link Tags}
      * @param wool the wool that shows the color
      * @param dye the dye color that is nearest to the color
      */
-    private record NamedColor(String name, Block wool, DyeColor dye) {
+    private record NamedColor(String tag, Block wool, DyeColor dye) {
 
         /**
-         * Gets the MiniMessage tag of the color.
+         * Gets the name of the color in MiniMessage.
          *
-         * @return the MiniMessage tag of the color
+         * @return the name, such as {@code light_purple}
          */
-        private String tag() {
-            return "<" + this.name + ">";
+        private String name() {
+            return this.tag.substring(1, this.tag.length() - 1);
         }
     }
 }
