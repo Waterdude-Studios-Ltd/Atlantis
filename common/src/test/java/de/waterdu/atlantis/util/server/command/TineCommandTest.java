@@ -43,8 +43,8 @@ class TineCommandTest {
 
         assertThat(root.getChild("open").canUse(player)).isFalse();
         assertThat(root.getChild("open").canUse(admin)).isTrue();
-        assertThat(dispatcher.getSmartUsage(root, player).values()).containsExactlyInAnyOrder("info", "self");
-        assertThat(dispatcher.getSmartUsage(root, admin).values()).containsExactlyInAnyOrder("info", "open", "self");
+        assertThat(dispatcher.getSmartUsage(root, player).values()).containsExactlyInAnyOrder("info", "self", "about", "help");
+        assertThat(dispatcher.getSmartUsage(root, admin).values()).containsExactlyInAnyOrder("info", "open", "self", "about", "help", "reload");
         assertThat(command.permissions()).containsEntry("atlantis_test.command.open", PermissionDefault.GAMEMASTER);
     }
 
@@ -79,6 +79,29 @@ class TineCommandTest {
 
         assertThat(messages).containsExactly("Closed", "Info", "Only players can use this command!");
         assertThatThrownBy(() -> dispatcher.execute(command.name() + " open", TineCommandTest.source(0, messages))).isInstanceOf(CommandSyntaxException.class);
+    }
+
+    /**
+     * Checks that {@code help} lists only the sub-commands that the sender may use, and that {@code reload} and
+     * {@code about} reply.
+     *
+     * @throws CommandSyntaxException if the command cannot be parsed
+     */
+    @Test
+    void theCommonSubCommandsReply() throws CommandSyntaxException {
+        var command = new TestCommand(new ArrayList<>());
+        var dispatcher = TineCommandTest.registered(command);
+        var playerMessages = new ArrayList<String>();
+        var adminMessages = new ArrayList<String>();
+        var name = command.name();
+
+        dispatcher.execute(name + " help", TineCommandTest.source(0, playerMessages));
+        dispatcher.execute(name + " help", TineCommandTest.source(2, adminMessages));
+        dispatcher.execute(name + " reload", TineCommandTest.source(2, adminMessages));
+        dispatcher.execute(name + " about", TineCommandTest.source(2, adminMessages));
+
+        assertThat(playerMessages).containsExactlyInAnyOrder("Commands of /" + name + ":", "/" + name + " info", "/" + name + " self", "/" + name + " about", "/" + name + " help");
+        assertThat(adminMessages).contains("/" + name + " open", "/" + name + " reload", "Reloaded atlantis_test_command.", "atlantis_test_command version unknown.");
     }
 
     /**
@@ -175,6 +198,17 @@ class TineCommandTest {
                     })));
             root.then(literal("info").executes(this.run(context -> this.reply(context, "<gray>Info"))));
             root.then(literal("self").executes(this.runAsPlayer((context, player) -> this.log.add(player.getScoreboardName()))));
+            root.then(this.reloadCommand("atlantis_test.command.reload", PermissionDefault.GAMEMASTER));
+            root.then(this.aboutCommand("about"));
+            root.then(this.helpCommand());
+        }
+
+        /**
+         * @return the ID of a mod without configs
+         */
+        @Override
+        protected String modId() {
+            return "atlantis_test_command";
         }
     }
 }

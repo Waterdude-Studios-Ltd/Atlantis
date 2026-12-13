@@ -7,6 +7,9 @@ import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import de.waterdu.atlantis.AtlantisLogger;
+import de.waterdu.atlantis.file.AtlantisConfig;
+import de.waterdu.atlantis.mod.Mods;
+import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
 import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.permission.Permissions;
 import de.waterdu.atlantis.trident.TineOwnership;
@@ -14,12 +17,15 @@ import de.waterdu.atlantis.util.server.CommandRegistration;
 import de.waterdu.atlantis.util.server.CommandUtils;
 import de.waterdu.atlantis.util.server.ServerUtils;
 import de.waterdu.atlantis.util.text.MessageUtils;
+import de.waterdu.atlantis.util.text.Text;
+import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.ComponentUtils;
 import net.minecraft.server.level.ServerPlayer;
 import org.jspecify.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -235,6 +241,126 @@ public abstract class TineCommand {
     }
 
     /**
+     * Gives the ID of the mod or Tine that owns the command. The common sub-commands use it to reload its configs and
+     * to find its name, version and authors.
+     *
+     * @return the ID. The default is the ID of the Tine that holds the class of the command.
+     * @throws IllegalStateException if no Tine holds the class. Override the method in a command of a mod.
+     */
+    protected String modId() {
+        return TineOwnership.ownerOf(this.getClass()).orElseThrow(() -> new IllegalStateException(this.getClass().getName() + " is not in a Tine. Override modId()."));
+    }
+
+    /**
+     * Makes the {@code reload} sub-command. It runs {@link #reload()}, which reads every config of the mod again, then
+     * sends {@link #reloadedMessage(boolean, Map)}.
+     *
+     * @param node the permission node of the sub-command
+     * @param fallback the default of the node
+     * @return the node, to add to the root with {@code then}
+     */
+    protected final LiteralArgumentBuilder<CommandSourceStack> reloadCommand(String node, PermissionDefault fallback) {
+        return literal("reload")
+                .requires(this.requires(node, fallback))
+                .executes(this.run(context -> this.later(context, this.reload(), success -> this.reply(context, this.reloadedMessage(success, AtlantisConfig.readFailures(this.modId()))))));
+    }
+
+    /**
+     * Reloads the mod for the {@code reload} sub-command. Override it to do more, for example to close pages that
+     * hold old data before the read, or to check the data after it.
+     *
+     * @return a future of {@code true} if the reload was successful. The default is
+     *     {@link AtlantisConfig#reload(String, java.util.Collection)} of every config of the mod.
+     */
+    protected CompletableFuture<Boolean> reload() {
+        return AtlantisConfig.reload(this.modId(), List.of());
+    }
+
+    /**
+     * Gives the reply of the {@code reload} sub-command. Override it to give a lang message of the Tine.
+     *
+     * @param success {@code true} if the reload was successful
+     * @param failures the files that failed to read, relative to the config directory of the mod, with the error of
+     *     each
+     * @return the message
+     */
+    protected Object reloadedMessage(boolean success, Map<String, String> failures) {
+        var name = TextUtils.escape(this.displayName());
+        if (success) {
+            return "<green>Reloaded <white>" + name + "<green>.";
+        }
+
+        if (failures.isEmpty()) {
+            return "<red>Failed to reload <white>" + name + "<red>. See the log!";
+        }
+
+        return "<red>Reloaded <white>" + name + "<red>, but <white>" + TextUtils.count(failures.size(), "file", "files") + "<red> could not be read: <white>"
+                + TextUtils.escape(String.join(", ", failures.keySet())) + "<red>. See the log!";
+    }
+
+    /**
+     * Makes a sub-command that shows the name, the version and the authors of the mod, from its {@code tine.json} or
+     * its mod metadata. Everyone can use it.
+     *
+     * @param literal the name of the sub-command, such as {@code about} or {@code version}
+     * @return the node, to add to the root with {@code then}
+     */
+    protected final LiteralArgumentBuilder<CommandSourceStack> aboutCommand(String literal) {
+        return literal(literal).executes(this.run(context -> {
+            for (var message : this.aboutMessages()) {
+                this.reply(context, message);
+            }
+        }));
+    }
+
+    /**
+     * Gives the reply of the {@code about} sub-command. Override it to add lines, such as a link.
+     *
+     * @return the messages, one for each line
+     */
+    protected List<Object> aboutMessages() {
+        var info = this.modInfo();
+        var messages = new ArrayList<Object>();
+        messages.add("<white>" + TextUtils.escape(this.displayName()) + " <gray>version <white>" + TextUtils.escape(info == null ? "unknown" : info.version()) + "<gray>.");
+        if (info != null && !info.authors().isEmpty()) {
+            messages.add("<gray>By <white>" + TextUtils.escape(String.join(", ", info.authors())) + "<gray>.");
+        }
+
+        return messages;
+    }
+
+    /**
+     * Makes the {@code help} sub-command. It lists each sub-command that the sender may use, with its arguments, from
+     * the command tree. Everyone can use it.
+     *
+     * @return the node, to add to the root with {@code then}
+     */
+    protected final LiteralArgumentBuilder<CommandSourceStack> helpCommand() {
+        return literal("help").executes(this.run(context -> {
+            var root = context.getNodes().getFirst().getNode();
+            var label = TextUtils.escape(root.getName());
+            this.reply(context, "<gray>Commands of <white>/" + label + "<gray>:");
+            var usages = new CommandDispatcher<CommandSourceStack>().getSmartUsage(root, context.getSource());
+            for (var entry : usages.entrySet()) {
+                var line = "<white>/" + label + " " + TextUtils.escape(entry.getValue());
+                var description = this.helpDescription(entry.getKey().getName());
+                this.reply(context, description == null ? line : Text.of(line + " <gray>- ").append(description));
+            }
+        }));
+    }
+
+    /**
+     * Gives the description of a sub-command in the list of the {@code help} sub-command. Override it to give lang
+     * messages of the Tine.
+     *
+     * @param literal the name of the sub-command
+     * @return the description, or {@code null} for none. The default has none.
+     */
+    protected @Nullable Object helpDescription(String literal) {
+        return null;
+    }
+
+    /**
      * Gives the message for a source that is not a player, on a node that only players can use. Override it to give a
      * lang message of the Tine.
      *
@@ -269,6 +395,27 @@ public abstract class TineCommand {
             this.build(root);
             dispatcher.register(root);
         }
+    }
+
+    /**
+     * @return the metadata of the mod, or {@code null} if the loader does not know the mod
+     */
+    private @Nullable ModInfo modInfo() {
+        var id = this.modId();
+        for (var mod : Mods.modLoader().mods()) {
+            if (mod.id().equals(id)) {
+                return mod;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * @return the display name of the mod, or its ID if the loader does not know the mod
+     */
+    private String displayName() {
+        var info = this.modInfo();
+        return info == null ? this.modId() : info.displayName();
     }
 
     /**

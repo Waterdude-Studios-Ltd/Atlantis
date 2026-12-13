@@ -522,6 +522,15 @@ public final class AtlantisConfigProxy {
         }
 
         /**
+         * @return the files of all configs of the mod that failed to read in the last full read, relative to the config
+         *     directory of the mod, mapped to the error message
+         * @see Config#readFailures()
+         */
+        public Map<String, String> readFailures() {
+            return AtlantisConfig.readFailures(this.modId);
+        }
+
+        /**
          * Starts a read from storage. Returns before the read completes.
          */
         public  <T extends Configuration> void load(Class<T> clazz) {

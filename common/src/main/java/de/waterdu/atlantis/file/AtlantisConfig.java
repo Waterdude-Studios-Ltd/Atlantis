@@ -61,6 +61,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -578,6 +579,21 @@ public final class AtlantisConfig {
         }
 
         return instance.loads.begin(reads, () -> selected.stream().noneMatch(Config::hasReadFailures));
+    }
+
+    /**
+     * Gets the files of all configs of a mod that failed to read in the last full read of their config.
+     *
+     * @param mod the mod ID
+     * @return the path of each file relative to the config directory of the mod, mapped to the error message
+     * @see Config#readFailures()
+     */
+    public static Map<String, String> readFailures(String mod) {
+        var failures = new TreeMap<String, String>();
+        for (var config : AtlantisConfig.of(mod).configs.values()) {
+            failures.putAll(config.readFailures());
+        }
+        return failures;
     }
 
     /**
