@@ -25,7 +25,6 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
-import net.minecraft.network.chat.Component;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
@@ -1625,7 +1624,7 @@ public final class RuntimeLevels {
 
         for (var player : List.copyOf(level.players())) {
             AtlantisLogger.warn("{} could not be moved out of the runtime level {}, so it is disconnected", player.getScoreboardName(), runtime.key().location());
-            player.connection.disconnect(Component.literal("The level you were in was removed. Join again to continue at the spawn."));
+            player.connection.disconnect(TextUtils.asComponent(Atlantis.messages().levelRemoved));
         }
     }
 

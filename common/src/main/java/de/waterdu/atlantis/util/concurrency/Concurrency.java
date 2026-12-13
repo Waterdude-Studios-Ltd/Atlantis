@@ -6,6 +6,7 @@ import de.waterdu.atlantis.ui.api.AtlantisUI;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.server.ServerUtils;
+import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.world.entity.player.Player;
 
 /**
@@ -58,7 +59,7 @@ public final class Concurrency {
                 AtlantisLogger.error("Caught exception in Atlantis! Falling back...");
                 AtlantisLogger.error("Cause: {}", e.getMessage());
                 AtlantisLogger.debugBuilder().withThrowable(e).log();
-                player.sendSystemMessage(Atlantis.ERROR_MESSAGE.get());
+                player.sendSystemMessage(TextUtils.asComponent(Atlantis.messages().error));
                 AtlantisUI.open(player, null);
                 ServerUtils.server().execute(() -> AtlantisUI.open(player, fallback));
             }

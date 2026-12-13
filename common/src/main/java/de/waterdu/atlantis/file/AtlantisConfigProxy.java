@@ -185,15 +185,11 @@ public final class AtlantisConfigProxy {
         }
 
         /**
-         * @return {@code orElse} if the configs of the mod are not ready or the configuration is {@code null}
+         * @return {@code orElse} if the configs of the mod are not ready, the class is not registered, or the
+         *     configuration is {@code null}
          */
         public <T extends Configuration> T orElse(Class<? extends T> clazz, T orElse) {
-            if (this.internal() == null || !this.internal().ready.get()) {
-                return orElse;
-            }
-
-            var result = this.config(clazz).get();
-            return result == null ? orElse : result;
+            return AtlantisConfig.getOrElse(this.modId, clazz, orElse);
         }
 
         /**

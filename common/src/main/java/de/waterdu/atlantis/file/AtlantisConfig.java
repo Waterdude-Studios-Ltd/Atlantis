@@ -750,10 +750,12 @@ public final class AtlantisConfig {
      *
      * @param mod the mod ID
      * @param clazz the configuration class
-     * @param orElse the value to return if the mod is not ready or the configuration is {@code null}
+     * @param orElse the value to return if the mod is not ready, the class is not registered for the mod, or the
+     *     configuration is {@code null}
      * @param <T> the configuration type
      * @return the configuration, or {@code orElse}
      */
+    @SuppressWarnings("unchecked")
     @ApiStatus.Internal
     static <T extends Configuration> T getOrElse(String mod, Class<? extends T> clazz, T orElse) {
         var instance = AtlantisConfig.of(mod);
@@ -761,7 +763,8 @@ public final class AtlantisConfig {
             return orElse;
         }
 
-        var result = instance.<T>config(clazz.getCanonicalName()).get();
+        var config = (Config<T>) instance.configs.get(clazz.getCanonicalName());
+        var result = config == null ? null : config.get();
         return result == null ? orElse : result;
     }
 

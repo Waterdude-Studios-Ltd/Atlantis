@@ -6,6 +6,8 @@ import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import de.waterdu.atlantis.Atlantis;
+import de.waterdu.atlantis.Messages;
+import de.waterdu.atlantis.Placeholders;
 import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.Settings;
 import de.waterdu.atlantis.level.runtime.RuntimeLevelCommand;
@@ -97,18 +99,7 @@ public class AtlantisCommand {
      */
     public static final String UPDATES_PERMISSION = "atlantis.notify.updates";
 
-    public static final Text PREFIX = Text.Immutable.of("&0[&#@3079FF-1ABEDCAtlantis&0]&7 ");
-    public static final String GRADIENT = "&#@55FFFF-00AAAA";
-    public static final String BLUE = "&#73DCFF";
-
-    /**
-     * null until {@link #setup()} runs.
-     */
-    public static MutableComponent MESSAGE_A = null;
-    /**
-     * null until {@link #setup()} runs.
-     */
-    public static MutableComponent MESSAGE_B = null;
+    private static final List<String> ATLANTIS_MOD_NAMES = new CopyOnWriteArrayList<>();
 
     private AtlantisCommand() {
         ExceptionUtils.throwCannotInstantiateClassException();
@@ -127,7 +118,7 @@ public class AtlantisCommand {
         var root = Commands.literal(COMMAND_NAME)
                 .requires(CommandUtils.requires(PERMISSION, PermissionDefault.ALL))
                 .executes(context -> {
-                    MessageUtils.send(AtlantisCommand.MESSAGE_B, context);
+                    MessageUtils.send(AtlantisCommand.aboutMessage(AtlantisCommand.ATLANTIS_MOD_NAMES), context);
                     return 0;
                 });
 
@@ -145,6 +136,7 @@ public class AtlantisCommand {
                     var source = context.getSource();
                     CompletableFuture.allOf(
                             Atlantis.CONFIG.config(Settings.class).read(),
+                            Atlantis.CONFIG.config(Messages.class).read(),
                             Atlantis.CONFIG.config(Decorations.class).read()
                     ).whenCompleteAsync((done, error) -> {
                         if (error != null) {
@@ -153,7 +145,7 @@ public class AtlantisCommand {
                         }
 
                         PermissionRegistry.runProviders();
-                        MessageUtils.send(AtlantisCommand.prefixed(Tags.GREEN + "Reloaded the Atlantis configuration, decorations and permission providers."), source);
+                        MessageUtils.send(AtlantisCommand.prefixed(Tags.GREEN + "Reloaded the Atlantis configuration, lang file, decorations and permission providers."), source);
                     }, source.getServer());
                     return 0;
                 })
@@ -408,22 +400,23 @@ public class AtlantisCommand {
     }
 
     /**
-     * Puts the Atlantis prefix in front of a message. The replies of the commands of Atlantis use it.
+     * Puts the Atlantis prefix, the text {@code prefix} of the lang file, in front of a message. The messages of
+     * Atlantis use it.
      *
      * @param message the message, as any value that {@link TextUtils#asComponent(Object)} accepts
      * @return a new component with the prefix, then the message
      */
     @ApiStatus.Internal
     public static MutableComponent prefixed(Object message) {
-        return AtlantisCommand.PREFIX.compile().append(TextUtils.asComponent(message));
+        return TextUtils.asComponent(Atlantis.messages().prefix).append(TextUtils.asComponent(message));
     }
 
     /**
-     * Registers the command and builds the messages.
+     * Registers the command and finds the mods by Water.
      */
     public static void setup() {
         CommandRegistry.register(AtlantisCommand::makeCommand);
-        AtlantisCommand.buildMessages();
+        AtlantisCommand.findAtlantisMods();
     }
 
     /**
@@ -601,79 +594,74 @@ public class AtlantisCommand {
     }
 
     /**
-     * Fills {@link #ATLANTIS_MODS} with Pixelmon and the mods by Water, then builds {@link #MESSAGE_A} and
-     * {@link #MESSAGE_B} from their names.
+     * Fills {@link #ATLANTIS_MODS} with Pixelmon and the mods by Water, and keeps their names for the messages of
+     * Atlantis.
      */
-    private static void buildMessages() {
-        var atlantisMods = new ArrayList<String>();
+    private static void findAtlantisMods() {
         for (var mod : Mods.modLoader().mods()) {
             if (mod.id().equalsIgnoreCase(AtlantisCommand.PIXELMON_ID) || AtlantisCommand.isByWater(mod)) {
-                atlantisMods.add(TextUtils.escape(TextUtils.plain(mod.displayName())));
+                AtlantisCommand.ATLANTIS_MOD_NAMES.add(TextUtils.escape(TextUtils.plain(mod.displayName())));
                 AtlantisCommand.ATLANTIS_MODS.add(mod.id());
             }
         }
-
-        AtlantisCommand.MESSAGE_A = AtlantisCommand.waterJoinedMessage(atlantisMods);
-        AtlantisCommand.MESSAGE_B = AtlantisCommand.aboutMessage(atlantisMods);
     }
 
     /**
      * @param names the names of Pixelmon and the mods by Water
-     * @return the message to all players when Water joins
+     * @return the message to all players when Water joins, with the texts {@code waterJoined} and
+     *     {@code waterJoinedWithMods} of the lang file
      */
     @VisibleForTesting
     static MutableComponent waterJoinedMessage(List<String> names) {
-        var mods = AtlantisCommand.joinModNames(names);
-        return Text.of(AtlantisCommand.PREFIX.get() + AtlantisCommand.BLUE + (mods.isEmpty() ? "Water" : "Water, the developer of " + mods + AtlantisCommand.BLUE + ",") + " has joined!").compile();
+        var messages = Atlantis.messages();
+        if (names.isEmpty()) {
+            return AtlantisCommand.prefixed(messages.waterJoined);
+        }
+
+        return AtlantisCommand.prefixed(TextUtils.format(messages.waterJoinedWithMods, Placeholders.MODS.with(AtlantisCommand.joinModNames(names))));
     }
 
     /**
      * @param names the names of Pixelmon and the mods by Water
-     * @return the reply of {@code /atlantis}, which opens the Discord of Atlantis Development on a click
+     * @return the reply of {@code /atlantis}, with the texts {@code poweredBy} and {@code poweredByWithMods} of the
+     *     lang file. A click opens the Discord of Atlantis Development.
      */
     @VisibleForTesting
     static MutableComponent aboutMessage(List<String> names) {
-        var mods = AtlantisCommand.joinModNames(names);
-        var message = Text.of(AtlantisCommand.PREFIX.get() + AtlantisCommand.BLUE + (mods.isEmpty() ? "Powered by Atlantis" : "By Water, powered by Atlantis: " + mods) +
-                AtlantisCommand.BLUE + ". " + AtlantisCommand.BLUE + "[L]Click for more information!").compile();
-        message.setStyle(message.getStyle()
-                .withHoverEvent(
-                        new HoverEvent(
-                                HoverEvent.Action.SHOW_TEXT,
-                                Text.of(AtlantisCommand.BLUE + "Click to visit Atlantis Development!").compile()
-                        )
-                ).withClickEvent(
-                        new ClickEvent(
-                                ClickEvent.Action.OPEN_URL,
-                                "https://www.discord.gg/Ff3bEwb"
-                        )
-                )
+        var messages = Atlantis.messages();
+        var text = names.isEmpty() ? Text.of(messages.poweredBy) : TextUtils.format(messages.poweredByWithMods, Placeholders.MODS.with(AtlantisCommand.joinModNames(names)));
+        var hover = TextUtils.asComponent(messages.poweredByHover);
+        return AtlantisCommand.prefixed(text).withStyle(style -> style
+                .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, hover))
+                .withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_URL, "https://www.discord.gg/Ff3bEwb"))
         );
-        return message;
     }
 
     /**
-     * Joins the names with commas and {@code and} before the last name. Each name has the gradient color.
+     * Joins the names with the texts {@code listSeparator}, and {@code listLastSeparator} before the last name. Each
+     * name is the text {@code modName}. All texts are from the lang file.
      *
-     * @param names the mod names
-     * @return the joined names with color codes, or an empty string when there are no names
+     * @param names the mod names, escaped with {@link TextUtils#escape(String)}
+     * @return the joined names with their tags
      */
     private static String joinModNames(List<String> names) {
+        var messages = Atlantis.messages();
         var joined = new StringBuilder();
         for (var i = 0; i < names.size(); i++) {
             if (i > 0) {
-                joined.append(AtlantisCommand.BLUE).append(i == names.size() - 1 ? " and " : ", ");
+                joined.append(i == names.size() - 1 ? messages.listLastSeparator : messages.listSeparator);
             }
 
-            joined.append(AtlantisCommand.GRADIENT).append(names.get(i));
+            joined.append(TextUtils.format(messages.modName, Placeholders.MOD.with(names.get(i))).get());
         }
+
         return joined.toString();
     }
 
     /**
      * Sends the list of outdated mods to the player when the version check is done and the player has
-     * {@link #UPDATES_PERMISSION}, which operators of level 2 have by default. If the player is Water and the public message is on, sends {@link #MESSAGE_A} to all
-     * players.
+     * {@link #UPDATES_PERMISSION}, which operators of level 2 have by default. If the player is Water and the public
+     * message is on, sends the message that Water joined to all players.
      *
      * @param player the player that logged in
      */
@@ -685,7 +673,7 @@ public class AtlantisCommand {
         }
 
         if (Settings.get().isAtlantisPublicMessage() && Atlantis.isPlayerWater(player)) {
-            MessageUtils.sendToAll(AtlantisCommand.MESSAGE_A);
+            MessageUtils.sendToAll(AtlantisCommand.waterJoinedMessage(AtlantisCommand.ATLANTIS_MOD_NAMES));
         }
     }
 

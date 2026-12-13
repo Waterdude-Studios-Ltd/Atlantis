@@ -2,6 +2,7 @@ package de.waterdu.atlantis.self;
 
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import de.waterdu.atlantis.Atlantis;
+import de.waterdu.atlantis.Messages;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionCheck;
@@ -148,13 +149,34 @@ class TextPinsTest {
     }
 
     /**
+     * Checks that the messages about Water take their texts from the lang file of Atlantis.
+     */
+    @Test
+    void theBrandingMessagesTakeTheirTextsFromTheLangFile() {
+        TineTesting.configs(Messages.class);
+        var messages = new Messages();
+        messages.waterJoinedWithMods = "<aqua>Water ist da: %mods%";
+        messages.poweredBy = "<aqua>Mit Atlantis.";
+        messages.modName = "<green>%mod%";
+        messages.listLastSeparator = " und ";
+        TineTesting.put(messages);
+
+        try {
+            assertThat(TextUtils.plain(AtlantisCommand.waterJoinedMessage(List.of("Pixelmon", "AquaGyms")))).isEqualTo("[Atlantis] Water ist da: Pixelmon und AquaGyms");
+            assertThat(ShownText.of(AtlantisCommand.aboutMessage(List.of()))).isEqualTo(PREFIX + " aqua\"Mit Atlantis.\"");
+        } finally {
+            TineTesting.clearConfigs();
+        }
+    }
+
+    /**
      * Pins the texts that players see in chat: the error after a failed page task and the wait before a level.
      */
     @Test
     void theChatTextsOfPlayersKeepTheirColors() {
-        var wait = AtlantisCommand.PREFIX.compile().append(ChatFormatting.RED + "Please wait a moment before you enter this level!");
+        var wait = AtlantisCommand.prefixed(Atlantis.messages().waitToEnterLevel);
 
-        assertThat(ShownText.of(Atlantis.ERROR_MESSAGE.get())).isEqualTo("red\"An error occurred in Atlantis!\"");
+        assertThat(ShownText.of(TextUtils.asComponent(Atlantis.messages().error))).isEqualTo("red\"An error occurred in Atlantis!\"");
         assertThat(ShownText.of(wait)).isEqualTo(PREFIX + " red\"Please wait a moment before you enter this level!\"");
     }
 
@@ -223,7 +245,7 @@ class TextPinsTest {
      */
     @Test
     void theKickOfARemovedLevelIsPlain() {
-        var kick = Component.literal("The level you were in was removed. Join again to continue at the spawn.");
+        var kick = TextUtils.asComponent(Atlantis.messages().levelRemoved);
 
         assertThat(ShownText.of(kick)).isEqualTo("none\"The level you were in was removed. Join again to continue at the spawn.\"");
     }
