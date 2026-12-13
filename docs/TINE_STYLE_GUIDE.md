@@ -441,7 +441,7 @@ Keep the data that a Tine writes to files small and direct:
 - **Put the unit in the name of a field that holds a time:** `checkIntervalTicks`, `teleportDelayMillis`,
   `demoteAfterHours`. The getter is the one place that converts: `teleportDelay()` gives milliseconds.
 - **Keep what must outlast its source.** When stored data points at a thing that an admin can delete, also store a
-  copy of what you show of the thing. An AquaGyms `Badge` holds a `BadgeSnapshot`: the names, the item and the colours
+  copy of what you show of the thing. An AquaGyms `Badge` holds a `BadgeSnapshot`: the names, the item and the colors
   of the gym when the badge was given. A badge of a deleted gym still shows. Refresh the copy from the live data at
   set times, such as a login, not in a getter, and save only when it changed.
 - **Use a map with enum keys for a set of similar things,** not one field for each and a `switch` on a number.
@@ -476,8 +476,8 @@ A thing that other data refers to, such as a category, a difficulty or a gym, ne
 
 - **An add makes what depends on it.** When an admin allows a difficulty for a gym, the gym gets its data for that
   difficulty in the same action. Do the same step after each read. AquaGyms' `Facility.ensureData()` does both.
-- **Only an explicit action deletes.** No getter, page build or page that opens deletes data. To hide data, such as
-  the data of a difficulty that a gym no longer allows, leave it out where you show it, and keep it stored.
+- **Hide data, do not delete it.** To hide data, such as the data of a difficulty that a gym no longer allows, leave
+  it out where you show it, and keep it stored. Only the delete of the thing that owns the data removes it.
 - **A delete is refused while the thing is in use, and says why.** In use means that a battle runs there, a battle
   start or a reservation holds it, or another thing needs it, such as a gym whose only allowed difficulty it is. Name
   what uses it.
@@ -485,8 +485,9 @@ A thing that other data refers to, such as a category, a difficulty or a gym, ne
   that the events fire and the player data changes. Remove the NPC, end the queue entries and challenges with a
   message and a refund, and remove the references in other data. AquaGyms' `Gyms.release(data)` does this before the
   removal, and `Gyms.dropMissingReferences()` after it.
-- **Keep what players own.** A reward stays when its source is deleted. An AquaGyms badge of a deleted gym stays, and
-  shows from its snapshot with the lang prefix `vintageBadgePrefix`.
+- **Keep what players own.** A reward stays when its source is deleted, and shows from its copy (see
+  [The shape of the data](#the-shape-of-the-data)). AquaGyms shows a badge of a deleted gym with the lang prefix
+  `vintageBadgePrefix`.
 - **Continue after the removal completes.** `CONFIG.remove(...)` gives a future, and `CONFIG.all(...)` can still give
   the instance until it completes. Clean up the references and open the next page in its callback, on the server
   thread.
@@ -506,11 +507,11 @@ not use Lombok. Write the members by hand.
   AquaGyms' `TypeHelper` has `displayName()`.
 - Write an acronym in the name of a field, local variable, parameter or method as a word: `isNpc`, `rawUrl`,
   `maxPp`, `hasNpcLeaders`. Constants stay in upper case: `PERMANENT_NPC_ID`.
-- Do not give two classes of the Tine the same simple name. With two `Player` classes,
-  `leaders.contains(player)` compiles and is always `false`.
   - Keep the names of methods that you call on Atlantis, Minecraft or a Pokémon mod: `getUUID()`, `trainerAIs()`.
   - Keep text that is stored in the world, such as NBT keys (`"IsGymNPC"`). Entities that exist keep the old key.
   - The article "a" is not an acronym: `isALeaderOnline` and `notAPlayer` stay.
+- Do not give two classes of the Tine the same simple name. With two `Player` classes,
+  `leaders.contains(player)` compiles and is always `false`.
 
 ### Fields
 
@@ -876,7 +877,8 @@ Build an admin editor from the editor kit in `de.waterdu.atlantis.ui.editor`. Do
   ```
 - **Text that players see comes from the lang file:** messages, page titles, lore, and the texts of confirmed buttons.
   Do not make a sentence from parts in code, such as a possessive. Put the full sentence in one lang text with
-  placeholders: AquaGyms' `viewTeamTitle` is `"%1's %2 Team"`.
+  placeholders: AquaGyms' `viewTeamTitle` is `"%1's %2 Team"`. The labels of editor pages for admins can be English
+  literals.
 - Set the name and lore of an item with `ItemUtils.setDisplayName` and `ItemUtils.setDisplayLore`.
 - For ordinals, use `TextUtils.ordinal(n)` (`1st`, `11th`), or `TextUtils.ordinalSuffix(n)` as a lang key. For a
   duration in days, hours and minutes, use `TimeUtils.formatDuration(millis, (unit, value) -> ...)`, where `unit` is
@@ -1130,10 +1132,10 @@ public final class AquaGymsEvents {
 - **A cancellable event carries what a listener needs to decide,** such as the player, the gym data and the leader.
   Give it an accessor for each, also when no code of the Tine calls it: the rule "only the accessors that code calls"
   does not apply to the API of a Tine.
-- **Fire an event once, before the side effect that it guards.** AquaGyms fires `StartBattleEvent` after the checks
-  and before the fee, so a cancel takes nothing. Fire it from the one path of the action, so that each way to do the
-  action fires it. Do not fire it on a path that does not do the action: a battle that starts is not a cancelled
-  challenge.
+- **Fire an event once for each action, from the one path of the action.** Then each way to do the action fires it.
+  Do not fire it on a path that does not do the action: a battle that starts is not a cancelled challenge.
+- **Fire a cancellable event before the side effect that it guards.** AquaGyms fires `StartBattleEvent` after the
+  checks and before the fee, so a cancel takes nothing.
 - **A cancel has a default message.** A listener that cancels does not have to give a text:
 
   ```java
