@@ -863,8 +863,8 @@ var rules = Button.builder()
   of the editor kit (see [Editors](#editors)).
 - A destructive button, such as "Delete", needs a confirmation. Use `ConfirmedButtons.confirmed(builder, action)` (a
   second click within three seconds) or `ConfirmedButtons.shiftConfirmed(builder, action)` (a shift click), from
-  `de.waterdu.atlantis.ui.api`. Both add the rule to the lore in English. On a page for players, give the texts from
-  the lang file, as AquaGyms does:
+  `de.waterdu.atlantis.ui.api`. Both add the rule to the lore with the texts of the lang file of Atlantis (see
+  [Text](#7-text)). To give the texts from the lang file of the Tine, as AquaGyms does:
   `confirmed(builder, Config.format("clickTwiceToConfirm"), Config.format("clickAgainToConfirm"), action)` and
   `shiftConfirmed(builder, Config.format("forfeitE4Lore").prepend(Tags.DARK_GRAY), action)`. A `null` lore adds no
   line.
@@ -921,7 +921,7 @@ and let Atlantis change the page.
   on the first page and no next page button on the last page, use
   `EditorButtons.pageButtons(buttons, pages, navigation, previous, next)`, where `previous` and `next` make a button
   with the name of the lang file and an item. Atlantis sets the index, the page and the click. The form without
-  `previous` and `next` gives buttons with English names: use it only on editor pages.
+  `previous` and `next` gives arrows with the names `previousPage` and `nextPage` of the lang file of Atlantis.
 - Give the handler of a list button its entry, not its slot.
 - For a page number in the title, use `PageOptions.builder().pageTitle(page -> ...)`. Atlantis sends the new title
   when the page changes.
@@ -964,6 +964,9 @@ Runnable ask = () -> reloading.ask(entity, answer -> {
 ```
 
 - The line that answers is not broadcast. The callbacks run on the server thread.
+- A message that the builder does not set is a text of the lang file of Atlantis, read when the prompt sends it (see
+  [Text](#7-text)). `promptAsk` names the cancel word of the prompt. Set `cancelledMessage(null)`,
+  `timedOutMessage(null)` or `reloadedMessage(null)` for no message.
 - A validator gives an error message, or `null` for a valid answer. After an error, the prompt asks again.
 - The prompt ends without an answer when the player types the cancel word (default `cancel`), when the time runs out
   (default five minutes, `timeout(...)`), when a page opens for the player, when another prompt asks, or when the
@@ -1139,6 +1142,24 @@ kit are. Pages and messages for players use lang text (see [§7](#7-text)).
 
 `Text` compiles MiniMessage tags (see [Adventure](ADVENTURE.md)). Write colors and styles as tags. Do not use
 `ChatFormatting`.
+
+**Atlantis follows the same rules.** Its code styles text with `Tags`, and the texts that it shows to players are in
+its own lang file, `config/atlantis/lang.json` (the class `de.waterdu.atlantis.Messages`). An owner changes or
+translates them there once, for every Tine. A Tine gets them with no code, also in its unit tests, where they are the
+defaults:
+
+| Text | Keys in `config/atlantis/lang.json` |
+|---|---|
+| the messages of a `ChatPrompt` that does not set them | `promptAsk` (with `%cancel_word%`), `promptCancelled`, `promptTimedOut`, `promptEmpty`, `promptReloaded`, `promptNotWaiting`, `promptPartAdded` |
+| the lore and the armed name of `ConfirmedButtons.confirmed(builder, action)` and `shiftConfirmed(builder, action)` | `clickTwiceToConfirm`, `clickAgainToConfirm`, `shiftClickToConfirm` |
+| the names of `EditorButtons.previousPage`, `nextPage` and `back`, also through `pageButtons(buttons, pages, navigation)` | `previousPage`, `nextPage`, `goBack` |
+| the default replies of a `TineCommand` | `notAPlayer`, `commandFailed`, `helpHeader`, `helpLine`, `helpLineWithDescription`, `aboutVersion`, `aboutAuthors`, `unknownVersion` |
+| the prefix of Atlantis, its error after a failed page task, its messages about Water, and the texts of runtime levels | `prefix`, `error`, `poweredBy`, `waterJoined` and the keys after them, `waitToEnterLevel`, `levelRemoved` |
+
+Pass the text of the Tine when the text must look like the other texts of the Tine, such as its prefix and colors, or
+when the lang file of the Tine has it: each of these APIs has an overload or a method to override that takes it, and
+the text of the Tine wins. The replies of `/atlantis` and the editor kit are for admins, so their text stays in the
+code, as on the editor pages of a Tine.
 
 **Tags in code come from `de.waterdu.atlantis.util.text.Tags`.** Do not write a tag as a literal in code: a typing
 error in a constant does not compile, and a typing error in a literal shows as text in the game.
@@ -1365,7 +1386,7 @@ in the callback (see [Loading and reloading](#loading-and-reloading)).
 | `run(context -> ...)`, `runAsPlayer((context, player) -> ...)` | wrap a handler. A `CommandFailure` sends its message. `runAsPlayer` sends `notPlayerMessage()` to the console. |
 | `later(context, future, value -> ...)` | continues on the server thread after a future, such as `CommandArgument.playerData`. |
 | `reply(context, message)` | sends a message to the sender |
-| `reloadCommand(node, default)`, `aboutCommand(literal)`, `helpCommand()` | common sub-commands. Override `reload()`, `reloadedMessage(...)`, `aboutMessages()`, `helpHeader(label)`, `helpLine(label, usage, description)` and `helpDescription(literal)` to change them, for example to lang text. `label` and `usage` come escaped. |
+| `reloadCommand(node, default)`, `aboutCommand(literal)`, `helpCommand()` | common sub-commands. Override `reload()`, `reloadedMessage(...)`, `aboutMessages()`, `helpHeader(label)`, `helpLine(label, usage, description)` and `helpDescription(literal)` to change them, for example to lang text. The defaults of `about` and `help` are texts of the lang file of Atlantis (see [Text](#7-text)). `label` and `usage` come escaped. |
 | `permissions()` | the nodes of the command with their defaults, for a `@DynamicPermissions` method if you need one |
 | `TineCommand.resend(player)` | sends the command tree to the player again. The client keeps the tree it got at login, so call it when data that a requirement reads changes, for example when a player gets or loses a role of the Tine. |
 | `TineCommand.Group<C>`, `addGroups(root, groups...)` | a group of sub-commands in a class of its own, for a large command. A group has `literal`, `argument`, `requires`, `run`, `runAsPlayer`, `player`, `later` and `reply`, which act as those of the root, and `command()` gives the root. Call `this.addGroups(root, new LeaderCommands(this), ...)` in `build`. Do not write bridge methods in the root. |

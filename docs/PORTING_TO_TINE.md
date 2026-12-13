@@ -258,10 +258,14 @@ constant of `Tags` (`de.waterdu.atlantis.util.text.Tags`, Atlantis 9.4.0 and lat
 | a `ChatFormatting` color field in a config | a `String` field that holds a tag, with a literal default such as `"<white>"` |
 | `ChatFormatting.values()`, `getFriendlyName()`, wool from the color's metadata | `Colors.named()`, `Colors.friendlyName(tag)`, `Colors.wool(tag)` (Atlantis 9.3.3 and later) |
 | a tag literal in code, such as `"<red>No spaces!"` | `Tags.RED + "No spaces!"` |
+| `Text.builder().style(ChatFormatting.RED).append("Closed").build()` | `Text.of(Tags.RED + "Closed")` |
 
-- `ChatFormatting.GRAY` turned off an earlier bold, but `Tags.GRAY` does not. Where the old text relied on this, add
-  `Tags.RESET`, but not at the start of a lore line (see [Text](TINE_STYLE_GUIDE.md#7-text)). AquaGyms'
-  `TextHelper.NEWLINE` is `"\n" + Tags.GRAY`.
+- `ChatFormatting.GRAY` turned off an earlier bold, but `Tags.GRAY` does not. Where the old text relied on this, close
+  the style with `Tags.close(Tags.BOLD)` or add `Tags.RESET`, but not at the start of a lore line (see
+  [Text](TINE_STYLE_GUIDE.md#7-text)). AquaGyms' `TextHelper.NEWLINE` is `"\n" + Tags.GRAY`.
+- Atlantis has texts for players in its own lang file: chat prompts, confirmed buttons, page and back buttons, and
+  the `help` and `about` of a `TineCommand` (see [Text](TINE_STYLE_GUIDE.md#7-text)). Drop the mod's copy of such a
+  text, unless it must look like the other texts of the Tine.
 - The defaults of lang and config fields are text in a file, so they keep their tags and codes as literals. AquaGyms
   kept the `&` color codes in its config and lang defaults, so existing configs look the same.
 - Delete the mod's own copy of `ChatFormatting`, such as AquaGyms' `helper/ChatFormatting`.
@@ -392,6 +396,8 @@ A Tine that was built against Atlantis 9.3 needs these changes for 9.4. The full
 | `Command.PLAYER_PLACEHOLDER` (`%p%`), `DIMENSION_PLACEHOLDER` (`%dim%`), `context.placeholder(key, value)` | `Command.PLAYER` (`%player%`), `Command.DIMENSION` (`%dimension%`), `context.placeholders(NAME.with(value))` |
 | `ArgumentCommand` | `TineCommand` (see [Commands](#commands-atlantiscommand-to-a-tinecommand-tree)) |
 | `AtlantisUI.FUTURE_OPEN`, `Page.CLOSURE_PAGE` | `AtlantisUI.waitingPage`, `dropWaiting`, `isOpenOrWaiting`; `AtlantisUI.close(player)` |
+| `Text.builder()` | `Tags` and string concatenation, such as `Text.of(Tags.RED + "Closed")`; `Tags.hex(rgb)` for a hex color |
+| `Atlantis.ERROR_MESSAGE`, `AtlantisCommand.PREFIX`, `BLUE`, `GRADIENT`, `MESSAGE_A`, `MESSAGE_B`, `MODLIST`, `UPDATE` | the texts of the Tine; Atlantis keeps its own in `config/atlantis/lang.json` (`Atlantis.messages()`) |
 
 ## 5. Forge events to Atlantis events
 
