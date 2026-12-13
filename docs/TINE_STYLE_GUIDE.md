@@ -465,8 +465,11 @@ For a command that reads `String... args`, extend `de.waterdu.atlantis.util.serv
 | `requirement()` | limits who can use the command: `CommandUtils.requires(node, default)` |
 | `match(arg, options...)`, `send(source, message)` | helpers |
 
-Call `new MyCommand().register()` in the Barb. It registers the command again after the server starts, so names from
-a config take effect without a reload. For other commands, use Brigadier through `CommandRegistry.register(...)`.
+Call `new MyCommand().register()` in the Barb. It builds the command again after the server starts, and after each
+read of a config that changes `name()` or `aliases()`, so names from a config take effect without a restart. When an
+editor page changes a name without a read of the config, call `refresh()` on the command. For other commands, use
+Brigadier through `CommandRegistry.register(...)`, or `CommandRegistration.register(names, registrant)` when the
+names come from a config.
 
 ## 10. Events
 

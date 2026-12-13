@@ -6,14 +6,11 @@ import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import de.waterdu.atlantis.AtlantisLogger;
-import de.waterdu.atlantis.mod.Mods;
-import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.util.text.MessageUtils;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
-import net.minecraft.world.InteractionResult;
+import org.jspecify.annotations.Nullable;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
@@ -23,26 +20,35 @@ import java.util.function.Predicate;
 /**
  * A command that takes its arguments as a list of words. Use it for commands that parse their own arguments instead
  * of describing them to Brigadier. Atlantis registers it under {@link #name()} and every {@link #aliases()}. Atlantis
- * reads these names again after the server has started. This gets the names from configs, because configs load after
- * the first build of the commands.
+ * reads these names again after the server has started and after each read of a config. This gets the names from
+ * configs, because configs load after the first build of the commands.
  */
 public abstract class ArgumentCommand {
 
     private static final String ARGUMENTS = "arguments";
 
+    private @Nullable CommandRegistration registration;
+
     /**
-     * Registers the command with every dispatcher that Atlantis builds. After the server has started, when the config
-     * that names the command is loaded, the command is built again on the live dispatcher with
-     * {@link CommandRegistry#refresh}, so the names of the first build are removed and a Tine teardown removes the
-     * nodes of both builds.
+     * Registers the command with every dispatcher that Atlantis builds, through {@link CommandRegistration}. After the
+     * server has started, and after each read of a config that changes {@link #name()} or {@link #aliases()}, the
+     * command is built again on the live dispatcher, so the old names are removed and the players get the new names
+     * without a restart.
      */
     public void register() {
         Consumer<CommandDispatcher<CommandSourceStack>> registrant = this::register;
-        CommandRegistry.register(registrant);
-        Mods.modLoader().event(UEvent.SERVER_STARTED).listen(payload -> {
-            CommandRegistry.refresh(registrant);
-            return InteractionResult.PASS;
-        });
+        this.registration = CommandRegistration.register(() -> CommandRegistration.names(this.name(), this.aliases()), registrant);
+    }
+
+    /**
+     * Builds the command again with its current names, on the server thread. Call it when code changes the name or
+     * the aliases without a read of the config, for example an editor page. A read of a config that changes them
+     * calls it automatically. Does nothing before {@link #register()} or when no server runs.
+     */
+    public void refresh() {
+        if (this.registration != null) {
+            this.registration.refresh();
+        }
     }
 
     /**
@@ -52,16 +58,7 @@ public abstract class ArgumentCommand {
      * @param dispatcher the dispatcher to register the command with
      */
     public void register(CommandDispatcher<CommandSourceStack> dispatcher) {
-        var names = new ArrayList<String>();
-        names.add(this.name());
-
-        for (var alias : this.aliases()) {
-            if (!alias.isBlank() && !names.contains(alias.trim())) {
-                names.add(alias.trim());
-            }
-        }
-
-        for (var name : names) {
+        for (var name : CommandRegistration.names(this.name(), this.aliases())) {
             dispatcher.register(Commands.literal(name)
                     .requires(this.requirement())
                     .executes(context -> this.run(context, new String[0]))
