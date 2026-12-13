@@ -1,0 +1,327 @@
+package de.waterdu.atlantis.self;
+
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import de.waterdu.atlantis.Atlantis;
+import de.waterdu.atlantis.mod.Mods;
+import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
+import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionCheck;
+import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionStatus;
+import de.waterdu.atlantis.testing.TineTesting;
+import de.waterdu.atlantis.ui.api.Button;
+import de.waterdu.atlantis.ui.api.ChatPrompt;
+import de.waterdu.atlantis.ui.api.ConfirmedButtons;
+import de.waterdu.atlantis.ui.editor.EditorButtons;
+import de.waterdu.atlantis.util.server.command.TineCommand;
+import de.waterdu.atlantis.util.text.ShownText;
+import de.waterdu.atlantis.util.text.Text;
+import de.waterdu.atlantis.util.text.TextUtils;
+import net.minecraft.ChatFormatting;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.network.chat.ClickEvent;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.HoverEvent;
+import net.minecraft.network.chat.Style;
+import net.minecraft.world.item.Items;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.jspecify.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * Pins the look of the texts that Atlantis builds itself: the color, the decorations and the text of each part, as a
+ * client shows them. Each test stands for one kind of text. The texts moved from {@link ChatFormatting} and legacy
+ * codes to tags and to the lang file of Atlantis, and these tests show that they look the same.
+ */
+class TextPinsTest {
+
+    private static final String PREFIX = "black\"[\" #3079ff\"A\" #2d83fa\"t\" #2a8df5\"l\" #2797f0\"a\" #23a0eb\"n\" #20aae6\"t\" #1db4e1\"i\" #1abedc\"s\" black\"]\" gray\" \"";
+    private static final Style LORE = Style.EMPTY.withColor(ChatFormatting.DARK_PURPLE).withItalic(true);
+
+    /**
+     * Starts each test with the mod loader of the test kit.
+     */
+    @BeforeEach
+    void bootstrap() {
+        Mods.resetForTesting();
+        TineTesting.bootstrap();
+    }
+
+    /**
+     * Removes the mod loader of the test kit.
+     */
+    @AfterEach
+    void reset() {
+        Mods.resetForTesting();
+    }
+
+    /**
+     * Pins a reply of an admin command: the prefix, a red sentence and a white value.
+     */
+    @Test
+    void anAdminReplyHasThePrefixAndAWhiteValue() {
+        var reply = AtlantisCommand.PREFIX.compile().append(ChatFormatting.RED + "There is no runtime level " + ChatFormatting.WHITE + "minecraft:test" + ChatFormatting.RED + "!");
+
+        assertThat(ShownText.of(reply)).isEqualTo(PREFIX + " red\"There is no runtime level \" white\"minecraft:test\" red\"!\"");
+    }
+
+    /**
+     * Pins a bold header of an admin command whose value after it is not bold.
+     */
+    @Test
+    void aBoldHeaderEndsBeforeItsValue() {
+        var header = AtlantisCommand.PREFIX.compile().append(ChatFormatting.AQUA + "" + ChatFormatting.BOLD + "Runtime Level: " + ChatFormatting.WHITE + "minecraft:test");
+        var levelInfo = TextUtils.asComponent(AtlantisCommand.PREFIX.append(String.valueOf(ChatFormatting.AQUA) + ChatFormatting.BOLD + "Level Info"));
+
+        assertThat(ShownText.of(header)).isEqualTo(PREFIX + " aqua+bold\"Runtime Level: \" white\"minecraft:test\"");
+        assertThat(ShownText.of(levelInfo)).isEqualTo(PREFIX + " aqua+bold\"Level Info\"");
+    }
+
+    /**
+     * Pins a line of a list that an admin command sends without the prefix.
+     */
+    @Test
+    void aListLineHasNoPrefix() {
+        var line = TextUtils.asComponent(ChatFormatting.GRAY + " - " + ChatFormatting.WHITE + "example 1.0.0" + ChatFormatting.GRAY + "  reloadable: " + ChatFormatting.GREEN + "yes");
+
+        assertThat(ShownText.of(line)).isEqualTo("gray\" - \" white\"example 1.0.0\" gray\"  reloadable: \" green\"yes\"");
+    }
+
+    /**
+     * Pins a value that an admin reply shows as it is, though it holds signs of tags and codes.
+     */
+    @Test
+    void aValueShowsAsItIs() {
+        var reply = AtlantisCommand.PREFIX.compile().append(ChatFormatting.RED + "Could not create " + ChatFormatting.WHITE + "atlantis:a" + ChatFormatting.RED + ": " + ChatFormatting.GRAY + "bad <red> & &c \\ path");
+
+        assertThat(ShownText.of(reply)).isEqualTo(PREFIX + " red\"Could not create \" white\"atlantis:a\" red\": \" gray\"bad <red> & &c \\ path\"");
+    }
+
+    /**
+     * Pins the name of a mod in the mod list, its hover text and its click.
+     */
+    @Test
+    void aModNameHasItsColorHoverAndClick() {
+        var mod = new ModInfo("example", "Example Mod", "1.0.0", List.of("Water"), "https://example.com/issues", () -> null);
+        var outdated = new VersionCheck(VersionStatus.OUTDATED, "1.1.0", "https://example.com", Map.of("1.1.0", "Fixes a bug\nmore"));
+        var beta = new VersionCheck(VersionStatus.BETA, null);
+
+        var name = AtlantisCommand.describe(mod, outdated);
+        var betaName = AtlantisCommand.describe(mod, beta);
+
+        assertThat(ShownText.of(name)).isEqualTo("red\"Example Mod\"");
+        assertThat(name.getStyle().getClickEvent()).isEqualTo(new ClickEvent(ClickEvent.Action.OPEN_URL, "https://example.com"));
+        assertThat(ShownText.of(TextPinsTest.hover(name))).isEqualTo("gray\"Name: \" white\"Example Mod\n\" gray\"ID: \" white\"example\n\n\" gray\"Version: \" red\"1.0.0\n\" gray\"Latest: \" white\"1.1.0\n\" gray\"Homepage: \" white\"https://example.com\n\n\" red+bold\"✗\" red\" Outdated\n\n\" gray\"Changes:\n\" white\"1.1.0\" gray\": Fixes a bug\n\n\" aqua\"Click to open homepage\"");
+        assertThat(ShownText.of(betaName)).isEqualTo("green\"Example Mod\"");
+        assertThat(betaName.getStyle().getClickEvent()).isEqualTo(new ClickEvent(ClickEvent.Action.OPEN_URL, "https://example.com/issues"));
+        assertThat(ShownText.of(TextPinsTest.hover(betaName))).isEqualTo("gray\"Name: \" white\"Example Mod\n\" gray\"ID: \" white\"example\n\n\" gray\"Version: \" green\"1.0.0\n\" gray\"Latest: \" white\"1.0.0\n\n\" light_purple+bold\"β\" light_purple\" Up to date (beta)\n\n\" aqua\"Click to open issue tracker\"");
+    }
+
+    /**
+     * Pins the reply of {@code /atlantis} and the message when Water joins, with and without mods by Water.
+     */
+    @Test
+    void theBrandingMessagesHaveTheirGradients() {
+        var names = List.of("Pixelmon", "AquaGyms");
+        var pixelmon = "aqua\"P\" #49f3f3\"i\" #3de7e7\"x\" #31dbdb\"e\" #24cece\"l\" #18c2c2\"m\" #0cb6b6\"o\" dark_aqua\"n\"";
+        var mods = pixelmon + " #73dcff\" and \" aqua\"A\" #49f3f3\"q\" #3de7e7\"u\" #31dbdb\"a\" #24cece\"G\" #18c2c2\"y\" #0cb6b6\"m\" dark_aqua\"s\"";
+        var about = AtlantisCommand.aboutMessage(names);
+
+        assertThat(ShownText.of(about)).isEqualTo(PREFIX + " #73dcff\"By Water, powered by Atlantis: \" " + mods + " #73dcff\". \" #73dcff+bold\"Click for more information!\"");
+        assertThat(about.getStyle().getClickEvent()).isEqualTo(new ClickEvent(ClickEvent.Action.OPEN_URL, "https://www.discord.gg/Ff3bEwb"));
+        assertThat(ShownText.of(TextPinsTest.hover(about))).isEqualTo("#73dcff\"Click to visit Atlantis Development!\"");
+        assertThat(ShownText.of(AtlantisCommand.aboutMessage(List.of()))).isEqualTo(PREFIX + " #73dcff\"Powered by Atlantis. \" #73dcff+bold\"Click for more information!\"");
+        assertThat(ShownText.of(AtlantisCommand.waterJoinedMessage(names))).isEqualTo(PREFIX + " #73dcff\"Water, the developer of \" " + mods + " #73dcff\", has joined!\"");
+        assertThat(ShownText.of(AtlantisCommand.waterJoinedMessage(List.of("Pixelmon")))).isEqualTo(PREFIX + " #73dcff\"Water, the developer of \" " + pixelmon + " #73dcff\", has joined!\"");
+        assertThat(ShownText.of(AtlantisCommand.waterJoinedMessage(List.of()))).isEqualTo(PREFIX + " #73dcff\"Water has joined!\"");
+    }
+
+    /**
+     * Pins the texts that players see in chat: the error after a failed page task and the wait before a level.
+     */
+    @Test
+    void theChatTextsOfPlayersKeepTheirColors() {
+        var wait = AtlantisCommand.PREFIX.compile().append(ChatFormatting.RED + "Please wait a moment before you enter this level!");
+
+        assertThat(ShownText.of(Atlantis.ERROR_MESSAGE.get())).isEqualTo("red\"An error occurred in Atlantis!\"");
+        assertThat(ShownText.of(wait)).isEqualTo(PREFIX + " red\"Please wait a moment before you enter this level!\"");
+    }
+
+    /**
+     * Pins the clickable chips of the page logging.
+     */
+    @Test
+    void theChipsOfThePageLoggingKeepTheirColors() {
+        var copy = Text.of(ChatFormatting.BLACK + "[" + ChatFormatting.YELLOW + "Copy" + ChatFormatting.BLACK + "]");
+        var opened = Component.empty().append(" " + ChatFormatting.GRAY + "Just opened: " + ChatFormatting.WHITE + "a.b.Page");
+
+        assertThat(ShownText.of(copy.compile())).isEqualTo("black\"[\" yellow\"Copy\" black\"]\"");
+        assertThat(ShownText.of(Text.of(ChatFormatting.GOLD + "Click to open decoration editor").compile())).isEqualTo("gold\"Click to open decoration editor\"");
+        assertThat(ShownText.of(opened)).isEqualTo("none\" \" gray\"Just opened: \" white\"a.b.Page\"");
+    }
+
+    /**
+     * Pins the names and the lore of buttons that Atlantis makes: the decoration palette, the test page, the default
+     * navigation and the confirmed buttons.
+     */
+    @Test
+    void theButtonsKeepTheirNamesAndLore() {
+        var player = TineTesting.player();
+        var brush = Button.builder().item(Items.STONE)
+                .name(Text.of(ChatFormatting.RESET + "" + ChatFormatting.WHITE + "Stone"))
+                .lore(List.of(Text.of(ChatFormatting.GRAY + "Left click to select brush"), Text.of(ChatFormatting.RED + "Right click to unpin brush")))
+                .build();
+        var group = Button.builder().item(Items.STONE).name("&r&fGroup 1, page 1").build();
+        var sprite = Button.builder().item(Items.STONE).name("&eSprite Test").build();
+        var confirmed = ConfirmedButtons.confirmed(Button.builder().item(Items.BARRIER).name("Delete"), click -> {}).build();
+        var shift = ConfirmedButtons.shiftConfirmed(Button.builder().item(Items.BARRIER).name("Delete"), click -> {}).build();
+
+        assertThat(TextPinsTest.name(brush.display(player))).isEqualTo("white\"Stone\"");
+        assertThat(TextPinsTest.lore(brush.display(player))).containsExactly("gray\"Left click to select brush\"", "red\"Right click to unpin brush\"");
+        assertThat(TextPinsTest.name(group.display(player))).isEqualTo("white\"Group 1, page 1\"");
+        assertThat(TextPinsTest.name(sprite.display(player))).isEqualTo("yellow\"Sprite Test\"");
+        assertThat(TextPinsTest.lore(confirmed.display(player))).containsExactly("dark_gray\"Click twice to confirm\"");
+        assertThat(ShownText.of(TextUtils.asComponent(ConfirmedButtons.CLICK_AGAIN))).isEqualTo("red\"Click again to confirm\"");
+        assertThat(TextPinsTest.lore(shift.display(player))).containsExactly("dark_gray\"Shift click to confirm\"");
+        assertThat(TextPinsTest.name(EditorButtons.previousPage(0).build().display(player))).isEqualTo("blue\"Previous Page\"");
+        assertThat(TextPinsTest.name(EditorButtons.nextPage(0).build().display(player))).isEqualTo("blue\"Next Page\"");
+        assertThat(TextPinsTest.name(EditorButtons.back(null, 0).display(player))).isEqualTo("blue\"Go Back\"");
+    }
+
+    /**
+     * Pins the default replies of a {@link TineCommand} and of a chat prompt.
+     */
+    @Test
+    void theDefaultRepliesKeepTheirColors() {
+        var command = new PinnedCommand();
+
+        assertThat(ShownText.of(TextUtils.asComponent(command.notPlayerMessage()))).isEqualTo("red\"Only players can use this command!\"");
+        assertThat(ShownText.of(TextUtils.asComponent(command.failedMessage()))).isEqualTo("red\"The command failed. See the log!\"");
+        assertThat(ShownText.of(TextUtils.asComponent(command.helpHeader("example")))).isEqualTo("gray\"Commands of \" white\"/example\" gray\":\"");
+        assertThat(ShownText.of(TextUtils.asComponent(command.helpLine("example", "reload", null)))).isEqualTo("white\"/example reload\"");
+        assertThat(ShownText.of(TextUtils.asComponent(command.helpLine("example", "reload", "Read the files again")))).isEqualTo("white\"/example reload \" gray\"- Read the files again\"");
+        assertThat(command.aboutMessages()).extracting(message -> ShownText.of(TextUtils.asComponent(message))).containsExactly("white\"atlantis_pins \" gray\"version \" white\"unknown\" gray\".\"");
+        assertThat(ShownText.of(TextUtils.asComponent(ChatPrompt.builder().build().message()))).isEqualTo("gray\"Type your answer in chat, or \" white\"cancel\" gray\":\"");
+    }
+
+    /**
+     * Pins the disconnect message when a runtime level is removed.
+     */
+    @Test
+    void theKickOfARemovedLevelIsPlain() {
+        var kick = Component.literal("The level you were in was removed. Join again to continue at the spawn.");
+
+        assertThat(ShownText.of(kick)).isEqualTo("none\"The level you were in was removed. Join again to continue at the spawn.\"");
+    }
+
+    /**
+     * @param component a component with a hover text
+     * @return the hover text
+     */
+    private static Component hover(Component component) {
+        return Objects.requireNonNull(Objects.requireNonNull(component.getStyle().getHoverEvent()).getValue(HoverEvent.Action.SHOW_TEXT));
+    }
+
+    /**
+     * @param stack a stack of a button
+     * @return the name as a client shows it, on top of the color of the rarity of the item
+     */
+    private static String name(net.minecraft.world.item.ItemStack stack) {
+        return ShownText.of(stack.getHoverName(), Style.EMPTY.withColor(stack.getRarity().color()));
+    }
+
+    /**
+     * @param stack a stack of a button
+     * @return each lore line as a client shows it
+     */
+    private static List<String> lore(net.minecraft.world.item.ItemStack stack) {
+        var lines = new ArrayList<String>();
+        for (var line : Objects.requireNonNull(stack.get(DataComponents.LORE)).lines()) {
+            lines.add(ShownText.of(line, LORE));
+        }
+
+        return lines;
+    }
+
+    /**
+     * Is a command that shows the default replies of {@link TineCommand}.
+     */
+    private static final class PinnedCommand extends TineCommand {
+
+        /**
+         * @return the name
+         */
+        @Override
+        public String name() {
+            return "pinned";
+        }
+
+        /**
+         * Adds nothing.
+         *
+         * @param root the root node
+         */
+        @Override
+        protected void build(LiteralArgumentBuilder<CommandSourceStack> root) {
+        }
+
+        /**
+         * @return the ID of a mod that is not loaded
+         */
+        @Override
+        protected String modId() {
+            return "atlantis_pins";
+        }
+
+        /**
+         * @return the default message, for this test
+         */
+        @Override
+        protected Object notPlayerMessage() {
+            return super.notPlayerMessage();
+        }
+
+        /**
+         * @return the default message, for this test
+         */
+        @Override
+        protected Object failedMessage() {
+            return super.failedMessage();
+        }
+
+        /**
+         * @param label the name of the command
+         * @return the default message, for this test
+         */
+        @Override
+        protected Object helpHeader(String label) {
+            return super.helpHeader(label);
+        }
+
+        /**
+         * @param label the name of the command
+         * @param usage the sub-command
+         * @param description the description, or {@code null}
+         * @return the default message, for this test
+         */
+        @Override
+        protected Object helpLine(String label, String usage, @Nullable Object description) {
+            return super.helpLine(label, usage, description);
+        }
+
+        /**
+         * @return the default messages, for this test
+         */
+        @Override
+        protected List<Object> aboutMessages() {
+            return super.aboutMessages();
+        }
+    }
+}

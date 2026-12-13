@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.self;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.Lists;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.StringArgumentType;
@@ -474,7 +475,8 @@ public class AtlantisCommand {
      * @param check the result of the version check of the mod
      * @return the component with the name of the mod
      */
-    private static MutableComponent describe(ModInfo mod, VersionCheck check) {
+    @VisibleForTesting
+    static MutableComponent describe(ModInfo mod, VersionCheck check) {
         var status = check.status();
         var latest = check.target() == null ? "?" : check.target();
         var color = ChatFormatting.YELLOW;
@@ -597,13 +599,30 @@ public class AtlantisCommand {
             }
         }
 
-        var mods = AtlantisCommand.joinModNames(atlantisMods);
-        var messageA = AtlantisCommand.PREFIX.get() + AtlantisCommand.BLUE + (mods.isEmpty() ? "Water" : "Water, the developer of " + mods + AtlantisCommand.BLUE + ",") + " has joined!";
-        var messageB = AtlantisCommand.PREFIX.get() + AtlantisCommand.BLUE + (mods.isEmpty() ? "Powered by Atlantis" : "By Water, powered by Atlantis: " + mods) +
-                AtlantisCommand.BLUE + ". " + AtlantisCommand.BLUE + "[L]Click for more information!";
-        AtlantisCommand.MESSAGE_A = Text.of(messageA).compile();
-        AtlantisCommand.MESSAGE_B = Text.of(messageB).compile();
-        AtlantisCommand.MESSAGE_B.setStyle(AtlantisCommand.MESSAGE_B.getStyle()
+        AtlantisCommand.MESSAGE_A = AtlantisCommand.waterJoinedMessage(atlantisMods);
+        AtlantisCommand.MESSAGE_B = AtlantisCommand.aboutMessage(atlantisMods);
+    }
+
+    /**
+     * @param names the names of Pixelmon and the mods by Water
+     * @return the message to all players when Water joins
+     */
+    @VisibleForTesting
+    static MutableComponent waterJoinedMessage(List<String> names) {
+        var mods = AtlantisCommand.joinModNames(names);
+        return Text.of(AtlantisCommand.PREFIX.get() + AtlantisCommand.BLUE + (mods.isEmpty() ? "Water" : "Water, the developer of " + mods + AtlantisCommand.BLUE + ",") + " has joined!").compile();
+    }
+
+    /**
+     * @param names the names of Pixelmon and the mods by Water
+     * @return the reply of {@code /atlantis}, which opens the Discord of Atlantis Development on a click
+     */
+    @VisibleForTesting
+    static MutableComponent aboutMessage(List<String> names) {
+        var mods = AtlantisCommand.joinModNames(names);
+        var message = Text.of(AtlantisCommand.PREFIX.get() + AtlantisCommand.BLUE + (mods.isEmpty() ? "Powered by Atlantis" : "By Water, powered by Atlantis: " + mods) +
+                AtlantisCommand.BLUE + ". " + AtlantisCommand.BLUE + "[L]Click for more information!").compile();
+        message.setStyle(message.getStyle()
                 .withHoverEvent(
                         new HoverEvent(
                                 HoverEvent.Action.SHOW_TEXT,
@@ -616,6 +635,7 @@ public class AtlantisCommand {
                         )
                 )
         );
+        return message;
     }
 
     /**
