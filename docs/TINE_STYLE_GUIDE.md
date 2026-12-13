@@ -867,6 +867,16 @@ Build an admin editor from the editor kit in `de.waterdu.atlantis.ui.editor`. Do
 - Lore lines of buttons are not italic unless a line sets italic. Do not start a lore line with `<reset>`.
 - Color codes such as `&b` still compile, so configs that use them still look correct.
 - Put names and other text that players can change through `TextUtils.escape`, so that tags in that text stay text.
+- **Do not change stored text.** Gson makes `Text` values that can change, and `prepend(...)` and `append(...)`
+  change them. A getter of a stored `Text` gives a copy with `immutable()`, on which `prepend` makes a new text.
+  Without the copy, each call adds the color again, and the next save writes it to the file. AquaGyms'
+  `Difficulty.formattedName()`:
+  ```java
+  return this.name.immutable().prepend(this.color);
+  ```
+- **Text that players see comes from the lang file:** messages, page titles, lore, and the texts of confirmed buttons.
+  Do not make a sentence from parts in code, such as a possessive. Put the full sentence in one lang text with
+  placeholders: AquaGyms' `viewTeamTitle` is `"%1's %2 Team"`.
 - Set the name and lore of an item with `ItemUtils.setDisplayName` and `ItemUtils.setDisplayLore`.
 - For ordinals, use `TextUtils.ordinal(n)` (`1st`, `11th`), or `TextUtils.ordinalSuffix(n)` as a lang key. For a
   duration in days, hours and minutes, use `TimeUtils.formatDuration(millis, (unit, value) -> ...)`, where `unit` is
