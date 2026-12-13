@@ -214,6 +214,43 @@ class ChatPromptTest {
     }
 
     /**
+     * Checks that a test can read the settings of a prompt, and the answer that it gives for a typed text, without a
+     * player.
+     */
+    @Test
+    void aTestReadsThePromptAndItsAnswers() {
+        var plain = ChatPrompt.builder().message("ask").build();
+        var kept = ChatPrompt.builder()
+                .message("<gray>Put it in double quotes")
+                .cancelWord("stop")
+                .timeout(null)
+                .keepWhiteSpace()
+                .endsOnReload()
+                .validator(text -> text.length() > 8 ? "too long" : null)
+                .build();
+
+        assertThat(plain.message()).isEqualTo("ask");
+        assertThat(plain.keepsWhiteSpace()).isFalse();
+        assertThat(plain.cancelWord()).isEqualTo("cancel");
+        assertThat(plain.timeout()).isEqualTo(Duration.ofMinutes(5));
+        assertThat(plain.endsOnReload()).isFalse();
+        assertThat(kept.message()).isEqualTo("<gray>Put it in double quotes");
+        assertThat(kept.keepsWhiteSpace()).isTrue();
+        assertThat(kept.cancelWord()).isEqualTo("stop");
+        assertThat(kept.timeout()).isNull();
+        assertThat(kept.endsOnReload()).isTrue();
+
+        assertThat(plain.answerTo("  Hello  ")).isEqualTo("Hello");
+        assertThat(plain.answerTo("CANCEL")).isNull();
+        assertThat(plain.answerTo("   ")).isNull();
+        assertThat(kept.answerTo("\"Hi \"")).isEqualTo("Hi ");
+        assertThat(kept.answerTo("\"\"")).as("quoted empty text is an empty answer").isNull();
+        assertThat(kept.answerTo("Stop")).isNull();
+        assertThat(kept.answerTo("cancel")).isEqualTo("cancel");
+        assertThat(kept.answerTo("far too long")).as("refused by the validator").isNull();
+    }
+
+    /**
      * Asks the prompt with the lists of this test.
      *
      * @param prompt the prompt

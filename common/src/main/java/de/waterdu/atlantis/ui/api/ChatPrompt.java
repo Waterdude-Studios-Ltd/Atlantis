@@ -123,6 +123,70 @@ public final class ChatPrompt {
     }
 
     /**
+     * Gets the message that the prompt sends when it asks, and again after each answer that is not valid.
+     *
+     * @return the message, as given to {@link Builder#message(Object)}
+     */
+    public Object message() {
+        return this.message;
+    }
+
+    /**
+     * Checks if the prompt keeps the white space at the ends of an answer. See {@link Builder#keepWhiteSpace()}.
+     *
+     * @return {@code true} if the prompt keeps the white space
+     */
+    public boolean keepsWhiteSpace() {
+        return this.keepWhiteSpace;
+    }
+
+    /**
+     * Gets the word that ends the prompt without an answer. Case does not matter.
+     *
+     * @return the cancel word
+     */
+    public String cancelWord() {
+        return this.cancelWord;
+    }
+
+    /**
+     * Gets the time that the player has to answer.
+     *
+     * @return the time, or {@code null} for no limit
+     */
+    public @Nullable Duration timeout() {
+        return this.timeout;
+    }
+
+    /**
+     * Checks if the prompt ends when a config of its Tine is read again. See {@link Builder#endsOnReload()}.
+     *
+     * @return {@code true} if the prompt ends on a reload
+     */
+    public boolean endsOnReload() {
+        return this.endsOnReload;
+    }
+
+    /**
+     * Gets the answer that the prompt gives for a typed text, with the same rules as a chat line: the cancel word,
+     * the white space rule, the empty answer and the validator. Use it in tests of a prompt; it asks nobody.
+     *
+     * @param typed the text as the player types it
+     * @return the answer that the answer callback gets, or {@code null} if the text cancels the prompt, is empty or is
+     *     not valid
+     */
+    public @Nullable String answerTo(String typed) {
+        if (typed.strip().equalsIgnoreCase(this.cancelWord)) {
+            return null;
+        }
+
+        var quoted = this.keepWhiteSpace && ChatPrompt.isQuoted(typed);
+        var answer = ChatPrompt.answerOf(typed, this.keepWhiteSpace);
+        var empty = quoted ? answer.isEmpty() : answer.isBlank();
+        return empty || this.validator.apply(answer) != null ? null : answer;
+    }
+
+    /**
      * Asks the player for a line. The prompt sends its message, and waits for the next chat line of the player.
      *
      * @param player the player

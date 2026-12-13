@@ -788,6 +788,9 @@ prompt.ask(entity, answer -> {
   (`"Hello "`), and the message of the prompt must say so. Do not invent a sign of your own for a space.
 - `prompt.toBuilder()` gives a builder with the settings of a prompt, and `andValidator(...)` adds a check after its
   validator.
+- A test reads a prompt with `message()`, `keepsWhiteSpace()`, `cancelWord()`, `timeout()` and `endsOnReload()`, and
+  checks its rules with `answerTo(typed)`: the answer for a typed text, or `null` for a cancel, an empty text or a text
+  that the validator refuses. Do not read the fields of a prompt by reflection.
 - A chat line holds at most 256 characters. For longer text, players type `/atlantis prompt append <text>` for each
   part, and then the last part. `/atlantis prompt answer <text>` and `/atlantis prompt cancel` work too. For a command
   of your own, call `ChatPrompt.answer(uuid, text)`.
