@@ -331,7 +331,7 @@ public final class RuntimeLevelCommand {
         var source = context.getSource();
         var key = RuntimeLevelCommand.levelKey(context, "level");
         RuntimeLevelCommand.send(source, ChatFormatting.GRAY + "Removing " + ChatFormatting.WHITE + key.location() + ChatFormatting.GRAY + "...");
-        var runtime = RuntimeLevels.get(key).orElse(null);
+        var runtime = RuntimeLevels.get(key);
         RuntimeLevels.remove(key, options).whenCompleteAsync((ignored, error) -> {
             if (error != null) {
                 RuntimeLevelCommand.send(source, ChatFormatting.RED + "Could not remove " + ChatFormatting.WHITE + key.location() + ChatFormatting.RED + ": " + ChatFormatting.GRAY + RuntimeLevelCommand.message(error));
@@ -390,7 +390,7 @@ public final class RuntimeLevelCommand {
         var source = context.getSource();
 
         var key = RuntimeLevelCommand.levelKey(context, "level");
-        var runtime = RuntimeLevels.get(key).orElse(null);
+        var runtime = RuntimeLevels.get(key);
         var level = runtime == null ? null : runtime.level();
         if (level == null || !runtime.state().acceptsPlayers()) {
             RuntimeLevelCommand.send(source, ChatFormatting.RED + "There is no live runtime level " + ChatFormatting.WHITE + key.location() + ChatFormatting.RED + "!");
@@ -413,7 +413,7 @@ public final class RuntimeLevelCommand {
     private static int info(CommandContext<CommandSourceStack> context) {
         var source = context.getSource();
         var key = RuntimeLevelCommand.levelKey(context, "level");
-        var runtime = RuntimeLevels.get(key).orElse(null);
+        var runtime = RuntimeLevels.get(key);
         if (runtime == null) {
             RuntimeLevelCommand.send(source, ChatFormatting.RED + "There is no runtime level " + ChatFormatting.WHITE + key.location() + ChatFormatting.RED + "!");
             return 0;

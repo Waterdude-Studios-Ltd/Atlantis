@@ -1122,7 +1122,8 @@ public final class RuntimeLevelGameTest {
                     helper.assertValueEqual(result(helper, evacuated.get()), 1, "moved players");
                     helper.assertTrue(player.level() == server.overworld(), "player not moved out");
                     helper.assertTrue(player.getRespawnDimension() == spec.key(), "respawn point was cleared");
-                    helper.assertTrue(RuntimeLevels.get(spec.key()).map(runtime -> runtime.state() == RuntimeLevelState.LIVE).orElse(false), "level is not live");
+                    var runtime = RuntimeLevels.get(spec.key());
+                    helper.assertTrue(runtime != null && runtime.state() == RuntimeLevelState.LIVE, "level is not live");
                     removed.set(RuntimeLevels.remove(spec.key()));
                 })
                 .thenWaitUntil(() -> helper.assertTrue(removed.get() != null && removed.get().isDone(), "not removed"))

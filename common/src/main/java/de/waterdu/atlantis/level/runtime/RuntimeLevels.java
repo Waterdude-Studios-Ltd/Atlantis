@@ -68,7 +68,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Queue;
 import java.util.Set;
 import java.util.UUID;
@@ -237,10 +236,10 @@ public final class RuntimeLevels {
      * Gets a runtime level.
      *
      * @param key the key of the level
-     * @return the runtime level, if a runtime level with this key exists and is not removed
+     * @return the runtime level, or {@code null} if no runtime level with this key exists or it is removed
      */
-    public static Optional<RuntimeLevel> get(ResourceKey<Level> key) {
-        return Optional.ofNullable(LEVELS.get(key));
+    public static @Nullable RuntimeLevel get(ResourceKey<Level> key) {
+        return LEVELS.get(key);
     }
 
     /**
@@ -297,39 +296,39 @@ public final class RuntimeLevels {
      * point in a removed runtime level is cleared.
      *
      * @param player the player who logs in, with its saved data already loaded
-     * @param saved the saved data of the player
-     * @return the saved data to use
+     * @param saved the saved data of the player, or {@code null} if the player has none
+     * @return the saved data to use, or {@code null} if the player has none
      */
-    public static Optional<CompoundTag> placeLoggingInPlayer(ServerPlayer player, Optional<CompoundTag> saved) {
+    public static @Nullable CompoundTag placeLoggingInPlayer(ServerPlayer player, @Nullable CompoundTag saved) {
         if (RuntimeLevels.isRemovedLevel(player.getRespawnDimension())) {
             player.setRespawnPosition(Level.OVERWORLD, null, 0.0F, false, false);
         }
 
         var pending = RuntimeDimensionTypes.takePending(player.getUUID());
-        if (pending != null && saved.isPresent()) {
+        if (pending != null && saved != null) {
             player.moveTo(pending.position(), pending.yRot(), pending.xRot());
-            var changed = saved.get().copy();
+            var changed = saved.copy();
             changed.putString("Dimension", pending.target().location().toString());
-            return Optional.of(changed);
+            return changed;
         }
 
-        if (saved.isEmpty() || !saved.get().contains("Dimension", Tag.TAG_STRING)) {
+        if (saved == null || !saved.contains("Dimension", Tag.TAG_STRING)) {
             return saved;
         }
 
-        var location = ResourceLocation.tryParse(saved.get().getString("Dimension"));
+        var location = ResourceLocation.tryParse(saved.getString("Dimension"));
         if (location == null || !RuntimeLevels.isRemovedLevel(ResourceKey.create(Registries.DIMENSION, location))) {
             return saved;
         }
 
         var target = LevelEvacuator.spawnTarget(player);
         player.moveTo(target.position(), target.yRot(), target.xRot());
-        var changed = saved.get().copy();
+        var changed = saved.copy();
         changed.putString("Dimension", Level.OVERWORLD.location().toString());
         changed.remove("RootVehicle");
         AtlantisLogger.info("{} logged out in the removed runtime level {} and logs in at the world spawn", player.getScoreboardName(), location);
 
-        return Optional.of(changed);
+        return changed;
     }
 
     /**

@@ -33,7 +33,7 @@ public abstract class MixinPlayerList {
      */
     @WrapOperation(method = "placeNewPlayer", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/players/PlayerList;load(Lnet/minecraft/server/level/ServerPlayer;)Ljava/util/Optional;"))
     private Optional<CompoundTag> atlantis$leaveRemovedRuntimeLevel(PlayerList playerList, ServerPlayer player, Operation<Optional<CompoundTag>> original) {
-        return RuntimeLevels.placeLoggingInPlayer(player, original.call(playerList, player));
+        return Optional.ofNullable(RuntimeLevels.placeLoggingInPlayer(player, original.call(playerList, player).orElse(null)));
     }
 
     /**
