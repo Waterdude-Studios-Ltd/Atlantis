@@ -832,7 +832,7 @@ var rules = Button.builder()
         .blankLoreLine()
         .loreLines(TextHelper.START + data.ruleString())
         .item(Config.menus().item(MenuButton.RULES))
-        .index(size - 6)
+        .index(navigation.action(Pages.SETTING_COLUMN))
         .sync()
         .onClick(click -> this.cycleDifficulty(player));
 ```
@@ -883,8 +883,11 @@ leaves the queue, a leader declines, an admin deletes a gym.
   the pure `JoinState.of(...)`:
 
   ```java
+  var navigation = Config.menus().navigation(Menu.LEADERS);
+  ...
   var join = Join.queue(player, data, this.balance.get(player));
-  buttons.collect(join.button(player, size - 8)
+  this.shown = Shown.of(join, data);
+  buttons.collect(join.button(player, navigation.action(Pages.MAIN_ACTION_COLUMN))
           .updateTask(GymLeadersUI.REFRESH_UPDATES, (button, tick, task) -> this.refreshIfChanged(player))
           .sync()
           .onClick(click -> this.joinQueue(player))
@@ -1887,7 +1890,8 @@ void thePageButtonsOfTheBadgesShowOnlyWhereAPageIsAndTakeTheirNamesFromTheLangFi
 
 `PageTests.data(player)` is `TineTesting.playerData(player, new Player())`. `PageTests.check(page, player)` builds
 the buttons with `TineTesting.buttons(page, player)` and asserts that `TineTesting.navigationInChest(page, player)`
-is empty, that no two buttons share a slot, and that each button below the chest is at a place of `Navigation`.
+is empty, that no two buttons share a slot, that each navigation button is at `previousPage()`, `back()` or
+`nextPage()`, that each action is at its column of the action row, and that each other button is in the chest rows.
 
 The configs use the annotation of each class for the mod and the lang flag, and ignore its storage and storage
 provider. Set up yourself what the Tine makes in its `@Tine.Barb` or at server start, such as a queue or a battle
