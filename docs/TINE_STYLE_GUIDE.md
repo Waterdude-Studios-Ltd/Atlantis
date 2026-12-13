@@ -1367,6 +1367,27 @@ parsers, the shape of data and pages. The tests run without mixins, so methods t
 classes (such as `player.audience()`) do not exist there. Code that reads registries, items or the configs of Atlantis
 must call `TineTesting.bootstrap()` first (see "Pages in unit tests").
 
+**What to unit test.** Put each rule that decides something in a method that takes plain values and changes nothing,
+and test each case. AquaGyms tests the outcome table of its battles (`BattleOutcome.of`), the join rule of its pages
+(`JoinState.of`), its ID rules (`Ids`), the team slots of its pages, cooldowns and fees:
+
+```java
+@Test
+void aRefusalWinsOverAnOpenLeader() {
+    assertEquals(JoinState.ON_COOLDOWN, JoinState.of(EnumSet.of(JoinState.ON_COOLDOWN), false, true, true));
+    assertEquals(JoinState.IN_RUN, JoinState.of(EnumSet.of(JoinState.IN_RUN), true, true, true));
+}
+```
+
+Also test:
+
+- the shape of the data that Gson reads and writes, also from a file without some keys;
+- that each lang key that the code makes from a name exists, and that the fields of the lang class are public and not
+  `final`;
+- the requirements of the command tree for each permission level, and that `VanillaArguments.nonVanilla(root)` is
+  empty;
+- each page, with `TineTesting.buttons(...)`.
+
 The requirements of a `TineCommand` (`requires(node, default)`, `Permissions.check(CommandSourceStack, ...)`) work in
 unit tests for sources that are not players. Make a `CommandSourceStack` with a permission level, or with a mock
 `MinecraftServer` as its source and level 4 for the console, and test the node with `canUse(source)` or run the
@@ -1437,7 +1458,13 @@ run `./gradlew runClient`. The client also needs Cobblemon, and the dev runtime 
 
 - The Tine loads (`♆ Loaded 1 Tine(s)`), and its configs have defaults for the installed mod.
 - Each command, permission and menu works. Chat input works, and normal chat works after it.
-- Each type of battle starts and ends: normally, by forfeit, by command and by disconnect. The Tine handles each end.
+- Each type of battle starts and ends: normally, by forfeit, by flight, by command, by disconnect, by death and by a
+  server stop. The Tine handles each end.
+- A side logs out in each phase of a battle start, and during the battle. Fees go back, and players go back.
+- A reload during a battle, during a battle start, and while a page or a chat prompt is open. A teardown
+  (`/atlantis trident reinit <id>`) while a battle and a battle start run.
+- Config files of an older version load with defaults for the missing keys. A data file that fails to read keeps the
+  references to its data.
 - Options that the mod does not support are disabled.
 - On a Fabric production server, Atlantis remaps the jar when it first loads it (`config/atlantis/trident/.cache`).
 
