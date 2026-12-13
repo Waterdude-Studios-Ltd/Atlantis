@@ -371,7 +371,7 @@ start, and each reload.
 | `CONFIG.loaded()` | a `CompletableFuture<Boolean>` of the newest load. It completes on the server thread when the reads are done, with `false` if a file failed to read. |
 | `CONFIG.isLoading()` | `true` before the first load starts, and while a load is in progress. Then data can be missing for a moment. |
 | `CONFIG.reload(Gym.class, EliteFour.class)` | reads the configs again as one load, and gives its future. With no classes, it reads all configs except player data. |
-| `CONFIG.config(Gym.class).readFailures()` | the files that failed to read in the last full read, with the error of each |
+| `CONFIG.config(Gym.class).readFailures()` | the files (and database rows, as `<table>/<uuid>`) that failed to read in the last full read and in later reads of one instance, such as the file of a player at login, with the error of each |
 | `CONFIG.readFailures()` | the same, for all configs of the Tine |
 
 ```java
@@ -391,8 +391,23 @@ tidy of a torn-down Tine does not change the files of the next setup.
   `FileHelper.tidyGyms()` does. Use `READ_CONFIG` only for the one object that it gives, such as the data of one
   player.
 
-- **A file that fails to read stays as it is.** Atlantis logs the file and the error, and does not save over the file
-  until a read of it is successful.
+- **A file that fails to read stays as it is.** Atlantis never renames, moves or replaces it. It logs the file and the
+  error once for each read, lists it in `readFailures()` (so `/atlantis reload` and the reload of a `TineCommand`
+  report it), and refuses every save of it, with a log line, until a read of it is successful or a person removes it.
+  A database row with a column that does not decode is kept the same way. For a read of one instance, such as the
+  data of a player:
+  - `CONFIG.get(Player.class, uuid)` completes with a `ReadFailureException` (`path()` names the file), not with
+    `null`. A failed database query completes with its `SQLException`. `CONFIG.now(...)` gives `null`.
+  - At login, the player gets no data of that config until the next login, and Atlantis logs one line.
+    `CONFIG.loadedData(Player.class, uuid)` gives `null`, as it can for any player whose data is not in memory yet,
+    so code that handles `null` there needs nothing new. Do not make new data for the player after a failed read:
+    the save of it is refused anyway, and the progress of that session is lost.
+  - A stale copy of an instance, such as the old file after a rename, goes to `config/atlantis/bin/`.
+- **A start writes only what changed.** After the reads at server start, Atlantis writes each file whose bytes would
+  change: a file that lacks a new field, or that is not in the form that Atlantis writes (other white space, key
+  order or line ends), is written once in that form. A file that is up to date is not written and keeps its
+  modification time, and a file that failed to read is never written. Database storage writes no row at start. So do
+  not save your configs yourself at start; save after a change.
 - **A lookup that gives nothing is not a delete.** A file can have failed to read, and data is missing for a moment
   while it loads. Do not remove a reference, a role or a reward because its target is missing, and while
   `CONFIG.isLoading()`, do not remove an entity whose data you cannot find. Only the action that deletes a thing
@@ -1143,9 +1158,34 @@ kit are. Pages and messages for players use lang text (see [§7](#7-text)).
   | `ListPage` | a list: add, remove, reorder, open an entry; `.removable(entry -> ...)` for a removal that does more, `.controls((page, player, buttons) -> ...)` for buttons of your own in the action row (`page.navigation().action(1)` to `action(8)`; "Add" is at `action(0)`), `.empty(() -> message)` for a message in 22 while the list has no entries | `page(name, () -> new ListPage<>(...))` |
 
   Give options of the opened page with `.configure(...)`, such as `.configure(TextPage::clearable)`.
-- **Gates.** `field.requires(node, fallback)` shows a "No Permission" barrier in the slot of a setting.
-  `page.requires(node, fallback)` shows only a barrier and "Go Back" on the page and on its child pages. Both check
-  at each build. Give constant nodes, so that the permission manifest lists them.
+- **Gates.** Gate the first page of the editor in its constructor. Each page below it gives a page of the editor as
+  its parent, so the gate covers the whole editor, also the pages, controls and prompts of the Tine:
+  ```java
+  public StartUI() {
+      super("AquaGyms", null);
+      this.requires(EDITOR, PermissionDefault.GAMEMASTER);
+  }
+
+  @Override
+  protected void addFields(PlayerReference player, EditorFields fields) {
+      fields.page("Gyms", () -> GymUI.list(ConfigTargets.live(), this.gyms, this))
+              .icon(Items.IRON_INGOT)
+              .value(Tags.WHITE + Layout.count(this.gyms.get().size(), "gym"))
+              .requires(GYM, PermissionDefault.GAMEMASTER);
+      ...
+  }
+  ```
+  - `page.requires(node, fallback)` shows only a barrier and "Go Back" on the page and on its child pages.
+    `field.requires(node, fallback)` shows a "No Permission" barrier in the slot of a setting, and gives the page that
+    it opens the same gate. Give constant nodes, so that the permission manifest lists them.
+  - The kit checks the gates at each build and again at each change: each click on a button of an editor page (the
+    settings, the kit pages, lists, confirmed buttons and the controls and buttons of the Tine), each answer to a
+    prompt of `ask(...)`, and `ListPage.add(player, entry)`. A player who lost the node while the page was open
+    changes nothing: they get one message (`noPermissionToChange` in Atlantis' lang file), and the page goes back to
+    the first page above it that they may still see, or closes. Code of the Tine that changes something later, after
+    a lookup or a wait, calls `page.allowsChange(player)` first.
+  - A page without a gate is open to every player who can open it. Make such a page only when it is meant to be
+    open to all.
 - **The last page.** A click outside the screen keeps an editor page in `EditorHistory` and closes it. The command
   that opens the editor calls `EditorHistory.reopen(player)` first. Override `keptMessage()` in the first page to
   name the command. Atlantis forgets the page at logout, at a reload of the configs of the Tine, and at teardown.
@@ -1163,12 +1203,18 @@ kit are. Pages and messages for players use lang text (see [§7](#7-text)).
   there. `TineTesting.fieldCounts(page, TineTesting.operator())` gives the number of settings of the page and of each
   group page under it, by title path, so a test can keep each page at about a dozen.
   `TineTesting.navigationInChest(page, player)` gives the navigation buttons that a page leaves in its chest rows;
-  assert that it is empty.
+  assert that it is empty. Test a gate with `TineTesting.deny(player, node)` after the page is built and
+  `TineTesting.click(page, player, button)`, which gives `false` for a refused click.
 
 ## 7. Text
 
-`Text` compiles MiniMessage tags (see [Adventure](ADVENTURE.md)). Write colors and styles as tags. Do not use
-`ChatFormatting`.
+**MiniMessage is the one format for text in Atlantis and in every Tine.** Code builds text with `Text` and the `Tags`
+constants. The defaults of lang and config classes are written with MiniMessage tags, such as `"<red>No spaces!"`.
+Examples, docs, help lines and prompts that tell an owner or an admin how to color text show tags. Nothing that we
+write uses a legacy `&` or `§` code or `ChatFormatting`. For owners, Atlantis still reads legacy codes in a file or in
+typed text, so an old file keeps its look, but no default, example or help text shows that form.
+
+`Text` compiles the tags (see [Adventure](ADVENTURE.md)).
 
 **Atlantis follows the same rules.** Its code styles text with `Tags`, and the texts that it shows to players are in
 its own lang file, `config/atlantis/lang.json` (the class `de.waterdu.atlantis.Messages`). An owner changes or
@@ -1205,10 +1251,11 @@ error in a constant does not compile, and a typing error in a literal shows as t
   A constant plus a literal is also a compile-time constant, so a `static final String`, a `case` label or an
   annotation can hold it.
 - **Defaults in files keep their tags as text.** The default of a field in a lang class or a config class is what the
-  owner reads and changes in the file, so it is one literal, as the file shows it: tags, `&` codes and placeholders.
-  AquaGyms' `Messages`: `public String clickTwiceToConfirm = "<dark_gray>Click twice to confirm";`. A color in a
-  config is a `String` field with a tag as its default, such as `"<white>"`. Code that builds text, an enum of
-  colors, a constant of the Tine and the text of an editor page use `Tags`.
+  owner reads and changes in the file, so it is one literal, as the file shows it: tags and placeholders, never a
+  legacy code. AquaGyms' `Messages`: `public String clickTwiceToConfirm = "<dark_gray>Click twice to confirm";`. A
+  color in a config is a `String` field with a tag as its default, such as `"<white>"`. Code that builds text, an
+  enum of colors, a constant of the Tine and the text of an editor page use `Tags`. A unit test checks the defaults:
+  `assertThat(TineTesting.legacyCodes(Messages.class)).isEmpty();`.
 - **Tests.** Text that a test builds, such as a name or a lore line that it gives to a page, uses `Tags`. The
   expected value of an assertion keeps the literal that the player sees, so a wrong constant cannot hide. Values that
   stand for the data of a file or for typed text, and tests of the text compiler itself, keep literals too.
@@ -1217,7 +1264,8 @@ error in a constant does not compile, and a typing error in a literal shows as t
 - A tag sets only what it names. `<gray>` keeps the bold of an earlier `<bold>`. Use `<reset>` to remove earlier
   styles.
 - Lore lines of buttons are not italic unless a line sets italic. Do not start a lore line with `<reset>`.
-- Color codes such as `&b` still compile, so configs that use them still look correct.
+- An owner's legacy codes still compile, so an old file keeps its look. Do not write them yourself, and do not tell
+  owners to use them.
 - Put names and other text that players can change through `TextUtils.escape`, so that tags in that text stay text.
 - **Do not change stored text.** Gson makes `Text` values that can change, and `prepend(...)` and `append(...)`
   change them. A getter of a stored `Text` gives a copy with `immutable()`, on which `prepend` makes a new text.
@@ -1252,6 +1300,10 @@ error in a constant does not compile, and a typing error in a literal shows as t
   - A value goes in as it is, in one pass: a `Text` as its raw text with its tags, so a formatted lang text can be a
     value; a Minecraft `Component` as its plain text; `null` as `null`. A placeholder in a value is not filled. Escape
     the text of players with `TextUtils.escape` first.
+  - **A value keeps its look to itself:** the colors and decorations that it sets, with tags or an owner's legacy
+    codes, end where the value ends, and a value without a look of its own takes the look of the text around it. So
+    `<gray>Leader %leader%!` with the value `<aqua>Misty` shows a gray "!". A value cannot color the text after it:
+    put that text in the value, or in the lang text.
   - A placeholder that gets no value stays in the text, so a placeholder of a placeholder mod still works. A value
     whose name the text does not have changes nothing, and Atlantis logs it at the debug level: the owner can remove
     a placeholder from a text.
@@ -1262,7 +1314,8 @@ error in a constant does not compile, and a typing error in a literal shows as t
     `%x%`, `%y%`, `%z%` and `%dimension%`, and `extraPlayer(placeholder, player)` fills a name with the name of a
     player.
   - Check the defaults in a unit test: `assertThat(TineTesting.oldPlaceholders(Messages.class)).isEmpty();` finds
-    `%1` and `%p`, and `TineTesting.placeholders(Messages.class)` lists the names of each text.
+    `%1` and `%p`, `TineTesting.placeholders(Messages.class)` lists the names of each text, and
+    `assertThat(TineTesting.legacyCodes(Messages.class)).isEmpty();` finds legacy codes.
   - When a name changes, change it in the defaults and the docs. Old files need no alias.
 - Set the name and lore of an item with `ItemUtils.setDisplayName` and `ItemUtils.setDisplayLore`.
 - For ordinals, use `TextUtils.ordinal(n)` (`1st`, `11th`), or `TextUtils.ordinalSuffix(n)` as a lang key. For a
@@ -1843,6 +1896,8 @@ and `TineTestingTest.names(page, player)` gives the plain names of `TineTesting.
 | `TineTesting.player(nodes...)` | a test player without an operator level: the given nodes, and the nodes whose default is `ALL`. Each test player has a name, such as `Player1`, and Atlantis player data, so `skull()` gives a head with its name and UUID. |
 | `TineTesting.operator(nodes...)` | a test player at operator level 4: the given nodes, and every node whose default is not `NONE` |
 | `TineTesting.buttons(page, player)` | the buttons of a page, as the page builds them for the player |
+| `TineTesting.deny(player, nodes...)`, `TineTesting.allow(player, nodes...)` | take nodes from a test player whatever their defaults, or give them (and end a deny), for example after a page is built |
+| `TineTesting.click(page, player, button)`, `click(page, player, button, mouse, style)` | clicks a button as a server does: the page checks the click first (the gates of an editor page), then the click handlers run. `false` if the page refused it. `Click.buttons()` is `null`, so a handler that changes the shown page fails here. |
 | `TineTesting.waitToOpen(player, page)` | makes a page wait to open for a test player, as `AtlantisUI.open(player, page, true)` does on a server, so `waitingPage`, `isOpenOrWaiting` and `dropWaiting` find it. The page never opens. |
 | `TineTesting.navigationInChest(page, player)` | the navigation buttons that a page puts in its chest rows; empty for a page that keeps its navigation below the chest |
 | `TineTesting.pokemon()` | a Pokémon mod for `Mods.pokemon()`, without features: `.supports(features...)`, `.supportsAll()`, `.trainerAIs(...)`, `.bossTiers(...)`, `.battleGimmicks(...)`, `.party(player, pokemon...)`, `.pc(player, pokemon...)`. Each call starts from none, with an empty party and PC for each player. Other methods throw. |
@@ -1854,6 +1909,7 @@ and `TineTestingTest.names(page, player)` gives the plain names of `TineTesting.
 | `TineTesting.clearConfigs()` | gives each mod of `configs(...)` and `beginLoad(...)` the configs, the ready state and the load state that it had before the first call, also Atlantis. A Tine is then loading again, as before its first load. Call it after each test. |
 | `TineTesting.placeholders(langClass)` | the names of the placeholders of each text of a lang class, by field name, such as `{viewTeamTitle=[leader, facility_kind], ...}`. A text without placeholders has an empty set. Needs no `bootstrap()`. |
 | `TineTesting.oldPlaceholders(langClass)` | the numbered (`%1`) and single-letter (`%p`) placeholders of each text that has one, by field name; empty when every text uses names. Needs no `bootstrap()`. |
+| `TineTesting.legacyCodes(clazz)` | the legacy codes (`&c`, `§l`, `&#FF0000`) in the defaults of a lang or config class, by field name; empty when every default uses tags. `&&` is not a code. Needs no `bootstrap()`. |
 
 | Need | In a test |
 |---|---|
@@ -2006,6 +2062,8 @@ the Tine plugin does. Use `127.0.0.1`, because `localhost` can resolve to IPv6, 
 - [ ] The Tine has no loading flag of its own. It repairs its configs when a load completes, not in `READ_CONFIG`. A
   lookup that gives nothing removes nothing, and code that holds data across calls keeps IDs, not objects
   ([§4](#loading-and-reloading)).
+- [ ] A read of player data that fails (`ReadFailureException`) makes no new data for the player, and the Tine does
+  not save its files itself at start ([§4](#loading-and-reloading)).
 - [ ] A lang class holds only public text fields, without constants ([§4](#lang-classes)).
 - [ ] Data has no text that the code parses, no list indexes or display names as references, and no fields that no
   code reads. Things that admins name have a `String` ID that they choose, repaired after each load. Settings are in
@@ -2045,12 +2103,17 @@ the Tine plugin does. Use `127.0.0.1`, because `localhost` can resolve to IPv6, 
 - [ ] Text from chat comes through `ChatPrompt`, not a chat listener of the Tine ([§6](#text-from-chat)).
 - [ ] Editors use the editor kit: bindings, `SettingsPage` and the kit pages, no page that edits one field
   ([§6](#editors)).
+- [ ] The first page of each editor has its gate (`this.requires(node, default)` in its constructor), each page below
+  has a page of the editor as its parent, and code that changes something after a click or a prompt calls
+  `allowsChange(player)` first ([§6](#editors)).
 - [ ] Editor pages have about a dozen settings at most, in groups by task, with no second page of settings. Units are
   in `.unit(...)`, not in names. Each button has at most one line of its own. Actions are in `addControls(...)`, in
   the action row ([§6](#editors)).
 - [ ] Text uses MiniMessage tags. Code writes each tag with a constant of `Tags`, never as a literal; only the
   defaults of lang and config fields, assertions and test data keep tags as text. Text from players goes through
   `TextUtils.escape` ([§7](#7-text)).
+- [ ] No default, example, help line or prompt holds a legacy `&` or `§` code or `ChatFormatting`. A test asserts
+  `TineTesting.legacyCodes(Messages.class)` is empty for each lang and config class ([§7](#7-text)).
 - [ ] Stored `Text` is never changed in place. Text that players see comes from the lang file, as whole sentences,
   except on editor pages for admins ([§7](#7-text)).
 - [ ] Placeholders are descriptive names between two `%`, such as `%player%`, never `%1`, `%p` or `@p`, in lang texts

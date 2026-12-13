@@ -128,7 +128,8 @@ these first, then fix what's left by hand.
 | a loop over `CONFIG.getAll(Gym.class)` to find one by its name or ID | `CONFIG.byIdentifier(Gym.class, id)` |
 | a loading flag of the mod | `CONFIG.loaded()` and `CONFIG.isLoading()` |
 | `CONFIG.load(X.class)` for each class in a reload command, and a reply at once | `CONFIG.reload(X.class, Y.class)`: one future for the whole load |
-| a file that failed to read is renamed to `.invalid` | the file stays as it is, and `CONFIG.config(X.class).readFailures()` lists it |
+| a file that failed to read is renamed to `.invalid`, and the player gets new default data | the file stays as it is and is never saved over; `CONFIG.config(X.class).readFailures()` lists it; a read of one instance (`CONFIG.get(Player.class, uuid)`) completes with a `ReadFailureException`, and the player gets no data until the file reads |
+| a save of every config at start, or of each file after a read | nothing: Atlantis writes a file at start only if its bytes change |
 | `Concurrency.sync(...)` in `onLogin` for database storage | nothing: `onLogin` runs on the server thread for every storage |
 | a UUID or a list index as the reference to a thing that an admin defines | a `String` ID that `identifier()` returns (see [The shape of the data](TINE_STYLE_GUIDE.md#the-shape-of-the-data)) |
 
@@ -201,7 +202,8 @@ Legacy mods have admin editors with one hand-written page for each kind of field
 | a chat listener that dispatches on field names | `TextPage`, or `ListPage.adds(prompt, parser)` |
 | a list page whose handler looks up the entry by slot | `ListPage` with `.opens`, `.removable()`, `.reorderable()`, `.adds(...)` |
 | a delete button on a plain or a shift click | `ConfirmedButtons.confirmed(...)` or `shiftConfirmed(...)` |
-| a config of page class, slot and node (`PermGates`) | `field.requires(node, fallback)`, `page.requires(node, fallback)` |
+| a config of page class, slot and node (`PermGates`), checked when the page opens | `this.requires(node, fallback)` in the constructor of the first page, `field.requires(node, fallback)` for a part; the kit checks them again at each click, prompt answer and `ListPage.add` |
+| an action that ends later, after a lookup or a wait, and changes data without a check | `if (page.allowsChange(player)) { ... }` before the change |
 | a static map of the last page (`LastEditorUI`) | `EditorHistory.reopen(player)` |
 | a settings page with `i++` slots over two pages | one `SettingsPage` with one `fields.x(...)` line for each setting |
 | a small page of settings that has no class of its own | `SettingsPage.of(title, parent, rows, (page, fields) -> ...)` |
@@ -242,14 +244,19 @@ sub-command a constant node, such as `aquagyms.admin.addgymleader`, through `req
 `TineCommand`. It keeps the old node names, so servers keep their permissions, and it needs no `@DynamicPermissions`
 method.
 
-### Text: `ChatFormatting` to MiniMessage
+### Text: convert text to MiniMessage
 
-`Text` compiles MiniMessage formatting tags in Atlantis 9.3.1 and later. Replace each `ChatFormatting` in code with a
-constant of `Tags` (`de.waterdu.atlantis.util.text.Tags`, Atlantis 9.4.0 and later; see
-[Text](TINE_STYLE_GUIDE.md#7-text)):
+MiniMessage is the one format for text in Atlantis and in every Tine (see [Text](TINE_STYLE_GUIDE.md#7-text)). A port
+converts all text that the mod writes: code, the defaults of lang and config classes, examples, help lines and
+prompts. Nothing of the Tine keeps a legacy `&` or `§` code, `ChatFormatting` or `TextFormatting`. Owners' files are
+not converted: Atlantis still reads their legacy codes, so an old file keeps its look.
+
+**Code.** Replace each `ChatFormatting` (and `TextFormatting` of older Forge code) with a constant of `Tags`
+(`de.waterdu.atlantis.util.text.Tags`, Atlantis 9.4.0 and later):
 
 | Old | Atlantis 9.4 |
 |---|---|
+| `ChatFormatting.X` or `TextFormatting.X`, for each color and style, such as `ChatFormatting.DARK_AQUA` | `Tags.X`, such as `Tags.DARK_AQUA` |
 | `ChatFormatting.AQUA + "Gyms"` | `Tags.AQUA + "Gyms"` |
 | `ChatFormatting.GRAY + " - " + name + ChatFormatting.GRAY + " "` | `Tags.GRAY + " - " + name + Tags.GRAY + " "` |
 | `(open ? ChatFormatting.GREEN : ChatFormatting.RED) + "Open"` | `(open ? Tags.GREEN : Tags.RED) + "Open"` |
@@ -263,11 +270,54 @@ constant of `Tags` (`de.waterdu.atlantis.util.text.Tags`, Atlantis 9.4.0 and lat
 - `ChatFormatting.GRAY` turned off an earlier bold, but `Tags.GRAY` does not. Where the old text relied on this, close
   the style with `Tags.close(Tags.BOLD)` or add `Tags.RESET`, but not at the start of a lore line (see
   [Text](TINE_STYLE_GUIDE.md#7-text)). AquaGyms' `TextHelper.NEWLINE` is `"\n" + Tags.GRAY`.
+
+**Defaults.** Write the default of each lang and config field with tags, as one literal that the owner reads in the
+file (not with `Tags` constants). Each legacy code becomes its tag. This is what Atlantis' reader of legacy codes
+(`TextUtils.colorize`) accepts, in either case, after `&` or `§`:
+
+| Legacy | MiniMessage |
+|---|---|
+| `&0` `&1` `&2` `&3` | `<black>` `<dark_blue>` `<dark_green>` `<dark_aqua>` |
+| `&4` `&5` `&6` `&7` | `<dark_red>` `<dark_purple>` `<gold>` `<gray>` |
+| `&8` `&9` `&a` `&b` | `<dark_gray>` `<blue>` `<green>` `<aqua>` |
+| `&c` `&d` `&e` `&f` | `<red>` `<light_purple>` `<yellow>` `<white>` |
+| `&k` `&l` `&m` `&n` `&o` | `<obfuscated>` `<bold>` `<strikethrough>` `<underlined>` `<italic>` |
+| `&r` | the closing tags of what is open, such as `</bold>`, or `<reset>` (which also ends the tags before it; never at the start of a lore line) |
+| `&&` (a literal `&`) | `&` |
+| `&#FF5555` | `<#ff5555>` |
+| `&#@55FFFF-00AAAA`, with more `-RRGGBB` for more colors | `<gradient:#55ffff:#00aaaa>...</gradient>`, closed where the next code was; with one color, `<#55ffff>` |
+| `&#FF5555[lo]` or `&#@...[lo]`: the codes `k` to `o` in brackets right after a hex or gradient code | the color tag, then `<bold>`, `<italic>` and so on. The brackets also turn each decoration that they do not name off, so add `<!bold>` and the others where the text before set them; `[r]` turns all of them off. |
+| empty brackets `[]` right after a hex or gradient code | nothing: they set no decoration and are not text |
+| `\[` (a literal `[`, which keeps brackets after a hex code as text) | `[` |
+| `&#` without 6 hex digits | the same text: it was never a code |
+
+Traps (each one changes the look if you miss it):
+
+- **A legacy color code turns the decorations off, a tag does not.** `&6&lGold &7plain` is
+  `<gold><bold>Gold</bold> <gray>plain`: close the decoration where the next color code was.
+- **Any code ends a hex or gradient color.** `&#FF5555Red&lBold` shows "Bold" bold without the red: it is
+  `<#ff5555>Red</#ff5555><bold>Bold`.
+- **`&r` and `<reset>`.** `<reset>` ends every tag before it, also a prefix that the text is appended to. Prefer the
+  closing tag of what must end.
+- **A code at the start of a value.** Since Atlantis 9.4.0 a value keeps its look to itself (see
+  [Text](TINE_STYLE_GUIDE.md#7-text)): a value such as `&bMisty` or `<aqua>Misty` no longer colors the text after
+  it. A default that relied on that, such as `&7Leader %leader%!` where the "!" took the color of the leader, needs
+  that color in its own text. The `&7` that ended a value's color before is now only the color of the text after it:
+  keep it as `<gray>`.
+- **Convert a prefix and its messages together.** A prefix is joined to a message as text, so a tag prefix in front
+  of a legacy message, or the reverse, mixes the two forms; AquaGyms converted its messages first and its prefixes
+  last, with the pins below green after each commit.
+
+**Prove that the look did not change.** Before you convert, pin what a client shows for each text, part by part
+(color and each decoration), with realistic values and with values that hold legacy codes, as an owner's file can.
+Atlantis' `TextPinsTest` with its test helper `ShownText`, and AquaGyms' `LangLooksTest` (pins in `lang-looks.txt`,
+its helper `helper/ShownText`), do this. Convert, and run the pins: a changed pin is a changed look. Then guard the
+result: a unit test asserts `TineTesting.legacyCodes(Messages.class)` is empty for each lang and config class, and a
+scan of the string constants of the compiled classes, such as AquaGyms' `LegacyCodesTest`, finds legacy codes in
+code.
 - Atlantis has texts for players in its own lang file: chat prompts, confirmed buttons, page and back buttons, and
   the `help` and `about` of a `TineCommand` (see [Text](TINE_STYLE_GUIDE.md#7-text)). Drop the mod's copy of such a
   text, unless it must look like the other texts of the Tine.
-- The defaults of lang and config fields are text in a file, so they keep their tags and codes as literals. AquaGyms
-  kept the `&` color codes in its config and lang defaults, so existing configs look the same.
 - Delete the mod's own copy of `ChatFormatting`, such as AquaGyms' `helper/ChatFormatting`.
 - Rename the placeholders of the old mod to descriptive names between two `%` (see
   [Text](TINE_STYLE_GUIDE.md#7-text)): the `%p`, `%l` and `%g` of AquaGyms' battle broadcast became `%challenger%`,
@@ -392,12 +442,16 @@ A Tine that was built against Atlantis 9.3 needs these changes for 9.4. The full
 |---|---|
 | a method of Atlantis that returns an `Optional`, such as `ServerUtils.player(uuid)` or `ItemUtils.item(id)` | It returns the value or `null`. Replace `.orElse(null)` with the call, `.isPresent()` with `!= null`, and `.ifPresent(...)` or `.map(...)` with an `if`. |
 | `PlayerReference.getSafely(player)`, `reference.entityDirect()`, `player.safeReference()` | `PlayerReference.find(player)`, `reference.entity()`, `player.reference()` |
-| `%1` and `%2` in lang texts, and `format(key, a, b)` | named placeholders: `format(key, NAME_A.with(a), NAME_B.with(b))` (see [Text](#text-chatformatting-to-minimessage)) |
+| `%1` and `%2` in lang texts, and `format(key, a, b)` | named placeholders: `format(key, NAME_A.with(a), NAME_B.with(b))` (see [Text](#text-convert-text-to-minimessage)) |
 | `Command.PLAYER_PLACEHOLDER` (`%p%`), `DIMENSION_PLACEHOLDER` (`%dim%`), `context.placeholder(key, value)` | `Command.PLAYER` (`%player%`), `Command.DIMENSION` (`%dimension%`), `context.placeholders(NAME.with(value))` |
 | `ArgumentCommand` | `TineCommand` (see [Commands](#commands-atlantiscommand-to-a-tinecommand-tree)) |
 | `AtlantisUI.FUTURE_OPEN`, `Page.CLOSURE_PAGE` | `AtlantisUI.waitingPage`, `dropWaiting`, `isOpenOrWaiting`; `AtlantisUI.close(player)` |
 | `Text.builder()` | `Tags` and string concatenation, such as `Text.of(Tags.RED + "Closed")`; `Tags.hex(rgb)` for a hex color |
 | `Atlantis.ERROR_MESSAGE`, `AtlantisCommand.PREFIX`, `BLUE`, `GRADIENT`, `MESSAGE_A`, `MESSAGE_B`, `MODLIST`, `UPDATE` | the texts of the Tine; Atlantis keeps its own in `config/atlantis/lang.json` (`Atlantis.messages()`) |
+| `CONFIG.get(Player.class, uuid)` gives `null` when the file is broken | it completes with a `ReadFailureException`; make no new data then |
+| `Settings.isUseErrorBin()`, `setUseErrorBin(...)` | removed: stale copies always go to `config/atlantis/bin/`, and a broken file is never moved |
+| a value whose tag or code colors the text after it | a value keeps its look to itself: put that color in the lang text |
+| defaults with `&` codes | defaults with tags (see [Text](#text-convert-text-to-minimessage)) |
 
 ## 5. Forge events to Atlantis events
 
@@ -574,8 +628,9 @@ Rename each field, local variable, parameter and method that has an acronym in u
 [Names](TINE_STYLE_GUIDE.md#names)). AquaGyms renamed about 40 names, such as `hasPermanentNPCs` and `uniqueID`.
 
 - Make a list of the old and new names, and replace them at word boundaries. Then compile.
-- Before you replace a name, search for it in strings. The text `"&eNPC Battle"` contains `eNPC`, and a lang key such
-  as `"permanentNPCs"` must change together with its field.
+- Before you replace a name, search for it in strings. Old text with legacy codes, such as AquaGyms' old
+  `"&eNPC Battle"` (now `"<yellow>NPC Battle"`), contains `eNPC`, and a lang key such as `"permanentNPCs"` must change
+  together with its field.
 - Do not change methods of Atlantis, Minecraft or the Pokémon mod (`getUUID`, `trainerAIs`), or NBT keys.
 - Each renamed field of a config or data class has a new key in the file (see
   [How Gson reads and writes data](TINE_STYLE_GUIDE.md#how-gson-reads-and-writes-data)).
@@ -925,7 +980,11 @@ Atlantis 9.4.0 came from the review and rework of the port: `TineCommand`, `Chat
 - [ ] Removed Pixelmon features (quests, temporary parties) removed, not stubbed.
 - [ ] No `Button.of` or `onButtonClick` override is left.
 - [ ] The admin editor uses the editor kit; no page that edits one field is left.
-- [ ] No `ChatFormatting` is left; the mod's copies of Atlantis helpers are deleted.
+- [ ] No `ChatFormatting` or `TextFormatting` is left; the mod's copies of Atlantis helpers are deleted.
+- [ ] Text is converted to MiniMessage: no legacy code in code or defaults, the look pinned before and after, and
+  `TineTesting.legacyCodes(...)` empty for each lang and config class ([§4](#text-convert-text-to-minimessage)).
+- [ ] The first page of the editor has its gate, and code that changes data later calls `allowsChange(player)`
+  ([§4](#editors-field-pages-to-the-editor-kit)).
 - [ ] Item NBT replaced with data components.
 - [ ] Java cleanup done ([§9](#9-java-cleanup)).
 - [ ] The logic is reviewed for the bugs of [§11](#11-bugs-that-a-port-carries), not only the API moves.

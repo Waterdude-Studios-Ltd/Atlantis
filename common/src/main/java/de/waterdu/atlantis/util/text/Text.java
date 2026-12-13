@@ -26,7 +26,8 @@ import java.util.Collection;
 import java.util.stream.IntStream;
 
 /**
- * Holds a string with color codes and Adventure formatting tags that compiles to a component. This text is mutable: methods such as
+ * Holds a string with MiniMessage formatting tags that compiles to a component. It also reads the legacy codes of an
+ * owner's file or typed text, but code writes tags. This text is mutable: methods such as
  * {@link #append(Object)} change it and return it. {@link Immutable} returns a copy instead. The text is an Adventure
  * {@link ComponentLike}, so Adventure audiences accept it.
  */
