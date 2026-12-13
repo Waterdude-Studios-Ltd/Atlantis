@@ -20,6 +20,7 @@ import de.waterdu.atlantis.mod.proxy.delegate.PokemonDelegate;
 import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.playerdata.AtlantisPlayer;
 import de.waterdu.atlantis.playerdata.UUIDNameCache;
+import de.waterdu.atlantis.ui.api.AtlantisUI;
 import de.waterdu.atlantis.ui.api.Button;
 import de.waterdu.atlantis.ui.api.ButtonCollector;
 import de.waterdu.atlantis.ui.api.Navigation;
@@ -181,6 +182,27 @@ public final class TineTesting {
         return TineTesting.buttons(page, player).stream()
                 .filter(button -> button.isNavigation() && navigation.isInChest(button.index()))
                 .toList();
+    }
+
+    /**
+     * Makes a page wait to open for a test player, as {@code AtlantisUI.open(player, page, true)} does on a server for
+     * a player with a screen open. Then {@code AtlantisUI.waitingPage(player)}, {@code isOpenOrWaiting(...)} and
+     * {@code dropWaiting(...)} find it, so a test checks code that offers or drops a page. The page never opens. A test
+     * that leaves it drops it after the test with {@code AtlantisUI.dropWaiting(player, page -> true)}.
+     *
+     * <pre>{@code
+     * var player = TineTesting.player();
+     * TineTesting.waitToOpen(player, new TeamSelectionUI(challenge));
+     * queue.cancel(player);
+     * assertThat(AtlantisUI.waitingPage(player)).isNull();
+     * }</pre>
+     *
+     * @param player the player, such as a player of {@link #player(String...)}
+     * @param page the page that waits
+     */
+    public static void waitToOpen(PlayerReference player, Page page) {
+        TineTesting.bootstrap();
+        AtlantisUI.waitForTesting(player, page);
     }
 
     /**

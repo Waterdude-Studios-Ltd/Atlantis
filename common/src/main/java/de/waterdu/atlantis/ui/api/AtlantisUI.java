@@ -6,6 +6,7 @@ import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.meta.PageEventPayload;
+import de.waterdu.atlantis.mod.proxy.delegate.ModLoaderDelegate;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.trident.TineOwnership;
 import de.waterdu.atlantis.ui.editor.EditorHistory;
@@ -55,8 +56,7 @@ public final class AtlantisUI {
      * with {@link #open(Player, Page, boolean)}, and {@link #dropWaiting(Player, Predicate)} takes it out together with
      * the buttons that wait with it.
      */
-    @VisibleForTesting
-    static final Map<UUID, Page> FUTURE_OPEN = new ConcurrentHashMap<>();
+    private static final Map<UUID, Page> FUTURE_OPEN = new ConcurrentHashMap<>();
     /**
      * Players whose button presses have no effect. A button press adds the player.
      * The next display update or page open removes the player.
@@ -269,6 +269,26 @@ public final class AtlantisUI {
 
         AtlantisUI.WAITING.computeIfPresent(uuid, (key, waiting) -> waiting.page() == page ? null : waiting);
         return true;
+    }
+
+    /**
+     * Makes a page wait to open for a player in a unit test, for {@code de.waterdu.atlantis.testing.TineTesting}. A
+     * unit test has no {@link ServerPlayer}, so {@link #open(Player, Page, boolean)} cannot make a page wait there. The
+     * page never opens, because no server tick runs.
+     *
+     * @param player the player, such as a test player
+     * @param page the page that waits
+     * @throws IllegalStateException if a server runs
+     */
+    @ApiStatus.Internal
+    @VisibleForTesting
+    public static void waitForTesting(PlayerReference player, Page page) {
+        if (Mods.isDelegatePresent(ModLoaderDelegate.class) && Mods.modLoader().server() != null) {
+            throw new IllegalStateException("A page waits for a test player only in unit tests without a server");
+        }
+
+        AtlantisUI.FUTURE_OPEN.put(player.uuid(), page);
+        AtlantisUI.WAITING.remove(player.uuid());
     }
 
     /**

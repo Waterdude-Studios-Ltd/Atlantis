@@ -1675,6 +1675,7 @@ and `names(page, player)` gives the plain names of `TineTesting.buttons(page, pl
 | `TineTesting.player(nodes...)` | a test player without an operator level: the given nodes, and the nodes whose default is `ALL`. Each test player has a name, such as `Player1`, and Atlantis player data, so `skull()` gives a head with its name and UUID. |
 | `TineTesting.operator(nodes...)` | a test player at operator level 4: the given nodes, and every node whose default is not `NONE` |
 | `TineTesting.buttons(page, player)` | the buttons of a page, as the page builds them for the player |
+| `TineTesting.waitToOpen(player, page)` | makes a page wait to open for a test player, as `AtlantisUI.open(player, page, true)` does on a server, so `waitingPage`, `isOpenOrWaiting` and `dropWaiting` find it. The page never opens. |
 | `TineTesting.navigationInChest(page, player)` | the navigation buttons that a page puts in its chest rows; empty for a page that keeps its navigation below the chest |
 | `TineTesting.pokemon()` | a Pokémon mod for `Mods.pokemon()`, without features: `.supports(features...)`, `.supportsAll()`, `.trainerAIs(...)`, `.bossTiers(...)`, `.battleGimmicks(...)`, `.party(player, pokemon...)`, `.pc(player, pokemon...)`. Each call starts from none, with an empty party and PC for each player. Other methods throw. |
 | `TineTesting.noPokemon()` | no Pokémon mod again: `Mods.pokemon()` throws |

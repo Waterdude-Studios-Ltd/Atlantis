@@ -39,7 +39,7 @@ class WaitingPagesTest {
     void aWaitingPageIsFoundAndDroppedByKind() {
         var player = TineTesting.player();
         var page = new Kind();
-        AtlantisUI.FUTURE_OPEN.put(player.uuid(), page);
+        TineTesting.waitToOpen(player, page);
 
         try {
             assertThat(AtlantisUI.waitingPage(player)).isSameAs(page);
@@ -52,7 +52,7 @@ class WaitingPagesTest {
             assertThat(AtlantisUI.waitingPage(player)).isNull();
             assertThat(AtlantisUI.dropWaiting(player, Kind.class::isInstance)).isFalse();
         } finally {
-            AtlantisUI.FUTURE_OPEN.remove(player.uuid());
+            AtlantisUI.dropWaiting(player, waiting -> true);
         }
     }
 
