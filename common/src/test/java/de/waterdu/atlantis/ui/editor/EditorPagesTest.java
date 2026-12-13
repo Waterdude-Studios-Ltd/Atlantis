@@ -116,6 +116,26 @@ class EditorPagesTest {
     }
 
     /**
+     * Checks that list edits find entries by identity, make new lists, and give {@code null} when nothing can change.
+     */
+    @Test
+    void listEditsActOnTheSameEntry() {
+        var first = new String("a");
+        var equal = new String("a");
+        var last = new String("b");
+        var list = List.of(first, equal, last);
+
+        assertThat(ListEdits.indexOf(list, equal)).isEqualTo(1);
+        assertThat(ListEdits.indexOf(list, new String("a"))).isEqualTo(-1);
+        assertThat(ListEdits.removed(list, equal)).containsExactly("a", "b").first().isSameAs(first);
+        assertThat(ListEdits.removed(list, new String("b"))).isNull();
+        assertThat(ListEdits.moved(list, last, -1)).containsExactly("a", "b", "a");
+        assertThat(ListEdits.moved(list, last, 1)).isNull();
+        assertThat(ListEdits.moved(list, first, -1)).isNull();
+        assertThat(ListEdits.added(list, "c")).containsExactly("a", "a", "b", "c");
+    }
+
+    /**
      * An enum with a constant that has a name of its own.
      */
     private enum Mode {

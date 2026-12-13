@@ -1,0 +1,270 @@
+package de.waterdu.atlantis.ui.editor;
+
+import de.waterdu.atlantis.ui.api.AtlantisUI;
+import de.waterdu.atlantis.ui.api.Button;
+import de.waterdu.atlantis.ui.api.ButtonCollector;
+import de.waterdu.atlantis.ui.api.ChatPrompt;
+import de.waterdu.atlantis.ui.api.Click;
+import de.waterdu.atlantis.ui.api.Page;
+import de.waterdu.atlantis.util.entity.PlayerReference;
+import net.minecraft.world.level.block.Blocks;
+import org.jspecify.annotations.Nullable;
+
+import java.util.List;
+import java.util.function.BiFunction;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Supplier;
+
+/**
+ * Edits a list of entries: add, remove, reorder, and open the editor of an entry. Each entry is a button that the
+ * Tine makes, and the page adds the rules of its clicks to the lore. Each change writes a new list through the
+ * binding and saves. A handler gets the entry, not the slot: the page finds the entry by identity, and if it is gone,
+ * the page only shows the list again.
+ *
+ * <p>Clicks on an entry: a click opens its editor ({@link #opens}), a right click moves it earlier and a shift right
+ * click later ({@link #reorderable}), and a shift click removes it ({@link #removable}). The second click of a double
+ * click does nothing.
+ *
+ * <p>Slots: 0 to 44 the entries, 45 previous page, 47 "Add", 49 "Go Back", 53 next page.
+ *
+ * <pre>{@code
+ * static final ChatPrompt ALIAS = ChatPrompt.builder().message("<gray>Type the alias, or <white>cancel<gray>:").build();
+ *
+ * fields.page("Command Aliases", () -> new ListPage<>("Command Aliases", command.<List<String>>field("aliases"),
+ *         alias -> Button.builder().name("<white>" + TextUtils.escape(alias)).item(Items.PAPER), this)
+ *         .adds(ALIAS, text -> text)
+ *         .removable()
+ *         .reorderable());
+ * }</pre>
+ *
+ * @param <T> the type of the entries
+ */
+public final class ListPage<T> extends EditorPage {
+
+    private static final int PER_PAGE = 45;
+    private static final int ADD_INDEX = 47;
+
+    private final Binding<List<T>> binding;
+    private final Function<? super T, Button.Builder> display;
+    private @Nullable BiFunction<? super T, ? super ListPage<T>, ? extends Page> editor;
+    private @Nullable Consumer<PlayerReference> adder;
+    private boolean removable;
+    private boolean reorderable;
+    private volatile int page;
+
+    /**
+     * Creates a list page.
+     *
+     * @param title the title of the page
+     * @param binding the list
+     * @param display makes the button of an entry, with its name, lore and item. The page sets its index, its page
+     *     and its click actions.
+     * @param parent the page that "Go Back" opens, or {@code null} to close
+     * @throws IllegalArgumentException if the value is not a list
+     */
+    public ListPage(Object title, Binding<List<T>> binding, Function<? super T, Button.Builder> display, @Nullable Page parent) {
+        super(title, parent);
+        this.binding = binding.require(List.class, "list page");
+        this.display = display;
+    }
+
+    /**
+     * Makes a click on an entry open its editor. "Go Back" on the editor returns to the same page of the list.
+     *
+     * @param editor makes the editor of an entry, with the list page as its parent
+     * @return this page
+     */
+    public ListPage<T> opens(BiFunction<? super T, ? super ListPage<T>, ? extends Page> editor) {
+        this.editor = editor;
+        return this;
+    }
+
+    /**
+     * Makes a shift click on an entry remove it.
+     *
+     * @return this page
+     */
+    public ListPage<T> removable() {
+        this.removable = true;
+        return this;
+    }
+
+    /**
+     * Makes a right click on an entry move it one place earlier, and a shift right click one place later.
+     *
+     * @return this page
+     */
+    public ListPage<T> reorderable() {
+        this.reorderable = true;
+        return this;
+    }
+
+    /**
+     * Adds an "Add" button that adds the entry of the supplier at the end.
+     *
+     * @param entry makes the new entry, or gives {@code null} to add nothing
+     * @return this page
+     */
+    public ListPage<T> adds(Supplier<? extends @Nullable T> entry) {
+        return this.onAdd(player -> {
+            var created = entry.get();
+            if (created != null) {
+                this.add(player, created);
+            }
+        });
+    }
+
+    /**
+     * Adds an "Add" button that asks for the new entry in chat. The page closes while the prompt waits, and opens again
+     * after the answer.
+     *
+     * @param prompt the prompt. Its validator refuses text that is not a valid entry.
+     * @param parser makes the entry from the answer, or gives {@code null} to add nothing
+     * @return this page
+     */
+    public ListPage<T> adds(ChatPrompt prompt, Function<String, ? extends @Nullable T> parser) {
+        return this.onAdd(player -> this.ask(player, prompt, text -> {
+            var created = parser.apply(text);
+            if (created != null) {
+                this.binding.set(ListEdits.added(this.current(), created));
+            }
+        }));
+    }
+
+    /**
+     * Adds an "Add" button with an action of your own, for an entry that needs more than one value. Call
+     * {@link #add(PlayerReference, Object)} when the entry is ready.
+     *
+     * @param action runs on the server thread when the player clicks "Add"
+     * @return this page
+     */
+    public ListPage<T> onAdd(Consumer<PlayerReference> action) {
+        this.adder = action;
+        return this;
+    }
+
+    /**
+     * Adds an entry at the end of the list, saves, and shows the page again.
+     *
+     * @param player the player who views the page
+     * @param entry the new entry
+     */
+    public void add(PlayerReference player, T entry) {
+        this.binding.set(ListEdits.added(this.current(), entry));
+        this.refresh(player);
+    }
+
+    /**
+     * Gets the number of rows: 6.
+     *
+     * @return 6
+     */
+    @Override
+    protected int rows() {
+        return 6;
+    }
+
+    /**
+     * Gets the page that the list shows when it opens: the page of the last entry whose editor opened.
+     *
+     * @return the start page
+     */
+    @Override
+    protected int startPage() {
+        return this.page;
+    }
+
+    /**
+     * Adds the entries on pages, the page buttons and the "Add" button.
+     *
+     * @param player the player who views the page
+     * @param buttons the collector that receives the buttons
+     */
+    @Override
+    protected void addPageButtons(PlayerReference player, ButtonCollector buttons) {
+        var pages = EditorButtons.paged(buttons, this.current(), EditorButtons.slots(PER_PAGE), (entry, slot) -> this.entryButton(entry).index(slot));
+        EditorButtons.pageButtons(buttons, pages, 45, 53);
+
+        var adder = this.adder;
+        if (adder != null) {
+            buttons.collect(Button.builder()
+                    .name("<green>Add")
+                    .item(Blocks.LIME_STAINED_GLASS_PANE)
+                    .index(ADD_INDEX)
+                    .sync()
+                    .onClick(click -> !click.rate().isDouble(), click -> adder.accept(click.player()))
+            );
+        }
+    }
+
+    /**
+     * Makes the button of an entry, with the rules of its clicks in the lore and its click actions.
+     *
+     * @param entry the entry
+     * @return the button builder
+     */
+    private Button.Builder entryButton(T entry) {
+        var builder = this.display.apply(entry).sync();
+        var editor = this.editor;
+        if (editor != null) {
+            builder.loreLine("<dark_gray>Click to edit");
+            builder.onClick(click -> ListPage.single(click) && click.button().isLeft() && !click.style().isShift(), click -> {
+                if (ListEdits.indexOf(this.current(), entry) < 0) {
+                    this.refresh(click.player());
+                    return;
+                }
+
+                this.page = click.page();
+                AtlantisUI.open(click.player(), editor.apply(entry, this));
+            });
+        }
+
+        if (this.reorderable) {
+            builder.loreLine("<dark_gray>Right click to move earlier");
+            builder.loreLine("<dark_gray>Shift right click to move later");
+            builder.onClick(click -> ListPage.single(click) && click.button().isRight(), click -> this.write(click.player(), ListEdits.moved(this.current(), entry, click.style().isShift() ? 1 : -1)));
+        }
+
+        if (this.removable) {
+            builder.loreLine("<dark_gray>Shift click to remove");
+            builder.onClick(click -> ListPage.single(click) && click.button().isLeft() && click.style().isShift(), click -> this.write(click.player(), ListEdits.removed(this.current(), entry)));
+        }
+
+        return builder;
+    }
+
+    /**
+     * Writes a changed list, if there is one, and shows the page again.
+     *
+     * @param player the player
+     * @param changed the new list, or {@code null} for no change
+     */
+    private void write(PlayerReference player, @Nullable List<T> changed) {
+        if (changed != null) {
+            this.binding.set(changed);
+        }
+
+        this.refresh(player);
+    }
+
+    /**
+     * Gets the current list.
+     *
+     * @return the list, or an empty list for {@code null}
+     */
+    private List<T> current() {
+        var value = this.binding.get();
+        return value == null ? List.of() : value;
+    }
+
+    /**
+     * Checks that a click is not the second click of a double click.
+     *
+     * @param click the click
+     * @return {@code true} for a single click
+     */
+    private static boolean single(Click click) {
+        return !click.rate().isDouble();
+    }
+}

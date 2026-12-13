@@ -9,6 +9,7 @@ import de.waterdu.atlantis.ui.api.PageOptions;
 import de.waterdu.atlantis.ui.editor.Binding;
 import de.waterdu.atlantis.ui.editor.EditorButtons;
 import de.waterdu.atlantis.ui.editor.EditorFields;
+import de.waterdu.atlantis.ui.editor.ListPage;
 import de.waterdu.atlantis.ui.editor.NumberPage;
 import de.waterdu.atlantis.ui.editor.SettingsPage;
 import de.waterdu.atlantis.ui.editor.SlotPage;
@@ -21,6 +22,8 @@ import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.item.Items;
 import org.jspecify.annotations.Nullable;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -146,6 +149,52 @@ public final class EditorGameTest {
     }
 
     /**
+     * Checks that a list page moves an entry earlier on a right click, removes one on a shift click, and adds one at
+     * the end, with a save for each change.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void aListPageMovesRemovesAndAdds(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var values = new Values();
+        var saves = new AtomicInteger();
+        Binding<List<String>> names = Binding.field(values, "names", saves::incrementAndGet);
+        var page = new ListPage<>("Names", names, name -> Button.builder().name(name).item(Items.PAPER), null)
+                .reorderable()
+                .removable()
+                .adds(() -> "d");
+        AtlantisUI.open(player, page);
+
+        helper.startSequence()
+                .thenWaitUntil(() -> EditorGameTest.unlocked(player))
+                .thenExecute(() -> EditorGameTest.click(player, 1, 1, ClickType.PICKUP))
+                .thenWaitUntil(() -> helper.assertValueEqual(values.names, List.of("b", "a", "c"), "names after a right click"))
+                .thenWaitUntil(() -> helper.assertValueEqual(EditorGameTest.name(player, 0), "b", "first entry"))
+                .thenWaitUntil(() -> EditorGameTest.unlocked(player))
+                .thenExecute(() -> EditorGameTest.click(player, 2, 0, ClickType.QUICK_MOVE))
+                .thenWaitUntil(() -> helper.assertValueEqual(values.names, List.of("b", "a"), "names after a shift click"))
+                .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.container(player).getSlot(2).getItem().isEmpty(), "the removed entry still shows"))
+                .thenWaitUntil(() -> EditorGameTest.unlocked(player))
+                .thenExecute(() -> EditorGameTest.click(player, 47))
+                .thenWaitUntil(() -> helper.assertValueEqual(values.names, List.of("b", "a", "d"), "names after Add"))
+                .thenExecute(() -> helper.assertValueEqual(saves.get(), 3, "saves"))
+                .thenSucceed();
+    }
+
+    /**
+     * Clicks a slot of the open page.
+     *
+     * @param player the player
+     * @param slot the slot
+     * @param button the mouse button: 0 for left, 1 for right
+     * @param type the click type, such as {@link ClickType#QUICK_MOVE} for a shift click
+     */
+    private static void click(ServerPlayer player, int slot, int button, ClickType type) {
+        EditorGameTest.container(player).clicked(slot, button, type, player);
+    }
+
+    /**
      * Clicks a slot of the open page with the left mouse button.
      *
      * @param player the player
@@ -212,6 +261,7 @@ public final class EditorGameTest {
         private int slot;
         private boolean enabled;
         private long delay = 20;
+        private List<String> names = new ArrayList<>(List.of("a", "b", "c"));
     }
 
     /**
