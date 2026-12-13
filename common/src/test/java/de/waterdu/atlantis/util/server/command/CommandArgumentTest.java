@@ -5,6 +5,7 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.suggestion.Suggestion;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
+import de.waterdu.atlantis.util.java.UUIDUtils;
 import net.minecraft.commands.CommandSourceStack;
 import org.junit.jupiter.api.Test;
 
@@ -12,6 +13,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -46,6 +48,22 @@ class CommandArgumentTest {
         assertThat(CommandArgument.key("<gold>Rock Gym")).isEqualTo("rock_gym");
         assertThat(CommandArgument.key("&bWater   Gym")).isEqualTo("water_gym");
         assertThat(CommandArgument.key("Mr. Mime's <bold>Stage")).isEqualTo("mr._mimes_stage");
+    }
+
+    /**
+     * Checks that the player argument reads a UUID with dashes and without them, in any case, as the same player, and
+     * does not read a word of 32 letters that are not hex digits as a UUID.
+     */
+    @Test
+    void aPlayerIsFoundByAUuidWithOrWithoutDashes() {
+        var uuid = UUID.fromString("069a79f4-44e9-4726-a5be-fca90e38aaf5");
+
+        assertThat(CommandArgument.uuid("069a79f4-44e9-4726-a5be-fca90e38aaf5")).isEqualTo(uuid);
+        assertThat(CommandArgument.uuid("069a79f444e94726a5befca90e38aaf5")).isEqualTo(uuid);
+        assertThat(CommandArgument.uuid("069A79F444E94726A5BEFCA90E38AAF5")).isEqualTo(uuid);
+        assertThatThrownBy(() -> UUIDUtils.fromString("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"))
+                .as("not a UUID, so the argument looks for a name")
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     /**

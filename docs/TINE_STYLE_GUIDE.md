@@ -1097,7 +1097,7 @@ final class LeaderCommands extends CommandGroup {
 |---|---|
 | `integer(name, min, max)`, `bool(name)`, `word(name)`, `text(name)` | the Brigadier types. `text` takes the rest of the input. |
 | `player(name, notFound)` | an online player, by name |
-| `playerData(name, CONFIG, Player.class, notFound)` | a future of the player data of a player who can be offline, by name or UUID. Continue with `later`. |
+| `playerData(name, CONFIG, Player.class, notFound)` | a future of the player data of a player who can be offline, by name or UUID (with or without dashes). Continue with `later`. |
 | `named(name, values, notFound)`, `named(name, values, nameOf, notFound)` | one of a list of named values, such as gyms or difficulties. The sender types the key as plain text, without case, with `_` for spaces. |
 
 - **Throw `CommandFailure.of(message)` to stop a handler** with a lang message. Do not nest `if` blocks for each

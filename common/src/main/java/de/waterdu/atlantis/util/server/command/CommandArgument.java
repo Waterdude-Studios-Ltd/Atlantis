@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.util.server.command;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.mojang.brigadier.arguments.ArgumentType;
 import com.mojang.brigadier.arguments.BoolArgumentType;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
@@ -13,6 +14,7 @@ import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import de.waterdu.atlantis.file.AtlantisConfigProxy;
 import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.playerdata.UUIDNameCache;
+import de.waterdu.atlantis.util.java.UUIDUtils;
 import de.waterdu.atlantis.util.server.ServerUtils;
 import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.Util;
@@ -144,7 +146,8 @@ public final class CommandArgument<T> {
     }
 
     /**
-     * Makes an argument of the player data of a player who can be offline, by name or by UUID. It suggests the names
+     * Makes an argument of the player data of a player who can be offline, by name or by UUID, with or without dashes.
+     * It suggests the names
      * of the online players. The value is a future, because the data can need a read from storage: continue with
      * {@link TineCommand#later}, which runs on the server thread. The future fails with a {@link CommandFailure} if no
      * player has the name, or the player has no data.
@@ -319,15 +322,16 @@ public final class CommandArgument<T> {
     }
 
     /**
-     * Finds the UUID of a player from a UUID, the name of an online player, or a name that {@link UUIDNameCache}
-     * knows.
+     * Finds the UUID of a player from a UUID with or without dashes, the name of an online player, or a name that
+     * {@link UUIDNameCache} knows.
      *
      * @param input the typed text
      * @return the UUID, or {@code null} if no player is known by the text
      */
-    private static @Nullable UUID uuid(String input) {
+    @VisibleForTesting
+    static @Nullable UUID uuid(String input) {
         try {
-            return UUID.fromString(input);
+            return UUIDUtils.fromString(input);
         } catch (IllegalArgumentException ignored) {}
 
         var online = CommandArgument.onlinePlayer(input);
