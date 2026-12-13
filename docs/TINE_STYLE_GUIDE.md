@@ -499,13 +499,15 @@ not use Lombok. Write the members by hand.
 ### Names
 
 - Name an accessor after its field, without `get`: `displayIndex()`. For a `boolean`, use `isGym()`. Name a setter
-  `setDisplayIndex(int displayIndex)`.
+  `setLastPayout(long lastPayout)`.
 - Name every other method without `get` too, also a method that calculates a value: `Category.name()`. Keep the name
   of a method that overrides a method of Atlantis, Minecraft or Java, such as `setUUID`.
 - When the name is taken by a final method, pick another name. An enum cannot have `name()` for its display name, so
   AquaGyms' `TypeHelper` has `displayName()`.
-- Write an acronym in the name of a field, local variable, parameter or method as a word: `npcName`, `uniqueId`,
-  `openLastUi`, `hasNpcLeaders`. Constants stay in upper case: `PERMANENT_NPC_ID`.
+- Write an acronym in the name of a field, local variable, parameter or method as a word: `isNpc`, `rawUrl`,
+  `maxPp`, `hasNpcLeaders`. Constants stay in upper case: `PERMANENT_NPC_ID`.
+- Do not give two classes of the Tine the same simple name. With two `Player` classes,
+  `leaders.contains(player)` compiles and is always `false`.
   - Keep the names of methods that you call on Atlantis, Minecraft or a Pokémon mod: `getUUID()`, `trainerAIs()`.
   - Keep text that is stored in the world, such as NBT keys (`"IsGymNPC"`). Entities that exist keep the old key.
   - The article "a" is not an acronym: `isALeaderOnline` and `notAPlayer` stay.
@@ -523,8 +525,8 @@ not use Lombok. Write the members by hand.
 
 ### Records
 
-Use a record for a class that holds values that do not change after construction. AquaGyms has 18 records, such as
-`Badge`, `LastFought`, `QueueData` and most of its event payloads.
+Use a record for a class that holds values that do not change after construction. AquaGyms' records include `Badge`,
+`LastFought`, `QueueData`, `ItemBan` and most of its event payloads.
 
 - A record has value equality. Before you change a class to a record, check `equals`, `remove`, `contains` and map
   keys that used identity.
@@ -556,6 +558,16 @@ public final class Gyms {
 
 - `ExceptionUtils` is in `de.waterdu.atlantis.util.java`. Do not write the `throw` yourself.
 - This includes the `@Tine` class. Atlantis does not make an instance of it.
+
+### Kinds and codes
+
+- **Do not find the kind of an object with a chain of `instanceof`.** Give the common type a method that gives the
+  kind, or a method for each thing that differs. AquaGyms' `Venue.kind()` gives `VenueKind.GYM`, `ELITE_FOUR` or
+  `CHAMPION`, and code switches on it. A new kind then changes one enum, not each chain.
+- **Use an enum, not an `int` or `boolean` code** whose meaning is in a comment.
+- **Give a number that means something a name:** `MenuLayout.HIDDEN` (`-1`) for a hidden slot,
+  `EliteFourStage.CHAMPION` for the stage of the champion.
+- **Calculate milliseconds with `long`:** `hours * 3_600_000L`. With `int`, 597 hours is a negative number.
 
 ### Local variables
 
@@ -590,12 +602,19 @@ Use the constructors of `java.util`: `new ArrayList<>()`, `new HashMap<>()`, `ne
 Your own methods and fields do not use `java.util.Optional`. A value that can be absent is a `@Nullable`
 (`org.jspecify.annotations.Nullable`) return, parameter or field.
 
+A value that is absent is `null`, not a placeholder value such as `Util.NIL_UUID` or `""`. With two values for "absent",
+one check misses the other.
+
 ### Exceptions
 
 - A lambda cannot throw a checked exception. For reflection, use `ReflectionUtils.declaredField(type, name)`,
   `read(field, target)` and `write(field, target, value)`. They throw unchecked exceptions. Move other bodies that
   throw into a private method that catches the exception.
 - An exception of the Tine that callers cannot recover from extends `RuntimeException`.
+- Log an exception with `TridentLogger.error(message, exception)`. Do not call `printStackTrace()`, and do not catch an
+  exception and do nothing. Where a player or an admin waits for the result, also tell them that it failed.
+- Atlantis catches and logs an exception that a listener throws, and the other listeners still run. So a listener
+  needs no `try` only to log. Use `try` where cleanup must run (`finally`), or where you tell a player.
 
 ### Code style
 
