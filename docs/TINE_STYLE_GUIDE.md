@@ -72,12 +72,14 @@ Describe the Tine in `src/main/resources/tine.json`. List `mixins` only if the T
   "version": "${version}",
   "name": "AquaGyms",
   "authors": ["Atlantis Development"],
-  "atlantis": ">=${atlantisVersion}"
+  "atlantis": ">=${atlantisVersion}",
+  "reloadable": true
 }
 ```
 
 The build fills in `${version}` and `${atlantisVersion}`. It fills in nothing else in the jar, so constants in Java
-are literals.
+are literals. `reloadable` lets an admin tear the Tine down and set it up again while the server runs (see
+[Teardown](#teardown) and [Trident hotswapping](TRIDENT_HOTSWAPPING.md)).
 
 Give the jar one `@Tine` class with a `@Tine.Barb` entrypoint:
 
@@ -94,7 +96,14 @@ public final class AquaGyms {
 
     @Tine.Barb
     static void barb() {
-        // Register listeners, commands and placeholders.
+        ...
+        new Events();
+        ...
+        AquaGyms.command = new AquaGymsCommand();
+        AquaGyms.command.register();
+
+        AtlantisPlaceholderProxy.register(AquaGyms.ID, AquaGyms.NAME, new BadgeCount(), ServerPlayer.class);
+        ...
     }
 }
 ```
@@ -224,7 +233,7 @@ on NeoForge. See [§14](#14-testing) to test on NeoForge.
 |---|---|
 | Set-up of the Tine | `@Tine.Barb`. It runs while mods are constructed, after `Mods` is ready. |
 | Set-up that needs other mods | `UEvent.SERVER_STARTING`. On NeoForge it fires before the server object exists, so `server()` is `null`. |
-| Work that needs the configs | `CONFIG.loaded().thenAccept(...)` (see [§4](#loading-and-reloading)), `UEvent.READ_CONFIG` |
+| Work that needs the configs | `CONFIG.loaded().thenAccept(...)` (see [§4](#loading-and-reloading)) |
 | Stop | `UEvent.SERVER_STOPPING` and `UEvent.SERVER_STOPPED` |
 | Commands | `new MyCommand().register()` for a `TineCommand`, or `CommandRegistry.register(dispatcher -> ...)`, from the Barb |
 
@@ -238,8 +247,8 @@ while the Unbarb runs. The state that the Tine keeps itself must go too:
 - **Make state in the Barb, not in static initializers.** A static initializer runs once per class, so a reinit keeps
   the old object. Keep the state in static fields that are not `final`, set them in the Barb, and clear them in the
   Unbarb.
-- **Let Atlantis own threads.** `TineContext.of(ID).executor("AquaGyms", 2)` gives a thread pool that stops on
-  teardown and when the server stopped. `scheduler()` gives tasks that are cancelled on teardown, `thread(...)` a
+- **Let Atlantis own threads.** `TineContext.of(ID).executor("AquaGyms-PokePaste", 1)` gives a thread pool that stops
+  on teardown and when the server stopped. `scheduler()` gives tasks that are cancelled on teardown, `thread(...)` a
   thread that is interrupted, and `onTeardown(action)` any other cleanup.
 - **Clear static maps and queues in the Unbarb.** To keep data across a reload, use `@Tine.Persist` and
   `@Tine.Restore`.
@@ -252,25 +261,36 @@ while the Unbarb runs. The state that the Tine keeps itself must go too:
 ```java
 @Tine.Barb
 static void barb() {
+    Pokepaste.start();
     new Events();
-    AquaGyms.queue = new Queue();
-    new BattleWatcher();
+    var queue = new Queue();
+    AquaGyms.queue = queue;
+    AquaGyms.battleWatcher = new BattleWatcher();
+    ...
 }
 
 @Tine.Unbarb
 static void unbarb() {
-    Mods.pokemon().endBattles(battle -> GymBattles.isActive(battle.id()), BattleEndReason.SERVER_STOP);
-
-    if (AquaGyms.queue != null) {
-        AquaGyms.queue.clear();
+    var watcher = AquaGyms.battleWatcher;
+    if (watcher != null) {
+        AquaGyms.teardownStep("end the gym battles", watcher::endAll);
     }
 
-    GymBattles.clear();
+    var queue = AquaGyms.queue;
+    if (queue != null) {
+        AquaGyms.teardownStep("stop the battle starts and clear the queue", queue::clear);
+    }
+
+    AquaGyms.teardownStep("forget the gym battles", GymBattles::clear);
+    AquaGyms.teardownStep("stop the PokePaste client", Pokepaste::stop);
+    ...
 }
 ```
 
-The end event of each battle reaches AquaGyms' listener, which gives the fee back and teleports the players back.
-`Queue.clear()` stops each battle start in the same way.
+`BattleWatcher.endAll()` calls `Mods.pokemon().endBattles(battle -> GymBattles.isActive(battle.id()),
+BattleEndReason.SERVER_STOP)`. The end event of each battle reaches AquaGyms' listener, which gives the fee back and
+teleports the players back. `Queue.clear()` stops each battle start in the same way. `teardownStep` logs an error of
+one step, so that the next steps still run.
 
 **Configs load after commands are first built.** Commands register while the server is constructed, before
 `onServerStarting` loads the configs. Do not call `CONFIG.get(...)` while commands register, because it forces an
@@ -294,13 +314,13 @@ early read. Use `CONFIG.orElse(Settings.class, new Settings())`, and register ag
 
   ```java
   public static CompletableFuture<@Nullable List<PokemonData>> read(String rawUrl) {
-      var context = TineContext.of(AquaGyms.ID);
-      return CompletableFuture.supplyAsync(() -> Pokepaste.download(rawUrl), task -> context.scheduler().submit(task))
-              .thenApplyAsync(text -> text == null ? null : Pokepaste.sets(rawUrl, text), context.serverExecutor());
+      return Pokepaste.download(rawUrl)
+              .thenApplyAsync(text -> text == null ? null : Pokepaste.sets(rawUrl, text), TineContext.of(AquaGyms.ID).serverExecutor());
   }
   ```
 
-  `download` sets a connect and a read time limit of 10 seconds, and reads at most 1 MB.
+  `download` sends the request with Java's `HttpClient`, which runs on a pool from `TineContext.executor`. It sets a
+  connect and a response time limit of 10 seconds, stops after 30 seconds, and reads at most 1 MB.
 - **The data of an online player can be missing.** `CONFIG.loadedData(Player.class, uuid)` gives `null` until the
   data is in memory. Handle `null`: tell the player that the data loads, and close the page or skip the tick.
 - **A schedule that must last through a restart stores the wall-clock time.** A tick counter starts at 0 again at
@@ -355,11 +375,21 @@ start, and each reload.
 | `CONFIG.readFailures()` | the same, for all configs of the Tine |
 
 ```java
-@Tine.Barb
-static void barb() {
-    CONFIG.loaded().thenAccept(success -> FileHelper.tidyGyms());
-}
+var tidied = AquaGyms.CONFIG.loaded().thenAccept(success -> {
+    if (!queue.isCleared()) {
+        FileHelper.tidyGyms();
+        FileHelper.logReadFailures();
+    }
+});
 ```
+
+AquaGyms' Barb does this. The check of `queue.isCleared()` skips a load that completes after a teardown, so that the
+tidy of a torn-down Tine does not change the files of the next setup.
+
+- **Repair after each load, on the server thread.** `UEvent.READ_CONFIG` fires after each read of a file, on the
+  thread that read it, while the server thread can use the same objects. Repair the configs in `loaded()`, as
+  `FileHelper.tidyGyms()` does. Use `READ_CONFIG` only for the one object that it gives, such as the data of one
+  player.
 
 - **A file that fails to read stays as it is.** Atlantis logs the file and the error, and does not save over the file
   until a read of it is successful.
@@ -404,8 +434,8 @@ Atlantis reads and writes configs and data with Gson, with `FieldNamingPolicy.LO
 - Gson makes an object with the constructor without parameters, then sets the fields that the file has. A class with
   another constructor needs `public Category() {}`, or the field defaults are not set.
 - Gson writes the fields of superclasses too. It does not write `transient` fields. Make back references `transient`,
-  such as the `venue` of a `GymData`. The object that holds the data sets them after each read and each copy:
-  AquaGyms' `READ_CONFIG` listener calls `Facility.attachData()` for each gym and Elite Four. Do not find the holder
+  such as the `venue` of a `GymData`. The object that holds the data sets them after each load and each copy:
+  AquaGyms' `FileHelper.tidyGyms()` calls `Facility.attachData()` for each gym and Elite Four. Do not find the holder
   with a search of `CONFIG.all(...)` when you need it, because the search fails for a holder that left the configs.
 - Gson makes the type that a field declares. Declare a collection that threads share with its concrete type, such as
   `CopyOnWriteArrayList<Leader> leaders`, so that the collection from the file is concurrent too.
@@ -473,9 +503,10 @@ Keep the data that a Tine writes to files small and direct:
     Two instances with different UUIDs cannot use one file. If a second instance gets the ID of another, Atlantis
     logs an error, keeps the file of the first instance, and does not save the second instance until its ID is free.
     If an ID changes, the next save moves the instance to its new file and removes the old file.
-  - **Repair IDs after each read.** A file that an admin wrote by hand can have no ID, an ID that is not valid, or the
-    ID of another instance. In a `UEvent.READ_CONFIG` listener, give each of these a free ID from its name, log it,
-    and save. Until then, AquaGyms' `identifier()` above gives the UUID.
+  - **Repair IDs after each load.** A file that an admin wrote by hand can have no ID, an ID that is not valid, or
+    the ID of another instance. When the load completes (see [Loading and reloading](#loading-and-reloading)), give
+    each of these a free ID from its name, log it, and save. Until then, AquaGyms' `identifier()` above gives the
+    UUID.
 - **Put fields that come in pairs into one class.** AquaGyms' `GymData` has one `Versus` object for player leaders and
   one for NPC leaders. Each holds the rules, the commands and the `BattleStats`. `versus(npc)` replaces each
   `npc ? a : b`.
@@ -522,7 +553,7 @@ Keep the data that a Tine writes to files small and direct:
 A thing that other data refers to, such as a category, a difficulty or a gym, needs rules for its add and its delete:
 
 - **An add makes what depends on it.** When an admin allows a difficulty for a gym, the gym gets its data for that
-  difficulty in the same action. Do the same step after each read. AquaGyms' `Facility.ensureData()` does both.
+  difficulty in the same action. Do the same step after each load. AquaGyms' `Facility.ensureData()` does both.
 - **Hide data, do not delete it.** To hide data, such as the data of a difficulty that a gym no longer allows, leave
   it out where you show it, and keep it stored. Only the delete of the thing that owns the data removes it.
 - **A delete is refused while the thing is in use, and says why.** In use means that a battle runs there, a battle
@@ -533,8 +564,8 @@ A thing that other data refers to, such as a category, a difficulty or a gym, ne
   message and a refund, and remove the references in other data. AquaGyms' `Gyms.release(data)` does this before the
   removal, and `Gyms.dropMissingReferences()` after it.
 - **Keep what players own.** A reward stays when its source is deleted, and shows from its copy (see
-  [The shape of the data](#the-shape-of-the-data)). AquaGyms shows a badge of a deleted gym with the lang prefix
-  `vintageBadgePrefix`.
+  [The shape of the data](#the-shape-of-the-data)). AquaGyms shows a badge of a deleted gym with the lang text
+  `vintageBadge`, `"<gray>Vintage %badge%"`.
 - **Continue after the removal completes.** `CONFIG.remove(...)` gives a future, and `CONFIG.all(...)` can still give
   the instance until it completes. Clean up the references and open the next page in its callback, on the server
   thread.
@@ -726,35 +757,53 @@ hotbar row          navigation bar   [◀]  ...  [Go Back]  ...  [▶]
   item, the client gets the real items back when the page ends, and Atlantis ignores what a creative client sends for
   its inventory until it has the real items again.
 
-A list for players, whose rows come from a config:
+AquaGyms' `BadgesUI` is a list for players, whose rows come from a config:
 
 ```java
 @Override
 public PageOptions options(PlayerReference player) {
+    var own = player.is(this.player);
     return PageOptions.builder()
-            .title(Config.format("gymsTitle"))
-            .rows(Config.menus().rows(Menu.GYMS))
             .inventoryNavigation()
+            .rows(Config.menus().rows(Menu.BADGES))
+            .pageTitle(page -> own
+                    ? Config.format("badgesPage", Placeholders.PAGE.with(page + 1))
+                    : Config.format("badgesPageOf", Placeholders.PLAYER.with(this.player.name()), Placeholders.PAGE.with(page + 1)))
             .build();
 }
 
 @Override
 public void addButtons(PlayerReference player, ButtonCollector buttons) {
-    var navigation = Navigation.of(Config.menus().rows(Menu.GYMS));
-    var pages = EditorButtons.paged(buttons, this.gyms, EditorButtons.slots(navigation.contentSlots()), (gym, slot) -> GymViews.button(gym, slot));
-    EditorButtons.pageButtons(buttons, pages, navigation,
-            () -> Button.builder().name(Config.format("previousPage")).item(Config.menus().item(MenuButton.PREVIOUS_PAGE)),
-            () -> Button.builder().name(Config.format("nextPage")).item(Config.menus().item(MenuButton.NEXT_PAGE))
-    );
-    buttons.collect(Buttons.categories(navigation.bar(3)).navigation().sync().onClick(click -> this.openCategories(player)));
-    buttons.collect(Button.builder()
-            .name(Config.format("back"))
-            .item(Config.menus().item(MenuButton.BACK))
-            .index(navigation.back())
-            .navigation()
-            .sync()
-            .onClick(click -> AtlantisUI.open(player, this.parent))
-    );
+    var gp = Config.loadedPlayer(this.player.uuid());
+    if (gp == null) {
+        MessageUtils.send(Config.negative("playerDataLoading", Placeholders.PLAYER.with(this.player.name())), player);
+        AtlantisUI.close(player);
+        return;
+    }
+
+    var navigation = this.options(player).navigation();
+    var pages = EditorButtons.paged(buttons, gp.badges(), EditorButtons.slots(navigation.contentSlots()), GymViews::button);
+    if (gp.badges().isEmpty()) {
+        buttons.collect(Buttons.noBadges(navigation));
+    }
+
+    Buttons.pageButtons(buttons, pages, navigation);
+    ...
+}
+```
+
+`Buttons.pageButtons` gives the page buttons their names from the lang file (see
+[Lists on more than one page](#lists-on-more-than-one-page)):
+
+```java
+public static void pageButtons(ButtonCollector buttons, int pages, Navigation navigation) {
+    EditorButtons.pageButtons(buttons, pages, navigation, Buttons::previousPage, Buttons::nextPage);
+}
+
+public static Button.Builder previousPage() {
+    return Button.builder()
+            .name(Config.format("prevPage").prepend(Config.menus().colour(MenuButton.PREVIOUS_PAGE)))
+            .item(Config.menus().item(MenuButton.PREVIOUS_PAGE));
 }
 ```
 
@@ -777,7 +826,7 @@ var rules = Button.builder()
         .item(Config.menus().item(MenuButton.RULES))
         .index(size - 6)
         .sync()
-        .onClick(click -> AtlantisUI.open(player, new LeadersUI(this.parent, this.gym, Config.catalogue().nextGymDifficulty(this.difficulty))));
+        .onClick(click -> this.cycleDifficulty(player));
 ```
 
 - A second `lore(...)` removes the lines before it.
@@ -807,9 +856,10 @@ var rules = Button.builder()
 - A destructive button, such as "Delete", needs a confirmation. Use `ConfirmedButtons.confirmed(builder, action)` (a
   second click within three seconds) or `ConfirmedButtons.shiftConfirmed(builder, action)` (a shift click), from
   `de.waterdu.atlantis.ui.api`. Both add the rule to the lore in English. On a page for players, give the texts from
-  the lang file: `confirmed(builder, Config.format("clickTwice"), Config.format("clickAgain"), action)` and
-  `shiftConfirmed(builder, Config.format("shiftClick"), action)`. A `null` lore adds no line. `EditorButtons` has the
-  same methods.
+  the lang file, as AquaGyms does:
+  `confirmed(builder, Config.format("clickTwiceToConfirm"), Config.format("clickAgainToConfirm"), action)` and
+  `shiftConfirmed(builder, Config.format("forfeitE4Lore").prepend(Tags.DARK_GRAY), action)`. A `null` lore adds no
+  line.
 
 ### Live state
 
@@ -827,7 +877,7 @@ leaves the queue, a leader declines, an admin deletes a gym.
   ```java
   var join = Join.queue(player, data, this.balance.get(player));
   buttons.collect(join.button(player, size - 8)
-          .updateTask(LeadersUI.REFRESH_UPDATES, (button, tick, task) -> this.refreshIfChanged(player))
+          .updateTask(GymLeadersUI.REFRESH_UPDATES, (button, tick, task) -> this.refreshIfChanged(player))
           .sync()
           .onClick(click -> this.joinQueue(player))
   );
@@ -881,24 +931,28 @@ AquaGyms' `TeamUI` asks for the URL of a PokePaste:
 
 ```java
 private static final ChatPrompt URL = ChatPrompt.builder()
-        .message(Tags.GRAY + "Type the URL of the PokePaste, or " + Tags.WHITE + "cancel" + Tags.GRAY + ":")
-        .validator(text -> Pokepaste.rawUrl(text) == null ? Tags.RED + "Type the https URL of a PokePaste." : null)
+        .message(Tags.GRAY + "Type the URL of a PokePaste on " + Tags.WHITE + "https://pokepast.es" + Tags.GRAY + ", or " + Tags.WHITE + "cancel" + Tags.GRAY + ":")
+        .validator(text -> Pokepaste.rawUrl(text) == null ? Tags.RED + "Type an https URL of a PokePaste on pokepast.es." : null)
         .build();
 ```
 
-`EditorPage.ask` in Atlantis closes the page, asks, and opens the page again after the answer, or after a cancel or a
+`EditorPage` in Atlantis closes the page, asks, and opens the page again after the answer, or after a cancel or a
 timeout:
 
 ```java
 AtlantisUI.close(entity);
-prompt.ask(entity, answer -> {
+var reloading = prompt.toBuilder().endsOnReload().build();
+Runnable ask = () -> reloading.ask(entity, answer -> {
     onAnswer.accept(answer);
-    AtlantisUI.open(entity, this);
+    if (reopen) {
+        AtlantisUI.open(entity, this);
+    }
 }, reason -> {
     if (reason == ChatPrompt.EndReason.CANCELLED || reason == ChatPrompt.EndReason.TIMED_OUT) {
         AtlantisUI.open(entity, this);
     }
 });
+...
 ```
 
 - The line that answers is not broadcast. The callbacks run on the server thread.
@@ -943,20 +997,24 @@ kit are. Pages and messages for players use lang text (see [§7](#7-text)).
   | `Binding.config(CONFIG, Settings.class)` | a target for the fields of a configuration, found again after a reload. It saves with `CONFIG.save(Settings.class)`. |
   | `target.section("queue")` | a target for the object in a field, with the save step of the target |
   | `target.section(MenuLayout.class, () -> menus().layout(Menu.GYMS))` | a target for an object that a method gives |
-  | `Binding.target(data.fee(), () -> CONFIG.save(gym))` | a target for one object |
+  | `Binding.target(this.gym, this.gym::save)` | a target for one object |
   | `target.field("amount")` | the binding of a field. A wrong name fails when the page builds. |
   | `Binding.of(Integer.class, getter, setter, save)` | a binding from lambdas, for a map entry or a value with a unit |
-  | `binding.onChange(COMMAND::refresh)` | a binding that runs a task after each write |
+  | `binding.onChange(ConfigUI::refreshCommand)` | a binding that runs a task after each write |
 
 - **A `SettingsPage` shows one button for each setting.** A click opens the kit page that edits the setting. "Go Back"
   returns to the same page of the settings, also from a page that a button of your own (`fields.button(...)`) opens
   with the settings as its parent.
 
-  ```java
-  public final class SettingsEditor extends SettingsPage {
+  AquaGyms' `ConfigUI` is the settings page of its configuration. Its targets come from
+  `Binding.config(AquaGyms.CONFIG, Settings.class)`:
 
-      public SettingsEditor(Page parent) {
-          super("Settings", parent);
+  ```java
+  public final class ConfigUI extends SettingsPage {
+      ...
+      public ConfigUI(ConfigTargets targets, @Nullable Page parent) {
+          super("Configuration", parent);
+          this.targets = targets;
       }
 
       @Override
@@ -966,20 +1024,38 @@ kit are. Pages and messages for players use lang text (see [§7](#7-text)).
 
       @Override
       protected void addFields(PlayerReference player, EditorFields fields) {
-          var settings = Binding.config(CONFIG, Settings.class);
-          var battle = settings.section("battle");
-          var aliases = Config.settings().command().aliases().size();
-          fields.group("Battles", (page, group) -> {
-              group.number("Turn Time", battle.field("turnSeconds")).unit("second", "seconds").steps(5, 10, 20).range(5, 300);
-              group.choice("Battle Format", battle.field("format"));
-              group.toggle("Leaders Gain Experience", battle.field("leadersGainExperience")).lore(Tags.DARK_GRAY + "Player leaders only");
-          }).icon(Items.IRON_SWORD);
-          fields.group("Command", (page, group) -> {
-              group.text("Command Name", settings.section("command").<String>field("name").onChange(COMMAND::refresh));
-              group.page("Aliases", () -> new AliasesEditor(page)).value(Tags.WHITE + aliases + (aliases == 1 ? " alias" : " aliases"));
-          }).icon(Items.NAME_TAG);
-          fields.item("Warp Button", settings.field("warpButtonItem"));
-          fields.page("Difficulties", () -> new DifficultiesEditor(this)).requires("example.editor.difficulties", PermissionDefault.GAMEMASTER);
+          for (var section : Section.values()) {
+              ...
+              var group = this.group(section);
+              EditorFields.Field<?> field = group == null ? fields.page(section.title, () -> this.page(section)) : fields.group(section.title, group);
+              field.icon(ConfigUI.icon(section));
+              ...
+          }
+      }
+
+      private @Nullable BiConsumer<SettingsPage, EditorFields> group(Section section) {
+          var settings = this.targets.settings();
+          return switch (section) {
+              case BATTLES -> (page, fields) -> ConfigUI.battles(fields, settings.section("battle"));
+              ...
+              case COMMAND -> (page, fields) -> ConfigUI.command(page, fields, settings.section("playerCommand"));
+              ...
+          };
+      }
+
+      private static void battles(EditorFields fields, Binding.Target battle) {
+          ...
+          fields.number("Turn Time", battle.field("turnSeconds")).unit("s").steps(5, 10, 30).range(0, 600).lore(Tags.DARK_GRAY + "0 = no limit");
+          ...
+          fields.toggle("Leader Experience", battle.field("leadersGainExperience")).lore(Tags.DARK_GRAY + "Player leaders only");
+      }
+
+      private static void command(SettingsPage page, EditorFields fields, Binding.Target command) {
+          Binding<String> name = command.<String>field("name").onChange(ConfigUI::refreshCommand);
+          fields.text("Name", name)
+                  .configure(text -> text.validator(ConfigUI::checkCommandName))
+                  .value(Tags.WHITE + "/" + TextUtils.escape(String.valueOf(name.get())));
+          ...
       }
   }
   ```
@@ -1097,12 +1173,12 @@ error in a constant does not compile, and a typing error in a literal shows as t
   ```
 - **Text that players see comes from the lang file:** messages, page titles, lore, and the texts of confirmed buttons.
   Do not make a sentence from parts in code, such as a possessive. Put the full sentence in one lang text with
-  placeholders: AquaGyms' `viewTeamTitle` is `"%player%'s %facility% Team"`. Editor pages for admins are the one
+  placeholders: AquaGyms' `viewTeamTitle` is `"%leader%'s %facility_kind% Team"`. Editor pages for admins are the one
   exception (see [Editors](#editors)).
 - **Placeholders have names.** A placeholder that the Tine defines, in a lang text, a broadcast or a command from a
   config, is a descriptive name in lower case between two `%` characters, with `_` between words: `%player%`,
-  `%gym%`, `%leader_name%`. Never write a numbered argument, such as `%1`, a single `%` with one letter, such as `%p`,
-  or a sign of your own, such as `@p`. Since 9.4.0 Atlantis does not fill `%1`: it stays text.
+  `%facility%`, `%leader_title%`. Never write a numbered argument, such as `%1`, a single `%` with one letter, such
+  as `%p`, or a sign of your own, such as `@p`. Since 9.4.0 Atlantis does not fill `%1`: it stays text.
   - Use one name for each meaning in the whole Tine: the player is `%player%` in every text and command.
   - Declare each name once, as a `de.waterdu.atlantis.util.text.Placeholder` constant, in one class of the Tine.
     `Placeholder.of(name)` refuses a name that is not lower case letters, digits and `_`. Atlantis' own names are
@@ -1115,8 +1191,8 @@ error in a constant does not compile, and a typing error in a literal shows as t
     `CONFIG.format`, `formatPositive`, `formatNeutral`, `formatNegative`, `Message.get`, `Text.format`,
     `TextUtils.format` and the `Layout` methods.
     ```java
-    // public String viewTeamTitle = "%player%'s %facility% Team";
-    Config.format("viewTeamTitle", Placeholders.PLAYER.with(name), Placeholders.FACILITY.with(parent.facilityName()));
+    // public String viewTeamTitle = "%leader%'s %facility_kind% Team";
+    Config.format("viewTeamTitle", Placeholders.LEADER.with(name), Placeholders.FACILITY_KIND.with(parent.facilityName()));
     ```
   - A value goes in as it is, in one pass: a `Text` as its raw text with its tags, so a formatted lang text can be a
     value; a Minecraft `Component` as its plain text; `null` as `null`. A placeholder in a value is not filled. Escape
@@ -1189,9 +1265,14 @@ public final class AquaGymsCommand extends TineCommand {
                 root,
                 new BadgeCommands(this),
                 new LeaderCommands(this),
-                new TeamCommands(this)
+                new TeamCommands(this),
+                new ProgressCommands(this),
+                new LeaderActions(this),
+                new EditorCommands(this),
+                new InfoCommands(this)
         );
     }
+    ...
 }
 ```
 
@@ -1239,17 +1320,34 @@ final class LeaderCommands extends CommandGroup {
     }
 
     private void add(CommandContext<CommandSourceStack> context, Arguments.VenueLookup lookup) throws CommandSyntaxException {
-        var data = lookup.data(context);
-        var venue = data.venue();
+        var dataId = lookup.data(context).uuid();
         this.later(context, Arguments.PLAYER.get(context), target -> {
+            var data = CommandGroup.data(dataId);
+            var venue = data.venue();
+            ...
             if (!data.addLeader(target)) {
-                throw CommandFailure.of(Config.negative(venue.kind().isEliteFour() ? "alreadyE4Leader" : "alreadyGymLeader", target.name(), venue.facility().name()));
+                throw CommandFailure.of(LeaderCommands.already(target.name(), venue));
             }
+
             this.reply(context, LeaderCommands.added(target.name(), venue));
+            ...
         });
     }
+    ...
+    private static Text already(String name, Venue venue) {
+        var facility = venue.facility().name();
+        return switch (venue.kind()) {
+            case GYM -> Config.negative("alreadyGymLeader", Placeholders.PLAYER.with(name), Placeholders.FACILITY.with(facility));
+            case ELITE_FOUR -> Config.negative("alreadyE4Leader", Placeholders.PLAYER.with(name), Placeholders.FACILITY.with(facility));
+            case CHAMPION -> Config.negative("alreadyChampion", Placeholders.PLAYER.with(name), Placeholders.FACILITY.with(facility));
+        };
+    }
+    ...
 }
 ```
+
+`add` keeps the ID of the gym data, not the object, while it waits for the player data, and finds the gym data again
+in the callback (see [Loading and reloading](#loading-and-reloading)).
 
 | Member | Does |
 |---|---|
@@ -1287,12 +1385,18 @@ final class LeaderCommands extends CommandGroup {
   it reads the selectors, so a player named `@a` stays a name. Do not fill a command with `replace(...)` yourself.
   AquaGyms' `RewardCommand.run(...)`:
   ```java
-  var context = Command.of(this.command).prepareContext().player(player.name());
-  if (facilityName != null) {
-      context.placeholders(Placeholders.FACILITY.with(facilityName));
+  var venue = data == null ? null : data.venue();
+  var facilityName = venue == null ? null : TextUtils.plain(venue.name());
+  if (this.command != null && !this.command.isEmpty()) {
+      Command.of(this.command).prepareContext()
+              .player(player.name())
+              .placeholders(RewardCommand.values(null, facilityName, leader))
+              .execute();
   }
-  context.execute();
   ```
+
+  `values` gives a `Placeholder.Value` only for a value that is not `null`, so a placeholder without a value stays in
+  the command.
 - **Messages get escaped input.** The `notFound` functions get the typed text through `TextUtils.escape`. Escape other
   typed text, such as `text(...)` values, before you show it. `ARG.typed(context)` gives the escaped typed text.
 - **Use only the argument types of Brigadier and Minecraft.** The factories do, and read the value on the server. The
@@ -1350,10 +1454,13 @@ events of Atlantis.
 public final class AquaGymsEvents {
 
     public static final Key<UEvent<AddBadgeEvent>> ADD_BADGE = Key.of(AquaGyms.ID, "event/add_badge");
+    ...
 
     /**
      * Fires the event.
      *
+     * @param event the event
+     * @param <E> the type of the event
      * @return {@code true} if a listener cancelled the event
      */
     @SuppressWarnings("unchecked")
@@ -1361,6 +1468,7 @@ public final class AquaGymsEvents {
         var payload = Mods.modLoader().event((Key<UEvent<E>>) event.type()).emit(event);
         return payload instanceof Cancellable cancellable && cancellable.cancelled();
     }
+    ...
 }
 ```
 
@@ -1514,13 +1622,12 @@ A Tine that starts battles with fees, teleports and NPCs must leave nothing behi
   that listeners still find it:
 
   ```java
-  private void end(GymBattles.Context context, BattleEventPayload.@Nullable End payload) {
+  private void end(GymBattles.Context context, @Nullable Ending ending) {
       var data = context.data();
-      var disqualified = GymBattles.takeDisqualify(context.challenger());
-      var stopped = payload == null || payload.reason() == BattleEndReason.SERVER_STOP;
+      var stopped = ending == null || ending.reason() == BattleEndReason.SERVER_STOP;
       GymResult result = null;
       try {
-          result = payload == null ? null : this.result(context, data, payload, disqualified);
+          result = ending == null ? null : this.result(data, ending);
           this.record(context, data, result);
       } catch (RuntimeException e) {
           TridentLogger.error("Unable to record the end of a gym battle", e);
@@ -1529,6 +1636,9 @@ A Tine that starts battles with fees, teleports and NPCs must leave nothing behi
       }
   }
   ```
+
+  `Ending` holds what the end event said: the reason, the side of the cause and the results. A `null` ending is a
+  battle that ends without an end event, such as at a teardown.
 - **One table gives the outcome.** Map `reason()`, the side of `cause()` and the results to the outcome in one pure
   method with a unit test, such as AquaGyms' `BattleOutcome.of(...)`. Decide each case for each side: a disconnect, a
   death, a flight, a forfeit, the end battle command, and a server stop. Decide the death of an NPC too: if it gives
@@ -1648,8 +1758,8 @@ static void bootstrap() {
 
 @Test
 void aGatedPageBuildsForAPlayerWithTheNode() {
-    var allowed = names(new Gated(), TineTesting.operator());
-    var denied = names(new Gated(), TineTesting.player());
+    var allowed = TineTestingTest.names(new Gated(), TineTesting.operator());
+    var denied = TineTestingTest.names(new Gated(), TineTesting.player());
 
     assertThat(allowed).contains("Amount", "Icon", "Go Back").doesNotContain("No Permission");
     assertThat(denied).containsExactlyInAnyOrder("No Permission", "Go Back");
@@ -1657,17 +1767,20 @@ void aGatedPageBuildsForAPlayerWithTheNode() {
 
 @Test
 void theTestPokemonModGivesTheFeaturesOfTheTest() {
+    assertThatThrownBy(Mods::pokemon).isInstanceOf(IllegalStateException.class);
+
     TineTesting.pokemon().supports(PokemonFeature.BATTLE_AI).trainerAIs("one", "two");
     PokemonDelegate pokemon = Mods.pokemon();
 
     assertThat(pokemon.supports(PokemonFeature.BATTLE_AI)).isTrue();
     assertThat(pokemon.supports(PokemonFeature.BOSS_TIERS)).isFalse();
     assertThat(pokemon.trainerAIs()).containsExactly("one", "two");
+    ...
 }
 ```
 
 These come from Atlantis' `TineTestingTest`. `Gated` is a `SettingsPage` with `requires(...)`, a number and an item,
-and `names(page, player)` gives the plain names of `TineTesting.buttons(page, player)`.
+and `TineTestingTest.names(page, player)` gives the plain names of `TineTesting.buttons(page, player)`.
 
 | Call | Gives |
 |---|---|
@@ -1684,7 +1797,7 @@ and `names(page, player)` gives the plain names of `TineTesting.buttons(page, pl
 | `TineTesting.playerData(player, data)` | gives the data the UUID and the name of the test player and puts it, so `CONFIG.loadedData(Player.class, uuid)` gives it |
 | `TineTesting.beginLoad(modId)` | a load of the configs that the test ends with `complete()` or `fail()`. Until then `CONFIG.isLoading()` gives `true` and `CONFIG.loaded()` is not complete, so a test checks what waits for the files. Call it after `configs(...)`. |
 | `TineTesting.clearConfigs()` | gives each mod of `configs(...)` and `beginLoad(...)` the configs, the ready state and the load state that it had before the first call, also Atlantis. A Tine is then loading again, as before its first load. Call it after each test. |
-| `TineTesting.placeholders(langClass)` | the names of the placeholders of each text of a lang class, by field name, such as `{viewTeamTitle=[player, facility], ...}`. A text without placeholders has an empty set. Needs no `bootstrap()`. |
+| `TineTesting.placeholders(langClass)` | the names of the placeholders of each text of a lang class, by field name, such as `{viewTeamTitle=[leader, facility_kind], ...}`. A text without placeholders has an empty set. Needs no `bootstrap()`. |
 | `TineTesting.oldPlaceholders(langClass)` | the numbered (`%1`) and single-letter (`%p`) placeholders of each text that has one, by field name; empty when every text uses names. Needs no `bootstrap()`. |
 
 | Need | In a test |
@@ -1701,27 +1814,56 @@ the head, and `entity() == null` where the page must know if the player is onlin
 the player. A command that opens the page passes `PlayerReference.get(serverPlayer)`.
 
 **Pages that read the configs of the Tine.** Register the configs in `@BeforeEach`, put the data of the test, and
-build the page:
+build the page. AquaGyms' `PageTests` registers the configs, and `ListPagesTest` builds the badges page:
+
+```java
+public static void setUp() {
+    TineTesting.bootstrap();
+    TineTesting.configs(Settings.class, Catalogue.class, Menus.class, Messages.class, Payouts.class, Gym.class, EliteFour.class, Player.class);
+    TestState.install();
+}
+
+public static void tearDown() {
+    TestState.remove();
+    TineTesting.clearConfigs();
+}
+```
 
 ```java
 @BeforeEach
-void configs() {
-    TineTesting.configs(Settings.class, Catalogue.class, Menus.class, Messages.class, Gym.class, EliteFour.class, Player.class);
+void setUp() {
+    PageTests.setUp();
+    this.viewer = TineTesting.player();
+    PageTests.data(this.viewer);
 }
 
 @AfterEach
-void clearConfigs() {
-    TineTesting.clearConfigs();
+void tearDown() {
+    PageTests.tearDown();
 }
 
 @Test
-void theBadgesPageKeepsItsNavigationBelowTheChest() {
-    var viewer = TineTesting.player();
-    TineTesting.playerData(viewer, new Player());
+void thePageButtonsOfTheBadgesShowOnlyWhereAPageIsAndTakeTheirNamesFromTheLangFile() {
+    var data = PageTests.data(this.viewer);
+    var gym = TineTesting.put(TestFacilities.gym(Config.catalogue()));
+    for (var i = 0; i < 61; i++) {
+        data.badges().add(new Badge(gym.gymData().getFirst(), "Brock", "?"));
+    }
+    PageTests.rows(Menu.BADGES, 6);
+    var messages = new Messages();
+    messages.prevPage = "Back a Page";
+    TineTesting.put(messages);
 
-    assertThat(TineTesting.navigationInChest(new BadgesUI(viewer), viewer)).isEmpty();
+    var buttons = PageTests.check(new BadgesUI(this.viewer), this.viewer);
+    ...
+    assertEquals(List.of(1), previous);
+    assertEquals(List.of(0), next);
 }
 ```
+
+`PageTests.data(player)` is `TineTesting.playerData(player, new Player())`. `PageTests.check(page, player)` builds
+the buttons with `TineTesting.buttons(page, player)` and asserts that `TineTesting.navigationInChest(page, player)`
+is empty, that no two buttons share a slot, and that each button below the chest is at a place of `Navigation`.
 
 The configs use the annotation of each class for the mod and the lang flag, and ignore its storage and storage
 provider. Set up yourself what the Tine makes in its `@Tine.Barb` or at server start, such as a queue or a battle
