@@ -395,7 +395,8 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
      *     runs once.</li>
      * </ul>
      * A draggable page gets {@code onChanged} with {@code closed} set, unless it opens again. The client gets the
-     * real contents of the player inventory again, because the page showed buttons there.
+     * real contents of the player inventory again, because the page showed buttons there, and
+     * {@link CreativeSlotGuard} refuses creative slot packets until the client has them.
      *
      * @param playerIn the player that closes the menu
      */
@@ -410,6 +411,9 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
 
         if (!this.inventory.isDraggable()) {
             player.inventoryMenu.sendAllDataToRemote();
+            if (!player.hasDisconnected() && this.inventory.options().formFactor().hasPlayerInventory()) {
+                CreativeSlotGuard.start(player);
+            }
         }
 
         var reason = player.hasDisconnected() ? CloseReason.FORCED : this.closeReason;

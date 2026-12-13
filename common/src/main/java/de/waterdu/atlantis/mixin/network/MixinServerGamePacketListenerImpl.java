@@ -2,9 +2,11 @@ package de.waterdu.atlantis.mixin.network;
 
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.entity.InteractEntityEventPayload;
+import de.waterdu.atlantis.ui.internal.CreativeSlotGuard;
 import de.waterdu.atlantis.util.network.ActionReader;
 import net.minecraft.network.chat.PlayerChatMessage;
 import net.minecraft.network.protocol.game.ServerboundInteractPacket;
+import net.minecraft.network.protocol.game.ServerboundSetCreativeModeSlotPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.InteractionHand;
@@ -18,7 +20,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
  * Emits CHAT before the server broadcasts a validated message. Emits PLAYER_INTERACT_ENTITY after the interaction
- * passes the range and world border checks, immediately before the server dispatches it to the entity.
+ * passes the range and world border checks, immediately before the server dispatches it to the entity. Ignores the
+ * creative slot packets that {@link CreativeSlotGuard} refuses.
  */
 @Mixin(ServerGamePacketListenerImpl.class)
 public abstract class MixinServerGamePacketListenerImpl {
@@ -67,6 +70,20 @@ public abstract class MixinServerGamePacketListenerImpl {
         packet.dispatch(reader);
 
         if (reader.action() != null && Mods.events().emitInteractEntity(this.player, entity, reader.action(), reader.hand())) {
+            ci.cancel();
+        }
+    }
+
+    /**
+     * Ignores a creative slot packet that the client sent before it got the real items back from a closed Atlantis
+     * page. See {@link CreativeSlotGuard}.
+     *
+     * @param packet the creative slot packet
+     * @param ci the callback info
+     */
+    @Inject(method = "handleSetCreativeModeSlot", at = @At(value = "INVOKE", target = "Lnet/minecraft/network/protocol/PacketUtils;ensureRunningOnSameThread(Lnet/minecraft/network/protocol/Packet;Lnet/minecraft/network/PacketListener;Lnet/minecraft/server/level/ServerLevel;)V", shift = At.Shift.AFTER), cancellable = true)
+    private void atlantis$guardCreativeSlot(ServerboundSetCreativeModeSlotPacket packet, CallbackInfo ci) {
+        if (CreativeSlotGuard.refuses(this.player)) {
             ci.cancel();
         }
     }

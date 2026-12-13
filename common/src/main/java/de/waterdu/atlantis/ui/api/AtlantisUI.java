@@ -14,6 +14,7 @@ import de.waterdu.atlantis.ui.internal.AtlantisContainerMenuInternal;
 import de.waterdu.atlantis.ui.internal.AtlantisInventoryInternal;
 import de.waterdu.atlantis.ui.internal.Buttons;
 import de.waterdu.atlantis.ui.internal.CloseReason;
+import de.waterdu.atlantis.ui.internal.CreativeSlotGuard;
 import de.waterdu.atlantis.ui.internal.InventoryListener;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.concurrency.Concurrency;
@@ -202,8 +203,8 @@ public final class AtlantisUI {
     }
 
     /**
-     * Forgets the UI state of a player that logs out: waiting pages, the lock and the open sequence. The open menu
-     * closes as {@link CloseReason#FORCED}, so it cannot ask to open again.
+     * Forgets the UI state of a player that logs out: waiting pages, the lock, the open sequence and the creative slot
+     * guard. The open menu closes as {@link CloseReason#FORCED}, so it cannot ask to open again.
      *
      * @param player the player that logs out
      */
@@ -213,6 +214,7 @@ public final class AtlantisUI {
         AtlantisUI.WAITING.remove(uuid);
         AtlantisUI.LOCKED.remove(uuid);
         AtlantisUI.OPEN_SEQUENCE.remove(uuid);
+        CreativeSlotGuard.forget(uuid);
 
         if (player.containerMenu instanceof AtlantisContainerMenuInternal menu) {
             menu.setCloseReason(CloseReason.FORCED);
