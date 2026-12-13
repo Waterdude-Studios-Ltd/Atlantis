@@ -10,7 +10,7 @@ import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.item.ConfigurableItemStack;
 import de.waterdu.atlantis.util.text.Tags;
 import de.waterdu.atlantis.util.text.Text;
-import net.minecraft.ChatFormatting;
+import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -25,9 +25,9 @@ public record DecorationPalette(DecorationEditor parent) implements Page {
 
     private static final int ROWS = 6;
     private static final int PER_PAGE = ROWS * 9;
-    private static final Text LORE_A = Text.of(ChatFormatting.GRAY + "Left click to select brush");
-    private static final Text LORE_B = Text.of(ChatFormatting.GRAY + "Right click to pin brush");
-    private static final Text LORE_C = Text.of(ChatFormatting.RED + "Right click to unpin brush");
+    private static final Text LORE_A = Text.of(Tags.GRAY + "Left click to select brush");
+    private static final Text LORE_B = Text.of(Tags.GRAY + "Right click to pin brush");
+    private static final Text LORE_C = Text.of(Tags.RED + "Right click to unpin brush");
 
     /**
      * Gets the options of the palette: six rows, a fixed title and a hidden inventory, whose section holds the
@@ -140,7 +140,7 @@ public record DecorationPalette(DecorationEditor parent) implements Page {
      */
     private void addItemButton(ButtonCollector buttons, Item item, boolean pinned, int page, int slot) {
         var stack = new ItemStack(item);
-        var name = Text.of(ChatFormatting.RESET + "" + ChatFormatting.WHITE + item.getName(stack).getString());
+        var name = Text.of(Tags.WHITE + TextUtils.escape(item.getName(stack).getString()));
         buttons.collect(Button.builder()
                 .item(stack)
                 .name(name)

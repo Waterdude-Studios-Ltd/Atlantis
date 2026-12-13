@@ -179,15 +179,18 @@ class TextPinsTest {
     void theButtonsKeepTheirNamesAndLore() {
         var player = TineTesting.player();
         var brush = Button.builder().item(Items.STONE)
-                .name(Text.of(ChatFormatting.RESET + "" + ChatFormatting.WHITE + "Stone"))
-                .lore(List.of(Text.of(ChatFormatting.GRAY + "Left click to select brush"), Text.of(ChatFormatting.RED + "Right click to unpin brush")))
+                .name(Text.of(Tags.WHITE + TextUtils.escape("Stone")))
+                .lore(List.of(Text.of(Tags.GRAY + "Left click to select brush"), Text.of(Tags.RED + "Right click to unpin brush")))
                 .build();
-        var group = Button.builder().item(Items.STONE).name("&r&fGroup 1, page 1").build();
-        var sprite = Button.builder().item(Items.STONE).name("&eSprite Test").build();
+        var epic = Button.builder().item(Items.ENCHANTED_GOLDEN_APPLE).name(Text.of(Tags.WHITE + "Apple")).build();
+        var group = Button.builder().item(Items.STONE).name(Tags.WHITE + "Group 1, page 1").build();
+        var sprite = Button.builder().item(Items.STONE).name(Tags.YELLOW + "Sprite Test").build();
         var confirmed = ConfirmedButtons.confirmed(Button.builder().item(Items.BARRIER).name("Delete"), click -> {}).build();
         var shift = ConfirmedButtons.shiftConfirmed(Button.builder().item(Items.BARRIER).name("Delete"), click -> {}).build();
 
         assertThat(TextPinsTest.name(brush.display(player))).isEqualTo("white\"Stone\"");
+        assertThat(TextPinsTest.name(epic.display(player))).isEqualTo("white\"Apple\"");
+        assertThat(TextPinsTest.name(Button.builder().item(Items.ENCHANTED_GOLDEN_APPLE).name("Apple").build().display(player))).isEqualTo("light_purple\"Apple\"");
         assertThat(TextPinsTest.lore(brush.display(player))).containsExactly("gray\"Left click to select brush\"", "red\"Right click to unpin brush\"");
         assertThat(TextPinsTest.name(group.display(player))).isEqualTo("white\"Group 1, page 1\"");
         assertThat(TextPinsTest.name(sprite.display(player))).isEqualTo("yellow\"Sprite Test\"");
