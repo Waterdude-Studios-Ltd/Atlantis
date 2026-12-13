@@ -179,30 +179,6 @@ public class Button {
     }
 
     /**
-     * Constructs a new button with legacy options.
-     *
-     * @param name {@link Button#name}
-     * @param lore {@link Button#lore}
-     * @param item {@link Button#item}
-     * @param index {@link Button#index}
-     */
-    protected Button(String name, String lore, ItemStack item, int index) {
-        this.name = Text.of(name);
-        this.lore = new ArrayList<>();
-        if (lore != null) {
-            for (String line : lore.split("\\n")) {
-                this.lore.add(Text.of(line));
-            }
-        }
-
-        this.item = item;
-        this.index = index;
-        this.stackOverride = false;
-        this.hideTooltips = true;
-        this.hasEffect = false;
-    }
-
-    /**
      * Constructs a new button.
      *
      * @param name {@link Button#name}
