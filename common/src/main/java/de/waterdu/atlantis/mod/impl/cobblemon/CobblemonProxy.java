@@ -63,6 +63,7 @@ import de.waterdu.atlantis.mod.impl.util.ShowdownFormat;
 import de.waterdu.atlantis.mod.impl.util.clause.TeamClause;
 import de.waterdu.atlantis.mod.proxy.delegate.PokemonDelegate;
 import de.waterdu.atlantis.mod.proxy.delegate.PokemonFeature;
+import de.waterdu.atlantis.mod.wrapper.pokemon.SpeciesNames;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.BattleSettings;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.TrainerSettings;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.UBattle;
@@ -986,15 +987,39 @@ public class CobblemonProxy implements PokemonDelegate {
     }
 
     /**
-     * Finds a species by name, in the Cobblemon namespace. The name is trimmed, put in lower case, and stripped of
-     * characters that are not valid in a resource path.
+     * Finds a species by name, in the Cobblemon namespace. It tries the name as an identifier (trimmed, in lower case,
+     * without characters that are not valid in a resource path), then its key from {@link SpeciesNames#key(String)} as
+     * an identifier, and then compares the key with the identifier, the name and the translated name of each species.
+     * So each name that the lookup suggests finds its species, such as {@code Mr. Mime}, {@code Ho-Oh},
+     * {@code Nidoran♀} and {@code Farfetch'd}.
      *
      * @param name the name of the species
      * @return the species, or {@code null} if no species has the name
      */
     private @Nullable Species findSpecies(String name) {
         var resource = ResourceLocation.tryBuild(Cobblemon.MODID, name.trim().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_.-]", ""));
-        return resource == null ? null : PokemonSpecies.getByIdentifier(resource);
+        var direct = resource == null ? null : PokemonSpecies.getByIdentifier(resource);
+        if (direct != null) {
+            return direct;
+        }
+
+        var key = SpeciesNames.key(name);
+        if (key.isEmpty()) {
+            return null;
+        }
+
+        var byKey = PokemonSpecies.getByIdentifier(ResourceLocation.fromNamespaceAndPath(Cobblemon.MODID, key));
+        if (byKey != null) {
+            return byKey;
+        }
+
+        for (var species : PokemonSpecies.getSpecies()) {
+            if (SpeciesNames.matches(name, species.getResourceIdentifier().getPath(), species.getName(), species.getTranslatedName().getString())) {
+                return species;
+            }
+        }
+
+        return null;
     }
 
     /**

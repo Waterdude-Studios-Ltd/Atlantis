@@ -1230,6 +1230,9 @@ public final class AquaGymsEvents {
 
 - **Wrappers are views.** Each lookup returns a new wrapper, so do not compare wrappers with `==`. Compare their
   `uuid()`. Pokémon that come from Showdown text get a new UUID each time, so compare their Showdown text.
+- **Find species with `Mods.pokemon().species(name)` and `hasSpecies(name)`.** They take each spelling that a player
+  types or that a list shows (`Mr. Mime`, `mr_mime`, `Nidoran♀`, `Ho-Oh`) on both mods. To compare species names
+  yourself, compare `SpeciesNames.key(name)`.
 - **Store your own types, not the types of the mod.** AquaGyms stores types as its `TypeHelper` enum, and converts
   from `UElementalType.name()`.
 - **Pick defaults for the installed mod.** Config defaults that name items come from the mod that is installed when

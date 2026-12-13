@@ -77,6 +77,7 @@ import de.waterdu.atlantis.mod.proxy.delegate.EconomyDelegate;
 import de.waterdu.atlantis.mod.proxy.delegate.PokemonDelegate;
 import de.waterdu.atlantis.mod.proxy.delegate.PokemonFeature;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEventBus;
+import de.waterdu.atlantis.mod.wrapper.pokemon.SpeciesNames;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.BattleSettings;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.TrainerSettings;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.UBattle;
@@ -348,16 +349,40 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
     }
 
     /**
-     * Gets a Pixelmon species by name.
+     * Gets a Pixelmon species by name. A name that Pixelmon does not know is compared with each species by
+     * {@link SpeciesNames#key(String)}, so names such as {@code Mr. Mime}, {@code Ho-Oh} and {@code Nidoran♀} work.
      *
      * @param name the name of the species
      * @return the species, or MissingNo. if no species has the name
      */
     @Override
     public de.waterdu.atlantis.mod.impl.pixelmon.wrapper.pokemon.pokemon.properties.PixelmonSpecies species(String name) {
+        var species = this.findSpecies(name);
         return new de.waterdu.atlantis.mod.impl.pixelmon.wrapper.pokemon.pokemon.properties.PixelmonSpecies(
-                PixelmonSpecies.fromName(name).orElse(PixelmonSpecies.MISSINGNO.getValueUnsafe())
+                species == null ? PixelmonSpecies.MISSINGNO.getValueUnsafe() : species
         );
+    }
+
+    /**
+     * Finds a species by name: first as Pixelmon finds it, then by the key of its name, its name without symbols and
+     * its translated name.
+     *
+     * @param name the name of the species
+     * @return the species, or {@code null} if no species has the name
+     */
+    private @Nullable Species findSpecies(String name) {
+        var found = PixelmonSpecies.fromName(name).getValue().orElse(null);
+        if (found != null) {
+            return found;
+        }
+
+        for (var species : PixelmonSpecies.getAll()) {
+            if (SpeciesNames.matches(name, species.getName(), species.getStrippedName(), species.getNameTranslation().getString())) {
+                return species;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -416,7 +441,7 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
      */
     @Override
     public boolean hasSpecies(String name) {
-        return PixelmonSpecies.has(name);
+        return this.findSpecies(name) != null;
     }
 
     /**
