@@ -10,9 +10,9 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.storage.loot.LootContext;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParam;
+import org.jspecify.annotations.Nullable;
 
 import java.util.List;
-import java.util.Optional;
 import java.util.function.Consumer;
 
 /**
@@ -44,15 +44,10 @@ public abstract class LootTableEventPayload implements EventPayload, Cancellable
      * Gets an entity parameter of the loot context, if it is a server player.
      *
      * @param parameter the entity parameter, for example {@code LootContextParams.THIS_ENTITY}
-     * @return the player, or an empty optional if the parameter is absent or not a server player
+     * @return the player, or {@code null} if the parameter is absent or not a server player
      */
-    public Optional<ServerPlayer> parameterAsPlayer(LootContextParam<? extends Entity> parameter) {
-        var e = this.lootContext.getParamOrNull(parameter);
-        if (e instanceof ServerPlayer player) {
-            return Optional.of(player);
-        } else {
-            return Optional.empty();
-        }
+    public @Nullable ServerPlayer parameterAsPlayer(LootContextParam<? extends Entity> parameter) {
+        return this.lootContext.getParamOrNull(parameter) instanceof ServerPlayer player ? player : null;
     }
 
     /**
@@ -60,10 +55,10 @@ public abstract class LootTableEventPayload implements EventPayload, Cancellable
      *
      * @param parameter the parameter to get
      * @param <T> the type of the parameter value
-     * @return the value, or an empty optional if the context does not have the parameter
+     * @return the value, or {@code null} if the context does not have the parameter
      */
-    public <T> Optional<T> parameter(LootContextParam<T> parameter) {
-        return Optional.ofNullable(this.lootContext.getParamOrNull(parameter));
+    public <T> @Nullable T parameter(LootContextParam<T> parameter) {
+        return this.lootContext.getParamOrNull(parameter);
     }
 
     /**
