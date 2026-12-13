@@ -841,6 +841,12 @@ Use events first. If you need a mixin:
 Test on each combination that the Tine supports: Fabric + Cobblemon, NeoForge + Pixelmon, NeoForge + Cobblemon. A
 Tine that compiles is not tested.
 
+**Unit tests.** Put JUnit 5 tests in `src/test/java` and run `./gradlew test`. The Tine plugin adds JUnit and gives
+the tests the classpath of the main code: Atlantis and Minecraft. Test logic that needs no server, such as rules,
+parsers and the shape of data. The tests run without mixins, so methods that Atlantis injects into Minecraft classes
+(such as `player.audience()`) do not exist there, and `Mods.pokemon()` has no Pokémon mod. Code that reads registries
+must call `SharedConstants.tryDetectVersion()` and `Bootstrap.bootStrap()` first.
+
 **Fabric + Cobblemon (dev).** With Cobblemon on `modLocalRuntime` (see
 [Dev runtime with a Pokémon mod](#dev-runtime-with-a-pokémon-mod)), run `./gradlew runServer`, wait for `Done`, then
 run `./gradlew runClient`. The client also needs Cobblemon, and the dev runtime gives it.

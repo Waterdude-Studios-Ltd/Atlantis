@@ -119,6 +119,7 @@ class TinePlugin : Plugin<Project> {
             add("modLocalRuntime", "${versions.group}:atlantis-fabric:${versions.atlantisArtifact}")
         }
 
+        TineTests.configure(this)
         configureArtifact(versions, updates)
         configureRuns(loom, versions, hotswap)
         configureUpdates(updates)
