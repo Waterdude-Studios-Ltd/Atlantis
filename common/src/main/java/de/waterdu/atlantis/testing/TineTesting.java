@@ -23,6 +23,7 @@ import de.waterdu.atlantis.playerdata.UUIDNameCache;
 import de.waterdu.atlantis.ui.api.AtlantisUI;
 import de.waterdu.atlantis.ui.api.Button;
 import de.waterdu.atlantis.ui.api.ButtonCollector;
+import de.waterdu.atlantis.ui.api.Click;
 import de.waterdu.atlantis.ui.api.Navigation;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.ui.editor.SettingsPage;
@@ -160,6 +161,102 @@ public final class TineTesting {
         List<Button> buttons = new ArrayList<>();
         page.addButtons(player, ButtonCollector.of(buttons::add));
         return buttons;
+    }
+
+    /**
+     * Takes permission nodes from a test player, whatever their defaults, for example after a page is built, to check
+     * that a change on the page is refused. {@link #allow(PlayerReference, String...)} gives them back.
+     *
+     * <pre>{@code
+     * var admin = TineTesting.operator();
+     * var page = new StartUI();
+     * var toggle = TineTesting.buttons(page, admin).get(2);
+     * TineTesting.deny(admin, StartUI.EDITOR);
+     * assertThat(TineTesting.click(page, admin, toggle)).isFalse();
+     * }</pre>
+     *
+     * @param player a player of {@link #player(String...)} or {@link #operator(String...)}
+     * @param nodes the nodes to take
+     * @throws IllegalArgumentException if the player is not a test player
+     */
+    public static void deny(PlayerReference player, String... nodes) {
+        var permissions = TineTesting.permissions(player);
+        for (var node : nodes) {
+            permissions.nodes().remove(node);
+            permissions.denied().add(node);
+        }
+    }
+
+    /**
+     * Gives permission nodes to a test player, whatever their defaults, and ends a {@link #deny} of them.
+     *
+     * @param player a player of {@link #player(String...)} or {@link #operator(String...)}
+     * @param nodes the nodes to give
+     * @throws IllegalArgumentException if the player is not a test player
+     */
+    public static void allow(PlayerReference player, String... nodes) {
+        var permissions = TineTesting.permissions(player);
+        for (var node : nodes) {
+            permissions.denied().remove(node);
+            permissions.nodes().add(node);
+        }
+    }
+
+    /**
+     * Clicks a button of a page with a single left click, as {@link #click(Page, PlayerReference, Button, Click.Button,
+     * Click.Style)} does.
+     *
+     * @param page the page
+     * @param player the player who clicks
+     * @param button a button that {@link #buttons(Page, PlayerReference)} gave for the page and the player
+     * @return {@code true} if the click reached the button, or {@code false} if the page refused it
+     */
+    public static boolean click(Page page, PlayerReference player, Button button) {
+        return TineTesting.click(page, player, button, Click.Button.LEFT, Click.Style.NORMAL);
+    }
+
+    /**
+     * Clicks a button of a page as a server does: the page checks the click first ({@link Page#acceptsClick}, which
+     * checks the permission gates of an editor page again), then {@link Page#onButtonClick} and the click handlers of
+     * the button run, on the calling thread. The click has no shown buttons ({@link Click#buttons()} is
+     * {@code null}), so a handler that changes the shown page of the click, such as {@link Click#next()}, fails here.
+     *
+     * @param page the page
+     * @param player the player who clicks
+     * @param button a button that {@link #buttons(Page, PlayerReference)} gave for the page and the player
+     * @param mouse the mouse button
+     * @param style the click style, such as {@link Click.Style#SHIFT}
+     * @return {@code true} if the click reached the button, or {@code false} if the page refused it
+     */
+    public static boolean click(Page page, PlayerReference player, Button button, Click.Button mouse, Click.Style style) {
+        TineTesting.bootstrap();
+        if (!page.acceptsClick(player, button)) {
+            return false;
+        }
+
+        var click = new Click(player, null, button.index(), button.page(), button.group(), mouse, style);
+        page.onButtonClick(player, button.index(), click);
+        for (var task : button.onClickTasks()) {
+            task.perform(page, click);
+        }
+
+        return true;
+    }
+
+    /**
+     * Gets the permissions of a test player.
+     *
+     * @param player the player
+     * @return the permissions
+     * @throws IllegalArgumentException if the player is not a test player
+     */
+    private static TestPlayer permissions(PlayerReference player) {
+        var permissions = PLAYERS.get(player.uuid());
+        if (permissions == null) {
+            throw new IllegalArgumentException(player.uuid() + " is not a test player of TineTesting");
+        }
+
+        return permissions;
     }
 
     /**
@@ -506,7 +603,9 @@ public final class TineTesting {
         TineTesting.atlantisData();
         var uuid = UUID.randomUUID();
         var name = "Player" + PLAYER_NUMBER.incrementAndGet();
-        PLAYERS.put(uuid, new TestPlayer(level, Set.of(nodes)));
+        var given = ConcurrentHashMap.<String>newKeySet();
+        given.addAll(List.of(nodes));
+        PLAYERS.put(uuid, new TestPlayer(level, given, ConcurrentHashMap.newKeySet()));
         UUIDNameCache.add(name, uuid);
 
         var data = new AtlantisPlayer();
@@ -645,18 +744,20 @@ public final class TineTesting {
      *
      * @param level the operator level, from 0 to 4
      * @param nodes the nodes that the player has whatever their default
+     * @param denied the nodes that the player does not have whatever their default
      */
-    record TestPlayer(int level, Set<String> nodes) {
+    record TestPlayer(int level, Set<String> nodes, Set<String> denied) {
 
         /**
          * Checks a node.
          *
          * @param node the permission node
          * @param fallback the default of the node
-         * @return {@code true} if the player has the node, or the default allows the level of the player
+         * @return {@code false} if the node is denied, else {@code true} if the player has the node, or the default
+         *     allows the level of the player
          */
         boolean has(String node, PermissionDefault fallback) {
-            return this.nodes.contains(node) || fallback.test(this.level);
+            return !this.denied.contains(node) && (this.nodes.contains(node) || fallback.test(this.level));
         }
     }
 

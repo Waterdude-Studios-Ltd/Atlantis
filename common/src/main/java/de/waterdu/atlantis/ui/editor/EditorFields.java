@@ -635,8 +635,8 @@ public final class EditorFields {
 
         /**
          * Adds a permission gate. A player without the node sees a "No Permission" barrier in the slot of the field,
-         * checked at each build. The page that the field opens gets the same gate. Give the node as a constant, so
-         * that the permission manifest of the Tine lists it.
+         * checked at each build, and each click on the field checks the gate again. The page that the field opens
+         * gets the same gate. Give the node as a constant, so that the permission manifest of the Tine lists it.
          *
          * @param node the permission node
          * @param fallback the default of the node
@@ -674,7 +674,8 @@ public final class EditorFields {
         }
 
         /**
-         * Makes the button of the field.
+         * Makes the button of the field. The page checks the gates of the field and the inherited gates again at each
+         * click on the button ({@link EditorPage#acceptsClick}).
          *
          * @param page the settings page
          * @param player the player who views the page
@@ -690,6 +691,9 @@ public final class EditorFields {
 
             var builder = this.display.make(index, this.shownValue());
             this.changes.forEach(change -> change.accept(builder));
+            List<Map.Entry<String, PermissionDefault>> gates = new ArrayList<>(inherited);
+            gates.addAll(this.gates);
+            page.gate(builder.build(), gates);
             var opener = this.opener;
             if (opener == null) {
                 builder.build().onClickTasks().addFirst(new Button.OnClickTask(click -> page.keepPage(click.page())));

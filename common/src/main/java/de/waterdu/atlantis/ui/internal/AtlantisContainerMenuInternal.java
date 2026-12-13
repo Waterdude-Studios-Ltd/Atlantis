@@ -295,7 +295,8 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
      * Uses the click on the server thread: if the player is not in {@link AtlantisUI#LOCKED} and the button has
      * presses left, it uses a press and locks the player until the next display update. Then, on
      * {@link Atlantis#THREAD_POOL}, it emits {@link UEvent#PRESS_PAGE}, and if no listener cancels it, the page and
-     * the button receive the click. Two clicks in the same tick cannot both pass, and a locked player uses no press.
+     * the button receive the click in one task on the server thread, if {@link Page#acceptsClick} lets it through
+     * there. Two clicks in the same tick cannot both pass, and a locked player uses no press.
      *
      * @param slot the index of the clicked slot
      * @param button the clicked button
@@ -318,10 +319,18 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
         AtlantisUI.LOCKED.add(player.uuid());
         var page = this.inventory.page();
         Atlantis.THREAD_POOL.submit(() -> {
-            if (!Mods.modLoader().event(UEvent.PRESS_PAGE).emit(new PageEventPayload.Press(player, page, button, click)).cancelled()) {
-                Concurrency.sync(() -> page.onButtonClick(player, slot, click));
-                button.performOnClick(button.isAsync(), page, click);
+            if (Mods.modLoader().event(UEvent.PRESS_PAGE).emit(new PageEventPayload.Press(player, page, button, click)).cancelled()) {
+                return;
             }
+
+            Concurrency.sync(() -> {
+                if (!page.acceptsClick(player, button)) {
+                    return;
+                }
+
+                page.onButtonClick(player, slot, click);
+                button.performOnClick(button.isAsync(), page, click);
+            });
         });
     }
 

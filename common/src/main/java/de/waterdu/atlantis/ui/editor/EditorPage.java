@@ -1,20 +1,26 @@
 package de.waterdu.atlantis.ui.editor;
 
+import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.trident.TineOwnership;
 import de.waterdu.atlantis.ui.api.AtlantisUI;
+import de.waterdu.atlantis.ui.api.Button;
 import de.waterdu.atlantis.ui.api.ButtonCollector;
 import de.waterdu.atlantis.ui.api.ChatPrompt;
 import de.waterdu.atlantis.ui.api.Navigation;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.ui.api.PageOptions;
+import de.waterdu.atlantis.ui.internal.AtlantisContainerMenuInternal;
 import de.waterdu.atlantis.util.concurrency.Concurrency;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.text.Tags;
 import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 
@@ -33,8 +39,25 @@ import java.util.function.Consumer;
  *     <li>The page belongs to the Tine that makes it, or else to the Tine of its parent. A teardown of that Tine
  *     closes it.</li>
  *     <li>A click outside the screen keeps the page in {@link EditorHistory} and closes it.</li>
- *     <li>{@link #requires} adds a permission gate, which the page and its child pages check at each build.</li>
+ *     <li>{@link #requires} adds a permission gate, which the page and its child pages check at each build and again
+ *     at each change: each click on a button of the page ({@link #acceptsClick}), each answer to a chat prompt of the
+ *     page ({@link #ask}), and each change that the page makes later ({@link #allowsChange}). A refused change changes
+ *     nothing: the player gets one message, and the page goes back to the first page above it that the player may
+ *     still see, or closes.</li>
  * </ul>
+ *
+ * <p>Gate the first page of an editor in its constructor. Each page below it gives that page, or a page under it, as
+ * its parent, so the gate covers the whole editor:
+ *
+ * <pre>{@code
+ * public StartUI() {
+ *     super("AquaGyms", null);
+ *     this.requires("aquagyms.admin.editor", PermissionDefault.GAMEMASTER);
+ * }
+ * }</pre>
+ *
+ * A page without a gate is open to every player who can open it. Use that only for a page that is meant to be open to
+ * all.
  */
 public abstract class EditorPage implements Page {
 
@@ -42,6 +65,7 @@ public abstract class EditorPage implements Page {
     private final @Nullable Page parent;
     private final @Nullable String owner;
     private final List<Gate> gates = new CopyOnWriteArrayList<>();
+    private final Map<Button, List<Gate>> buttonGates = Collections.synchronizedMap(new WeakHashMap<>());
 
     /**
      * Creates a page.
@@ -183,8 +207,9 @@ public abstract class EditorPage implements Page {
 
     /**
      * Adds a permission gate. The page checks it each time it builds, so a page that opens again, for example from
-     * {@link EditorHistory}, checks it again. The pages that have this page as their parent check it too. Give the
-     * node as a constant, so that the permission manifest of the Tine lists it.
+     * {@link EditorHistory}, checks it again, and again at each change (see {@link EditorPage}). The pages that have
+     * this page as their parent check it too. Give the node as a constant, so that the permission manifest of the Tine
+     * lists it.
      *
      * @param node the permission node
      * @param fallback the default of the node
@@ -202,13 +227,100 @@ public abstract class EditorPage implements Page {
      * @return {@code true} if the player passes every gate
      */
     public final boolean isAllowed(PlayerReference player) {
-        for (var gate : this.gates) {
-            if (!player.permission(gate.node(), gate.fallback())) {
-                return false;
-            }
+        return Gate.passes(player, this.gates) && (!(this.parent instanceof EditorPage editor) || editor.isAllowed(player));
+    }
+
+    /**
+     * Checks the gates of the page again before a click reaches the page and its button. A click on a button of a
+     * field with gates of its own ({@link EditorFields.Field#requires}) checks those gates too. On a refusal, nothing
+     * changes and the player gets one message: without a gate of the page, the page goes back to the first page above
+     * it that the player may still see, or closes; without a gate of the field, the page shows again, with a barrier in
+     * the field. A click on a navigation button, such as "Go Back", gives no message. A click outside the screen always
+     * goes through, because it only keeps the page.
+     *
+     * @param player the player who clicked
+     * @param button the clicked button
+     * @return {@code true} if the player passes every gate
+     */
+    @Override
+    public final boolean acceptsClick(PlayerReference player, Button button) {
+        if (button.index() == AtlantisContainerMenuInternal.OUTSIDE_SCREEN_INDEX) {
+            return true;
         }
 
-        return !(this.parent instanceof EditorPage editor) || editor.isAllowed(player);
+        if (!this.isAllowed(player)) {
+            this.refuse(player, !button.isNavigation());
+            return false;
+        }
+
+        var gates = this.buttonGates.get(button);
+        if (gates != null && !Gate.passes(player, gates)) {
+            player.send(Atlantis.messages().noPermissionToChange);
+            this.refresh(player);
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * Checks the gates of the page again before a change that does not come from a click on the page, such as the
+     * answer to a chat prompt or the last step of an add that takes more than one step. The kit calls it for its own
+     * changes. Call it in code of the Tine that changes something later on behalf of the player. On a refusal, the
+     * player gets one message and the page goes back to the first page above it that the player may still see, or
+     * closes.
+     *
+     * <pre>{@code
+     * Profiles.lookUp(name).thenAccept(uuid -> Concurrency.sync(() -> {
+     *     if (page.allowsChange(player)) {
+     *         data.addLeader(uuid);
+     *         page.refresh(player);
+     *     }
+     * }));
+     * }</pre>
+     *
+     * @param player the player who makes the change
+     * @return {@code true} if the player passes every gate, so that the change may go on
+     */
+    public final boolean allowsChange(PlayerReference player) {
+        if (this.isAllowed(player)) {
+            return true;
+        }
+
+        this.refuse(player, true);
+        return false;
+    }
+
+    /**
+     * Gives a button of the page gates of its own, which {@link #acceptsClick} checks at each click.
+     *
+     * @param button the button
+     * @param gates the permission nodes and their defaults
+     */
+    final void gate(Button button, List<Map.Entry<String, PermissionDefault>> gates) {
+        if (!gates.isEmpty()) {
+            this.buttonGates.put(button, gates.stream().map(gate -> new Gate(gate.getKey(), gate.getValue())).toList());
+        }
+    }
+
+    /**
+     * Refuses a change: tells the player, then opens the first page above this page that the player may still see, or
+     * closes the page if there is none.
+     *
+     * @param player the player
+     * @param tell {@code true} to send the message
+     */
+    private void refuse(PlayerReference player, boolean tell) {
+        if (tell) {
+            player.send(Atlantis.messages().noPermissionToChange);
+        }
+
+        var target = this.parent;
+        while (target instanceof EditorPage editor && !editor.isAllowed(player)) {
+            target = editor.parent();
+        }
+
+        AtlantisUI.open(player, target);
     }
 
     /**
@@ -268,8 +380,9 @@ public abstract class EditorPage implements Page {
     }
 
     /**
-     * Closes the page, asks the player in chat, and opens the page again after the answer. If the player cancels or
-     * the time runs out, the page opens again without a change. If another page opens, another prompt asks, the player
+     * Closes the page, asks the player in chat, and opens the page again after the answer. The answer is used only if
+     * the player still passes the gates of the page ({@link #allowsChange}). If the player cancels or the time runs
+     * out, the page opens again without a change. If another page opens, another prompt asks, the player
      * logs out, or a config of the Tine is read again, the page does not open again. The prompt belongs to the Tine
      * that owns the page. Code outside the page can call it too, for example the "Add" action of a {@link ListPage}.
      *
@@ -315,6 +428,10 @@ public abstract class EditorPage implements Page {
         AtlantisUI.close(entity);
         var reloading = prompt.toBuilder().endsOnReload().build();
         Runnable ask = () -> reloading.ask(entity, answer -> {
+            if (!this.allowsChange(player)) {
+                return;
+            }
+
             onAnswer.accept(answer);
             if (reopen) {
                 AtlantisUI.open(entity, this);
@@ -351,10 +468,28 @@ public abstract class EditorPage implements Page {
     }
 
     /**
-     * A permission gate of a page.
+     * A permission gate of a page or of a button.
      *
      * @param node the permission node
      * @param fallback the default of the node
      */
-    private record Gate(String node, PermissionDefault fallback) {}
+    private record Gate(String node, PermissionDefault fallback) {
+
+        /**
+         * Checks the gates for a player.
+         *
+         * @param player the player
+         * @param gates the gates
+         * @return {@code true} if the player passes every gate
+         */
+        static boolean passes(PlayerReference player, List<Gate> gates) {
+            for (var gate : gates) {
+                if (!player.permission(gate.node(), gate.fallback())) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+    }
 }

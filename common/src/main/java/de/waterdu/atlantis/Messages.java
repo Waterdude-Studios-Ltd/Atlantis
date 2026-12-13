@@ -49,6 +49,7 @@ public final class Messages implements Configuration {
     public String previousPage = "<blue>Previous Page";
     public String nextPage = "<blue>Next Page";
     public String goBack = "<blue>Go Back";
+    public String noPermissionToChange = "<red>You do not have permission to change this!";
 
     public String waitToEnterLevel = "<red>Please wait a moment before you enter this level!";
     public String levelRemoved = "The level you were in was removed. Join again to continue at the spawn.";

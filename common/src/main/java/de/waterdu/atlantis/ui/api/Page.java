@@ -58,6 +58,21 @@ public interface Page {
     default void onButtonClick(PlayerReference player, int index, Click click) {}
 
     /**
+     * Checks if a click may reach the page and its button. Atlantis asks it on the server thread for each click on a
+     * button, at the moment of the click and before {@link #onButtonClick} and the click handlers of the button run.
+     * The editor pages ({@code EditorPage}) check their permission gates here, so a player who lost a permission
+     * after the page opened cannot change anything. A page that refuses the click tells the player and can close or
+     * change the page.
+     *
+     * @param player the user who clicked
+     * @param button the clicked button
+     * @return {@code true} to let the click through. The default is {@code true}.
+     */
+    default boolean acceptsClick(PlayerReference player, Button button) {
+        return true;
+    }
+
+    /**
      * Called each tick.
      *
      * @param tick the tick this call represents

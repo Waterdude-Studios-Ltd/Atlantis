@@ -47,6 +47,7 @@ public final class EditorGameTest {
 
     private static final String BATCH = "atlantis_editor";
     private static final int TIMEOUT = 200000;
+    private static final String GATE = "atlantis.test.editor.gate";
     private static final Navigation ONE_ROW = Navigation.of(1);
     private static final Navigation SIX_ROWS = Navigation.of(6);
 
@@ -457,6 +458,86 @@ public final class EditorGameTest {
                 .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.page(player) == settings, "the settings did not open"))
                 .thenWaitUntil(() -> helper.assertValueEqual(EditorGameTest.name(player, 0), "No Permission", "barrier of the field"))
                 .thenSucceed();
+    }
+
+    /**
+     * Checks that a click on a gated page is refused after the player loses the permission while the page is open: the
+     * value stays, nothing is saved, the player gets the message, and the page closes, because no page above it is
+     * left.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void aClickIsRefusedAfterThePermissionIsTaken(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        GameTestPlayers.op(player);
+        var values = new Values();
+        var saves = new AtomicInteger();
+        var page = new NumberPage<>("Amount", Binding.<Integer>field(values, "amount", saves::incrementAndGet), null);
+        page.requires(GATE, PermissionDefault.GAMEMASTER);
+        AtlantisUI.open(player, page);
+
+        helper.startSequence()
+                .thenWaitUntil(() -> EditorGameTest.unlocked(player))
+                .thenExecute(() -> {
+                    helper.assertValueEqual(EditorGameTest.name(player, 5), "+1", "step with the permission");
+                    GameTestPlayers.deop(player);
+                    GameTestConnections.sent(player);
+                    EditorGameTest.click(player, 5);
+                })
+                .thenWaitUntil(() -> EditorGameTest.assertRefusal(helper, player))
+                .thenWaitUntil(() -> helper.assertTrue(AtlantisUI.currentContainer(player) == null, "the page did not close"))
+                .thenExecute(() -> {
+                    helper.assertValueEqual(values.amount, 3, "value after the refused step");
+                    helper.assertValueEqual(saves.get(), 0, "saves");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Checks that the answer to the prompt of a gated page is refused if the player loses the permission while the
+     * prompt waits: the value stays and nothing is saved.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void aPromptAnswerIsRefusedAfterThePermissionIsTaken(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        GameTestPlayers.op(player);
+        var values = new Values();
+        var saves = new AtomicInteger();
+        var page = new NumberPage<>("Amount", Binding.<Integer>field(values, "amount", saves::incrementAndGet), null);
+        page.requires(GATE, PermissionDefault.GAMEMASTER);
+        AtlantisUI.open(player, page);
+
+        helper.startSequence()
+                .thenWaitUntil(() -> EditorGameTest.unlocked(player))
+                .thenExecute(() -> EditorGameTest.click(player, 4))
+                .thenWaitUntil(() -> helper.assertTrue(ChatPrompt.isWaiting(player.getUUID()), "the prompt does not wait"))
+                .thenExecute(() -> {
+                    GameTestPlayers.deop(player);
+                    GameTestConnections.sent(player);
+                    ChatPrompt.answer(player.getUUID(), "6");
+                })
+                .thenWaitUntil(() -> EditorGameTest.assertRefusal(helper, player))
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    helper.assertValueEqual(values.amount, 3, "value after the refused answer");
+                    helper.assertValueEqual(saves.get(), 0, "saves");
+                    helper.assertTrue(AtlantisUI.currentContainer(player) == null, "a page opened after the refusal");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Checks that the player got the message of a refused change.
+     *
+     * @param helper the GameTest helper
+     * @param player the player
+     */
+    private static void assertRefusal(GameTestHelper helper, ServerPlayer player) {
+        helper.assertTrue(GameTestConnections.sent(player).stream()
+                .anyMatch(packet -> packet instanceof ClientboundSystemChatPacket chat && chat.content().getString().equals("You do not have permission to change this!")), "no refusal message");
     }
 
     /**

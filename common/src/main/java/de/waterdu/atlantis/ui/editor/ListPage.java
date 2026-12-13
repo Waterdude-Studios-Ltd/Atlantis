@@ -198,12 +198,17 @@ public final class ListPage<T> extends EditorPage {
     }
 
     /**
-     * Adds an entry at the end of the list, saves, and shows the page again.
+     * Adds an entry at the end of the list, saves, and shows the page again. It checks the gates of the page first
+     * ({@link #allowsChange}), so an add that ends after the player lost a permission changes nothing.
      *
      * @param player the player who views the page
      * @param entry the new entry
      */
     public void add(PlayerReference player, T entry) {
+        if (!this.allowsChange(player)) {
+            return;
+        }
+
         this.binding.set(ListEdits.added(this.current(), entry));
         this.refresh(player);
     }
