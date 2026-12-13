@@ -160,6 +160,10 @@ Mark each config class with `@FileBackedObject(mod = ..., path = ...)`. Get conf
 
 - Data classes override `uuid()` and `identifier()`. Player data overrides `NamedData.name()`: the default returns the
   UUID.
+- With database storage, a data class can change after its table exists. When the table opens, Atlantis adds the
+  columns of new fields, lets a column hold `NULL` when its field has `notNull = false`, lets a column that no field
+  uses hold `NULL` (it keeps the column and its data), and drops a unique index whose field no longer has
+  `uniqueKey`. It logs each change. It does not change the type of a column or drop a column.
 - For the Atlantis record of a player, use `AtlantisData.get(uuid)`. For the head of a player, use
   `AtlantisData.headItem(uuid)`.
 - The economy is optional and asynchronous. `Mods.economy()` throws if there is no economy (for example, Cobblemon

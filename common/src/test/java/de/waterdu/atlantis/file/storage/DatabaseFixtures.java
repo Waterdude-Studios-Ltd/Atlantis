@@ -4,6 +4,7 @@ import de.waterdu.atlantis.file.DatabaseEncoders.Defaults;
 import de.waterdu.atlantis.file.DatabaseSerializable;
 import de.waterdu.atlantis.file.datatypes.Data;
 import de.waterdu.atlantis.file.datatypes.NamedData;
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -177,6 +178,52 @@ final class DatabaseFixtures {
          * Creates a record with a random UUID and an empty name.
          */
         public NullableRecord() {}
+    }
+
+    /**
+     * A later version of {@link Record}: the name is no longer unique, the level can be {@code null}, and the other
+     * fields are gone.
+     */
+    public static class ShrunkRecord implements NamedData {
+
+        @DatabaseSerializable(type = Defaults.VARCHAR_UUID, encoder = Defaults.UUID, primaryKey = true)
+        private UUID uuid = UUID.randomUUID();
+
+        @DatabaseSerializable(type = Defaults.VARCHAR_USERNAME, encoder = Defaults.STRING)
+        private String name = "";
+
+        @DatabaseSerializable(type = Defaults.INT, encoder = Defaults.INT, notNull = false)
+        public @Nullable Integer level = null;
+
+        /**
+         * Creates a record with a random UUID and an empty name.
+         */
+        public ShrunkRecord() {}
+
+        @Override
+        public UUID uuid() {
+            return this.uuid;
+        }
+
+        @Override
+        public void setUUID(UUID uuid) {
+            this.uuid = uuid;
+        }
+
+        @Override
+        public String identifier() {
+            return this.uuid.toString();
+        }
+
+        @Override
+        public String name() {
+            return this.name;
+        }
+
+        @Override
+        public void setName(String name) {
+            this.name = name;
+        }
     }
 
     /**

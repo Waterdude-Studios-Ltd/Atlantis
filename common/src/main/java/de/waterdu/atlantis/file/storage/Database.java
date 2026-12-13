@@ -31,7 +31,9 @@ import java.sql.Statement;
 import java.sql.Types;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -232,7 +234,7 @@ public class Database implements Storage {
                 throw e;
             }
 
-            this.addMissingColumns(config, connection);
+            this.reconcileTable(config, connection);
             this.requireUniqueUuid(config, connection);
         }
     }
@@ -274,28 +276,69 @@ public class Database implements Storage {
     }
 
     /**
-     * Adds a column for each field of the schema that the table does not have yet, for example after a new field is
-     * added to the data class. Existing columns do not change. The new columns can hold {@code NULL}, so that the
-     * rows that exist get a value. Such a value reads as the default value of the field.
+     * Makes the table fit the data class, so that a class can change after its table exists:
+     * <ul>
+     *     <li>Adds a column for each field of the schema that the table does not have yet. The new columns can hold
+     *     {@code NULL}, so that the rows that exist get a value. Such a value reads as the default value of the
+     *     field.</li>
+     *     <li>Lets a column hold {@code NULL} when its field has {@code notNull = false} now.</li>
+     *     <li>Keeps a column that no field uses, but lets it hold {@code NULL} if it has no default, so that inserts
+     *     without it work.</li>
+     *     <li>Drops a unique index on one column whose field no longer has {@code uniqueKey}, or which no field uses.
+     *     The index on {@code uuid}, the primary key and indexes on more than one column stay.</li>
+     * </ul>
+     * Each change is logged. A change that fails is logged, and the other changes still run.
      *
      * @param config the config that uses this storage
      * @param connection the connection to use
      * @param <T> the configuration type
      * @throws SQLException if the columns cannot be read or added
      */
-    private <T extends Configuration> void addMissingColumns(Config<T> config, Connection connection) throws SQLException {
-        var existing = new HashSet<String>();
-        var nullable = new HashSet<String>();
-        try (var stmt = this.prepareStatement(connection, Queries.SELECT_COLUMNS, List.of(this.queries.database, this.queries.table))) {
+    private <T extends Configuration> void reconcileTable(Config<T> config, Connection connection) throws SQLException {
+        var columns = new ArrayList<Column>();
+        try (var stmt = this.prepareStatement(connection, Queries.SELECT_COLUMN_DETAILS, List.of(this.queries.database, this.queries.table))) {
             try (var rs = stmt.executeQuery()) {
                 while (rs.next()) {
-                    var name = rs.getString(1).toLowerCase();
-                    existing.add(name);
-
-                    if ("YES".equalsIgnoreCase(rs.getString(2))) {
-                        nullable.add(name);
-                    }
+                    columns.add(new Column(rs.getString(1).toLowerCase(), "YES".equalsIgnoreCase(rs.getString(2)), rs.getString(3), "PRI".equalsIgnoreCase(rs.getString(4)), rs.getBoolean(5)));
                 }
+            }
+        }
+
+        var uniqueIndexes = new LinkedHashMap<String, List<String>>();
+        try (var stmt = this.prepareStatement(connection, Queries.SELECT_UNIQUE_INDEXES, List.of(this.queries.database, this.queries.table))) {
+            try (var rs = stmt.executeQuery()) {
+                while (rs.next()) {
+                    uniqueIndexes.computeIfAbsent(rs.getString(1), name -> new ArrayList<>()).add(rs.getString(2).toLowerCase());
+                }
+            }
+        }
+
+        var relaxed = new HashSet<String>();
+        for (var column : Queries.columnsToRelax(this.schema, columns)) {
+            try (var stmt = this.createStatement(connection)) {
+                stmt.execute(this.queries.relaxColumn(column));
+                relaxed.add(column.name());
+                AtlantisLogger.info("Column {} of the table of {} can now hold NULL", column.name(), config.name());
+            } catch (SQLException e) {
+                AtlantisLogger.error("Failed to let column {} of the table of {} hold NULL: {}", column.name(), config.name(), e.getMessage());
+            }
+        }
+
+        for (var index : Queries.uniqueIndexesToDrop(this.schema, uniqueIndexes)) {
+            try (var stmt = this.createStatement(connection)) {
+                stmt.execute(this.queries.dropIndex(index));
+                AtlantisLogger.info("Dropped the unique index {} from the table of {}, because the data class no longer declares it", index, config.name());
+            } catch (SQLException e) {
+                AtlantisLogger.error("Failed to drop the unique index {} from the table of {}: {}", index, config.name(), e.getMessage());
+            }
+        }
+
+        var existing = new HashSet<String>();
+        var nullable = new HashSet<String>(relaxed);
+        for (var column : columns) {
+            existing.add(column.name());
+            if (column.nullable()) {
+                nullable.add(column.name());
             }
         }
 
@@ -752,6 +795,17 @@ public class Database implements Storage {
     }
 
     /**
+     * Describes a column that a table has, as {@code INFORMATION_SCHEMA.COLUMNS} tells it.
+     *
+     * @param name the column name, in lower case
+     * @param nullable {@code true} if the column can hold {@code NULL}
+     * @param type the full column type, such as {@code varchar(16)}
+     * @param primaryKey {@code true} if the column is part of the primary key
+     * @param hasDefault {@code true} if the column has a default or is auto-increment
+     */
+    public record Column(String name, boolean nullable, String type, boolean primaryKey, boolean hasDefault) {}
+
+    /**
      * Describes the table of a data type: the table name and one {@link Element} per
      * {@link DatabaseSerializable} field.
      *
@@ -816,6 +870,21 @@ public class Database implements Storage {
             }
 
             return fields;
+        }
+
+        /**
+         * Finds the column of the schema with the name.
+         *
+         * @param name the column name, in lower case
+         * @return the column, or {@code null} if the schema has none with the name
+         */
+        public @Nullable Element element(String name) {
+            for (var element : this.elements) {
+                if (element.name.equals(name)) {
+                    return element;
+                }
+            }
+            return null;
         }
 
         /**
@@ -891,7 +960,8 @@ public class Database implements Storage {
      */
     public static final class Queries {
 
-        static final String SELECT_COLUMNS = "SELECT COLUMN_NAME, IS_NULLABLE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?";
+        static final String SELECT_COLUMN_DETAILS = "SELECT COLUMN_NAME, IS_NULLABLE, COLUMN_TYPE, COLUMN_KEY, (COLUMN_DEFAULT IS NOT NULL OR EXTRA LIKE '%auto_increment%') FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?";
+        static final String SELECT_UNIQUE_INDEXES = "SELECT INDEX_NAME, COLUMN_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND NON_UNIQUE = 0 AND INDEX_NAME <> 'PRIMARY' ORDER BY INDEX_NAME, SEQ_IN_INDEX";
         static final String SELECT_UNIQUE_UUID_INDEX = "SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND NON_UNIQUE = 0 GROUP BY INDEX_NAME HAVING COUNT(*) = 1 AND LOWER(MAX(COLUMN_NAME)) = 'uuid'";
 
         public final String database;
@@ -978,6 +1048,74 @@ public class Database implements Storage {
                 }
             }
             return "ALTER TABLE " + this.qualifiedTable() + " ADD UNIQUE (" + column + ")";
+        }
+
+        /**
+         * Finds the columns that must be able to hold {@code NULL}: columns whose field has {@code notNull = false},
+         * and columns that no field uses and that have no default. Columns that already hold {@code NULL} and columns
+         * of the primary key are left out.
+         *
+         * @param schema the schema of the data class
+         * @param columns the columns that the table has
+         * @return the columns to change
+         */
+        public static List<Column> columnsToRelax(Schema schema, List<Column> columns) {
+            var relax = new ArrayList<Column>();
+            for (var column : columns) {
+                if (column.nullable() || column.primaryKey()) {
+                    continue;
+                }
+
+                var element = schema.element(column.name());
+                if (element != null ? !element.notNull && !element.primaryKey : !column.hasDefault()) {
+                    relax.add(column);
+                }
+            }
+            return relax;
+        }
+
+        /**
+         * Creates the statement that lets the column hold {@code NULL}. The column keeps its type.
+         *
+         * @param column the column
+         * @return the statement
+         */
+        public String relaxColumn(Column column) {
+            return "ALTER TABLE " + this.qualifiedTable() + " MODIFY COLUMN " + Queries.quote(column.name()) + " " + column.type() + " NULL";
+        }
+
+        /**
+         * Finds the unique indexes that the data class no longer declares: indexes on one column whose field has no
+         * {@code uniqueKey}, or which no field uses. The index on {@code uuid} stays, because the insert needs it.
+         * Indexes on more than one column stay, because Atlantis does not make them.
+         *
+         * @param schema the schema of the data class
+         * @param indexes the columns of each unique index of the table, except the primary key, in lower case
+         * @return the names of the indexes to drop
+         */
+        public static List<String> uniqueIndexesToDrop(Schema schema, Map<String, List<String>> indexes) {
+            var drop = new ArrayList<String>();
+            indexes.forEach((index, columns) -> {
+                if (columns.size() != 1 || columns.getFirst().equals("uuid")) {
+                    return;
+                }
+
+                var element = schema.element(columns.getFirst());
+                if (element == null || !element.uniqueKey) {
+                    drop.add(index);
+                }
+            });
+            return drop;
+        }
+
+        /**
+         * Creates the statement that drops the index.
+         *
+         * @param index the name of the index
+         * @return the statement
+         */
+        public String dropIndex(String index) {
+            return "ALTER TABLE " + this.qualifiedTable() + " DROP INDEX " + Queries.quote(index);
         }
 
         /**
