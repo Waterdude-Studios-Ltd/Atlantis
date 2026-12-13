@@ -54,6 +54,7 @@ public class Flatfile implements Storage {
     private final Map<UUID, File> lastFiles = new ConcurrentHashMap<>();
     private Config<? extends Configuration> config;
     private final Set<String> deletedFiles = ConcurrentHashMap.newKeySet();
+    private final Set<String> failedFiles = ConcurrentHashMap.newKeySet();
     private volatile boolean readFromJson = false;
 
     /**
@@ -149,6 +150,12 @@ public class Flatfile implements Storage {
         if (config.container().isData()) {
             this.writeAll(config, result);
         } else {
+            if (!this.failedFiles.isEmpty()) {
+                AtlantisLogger.warn("Did not save {}, because its file failed to read. Fix the file and reload, or delete it", config.name());
+                result.complete(false);
+                return result;
+            }
+
             var ticket = StorageTasks.Sequencer.ticket();
             var json = StorageTasks.snapshot(() -> AonCommenter.comment(config, config.gson().toJson(config.container().get()), config.classes().getConfigurationClass()), config.name());
             if (json == null) {
@@ -306,6 +313,12 @@ public class Flatfile implements Storage {
             lock.lock();
             try {
                 var path = output.getAbsolutePath();
+                if (this.failedFiles.contains(path)) {
+                    AtlantisLogger.warn("Did not save {} to file {}, because the file failed to read. Fix the file and reload, or delete it", config.name(), output.getName());
+                    result.complete(false);
+                    return;
+                }
+
                 if (SEQUENCER.isStale(path, ticket)) {
                     AtlantisLogger.debug("Skipped an old snapshot of {} for file {}, a newer one is already saved", config.name(), data.identifier());
                     result.complete(true);
@@ -445,13 +458,15 @@ public class Flatfile implements Storage {
     /**
      * Clears the data in memory and reads every file of the directory again, or reads the configuration from its
      * file. While the old JSON file of an AON config exists, it reads that file instead. A missing or empty file
-     * sets nothing. A configuration file that fails to read is marked as invalid. The read runs on
-     * {@link Atlantis#THREAD_POOL}.
+     * sets nothing. A file that fails to read is logged, recorded in {@link Config#readFailures()} and kept as it is:
+     * the cleanup does not remove it, and no write replaces it until a later read of it is successful. The read runs
+     * on {@link Atlantis#THREAD_POOL}.
      *
      * @param config the config to read
      * @param skipNulls keeps the current configuration if the file holds {@code null}
      * @param <T> the configuration type
-     * @return a future of {@code true} if the read was successful and set a value
+     * @return a future of {@code true} if the read was successful and set a value, or of {@code false} if a file
+     *     failed to read
      */
     @Override
     public <T extends Configuration> CompletableFuture<Boolean> read(Config<T> config, boolean skipNulls) {
@@ -461,6 +476,9 @@ public class Flatfile implements Storage {
             return result;
         }
 
+        this.failedFiles.clear();
+        config.clearReadFailures();
+
         if (config.container().isData()) {
             var filenames = new HashSet<>(config.filenameDataMap().keySet());
             config.clearAll();
@@ -468,11 +486,13 @@ public class Flatfile implements Storage {
             Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, description, () -> this.readAll(config, this.file, filenames).whenComplete((r, err) -> StorageTasks.guarded(result, false, description, () -> {
                 this.cleanFolder(config, this.file);
                 var success = Boolean.TRUE.equals(r);
-                if (success) {
+                if (success && this.failedFiles.isEmpty()) {
                     AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully read {}", config.name());
+                } else if (!this.failedFiles.isEmpty()) {
+                    AtlantisLogger.error("Read {} without {} files that failed to read", config.name(), this.failedFiles.size());
                 }
 
-                result.complete(success);
+                result.complete(success && this.failedFiles.isEmpty());
             }).run())));
         } else {
             Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "read " + config.name(), () -> {
@@ -508,8 +528,7 @@ public class Flatfile implements Storage {
                     config.remapLang();
                     result.complete(written);
                 } catch (Exception e) {
-                    AtlantisLogger.error("Failed to read {}: {}", config.name(), e.getMessage());
-                    this.markAsError(config, newFile);
+                    this.failRead(config, newFile, e);
                     result.complete(false);
                 }
             }));
@@ -521,7 +540,8 @@ public class Flatfile implements Storage {
     /**
      * Reads every data file in the directory and its subdirectories and puts the instances in memory. It skips hidden,
      * invalid and temporary files. If {@code names} is not empty, it writes again each instance whose file name is not
-     * in it.
+     * in it. A JSON or data file that fails to read is recorded in {@link Config#readFailures()} and kept. A file with
+     * another extension that fails to read is only logged.
      *
      * @param config the config to read
      * @param dir the directory to read
@@ -580,7 +600,11 @@ public class Flatfile implements Storage {
                                 }
                             }
                         } catch (Exception e) {
-                            AtlantisLogger.error("Failed to read {} for file {}: {}", config.name(), toRead.getName(), e.getMessage());
+                            if (toRead.getName().endsWith(config.dataFileExtension()) || toRead.getName().endsWith(FileExtensions.JSON)) {
+                                this.failRead(config, toRead, e);
+                            } else {
+                                AtlantisLogger.error("Failed to read {} for file {}: {}", config.name(), toRead.getName(), e.getMessage());
+                            }
                         }
                     } else if (toRead.isDirectory()) {
                         if (!toRead.getName().startsWith(".")) {
@@ -595,6 +619,25 @@ public class Flatfile implements Storage {
 
         result.complete(true);
         return result;
+    }
+
+    /**
+     * Logs a file that failed to read in a full read, and records it, so that the cleanup keeps it and no write
+     * replaces it.
+     *
+     * @param config the config of the file
+     * @param file the file that failed to read
+     * @param error the error of the read
+     * @param <T> the configuration type
+     */
+    private <T extends Configuration> void failRead(Config<T> config, File file, Exception error) {
+        var dir = AtlantisConfig.dirOf(config.owner()).toPath().toAbsolutePath();
+        var path = file.toPath().toAbsolutePath();
+        var relative = path.startsWith(dir) ? dir.relativize(path).toString() : file.getName();
+        var message = error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
+        this.failedFiles.add(file.getAbsolutePath());
+        config.recordReadFailure(relative, message);
+        AtlantisLogger.error("Failed to read {} from file {}: {}. The file stays as it is, and is not saved over until it reads", config.name(), relative, message);
     }
 
     /**
@@ -965,7 +1008,8 @@ public class Flatfile implements Storage {
      * instances that are in memory under another file name, for example after a rename. It moves them to the error
      * bin or marks them as invalid. Only files with the data file extension of the config are removed. Hidden files
      * and temporary files stay. A file that reads but whose instance is not in memory stays, because the instance can
-     * have been evicted. Each removal checks again that no instance in memory uses the file name.
+     * have been evicted. A file that failed to read in the full read stays too, so that a person can fix it. Each
+     * removal checks again that no instance in memory uses the file name.
      *
      * @param config the config of the data
      * @param file the directory to clean
@@ -996,9 +1040,9 @@ public class Flatfile implements Storage {
         if (dir != null) {
             for (var f : dir) {
                 var name = f.getName();
-                if (f.isFile() && !name.startsWith(".") && name.endsWith(extension) && !loaded.contains(name)) {
+                if (f.isFile() && !name.startsWith(".") && name.endsWith(extension) && !loaded.contains(name) && !this.failedFiles.contains(f.getAbsolutePath())) {
                     Atlantis.THREAD_POOL.schedule(() -> {
-                        if (!this.isServerAlive() || !f.isFile() || Flatfile.loadedFileNames(config).contains(name) || !Flatfile.isRemovable(config, f)) {
+                        if (!this.isServerAlive() || !f.isFile() || this.failedFiles.contains(f.getAbsolutePath()) || Flatfile.loadedFileNames(config).contains(name) || !Flatfile.isRemovable(config, f)) {
                             return;
                         }
 

@@ -20,6 +20,7 @@ import de.waterdu.atlantis.util.text.Text;
 import net.minecraft.Util;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
+import org.jetbrains.annotations.ApiStatus;
 
 import java.io.InvalidClassException;
 import java.sql.SQLException;
@@ -80,6 +81,8 @@ public class Config<T extends Configuration> {
 
     private final List<Predicate<T>> putListeners = new ArrayList<>();
     private final List<Runnable> afterLoadTasks = new ArrayList<>();
+
+    private final Map<String, String> readFailures = new ConcurrentHashMap<>();
 
     /**
      * Creates a config and sets its configuration.
@@ -639,7 +642,8 @@ public class Config<T extends Configuration> {
      * Unsaved changes in memory can be lost.
      *
      * @param skipNulls keeps the current configuration if the stored value is {@code null}
-     * @return a future of {@code false} if the storage did not read a value
+     * @return a future of {@code false} if the storage did not read a value, or if a file failed to read (see
+     *     {@link #readFailures()})
      */
     public CompletableFuture<Boolean> read(boolean skipNulls) {
         return this.storage.read(this, skipNulls).whenComplete((data, err) -> {
@@ -647,6 +651,46 @@ public class Config<T extends Configuration> {
             Mods.modLoader().event(UEvent.READ_CONFIG).emit(new ConfigEventPayload.Read(this, this.cc.get()));
             ConfigurationHolder.invalidateOf(this.classes.getConfigurationClass());
         });
+    }
+
+    /**
+     * Gets the files that failed to read in the last full read of this config, for example because a person edited a
+     * file by hand and made a syntax error. The storage keeps such a file as it is, and does not write over it until a
+     * read of it is successful. A read that had a failure completes with {@code false}. Only {@code Flatfile} storage
+     * records failures.
+     *
+     * @return the path of each file that failed to read, relative to the config directory of the owner, mapped to the
+     *     error message. The map is a copy, and it is empty if every file was read.
+     */
+    public Map<String, String> readFailures() {
+        return Map.copyOf(this.readFailures);
+    }
+
+    /**
+     * @return {@code true} if a file failed to read in the last full read of this config
+     * @see #readFailures()
+     */
+    public boolean hasReadFailures() {
+        return !this.readFailures.isEmpty();
+    }
+
+    /**
+     * Records a file that failed to read. Only storages call this method.
+     *
+     * @param path the path of the file, relative to the config directory of the owner
+     * @param message the error message
+     */
+    @ApiStatus.Internal
+    public void recordReadFailure(String path, String message) {
+        this.readFailures.put(path, message == null ? "unknown error" : message);
+    }
+
+    /**
+     * Removes the recorded read failures. Storages call this method at the start of a full read.
+     */
+    @ApiStatus.Internal
+    public void clearReadFailures() {
+        this.readFailures.clear();
     }
 
     /**
