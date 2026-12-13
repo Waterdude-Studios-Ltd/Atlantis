@@ -981,6 +981,11 @@ parsers and the shape of data. The tests run without mixins, so methods that Atl
 (such as `player.audience()`) do not exist there, and `Mods.pokemon()` has no Pokémon mod. Code that reads registries
 must call `SharedConstants.tryDetectVersion()` and `Bootstrap.bootStrap()` first.
 
+The requirements of a `TineCommand` (`requires(node, default)`, `Permissions.check(CommandSourceStack, ...)`) work in
+unit tests for sources that are not players. Make a `CommandSourceStack` with a permission level, or with a mock
+`MinecraftServer` as its source and level 4 for the console, and test the node with `canUse(source)` or run the
+command with a `CommandDispatcher`. A player source needs the mod loader, which unit tests do not have.
+
 **Fabric + Cobblemon (dev).** With Cobblemon on `modLocalRuntime` (see
 [Dev runtime with a Pokémon mod](#dev-runtime-with-a-pokémon-mod)), run `./gradlew runServer`, wait for `Done`, then
 run `./gradlew runClient`. The client also needs Cobblemon, and the dev runtime gives it.
