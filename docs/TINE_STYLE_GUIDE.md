@@ -1495,28 +1495,52 @@ server only. A dev client joins at start with `--quickPlayMultiplayer 127.0.0.1:
 ## 15. Review checklist
 
 - [ ] `tine.json` is correct. Constants in Java are literals.
-- [ ] Listeners, commands and placeholders register in the Barb. No code reads configs while commands register.
+- [ ] Listeners, commands and placeholders register in the Barb. No code reads configs while commands register. State
+  is made in the Barb and cleared in the Unbarb, which also ends the battles and flows of the Tine with refunds.
+- [ ] Page builds only read. Data that the pool reads is in concurrent collections. Nothing blocks the server thread,
+  downloads have time limits, and code handles `null` from `CONFIG.loadedData`. Schedules that must last through a
+  restart store the wall-clock time ([§3](#threads)).
 - [ ] No Pokémon mod classes. Features of one mod are behind `supports(...)`, and config defaults suit the installed
   mod.
-- [ ] The economy is optional and asynchronous.
+- [ ] The economy is optional and asynchronous. Failed economy futures are handled, and a page asks for a balance
+  once.
+- [ ] Getters and constructors only read. Each data object has one save path, called once for each change. A lookup
+  that gives nothing removes nothing. Code that holds data across calls keeps IDs, not objects.
+- [ ] An add makes what depends on it. A delete is refused while the thing is in use and says why, cleans up what
+  refers to it in the same action, and keeps what players own ([§4](#adds-and-deletes)).
+- [ ] Data has no text that the code parses, no list indexes or display names as references, and no fields that no
+  code reads. Things that admins name have a `String` ID that they choose, repaired after each read. Settings are in
+  sections, with the unit in the name of each time.
 - [ ] Each permission check gives a `PermissionDefault`. A `@DynamicPermissions` method lists the nodes from configs.
-  No node comes from typed text.
+  No node comes from typed text. One node for each action, also checked by the pages that do it, again at the click.
 - [ ] Buttons use `Button.builder()` with the correct lore method for each line. Click logic is on the buttons, and
   handlers that change the game are `.sync()`.
 - [ ] Editors use the editor kit: bindings, `SettingsPage` and the kit pages, no page that edits one field.
   Destructive buttons need a confirmation.
 - [ ] Text uses MiniMessage tags. Text from players goes through `TextUtils.escape`.
+- [ ] Stored `Text` is never changed in place. Text that players see comes from the lang file.
+- [ ] Each click checks the live state, and a refused click says why. A button and its click use one rule. No action
+  needs a middle click. Slow work runs once for each page, and a page without its data closes ([§6](#live-state)).
+- [ ] Command arguments take IDs, and each missing thing gives a lang `CommandFailure`. A command and a page that do
+  the same action call one method. Commands from configs run through Atlantis `Command`.
+- [ ] Events of the Tine have accessors for what a listener needs, and fire once, from the one path of the action,
+  before its side effect, never with `null` data. A cancel has a default message.
+- [ ] A battle start runs in phases with one state object: checks first, the fee last, a refund at each later failure,
+  and a way out of each wait. The end of a battle has one cleanup path that always runs, and one tested table gives
+  the outcome ([§11](#the-flow-of-a-battle)).
 - [ ] No Lombok, no Guava collection factories. Locals use `var` where the initializer gives the type.
-- [ ] Accessors have no `get`. Acronyms in names are words.
-- [ ] Your own methods and fields do not use `Optional`. Values that can be absent are `@Nullable`.
+- [ ] Accessors have no `get`. Acronyms in names are words. No two classes share a simple name.
+- [ ] Your own methods and fields do not use `Optional`. Values that can be absent are `@Nullable`, and absent is
+  `null`, not a placeholder value.
+- [ ] No `instanceof` chains on a kind, no codes in an `int` or a `boolean`, names for special numbers, and
+  milliseconds in a `long`. Exceptions are logged with `TridentLogger`, never with `printStackTrace()` or dropped.
 - [ ] Instance fields are private, except in lang classes. Fields are `final` where Gson and editors do not set them.
   Classes that only hold values that do not change are records.
 - [ ] Each class is `final`, unless it is abstract or another class extends it. Each class with only static members
   has a private constructor that calls `ExceptionUtils.throwCannotInstantiateClassException()`.
-- [ ] Data has no text that the code parses, no list indexes or display names as references, and no fields that no
-  code reads. Things that admins name have a `String` ID that they choose.
 - [ ] Vanilla clients and clients of each loader can join: the Tine sends only vanilla packets, adds no registry
   entries or channels, and its commands use only argument types of Brigadier and Minecraft
   ([§1](#clients-of-every-loader)).
 - [ ] The code obeys the [code style](#code-style).
-- [ ] The Tine works on each supported combination ([§14](#14-testing)).
+- [ ] The rules that decide something have unit tests. The Tine works on each supported combination
+  ([§14](#14-testing)).
