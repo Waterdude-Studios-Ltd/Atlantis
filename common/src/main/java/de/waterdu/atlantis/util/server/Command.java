@@ -27,7 +27,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Holds a command line that runs as the server. It can contain {@code %}-placeholders and entity selectors.
+ * Holds a command line that runs as the server. It can contain entity selectors and placeholders between two
+ * {@code %} characters, such as {@code %player%}.
  *
  * @param value the command, without the {@code /}
  */
@@ -36,12 +37,27 @@ public record Command(String value) {
     public static final char PLACEHOLDER_CHAR = '%';
     public static final char SELECTOR_CHAR = '@';
 
-    public static final String PLAYER_PLACEHOLDER = PLACEHOLDER_CHAR + "p" + PLACEHOLDER_CHAR;
-    public static final String ALTERNATE_PLAYER_PLACEHOLDER = PLACEHOLDER_CHAR + "player" + PLACEHOLDER_CHAR;
+    /**
+     * The name of the player, {@code %player%}. Before 9.4.0 it was {@code %p%}.
+     */
+    public static final String PLAYER_PLACEHOLDER = PLACEHOLDER_CHAR + "player" + PLACEHOLDER_CHAR;
+    /**
+     * The x coordinate of the position, as an integer, {@code %x%}.
+     */
     public static final String X_PLACEHOLDER = PLACEHOLDER_CHAR + "x" + PLACEHOLDER_CHAR;
+    /**
+     * The y coordinate of the position, as an integer, {@code %y%}.
+     */
     public static final String Y_PLACEHOLDER = PLACEHOLDER_CHAR + "y" + PLACEHOLDER_CHAR;
+    /**
+     * The z coordinate of the position, as an integer, {@code %z%}.
+     */
     public static final String Z_PLACEHOLDER = PLACEHOLDER_CHAR + "z" + PLACEHOLDER_CHAR;
-    public static final String DIMENSION_PLACEHOLDER = PLACEHOLDER_CHAR + "dim" + PLACEHOLDER_CHAR;
+    /**
+     * The ID of the dimension of the position, such as {@code minecraft:overworld}, {@code %dimension%}. Before 9.4.0
+     * it was {@code %dim%}.
+     */
+    public static final String DIMENSION_PLACEHOLDER = PLACEHOLDER_CHAR + "dimension" + PLACEHOLDER_CHAR;
 
     /**
      * Creates a command from a string.
@@ -100,7 +116,7 @@ public record Command(String value) {
         }
 
         /**
-         * Fills {@code %p%} and {@code %player%} with the name of the player. Does nothing when the player is not found.
+         * Fills {@code %player%} with the name of the player. Does nothing when the player is not found.
          */
         public CommandContext player(Object player) {
             PlayerReference.getSafely(player).ifPresent(reference -> this.player = reference.name());
@@ -108,7 +124,7 @@ public record Command(String value) {
         }
 
         /**
-         * Fills {@code %p%} and {@code %player%} with the name.
+         * Fills {@code %player%} with the name.
          *
          * @param player the name of the player
          * @return this context
@@ -152,7 +168,7 @@ public record Command(String value) {
 
         /**
          * Fills {@code %x%}, {@code %y%} and {@code %z%} with the coordinates truncated to integers,
-         * and {@code %dim%} with the level id.
+         * and {@code %dimension%} with the level id.
          */
         public CommandContext position(LevelPosition position) {
             this.position = position;
@@ -267,7 +283,7 @@ public record Command(String value) {
          */
         private String fill(String word) {
             if (this.player != null) {
-                word = word.replace(PLAYER_PLACEHOLDER, this.player).replace(ALTERNATE_PLAYER_PLACEHOLDER, this.player);
+                word = word.replace(PLAYER_PLACEHOLDER, this.player);
             }
 
             if (this.position != null) {

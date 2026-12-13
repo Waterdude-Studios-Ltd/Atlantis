@@ -9,6 +9,7 @@ import de.waterdu.atlantis.playerdata.AtlantisPlayer;
 import de.waterdu.atlantis.util.concurrency.Concurrency;
 import de.waterdu.atlantis.util.concurrency.Task;
 import de.waterdu.atlantis.util.entity.PlayerReference;
+import de.waterdu.atlantis.util.level.LevelPosition;
 import de.waterdu.atlantis.util.network.NetworkUtils;
 import de.waterdu.atlantis.util.server.Command;
 import de.waterdu.atlantis.util.server.ServerUtils;
@@ -578,6 +579,23 @@ public final class ServerUtilsGameTest {
         helper.assertValueEqual(self.commands(), List.of("say " + name), "commands of @s");
         helper.assertValueEqual(injected.commands(), List.of("say @a"), "commands of a placeholder value");
         helper.assertTrue(failed.commands().isEmpty(), "a failed selector still made " + failed.commands());
+        helper.succeed();
+    }
+
+    /**
+     * Checks that a {@link Command} fills its placeholders by their names, and that the short names {@code %p%} and
+     * {@code %dim%} of 9.3 stay text.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void commandPlaceholdersFillTheirNames(GameTestHelper helper) {
+        var position = LevelPosition.of("minecraft:the_nether", 1.7, 64.2, -3.5);
+        var named = Command.of("say %player% %x% %y% %z% %dimension% %gym_name%").prepareContext().player("Steve").position(position).placeholder("gym_name", "Rock").defer();
+        var shortNames = Command.of("say %p% %dim%").prepareContext().player("Steve").position(position).defer();
+
+        helper.assertValueEqual(named.commands(), List.of("say Steve 1 64 -3 minecraft:the_nether Rock"), "commands with the names");
+        helper.assertValueEqual(shortNames.commands(), List.of("say %p% %dim%"), "commands with the short names");
         helper.succeed();
     }
 
