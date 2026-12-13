@@ -255,8 +255,8 @@ class AtlantisConfigProxyTest {
         register(SampleLang.class, new Volatile(), true, false).remapLang();
         register(SampleConfiguration.class, new Volatile());
 
-        assertThat(proxy().format(SampleLang.class, "greeting", "World").get()).isEqualTo("Hello World");
-        assertThat(proxy().formatPositive(SampleLang.class, "greeting", "World").get()).isEqualTo("[+] Hello World");
+        assertThat(proxy().format(SampleLang.class, "greeting", ConfigFixtures.NAME.with("World")).get()).isEqualTo("Hello World");
+        assertThat(proxy().formatPositive(SampleLang.class, "greeting", ConfigFixtures.NAME.with("World")).get()).isEqualTo("[+] Hello World");
         assertThat(proxy().message(SampleLang.class, "item").get(true, false).get()).isEqualTo("a sword");
         assertThat(proxy().format(SampleConfiguration.class, "text").get()).isEmpty();
         assertThat(proxy().message(SampleConfiguration.class, "text").get(false, false).get()).isEmpty();

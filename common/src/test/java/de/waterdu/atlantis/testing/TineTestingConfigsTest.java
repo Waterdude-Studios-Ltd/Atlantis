@@ -15,6 +15,8 @@ import de.waterdu.atlantis.ui.api.Navigation;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.ui.api.PageOptions;
 import de.waterdu.atlantis.util.entity.PlayerReference;
+import de.waterdu.atlantis.util.java.ExceptionUtils;
+import de.waterdu.atlantis.util.text.Placeholder;
 import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.Items;
@@ -93,7 +95,7 @@ class TineTestingConfigsTest {
 
         assertThat(CONFIG.get(ShopSettings.class).rows).isEqualTo(4);
         assertThat(TextUtils.plain(CONFIG.format(ShopMessages.class, "back"))).isEqualTo("Close");
-        assertThat(TextUtils.plain(CONFIG.format(ShopMessages.class, "coins", 7))).isEqualTo("You have 7 coins");
+        assertThat(TextUtils.plain(CONFIG.format(ShopMessages.class, "coins", ShopPlaceholders.COINS.with(7)))).isEqualTo("You have 7 coins");
     }
 
     /**
@@ -158,10 +160,25 @@ class TineTestingConfigsTest {
     @FileBackedObject(mod = MOD, path = "lang.json", i18n = true)
     public static final class ShopMessages implements Configuration {
 
-        public String title = "<gold>Shop of %1";
-        public String item = "<white>%1 for %2";
-        public Message coins = Message.of("<yellow>You have %1 coins");
+        public String title = "<gold>Shop of %owner%";
+        public String item = "<white>%item% for %price%";
+        public Message coins = Message.of("<yellow>You have %coins% coins");
         public String back = "<gray>Go Back";
+    }
+
+    /**
+     * The placeholders of the example Tine, each declared once.
+     */
+    public static final class ShopPlaceholders {
+
+        public static final Placeholder OWNER = Placeholder.of("owner");
+        public static final Placeholder ITEM = Placeholder.of("item");
+        public static final Placeholder PRICE = Placeholder.of("price");
+        public static final Placeholder COINS = Placeholder.of("coins");
+
+        private ShopPlaceholders() {
+            ExceptionUtils.throwCannotInstantiateClassException();
+        }
     }
 
     /**
@@ -283,7 +300,7 @@ class TineTestingConfigsTest {
         @Override
         public PageOptions options(PlayerReference player) {
             return PageOptions.builder()
-                    .title(CONFIG.format(ShopMessages.class, "title", this.owner.name()))
+                    .title(CONFIG.format(ShopMessages.class, "title", ShopPlaceholders.OWNER.with(this.owner.name())))
                     .rows(CONFIG.get(ShopSettings.class).rows)
                     .inventoryNavigation()
                     .build();
@@ -295,12 +312,13 @@ class TineTestingConfigsTest {
             var items = CONFIG.all(ShopItem.class).stream().sorted(Comparator.comparing(ShopItem::identifier)).toList();
             for (var i = 0; i < items.size(); i++) {
                 var item = items.get(i);
-                buttons.collect(Button.builder().name(CONFIG.format(ShopMessages.class, "item", item.name, item.price)).item(Items.APPLE).index(i));
+                var name = CONFIG.format(ShopMessages.class, "item", ShopPlaceholders.ITEM.with(item.name), ShopPlaceholders.PRICE.with(item.price));
+                buttons.collect(Button.builder().name(name).item(Items.APPLE).index(i));
             }
 
             var data = CONFIG.loadedData(ShopPlayer.class, this.owner.uuid());
             var coins = data == null ? 0 : data.coins;
-            buttons.collect(Button.builder().name(CONFIG.format(ShopMessages.class, "coins", coins)).item(Items.GOLD_INGOT).index(navigation.action(0)));
+            buttons.collect(Button.builder().name(CONFIG.format(ShopMessages.class, "coins", ShopPlaceholders.COINS.with(coins))).item(Items.GOLD_INGOT).index(navigation.action(0)));
             buttons.collect(Button.builder().name(CONFIG.format(ShopMessages.class, "back")).item(Items.BARRIER).index(navigation.back()).navigation());
         }
     }

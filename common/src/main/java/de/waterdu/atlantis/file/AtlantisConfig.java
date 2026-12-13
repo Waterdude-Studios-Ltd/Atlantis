@@ -42,6 +42,7 @@ import de.waterdu.atlantis.util.level.ConfigurableLevel;
 import de.waterdu.atlantis.util.level.LevelPosition;
 import de.waterdu.atlantis.util.level.LocalPosition;
 import de.waterdu.atlantis.util.server.Command;
+import de.waterdu.atlantis.util.text.Placeholder;
 import de.waterdu.atlantis.util.text.Text;
 import de.waterdu.atlantis.util.text.adventure.Adventure;
 import net.minecraft.resources.ResourceLocation;
@@ -795,15 +796,15 @@ public final class AtlantisConfig {
      * @param mod the mod ID
      * @param clazz the i18n class
      * @param key the Java field name in the i18n class
-     * @param args the values for {@code %1}, {@code %2} and so on
+     * @param values the value of each placeholder, such as {@code %player%}
      * @param <T> the i18n type
      * @return the formatted message, or empty text if the config is not an i18n config
      */
     @ApiStatus.Internal
-    static <T extends Configuration> Text format(String mod, Class<T> clazz, String key, Object... args) {
+    static <T extends Configuration> Text format(String mod, Class<T> clazz, String key, Placeholder.Value... values) {
         var config = AtlantisConfig.of(mod).<T>config(clazz.getCanonicalName());
         if (config.isLang()) {
-            return config.format(key, args);
+            return config.format(key, values);
         }
         return Text.empty();
     }

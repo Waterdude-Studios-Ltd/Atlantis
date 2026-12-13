@@ -16,7 +16,9 @@ import de.waterdu.atlantis.mod.impl.common.event.meta.ConfigEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.playerdata.UUIDNameCache;
 import de.waterdu.atlantis.util.server.ServerUtils;
+import de.waterdu.atlantis.util.text.Placeholder;
 import de.waterdu.atlantis.util.text.Text;
+import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.Util;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
@@ -1172,10 +1174,12 @@ public class Config<T extends Configuration> {
 
     /**
      * @param key the Java field name in the i18n class, not the name in the file. Case does not matter.
-     * @param args the values for {@code %1}, {@code %2} and so on
+     * @param values the value of each placeholder, such as {@code %player%}, made with {@link Placeholder#with(Object)}
+     * @return the text of the message with its placeholders filled. Empty text if the key is not known.
+     * @see TextUtils#format(Text, Placeholder.Value...)
      */
-    public Text format(String key, Object... args) {
-        return this.message(key).get(false, false, args);
+    public Text format(String key, Placeholder.Value... values) {
+        return this.message(key).get(false, false, values);
     }
 
     /**

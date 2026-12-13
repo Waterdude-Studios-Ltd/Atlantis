@@ -587,8 +587,8 @@ class ConfigTest {
 
             config.remapLang();
 
-            assertThat(config.format("greeting", "World").get()).isEqualTo("Hello World");
-            assertThat(config.format("GREETING", "World").get()).as("keys are case-insensitive").isEqualTo("Hello World");
+            assertThat(config.format("greeting", ConfigFixtures.NAME.with("World")).get()).isEqualTo("Hello World");
+            assertThat(config.format("GREETING", ConfigFixtures.NAME.with("World")).get()).as("keys are case-insensitive").isEqualTo("Hello World");
         }
 
         /**
@@ -624,10 +624,10 @@ class ConfigTest {
             var config = register(SampleLang.class, new Volatile(), true, false);
             config.remapLang();
 
-            ((SampleLang) config.get()).greeting = "Hi %1";
+            ((SampleLang) config.get()).greeting = "Hi %name%";
             config.remapLang();
 
-            assertThat(config.format("greeting", "there").get()).isEqualTo("Hi there");
+            assertThat(config.format("greeting", ConfigFixtures.NAME.with("there")).get()).isEqualTo("Hi there");
         }
 
         /**
@@ -640,7 +640,7 @@ class ConfigTest {
             config.remapLang();
 
             assertThat(config.isLang()).isFalse();
-            assertThat(config.format("greeting", "World").get()).isEmpty();
+            assertThat(config.format("greeting", ConfigFixtures.NAME.with("World")).get()).isEmpty();
         }
     }
 
