@@ -628,7 +628,7 @@ Build an admin editor from the editor kit in `de.waterdu.atlantis.ui.editor`. Do
   | `TextPage` | `String` or `Text`, typed in chat | `text(...)` |
   | `ColorPage` | a color tag or a `DyeColor` | `color(...)` |
   | `ItemPage` | `ConfigurableItemStack`; registry, search, item in hand | `item(...)` |
-  | `SlotPage`, `SlotListPage` | one slot, or a list of slots with a minimum | `slot(...)`, `slots(...)` |
+  | `SlotPage`, `SlotListPage` | one slot, or a list of slots with a minimum; `SlotPage.none(-1)` adds "None" for a hidden button | `slot(...)`, `slots(...)` |
   | `LocationPage` | `LevelPosition` or `LocalPosition`; where you stand, block center | `location(...)` |
   | `ChoicePage` | an enum constant, or one value of a list | `choice(...)` |
   | `ListPage` | a list: add, remove, reorder, open an entry | `page(name, () -> new ListPage<>(...))` |

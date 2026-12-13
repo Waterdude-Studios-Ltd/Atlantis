@@ -149,7 +149,8 @@ public final class EditorFields {
     }
 
     /**
-     * Adds a slot of a menu. The button opens a {@link SlotPage}.
+     * Adds a slot of a menu. The button opens a {@link SlotPage}, and shows "None" for a value outside the menu. For a
+     * value that stands for no slot, add {@code .configure(page -> page.none(-1))}.
      *
      * @param name the name of the setting
      * @param binding the slot index
@@ -162,7 +163,7 @@ public final class EditorFields {
         SlotPage.checkRows(rows);
         return this.add(new Field<>(index -> Button.builder()
                 .name("<yellow>" + TextUtils.asString(name))
-                .loreLine("<gray>Slot " + binding.get())
+                .loreLine("<gray>" + SlotPage.describe(binding.get(), rows))
                 .item(Blocks.YELLOW_STAINED_GLASS_PANE)
                 .index(index),
                 () -> new SlotPage(name, binding, rows, this.page)

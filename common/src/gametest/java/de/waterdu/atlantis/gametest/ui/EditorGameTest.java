@@ -92,6 +92,28 @@ public final class EditorGameTest {
     }
 
     /**
+     * Checks that the "None" button of a slot page sets the value for no slot, and glows then.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void aSlotPageSetsNone(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var values = new Values();
+        values.slot = 4;
+        Binding<Integer> slot = Binding.field(values, "slot", () -> {});
+        AtlantisUI.open(player, new SlotPage("Slot", slot, 2, null).none(-1));
+
+        helper.startSequence()
+                .thenWaitUntil(() -> EditorGameTest.unlocked(player))
+                .thenExecute(() -> helper.assertValueEqual(EditorGameTest.name(player, 20), "None", "button next to Go Back"))
+                .thenExecute(() -> EditorGameTest.click(player, 20))
+                .thenWaitUntil(() -> helper.assertValueEqual(values.slot, -1, "slot"))
+                .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.container(player).getSlot(20).getItem().hasFoil(), "None does not glow"))
+                .thenSucceed();
+    }
+
+    /**
      * Checks that a settings page puts its fields on two pages, that a toggle flips and saves, and that "Go Back" from
      * a field page opens the settings on the page of the field.
      *

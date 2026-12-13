@@ -7,19 +7,24 @@ import de.waterdu.atlantis.util.entity.PlayerReference;
 import net.minecraft.world.level.block.Blocks;
 import org.jspecify.annotations.Nullable;
 
+import java.util.Objects;
+
 /**
  * Picks one slot of a menu, such as the index of a button. The page has the rows of that menu, and each slot is a
  * button. "Go Back" is in the player inventory area below the menu, so that every slot of the menu can be picked. A
- * click sets the slot and saves.
+ * click sets the slot and saves. With {@link #none(Integer)}, a "None" button next to "Go Back" sets a value for no
+ * slot, such as {@code -1} for a button that the menu hides.
  *
  * <pre>{@code
- * AtlantisUI.open(player, new SlotPage("Back Button Slot", layout.field("backSlot"), 6, this));
+ * AtlantisUI.open(player, new SlotPage("Back Button Slot", layout.field("backSlot"), 6, this).none(-1));
  * }</pre>
  */
 public final class SlotPage extends EditorPage {
 
     private final Binding<Integer> binding;
     private final int rows;
+    private boolean noneAllowed;
+    private @Nullable Integer none;
 
     /**
      * Creates a slot page.
@@ -34,6 +39,24 @@ public final class SlotPage extends EditorPage {
         super(title, parent);
         this.binding = binding.require(Integer.class, "slot page");
         this.rows = SlotPage.checkRows(rows);
+    }
+
+    /**
+     * Adds a "None" button next to "Go Back", which sets the value that stands for no slot. The button glows while the
+     * value is set.
+     *
+     * @param value the value for no slot, such as {@code -1}, or {@code null} for a value that can be {@code null}
+     * @return this page
+     * @throws IllegalArgumentException if the value is {@code null} and the binding cannot be {@code null}
+     */
+    public SlotPage none(@Nullable Integer value) {
+        if (value == null && !this.binding.isNullable()) {
+            throw new IllegalArgumentException(this.binding.name() + " cannot be null, so give a number for no slot");
+        }
+
+        this.noneAllowed = true;
+        this.none = value;
+        return this;
     }
 
     /**
@@ -57,7 +80,7 @@ public final class SlotPage extends EditorPage {
     }
 
     /**
-     * Adds a button for each slot of the menu.
+     * Adds a button for each slot of the menu, and the "None" button if the page has one.
      *
      * @param player the player who views the page
      * @param buttons the collector that receives the buttons
@@ -69,12 +92,45 @@ public final class SlotPage extends EditorPage {
             var index = slot;
             buttons.collect(SlotPage.slotButton(index, current != null && current == index)
                     .sync()
-                    .onClick(click -> {
-                        this.binding.set(index);
-                        this.refresh(click.player());
-                    })
+                    .onClick(click -> this.write(click.player(), index))
             );
         }
+
+        if (this.noneAllowed) {
+            var none = this.none;
+            var picked = Objects.equals(current, none);
+            buttons.collect(Button.builder()
+                    .name((picked ? "<green>" : "<red>") + "None")
+                    .loreLine("<gray>No slot")
+                    .item(Blocks.BARRIER)
+                    .effect(picked)
+                    .index(this.rows * 9 + 2)
+                    .sync()
+                    .onClick(click -> this.write(click.player(), none))
+            );
+        }
+    }
+
+    /**
+     * Sets the value, saves, and shows the page again.
+     *
+     * @param player the player
+     * @param value the new value
+     */
+    private void write(PlayerReference player, @Nullable Integer value) {
+        this.binding.set(value);
+        this.refresh(player);
+    }
+
+    /**
+     * Describes a slot for the lore of a field.
+     *
+     * @param value the slot, or {@code null}
+     * @param rows the rows of the menu
+     * @return {@code Slot <n>} for a slot of the menu, else {@code None}
+     */
+    static String describe(@Nullable Integer value, int rows) {
+        return value == null || value < 0 || value >= rows * 9 ? "None" : "Slot " + value;
     }
 
     /**
