@@ -55,6 +55,29 @@ public final class ReflectionUtils {
     }
 
     /**
+     * Gets a field that the class or one of its superclasses declares, and makes it accessible. The search starts at
+     * the class, so a field of a subclass hides a field of a superclass with the same name. Use it for editors that
+     * set private fields by name.
+     *
+     * @param type the class to start the search at
+     * @param name the name of the field
+     * @return the accessible field
+     * @throws IllegalArgumentException if no class in the hierarchy declares the field
+     */
+    public static Field field(Class<?> type, String name) {
+        for (Class<?> current = type; current != null; current = current.getSuperclass()) {
+            for (var field : current.getDeclaredFields()) {
+                if (field.getName().equals(name)) {
+                    field.setAccessible(true);
+                    return field;
+                }
+            }
+        }
+
+        throw new IllegalArgumentException(type.getName() + " and its superclasses have no field " + name);
+    }
+
+    /**
      * Reads the value of a field, for code that cannot handle a checked exception, such as a lambda.
      *
      * @param field the field
