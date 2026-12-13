@@ -17,7 +17,6 @@ import java.net.URLClassLoader;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
@@ -32,7 +31,7 @@ public class PluginBridge {
     private final String name;
     private final JavaPlugin plugin;
     private final List<?> loaders;
-    private final Map<String, Optional<Class<?>>> classes = new ConcurrentHashMap<>();
+    private final Map<String, ClassLookup> classes = new ConcurrentHashMap<>();
     private final Map<Class<?>, Map<String, PluginField<?>>> fields = new ConcurrentHashMap<>();
     private final Map<Class<?>, Map<String, PluginMethod<?>>> methods = new ConcurrentHashMap<>();
 
@@ -145,13 +144,13 @@ public class PluginBridge {
      * Searches the class loaders of all plugins and caches the result, also when no loader has the class. A loader
      * that does not have the class is skipped without a message. An error is logged only if no loader has it.
      */
-    public Optional<Class<?>> findClass(String classpath) {
+    public @Nullable Class<?> findClass(String classpath) {
         return this.classes.computeIfAbsent(classpath, s -> {
             for (var o : this.loaders) {
                 try {
                     var c = ((URLClassLoader) o).loadClass(classpath);
                     if (c != null) {
-                        return Optional.of(c);
+                        return new ClassLookup(c);
                     }
                 } catch (ClassNotFoundException ignored) {
                 } catch (Exception | LinkageError e) {
@@ -160,16 +159,16 @@ public class PluginBridge {
             }
 
             AtlantisLogger.error("Failed to find class {} in any plugin, searched for plugin {}", classpath, this.plugin);
-            return Optional.empty();
-        });
+            return new ClassLookup(null);
+        }).type();
     }
 
     /**
      * Finds a field that the class declares itself. Inherited fields are not found.
      */
     @SuppressWarnings("unchecked")
-    public <T> Optional<PluginField<T>> findField(Class<?> clazz, String field) {
-        return Optional.ofNullable((PluginField<T>) this.fields.computeIfAbsent(clazz, k -> new ConcurrentHashMap<>()).computeIfAbsent(field, s -> {
+    public <T> @Nullable PluginField<T> findField(Class<?> clazz, String field) {
+        return (PluginField<T>) (this.fields.computeIfAbsent(clazz, k -> new ConcurrentHashMap<>()).computeIfAbsent(field, s -> {
             try {
                 return PluginField.wrap(clazz.getName() + "#" + s, clazz.getDeclaredField(s));
             } catch (Exception e) {
@@ -182,7 +181,7 @@ public class PluginBridge {
     /**
      * Uses the method name and the parameter types as the cache identifier, so overloads do not collide.
      */
-    public <T> Optional<PluginMethod<T>> findMethod(Class<?> clazz, String method, Class<?>... parameters) {
+    public <T> @Nullable PluginMethod<T> findMethod(Class<?> clazz, String method, Class<?>... parameters) {
         var identifier = method + Arrays.stream(parameters).map(Class::getName).collect(Collectors.joining(",", "(", ")"));
         return this.findMethod(clazz, identifier, method, parameters);
     }
@@ -193,8 +192,8 @@ public class PluginBridge {
      * @param identifier the cache key for the method. Give each overload its own identifier.
      */
     @SuppressWarnings("unchecked")
-    public <T> Optional<PluginMethod<T>> findMethod(Class<?> clazz, String identifier, String method, Class<?>... parameters) {
-        return Optional.ofNullable((PluginMethod<T>) this.methods.computeIfAbsent(clazz, k -> new ConcurrentHashMap<>()).computeIfAbsent(identifier, s -> {
+    public <T> @Nullable PluginMethod<T> findMethod(Class<?> clazz, String identifier, String method, Class<?>... parameters) {
+        return (PluginMethod<T>) (this.methods.computeIfAbsent(clazz, k -> new ConcurrentHashMap<>()).computeIfAbsent(identifier, s -> {
             try {
                 return PluginMethod.wrap(clazz.getName() + "#" + identifier, clazz.getDeclaredMethod(method, parameters));
             } catch (Exception e) {
@@ -203,5 +202,11 @@ public class PluginBridge {
             }
         }));
     }
-}
 
+    /**
+     * The result of a class search, kept also when no loader has the class.
+     *
+     * @param type the class, or {@code null} if no loader has it
+     */
+    private record ClassLookup(@Nullable Class<?> type) {}
+}
