@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.ui.editor;
+package de.waterdu.atlantis.ui.api;
 
 /**
  * Holds the state of a button that needs two clicks: the first click arms it for a time, and a second click in that

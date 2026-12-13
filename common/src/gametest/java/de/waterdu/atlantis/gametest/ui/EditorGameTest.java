@@ -5,6 +5,7 @@ import de.waterdu.atlantis.gametest.GameTestPlayers;
 import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.ui.api.AtlantisUI;
 import de.waterdu.atlantis.ui.api.Button;
+import de.waterdu.atlantis.ui.api.ConfirmedButtons;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.ui.api.PageOptions;
 import de.waterdu.atlantis.ui.editor.Binding;
@@ -17,7 +18,9 @@ import de.waterdu.atlantis.ui.editor.SettingsPage;
 import de.waterdu.atlantis.ui.editor.SlotPage;
 import de.waterdu.atlantis.ui.internal.AtlantisContainerMenuInternal;
 import de.waterdu.atlantis.util.entity.PlayerReference;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.gametest.framework.GameTestAssertException;
+import net.minecraft.network.chat.Component;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.inventory.ClickType;
@@ -151,6 +154,40 @@ public final class EditorGameTest {
     }
 
     /**
+     * Checks that confirmed buttons show the texts that a Tine gives: the lore line and the armed name of a confirmed
+     * button, and the lore line of a shift confirmed button, which runs only on a shift click.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void confirmedButtonsShowTheTextsOfTheTine(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var runs = new AtomicInteger();
+        var shiftRuns = new AtomicInteger();
+        var confirmed = ConfirmedButtons.confirmed(Button.builder().name("Leave").item(Items.BARRIER).index(4), "Zweimal klicken", "Nochmal klicken", click -> runs.incrementAndGet());
+        var shift = ConfirmedButtons.shiftConfirmed(Button.builder().name("Remove").item(Items.PAPER).index(5), "Umschalt-Klick", click -> shiftRuns.incrementAndGet());
+        AtlantisUI.open(player, AtlantisUI.createPage(PageOptions.builder().rows(1).build(), confirmed.build(), shift.build()));
+
+        helper.startSequence()
+                .thenWaitUntil(() -> EditorGameTest.unlocked(player))
+                .thenExecute(() -> {
+                    helper.assertValueEqual(EditorGameTest.lore(player, 4), List.of("Zweimal klicken"), "lore of the confirmed button");
+                    helper.assertValueEqual(EditorGameTest.lore(player, 5), List.of("Umschalt-Klick"), "lore of the shift confirmed button");
+                    EditorGameTest.click(player, 4);
+                    EditorGameTest.click(player, 5);
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(EditorGameTest.name(player, 4), "Nochmal klicken", "armed name"))
+                .thenWaitUntil(() -> EditorGameTest.unlocked(player))
+                .thenExecute(() -> {
+                    helper.assertValueEqual(runs.get(), 0, "runs after one click");
+                    helper.assertValueEqual(shiftRuns.get(), 0, "runs after a plain click");
+                    EditorGameTest.click(player, 5, 0, ClickType.QUICK_MOVE);
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(shiftRuns.get(), 1, "runs after a shift click"))
+                .thenSucceed();
+    }
+
+    /**
      * Checks that a list page moves an entry earlier on a right click, removes one on a shift click, and adds one at
      * the end, with a save for each change.
      *
@@ -268,6 +305,18 @@ public final class EditorGameTest {
      */
     private static String name(ServerPlayer player, int slot) {
         return EditorGameTest.container(player).getSlot(slot).getItem().getHoverName().getString();
+    }
+
+    /**
+     * Gets the lore of the item in a slot of the open page.
+     *
+     * @param player the player
+     * @param slot the slot
+     * @return the plain lines, or an empty list if the item has no lore
+     */
+    private static List<String> lore(ServerPlayer player, int slot) {
+        var lore = EditorGameTest.container(player).getSlot(slot).getItem().get(DataComponents.LORE);
+        return lore == null ? List.of() : lore.lines().stream().map(Component::getString).toList();
     }
 
     /**

@@ -481,9 +481,12 @@ buttons.collect(Button.builder()
 - For a check before each click of any page, use one `UEvent.PRESS_PAGE` listener. It runs before the handlers. A
   result other than `InteractionResult.PASS` stops the click. For permission gates in an editor, use `requires(...)`
   of the editor kit (see [Editors](#editors)).
-- A destructive button, such as "Delete", needs a confirmation. Use `EditorButtons.confirmed(builder, action)` (a
-  second click within three seconds) or `EditorButtons.shiftConfirmed(builder, action)` (a shift click). Both add the
-  rule to the lore.
+- A destructive button, such as "Delete", needs a confirmation. Use `ConfirmedButtons.confirmed(builder, action)` (a
+  second click within three seconds) or `ConfirmedButtons.shiftConfirmed(builder, action)` (a shift click), from
+  `de.waterdu.atlantis.ui.api`. Both add the rule to the lore in English. On a page for players, give the texts from
+  the lang file: `confirmed(builder, Config.format("clickTwice"), Config.format("clickAgain"), action)` and
+  `shiftConfirmed(builder, Config.format("shiftClick"), action)`. A `null` lore adds no line. `EditorButtons` has the
+  same methods.
 
 ### Lists on more than one page
 

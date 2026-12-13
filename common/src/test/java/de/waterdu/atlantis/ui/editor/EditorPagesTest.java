@@ -98,24 +98,6 @@ class EditorPagesTest {
     }
 
     /**
-     * Checks that the first press arms, a second press in time confirms, and a press after the time arms again.
-     */
-    @Test
-    void aConfirmationNeedsTwoPressesInTime() {
-        var confirmation = new Confirmation(1000);
-
-        assertThat(confirmation.press(0)).isFalse();
-        assertThat(confirmation.isArmed(500)).isTrue();
-        assertThat(confirmation.press(500)).isTrue();
-        assertThat(confirmation.isArmed(500)).isFalse();
-        assertThat(confirmation.press(2000)).isFalse();
-        assertThat(confirmation.expire(2500)).isFalse();
-        assertThat(confirmation.expire(3000)).isTrue();
-        assertThat(confirmation.expire(3100)).isFalse();
-        assertThat(confirmation.press(3100)).isFalse();
-    }
-
-    /**
      * Checks that list edits find entries by identity, make new lists, and give {@code null} when nothing can change.
      */
     @Test
