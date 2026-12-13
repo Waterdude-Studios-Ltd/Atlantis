@@ -136,7 +136,7 @@ on NeoForge. See [§14](#14-testing) to test on NeoForge.
 |---|---|
 | Set-up of the Tine | `@Tine.Barb`. It runs while mods are constructed, after `Mods` is ready. |
 | Set-up that needs other mods | `UEvent.SERVER_STARTING`. On NeoForge it fires before the server object exists, so `server()` is `null`. |
-| Work that needs the configs | `UEvent.SERVER_STARTED`, `UEvent.READ_CONFIG`, or `CONFIG.enqueue(...)` |
+| Work that needs the configs | `CONFIG.loaded().thenAccept(...)` (see [§4](#loading-and-reloading)), `UEvent.READ_CONFIG` |
 | Stop | `UEvent.SERVER_STOPPING` and `UEvent.SERVER_STOPPED` |
 | Commands | `CommandRegistry.register(dispatcher -> ...)` or `ArgumentCommand.register()`, from the Barb |
 
@@ -166,6 +166,31 @@ Mark each config class with `@FileBackedObject(mod = ..., path = ...)`. Get conf
   return futures. Finish the work in `Concurrency.sync(...)`. A menu cannot wait, so it shows a cached balance, and the
   real check occurs when the money is taken. AquaGyms' `helper/EconomyHelper` does this, and makes fees free when there
   is no economy.
+
+### Loading and reloading
+
+Do not keep a loading flag of your own. The proxy tracks each load of the configs of the Tine: the reads at server
+start, and each reload.
+
+| Call | Gives |
+|---|---|
+| `CONFIG.loaded()` | a `CompletableFuture<Boolean>` of the newest load. It completes on the server thread when the reads are done, with `false` if a file failed to read. |
+| `CONFIG.isLoading()` | `true` before the first load starts, and while a load is in progress. Then data can be missing for a moment. |
+| `CONFIG.reload(Gym.class, EliteFour.class)` | reads the configs again as one load, and gives its future. With no classes, it reads all configs except player data. |
+| `CONFIG.config(Gym.class).readFailures()` | the files that failed to read in the last full read, with the error of each |
+
+```java
+@Tine.Barb
+static void barb() {
+    CONFIG.loaded().thenAccept(success -> FileHelper.tidyGyms());
+}
+```
+
+- **A file that fails to read stays as it is.** Atlantis logs the file and the error, and does not save over the file
+  until a read of it is successful. Do not treat references to data that failed to read as dead: while
+  `readFailures()` is not empty, do not remove them.
+- `CONFIG.enqueue(...)` runs when the configs register, which is before their reads complete. Use `loaded()` for work
+  that needs the data.
 
 ### How Gson reads and writes data
 

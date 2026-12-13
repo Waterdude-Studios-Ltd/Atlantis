@@ -66,6 +66,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
@@ -139,6 +140,8 @@ public final class AtlantisConfig {
     AtomicBoolean ready = new AtomicBoolean(false);
 
     private volatile CompletableFuture<Void> reads = CompletableFuture.completedFuture(null);
+
+    private final ConfigLoads loads = new ConfigLoads(AtlantisConfig::onServerThread);
 
     final Map<String, Config<? extends Configuration>> configs = new ConcurrentHashMap<>();
     private File dir;
@@ -460,13 +463,16 @@ public final class AtlantisConfig {
         configs.sort(Comparator.comparingInt(config -> config.order().ordinal()));
 
         var reads = new ArrayList<CompletableFuture<?>>();
+        var read = new ArrayList<Config<?>>();
         for (final var config : configs) {
             if (!config.isPlayerData() || config.shouldForceLoad()) {
+                read.add(config);
                 reads.add(config.read(true).whenComplete((r, err) -> config.runTask(config::writeAfterRead)));
             }
         }
 
         instance.reads = CompletableFuture.allOf(reads.toArray(CompletableFuture[]::new));
+        instance.loads.begin(reads, () -> read.stream().noneMatch(Config::hasReadFailures));
 
         if (instance.readyLock.tryLock()) {
             instance.ready.set(true);
@@ -507,6 +513,90 @@ public final class AtlantisConfig {
     public static CompletableFuture<Void> reads(String mod) {
         var instance = AtlantisConfig.INSTANCES.get(mod);
         return instance == null ? CompletableFuture.completedFuture(null) : instance.reads;
+    }
+
+    /**
+     * Gets the newest load of the configs of a mod. A load is the reads that start when the configs register, or a
+     * {@link #reload(String, Collection)}. The future completes on the server thread when every read of the load has
+     * finished. Before the configs register, it completes with the first load. It never completes for a mod without
+     * configs.
+     *
+     * @param mod the mod ID
+     * @return a future of {@code true} if every read of the load was successful, or of {@code false} if a read threw
+     *     or a file failed to read (see {@link Config#readFailures()})
+     */
+    public static CompletableFuture<Boolean> loaded(String mod) {
+        return AtlantisConfig.of(mod).loads.current();
+    }
+
+    /**
+     * Checks if the configs of a mod are loading. While they load, data can be missing for a moment, for example
+     * during a reload of data whose instances are read again.
+     *
+     * @param mod the mod ID
+     * @return {@code true} before the first load of the configs of the mod starts, and while a load is in progress
+     */
+    public static boolean isLoading(String mod) {
+        return AtlantisConfig.of(mod).loads.isLoading();
+    }
+
+    /**
+     * Reads configs of a mod again from storage, as one load. Unsaved changes in memory can be lost. It does not write
+     * the configs after the read.
+     *
+     * @param mod the mod ID
+     * @param classes the configuration classes to read. If empty, reads every config of the mod, except player data
+     *     that is not force loaded.
+     * @return a future that completes on the server thread after the reads, as {@link #loaded(String)} does
+     */
+    public static CompletableFuture<Boolean> reload(String mod, Collection<? extends Class<? extends Configuration>> classes) {
+        var instance = AtlantisConfig.of(mod);
+        var selected = new ArrayList<Config<?>>();
+        if (classes.isEmpty()) {
+            for (var config : instance.configs.values()) {
+                if (!config.isPlayerData() || config.shouldForceLoad()) {
+                    selected.add(config);
+                }
+            }
+        } else {
+            for (var clazz : classes) {
+                var config = instance.configs.get(clazz.getCanonicalName());
+                if (config == null) {
+                    AtlantisLogger.warn("Did not reload {}, because it is not a registered config of {}", clazz.getName(), mod);
+                    continue;
+                }
+
+                selected.add(config);
+            }
+        }
+
+        selected.sort(Comparator.comparingInt(config -> config.order().ordinal()));
+        var reads = new ArrayList<CompletableFuture<?>>();
+        for (var config : selected) {
+            reads.add(config.read(true));
+        }
+
+        return instance.loads.begin(reads, () -> selected.stream().noneMatch(Config::hasReadFailures));
+    }
+
+    /**
+     * Runs the task on the server thread. Runs it at once if there is no server, if this is the server thread, or if
+     * the server refuses the task.
+     *
+     * @param task the task to run
+     */
+    private static void onServerThread(Runnable task) {
+        var server = Mods.modLoader().server();
+        if (server == null) {
+            task.run();
+            return;
+        }
+
+        try {
+            server.execute(task);
+        } catch (RejectedExecutionException e) {
+            task.run();
+        }
     }
 
     /**

@@ -243,6 +243,27 @@ class FlatfileTest {
         }
 
         /**
+         * Checks that a reload through {@link AtlantisConfig#reload} reports a file that failed to read, and that the
+         * mod is not loading after the reload.
+         *
+         * @throws IOException if the file cannot be written
+         */
+        @Test
+        void aReloadReportsAFileThatFailedToRead() throws IOException {
+            StorageTestConfigs.single(new Flatfile());
+            var classes = java.util.List.of(ConfigFixtures.SampleConfiguration.class);
+            Files.writeString(file(), "{\"number\": \"not a number\"}");
+
+            assertThat(await(AtlantisConfig.reload(StorageTestConfigs.MOD, classes))).isFalse();
+
+            Files.writeString(file(), "{\"number\": 3}");
+
+            assertThat(await(AtlantisConfig.reload(StorageTestConfigs.MOD, classes))).isTrue();
+            assertThat(AtlantisConfig.isLoading(StorageTestConfigs.MOD)).isFalse();
+            assertThat(await(AtlantisConfig.loaded(StorageTestConfigs.MOD))).isTrue();
+        }
+
+        /**
          * Checks that a read of a fixed file clears the failure, and that writes work again.
          *
          * @throws IOException if the file cannot be written

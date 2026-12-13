@@ -16,6 +16,7 @@ import org.jetbrains.annotations.ApiStatus;
 
 import java.lang.annotation.Annotation;
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -482,6 +483,42 @@ public final class AtlantisConfigProxy {
          */
         public <T extends Configuration> T now(Class<T> clazz, ServerPlayer player) {
             return this.now(clazz, player.getUUID());
+        }
+
+        /**
+         * Gets the newest load of the configs of the mod: the reads at server start or the newest
+         * {@link #reload(Class[])}. Use it to run code once the data is in memory, in place of a loading flag of your
+         * own.
+         *
+         * @return a future that completes on the server thread when every read is done, with {@code true} if every
+         *     read was successful, or {@code false} if a read threw or a file failed to read
+         *     (see {@link Config#readFailures()})
+         * @see AtlantisConfig#loaded(String)
+         */
+        public CompletableFuture<Boolean> loaded() {
+            return AtlantisConfig.loaded(this.modId);
+        }
+
+        /**
+         * @return {@code true} before the first load of the configs of the mod starts, and while a load is in
+         *     progress. Then instances of data can be missing for a moment.
+         */
+        public boolean isLoading() {
+            return AtlantisConfig.isLoading(this.modId);
+        }
+
+        /**
+         * Reads configs of the mod again from storage, as one load. Unsaved changes in memory can be lost.
+         *
+         * @param classes the configuration classes to read. With none, reads every config of the mod except player
+         *     data that is not force loaded.
+         * @return a future that completes on the server thread after the reads, with {@code true} if every read was
+         *     successful
+         * @see AtlantisConfig#reload(String, Collection)
+         */
+        @SafeVarargs
+        public final CompletableFuture<Boolean> reload(Class<? extends Configuration>... classes) {
+            return AtlantisConfig.reload(this.modId, List.of(classes));
         }
 
         /**
