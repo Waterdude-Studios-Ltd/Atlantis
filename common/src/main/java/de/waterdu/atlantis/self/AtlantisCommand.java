@@ -55,6 +55,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -412,6 +413,17 @@ public class AtlantisCommand {
     private static @Nullable BlockPos gotoTarget(ServerLevel level, BlockPos from) {
         var safe = LevelUtils.safeStandingPosition(level, from);
         return safe != null ? safe : LevelUtils.safeStandingPosition(level, level.getSharedSpawnPos());
+    }
+
+    /**
+     * Puts the Atlantis prefix in front of a message. The replies of the commands of Atlantis use it.
+     *
+     * @param message the message, as any value that {@link TextUtils#asComponent(Object)} accepts
+     * @return a new component with the prefix, then the message
+     */
+    @ApiStatus.Internal
+    public static MutableComponent prefixed(Object message) {
+        return AtlantisCommand.PREFIX.compile().append(TextUtils.asComponent(message));
     }
 
     /**

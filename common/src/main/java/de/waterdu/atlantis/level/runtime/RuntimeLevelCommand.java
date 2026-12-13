@@ -12,8 +12,8 @@ import de.waterdu.atlantis.permission.Permissions;
 import de.waterdu.atlantis.self.AtlantisCommand;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.text.MessageUtils;
+import de.waterdu.atlantis.util.text.Tags;
 import de.waterdu.atlantis.util.text.TextUtils;
-import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
@@ -174,12 +174,12 @@ public final class RuntimeLevelCommand {
     private static int list(CommandContext<CommandSourceStack> context) {
         var source = context.getSource();
         var all = RuntimeLevels.all();
-        RuntimeLevelCommand.send(source, ChatFormatting.AQUA + "Runtime levels: " + ChatFormatting.WHITE + all.size());
+        RuntimeLevelCommand.send(source, Tags.AQUA + "Runtime levels: " + Tags.WHITE + all.size());
 
         for (var runtime : all) {
             var level = runtime.level();
-            var details = level == null ? "" : ChatFormatting.GRAY + ", " + TextUtils.count(level.players().size(), "player", "players") + ", " + TextUtils.count(level.getChunkSource().getLoadedChunksCount(), "chunk", "chunks");
-            MessageUtils.send(ChatFormatting.GRAY + " - " + ChatFormatting.WHITE + runtime.key().location() + ChatFormatting.GRAY + " (" + runtime.spec().storage().name().toLowerCase() + ", " + runtime.state().name().toLowerCase() + ", owner " + runtime.owner() + ")" + details, source);
+            var details = level == null ? "" : Tags.GRAY + ", " + TextUtils.count(level.players().size(), "player", "players") + ", " + TextUtils.count(level.getChunkSource().getLoadedChunksCount(), "chunk", "chunks");
+            MessageUtils.send(Tags.GRAY + " - " + Tags.WHITE + runtime.key().location() + Tags.GRAY + " (" + runtime.spec().storage().name().toLowerCase() + ", " + runtime.state().name().toLowerCase() + ", owner " + TextUtils.escape(runtime.owner()) + ")" + details, source);
         }
 
         return all.size();
@@ -218,7 +218,7 @@ public final class RuntimeLevelCommand {
     private static int createArchive(CommandContext<CommandSourceStack> context, @Nullable String dimension) {
         var name = StringArgumentType.getString(context, "file");
         if (name.contains("/") || name.contains("\\") || name.contains("..") || !name.toLowerCase(Locale.ROOT).endsWith(".zip")) {
-            RuntimeLevelCommand.send(context.getSource(), ChatFormatting.RED + "The archive must be the name of a " + ChatFormatting.WHITE + ".zip" + ChatFormatting.RED + " file in " + ChatFormatting.WHITE + RuntimeLevelCommand.archiveFolderName() + ChatFormatting.RED + "!");
+            RuntimeLevelCommand.send(context.getSource(), Tags.RED + "The archive must be the name of a " + Tags.WHITE + ".zip" + Tags.RED + " file in " + Tags.WHITE + TextUtils.escape(RuntimeLevelCommand.archiveFolderName()) + Tags.RED + "!");
             return 0;
         }
 
@@ -244,7 +244,7 @@ public final class RuntimeLevelCommand {
             case "persistent" -> storage = StorageMode.PERSISTENT;
             case "memory" -> storage = StorageMode.MEMORY;
             default -> {
-                RuntimeLevelCommand.send(sender, ChatFormatting.RED + "The storage mode must be transient, persistent or memory, not " + ChatFormatting.WHITE + storageName + ChatFormatting.RED + "!");
+                RuntimeLevelCommand.send(sender, Tags.RED + "The storage mode must be transient, persistent or memory, not " + Tags.WHITE + TextUtils.escape(storageName) + Tags.RED + "!");
                 return 0;
             }
         }
@@ -259,12 +259,12 @@ public final class RuntimeLevelCommand {
 
         source.accept(builder);
         var spec = builder.build();
-        RuntimeLevelCommand.send(sender, ChatFormatting.GRAY + "Creating " + ChatFormatting.WHITE + key + ChatFormatting.GRAY + "...");
+        RuntimeLevelCommand.send(sender, Tags.GRAY + "Creating " + Tags.WHITE + key + Tags.GRAY + "...");
         RuntimeLevels.create(spec).whenComplete((runtime, error) -> {
             if (error != null) {
-                RuntimeLevelCommand.send(sender, ChatFormatting.RED + "Could not create " + ChatFormatting.WHITE + key + ChatFormatting.RED + ": " + ChatFormatting.GRAY + RuntimeLevelCommand.message(error));
+                RuntimeLevelCommand.send(sender, Tags.RED + "Could not create " + Tags.WHITE + key + Tags.RED + ": " + Tags.GRAY + RuntimeLevelCommand.message(error));
             } else {
-                RuntimeLevelCommand.send(sender, ChatFormatting.GREEN + "Created " + ChatFormatting.WHITE + key + ChatFormatting.GRAY + " (" + storageName + ")" + ChatFormatting.GREEN + ".");
+                RuntimeLevelCommand.send(sender, Tags.GREEN + "Created " + Tags.WHITE + key + Tags.GRAY + " (" + storageName + ")" + Tags.GREEN + ".");
             }
         });
 
@@ -330,19 +330,19 @@ public final class RuntimeLevelCommand {
     private static int remove(CommandContext<CommandSourceStack> context, RemoveOptions options) {
         var source = context.getSource();
         var key = RuntimeLevelCommand.levelKey(context, "level");
-        RuntimeLevelCommand.send(source, ChatFormatting.GRAY + "Removing " + ChatFormatting.WHITE + key.location() + ChatFormatting.GRAY + "...");
+        RuntimeLevelCommand.send(source, Tags.GRAY + "Removing " + Tags.WHITE + key.location() + Tags.GRAY + "...");
         var runtime = RuntimeLevels.get(key);
         RuntimeLevels.remove(key, options).whenCompleteAsync((ignored, error) -> {
             if (error != null) {
-                RuntimeLevelCommand.send(source, ChatFormatting.RED + "Could not remove " + ChatFormatting.WHITE + key.location() + ChatFormatting.RED + ": " + ChatFormatting.GRAY + RuntimeLevelCommand.message(error));
+                RuntimeLevelCommand.send(source, Tags.RED + "Could not remove " + Tags.WHITE + key.location() + Tags.RED + ": " + Tags.GRAY + RuntimeLevelCommand.message(error));
             } else if (runtime == null || runtime.spec().storage() != StorageMode.PERSISTENT) {
-                RuntimeLevelCommand.send(source, ChatFormatting.GREEN + "Removed " + ChatFormatting.WHITE + key.location() + ChatFormatting.GREEN + ".");
+                RuntimeLevelCommand.send(source, Tags.GREEN + "Removed " + Tags.WHITE + key.location() + Tags.GREEN + ".");
             } else if (!options.deleteFiles()) {
-                RuntimeLevelCommand.send(source, ChatFormatting.GREEN + "Removed " + ChatFormatting.WHITE + key.location() + ChatFormatting.GREEN + ". Its files are kept.");
+                RuntimeLevelCommand.send(source, Tags.GREEN + "Removed " + Tags.WHITE + key.location() + Tags.GREEN + ". Its files are kept.");
             } else if (runtime.trashedTo() != null) {
-                RuntimeLevelCommand.send(source, ChatFormatting.GREEN + "Removed " + ChatFormatting.WHITE + key.location() + ChatFormatting.GREEN + ". Its files are in the trash until " + ChatFormatting.WHITE + "/atlantis level purge" + ChatFormatting.GREEN + ".");
+                RuntimeLevelCommand.send(source, Tags.GREEN + "Removed " + Tags.WHITE + key.location() + Tags.GREEN + ". Its files are in the trash until " + Tags.WHITE + "/atlantis level purge" + Tags.GREEN + ".");
             } else {
-                RuntimeLevelCommand.send(source, ChatFormatting.RED + "Removed " + ChatFormatting.WHITE + key.location() + ChatFormatting.RED + ", but its files could not be moved to the trash! They stay in " + ChatFormatting.WHITE + runtime.directory() + ChatFormatting.RED + "!");
+                RuntimeLevelCommand.send(source, Tags.RED + "Removed " + Tags.WHITE + key.location() + Tags.RED + ", but its files could not be moved to the trash! They stay in " + Tags.WHITE + TextUtils.escape(String.valueOf(runtime.directory())) + Tags.RED + "!");
             }
         }, source.getServer());
 
@@ -357,7 +357,7 @@ public final class RuntimeLevelCommand {
      * @return always 0
      */
     private static int askToConfirm(CommandContext<CommandSourceStack> context, String command) {
-        RuntimeLevelCommand.send(context.getSource(), ChatFormatting.YELLOW + "This deletes files. Run " + ChatFormatting.WHITE + "/atlantis level " + command + " " + CONFIRM + ChatFormatting.YELLOW + " to continue.");
+        RuntimeLevelCommand.send(context.getSource(), Tags.YELLOW + "This deletes files. Run " + Tags.WHITE + "/atlantis level " + command + " " + CONFIRM + Tags.YELLOW + " to continue.");
         return 0;
     }
 
@@ -371,9 +371,9 @@ public final class RuntimeLevelCommand {
         var source = context.getSource();
         RuntimeLevels.purgeTrash().whenCompleteAsync((count, error) -> {
             if (error != null) {
-                RuntimeLevelCommand.send(source, ChatFormatting.RED + "Could not empty the trash: " + ChatFormatting.GRAY + RuntimeLevelCommand.message(error));
+                RuntimeLevelCommand.send(source, Tags.RED + "Could not empty the trash: " + Tags.GRAY + RuntimeLevelCommand.message(error));
             } else {
-                RuntimeLevelCommand.send(source, ChatFormatting.GREEN + "Deleted " + ChatFormatting.WHITE + count + ChatFormatting.GREEN + (count == 1 ? " folder" : " folders") + " from the trash.");
+                RuntimeLevelCommand.send(source, Tags.GREEN + "Deleted " + Tags.WHITE + count + Tags.GREEN + (count == 1 ? " folder" : " folders") + " from the trash.");
             }
         }, source.getServer());
         return 1;
@@ -393,13 +393,13 @@ public final class RuntimeLevelCommand {
         var runtime = RuntimeLevels.get(key);
         var level = runtime == null ? null : runtime.level();
         if (level == null || !runtime.state().acceptsPlayers()) {
-            RuntimeLevelCommand.send(source, ChatFormatting.RED + "There is no live runtime level " + ChatFormatting.WHITE + key.location() + ChatFormatting.RED + "!");
+            RuntimeLevelCommand.send(source, Tags.RED + "There is no live runtime level " + Tags.WHITE + key.location() + Tags.RED + "!");
             return 0;
         }
 
         var y = Math.max(level.getHeight(Heightmap.Types.MOTION_BLOCKING, 0, 0), level.getMinBuildHeight() + 1);
         player.teleportTo(level, 0.5, y, 0.5, player.getYRot(), player.getXRot());
-        RuntimeLevelCommand.send(source, ChatFormatting.GRAY + "Teleported " + ChatFormatting.WHITE + player.getScoreboardName() + ChatFormatting.GRAY + " to " + ChatFormatting.WHITE + key.location() + ChatFormatting.GRAY + ".");
+        RuntimeLevelCommand.send(source, Tags.GRAY + "Teleported " + Tags.WHITE + player.getScoreboardName() + Tags.GRAY + " to " + Tags.WHITE + key.location() + Tags.GRAY + ".");
 
         return 1;
     }
@@ -415,12 +415,12 @@ public final class RuntimeLevelCommand {
         var key = RuntimeLevelCommand.levelKey(context, "level");
         var runtime = RuntimeLevels.get(key);
         if (runtime == null) {
-            RuntimeLevelCommand.send(source, ChatFormatting.RED + "There is no runtime level " + ChatFormatting.WHITE + key.location() + ChatFormatting.RED + "!");
+            RuntimeLevelCommand.send(source, Tags.RED + "There is no runtime level " + Tags.WHITE + key.location() + Tags.RED + "!");
             return 0;
         }
 
         var spec = runtime.spec();
-        RuntimeLevelCommand.send(source, ChatFormatting.AQUA + "" + ChatFormatting.BOLD + "Runtime Level: " + ChatFormatting.WHITE + key.location());
+        RuntimeLevelCommand.send(source, Tags.AQUA + Tags.BOLD + "Runtime Level: " + Tags.close(Tags.BOLD) + Tags.WHITE + key.location());
         RuntimeLevelCommand.line(source, "State", runtime.state().name().toLowerCase(Locale.ROOT));
         RuntimeLevelCommand.line(source, "Storage", spec.storage().name().toLowerCase(Locale.ROOT));
         RuntimeLevelCommand.line(source, "Owner", runtime.owner() + (runtime.tineOwner() == null ? "" : spec.tiedToOwner() ? " (Tine, tied)" : " (Tine, not tied)"));
@@ -455,7 +455,7 @@ public final class RuntimeLevelCommand {
      * @param value the value
      */
     private static void line(CommandSourceStack source, String name, String value) {
-        MessageUtils.send(ChatFormatting.GRAY + " - " + name + ": " + ChatFormatting.WHITE + value, source);
+        MessageUtils.send(Tags.GRAY + " - " + name + ": " + Tags.WHITE + TextUtils.escape(value), source);
     }
 
     /**
@@ -488,9 +488,9 @@ public final class RuntimeLevelCommand {
         var key = RuntimeLevelCommand.levelKey(context, "level");
         RuntimeLevels.evacuate(key).whenComplete((moved, error) -> {
             if (error != null) {
-                RuntimeLevelCommand.send(source, ChatFormatting.RED + "Could not evacuate " + ChatFormatting.WHITE + key.location() + ChatFormatting.RED + ": " + ChatFormatting.GRAY + RuntimeLevelCommand.message(error));
+                RuntimeLevelCommand.send(source, Tags.RED + "Could not evacuate " + Tags.WHITE + key.location() + Tags.RED + ": " + Tags.GRAY + RuntimeLevelCommand.message(error));
             } else {
-                RuntimeLevelCommand.send(source, ChatFormatting.GREEN + "Moved " + ChatFormatting.WHITE + TextUtils.count(moved, "player", "players") + ChatFormatting.GREEN + " out of " + ChatFormatting.WHITE + key.location() + ChatFormatting.GREEN + ".");
+                RuntimeLevelCommand.send(source, Tags.GREEN + "Moved " + Tags.WHITE + TextUtils.count(moved, "player", "players") + Tags.GREEN + " out of " + Tags.WHITE + key.location() + Tags.GREEN + ".");
             }
         });
         return 1;
@@ -506,9 +506,9 @@ public final class RuntimeLevelCommand {
         var source = context.getSource();
         var reachable = RuntimeLevels.reachableRemovedLevels();
         if (reachable.isEmpty()) {
-            RuntimeLevelCommand.send(source, ChatFormatting.GRAY + "Nothing to clean up.");
+            RuntimeLevelCommand.send(source, Tags.GRAY + "Nothing to clean up.");
         } else {
-            RuntimeLevelCommand.send(source, ChatFormatting.YELLOW + "Removed levels still in memory: " + ChatFormatting.WHITE + String.join(ChatFormatting.YELLOW + ", " + ChatFormatting.WHITE, reachable) + ChatFormatting.YELLOW + ".");
+            RuntimeLevelCommand.send(source, Tags.YELLOW + "Removed levels still in memory: " + Tags.WHITE + String.join(Tags.YELLOW + ", " + Tags.WHITE, reachable) + Tags.YELLOW + ".");
         }
         return reachable.size();
     }
@@ -518,7 +518,7 @@ public final class RuntimeLevelCommand {
      * exclamation mark.
      *
      * @param error the failure
-     * @return the message
+     * @return the message, escaped with {@link TextUtils#escape(String)}
      */
     private static String message(Throwable error) {
         var cause = error instanceof CompletionException && error.getCause() != null ? error.getCause() : error;
@@ -531,7 +531,7 @@ public final class RuntimeLevelCommand {
             text += " (" + exception.reason() + ")";
         }
 
-        return text + "!";
+        return TextUtils.escape(text + "!");
     }
 
     /**
@@ -541,6 +541,6 @@ public final class RuntimeLevelCommand {
      * @param message the message
      */
     private static void send(CommandSourceStack source, String message) {
-        MessageUtils.send(AtlantisCommand.PREFIX.compile().append(message), source);
+        MessageUtils.send(AtlantisCommand.prefixed(message), source);
     }
 }

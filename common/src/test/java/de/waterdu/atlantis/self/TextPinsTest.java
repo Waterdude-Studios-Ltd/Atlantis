@@ -13,6 +13,7 @@ import de.waterdu.atlantis.ui.api.ConfirmedButtons;
 import de.waterdu.atlantis.ui.editor.EditorButtons;
 import de.waterdu.atlantis.util.server.command.TineCommand;
 import de.waterdu.atlantis.util.text.ShownText;
+import de.waterdu.atlantis.util.text.Tags;
 import de.waterdu.atlantis.util.text.Text;
 import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.ChatFormatting;
@@ -67,7 +68,7 @@ class TextPinsTest {
      */
     @Test
     void anAdminReplyHasThePrefixAndAWhiteValue() {
-        var reply = AtlantisCommand.PREFIX.compile().append(ChatFormatting.RED + "There is no runtime level " + ChatFormatting.WHITE + "minecraft:test" + ChatFormatting.RED + "!");
+        var reply = AtlantisCommand.prefixed(Tags.RED + "There is no runtime level " + Tags.WHITE + "minecraft:test" + Tags.RED + "!");
 
         assertThat(ShownText.of(reply)).isEqualTo(PREFIX + " red\"There is no runtime level \" white\"minecraft:test\" red\"!\"");
     }
@@ -77,7 +78,7 @@ class TextPinsTest {
      */
     @Test
     void aBoldHeaderEndsBeforeItsValue() {
-        var header = AtlantisCommand.PREFIX.compile().append(ChatFormatting.AQUA + "" + ChatFormatting.BOLD + "Runtime Level: " + ChatFormatting.WHITE + "minecraft:test");
+        var header = AtlantisCommand.prefixed(Tags.AQUA + Tags.BOLD + "Runtime Level: " + Tags.close(Tags.BOLD) + Tags.WHITE + "minecraft:test");
         var levelInfo = TextUtils.asComponent(AtlantisCommand.PREFIX.append(String.valueOf(ChatFormatting.AQUA) + ChatFormatting.BOLD + "Level Info"));
 
         assertThat(ShownText.of(header)).isEqualTo(PREFIX + " aqua+bold\"Runtime Level: \" white\"minecraft:test\"");
@@ -89,7 +90,7 @@ class TextPinsTest {
      */
     @Test
     void aListLineHasNoPrefix() {
-        var line = TextUtils.asComponent(ChatFormatting.GRAY + " - " + ChatFormatting.WHITE + "example 1.0.0" + ChatFormatting.GRAY + "  reloadable: " + ChatFormatting.GREEN + "yes");
+        var line = TextUtils.asComponent(Tags.GRAY + " - " + Tags.WHITE + "example 1.0.0" + Tags.GRAY + "  reloadable: " + Tags.GREEN + "yes");
 
         assertThat(ShownText.of(line)).isEqualTo("gray\" - \" white\"example 1.0.0\" gray\"  reloadable: \" green\"yes\"");
     }
@@ -99,7 +100,7 @@ class TextPinsTest {
      */
     @Test
     void aValueShowsAsItIs() {
-        var reply = AtlantisCommand.PREFIX.compile().append(ChatFormatting.RED + "Could not create " + ChatFormatting.WHITE + "atlantis:a" + ChatFormatting.RED + ": " + ChatFormatting.GRAY + "bad <red> & &c \\ path");
+        var reply = AtlantisCommand.prefixed(Tags.RED + "Could not create " + Tags.WHITE + "atlantis:a" + Tags.RED + ": " + Tags.GRAY + TextUtils.escape("bad <red> & &c \\ path"));
 
         assertThat(ShownText.of(reply)).isEqualTo(PREFIX + " red\"Could not create \" white\"atlantis:a\" red\": \" gray\"bad <red> & &c \\ path\"");
     }
