@@ -132,16 +132,46 @@ that slot in the same state, then delete the override (see [Clicks](TINE_STYLE_G
 
 - Keep the old `click.style()` and `click.button()` checks in the handler.
 - `onButtonClick` ran on the server thread. To keep the old thread, put `.sync()` before `.onClick(...)`.
-- Move the handling of slot `-999` to `PageOptions.builder().outsideScreenClick(...)`. AquaGyms uses
-  `LastEditorUI.saveOnOutsideClick(this)`.
+- Move the handling of slot `-999` to `PageOptions.builder().outsideScreenClick(...)`. An editor page of the kit
+  already keeps itself in `EditorHistory` on that click (see [Editors](#editors-field-pages-to-the-editor-kit)).
 - A handler runs only on a slot that has a button, but `onButtonClick` ran for every slot. Look for old logic that also
   reacted to empty slots, for example page buttons that are not shown on the first page, or list code that computed an
   entry from any slot. Give that logic a button, or remove it. AquaGyms removed it in several pages, because it was
   accidental.
-- A check that ran before every click becomes one `UEvent.PRESS_PAGE` listener. AquaGyms stops clicks on slots that
-  `PermGates` locks on pages that implement its `GatedPage` interface.
+- A check that ran before every click becomes one `UEvent.PRESS_PAGE` listener. A permission gate in an editor
+  becomes `requires(node, fallback)` of the editor kit.
 - Buttons that pages copied from each other become methods that return a `Button.Builder`. AquaGyms keeps them in
-  `helper/Buttons`. Its `Buttons.gated(player, page)` shows a barrier on the slots that `PermGates` locks.
+  `helper/Buttons`.
+
+### Editors: field pages to the editor kit
+
+Legacy mods have admin editors with one hand-written page for each kind of field. Replace them with the editor kit
+(see [Editors](TINE_STYLE_GUIDE.md#editors)):
+
+| Old | Atlantis 9.4 |
+|---|---|
+| `Fields.of(Settings.class, "turnTime")`, `ReflectionUtils.declaredField` | `Binding.config(CONFIG, Settings.class).field("turnTime")` |
+| a field page with a config class and an instance, `instance != null ? instance : CONFIG.get(clazz)` | `Binding.target(object, save)`, `Binding.config(...)`, `target.section(...)` |
+| "Save and Go Back", or a save only on some pages | every write saves through the binding; "Go Back" only goes back |
+| `AtlantisUI.open(player, new XFieldUI(this))` to show a change | `refresh(player)` (`AtlantisUI.update`) |
+| `NumericalFieldUI` with three steps and `(int)` casts | `NumberPage` / `fields.number(...)` with `.steps`, `.range` and typed values |
+| `ColorFieldUI`, `ItemFieldUI`, `SlotFieldUI`, `SlotListFieldUI`, `LocationFieldUI` | `ColorPage`, `ItemPage`, `SlotPage`, `SlotListPage`, `LocationPage` |
+| a slot picker that closes on a middle click | "Go Back" below the menu, any click |
+| a chat listener that dispatches on field names | `TextPage`, or `ListPage.adds(prompt, parser)` |
+| a list page whose handler looks up the entry by slot | `ListPage` with `.opens`, `.removable()`, `.reorderable()`, `.adds(...)` |
+| a delete button on a plain or a shift click | `EditorButtons.confirmed(...)` or `shiftConfirmed(...)` |
+| a config of page class, slot and node (`PermGates`) | `field.requires(node, fallback)`, `page.requires(node, fallback)` |
+| a static map of the last page (`LastEditorUI`) | `EditorHistory.reopen(player)` |
+| a settings page with `i++` slots over two pages | one `SettingsPage` with one `fields.x(...)` line for each setting |
+
+- Port the settings page first: list every setting in `addFields`, in the old order. The kit lays them out.
+- Give each binding the name of the Java field, not the key in the file. A wrong name fails when the page builds, so
+  open every page once after the port.
+- A value in a unit other than the stored one, such as hours stored as milliseconds, becomes a `Binding.of(...)` or
+  `binding.map(...)` that converts. A setting that rebuilds something, such as the command name, gets
+  `.onChange(...)`.
+- Keep pages that are specific to the Tine, such as a team picker. Extend `EditorPage` so that they get "Go Back",
+  gates and the outside click.
 
 ### Items, levels, text, permissions
 
@@ -496,6 +526,7 @@ The AquaGyms port touched almost every file. The interesting parts:
 | Java | Lombok, explicit local types, Guava collection factories, public fields, acronyms in upper case | accessors by hand, `var`, constructors of `java.util` collections, private and `final` fields, 18 records, `npcName`-style names |
 | Config data | `int` indexes, fields in player/NPC pairs, two classes with the same fields, badges as text | UUIDs, `Versus`, `EliteFourStage`, `Badge` records, decorations in an enum map |
 | Editors | `ReflectionUtils.declaredField` on public fields | `helper/Fields.of`, which makes private and inherited fields accessible |
+| Editors (9.4) | seven field pages, a chat listener, `PermGates` and `LastEditorUI` | the editor kit: bindings, `SettingsPage`, the kit pages, `ListPage`, `requires(...)` and `EditorHistory` |
 
 Testing found three Atlantis bugs that only show on a real server, all fixed in the same effort: Pixelmon battles
 never started (`BattleBuilder` needed `registryAccess`), the Cobblemon integration never activated on 1.8 (Atlantis
@@ -516,6 +547,7 @@ command, entity interaction and entity join events, `EntityUtils.persistentData`
 - [ ] No `com.pixelmonmod` imports; Pixelmon types replaced by wrappers or own enums.
 - [ ] Removed Pixelmon features (quests, temporary parties) removed, not stubbed.
 - [ ] No `Button.of` or `onButtonClick` override is left.
+- [ ] The admin editor uses the editor kit; no page that edits one field is left.
 - [ ] No `ChatFormatting` is left; the mod's copies of Atlantis helpers are deleted.
 - [ ] Item NBT replaced with data components.
 - [ ] Java cleanup done ([§9](#9-java-cleanup)); config data simplified, or the old shape kept on purpose.

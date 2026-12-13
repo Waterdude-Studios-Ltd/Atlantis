@@ -245,7 +245,7 @@ Atlantis reads and writes configs and data with Gson, with `FieldNamingPolicy.LO
   such as the `Gym` that holds a `GymData`.
 - Gson 2.10.1 (in Minecraft 1.21.1) reads and writes records. For a missing component, Gson gives `null` or `0`. Set
   defaults in the compact constructor: `ability = ability == null ? "" : ability;`.
-- An enum key in a map is written as its name: `Map<Menu, List<String>>` is `{"MAIN_MENU": [...]}`.
+- An enum key in a map is written as its name: `Map<Menu, MenuLayout>` is `{"MAIN_MENU": {...}}`.
 
 ### Lang classes
 
@@ -257,10 +257,13 @@ accessible.
 
 ### Fields that editors set by name
 
-Editor pages often set a config field by its name, through reflection. `ReflectionUtils.declaredField` finds only the
-fields that the class itself declares, and it does not make them accessible. So the field must be public, and it
-cannot be in a superclass. Use a lookup that searches the superclasses and calls `setAccessible(true)`, such as
-AquaGyms' `helper/Fields.of(type, name)`. Then the field can be private. Do not make it `final`.
+Editor pages set a config field by its name, through a `Binding` of the editor kit (see [Editors](#editors)).
+`Binding.target(object, save).field(name)` finds the field when the page builds, also in a superclass, and makes it
+accessible. So the field can be private. Do not make it `final` or `static`: the binding refuses these fields. The
+name is the name of the Java field, such as `checkIntervalTicks`, not the key in the file.
+
+`ReflectionUtils.field(type, name)` is the lookup that the binding uses. `ReflectionUtils.declaredField` finds only the
+fields that the class itself declares, and does not make them accessible.
 
 ### The shape of the data
 
@@ -281,8 +284,11 @@ Keep the data that a Tine writes to files small and direct:
   `npc ? a : b`.
 - **Put fields that two classes share into a superclass.** AquaGyms' `GymDataE4` and `GymDataChampion` extend
   `EliteFourStage`.
-- **Use a map with enum keys for a set of similar lists,** not one field for each and a `switch` on a number. AquaGyms'
-  `Decorations` holds `Map<Menu, List<String>>`.
+- **Use a map with enum keys for a set of similar things,** not one field for each and a `switch` on a number.
+  AquaGyms' `Menus` config holds a `MenuLayout` for each constant of its `Menu` enum (the rows, the slots of the list,
+  a map from `MenuButton` to slot, and the decorations), and a `ButtonStyle` (item and colour) for each constant of its
+  `MenuButton` enum. The defaults are in the enum constants, and `fillMissing()` adds the entries that a file does not
+  have after each read. A new menu or button is then one enum constant, and old files still load.
 - **Remove fields that no code reads,** and fields that only convert old data after the old data is gone.
 
 ## 5. Java
@@ -453,19 +459,23 @@ buttons.collect(Button.builder()
 - A click outside the screen (slot `-999`) has no button. Give its handler to
   `PageOptions.builder().outsideScreenClick(...)`. It runs off the server thread, so put the work in
   `Concurrency.sync(...)`.
-- For a check before each click, such as a permission, use one `UEvent.PRESS_PAGE` listener. It runs before the
-  handlers. A result other than `InteractionResult.PASS` stops the click. AquaGyms stops clicks on the slots that
-  `PermGates` locks.
+- For a check before each click of any page, use one `UEvent.PRESS_PAGE` listener. It runs before the handlers. A
+  result other than `InteractionResult.PASS` stops the click. For permission gates in an editor, use `requires(...)`
+  of the editor kit (see [Editors](#editors)).
+- A destructive button, such as "Delete", needs a confirmation. Use `EditorButtons.confirmed(builder, action)` (a
+  second click within three seconds) or `EditorButtons.shiftConfirmed(builder, action)` (a shift click). Both add the
+  rule to the lore.
 
 ### Lists on more than one page
 
 Do not open the page again to show the next part of a list. Put the buttons on the pages of group 0 with `.page(n)`,
 and let Atlantis change the page.
 
-- AquaGyms puts a list on the pages with `Buttons.paged(buttons, entries, slots, (entry, slot) -> ...)`. It returns the
+- Put a list on the pages with `EditorButtons.paged(buttons, entries, slots, (entry, slot) -> ...)`. It returns the
   number of pages.
 - Make the page buttons with `.prevPage()` and `.nextPage()`. They loop around at the ends. For no previous page button
-  on the first page and no next page button on the last page, use `Buttons.pageButtons`.
+  on the first page and no next page button on the last page, use
+  `EditorButtons.pageButtons(buttons, pages, previousIndex, nextIndex)`.
 - Give the handler of a list button its entry, not its slot.
 - For a page number in the title, use `PageOptions.builder().pageTitle(page -> ...)`. Atlantis sends the new title
   when the page changes.
@@ -502,6 +512,74 @@ NAME.ask(player, name -> {
 - A chat line holds at most 256 characters. For longer text, players type `/atlantis prompt append <text>` for each
   part, and then the last part. `/atlantis prompt answer <text>` and `/atlantis prompt cancel` work too. For a command
   of your own, call `ChatPrompt.answer(uuid, text)`.
+- In an `EditorPage`, use `this.ask(player, prompt, answer -> ...)`. It closes the page, asks, and opens the page again.
+
+### Editors
+
+Build an admin editor from the editor kit in `de.waterdu.atlantis.ui.editor`. Do not write pages that edit one field.
+
+- **A `Binding` ties a value to the page.** It holds a getter, a setter and a save step. Each write goes through the
+  setter and then saves, so a page never leaves a change that is not saved.
+
+  | Call | Gives |
+  |---|---|
+  | `Binding.config(CONFIG, Settings.class)` | a target for the fields of a configuration, found again after a reload. It saves with `CONFIG.save(Settings.class)`. |
+  | `target.section("queue")` | a target for the object in a field, with the save step of the target |
+  | `target.section(MenuLayout.class, () -> menus().layout(Menu.GYMS))` | a target for an object that a method gives |
+  | `Binding.target(data.fee(), () -> CONFIG.save(gym))` | a target for one object |
+  | `target.field("amount")` | the binding of a field. A wrong name fails when the page builds. |
+  | `Binding.of(Integer.class, getter, setter, save)` | a binding from lambdas, for a map entry or a value with a unit |
+  | `binding.onChange(COMMAND::refresh)` | a binding that runs a task after each write |
+
+- **A `SettingsPage` shows one line for each setting.** The page lays the settings out on pages, and a click opens the
+  kit page that edits the setting. "Go Back" returns to the same page of the settings.
+
+  ```java
+  public final class SettingsEditor extends SettingsPage {
+
+      public SettingsEditor(Page parent) {
+          super("Settings", parent);
+      }
+
+      @Override
+      protected void addFields(PlayerReference player, EditorFields fields) {
+          var settings = Binding.config(CONFIG, Settings.class);
+          var battle = settings.section("battle");
+          fields.toggle("Leaders Gain Experience", battle.field("leadersGainExperience"));
+          fields.number("Turn Time (seconds)", battle.field("turnSeconds")).steps(5, 10, 20).range(5, 300);
+          fields.choice("Battle Format", battle.field("format"));
+          fields.item("Warp Button", settings.field("warpButtonItem"));
+          fields.text("Command Name", settings.section("command").<String>field("name").onChange(COMMAND::refresh));
+          fields.page("Difficulties", () -> new DifficultiesEditor(this)).requires("example.editor.difficulties", PermissionDefault.GAMEMASTER);
+      }
+  }
+  ```
+
+- **The kit pages** each edit one value. Each has a title, a binding and a parent page, and saves each change at once:
+
+  | Page | Value | `EditorFields` method |
+  |---|---|---|
+  | `NumberPage` | `int`, `long`, `double`, `float`, `short`, `byte`; steps, bounds, typed value | `number(...).steps(...).range(...)` |
+  | `EditorButtons.toggle` | `boolean` | `toggle(...)` |
+  | `TextPage` | `String` or `Text`, typed in chat | `text(...)` |
+  | `ColorPage` | a color tag or a `DyeColor` | `color(...)` |
+  | `ItemPage` | `ConfigurableItemStack`; registry, search, item in hand | `item(...)` |
+  | `SlotPage`, `SlotListPage` | one slot, or a list of slots with a minimum | `slot(...)`, `slots(...)` |
+  | `LocationPage` | `LevelPosition` or `LocalPosition`; where you stand, block center | `location(...)` |
+  | `ChoicePage` | an enum constant, or one value of a list | `choice(...)` |
+  | `ListPage` | a list: add, remove, reorder, open an entry | `page(name, () -> new ListPage<>(...))` |
+
+  Give options of the opened page with `.configure(...)`, such as `.configure(TextPage::clearable)`.
+- **Gates.** `field.requires(node, fallback)` shows a "No Permission" barrier in the slot of a setting.
+  `page.requires(node, fallback)` shows only a barrier and "Go Back" on the page and on its child pages. Both check
+  at each build. Give constant nodes, so that the permission manifest lists them.
+- **The last page.** A click outside the screen keeps an editor page in `EditorHistory` and closes it. The command
+  that opens the editor calls `EditorHistory.reopen(player)` first. Override `keptMessage()` in the first page to
+  name the command. Atlantis forgets the page at logout, at a reload of the configs of the Tine, and at teardown.
+- **Destructive buttons** go in `addControls(...)` of a settings page, with `EditorButtons.confirmed(...)`.
+- For a page of your own that looks the same, extend `EditorPage` and implement `addPageButtons(...)`. It gets the
+  title, "Go Back", gates, the outside click and `refresh(player)`. A kit page belongs to the Tine that makes it, so
+  Atlantis closes it at teardown.
 
 ## 7. Text
 
@@ -893,6 +971,8 @@ run `./gradlew runClient`. The client also needs Cobblemon, and the dev runtime 
   No node comes from typed text.
 - [ ] Buttons use `Button.builder()` with the correct lore method for each line. Click logic is on the buttons, and
   handlers that change the game are `.sync()`.
+- [ ] Editors use the editor kit: bindings, `SettingsPage` and the kit pages, no page that edits one field.
+  Destructive buttons need a confirmation.
 - [ ] Text uses MiniMessage tags. Text from players goes through `TextUtils.escape`.
 - [ ] No Lombok, no Guava collection factories. Locals use `var` where the initializer gives the type.
 - [ ] Accessors have no `get`. Acronyms in names are words.
