@@ -17,6 +17,7 @@ import de.waterdu.atlantis.util.item.ConfigurableItemStack;
 import de.waterdu.atlantis.util.java.JsonUtils;
 import de.waterdu.atlantis.util.java.NumberUtils;
 import de.waterdu.atlantis.util.java.collection.CompactJsonArrayList;
+import de.waterdu.atlantis.util.text.Placeholder;
 import de.waterdu.atlantis.util.text.Text;
 import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.network.chat.Component;
@@ -254,10 +255,13 @@ public class Layout<P extends Page> {
     }
 
     /**
-     * @param args the values for the {@code %1}, {@code %2} and further placeholders
+     * Compiles the title with its placeholders filled.
+     *
+     * @param values the value of each placeholder of the title, such as {@code %player%}
+     * @return the title
      */
-    public Component title(Object... args) {
-        return TextUtils.format(this.title, args).compile();
+    public Component title(Placeholder.Value... values) {
+        return TextUtils.format(this.title, values).compile();
     }
 
     /**
@@ -293,19 +297,19 @@ public class Layout<P extends Page> {
 
     /**
      * @param ordinal the position in {@link #data()}, not the slot index
-     * @param args the values for the {@code %1}, {@code %2} and further placeholders in the name and lore
+     * @param values the value of each placeholder in the name and lore, such as {@code %player%}
      */
     @SuppressWarnings("unchecked")
-    public Button.Builder buttonAt(int ordinal, Object... args) {
+    public Button.Builder buttonAt(int ordinal, Placeholder.Value... values) {
         var data = this.dataForOrdinal(ordinal);
         var builder = Button.builder()
                 .index(data.index)
                 .page(data.page)
                 .item(data.item, 1)
-                .name(data.name.format(args));
+                .name(data.name.format(values));
 
         for (var lore : data.lore) {
-            builder.loreLine(lore.format(args));
+            builder.loreLine(lore.format(values));
         }
 
         if (!data.action.equals(ActionKey.NONE)) {
@@ -355,7 +359,7 @@ public class Layout<P extends Page> {
     /**
      * Sets the title of the page.
      *
-     * @param title the title, which can have {@code %1}, {@code %2} and further placeholders
+     * @param title the title, which can have placeholders such as {@code %player%}
      */
     public void setTitle(Text title) {
         this.title = title;
@@ -439,19 +443,19 @@ public class Layout<P extends Page> {
     }
 
     /**
-     * @param args the values for the {@code %1}, {@code %2} and further placeholders in the title, names and lore
+     * @param values the value of each placeholder in the title, names and lore, such as {@code %player%}
      */
-    public Page makeSimplePage(Object... args) {
+    public Page makeSimplePage(Placeholder.Value... values) {
         return new Page() {
             @Override
             public PageOptions options(PlayerReference player) {
-                return Layout.this.options().title(Layout.this.title().copy().format(args)).build();
+                return Layout.this.options().title(Layout.this.title().format(values)).build();
             }
 
             @Override
             public void addButtons(PlayerReference player, ButtonCollector buttons) {
                 for (var i = 0; i < Layout.this.buttonCount(); i++) {
-                    buttons.collect(Layout.this.buttonAt(i, args));
+                    buttons.collect(Layout.this.buttonAt(i, values));
                 }
             }
         };
@@ -459,10 +463,10 @@ public class Layout<P extends Page> {
 
     /**
      * @param playerLike a UUID, name, Player, PlayerReference or PlayerData. Other values do nothing.
-     * @param args the values for the {@code %1}, {@code %2} and further placeholders in the title, names and lore
+     * @param values the value of each placeholder in the title, names and lore, such as {@code %player%}
      */
-    public void openSimplePage(Object playerLike, Object... args) {
-        PlayerReference.getSafely(playerLike).ifPresent(reference -> reference.open(this.makeSimplePage(args)));
+    public void openSimplePage(Object playerLike, Placeholder.Value... values) {
+        PlayerReference.getSafely(playerLike).ifPresent(reference -> reference.open(this.makeSimplePage(values)));
     }
 
     /**
@@ -629,8 +633,8 @@ public class Layout<P extends Page> {
      * @param page the page of the button
      * @param action the key of the action that runs on click, or {@link ActionKey#NONE}
      * @param item the item of the button
-     * @param name the name of the button, which can have {@code %1}, {@code %2} and further placeholders
-     * @param lore the lore lines, which can have {@code %1}, {@code %2} and further placeholders
+     * @param name the name of the button, which can have placeholders such as {@code %player%}
+     * @param lore the lore lines, which can have placeholders such as {@code %player%}
      */
     public record Data(int index, int page, ActionKey action, ConfigurableItemStack item, Text name, Text... lore) {
 

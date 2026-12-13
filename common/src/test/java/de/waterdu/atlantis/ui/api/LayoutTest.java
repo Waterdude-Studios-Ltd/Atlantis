@@ -4,6 +4,8 @@ import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import de.waterdu.atlantis.util.config.Key;
 import de.waterdu.atlantis.util.item.ConfigurableItemStack;
+import de.waterdu.atlantis.util.text.Placeholder;
+import de.waterdu.atlantis.util.text.Text;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
@@ -26,6 +28,23 @@ class LayoutTest {
 
         assertThat(data.action(Layout.ActionKey.NEXT_PAGE).action()).isEqualTo(Layout.ActionKey.NEXT_PAGE);
         assertThat(data.item(item).item()).isSameAs(item);
+    }
+
+    /**
+     * Checks that the title, the name and the lore of a layout fill their named placeholders.
+     */
+    @Test
+    void titleAndButtonsFillTheirPlaceholders() {
+        var player = Placeholder.of("player");
+        var gym = Placeholder.of("gym");
+        var layout = Layout.of(3, "%player%'s %gym% Team", Layout.Data.of(4, 0, Layout.ActionKey.NONE, "minecraft:stone", "%gym%", "Led by %player%", "%1"));
+
+        var button = layout.buttonAt(0, player.with("Steve"), gym.with("Rock")).build();
+
+        assertThat(layout.title(player.with("Steve"), gym.with("Rock")).getString()).isEqualTo("Steve's Rock Team");
+        assertThat(layout.title().get()).isEqualTo("%player%'s %gym% Team");
+        assertThat(button.name().get()).isEqualTo("Rock");
+        assertThat(button.lore()).extracting(Text::get).containsExactly("Led by Steve", "%1");
     }
 
     /**
