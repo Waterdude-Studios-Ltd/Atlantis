@@ -152,4 +152,48 @@ class TineContextTest {
         assertThat(thread.isAlive()).isFalse();
         assertThatThrownBy(() -> context.thread("late", () -> {})).isInstanceOf(IllegalStateException.class);
     }
+
+    /**
+     * Checks that the thread pool of a Tine has named daemon threads, finishes its tasks on teardown, and cannot be
+     * made after teardown.
+     *
+     * @throws Exception if a task fails or the test thread is interrupted
+     */
+    @Test
+    void teardownStopsThePoolAfterItsTasks() throws Exception {
+        var context = TineContext.of("tine_pool");
+        var executor = context.executor("tine-pool", 2);
+        var thread = executor.submit(Thread::currentThread).get(5, TimeUnit.SECONDS);
+        var finished = new CountDownLatch(1);
+        executor.submit(() -> {
+            try {
+                Thread.sleep(100);
+            } catch (InterruptedException e) {
+                return;
+            }
+            finished.countDown();
+        });
+
+        context.teardown();
+
+        assertThat(thread.getName()).isEqualTo("tine-pool-1");
+        assertThat(thread.isDaemon()).isTrue();
+        assertThat(finished.getCount()).isZero();
+        assertThat(executor.isShutdown()).isTrue();
+        assertThatThrownBy(() -> context.executor("late", 1)).isInstanceOf(IllegalStateException.class);
+    }
+
+    /**
+     * Checks that the stop of the server stops the thread pools of a Tine that stays set up.
+     */
+    @Test
+    void serverStopStopsThePools() {
+        var context = TineContext.of("tine_stop_pool");
+        var executor = context.executor("tine-stop", 1);
+
+        TineContext.stopExecutors();
+
+        assertThat(executor.isShutdown()).isTrue();
+        assertThat(context.isLive()).isTrue();
+    }
 }

@@ -140,6 +140,38 @@ on NeoForge. See [§14](#14-testing) to test on NeoForge.
 | Stop | `UEvent.SERVER_STOPPING` and `UEvent.SERVER_STOPPED` |
 | Commands | `new MyCommand().register()` for a `TineCommand` or an `ArgumentCommand`, or `CommandRegistry.register(dispatcher -> ...)`, from the Barb |
 
+### Teardown
+
+`/atlantis trident reinit` (and `reload`, `unload`) tears a Tine down and sets it up again in the same server. Atlantis
+undoes what the Tine registered: listeners, commands, configs, placeholders, permission nodes, open pages and chat
+prompts. Then it calls the `@Tine.Unbarb` method. The state that the Tine keeps itself must go too:
+
+- **Make state in the Barb, not in static initializers.** A static initializer runs once per class, so a reinit keeps
+  the old object. Keep the state in static fields that are not `final`, set them in the Barb, and clear them in the
+  Unbarb.
+- **Let Atlantis own threads.** `TineContext.of(ID).executor("AquaGyms", 2)` gives a thread pool that stops on
+  teardown and when the server stopped. `scheduler()` gives tasks that are cancelled on teardown, `thread(...)` a
+  thread that is interrupted, and `onTeardown(action)` any other cleanup.
+- **Clear static maps and queues in the Unbarb.** To keep data across a reload, use `@Tine.Persist` and
+  `@Tine.Restore`.
+- **The Unbarb does not run when the server stops.** A server stop ends the process. Do the stop work in a
+  `SERVER_STOPPING` listener (see [Battles](#battles) for battles).
+
+```java
+private static @Nullable ExecutorService pool;
+
+@Tine.Barb
+static void barb() {
+    pool = TineContext.of(ID).executor("AquaGyms", 2);
+}
+
+@Tine.Unbarb
+static void unbarb() {
+    pool = null;
+    QUEUE.clear();
+}
+```
+
 **Configs load after commands are first built.** Commands register while the server is constructed, before
 `onServerStarting` loads the configs. Do not call `CONFIG.get(...)` while commands register, because it forces an
 early read. Use `CONFIG.orElse(Settings.class, new Settings())`, and register again after the configs load.

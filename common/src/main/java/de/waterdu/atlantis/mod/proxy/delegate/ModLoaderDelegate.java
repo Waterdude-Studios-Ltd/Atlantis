@@ -30,6 +30,7 @@ import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.permission.PermissionRegistry;
 import de.waterdu.atlantis.playerdata.UUIDNameCache;
 import de.waterdu.atlantis.self.AtlantisCommand;
+import de.waterdu.atlantis.trident.TineContext;
 import de.waterdu.atlantis.trident.TineReloader;
 import de.waterdu.atlantis.trident.TridentHost;
 import de.waterdu.atlantis.ui.api.AtlantisUI;
@@ -225,6 +226,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     default void onServerStopped() {
         this.event(UEvent.SERVER_STOPPED).emit(new ServerLifecycleEventPayload.Stopped(this.server()));
         ActiveBattles.clear();
+        TineContext.stopExecutors();
         RuntimeLevels.onServerStopped();
         TineReloader.onServerStopped();
         OccasionManager.onServerStopped();

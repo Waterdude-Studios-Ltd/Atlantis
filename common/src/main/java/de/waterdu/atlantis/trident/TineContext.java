@@ -10,16 +10,19 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Holds the registrations of one generation of a loaded Tine as undo actions, and runs them in reverse order when the
  * Tine is torn down. Registries record an undo action for each registration that a Tine makes, with
  * {@link #recordForCaller(Runnable)}. Tines can add their own actions with {@link #onTeardown(Runnable)}, and can
- * use {@link #scheduler()}, {@link #serverExecutor()} and {@link #thread(String, Runnable)} for work that must stop
- * on teardown.
+ * use {@link #scheduler()}, {@link #serverExecutor()}, {@link #executor(String, int)} and
+ * {@link #thread(String, Runnable)} for work that must stop on teardown.
  */
 public final class TineContext {
 
@@ -30,6 +33,7 @@ public final class TineContext {
     private final List<Runnable> undo = new ArrayList<>();
     private final List<Future<?>> futures = new ArrayList<>();
     private final List<Thread> threads = new ArrayList<>();
+    private final List<ExecutorService> executors = new ArrayList<>();
     private final Scheduler scheduler = new Scheduler();
     private volatile boolean live = true;
 
@@ -178,6 +182,69 @@ public final class TineContext {
     }
 
     /**
+     * Creates a thread pool that the Tine owns. Its threads are daemon threads named {@code <name>-<n>}. On teardown,
+     * and when the server stopped (after {@code SERVER_STOPPED}), the pool takes no new tasks, gets up to five seconds
+     * to finish the tasks it has, and then is stopped. Create it in the {@code @Tine.Barb}, not in a static
+     * initializer, so that each setup of the Tine gets a new pool.
+     *
+     * @param name the prefix of the thread names
+     * @param threads the number of threads, at least 1
+     * @return the thread pool
+     * @throws IllegalStateException if the context is torn down
+     */
+    public ExecutorService executor(String name, int threads) {
+        var count = new AtomicInteger();
+        var executor = Executors.newFixedThreadPool(Math.max(1, threads), task -> {
+            var thread = new Thread(task, name + "-" + count.incrementAndGet());
+            thread.setDaemon(true);
+            return thread;
+        });
+        synchronized (this) {
+            if (!this.live) {
+                executor.shutdownNow();
+                throw new IllegalStateException("Tine " + this.tineId + " is torn down");
+            }
+
+            this.executors.add(executor);
+        }
+        return executor;
+    }
+
+    /**
+     * Stops the thread pools of every Tine, as on teardown. The other teardown actions do not run. Atlantis calls it
+     * when the server stopped.
+     */
+    public static void stopExecutors() {
+        for (var context : CONTEXTS.values()) {
+            List<ExecutorService> executors;
+            synchronized (context) {
+                executors = new ArrayList<>(context.executors);
+                context.executors.clear();
+            }
+            executors.forEach(context::stop);
+        }
+    }
+
+    /**
+     * Stops the thread pool: it takes no new tasks, gets {@link #THREAD_JOIN_MILLIS} to finish its tasks, and then is
+     * interrupted.
+     *
+     * @param executor the thread pool
+     */
+    private void stop(ExecutorService executor) {
+        executor.shutdown();
+        try {
+            if (!executor.awaitTermination(THREAD_JOIN_MILLIS, TimeUnit.MILLISECONDS)) {
+                TridentLogger.warn("A thread pool of Tine {} did not finish its tasks after {} ms, so it is interrupted", this.tineId, THREAD_JOIN_MILLIS);
+                executor.shutdownNow();
+            }
+        } catch (InterruptedException e) {
+            executor.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
      * Creates and starts a daemon thread that is interrupted and joined on teardown.
      *
      * @param name the name of the thread
@@ -210,6 +277,7 @@ public final class TineContext {
         List<Runnable> actions;
         List<Future<?>> pending;
         List<Thread> running;
+        List<ExecutorService> pools;
         synchronized (this) {
             if (!this.live) {
                 return 0;
@@ -219,12 +287,15 @@ public final class TineContext {
             actions = new ArrayList<>(this.undo);
             pending = new ArrayList<>(this.futures);
             running = new ArrayList<>(this.threads);
+            pools = new ArrayList<>(this.executors);
             this.undo.clear();
             this.futures.clear();
             this.threads.clear();
+            this.executors.clear();
         }
 
         pending.forEach(future -> future.cancel(true));
+        pools.forEach(this::stop);
         running.forEach(Thread::interrupt);
 
         for (var thread : running) {
