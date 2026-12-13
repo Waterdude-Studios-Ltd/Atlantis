@@ -743,17 +743,28 @@ and let Atlantis change the page.
 To ask for a value that a button cannot give, such as a name, use `de.waterdu.atlantis.ui.api.ChatPrompt`. Do not
 write a chat listener of your own.
 
-```java
-static final ChatPrompt NAME = ChatPrompt.builder()
-        .message(Config.neutral("typeName"))
-        .validator(text -> text.length() > 32 ? Config.negative("nameTooLong", TextUtils.escape(text)) : null)
-        .build();
+AquaGyms' `TeamUI` asks for the URL of a PokePaste:
 
-AtlantisUI.close(player);
-NAME.ask(player, name -> {
-    gym.setName(name);
-    AtlantisUI.open(player, new GymEditor(gym));
-}, reason -> AtlantisUI.open(player, new GymEditor(gym)));
+```java
+private static final ChatPrompt URL = ChatPrompt.builder()
+        .message("<gray>Type the URL of the PokePaste, or <white>cancel<gray>:")
+        .validator(text -> Pokepaste.rawUrl(text) == null ? "<red>Type the https URL of a PokePaste." : null)
+        .build();
+```
+
+`EditorPage.ask` in Atlantis closes the page, asks, and opens the page again after the answer, or after a cancel or a
+timeout:
+
+```java
+AtlantisUI.close(entity);
+prompt.ask(entity, answer -> {
+    onAnswer.accept(answer);
+    AtlantisUI.open(entity, this);
+}, reason -> {
+    if (reason == ChatPrompt.EndReason.CANCELLED || reason == ChatPrompt.EndReason.TIMED_OUT) {
+        AtlantisUI.open(entity, this);
+    }
+});
 ```
 
 - The line that answers is not broadcast. The callbacks run on the server thread.
@@ -784,6 +795,8 @@ NAME.ask(player, name -> {
 ### Editors
 
 Build an admin editor from the editor kit in `de.waterdu.atlantis.ui.editor`. Do not write pages that edit one field.
+An editor is for admins, so its titles, names, lore and prompts are English literals in the code, as the texts of the
+kit are. Pages and messages for players use lang text (see [§7](#7-text)).
 
 - **A `Binding` ties a value to the page.** It holds a getter, a setter and a save step. Each write goes through the
   setter and then saves, so a page never leaves a change that is not saved.
@@ -837,7 +850,8 @@ Build an admin editor from the editor kit in `de.waterdu.atlantis.ui.editor`. Do
 - **Structure an editor by what the admin wants to do.** Put the settings of one task in a group, such as "Battle",
   "Entry" or "Badge", not one group for each data class. Put the most used group first. Keep each page at about a
   dozen choices; a page that needs a second page of settings needs groups. Keep actions of the page, such as "Delete"
-  or "Reset the Stats", in `addControls(...)`, apart from the settings.
+  or "Reset the Stats", in `addControls(...)`, apart from the settings, and give a destructive one
+  `EditorButtons.confirmed(...)`.
 - **`fields.group(name, (page, group) -> ...)`** adds a group: one button that opens a settings page of its own, with
   the rows that it needs. Groups can be in groups.
   - The button shows the values of the first four settings of the group, and how many more there are. Give it an item
@@ -883,7 +897,6 @@ Build an admin editor from the editor kit in `de.waterdu.atlantis.ui.editor`. Do
   that opens the editor calls `EditorHistory.reopen(player)` first. Override `keptMessage()` in the first page to
   name the command. Atlantis forgets the page at logout, at a reload of the configs of the Tine, and at teardown.
   At a reload, the chat prompts of editor pages of the Tine end too, so an answer never writes to the old object.
-- **Destructive buttons** go in `addControls(...)` of a settings page, with `EditorButtons.confirmed(...)`.
 - **Feedback.** Each change shows on the page at once. When a kit page refuses a change, it tells the player why in
   one red line. Do the same in your own buttons: refuse with one line, not with no reaction.
 - For a page of your own that looks the same, extend `EditorPage` and implement `addPageButtons(...)`. It gets the
@@ -915,8 +928,8 @@ Build an admin editor from the editor kit in `de.waterdu.atlantis.ui.editor`. Do
   ```
 - **Text that players see comes from the lang file:** messages, page titles, lore, and the texts of confirmed buttons.
   Do not make a sentence from parts in code, such as a possessive. Put the full sentence in one lang text with
-  placeholders: AquaGyms' `viewTeamTitle` is `"%1's %2 Team"`. The labels of editor pages for admins can be English
-  literals.
+  placeholders: AquaGyms' `viewTeamTitle` is `"%1's %2 Team"`. Editor pages for admins are the one exception (see
+  [Editors](#editors)).
 - Set the name and lore of an item with `ItemUtils.setDisplayName` and `ItemUtils.setDisplayLore`.
 - For ordinals, use `TextUtils.ordinal(n)` (`1st`, `11th`), or `TextUtils.ordinalSuffix(n)` as a lang key. For a
   duration in days, hours and minutes, use `TimeUtils.formatDuration(millis, (unit, value) -> ...)`, where `unit` is
@@ -1081,7 +1094,6 @@ final class LeaderCommands extends CommandGroup {
   ```
 - **Messages get escaped input.** The `notFound` functions get the typed text through `TextUtils.escape`. Escape other
   typed text, such as `text(...)` values, before you show it. `ARG.typed(context)` gives the escaped typed text.
-- **Do not make a node from typed text.** Each sub-command has its own literal and its own constant node.
 - **Use only the argument types of Brigadier and Minecraft.** The factories do, and read the value on the server. The
   server sends the command tree to each player with the type of each argument, and a vanilla client or a client of
   another loader reads only these types. With the type of another mod, such a client cannot join a Fabric server, and
@@ -1442,20 +1454,27 @@ static void bootstrap() {
 }
 
 @Test
-void theStartPageShowsEachPartToAnAdmin() {
-    var admin = TineTesting.buttons(new StartUI(), TineTesting.operator());
-    var player = TineTesting.buttons(new StartUI(), TineTesting.player());
+void aGatedPageBuildsForAPlayerWithTheNode() {
+    var allowed = names(new Gated(), TineTesting.operator());
+    var denied = names(new Gated(), TineTesting.player());
 
-    assertEquals(5, admin.size());
-    assertEquals(2, player.size()); // "No Permission" and "Go Back"
+    assertThat(allowed).contains("Amount", "Icon", "Go Back").doesNotContain("No Permission");
+    assertThat(denied).containsExactlyInAnyOrder("No Permission", "Go Back");
 }
 
 @Test
-void theBattlePageOffersTheAIsOfTheMod() {
+void theTestPokemonModGivesTheFeaturesOfTheTest() {
     TineTesting.pokemon().supports(PokemonFeature.BATTLE_AI).trainerAIs("one", "two");
-    TineTesting.buttons(new BattleUI(data, null), TineTesting.operator());
+    PokemonDelegate pokemon = Mods.pokemon();
+
+    assertThat(pokemon.supports(PokemonFeature.BATTLE_AI)).isTrue();
+    assertThat(pokemon.supports(PokemonFeature.BOSS_TIERS)).isFalse();
+    assertThat(pokemon.trainerAIs()).containsExactly("one", "two");
 }
 ```
+
+These come from Atlantis' `TineTestingTest`. `Gated` is a `SettingsPage` with `requires(...)`, a number and an item,
+and `names(page, player)` gives the plain names of `TineTesting.buttons(page, player)`.
 
 | Call | Gives |
 |---|---|
@@ -1554,13 +1573,13 @@ server only. A dev client joins at start with `--quickPlayMultiplayer 127.0.0.1:
 - [ ] Each permission check gives a `PermissionDefault`. A `@DynamicPermissions` method lists the nodes from configs.
   No node comes from typed text. One node for each action, also checked by the pages that do it, again at the click.
 - [ ] Buttons use `Button.builder()` with the correct lore method for each line. Click logic is on the buttons, and
-  handlers that change the game are `.sync()`.
+  handlers that change the game are `.sync()`. Destructive buttons need a confirmation.
 - [ ] Editors use the editor kit: bindings, `SettingsPage` and the kit pages, no page that edits one field.
-  Destructive buttons need a confirmation.
 - [ ] Editor pages have about a dozen settings at most, in groups by task, with no second page of settings. Units are
   in `.unit(...)`, not in names. Each button has at most one line of its own. Actions are in `addControls(...)`.
 - [ ] Text uses MiniMessage tags. Text from players goes through `TextUtils.escape`.
-- [ ] Stored `Text` is never changed in place. Text that players see comes from the lang file.
+- [ ] Stored `Text` is never changed in place. Text that players see comes from the lang file, except on editor pages
+  for admins.
 - [ ] Each click checks the live state, and a refused click says why. A button and its click use one rule. No action
   needs a middle click. Slow work runs once for each page, and a page without its data closes ([§6](#live-state)).
 - [ ] Command arguments take IDs, and each missing thing gives a lang `CommandFailure`. A command and a page that do
