@@ -141,7 +141,7 @@ public final class AtlantisConfig {
 
     private volatile CompletableFuture<Void> reads = CompletableFuture.completedFuture(null);
 
-    private final ConfigLoads loads = new ConfigLoads(AtlantisConfig::onServerThread);
+    private volatile ConfigLoads loads = new ConfigLoads(AtlantisConfig::onServerThread);
 
     final Map<String, Config<? extends Configuration>> configs = new ConcurrentHashMap<>();
     private File dir;
@@ -406,8 +406,8 @@ public final class AtlantisConfig {
     }
 
     /**
-     * Removes the configs, the scheduled tasks and the directory of each instance, and marks each instance as not
-     * ready. The instances stay registered.
+     * Removes the configs, the scheduled tasks, the loads and the directory of each instance, and marks each instance
+     * as not ready. The instances stay registered.
      */
     @VisibleForTesting
     public static void resetForTesting() {
@@ -416,6 +416,7 @@ public final class AtlantisConfig {
             instance.scheduledTasks.clear();
             instance.ready.set(false);
             instance.dir = null;
+            instance.loads = new ConfigLoads(AtlantisConfig::onServerThread);
         }
 
         CLASS_TO_MOD.clear();
