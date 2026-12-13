@@ -12,6 +12,7 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
@@ -102,6 +103,38 @@ class TineCommandTest {
 
         assertThat(playerMessages).containsExactlyInAnyOrder("Commands of /" + name + ":", "/" + name + " info", "/" + name + " self", "/" + name + " about", "/" + name + " help");
         assertThat(adminMessages).contains("/" + name + " open", "/" + name + " reload", "Reloaded atlantis_test_command.", "atlantis_test_command version unknown.");
+    }
+
+    /**
+     * Checks that {@code help} sends the header and the lines that a command gives, with the escaped label and usage.
+     *
+     * @throws CommandSyntaxException if the command cannot be parsed
+     */
+    @Test
+    void theHelpUsesTheHeaderAndLinesOfTheCommand() throws CommandSyntaxException {
+        var command = new TestCommand(new ArrayList<>()) {
+
+            @Override
+            protected Object helpHeader(String label) {
+                return "Header of " + label;
+            }
+
+            @Override
+            protected Object helpLine(String label, String usage, @Nullable Object description) {
+                return "Line " + usage + (description == null ? "" : " = " + description);
+            }
+
+            @Override
+            protected @Nullable Object helpDescription(String literal) {
+                return literal.equals("info") ? "shows info" : null;
+            }
+        };
+        var dispatcher = TineCommandTest.registered(command);
+        var messages = new ArrayList<String>();
+
+        dispatcher.execute(command.name() + " help", TineCommandTest.source(0, messages));
+
+        assertThat(messages).containsExactlyInAnyOrder("Header of " + command.name(), "Line info = shows info", "Line self", "Line about", "Line help");
     }
 
     /**
@@ -246,7 +279,7 @@ class TineCommandTest {
     /**
      * Is a command with a node for admins, a node for everyone and a node for players.
      */
-    private static final class TestCommand extends TineCommand {
+    private static class TestCommand extends TineCommand {
 
         private final String name = "atlantis_test_" + UUID.randomUUID().toString().substring(0, 8);
         private final List<String> log;

@@ -710,7 +710,7 @@ public final class GymsCommand extends TineCommand {
 | `run(context -> ...)`, `runAsPlayer((context, player) -> ...)` | wrap a handler. A `CommandFailure` sends its message. `runAsPlayer` sends `notPlayerMessage()` to the console. |
 | `later(context, future, value -> ...)` | continues on the server thread after a future, such as `CommandArgument.playerData`. |
 | `reply(context, message)` | sends a message to the sender |
-| `reloadCommand(node, default)`, `aboutCommand(literal)`, `helpCommand()` | common sub-commands. Override `reload()`, `reloadedMessage(...)`, `aboutMessages()` and `helpDescription(literal)` to change them. |
+| `reloadCommand(node, default)`, `aboutCommand(literal)`, `helpCommand()` | common sub-commands. Override `reload()`, `reloadedMessage(...)`, `aboutMessages()`, `helpHeader(label)`, `helpLine(label, usage, description)` and `helpDescription(literal)` to change them, for example to lang text. `label` and `usage` come escaped. |
 | `permissions()` | the nodes of the command with their defaults, for a `@DynamicPermissions` method if you need one |
 | `TineCommand.Group<C>`, `addGroups(root, groups...)` | a group of sub-commands in a class of its own, for a large command. A group has `literal`, `argument`, `requires`, `run`, `runAsPlayer`, `player`, `later` and `reply`, which act as those of the root, and `command()` gives the root. Call `this.addGroups(root, new LeaderCommands(this), ...)` in `build`. Do not write bridge methods in the root. |
 

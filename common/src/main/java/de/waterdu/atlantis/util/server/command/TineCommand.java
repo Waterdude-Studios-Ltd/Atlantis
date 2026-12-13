@@ -345,7 +345,8 @@ public abstract class TineCommand {
 
     /**
      * Makes the {@code help} sub-command. It lists each sub-command that the sender may use, with its arguments, from
-     * the command tree. Everyone can use it.
+     * the command tree. Everyone can use it. It sends {@link #helpHeader(String)}, then
+     * {@link #helpLine(String, String, Object)} for each sub-command.
      *
      * @return the node, to add to the root with {@code then}
      */
@@ -353,14 +354,36 @@ public abstract class TineCommand {
         return literal("help").executes(this.run(context -> {
             var root = context.getNodes().getFirst().getNode();
             var label = TextUtils.escape(root.getName());
-            this.reply(context, "<gray>Commands of <white>/" + label + "<gray>:");
+            this.reply(context, this.helpHeader(label));
             var usages = new CommandDispatcher<CommandSourceStack>().getSmartUsage(root, context.getSource());
             for (var entry : usages.entrySet()) {
-                var line = "<white>/" + label + " " + TextUtils.escape(entry.getValue());
-                var description = this.helpDescription(entry.getKey().getName());
-                this.reply(context, description == null ? line : Text.of(line + " <gray>- ").append(description));
+                this.reply(context, this.helpLine(label, TextUtils.escape(entry.getValue()), this.helpDescription(entry.getKey().getName())));
             }
         }));
+    }
+
+    /**
+     * Gives the first line of the {@code help} sub-command. Override it to give a lang message of the Tine.
+     *
+     * @param label the name of the command that the sender typed, escaped with {@link TextUtils#escape(String)}
+     * @return the message. The default is {@code Commands of /<label>:}.
+     */
+    protected Object helpHeader(String label) {
+        return "<gray>Commands of <white>/" + label + "<gray>:";
+    }
+
+    /**
+     * Gives the line of one sub-command in the list of the {@code help} sub-command. Override it to give a lang message
+     * of the Tine.
+     *
+     * @param label the name of the command that the sender typed, escaped with {@link TextUtils#escape(String)}
+     * @param usage the sub-command with its arguments, such as {@code leader add <gym> <player>}, escaped
+     * @param description the description from {@link #helpDescription(String)}, or {@code null} if it has none
+     * @return the message. The default is {@code /<label> <usage>}, then {@code - <description>} if there is one.
+     */
+    protected Object helpLine(String label, String usage, @Nullable Object description) {
+        var line = "<white>/" + label + " " + usage;
+        return description == null ? line : Text.of(line + " <gray>- ").append(description);
     }
 
     /**
