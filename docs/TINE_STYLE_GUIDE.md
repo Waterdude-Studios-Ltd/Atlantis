@@ -138,12 +138,12 @@ on NeoForge. See [§14](#14-testing) to test on NeoForge.
 | Set-up that needs other mods | `UEvent.SERVER_STARTING`. On NeoForge it fires before the server object exists, so `server()` is `null`. |
 | Work that needs the configs | `CONFIG.loaded().thenAccept(...)` (see [§4](#loading-and-reloading)), `UEvent.READ_CONFIG` |
 | Stop | `UEvent.SERVER_STOPPING` and `UEvent.SERVER_STOPPED` |
-| Commands | `CommandRegistry.register(dispatcher -> ...)` or `ArgumentCommand.register()`, from the Barb |
+| Commands | `new MyCommand().register()` for a `TineCommand` or an `ArgumentCommand`, or `CommandRegistry.register(dispatcher -> ...)`, from the Barb |
 
 **Configs load after commands are first built.** Commands register while the server is constructed, before
 `onServerStarting` loads the configs. Do not call `CONFIG.get(...)` while commands register, because it forces an
 early read. Use `CONFIG.orElse(Settings.class, new Settings())`, and register again after the configs load.
-`ArgumentCommand` does this (see [§9](#9-commands)).
+`TineCommand` and `ArgumentCommand` do this (see [§9](#9-commands)).
 
 ## 4. Configs and data
 
@@ -446,8 +446,9 @@ work: `Permissions.check(source, "aquagyms.viewteams", PermissionDefault.GAMEMAS
   `@DynamicPermissions` method.
 - **Do not make a node from typed text.** `match` ignores case, so `"aquagyms.admin." + args[0]` checks
   `aquagyms.admin.Reload` for `/aquagyms Reload`. That node is not valid, and no permission mod or manifest knows it.
-  Compare the argument with the list of known subcommands, and let the `@DynamicPermissions` method return the same
-  list. AquaGyms does this in `Command.isAdmin`.
+  In a `TineCommand`, give each sub-command its own literal and `requires(node, default)` (see [§9](#9-commands)). In an
+  `ArgumentCommand`, compare the argument with the list of known subcommands, and let the `@DynamicPermissions` method
+  return the same list.
 - **Check nodes from a config** with `PermissionRegistry.isValid(node)`.
 - **Check offline players through a `PlayerReference`.** `Permissions.check(PlayerReference, ...)` returns `false`
   when the player is offline.
@@ -455,7 +456,78 @@ work: `Permissions.check(source, "aquagyms.viewteams", PermissionDefault.GAMEMAS
 
 ## 9. Commands
 
-For a command that reads `String... args`, extend `de.waterdu.atlantis.util.server.ArgumentCommand`:
+Build a command with sub-commands as a Brigadier tree: extend
+`de.waterdu.atlantis.util.server.command.TineCommand`. Brigadier then parses, suggests and checks permissions for each
+node, and each handler is a short sequence of lookups.
+
+```java
+public final class GymsCommand extends TineCommand {
+
+    private static final CommandArgument<Gym> GYM = CommandArgument.named("gym", Gyms::all, Gym::name,
+            input -> Messages.negative("gymDoesntExist", input));
+    private static final CommandArgument<CompletableFuture<Player>> PLAYER = CommandArgument.playerData("player",
+            AquaGyms.CONFIG, Player.class, input -> Messages.negative("notOnline", input));
+
+    @Override
+    public String name() {
+        return AquaGyms.CONFIG.orElse(Settings.class, new Settings()).command();
+    }
+
+    @Override
+    protected void build(LiteralArgumentBuilder<CommandSourceStack> root) {
+        root.then(this.helpCommand());
+        root.then(this.aboutCommand("about"));
+        root.then(this.reloadCommand("aquagyms.admin.reload", PermissionDefault.GAMEMASTER));
+        root.then(literal("leader")
+                .requires(this.requires("aquagyms.admin.leader", PermissionDefault.GAMEMASTER))
+                .then(literal("add").then(GYM.node().then(PLAYER.node().executes(this.run(context -> {
+                    var gym = GYM.get(context);
+                    this.later(context, PLAYER.get(context), target -> {
+                        if (!gym.addLeader(target)) {
+                            throw CommandFailure.of(Messages.negative("alreadyGymLeader", target.name(), gym.name()));
+                        }
+
+                        this.reply(context, Messages.positive("addGymLeader", target.name(), gym.name()));
+                    });
+                }))))));
+        root.then(literal("editor")
+                .requires(this.requires("aquagyms.admin.editor", PermissionDefault.GAMEMASTER))
+                .executes(this.runAsPlayer((context, player) -> new StartUI().open(player))));
+    }
+}
+```
+
+| Member | Does |
+|---|---|
+| `name()`, `aliases()` | the names. Read them from a config with `CONFIG.orElse`, never with `CONFIG.get`. |
+| `build(root)` | adds the sub-commands to the root literal. It runs for each name and each build. |
+| `register()`, `refresh()` | `register()` in the Barb. The command is built again when a read of a config changes the names. Call `refresh()` after an editor page changes them. |
+| `requires(node, default)` | the requirement of a node. A sender without the node does not see it or the nodes below it. Atlantis declares the node. Add other tests with `.or(...)`. |
+| `run(context -> ...)`, `runAsPlayer((context, player) -> ...)` | wrap a handler. A `CommandFailure` sends its message. `runAsPlayer` sends `notPlayerMessage()` to the console. |
+| `later(context, future, value -> ...)` | continues on the server thread after a future, such as `CommandArgument.playerData`. |
+| `reply(context, message)` | sends a message to the sender |
+| `reloadCommand(node, default)`, `aboutCommand(literal)`, `helpCommand()` | common sub-commands. Override `reload()`, `reloadedMessage(...)`, `aboutMessages()` and `helpDescription(literal)` to change them. |
+| `permissions()` | the nodes of the command with their defaults, for a `@DynamicPermissions` method if you need one |
+
+`CommandArgument` gives the arguments. Keep each in a constant, add it with `ARG.node()` and read it with
+`ARG.get(context)`:
+
+| Factory | Value |
+|---|---|
+| `integer(name, min, max)`, `bool(name)`, `word(name)`, `text(name)` | the Brigadier types. `text` takes the rest of the input. |
+| `player(name, notFound)` | an online player, by name |
+| `playerData(name, CONFIG, Player.class, notFound)` | a future of the player data of a player who can be offline, by name or UUID. Continue with `later`. |
+| `named(name, values, notFound)`, `named(name, values, nameOf, notFound)` | one of a list of named values, such as gyms or difficulties. The sender types the name as plain text, without case, with `_` for spaces. |
+
+- **Throw `CommandFailure.of(message)` to stop a handler** with a lang message. Do not nest `if` blocks for each
+  check.
+- **Messages get escaped input.** The `notFound` functions get the typed text through `TextUtils.escape`. Escape other
+  typed text, such as `text(...)` values, before you show it. `ARG.typed(context)` gives the escaped typed text.
+- **Do not make a node from typed text.** Each sub-command has its own literal and its own constant node.
+- Atlantis cannot send new argument types to the client, so the arguments use the Brigadier types and read the value
+  on the server.
+
+For a simple command that reads `String... args`, extend `de.waterdu.atlantis.util.server.ArgumentCommand`:
 
 | Member | Does |
 |---|---|
@@ -465,11 +537,9 @@ For a command that reads `String... args`, extend `de.waterdu.atlantis.util.serv
 | `requirement()` | limits who can use the command: `CommandUtils.requires(node, default)` |
 | `match(arg, options...)`, `send(source, message)` | helpers |
 
-Call `new MyCommand().register()` in the Barb. It builds the command again after the server starts, and after each
-read of a config that changes `name()` or `aliases()`, so names from a config take effect without a restart. When an
-editor page changes a name without a read of the config, call `refresh()` on the command. For other commands, use
-Brigadier through `CommandRegistry.register(...)`, or `CommandRegistration.register(names, registrant)` when the
-names come from a config.
+Call `new MyCommand().register()` in the Barb. Names work as for `TineCommand`, and `refresh()` builds the command
+again. For a plain Brigadier command, use `CommandRegistry.register(...)`, or
+`CommandRegistration.register(names, registrant)` when the names come from a config.
 
 ## 10. Events
 

@@ -77,6 +77,8 @@ plugins {
   Kotlin `const val` count as constants.
 - The build fails if a node is not valid, or if two checks give one node different defaults.
 - A check whose node comes from a parameter of its method is a wrapper and is skipped.
+- `TineCommand.requires(node, default)` is a check method too, and it also declares its node when the command is
+  built, so a node that is not a constant needs no `@DynamicPermissions` method.
 - A check whose node is built at runtime is listed at the end of the task. Run with `--info` to see each one.
 
 ### Nodes that are not known at compile time
