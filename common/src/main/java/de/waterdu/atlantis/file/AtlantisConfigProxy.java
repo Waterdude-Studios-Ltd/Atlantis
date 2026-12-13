@@ -12,12 +12,14 @@ import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.text.Text;
 import net.minecraft.Util;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.player.Player;
 import org.jetbrains.annotations.ApiStatus;
 
 import java.lang.annotation.Annotation;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -326,6 +328,33 @@ public final class AtlantisConfigProxy {
          */
         public <T extends Configuration> CompletableFuture<T> get(Class<T> clazz, UUID uuid) {
             return this.config(clazz).get(uuid);
+        }
+
+        /**
+         * Gets the data in memory for the UUID, without a read from storage. The player data of an online player is
+         * always in memory, so use this method where the code needs the data of an online player now, in place of
+         * {@code get(clazz, uuid).getNow(null)}.
+         *
+         * @param clazz the data class
+         * @param uuid the UUID of the instance, for player data the UUID of the player
+         * @param <T> the data type
+         * @return the instance, or an empty optional if it is not in memory
+         */
+        public <T extends Configuration> Optional<T> loadedData(Class<T> clazz, UUID uuid) {
+            return Optional.ofNullable(this.config(clazz).uuidDataMap().get(uuid));
+        }
+
+        /**
+         * Gets the player data of the player in memory, without a read from storage. See
+         * {@link #loadedData(Class, UUID)}.
+         *
+         * @param clazz the player data class
+         * @param player the player
+         * @param <T> the player data type
+         * @return the instance, or an empty optional if it is not in memory
+         */
+        public <T extends Configuration> Optional<T> loadedData(Class<T> clazz, Player player) {
+            return this.loadedData(clazz, player.getUUID());
         }
 
         /**

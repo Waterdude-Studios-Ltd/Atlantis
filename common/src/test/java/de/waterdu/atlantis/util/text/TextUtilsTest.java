@@ -476,4 +476,16 @@ class TextUtilsTest {
         assertThat(TextUtils.plain("&#FF5555Red &lbold")).isEqualTo("Red bold");
         assertThat(TextUtils.plain(Text.of("\u00A7aGreen"))).isEqualTo("Green");
     }
+
+    /**
+     * Checks the English ordinals, also for 11, 12 and 13 and the numbers after them.
+     *
+     * @param number the number
+     * @param expected the ordinal
+     */
+    @ParameterizedTest
+    @CsvSource({"0, 0th", "1, 1st", "2, 2nd", "3, 3rd", "4, 4th", "11, 11th", "12, 12th", "13, 13th", "21, 21st", "22, 22nd", "101, 101st", "111, 111th", "-1, -1st"})
+    void ordinalsUseTheEnglishSuffix(long number, String expected) {
+        assertThat(TextUtils.ordinal(number)).isEqualTo(expected);
+    }
 }

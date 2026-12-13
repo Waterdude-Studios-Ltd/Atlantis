@@ -473,6 +473,37 @@ public final class TextUtils {
     }
 
     /**
+     * Gives the English ordinal suffix of a number: {@code st}, {@code nd}, {@code rd} or {@code th}. Numbers that end
+     * in 11, 12 or 13 take {@code th}. Use it as a lang key to translate the suffix.
+     *
+     * @param number the number
+     * @return the suffix
+     */
+    public static String ordinalSuffix(long number) {
+        var lastTwo = Math.abs(number % 100);
+        if (lastTwo >= 11 && lastTwo <= 13) {
+            return "th";
+        }
+
+        return switch ((int) (lastTwo % 10)) {
+            case 1 -> "st";
+            case 2 -> "nd";
+            case 3 -> "rd";
+            default -> "th";
+        };
+    }
+
+    /**
+     * Writes a number as an English ordinal, for example {@code 1st}, {@code 2nd}, {@code 11th} or {@code 23rd}.
+     *
+     * @param number the number
+     * @return the number and its suffix
+     */
+    public static String ordinal(long number) {
+        return number + TextUtils.ordinalSuffix(number);
+    }
+
+    /**
      * Writes a count with the singular or plural form of a noun, for example {@code 1 player} or {@code 3 players}.
      *
      * @param count the count

@@ -154,6 +154,7 @@ Mark each config class with `@FileBackedObject(mod = ..., path = ...)`. Get conf
 | `CONFIG.get(Settings.class)` | the configuration |
 | `CONFIG.get(Player.class, key)` | a `CompletableFuture` of the data for a UUID, a name or a player |
 | `CONFIG.now(Player.class, key)` | the data, and blocks until it is read |
+| `CONFIG.loadedData(Player.class, uuid)` | an `Optional` of the data in memory, without a read. Use it for online players, not `get(...).getNow(null)`. |
 | `CONFIG.all(Gym.class)` | all data in memory |
 | `CONFIG.orElse(Settings.class, fallback)` | the configuration, or the fallback if the configs are not ready |
 
@@ -464,6 +465,11 @@ NAME.ask(player, name -> {
 - Color codes such as `&b` still compile, so configs that use them still look correct.
 - Put names and other text that players can change through `TextUtils.escape`, so that tags in that text stay text.
 - Set the name and lore of an item with `ItemUtils.setDisplayName` and `ItemUtils.setDisplayLore`.
+- For ordinals, use `TextUtils.ordinal(n)` (`1st`, `11th`), or `TextUtils.ordinalSuffix(n)` as a lang key. For a
+  duration in days, hours and minutes, use `TimeUtils.formatDuration(millis, (unit, value) -> ...)`, where `unit` is
+  a lang key such as `day` or `minutes`.
+- For a CSV log, such as a log of results, use `CsvLog.of(path, header...)` and `append(values...)`. It escapes the
+  values and writes off the server thread.
 
 ## 8. Permissions
 

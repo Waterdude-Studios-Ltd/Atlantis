@@ -3,6 +3,7 @@ package de.waterdu.atlantis.util.java;
 import org.jetbrains.annotations.ApiStatus;
 
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.function.BiFunction;
 
 /**
@@ -87,6 +88,48 @@ public final class TimeUtils {
 
         builder.append(formatter.apply(seconds == 1 ? "second" : "seconds", seconds));
         return builder.toString();
+    }
+
+    /**
+     * Formats a duration as days, hours and minutes, separated by spaces, for example {@code 1 day 2 hours 5 minutes}.
+     * Units that are 0 are left out. The minutes are rounded up, so a duration under one minute shows as one minute,
+     * and a duration of 0 or less shows as 0 minutes.
+     *
+     * @param time the duration in milliseconds
+     * @param formatter makes the text for one unit from the unit name and the value. The unit names are {@code day},
+     *     {@code days}, {@code hour}, {@code hours}, {@code minute} and {@code minutes}, so they can be lang keys.
+     * @return the formatted duration
+     */
+    public static String formatDuration(long time, BiFunction<String, Long, String> formatter) {
+        var totalMinutes = Math.max(0L, time) / MINUTE_IN_MILLIS + (Math.max(0L, time) % MINUTE_IN_MILLIS == 0 ? 0 : 1);
+        var days = totalMinutes / (24 * 60);
+        var hours = totalMinutes / 60 % 24;
+        var minutes = totalMinutes % 60;
+        var parts = new ArrayList<String>();
+        if (days > 0) {
+            parts.add(formatter.apply(days == 1 ? "day" : "days", days));
+        }
+
+        if (hours > 0) {
+            parts.add(formatter.apply(hours == 1 ? "hour" : "hours", hours));
+        }
+
+        if (minutes > 0 || parts.isEmpty()) {
+            parts.add(formatter.apply(minutes == 1 ? "minute" : "minutes", minutes));
+        }
+
+        return String.join(" ", parts);
+    }
+
+    /**
+     * Formats a duration in English, as {@link #formatDuration(long, BiFunction)} does, for example
+     * {@code 1 day 2 hours 5 minutes}.
+     *
+     * @param time the duration in milliseconds
+     * @return the formatted duration
+     */
+    public static String formatDuration(long time) {
+        return TimeUtils.formatDuration(time, (unit, value) -> value + " " + unit);
     }
 
     /**

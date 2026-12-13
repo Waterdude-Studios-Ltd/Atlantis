@@ -56,6 +56,19 @@ class AtlantisConfigProxyTest {
     }
 
     /**
+     * Checks that {@code loadedData} gives the instance in memory, and an empty optional for a UUID without one.
+     */
+    @Test
+    void loadedDataGivesOnlyTheInstanceInMemory() {
+        var config = register(SampleData.class, new Volatile());
+        var data = new SampleData(UUID.randomUUID(), 3);
+        config.put(data);
+
+        assertThat(proxy().loadedData(SampleData.class, data.uuid())).containsSame(data);
+        assertThat(proxy().loadedData(SampleData.class, UUID.randomUUID())).isEmpty();
+    }
+
+    /**
      * Checks that the same mod ID always gives the same proxy, and that the proxy wraps the mod's
      * {@link AtlantisConfig}.
      */
