@@ -26,6 +26,7 @@ import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
 import java.io.InvalidClassException;
+import java.lang.reflect.Modifier;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -1133,12 +1134,17 @@ public class Config<T extends Configuration> {
     }
 
     /**
-     * Updates the shared messages from the {@link String} and {@link Message} fields of the configuration. Does
+     * Updates the shared messages from the {@link String} and {@link Message} fields of the configuration. Only the
+     * fields that the file holds are messages: static and transient fields, which Gson does not write, are not. Does
      * nothing if the config is not an i18n file. Logs an error for each field that fails.
      */
     public void remapLang() {
         if (this.lang) {
             for (var field : this.cc.get().getClass().getDeclaredFields()) {
+                if (Modifier.isStatic(field.getModifiers()) || Modifier.isTransient(field.getModifiers())) {
+                    continue;
+                }
+
                 try {
                     if (field.getType() == String.class) {
                         var value = Text.of((String) field.get(this.cc.get()));

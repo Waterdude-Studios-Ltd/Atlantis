@@ -224,7 +224,7 @@ class TinePlugin : Plugin<Project> {
             source(tineRun)
             runDir(CLIENT_RUN_DIR)
             ideConfigGenerated(true)
-            programArgs("--quickPlayMultiplayer", "localhost:${serverPort(serverDir.file(SERVER_PROPERTIES).asFile)}")
+            programArgs("--quickPlayMultiplayer", "${TineReload.HOST}:${serverPort(serverDir.file(SERVER_PROPERTIES).asFile)}")
         }
 
         loom.runs.named("server") {

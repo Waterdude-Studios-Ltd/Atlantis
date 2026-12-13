@@ -147,7 +147,11 @@ abstract class TineReload : DefaultTask() {
          */
         const val DEFAULT_TIMEOUT_SECONDS = 300
 
-        private const val HOST = "localhost"
+        /**
+         * The address of the Tine Server run, for RCON and for the Tine Client run. It is the IPv4 loopback address,
+         * because `localhost` can resolve to the IPv6 address `::1`, and RCON listens only on IPv4.
+         */
+        const val HOST = "127.0.0.1"
         private const val POLL_MILLIS = 250L
         private const val STILL_RUNNING = "is still running"
         private val ACTIONS = setOf("hotswap", "reinit", "reload")

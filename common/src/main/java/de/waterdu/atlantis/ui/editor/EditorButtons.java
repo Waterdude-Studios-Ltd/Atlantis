@@ -14,6 +14,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.List;
 import java.util.function.BiFunction;
+import java.util.function.Supplier;
 import java.util.stream.IntStream;
 
 /**
@@ -235,6 +236,39 @@ public final class EditorButtons {
      */
     public static void pageButtons(ButtonCollector buttons, int pages, Navigation navigation) {
         EditorButtons.pageButtons(buttons, pages, navigation.previousPage(), navigation.nextPage());
+    }
+
+    /**
+     * Adds page buttons of the Tine at their places on the navigation bar: a previous page button on each page but the
+     * first, and a next page button on each page but the last. Use it on pages for players, whose text comes from the
+     * lang file of the Tine. The buttons of {@link #pageButtons(ButtonCollector, int, Navigation)} have English names
+     * and are for editor pages.
+     *
+     * <pre>{@code
+     * EditorButtons.pageButtons(buttons, pages, navigation,
+     *         () -> Button.builder().name(Config.format("previousPage")).item(Items.ARROW),
+     *         () -> Button.builder().name(Config.format("nextPage")).item(Items.ARROW)
+     * );
+     * }</pre>
+     *
+     * @param buttons the collector that receives the buttons
+     * @param pages the number of pages
+     * @param navigation the places of the page
+     * @param previous makes a new previous page button with its name and item. Atlantis sets its index, its page and
+     *     the click that opens the previous page.
+     * @param next makes a new next page button with its name and item. Atlantis sets its index, its page and the
+     *     click that opens the next page.
+     */
+    public static void pageButtons(ButtonCollector buttons, int pages, Navigation navigation, Supplier<Button.Builder> previous, Supplier<Button.Builder> next) {
+        for (var page = 0; page < pages; page++) {
+            if (page > 0) {
+                buttons.collect(previous.get().index(navigation.previousPage()).prevPage().page(page));
+            }
+
+            if (page < pages - 1) {
+                buttons.collect(next.get().index(navigation.nextPage()).nextPage().page(page));
+            }
+        }
     }
 
     /**

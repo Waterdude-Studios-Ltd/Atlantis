@@ -631,6 +631,21 @@ class ConfigTest {
         }
 
         /**
+         * Checks that a constant and a transient field of a lang class are not texts, because the file does not hold
+         * them.
+         */
+        @Test
+        void staticAndTransientFieldsAreNotTexts() {
+            var config = register(SampleLang.class, new Volatile(), true, false);
+
+            config.remapLang();
+
+            assertThat(config.format(SampleLang.GREETING_KEY, ConfigFixtures.NAME.with("World")).get()).isEqualTo("Hello World");
+            assertThat(config.format("greeting_key").get()).isEmpty();
+            assertThat(config.format("draft").get()).isEmpty();
+        }
+
+        /**
          * Checks that {@code remapLang} maps nothing for a config that is not a lang file.
          */
         @Test

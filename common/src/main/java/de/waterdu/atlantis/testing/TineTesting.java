@@ -367,7 +367,7 @@ public final class TineTesting {
 
     /**
      * Gets the texts of a new instance of an i18n class: its {@link String} and {@link Message} fields that are not
-     * static, as Atlantis maps them.
+     * static or transient, as Atlantis maps them.
      *
      * @param langClass the i18n class
      * @return the text of each field, by field name, in the order of the fields
@@ -383,7 +383,7 @@ public final class TineTesting {
 
         var texts = new LinkedHashMap<String, String>();
         for (var field : langClass.getDeclaredFields()) {
-            if (Modifier.isStatic(field.getModifiers()) || (field.getType() != String.class && field.getType() != Message.class) || !field.trySetAccessible()) {
+            if (Modifier.isStatic(field.getModifiers()) || Modifier.isTransient(field.getModifiers()) || (field.getType() != String.class && field.getType() != Message.class) || !field.trySetAccessible()) {
                 continue;
             }
 

@@ -358,6 +358,10 @@ public final class ConfigFixtures {
     @I18nFile(mod = MOD)
     public static class SampleLang implements Configuration {
 
+        public static final String GREETING_KEY = "greeting";
+
+        public transient String draft = "A transient field";
+
         public String greeting = "Hello %name%";
         public String prefixPositive = "[+] ";
         public Message item = Message.of("sword").withArticle("a ").withPlural("s");

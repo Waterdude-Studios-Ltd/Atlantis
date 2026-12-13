@@ -89,7 +89,7 @@ abstract class TineHotswapExtension {
 abstract class TineUpdatesExtension {
 
     /**
-     * The public URL of the update JSON. It replaces `${updates_url}` in `tine.json`, and `generateUpdateJson` reads
+     * The public URL of the update JSON. It replaces `${updatesUrl}` in `tine.json`, and `generateUpdateJson` reads
      * the current file from it.
      */
     abstract val url: Property<String>

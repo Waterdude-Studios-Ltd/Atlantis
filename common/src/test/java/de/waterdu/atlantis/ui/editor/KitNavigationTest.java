@@ -5,6 +5,8 @@ import de.waterdu.atlantis.testing.TineTesting;
 import de.waterdu.atlantis.ui.api.Button;
 import de.waterdu.atlantis.ui.api.ButtonCollector;
 import de.waterdu.atlantis.ui.api.Navigation;
+import de.waterdu.atlantis.ui.api.Page;
+import de.waterdu.atlantis.ui.api.PageOptions;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.item.ConfigurableItemStack;
 import de.waterdu.atlantis.util.level.LocalPosition;
@@ -208,6 +210,32 @@ class KitNavigationTest {
     }
 
     /**
+     * Checks that a page for players puts page buttons with the name and the item of the Tine on the navigation bar: a
+     * next page button on each page but the last, and a previous page button on each page but the first.
+     */
+    @Test
+    void pageButtonsOfTheTineGoOnTheBar() {
+        var navigation = Navigation.of(3);
+        var buttons = TineTesting.buttons(new Players(navigation, 60), TineTesting.player());
+
+        var next = buttons.stream().filter(button -> button.index() == navigation.nextPage()).toList();
+        var previous = buttons.stream().filter(button -> button.index() == navigation.previousPage()).toList();
+
+        assertThat(next).extracting(Button::page).containsExactly(0, 1);
+        assertThat(previous).extracting(Button::page).containsExactly(1, 2);
+        assertThat(next).allSatisfy(button -> {
+            assertThat(KitPagesTest.name(button)).isEqualTo("Weiter");
+            assertThat(button.item().getItem()).isEqualTo(Items.SPECTRAL_ARROW);
+            assertThat(button.isNavigation()).isTrue();
+        });
+        assertThat(previous).allSatisfy(button -> {
+            assertThat(KitPagesTest.name(button)).isEqualTo("Zurück");
+            assertThat(button.isNavigation()).isTrue();
+        });
+        assertThat(TineTesting.navigationInChest(new Players(navigation, 60), TineTesting.player())).isEmpty();
+    }
+
+    /**
      * Checks if an index is in the action row.
      *
      * @param navigation the places of the page
@@ -271,6 +299,41 @@ class KitNavigationTest {
         @Override
         protected void addPageButtons(PlayerReference player, ButtonCollector buttons) {
             buttons.collect(Button.builder().name("Content").item(Items.PAPER).index(0));
+        }
+    }
+
+    /**
+     * A list of players on a page for players, with page buttons whose names come from the lang text of a Tine.
+     */
+    private static final class Players implements Page {
+
+        private final Navigation navigation;
+        private final List<String> names;
+
+        /**
+         * Creates the page.
+         *
+         * @param navigation the places of the page
+         * @param count the number of players in the list
+         */
+        private Players(Navigation navigation, int count) {
+            this.navigation = navigation;
+            this.names = IntStream.range(0, count).mapToObj(Integer::toString).toList();
+        }
+
+        @Override
+        public PageOptions options(PlayerReference player) {
+            return PageOptions.builder().title("Players").rows(3).inventoryNavigation().build();
+        }
+
+        @Override
+        public void addButtons(PlayerReference player, ButtonCollector buttons) {
+            var slots = EditorButtons.slots(this.navigation.contentSlots());
+            var pages = EditorButtons.paged(buttons, this.names, slots, (name, slot) -> Button.builder().name(name).item(Items.PLAYER_HEAD).index(slot));
+            EditorButtons.pageButtons(buttons, pages, this.navigation,
+                    () -> Button.builder().name("Zurück").item(Items.SPECTRAL_ARROW),
+                    () -> Button.builder().name("Weiter").item(Items.SPECTRAL_ARROW)
+            );
         }
     }
 

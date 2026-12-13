@@ -150,6 +150,31 @@ and the watcher follow the same rule.
 
 The system property `-Datlantis.trident.mods=false` stops the search in `mods/`.
 
+### Update checks
+
+Atlantis tells server owners when a newer version of a Tine exists. It reads a file in the format of NeoForge from the
+`updates_url` of `tine.json`. Set the URL in `build.gradle.kts`, and `"updates_url": "${updatesUrl}"` in `tine.json`:
+
+```kotlin
+tine {
+    updates {
+        url = "https://example.com/updates/example.json"
+        changelogFile = layout.projectDirectory.file("CHANGELOG.md")
+    }
+}
+```
+
+- `./gradlew generateUpdateJson` reads the file at the URL, adds this version, and writes the result to
+  `build/tine/updates/<id>.json`. For the first version, when the URL gives 404, add `-PnewUpdateJson`.
+- `./gradlew uploadUpdateJson` uploads the file over SFTP, with the Gradle properties `tine.updates.sftp.host`,
+  `.port`, `.user`, `.password` and `.path`. Keep them in `~/.gradle/gradle.properties`, never in the project.
+- Both tasks take `-PdryRun` (read, but write nothing to the server) and `-Pforce` (replace a version that the file
+  already has).
+- `updates { }` also sets `homepage`, `changelog` (the text, before `changelogFile`), `recommended` (default: `true`
+  for a version without `-`) and `minecraft` (default: the Minecraft version of the build).
+- Without an `updates_url`, Atlantis does not check. Do not put a URL in `tine.json` that has no file: Atlantis logs a
+  warning at each start.
+
 ### Dev runtime with a Pokémon mod
 
 `./gradlew runServer` always runs Fabric. To run the Tine with a Pokémon mod, add the Fabric build of Cobblemon. You
@@ -396,7 +421,8 @@ their values by name: `Config.format("playerNotOnline", Placeholders.PLAYER.with
 [Text](#7-text)).
 
 Keep the fields of a lang class `public`. `Config.remapLang()` reads them with `Field.get`, and does not make them
-accessible.
+accessible. Only the fields that the file holds are texts: a `static` or `transient` field is not a text, because
+Gson does not write it. Still, keep constants out of the lang class, so that it holds only texts.
 
 ### Fields that editors set by name
 
@@ -716,7 +742,10 @@ public PageOptions options(PlayerReference player) {
 public void addButtons(PlayerReference player, ButtonCollector buttons) {
     var navigation = Navigation.of(Config.menus().rows(Menu.GYMS));
     var pages = EditorButtons.paged(buttons, this.gyms, EditorButtons.slots(navigation.contentSlots()), (gym, slot) -> GymViews.button(gym, slot));
-    EditorButtons.pageButtons(buttons, pages, navigation);
+    EditorButtons.pageButtons(buttons, pages, navigation,
+            () -> Button.builder().name(Config.format("previousPage")).item(Config.menus().item(MenuButton.PREVIOUS_PAGE)),
+            () -> Button.builder().name(Config.format("nextPage")).item(Config.menus().item(MenuButton.NEXT_PAGE))
+    );
     buttons.collect(Buttons.categories(navigation.bar(3)).navigation().sync().onClick(click -> this.openCategories(player)));
     buttons.collect(Button.builder()
             .name(Config.format("back"))
@@ -832,7 +861,9 @@ and let Atlantis change the page.
 - Make the page buttons with `.prevPage()` and `.nextPage()`, at `navigation.previousPage()` and
   `navigation.nextPage()` (see [Navigation](#navigation)). They loop around at the ends. For no previous page button
   on the first page and no next page button on the last page, use
-  `EditorButtons.pageButtons(buttons, pages, navigation)`.
+  `EditorButtons.pageButtons(buttons, pages, navigation, previous, next)`, where `previous` and `next` make a button
+  with the name of the lang file and an item. Atlantis sets the index, the page and the click. The form without
+  `previous` and `next` gives buttons with English names: use it only on editor pages.
 - Give the handler of a list button its entry, not its slot.
 - For a page number in the title, use `PageOptions.builder().pageTitle(page -> ...)`. Atlantis sends the new title
   when the page changes.
@@ -1757,8 +1788,8 @@ the Tine in `config/atlantis/trident/`.
 Vanilla clients and clients of the same loader join too. A mod with content on the server, such as a Pokémon mod,
 decides for itself which clients can join; Atlantis cannot change that. To check a Tine, join each production server
 with a client of the other loader without Atlantis, and run a command of the Tine. Use `online-mode=false` on a test
-server only. A dev client joins at start with `--quickPlayMultiplayer 127.0.0.1:<port>`; use `127.0.0.1`, because
-`localhost` can resolve to IPv6, which the server does not listen on.
+server only. A dev client joins at start with `--quickPlayMultiplayer 127.0.0.1:<port>`, as the Tine Client run of
+the Tine plugin does. Use `127.0.0.1`, because `localhost` can resolve to IPv6, which the server does not listen on.
 
 ## 15. Review checklist
 
