@@ -115,6 +115,20 @@ content is the same. A server owner puts it in `mods/`, next to Atlantis, or in 
 loads it from either folder, and works the same for both: remap on Fabric, mixins, commands, reload, watcher and update
 check.
 
+To get the `*.tine` file from the build, run `./gradlew tineFile`, or set this in `build.gradle.kts` so that
+`./gradlew build` writes it too:
+
+```kotlin
+tine {
+    tineFile = true
+}
+```
+
+The plugin then writes `build/libs/<name>-<version>.tine` beside the jar, with the same bytes. Ship the `*.tine` file
+to server owners. The jar stays the artifact of the build: publish the jar to Maven, because other Tines and Gradle
+resolve the jar. The Tine Server run uses neither file: it loads the Tine from its class and resource folders, so that
+hotswap and the watcher see each compile.
+
 - **In `mods/`, use `<name>-<version>.tine`.** The loaders only read `*.jar` files in `mods/`, so a `*.tine` file is
   silent on every loader and with each Atlantis jar. It needs a `tine.json`, or Trident reports it and skips it.
 - **A `*.jar` file in `mods/` works too,** but the loaders see it. It is a Tine only if it has a `tine.json` and no
@@ -1117,7 +1131,7 @@ run `./gradlew runClient`. The client also needs Cobblemon, and the dev runtime 
 **Production servers.** The dev runs do not load jars as a production server does. Before a release, start the Tine
 on a production server of each loader. One Atlantis jar serves both: build it in the Atlantis repository with
 `./gradlew universalJar` (`build/libs/atlantis-<version>+<mc>.jar`), and put it and the Tine file in `mods/`, as
-`<name>-<version>.tine` (see [Where the Tine file goes](#2-project)). Fabric also needs Fabric API in `mods/`. Look for
+`<name>-<version>.tine` from `./gradlew tineFile` (see [Where the Tine file goes](#2-project)). Fabric also needs Fabric API in `mods/`. Look for
 `♆ Loaded 1 Tine(s)` and the Barb's log line, check that the loader logs no line about the Tine file, and check that
 `/atlantis trident list` shows the Tine `from mods/<name>-<version>.tine`. Fabric's mod list in the log
 shows Atlantis once, as `atlantis`, with its classes in the nested library `de_waterdu_atlantis_atlantis-fabric`. The

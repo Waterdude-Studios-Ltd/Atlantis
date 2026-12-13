@@ -268,6 +268,9 @@ The Tine Gradle plugin sets up the **Tine Server** run for hotswap:
 - `-Datlantis.trident.hotswap.enabled=true` and `-Datlantis.trident.watch=true`;
 - RCON in `run/server/server.properties`, with a generated password that `prepareTineRun` keeps.
 
+The run loads the Tine from its class and resource folders (`-Datlantis.trident.dev`), not from the jar or the
+`*.tine` file of `tineFile`, so a compile is enough and no archive is built.
+
 Workflow:
 
 1. Start the Tine Server run (`./gradlew runServer`, or the IntelliJ run configuration, in debug mode for IDE HotSwap).
