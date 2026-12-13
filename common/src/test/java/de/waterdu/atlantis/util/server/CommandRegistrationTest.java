@@ -42,6 +42,29 @@ class CommandRegistrationTest {
     }
 
     /**
+     * Checks that the names are in lower case, so that a player types them as for any command, and that an alias that
+     * differs from another name only in case is a repeat.
+     */
+    @Test
+    void namesAreInLowerCase() {
+        assertThat(CommandRegistration.names("AquaGyms", List.of("AG", "ag", "Gyms"))).containsExactly("aquagyms", "ag", "gyms");
+    }
+
+    /**
+     * Checks that {@link CommandRegistration#free} keeps the names that the dispatcher does not have, in order, and
+     * skips the empty name and the names of other commands.
+     */
+    @Test
+    void freeSkipsTheNamesOfOtherCommands() {
+        var dispatcher = new CommandDispatcher<CommandSourceStack>();
+        dispatcher.register(LiteralArgumentBuilder.<CommandSourceStack>literal("gym").executes(context -> 1));
+
+        assertThat(CommandRegistration.free(dispatcher, List.of("aquagyms", "gym", "ag"), "aquagyms")).containsExactly("aquagyms", "ag");
+        assertThat(CommandRegistration.free(dispatcher, List.of("gym", "ag"), null)).containsExactly("ag");
+        assertThat(CommandRegistration.free(dispatcher, List.of("", "gym"), null)).isEmpty();
+    }
+
+    /**
      * Checks that the command is built with the names of the config after the server starts, and built again with
      * new names after a read of a config changes them.
      *

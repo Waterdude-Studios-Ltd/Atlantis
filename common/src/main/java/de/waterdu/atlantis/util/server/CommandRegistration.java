@@ -1,6 +1,7 @@
 package de.waterdu.atlantis.util.server;
 
 import com.mojang.brigadier.CommandDispatcher;
+import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import net.minecraft.commands.CommandSourceStack;
@@ -10,6 +11,7 @@ import org.jspecify.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -71,8 +73,9 @@ public final class CommandRegistration {
     }
 
     /**
-     * Gives the names of a command from its main name and its aliases: the trimmed main name first, then each distinct
-     * alias that is not blank, trimmed.
+     * Gives the names of a command from its main name and its aliases: the main name first, then each distinct alias
+     * that is not blank. Each name is trimmed and in lower case, because Brigadier literals are case-sensitive and
+     * players type commands in lower case.
      *
      * @param name the main name
      * @param aliases the other names
@@ -80,15 +83,75 @@ public final class CommandRegistration {
      */
     public static List<String> names(String name, Collection<String> aliases) {
         var names = new ArrayList<String>();
-        names.add(name.trim());
+        names.add(name.trim().toLowerCase(Locale.ROOT));
 
         for (var alias : aliases) {
-            if (!alias.isBlank() && !names.contains(alias.trim())) {
-                names.add(alias.trim());
+            var lower = alias.trim().toLowerCase(Locale.ROOT);
+            if (!lower.isEmpty() && !names.contains(lower)) {
+                names.add(lower);
             }
         }
 
         return names;
+    }
+
+    /**
+     * Gives the names that no other command has in the dispatcher, and logs a warning for each other name. Brigadier
+     * merges a command into another command with the same name and replaces its action, and a teardown or a refresh
+     * removes only the added nodes, so the other command would stay broken. Call it just before the command adds its
+     * names: a refresh removes the nodes of the command first, so its own names are free.
+     *
+     * <pre>{@code
+     * for (var name : CommandRegistration.free(dispatcher, CommandRegistration.names(this.name(), this.aliases()), owner)) {
+     *     dispatcher.register(Commands.literal(name).executes(...));
+     * }
+     * }</pre>
+     *
+     * @param dispatcher the dispatcher that the command adds its names to
+     * @param names the names from {@link #names(String, Collection)}, the main name first
+     * @param owner the ID of the Tine or the mod of the command, for the warning, or {@code null} if unknown
+     * @return the names that are not empty and that no command in the dispatcher has, in order
+     */
+    public static List<String> free(CommandDispatcher<CommandSourceStack> dispatcher, List<String> names, @Nullable String owner) {
+        var free = new ArrayList<String>();
+        var taken = new ArrayList<String>();
+        for (var name : names) {
+            if (name.isEmpty()) {
+                continue;
+            }
+
+            if (dispatcher.getRoot().getChild(name) == null) {
+                free.add(name);
+            } else {
+                taken.add(name);
+            }
+        }
+
+        if (!taken.isEmpty()) {
+            CommandRegistration.warnTaken(names, free, taken, owner);
+        }
+
+        return free;
+    }
+
+    /**
+     * Logs which names of a command another command has, and how players can still use the command.
+     *
+     * @param names all names of the command, the main name first
+     * @param free the names that the command gets
+     * @param taken the names that another command has
+     * @param owner the ID of the Tine or the mod of the command, or {@code null}
+     */
+    private static void warnTaken(List<String> names, List<String> free, List<String> taken, @Nullable String owner) {
+        var command = (owner == null ? "The command /" : owner + "'s command /") + names.getFirst();
+        var list = "/" + String.join(", /", taken);
+        if (!taken.contains(names.getFirst())) {
+            AtlantisLogger.warn("{} does not use the alias {}, because another command already has that name. Choose another alias.", command, list);
+            return;
+        }
+
+        var reachable = free.isEmpty() ? "Players cannot use it at all." : "Players can use it only through /" + String.join(", /", free) + ".";
+        AtlantisLogger.warn("{} does not use the name {}, because another command already has that name. {} Choose another name.", command, list, reachable);
     }
 
     /**

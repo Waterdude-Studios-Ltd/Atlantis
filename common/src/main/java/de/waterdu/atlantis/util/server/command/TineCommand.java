@@ -458,16 +458,13 @@ public abstract class TineCommand {
     }
 
     /**
-     * Registers the command under each name.
+     * Registers the command under each name that no other command has (see {@link CommandRegistration#free}).
      *
      * @param dispatcher the dispatcher to register the command with
      */
     private void register(CommandDispatcher<CommandSourceStack> dispatcher) {
-        for (var name : CommandRegistration.names(this.name(), this.aliases())) {
-            if (name.isEmpty()) {
-                continue;
-            }
-
+        var owner = TineOwnership.ownerOf(this.getClass()).orElse(null);
+        for (var name : CommandRegistration.free(dispatcher, CommandRegistration.names(this.name(), this.aliases()), owner)) {
             var root = Commands.literal(name);
             this.build(root);
             dispatcher.register(root);

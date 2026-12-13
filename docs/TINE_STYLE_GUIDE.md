@@ -1078,7 +1078,7 @@ final class LeaderCommands extends CommandGroup {
 
 | Member | Does |
 |---|---|
-| `name()`, `aliases()` | the names. Read them from a config with `CONFIG.orElse`, never with `CONFIG.get`. |
+| `name()`, `aliases()` | the names. Read them from a config with `CONFIG.orElse`, never with `CONFIG.get`. Atlantis puts them in lower case, and skips a name that another command already has, with a warning that names the command and how players can still reach it. So the Tine needs no check of its own. |
 | `build(root)` | adds the sub-commands to the root literal. It runs for each name and each build. |
 | `register()`, `refresh()` | `register()` in the Barb. The command is built again when a read of a config changes the names. Call `refresh()` after an editor page changes them. |
 | `requires(node, default)` | the requirement of a node. A sender without the node does not see it or the nodes below it. Atlantis declares the node. Add other tests with `.or(...)`. |

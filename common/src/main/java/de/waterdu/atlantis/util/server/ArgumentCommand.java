@@ -6,6 +6,7 @@ import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import de.waterdu.atlantis.AtlantisLogger;
+import de.waterdu.atlantis.trident.TineOwnership;
 import de.waterdu.atlantis.util.text.MessageUtils;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -52,13 +53,15 @@ public abstract class ArgumentCommand {
     }
 
     /**
-     * Registers the command under its name and each distinct, non-blank alias. Each name runs the command without
-     * arguments, or with the rest of the input split into words.
+     * Registers the command under its name and each distinct, non-blank alias that no other command has (see
+     * {@link CommandRegistration#free}). Each name runs the command without arguments, or with the rest of the input
+     * split into words.
      *
      * @param dispatcher the dispatcher to register the command with
      */
     public void register(CommandDispatcher<CommandSourceStack> dispatcher) {
-        for (var name : CommandRegistration.names(this.name(), this.aliases())) {
+        var owner = TineOwnership.ownerOf(this.getClass()).orElse(null);
+        for (var name : CommandRegistration.free(dispatcher, CommandRegistration.names(this.name(), this.aliases()), owner)) {
             dispatcher.register(Commands.literal(name)
                     .requires(this.requirement())
                     .executes(context -> this.run(context, new String[0]))

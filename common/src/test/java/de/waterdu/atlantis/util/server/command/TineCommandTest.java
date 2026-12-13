@@ -13,7 +13,9 @@ import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.commands.HelpCommand;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.players.PlayerList;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
@@ -23,6 +25,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -199,6 +202,117 @@ class TineCommandTest {
         assertThat(TineCommand.usage("[help]", true)).isEqualTo("help");
         assertThat(TineCommand.usage("[leader add <gym>]", true)).isEqualTo("leader add <gym>");
         assertThat(TineCommand.usage("leader [<page>]", false)).isEqualTo("leader [<page>]");
+    }
+
+    /**
+     * Checks that an alias that a vanilla command has is skipped: the vanilla command keeps its node and its children,
+     * and the command keeps its other names.
+     */
+    @Test
+    void aNameOfAVanillaCommandIsSkipped() {
+        var dispatcher = new CommandDispatcher<CommandSourceStack>();
+        HelpCommand.register(dispatcher);
+        var vanilla = dispatcher.getRoot().getChild("help");
+        var vanillaChildren = List.copyOf(vanilla.getChildren());
+        var vanillaCommand = vanilla.getCommand();
+        var command = new TestCommand(new ArrayList<>()) {
+
+            @Override
+            public List<String> aliases() {
+                return List.of(" HELP ", this.name() + "_alias");
+            }
+        };
+
+        command.register();
+        CommandRegistry.registerAll(dispatcher);
+
+        assertThat(dispatcher.getRoot().getChild("help")).isSameAs(vanilla);
+        assertThat(vanilla.getChildren()).containsExactlyElementsOf(vanillaChildren);
+        assertThat(vanilla.getCommand()).isSameAs(vanillaCommand);
+        assertThat(dispatcher.getRoot().getChild(command.name())).isNotNull();
+        assertThat(dispatcher.getRoot().getChild(command.name() + "_alias")).isNotNull();
+    }
+
+    /**
+     * Checks that the main name of a second Tine command, which a first command already has, is skipped: the first
+     * command keeps its node without the sub-commands of the second, and the second command keeps its alias.
+     */
+    @Test
+    void aNameOfAnotherTineCommandIsSkipped() {
+        var first = new TestCommand(new ArrayList<>());
+        var shared = first.name();
+        var second = new TestCommand(new ArrayList<>()) {
+
+            @Override
+            public String name() {
+                return shared;
+            }
+
+            @Override
+            public List<String> aliases() {
+                return List.of(shared + "_second");
+            }
+
+            @Override
+            protected void build(LiteralArgumentBuilder<CommandSourceStack> root) {
+                super.build(root);
+                root.then(literal("only_second").executes(context -> 1));
+            }
+        };
+
+        first.register();
+        second.register();
+        var dispatcher = new CommandDispatcher<CommandSourceStack>();
+        CommandRegistry.registerAll(dispatcher);
+
+        assertThat(dispatcher.getRoot().getChild(shared).getChild("only_second")).isNull();
+        assertThat(dispatcher.getRoot().getChild(shared + "_second").getChild("only_second")).isNotNull();
+    }
+
+    /**
+     * Checks that a refresh with the same names builds the command again under them (its own names are no clash),
+     * and that a refresh after a rename moves the command to the new name.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void aRefreshKeepsItsOwnNamesAndFollowsARename(TestModLoader loader) {
+        var dispatcher = new CommandDispatcher<CommandSourceStack>();
+        var server = MockServers.executingInline();
+        var commands = mock(Commands.class);
+        var players = mock(PlayerList.class);
+        when(commands.getDispatcher()).thenReturn(dispatcher);
+        when(players.getPlayers()).thenReturn(List.of());
+        when(server.getCommands()).thenReturn(commands);
+        when(server.getPlayerList()).thenReturn(players);
+        loader.server(server);
+        var name = new AtomicReference<>("atlantis_test_" + UUID.randomUUID().toString().substring(0, 8));
+        var command = new TestCommand(new ArrayList<>()) {
+
+            @Override
+            public String name() {
+                return name.get();
+            }
+
+            @Override
+            public List<String> aliases() {
+                return List.of();
+            }
+        };
+
+        command.register();
+        CommandRegistry.registerAll(dispatcher);
+        var first = name.get();
+        var before = dispatcher.getRoot().getChild(first);
+        command.refresh();
+
+        assertThat(dispatcher.getRoot().getChild(first)).isNotNull().isNotSameAs(before);
+
+        name.set(first + "_renamed");
+        command.refresh();
+
+        assertThat(dispatcher.getRoot().getChild(first)).isNull();
+        assertThat(dispatcher.getRoot().getChild(first + "_renamed")).isNotNull();
     }
 
     /**
