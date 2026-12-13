@@ -720,6 +720,12 @@ Mods.pokemon().startTrainerBattle(player, chosenTeam, trainer, new TrainerSettin
   `result(uuid)`. Do not check the connection of a player yourself: Atlantis finds the player who left also when the
   mod ends the battle before the player is marked as disconnected (Cobblemon on Fabric). When the reason is not
   `NORMAL` or `CAPTURE`, the mods give draws, and Pixelmon can give results by health if its config says so.
+- **Ending battles.** `battle.end()` ends a battle with no winner (`COMMAND`); `battle.end(BattleEndReason.X)` gives
+  another reason. `Mods.pokemon().battles()` lists the battles that run, and
+  `Mods.pokemon().endBattles(battle -> myBattles.containsKey(battle.id()), BattleEndReason.SERVER_STOP)` ends yours
+  in one call. The end event fires before the call returns, also in a `SERVER_STOPPING` listener, so record the end
+  in the `POKEMON_BATTLE_END` listener only, not in a second path for the stop. Right after `SERVER_STOPPING`, Atlantis
+  ends every battle that still runs with `SERVER_STOP`, before the data of the players is logged out.
 - **NPC messages.** The NPCs of both mods have no fields for greeting, win or lose text. Send these as chat messages
   at the start and the end.
 - **Right-clicks on trainers.** `spawnTrainer` makes an NPC with no interactions. Use `PLAYER_INTERACT_ENTITY` to

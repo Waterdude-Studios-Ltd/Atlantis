@@ -12,6 +12,7 @@ import de.waterdu.atlantis.level.chunk.AtlantisChunkStorage;
 import de.waterdu.atlantis.level.runtime.RuntimeDimensionTypes;
 import de.waterdu.atlantis.level.runtime.RuntimeLevels;
 import de.waterdu.atlantis.level.schematic.Schematics;
+import de.waterdu.atlantis.mod.impl.common.battle.ActiveBattles;
 import de.waterdu.atlantis.mod.impl.common.event.EventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.entity.PlayerEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.server.ServerLifecycleEventPayload;
@@ -22,6 +23,7 @@ import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEventBus;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
+import de.waterdu.atlantis.mod.wrapper.pokemon.battle.BattleEndReason;
 import de.waterdu.atlantis.occasion.OccasionManager;
 import de.waterdu.atlantis.occasion.OccasionRecovery;
 import de.waterdu.atlantis.permission.PermissionDefault;
@@ -166,8 +168,10 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
 
     /**
      * Runs once when the server stops, before the levels and the players are saved. It stops the runtime Tine changes
-     * of {@link TineReloader}, fires {@link UEvent#SERVER_STOPPING}, and runs {@link #onPlayerLogout(ServerPlayer)}
-     * for each player that is still online, so that the logout callbacks and writes run before the storages close.
+     * of {@link TineReloader}, fires {@link UEvent#SERVER_STOPPING}, ends each Pokémon battle that still runs with
+     * {@link BattleEndReason#SERVER_STOP} (so that the end event reaches the Tines while the data of the players is in
+     * memory), and runs {@link #onPlayerLogout(ServerPlayer)} for each player that is still online, so that the logout
+     * callbacks and writes run before the storages close.
      * Then it removes the runtime levels that are not persistent with {@link RuntimeLevels}, and writes the queued
      * data of every config. It waits for the writes, the logout writes included, up to
      * {@link Settings#getShutdownSaveTimeout()} seconds. The storages accept the writes, although the server no longer
@@ -181,6 +185,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         TineReloader.onServerStopping();
         var stoppingServer = this.server();
         this.event(UEvent.SERVER_STOPPING).emit(new ServerLifecycleEventPayload.Stopping(stoppingServer));
+        ActiveBattles.end(battle -> true, BattleEndReason.SERVER_STOP);
         Storage.SHUTTING_DOWN.set(true);
         var playerList = stoppingServer != null ? stoppingServer.getPlayerList() : null;
         if (playerList != null) {
@@ -219,6 +224,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
      */
     default void onServerStopped() {
         this.event(UEvent.SERVER_STOPPED).emit(new ServerLifecycleEventPayload.Stopped(this.server()));
+        ActiveBattles.clear();
         RuntimeLevels.onServerStopped();
         TineReloader.onServerStopped();
         OccasionManager.onServerStopped();

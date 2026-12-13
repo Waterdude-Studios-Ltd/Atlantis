@@ -21,6 +21,7 @@ import de.waterdu.atlantis.mod.impl.cobblemon.wrapper.pokemon.battle.CobblemonBa
 import de.waterdu.atlantis.mod.impl.cobblemon.wrapper.pokemon.entity.CobblemonPokemonEntity;
 import de.waterdu.atlantis.mod.impl.cobblemon.wrapper.pokemon.pokemon.CobblemonPokemon;
 import de.waterdu.atlantis.mod.impl.cobblemon.wrapper.pokemon.pokemon.properties.CobblemonPokeBall;
+import de.waterdu.atlantis.mod.impl.common.battle.ActiveBattles;
 import de.waterdu.atlantis.mod.impl.common.battle.BattleCopies;
 import de.waterdu.atlantis.mod.impl.common.battle.BattleEnds;
 import de.waterdu.atlantis.mod.impl.common.event.EventPayload;
@@ -104,11 +105,16 @@ public final class CobblemonEventBridge {
                 event.cancel();
             }
         });
-        on(CobblemonEvents.BATTLE_STARTED_POST, event -> emit(UEvent.POKEMON_BATTLE_START_POST, new BattleEventPayload.StartPost(event, new CobblemonBattle(event.getBattle()))));
+        on(CobblemonEvents.BATTLE_STARTED_POST, event -> {
+            var battle = new CobblemonBattle(event.getBattle());
+            ActiveBattles.started(battle);
+            emit(UEvent.POKEMON_BATTLE_START_POST, new BattleEventPayload.StartPost(event, battle));
+        });
         on(CobblemonEvents.BATTLE_ENDED, event -> {
             var battle = event.getBattle();
             keepExperience(battle);
             var wrapper = new CobblemonBattle(battle);
+            ActiveBattles.ended(wrapper);
             var reason = switch (event.getResult()) {
                 case VICTORY -> BattleEndReason.NORMAL;
                 case CAPTURE -> BattleEndReason.CAPTURE;

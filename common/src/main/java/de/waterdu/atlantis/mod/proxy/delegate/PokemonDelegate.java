@@ -2,11 +2,13 @@ package de.waterdu.atlantis.mod.proxy.delegate;
 
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
+import de.waterdu.atlantis.mod.impl.common.battle.ActiveBattles;
 import de.waterdu.atlantis.mod.impl.util.ConfigurablePokemon;
 import de.waterdu.atlantis.mod.impl.util.PokemonTypeAdapter;
 import de.waterdu.atlantis.mod.impl.util.ShowdownFormat;
 import de.waterdu.atlantis.mod.impl.util.StoredPokemon;
 import de.waterdu.atlantis.mod.proxy.ModProxy;
+import de.waterdu.atlantis.mod.wrapper.pokemon.battle.BattleEndReason;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.BattleSettings;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.TrainerSettings;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.UBattle;
@@ -47,6 +49,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Predicate;
 
 /**
  * Gives common code access to the active Pokémon mod, such as Pixelmon or Cobblemon. Get it with
@@ -362,6 +365,29 @@ public interface PokemonDelegate extends ModProxy {
      */
     default boolean isInBattle(ServerPlayer player) {
         return this.battle(player) != null;
+    }
+
+    /**
+     * Gets the battles that run now: each battle that fired {@code POKEMON_BATTLE_START_POST} and did not end yet.
+     *
+     * @return a new list of the battles
+     */
+    default List<UBattle<?>> battles() {
+        return ActiveBattles.all();
+    }
+
+    /**
+     * Ends each battle that runs now and matches the filter, with no winner. For each battle,
+     * {@code POKEMON_BATTLE_END} fires with the reason before this method returns, also from a
+     * {@code SERVER_STOPPING} listener. Run it on the server thread. After {@code SERVER_STOPPING}, Atlantis ends the
+     * battles that still run with {@link BattleEndReason#SERVER_STOP}.
+     *
+     * @param filter the test for the battles to end, for example {@code battle -> myBattles.containsKey(battle.id())}
+     * @param reason the reason that the end events give, such as {@link BattleEndReason#SERVER_STOP}
+     * @return the number of battles that ended
+     */
+    default int endBattles(Predicate<? super UBattle<?>> filter, BattleEndReason reason) {
+        return ActiveBattles.end(filter, reason);
     }
 
     /**

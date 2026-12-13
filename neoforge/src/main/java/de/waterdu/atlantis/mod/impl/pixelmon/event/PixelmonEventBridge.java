@@ -26,6 +26,7 @@ import com.pixelmonmod.pixelmon.api.pokemon.Pokemon;
 import com.pixelmonmod.pixelmon.battles.controller.BattleController;
 import com.pixelmonmod.pixelmon.entities.pixelmon.PixelmonEntity;
 import de.waterdu.atlantis.mod.Mods;
+import de.waterdu.atlantis.mod.impl.common.battle.ActiveBattles;
 import de.waterdu.atlantis.mod.impl.common.battle.BattleCopies;
 import de.waterdu.atlantis.mod.impl.common.battle.BattleEnds;
 import de.waterdu.atlantis.mod.impl.common.event.EventPayload;
@@ -104,12 +105,17 @@ public final class PixelmonEventBridge {
                 event.setCanceled(true);
             }
         });
-        bus.addListener(BattleStartedEvent.Post.class, event -> emit(UEvent.POKEMON_BATTLE_START_POST, new BattleEventPayload.StartPost(event, new PixelmonBattle(event.getBattleController()))));
+        bus.addListener(BattleStartedEvent.Post.class, event -> {
+            var battle = new PixelmonBattle(event.getBattleController());
+            ActiveBattles.started(battle);
+            emit(UEvent.POKEMON_BATTLE_START_POST, new BattleEventPayload.StartPost(event, battle));
+        });
         bus.addListener(BattleEndEvent.class, event -> {
             keepExperience(event.getBattleController());
             var results = new LinkedHashMap<UBattleParticipant<?>, UBattleResult<?>>();
             event.getResults().forEach((participant, result) -> results.put(new PixelmonBattleParticipant(participant), new PixelmonBattleResult(result)));
             var battle = new PixelmonBattle(event.getBattleController());
+            ActiveBattles.ended(battle);
             var reason = reason(event.getCause());
             var ending = BattleEnds.ending(battle, reason, cause(reason, results));
             emit(UEvent.POKEMON_BATTLE_END, new BattleEventPayload.End(event, battle, results, ending.reason(), ending.cause()));
