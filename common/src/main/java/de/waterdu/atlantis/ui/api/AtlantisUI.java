@@ -186,6 +186,7 @@ public final class AtlantisUI {
     public static void register() {
         if (!AtlantisUI.REGISTERED.getAndSet(true)) {
             InventoryListener.register();
+            ChatPrompt.register();
             Mods.modLoader().event(UEvent.LOG_OUT).listen(payload -> {
                 if (payload.player() instanceof ServerPlayer player) {
                     AtlantisUI.forget(player);

@@ -20,6 +20,7 @@ import de.waterdu.atlantis.permission.PermissionRegistry;
 import de.waterdu.atlantis.permission.Permissions;
 import de.waterdu.atlantis.self.decoration.DecorationEditor;
 import de.waterdu.atlantis.trident.TridentCommand;
+import de.waterdu.atlantis.ui.api.ChatPrompt;
 import de.waterdu.atlantis.ui.api.Decorations;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.ui.api.PageRegistry;
@@ -122,8 +123,9 @@ public class AtlantisCommand {
     /**
      * Registers the {@code /atlantis} command with its {@code mods}, {@code reload}, {@code permissions},
      * {@code logpages}, {@code schematics}, {@code decorate}, {@code testpage}, {@code levelinfo}, {@code goto},
-     * {@code trident} and {@code level} subcommands. Everyone may use {@code /atlantis} by default. The other
-     * subcommands need operator level 2 by default, except {@code trident} and {@code level}, which need level 4.
+     * {@code trident}, {@code level} and {@code prompt} subcommands. Everyone may use {@code /atlantis} by default. The
+     * other subcommands need operator level 2 by default, except {@code trident} and {@code level}, which need level 4,
+     * and {@code prompt}, which every player may use.
      *
      * @param dispatcher the dispatcher to register the command with
      */
@@ -369,6 +371,7 @@ public class AtlantisCommand {
 
         root.then(TridentCommand.build());
         root.then(RuntimeLevelCommand.build());
+        root.then(ChatPrompt.command());
 
         dispatcher.register(root);
     }

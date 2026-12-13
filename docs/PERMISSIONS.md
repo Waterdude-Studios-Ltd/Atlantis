@@ -38,6 +38,7 @@ permission mod sets a node, the default of the node decides.
 | `atlantis.notify.updates` | `GAMEMASTER` | the list of outdated mods at login |
 | `atlantis.trident.manage` | `OWNER` | `/atlantis trident` |
 | `atlantis.level.manage` | `OWNER` | `/atlantis level` |
+| `atlantis.command.prompt` | `ALL` | `/atlantis prompt`, which answers a chat prompt of a mod |
 
 ## 2. For mod and Tine authors
 

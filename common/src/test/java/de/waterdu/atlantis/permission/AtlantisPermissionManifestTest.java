@@ -43,6 +43,7 @@ class AtlantisPermissionManifestTest {
                 Map.entry("atlantis.command.testpage", PermissionDefault.GAMEMASTER),
                 Map.entry("atlantis.command.levelinfo", PermissionDefault.GAMEMASTER),
                 Map.entry("atlantis.command.goto", PermissionDefault.GAMEMASTER),
+                Map.entry("atlantis.command.prompt", PermissionDefault.ALL),
                 Map.entry("atlantis.notify.updates", PermissionDefault.GAMEMASTER),
                 Map.entry("atlantis.trident.manage", PermissionDefault.OWNER),
                 Map.entry("atlantis.level.manage", PermissionDefault.OWNER)

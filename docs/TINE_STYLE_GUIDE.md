@@ -422,6 +422,35 @@ and let Atlantis change the page.
 - To show a change, use `AtlantisUI.update(player, page)`. It keeps the current pages. `AtlantisUI.open` shows the
   start page.
 
+### Text from chat
+
+To ask for a value that a button cannot give, such as a name, use `de.waterdu.atlantis.ui.api.ChatPrompt`. Do not
+write a chat listener of your own.
+
+```java
+static final ChatPrompt NAME = ChatPrompt.builder()
+        .message(Messages.neutral("typeName"))
+        .validator(text -> text.length() > 32 ? Messages.negative("nameTooLong", TextUtils.escape(text)) : null)
+        .build();
+
+AtlantisUI.close(player);
+NAME.ask(player, name -> {
+    gym.setName(name);
+    AtlantisUI.open(player, new GymEditor(gym));
+}, reason -> AtlantisUI.open(player, new GymEditor(gym)));
+```
+
+- The line that answers is not broadcast. The callbacks run on the server thread.
+- A validator gives an error message, or `null` for a valid answer. After an error, the prompt asks again.
+- The prompt ends without an answer when the player types the cancel word (default `cancel`), when the time runs out
+  (default five minutes, `timeout(...)`), when a page opens for the player, when another prompt asks, or when the
+  player logs out. The second callback gets the `EndReason`.
+- Close the page before you ask, or open the next page in the callbacks: a page that opens ends the prompt.
+- `ChatPrompt.askAll(player, prompts, answers -> ..., reason -> ...)` asks several prompts in order.
+- A chat line holds at most 256 characters. For longer text, players type `/atlantis prompt append <text>` for each
+  part, and then the last part. `/atlantis prompt answer <text>` and `/atlantis prompt cancel` work too. For a command
+  of your own, call `ChatPrompt.answer(uuid, text)`.
+
 ## 7. Text
 
 `Text` compiles MiniMessage tags (see [Adventure](ADVENTURE.md)). Write colors and styles as tags: `"<aqua>Gyms"`,
