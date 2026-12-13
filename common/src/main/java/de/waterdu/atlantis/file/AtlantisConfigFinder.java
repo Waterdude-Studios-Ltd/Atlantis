@@ -13,6 +13,7 @@ import de.waterdu.atlantis.file.auto.NoConfiguration;
 import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.file.storage.Flatfile;
 import de.waterdu.atlantis.file.storage.Storage;
+import de.waterdu.atlantis.file.storage.Unavailable;
 import de.waterdu.atlantis.trident.TineOwnership;
 import de.waterdu.atlantis.trident.TridentLogger;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapped;
@@ -20,6 +21,7 @@ import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
 import de.waterdu.atlantis.util.bootstrap.Entrypoint;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import org.jetbrains.annotations.ApiStatus;
+import org.jspecify.annotations.Nullable;
 
 import java.lang.annotation.Annotation;
 import java.lang.reflect.InvocationTargetException;
@@ -192,22 +194,7 @@ public final class AtlantisConfigFinder {
     private static void register(final FileProperties properties, final Class<? extends Configuration> clazz) {
         Supplier<Storage> storageSupplier;
         if (!properties.providerClass().equals(NoConfiguration.class) && !properties.providerMethod().isEmpty()) {
-            storageSupplier = () -> {
-                try {
-                    final var storageProvider = AtlantisConfig.get(properties.mod(), properties.providerClass());
-                    Method method;
-                    try {
-                        method = storageProvider.getClass().getDeclaredMethod(properties.providerMethod());
-                        return (Storage) method.invoke(storageProvider);
-                    } catch (NoSuchMethodException | IllegalAccessException | InvocationTargetException e) {
-                        method = storageProvider.getClass().getDeclaredMethod(properties.providerMethod(), String.class);
-                        return (Storage) method.invoke(storageProvider, properties.mod());
-                    }
-                } catch (ClassCastException | NoSuchMethodException | IllegalAccessException | InvocationTargetException e) {
-                    AtlantisLogger.error("Failed to supply storage from {}#{}, using default", properties.providerClass().getSimpleName(), properties.providerMethod());
-                    return AtlantisConfigFinder.DEFAULT_STORAGE.get();
-                }
-            };
+            storageSupplier = () -> AtlantisConfigFinder.providedStorage(properties);
         } else {
             storageSupplier = () -> {
                 var storageClass = properties.storage();
@@ -231,6 +218,110 @@ public final class AtlantisConfigFinder {
             );
         } catch (InstantiationException | IllegalAccessException | InvocationTargetException | NoSuchMethodException e) {
             AtlantisLogger.error("Failed to instantiate new {}:{} with zero-args constructor", properties.mod(), properties.path());
+        }
+    }
+
+    /**
+     * Gets the storage that the provider config of the properties chooses. It reads the provider config first, if the
+     * mod is not ready. See {@link #provide(String, Class, String, Configuration, Map)} for the rules.
+     *
+     * @param properties the file properties, with a provider class and method
+     * @return the storage
+     */
+    private static Storage providedStorage(FileProperties properties) {
+        var providerClass = properties.providerClass();
+        Configuration provider;
+        try {
+            provider = AtlantisConfig.get(properties.mod(), providerClass);
+        } catch (RuntimeException e) {
+            AtlantisLogger.error("Could not read " + providerClass.getSimpleName() + ", which chooses a storage", e);
+            provider = null;
+        }
+
+        var config = AtlantisConfig.of(properties.mod()).configs.get(providerClass.getCanonicalName());
+        var failures = config == null ? Map.<String, String>of() : config.readFailures();
+        return AtlantisConfigFinder.provide(properties.mod(), providerClass, properties.providerMethod(), provider, failures);
+    }
+
+    /**
+     * Gets the storage that a provider config chooses. A storage that depends on the data of a file never falls back to
+     * another storage without the admin, because the data would then go to a place that the server does not read the
+     * next time. The rules:
+     * <ul>
+     *     <li>No file yet, as on a new server: the config has its defaults, so the default choice of the provider
+     *     applies.</li>
+     *     <li>The file of the provider fails to read, or the provider config cannot be read: {@link Unavailable}.</li>
+     *     <li>The provider method throws, for example because the database that it chooses cannot be reached, or
+     *     gives {@code null}: {@link Unavailable}.</li>
+     *     <li>The provider has no such method, or the method does not give a {@link Storage}: {@link Flatfile}, with
+     *     an error. This is a fault of the code, which is the same at each start.</li>
+     * </ul>
+     *
+     * @param mod the ID of the mod
+     * @param providerClass the class of the provider config
+     * @param methodName the name of the provider method
+     * @param provider the provider config, or {@code null} if it could not be read
+     * @param readFailures the files of the provider config that failed to read
+     * @return the storage
+     */
+    @VisibleForTesting
+    static Storage provide(String mod, Class<?> providerClass, String methodName, @Nullable Configuration provider, Map<String, String> readFailures) {
+        var source = providerClass.getSimpleName() + "#" + methodName;
+        if (provider == null) {
+            return new Unavailable(source + " could not be read");
+        }
+
+        if (!readFailures.isEmpty()) {
+            return new Unavailable("the file of " + source + " fails to read (" + String.join(", ", readFailures.keySet()) + ")");
+        }
+
+        var method = AtlantisConfigFinder.providerMethod(provider.getClass(), methodName);
+        if (method == null) {
+            AtlantisLogger.error("{} has no method {}() or {}(String). Using the default storage.", provider.getClass().getSimpleName(), methodName, methodName);
+            return AtlantisConfigFinder.DEFAULT_STORAGE.get();
+        }
+
+        Object storage;
+        try {
+            method.setAccessible(true);
+            storage = method.getParameterCount() == 0 ? method.invoke(provider) : method.invoke(provider, mod);
+        } catch (InvocationTargetException e) {
+            AtlantisLogger.error("The storage from " + source + " could not be made", e.getCause());
+            var cause = e.getCause() == null ? e : e.getCause();
+            return new Unavailable(source + " failed: " + cause);
+        } catch (IllegalAccessException | RuntimeException e) {
+            AtlantisLogger.error("Could not call " + source + ". Using the default storage.", e);
+            return AtlantisConfigFinder.DEFAULT_STORAGE.get();
+        }
+
+        if (storage == null) {
+            return new Unavailable(source + " gave no storage");
+        }
+
+        if (!(storage instanceof Storage chosen)) {
+            AtlantisLogger.error("{} gives a {}, not a storage. Using the default storage.", source, storage.getClass().getSimpleName());
+            return AtlantisConfigFinder.DEFAULT_STORAGE.get();
+        }
+
+        return chosen;
+    }
+
+    /**
+     * Finds the provider method without parameters, or else with the mod ID as its one parameter.
+     *
+     * @param type the class of the provider
+     * @param name the name of the method
+     * @return the method, or {@code null} if there is none
+     */
+    private static @Nullable Method providerMethod(Class<?> type, String name) {
+        try {
+            return type.getDeclaredMethod(name);
+        } catch (NoSuchMethodException e) {
+            try {
+                return type.getDeclaredMethod(name, String.class);
+            } catch (NoSuchMethodException other) {
+                return null;
+            }
         }
     }
 

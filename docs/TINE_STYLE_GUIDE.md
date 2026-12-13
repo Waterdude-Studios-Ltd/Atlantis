@@ -350,6 +350,25 @@ static void barb() {
 - `CONFIG.enqueue(...)` runs when the configs register, which is before their reads complete. Use `loaded()` for work
   that needs the data.
 
+### A storage that the settings choose
+
+Player data can live in files or in a database that the settings of the Tine choose:
+`@FileBackedObject(mod = ID, path = "players", providerClass = Settings.class, providerMethod = "playerStorage")`.
+Atlantis reads `Settings` first and calls `playerStorage(String modId)` (or `playerStorage()`). It never moves the data
+to another storage without the admin, because the next start would read it from the other place:
+
+| Case | Storage |
+|---|---|
+| No settings file yet, as on a new server | the choice of the defaults, such as files |
+| The settings file fails to read | none: the data is not available |
+| The method throws or gives `null`, for example because the database cannot be reached | none: the data is not available |
+| The method does not exist, or does not give a `Storage` | files, with an error (a fault of the code) |
+
+While the data is not available, Atlantis logs why, reads and writes nothing, and gives a joining player no data:
+`CONFIG.loadedData(Player.class, uuid)` stays `null`, so handle `null` as for data that loads. The admin fixes the cause
+and restarts the server, or runs `/atlantis trident reinit <id>`. Atlantis also gives a player no new data when the
+read of the data fails, so that default data never replaces the stored data.
+
 ### How Gson reads and writes data
 
 Atlantis reads and writes configs and data with Gson, with `FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES`:

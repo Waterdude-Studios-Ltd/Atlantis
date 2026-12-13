@@ -18,6 +18,7 @@ import java.sql.SQLException;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -188,7 +189,27 @@ public interface Storage {
 
         config.login(player);
 
-        config.get(player.getUUID()).whenComplete((data, err) -> Storage.onServerThread(() -> Storage.finishJoin(config, player, data)));
+        config.get(player.getUUID()).whenComplete((data, err) -> Storage.onServerThread(() -> {
+            if (err != null) {
+                Storage.failJoin(config, player, err);
+                return;
+            }
+
+            Storage.finishJoin(config, player, data);
+        }));
+    }
+
+    /**
+     * Logs that the data of a joining player could not be read. The player gets no new data, so that no default data
+     * replaces the stored data at the next save.
+     *
+     * @param config the config of the player data
+     * @param player the player that joins
+     * @param error the error of the read
+     */
+    private static void failJoin(Config<?> config, ServerPlayer player, Throwable error) {
+        var cause = error instanceof CompletionException && error.getCause() != null ? error.getCause() : error;
+        AtlantisLogger.error("Could not read the data of " + config.name() + " for the player " + player.getUUID() + ". The player has none of this data until the next login.", cause);
     }
 
     /**

@@ -99,6 +99,30 @@ class PlayerJoinThreadTest {
     }
 
     /**
+     * Checks that a player without data gets new data when the read gives nothing, and none when the read fails, so
+     * that no default data replaces the stored data.
+     *
+     * @param loader the test mod loader
+     */
+    @Test
+    void aFailedReadMakesNoNewData(TestModLoader loader) {
+        loader.server(this.server(true));
+        var working = StorageTestConfigs.register(CountingData.class, "join_new", new Volatile());
+        var unavailable = StorageTestConfigs.register(CountingData.class, "join_unavailable", new Unavailable("the test says so"));
+        var first = UUID.randomUUID();
+        var second = UUID.randomUUID();
+
+        working.storage().onPlayerJoin(working, player(first, false));
+
+        assertThat(CountingData.LOGINS).as("new data for a read that gives nothing").hasValue(1);
+
+        unavailable.storage().onPlayerJoin(unavailable, player(second, false));
+
+        assertThat(CountingData.LOGINS).as("no new data for a failed read").hasValue(1);
+        assertThat(unavailable.storage().write(unavailable)).isCompletedWithValue(false);
+    }
+
+    /**
      * Creates a server whose {@code execute} keeps the tasks for the test.
      *
      * @param sameThread what {@code isSameThread()} returns
@@ -144,6 +168,15 @@ class PlayerJoinThreadTest {
          */
         public CountingData(UUID uuid) {
             super(uuid);
+        }
+
+        /**
+         * Creates new data for a player who has none.
+         *
+         * @param player the player
+         */
+        public CountingData(ServerPlayer player) {
+            this(player.getUUID());
         }
 
         @Override
