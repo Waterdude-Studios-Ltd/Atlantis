@@ -1058,6 +1058,16 @@ error in a constant does not compile, and a typing error in a literal shows as t
   Do not make a sentence from parts in code, such as a possessive. Put the full sentence in one lang text with
   placeholders: AquaGyms' `viewTeamTitle` is `"%1's %2 Team"`. Editor pages for admins are the one exception (see
   [Editors](#editors)).
+- **Placeholders have names.** A placeholder that the Tine defines, in a lang text, a broadcast or a command from a
+  config, is a descriptive name in lower case between two `%` characters, with `_` between words: `%player%`,
+  `%gym%`, `%leader_name%`. Never write a single `%` with one letter, such as `%p`, or a sign of your own, such as
+  `@p`.
+  - Use one name for each meaning in the whole Tine: the player is `%player%` in every text and command.
+  - Declare each name once, as a constant, and fill it through that constant.
+  - Fill a command from a config with `de.waterdu.atlantis.util.server.Command` (see [Commands](#9-commands)):
+    `placeholder(key, value)` fills `%key%`, `player(...)` fills `%player%`, and `position(...)` fills `%x%`, `%y%`,
+    `%z%` and `%dimension%`.
+  - When a name changes, change it in the defaults and the docs. Old files need no alias.
 - Set the name and lore of an item with `ItemUtils.setDisplayName` and `ItemUtils.setDisplayLore`.
 - For ordinals, use `TextUtils.ordinal(n)` (`1st`, `11th`), or `TextUtils.ordinalSuffix(n)` as a lang key. For a
   duration in days, hours and minutes, use `TimeUtils.formatDuration(millis, (unit, value) -> ...)`, where `unit` is
@@ -1216,7 +1226,7 @@ final class LeaderCommands extends CommandGroup {
   ```java
   var context = Command.of(RewardCommand.toAtlantis(this.command)).prepareContext().player(player.name());
   if (venueName != null) {
-      context.placeholder("g", venueName);
+      context.placeholder("gym", venueName);
   }
   context.execute();
   ```
@@ -1747,6 +1757,8 @@ server only. A dev client joins at start with `--quickPlayMultiplayer 127.0.0.1:
 - [ ] Text uses MiniMessage tags. Code writes each tag with a constant of `Tags`, never as a literal; only the
   defaults of lang and config fields, assertions and test data keep tags as text. Text from players goes through
   `TextUtils.escape`.
+- [ ] Placeholders are descriptive names between two `%`, such as `%player%`, never `%p` or `@p`. Each meaning has one
+  name in the whole Tine, declared once as a constant.
 - [ ] Stored `Text` is never changed in place. Text that players see comes from the lang file, except on editor pages
   for admins.
 - [ ] Each click checks the live state, and a refused click says why. A button and its click use one rule. No action

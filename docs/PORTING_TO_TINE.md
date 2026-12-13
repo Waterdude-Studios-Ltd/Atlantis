@@ -265,6 +265,10 @@ constant of `Tags` (`de.waterdu.atlantis.util.text.Tags`, Atlantis 9.4.0 and lat
 - The defaults of lang and config fields are text in a file, so they keep their tags and codes as literals. AquaGyms
   kept the `&` color codes in its config and lang defaults, so existing configs look the same.
 - Delete the mod's own copy of `ChatFormatting`, such as AquaGyms' `helper/ChatFormatting`.
+- Rename the placeholders of the old mod to descriptive names between two `%` (see
+  [Text](TINE_STYLE_GUIDE.md#7-text)): AquaGyms' `%p`, `%l` and `%g`, and the `@p`, `@l` and `@g` of its reward
+  commands, became names such as `%player%`, `%leader%` and `%gym%`. Change the defaults and the docs; old files need
+  no alias.
 
 ### Helpers that Atlantis has
 
@@ -284,7 +288,7 @@ rows above `TextHelper.counter` need Atlantis 9.3.3 or later, the others 9.4.0.
 | `TextHelper.counter(n)` | `TextUtils.ordinal(n)`, or `TextUtils.ordinalSuffix(n)` as a lang key |
 | `TimeHelper.millisecondsToHoursAndMinutes(millis)` | `TimeUtils.formatDuration(millis, (unit, value) -> ...)` |
 | `Logger`, which wrote a CSV line | `CsvLog.of(path, header...)` and `append(values...)` |
-| `CommandExecutor`, which put the name of the player in place of `@p` | `Command.of(text).prepareContext().player(name)` (`de.waterdu.atlantis.util.server.Command`) |
+| `CommandExecutor`, which put the name of the player in place of `@p` | `Command.of(text).prepareContext().player(name)` (`de.waterdu.atlantis.util.server.Command`), which fills `%player%` |
 | `PlayerHelper.teleport(...)` | `LocalPosition.tryTeleport(entity, level, ignoreRotation)` |
 | `getDeclaredField(name)` with `setAccessible(true)` | `ReflectionUtils.field(type, name)`, which also searches the superclasses |
 | a method that sends the command tree to a player again | `TineCommand.resend(player)` |
