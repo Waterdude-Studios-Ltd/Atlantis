@@ -3,6 +3,7 @@ package de.waterdu.atlantis.ui.editor;
 import de.waterdu.atlantis.ui.api.AtlantisUI;
 import de.waterdu.atlantis.ui.api.Button;
 import de.waterdu.atlantis.ui.api.ButtonCollector;
+import de.waterdu.atlantis.ui.api.Click;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.text.TextUtils;
@@ -12,6 +13,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.List;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.stream.IntStream;
 
 /**
@@ -64,6 +66,60 @@ public final class EditorButtons {
                     binding.set(!Boolean.TRUE.equals(binding.get()));
                     AtlantisUI.update(click.player(), page);
                 });
+    }
+
+    /**
+     * Makes a button for a destructive action run only on a second click. The first click arms the button for three
+     * seconds and changes its name to "Click again to confirm". A second click in that time runs the action. When the
+     * time runs out, the name changes back. The second click of a double click is ignored, so a quick double click
+     * does not confirm. A lore line tells the rule. Set the name of the button before the call.
+     *
+     * <pre>{@code
+     * buttons.collect(EditorButtons.confirmed(Button.builder().name("<red>Delete Gym").item(Blocks.BARRIER).index(50), click -> {
+     *     Gyms.delete(gym);
+     *     AtlantisUI.open(click.player(), new GymsEditor());
+     * }));
+     * }</pre>
+     *
+     * @param builder the button, with its name, item and index
+     * @param action runs on the server thread after the second click
+     * @return the button builder
+     */
+    public static Button.Builder confirmed(Button.Builder builder, Consumer<Click> action) {
+        var button = builder.build();
+        var name = button.name();
+        var confirmation = new Confirmation(Confirmation.WINDOW);
+        return builder
+                .loreLine("<dark_gray>Click twice to confirm")
+                .sync()
+                .onClick(click -> !click.rate().isDouble(), click -> {
+                    if (confirmation.press(System.currentTimeMillis())) {
+                        button.setName(name);
+                        action.accept(click);
+                    } else {
+                        button.setName("<red>Click again to confirm");
+                    }
+                })
+                .updateTask(5, (updated, tick, task) -> {
+                    if (confirmation.expire(System.currentTimeMillis())) {
+                        updated.setName(name);
+                    }
+                });
+    }
+
+    /**
+     * Makes a button for a destructive action run only on a shift click. Other clicks do nothing. A lore line tells
+     * the rule.
+     *
+     * @param builder the button, with its name, item and index
+     * @param action runs on the server thread after a shift click
+     * @return the button builder
+     */
+    public static Button.Builder shiftConfirmed(Button.Builder builder, Consumer<Click> action) {
+        return builder
+                .loreLine("<dark_gray>Shift click to confirm")
+                .sync()
+                .onClick(click -> click.style().isShift(), action);
     }
 
     /**

@@ -3,8 +3,11 @@ package de.waterdu.atlantis.gametest.ui;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.gametest.GameTestPlayers;
 import de.waterdu.atlantis.ui.api.AtlantisUI;
+import de.waterdu.atlantis.ui.api.Button;
 import de.waterdu.atlantis.ui.api.Page;
+import de.waterdu.atlantis.ui.api.PageOptions;
 import de.waterdu.atlantis.ui.editor.Binding;
+import de.waterdu.atlantis.ui.editor.EditorButtons;
 import de.waterdu.atlantis.ui.editor.EditorFields;
 import de.waterdu.atlantis.ui.editor.NumberPage;
 import de.waterdu.atlantis.ui.editor.SettingsPage;
@@ -15,14 +18,16 @@ import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.item.Items;
 import org.jspecify.annotations.Nullable;
 
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * The pages of the editor kit on a mock player: a step saves and shows the new value, a toggle flips and saves, a
- * slot page sets the slot, and a settings page lays its fields out on pages and opens on the same page after "Go
- * Back". The timeout covers the waits for the Atlantis thread pool, as in {@link AtlantisUIGameTest}.
+ * slot page sets the slot, a settings page lays its fields out on pages and opens on the same page after "Go Back",
+ * and a confirmed button needs two clicks. The timeout covers the waits for the Atlantis thread pool, as in {@link AtlantisUIGameTest}.
  */
 public final class EditorGameTest {
 
@@ -97,6 +102,7 @@ public final class EditorGameTest {
                 .thenExecute(() -> EditorGameTest.click(player, 0))
                 .thenWaitUntil(() -> helper.assertTrue(values.enabled, "the toggle did not flip"))
                 .thenExecute(() -> helper.assertValueEqual(saves.get(), 1, "saves"))
+                .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.container(player).getSlot(0).getItem().is(Items.LIME_STAINED_GLASS_PANE), "the toggle does not show Yes"))
                 .thenWaitUntil(() -> EditorGameTest.unlocked(player))
                 .thenExecute(() -> EditorGameTest.click(player, 53))
                 .thenWaitUntil(() -> helper.assertValueEqual(AtlantisUI.currentPage(player, 0), 1, "page of the settings"))
@@ -107,6 +113,35 @@ public final class EditorGameTest {
                 .thenExecute(() -> EditorGameTest.click(player, 22))
                 .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.page(player) == settings, "the settings did not open again"))
                 .thenWaitUntil(() -> helper.assertValueEqual(AtlantisUI.currentPage(player, 0), 1, "page after Go Back"))
+                .thenSucceed();
+    }
+
+    /**
+     * Checks that a confirmed button arms on the first click, and runs its action only on a second click.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void aConfirmedButtonRunsOnTheSecondClick(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var runs = new AtomicInteger();
+        var armedAt = new AtomicLong();
+        var button = EditorButtons.confirmed(Button.builder().name("Delete").item(Items.BARRIER).index(4), click -> runs.incrementAndGet());
+        AtlantisUI.open(player, AtlantisUI.createPage(PageOptions.builder().rows(1).build(), button.build()));
+
+        helper.startSequence()
+                .thenWaitUntil(() -> EditorGameTest.unlocked(player))
+                .thenExecute(() -> EditorGameTest.click(player, 4))
+                .thenWaitUntil(() -> helper.assertValueEqual(EditorGameTest.name(player, 4), "Click again to confirm", "armed name"))
+                .thenExecute(() -> {
+                    helper.assertValueEqual(runs.get(), 0, "runs after one click");
+                    armedAt.set(System.currentTimeMillis());
+                })
+                .thenWaitUntil(() -> helper.assertTrue(System.currentTimeMillis() - armedAt.get() >= 300, "waiting past the double click delay"))
+                .thenWaitUntil(() -> EditorGameTest.unlocked(player))
+                .thenExecute(() -> EditorGameTest.click(player, 4))
+                .thenWaitUntil(() -> helper.assertValueEqual(runs.get(), 1, "runs after the second click"))
+                .thenWaitUntil(() -> helper.assertValueEqual(EditorGameTest.name(player, 4), "Delete", "name after the action"))
                 .thenSucceed();
     }
 
