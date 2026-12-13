@@ -9,6 +9,7 @@ import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import de.waterdu.atlantis.test.MockServers;
 import de.waterdu.atlantis.test.TestModLoader;
 import de.waterdu.atlantis.util.server.CommandRegistry;
+import de.waterdu.atlantis.util.text.Tags;
 import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -414,7 +415,7 @@ class TineCommandTest {
          */
         @Override
         protected Object notPlayerMessage() {
-            return "<red>Players only";
+            return Tags.RED + "Players only";
         }
 
         /**
@@ -449,7 +450,7 @@ class TineCommandTest {
         protected void build(LiteralArgumentBuilder<CommandSourceStack> root) {
             root.then(literal("admin")
                     .requires(this.requires("atlantis_test.group.admin", PermissionDefault.GAMEMASTER))
-                    .executes(this.run(context -> this.reply(context, "<gray>Admin"))));
+                    .executes(this.run(context -> this.reply(context, Tags.GRAY + "Admin"))));
             root.then(literal("who").executes(this.runAsPlayer((context, player) -> this.reply(context, player.getScoreboardName()))));
         }
     }
@@ -498,9 +499,9 @@ class TineCommandTest {
             root.then(literal("open")
                     .requires(this.requires("atlantis_test.command.open", PermissionDefault.GAMEMASTER))
                     .executes(this.run(context -> {
-                        throw CommandFailure.of("<red>Closed");
+                        throw CommandFailure.of(Tags.RED + "Closed");
                     })));
-            root.then(literal("info").executes(this.run(context -> this.reply(context, "<gray>Info"))));
+            root.then(literal("info").executes(this.run(context -> this.reply(context, Tags.GRAY + "Info"))));
             root.then(literal("self").executes(this.runAsPlayer((context, player) -> this.log.add(player.getScoreboardName()))));
             root.then(this.reloadCommand("atlantis_test.command.reload", PermissionDefault.GAMEMASTER));
             root.then(this.aboutCommand("about"));

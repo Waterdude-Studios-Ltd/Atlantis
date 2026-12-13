@@ -2,6 +2,7 @@ package de.waterdu.atlantis.ui.editor;
 
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.testing.TineTesting;
+import de.waterdu.atlantis.util.text.Tags;
 import de.waterdu.atlantis.util.text.TextUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -40,7 +41,7 @@ class TitlePathTest {
     @Test
     void aPageShowsThePathToIt() {
         var gyms = SettingsPage.of("Gyms", null, 2, (page, fields) -> {});
-        var fire = SettingsPage.of("<red>Fire", gyms, 2, (page, fields) -> {});
+        var fire = SettingsPage.of(Tags.RED + "Fire", gyms, 2, (page, fields) -> {});
         var battle = SettingsPage.of("Battle", fire, 2, (page, fields) -> {});
 
         assertThat(TitlePathTest.title(gyms)).isEqualTo("Gyms");

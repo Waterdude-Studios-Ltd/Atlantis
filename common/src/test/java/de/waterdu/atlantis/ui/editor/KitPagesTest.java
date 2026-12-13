@@ -8,6 +8,7 @@ import de.waterdu.atlantis.ui.api.Navigation;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.util.level.LevelPosition;
 import de.waterdu.atlantis.util.level.LocalPosition;
+import de.waterdu.atlantis.util.text.Tags;
 import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.Items;
@@ -222,7 +223,7 @@ class KitPagesTest {
         var values = new Values();
         var gone = new boolean[] {false};
         var page = new ListPage<>("Names", Binding.<List<String>>field(values, "names", () -> {}), name -> Button.builder().name(name).item(Items.PAPER), null)
-                .empty(() -> gone[0] ? null : "<gray>No names yet");
+                .empty(() -> gone[0] ? null : Tags.GRAY + "No names yet");
 
         assertThat(KitPagesTest.buttons(page)).noneMatch(button -> button.index() == 22 && KitPagesTest.name(button).equals("No names yet"));
 

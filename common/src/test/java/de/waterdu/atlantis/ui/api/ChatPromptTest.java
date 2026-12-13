@@ -1,6 +1,7 @@
 package de.waterdu.atlantis.ui.api;
 
 import de.waterdu.atlantis.file.datatypes.PlayerData;
+import de.waterdu.atlantis.util.text.Tags;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -221,7 +222,7 @@ class ChatPromptTest {
     void aTestReadsThePromptAndItsAnswers() {
         var plain = ChatPrompt.builder().message("ask").build();
         var kept = ChatPrompt.builder()
-                .message("<gray>Put it in double quotes")
+                .message(Tags.GRAY + "Put it in double quotes")
                 .cancelWord("stop")
                 .timeout(null)
                 .keepWhiteSpace()

@@ -26,6 +26,7 @@ import de.waterdu.atlantis.ui.internal.AtlantisInventoryInternal;
 import de.waterdu.atlantis.ui.test.TestPage;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.item.ConfigurableItemStack;
+import de.waterdu.atlantis.util.text.Tags;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -750,7 +751,7 @@ public final class AtlantisUIGameTest {
      */
     @AtlantisGameTest(batch = BATCH)
     public static void displayShowsLoreNotItalicByDefault(GameTestHelper helper) {
-        var button = Button.builder().item(ConfigurableItemStack.of(Items.STONE), 1).name("name").loreLines("<gray>plain").loreLines("<italic>slanted").build();
+        var button = Button.builder().item(ConfigurableItemStack.of(Items.STONE), 1).name("name").loreLines(Tags.GRAY + "plain").loreLines(Tags.ITALIC + "slanted").build();
         var lore = button.display(PlayerReference.get(UUID.randomUUID())).get(DataComponents.LORE);
 
         helper.assertTrue(lore != null && lore.lines().size() == 2, "the lore has not two lines");

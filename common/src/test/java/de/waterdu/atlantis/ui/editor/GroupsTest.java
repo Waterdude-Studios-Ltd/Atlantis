@@ -5,6 +5,7 @@ import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.testing.TineTesting;
 import de.waterdu.atlantis.ui.api.Button;
 import de.waterdu.atlantis.util.entity.PlayerReference;
+import de.waterdu.atlantis.util.text.Tags;
 import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.world.item.Items;
 import org.junit.jupiter.api.AfterEach;
@@ -76,7 +77,7 @@ class GroupsTest {
             fields.group("Rewards", (group, rewards) -> {
                 rewards.page("First", () -> null);
                 rewards.page("Second", () -> null);
-            }).value("<white>2 lists").icon(Items.EMERALD);
+            }).value(Tags.WHITE + "2 lists").icon(Items.EMERALD);
         }, TineTesting.operator());
 
         assertThat(SettingsFieldsTest.lore(buttons.get(0))).containsExactly("<white>2 settings");

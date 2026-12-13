@@ -3,6 +3,7 @@ package de.waterdu.atlantis.ui.editor;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.testing.TineTesting;
 import de.waterdu.atlantis.ui.api.Button;
+import de.waterdu.atlantis.util.text.Tags;
 import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.world.item.Items;
 import org.junit.jupiter.api.AfterEach;
@@ -45,7 +46,7 @@ class SettingsFieldsTest {
         var values = new Values();
         var buttons = SettingsFieldsTest.build((page, fields) -> {
             var target = Binding.target(values, () -> {});
-            fields.number("Level Cap", target.field("level")).lore("<dark_gray>0 = none");
+            fields.number("Level Cap", target.field("level")).lore(Tags.DARK_GRAY + "0 = none");
             fields.toggle("Enabled", target.field("enabled"));
             fields.text("Name", target.field("name"));
             fields.text("Greeting", target.field("greeting"));
@@ -86,7 +87,7 @@ class SettingsFieldsTest {
      */
     @Test
     void aFieldShowsTheValueAndIconOfTheTine() {
-        var buttons = SettingsFieldsTest.build((page, fields) -> fields.page("Base Team", () -> null).value("<white>3 Pokémon").icon(Items.BOOK));
+        var buttons = SettingsFieldsTest.build((page, fields) -> fields.page("Base Team", () -> null).value(Tags.WHITE + "3 Pokémon").icon(Items.BOOK));
 
         assertThat(SettingsFieldsTest.lore(buttons.get(0))).containsExactly("<white>3 Pokémon");
         assertThat(buttons.get(0).item().is(Items.BOOK)).isTrue();

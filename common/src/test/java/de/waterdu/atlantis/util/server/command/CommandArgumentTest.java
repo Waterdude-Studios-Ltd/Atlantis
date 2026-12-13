@@ -6,6 +6,7 @@ import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.suggestion.Suggestion;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import de.waterdu.atlantis.util.java.UUIDUtils;
+import de.waterdu.atlantis.util.text.Tags;
 import net.minecraft.commands.CommandSourceStack;
 import org.junit.jupiter.api.Test;
 
@@ -26,7 +27,7 @@ class CommandArgumentTest {
 
     private static final Map<String, Integer> GYMS = CommandArgumentTest.gyms();
 
-    private static final CommandArgument<Integer> GYM = CommandArgument.named("gym", () -> GYMS, input -> "<red>No gym " + input + "!");
+    private static final CommandArgument<Integer> GYM = CommandArgument.named("gym", () -> GYMS, input -> Tags.RED + "No gym " + input + "!");
 
     /**
      * @return the test gyms by their names, which hold tags, color codes and spaces
