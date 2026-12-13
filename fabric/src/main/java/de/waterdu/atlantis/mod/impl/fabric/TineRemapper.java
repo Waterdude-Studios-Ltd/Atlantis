@@ -31,6 +31,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystemNotFoundException;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -337,7 +338,7 @@ final class TineRemapper {
         for (var container : mods) {
             var roots = container.getRootPaths();
             for (var i = 0; i < roots.size(); i++) {
-                outputs.put(roots.get(i), directory.resolve(container.getMetadata().getId() + (i == 0 ? "" : "-" + i) + ".jar"));
+                outputs.put(TineRemapper.sourceOf(roots.get(i)), directory.resolve(container.getMetadata().getId() + (i == 0 ? "" : "-" + i) + ".jar"));
             }
 
             if (container.getOrigin().getKind() == ModOrigin.Kind.PATH) {
@@ -369,6 +370,40 @@ final class TineRemapper {
         var classpath = new ArrayList<>(outputs.values());
         classpath.addAll(libraries);
         return classpath;
+    }
+
+    /**
+     * Gets the path that tiny-remapper reads for a root path of a mod. Fabric Loader gives the root of a jar as the
+     * root of a zip file system. tiny-remapper walks such a root like a folder and fails on each jar in it, such as
+     * the nested jars in {@code META-INF/jars}, because it cannot open a jar inside a zip file system. The jar file
+     * itself has none of these problems: tiny-remapper reads only its class files.
+     *
+     * @param root a root path of a mod
+     * @return the jar file of the zip file system if the root is the root of a jar on the default file system, else
+     *     the root unchanged
+     */
+    static Path sourceOf(Path root) {
+        if (root.getFileSystem() == FileSystems.getDefault() || !root.equals(root.getRoot())) {
+            return root;
+        }
+
+        var uri = root.toUri();
+        if (!"jar".equals(uri.getScheme())) {
+            return root;
+        }
+
+        var location = uri.getRawSchemeSpecificPart();
+        var separator = location.indexOf("!/");
+        if (separator >= 0) {
+            location = location.substring(0, separator);
+        }
+
+        try {
+            var jar = Path.of(URI.create(location));
+            return jar.getFileSystem() == FileSystems.getDefault() && Files.isRegularFile(jar) ? jar : root;
+        } catch (IllegalArgumentException | FileSystemNotFoundException | SecurityException e) {
+            return root;
+        }
     }
 
     /**
