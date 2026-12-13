@@ -1211,7 +1211,8 @@ Mods.pokemon().startTrainerBattle(player, chosenTeam, trainer, new TrainerSettin
   `hasDisconnected()` in the callback.
 - **Know your battles.** Do not put NBT markers on entities to find your battles later. Keep a map in memory: put the
   challenger in a pending map before the start, move it to an active map with the key `battle.id()` in
-  `POKEMON_BATTLE_START_POST`, and remove it in `POKEMON_BATTLE_END`. See AquaGyms' `GymBattles`.
+  `POKEMON_BATTLE_START_POST`, and remove it in `POKEMON_BATTLE_END`. See AquaGyms' `GymBattles`. Remove the pending
+  entry on each path where the start fails, or the next battle of the player counts as one of yours.
 - **Results.** `BattleEventPayload.End.results()` gives each participant victory, defeat, draw or flee. Decide the
   outcome from `reason()` (`BattleEndReason`) first, then from the results:
 
@@ -1241,6 +1242,53 @@ Mods.pokemon().startTrainerBattle(player, chosenTeam, trainer, new TrainerSettin
   at the start and the end.
 - **Right-clicks on trainers.** `spawnTrainer` makes an NPC with no interactions. Use `PLAYER_INTERACT_ENTITY` to
   start a challenge.
+
+### The flow of a battle
+
+A Tine that starts battles with fees, teleports and NPCs must leave nothing behind on any path. AquaGyms'
+`gym/queue/BattleStarts` and `gym/BattleWatcher` obey these rules:
+
+- **A start is a set of phases, and each phase runs once.** Keep one state object for each start, with its phase:
+  AquaGyms' `BattleStart.Phase` is `PAYING`, `WAITING` or `STARTING`. Do not call one method again with flags that tell
+  how far it got.
+- **Check before any side effect.** First check all that can refuse the start: both sides online and not in a battle,
+  the challenge still live, the arena free, the teams valid. Then fire the cancellable start event. Then take the fee,
+  as the last step.
+- **Each failure after the fee gives the fee back,** through one refund method. Pay a share of the fee to the leader
+  only after the battle started.
+- **Reserve the arena at the match,** and release it at each exit: a failed start, a challenge that ends, a battle
+  that ends. AquaGyms counts a reservation only while its challenge or start is live, so no exit can forget it. A
+  reserved arena is in use for the queue and for a delete.
+- **Save where a player stood once,** before the first teleport. Teleport back only a player whom the flow teleported.
+  A player who is offline then goes back at the next login.
+- **Each wait has a way out.** A start that waits for the economy or for the team selection of Pixelmon stops when a
+  side logs out, when the Tine is torn down, and after a time limit. Each stop gives the fee back. If the battle of a
+  stopped start starts after all, end it at once.
+- **The end of a battle has one cleanup path, and it always runs.** Put it in `finally`: give the fee back or pay it,
+  fire the end event, remove the NPC, teleport both sides back, and save. Fire the end event before the NPC goes, so
+  that listeners still find it:
+
+  ```java
+  private void end(GymBattles.Context context, BattleEventPayload.@Nullable End payload) {
+      var data = context.data();
+      var disqualified = GymBattles.takeDisqualify(context.challenger());
+      var stopped = payload == null || payload.reason() == BattleEndReason.SERVER_STOP;
+      GymResult result = null;
+      try {
+          result = payload == null ? null : this.result(context, data, payload, disqualified);
+          this.record(context, data, result);
+      } catch (RuntimeException e) {
+          TridentLogger.error("Unable to record the end of a gym battle", e);
+      } finally {
+          this.finish(context, data, result, stopped);
+      }
+  }
+  ```
+- **One table gives the outcome.** Map `reason()`, the side of `cause()` and the results to the outcome in one pure
+  method with a unit test, such as AquaGyms' `BattleOutcome.of(...)`. Decide each case for each side: a disconnect, a
+  death, a flight, a forfeit, the end battle command, and a server stop. Decide the death of an NPC too: if it gives
+  the player the win, a player can win by killing the NPC. A server stop, and an end whose data is gone, give no
+  winner and the fee back.
 
 ### Showdown text
 
