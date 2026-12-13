@@ -3,7 +3,7 @@
 This guide is for turning an old Forge (1.16–1.20) Atlantis mod, usually one built on Pixelmon, into a **Tine**: a
 single loader-agnostic jar that Atlantis loads on Minecraft 1.21.1 under NeoForge or Fabric, with Pixelmon or
 Cobblemon. AquaGyms was the first mod ported this way, and its port is used as the worked example throughout (see
-[Worked example](#12-worked-example-aquagyms)).
+[Worked example](#13-worked-example-aquagyms)).
 
 This guide tells you how to move old code. The [Tine style guide](TINE_STYLE_GUIDE.md) gives the rules that the code
 must obey when you are done: read it before you start. Firstly, read the [`tine-example`](../../tine-example) README
@@ -21,9 +21,10 @@ for the basics of a Tine project.
 8. [Minecraft 1.20 to 1.21.1](#8-minecraft-120-to-1211)
 9. [Java cleanup](#9-java-cleanup)
 10. [Mixins](#10-mixins)
-11. [Testing](#11-testing)
-12. [Worked example: AquaGyms](#12-worked-example-aquagyms)
-13. [Porting checklist](#13-porting-checklist)
+11. [Bugs that a port carries](#11-bugs-that-a-port-carries)
+12. [Testing](#12-testing)
+13. [Worked example: AquaGyms](#13-worked-example-aquagyms)
+14. [Porting checklist](#14-porting-checklist)
 
 ## 1. Is a Tine the right fit?
 
@@ -597,17 +598,119 @@ Format the code to the [code style](TINE_STYLE_GUIDE.md#code-style). AquaGyms di
 Most legacy mods only needed mixins for things that Atlantis events now cover. If you still need one, see
 [Mixins](TINE_STYLE_GUIDE.md#13-mixins).
 
-## 11. Testing
+## 11. Bugs that a port carries
+
+A mechanical port moves the API calls and keeps the logic, with its bugs. Most defects that the review of the AquaGyms
+port found were in the legacy mod too. Some came from the port itself: a reader of a setting that the port dropped, or
+a reflective name that a rename broke. So after the port compiles, review the logic, not only the API moves.
+
+Look for the patterns in these tables. Each one comes from the review of AquaGyms. Fix each one in its own commit (see
+[Working method](#13-working-method)), and do the larger fixes in the order of [§12](#12-redesign-during-a-port).
+
+### Stored data
+
+| Look for | Why it breaks | In AquaGyms |
+|---|---|---|
+| A getter that removes entries, or that saves | A reload empties the data for a moment, and a file that failed to read hides its data. The getter then deletes good data for good. A save in a getter runs once for each button of a menu. | `getBadges()` removed each badge whose gym it could not find. `isOnCooldown` removed old entries and saved the whole gym on each call. |
+| `prepend` or `append` on a `Text` field that Gson read | The field changes in place. Each call adds the tag again, and the next save writes it to the file. | `Difficulty.formattedName()` |
+| A reference by list index or by display name | A reorder, a delete or a rename makes it point at another thing. | gym data IDs `<gym>-<index of the difficulty>#G`, stored in badges, requirements, challenges and NPC tags |
+| Text that the code parses | Each read can fail, and a bad entry is lost or throws. | badges as strings with `\n` between the values; banned items as `held@<item>` |
+| One fact stored in two places, with several methods that change it | The two places stop agreeing. | leadership in the gym data and in the player data; a remove by index changed only one side |
+| Two values for "none" | Each check knows only one of them. | `champion` was `NIL_UUID` by default, but `isChampion()` tested `!= null`, so each new player was a champion |
+| A change that no code saves, or a save for each field or button | The change is lost at a restart, or each click writes a whole file. | prizes paid at login, a reset of the stats, cleared cooldowns |
+| A copy constructor | The copy shares state with the original, or loses a field. | A copied gym kept the NPC of the original. A copy of a reward lost `repeat`. |
+| A setting or a field that no code reads | An admin changes it, and nothing happens. Compare the readers of each setting with the legacy code: the port can drop one. | `challengerLoseOnEndbattle` lost its reader in the port; `crownedAt` and `championSince` were never read |
+| A delete that leaves references, or a delete as a side effect | The references throw later. Data goes when an admin only looks. | The constructor of the "Gym Data" page removed the data of each difficulty that the gym did not allow. A deleted Elite Four left the run of each player pointing at it. |
+
+### Logic
+
+| Look for | Why it breaks | In AquaGyms |
+|---|---|---|
+| `int` arithmetic on milliseconds | It overflows: `hours * 3600000` is negative from 597 hours. | the demotion time of a champion |
+| `y > 0` as the test for "a position is set" | Worlds of 1.21.1 go down to Y = -64. | `PlayerHelper.teleport` |
+| `return false` in a loop that must `continue` | The loop stops at the first entry that does not apply. | `isItemBanned` never checked the second ban of the default list |
+| A loop with no `break` after a match | One thing counts twice, or one event gives several results. | A Pokémon that matched two allowances counted twice. Each idle leader got a challenge for the same challenger. |
+| `contains`, `remove` or `equals` across two types with the same name | It is always `false`. | `leaders.contains(player)` compared the file `Player` with the leader `Player`, so a player could be added twice |
+| `equals` that accepts other types | It is not symmetric, and collections act at random. | the leader `Player.equals` accepted five types |
+| A `while` loop that searches for an allowed value | It never ends when no value is allowed, on the server thread. | the first allowed difficulty of a gym |
+| `nextInt(total)`, or a division by a count | It throws for 0. | reward weights of 0 or less; a menu with no slots for its list |
+| A `HashSet` of objects without `equals` | Two equal draws give one prize. | prizes to give |
+| A copy of a helper that Atlantis has | It has its own bugs. | ordinals gave `11st`; durations gave `0 minutes ` with a space at the end; the CSV log did not escape commas; on an offline-mode server, `@p` in a reward command became the selector `@a` for a player named `@a` |
+| Defaults that name Pixelmon items | The item is air on Cobblemon. | the default item of a category was `pixelmon:poke_ball` |
+| Lang text and its arguments | A wrong argument or key shows wrong text or nothing. | `%22` for argument 2, two arguments in the wrong order, a key with no field |
+
+```java
+public Text formattedName() {
+    return this.name.prepend(this.color);
+}
+```
+
+becomes
+
+```java
+public Text formattedName() {
+    return this.name.immutable().prepend(this.color);
+}
+```
+
+### Battle flow
+
+| Look for | Why it breaks | In AquaGyms |
+|---|---|---|
+| A method that is entered again with flags for each step | Each entry runs from the top. Steps run twice, or in the wrong order, and the return value means a different thing on each path. | `Queue.startBattle(challenge, team, npc, waited, ...)`, entered up to three times for one battle |
+| A side effect before a check | A failed check leaves the side effect. | The fee was taken before the team check and never refunded. With `giveFeeToLeader`, a leader with an invalid team got a fee on each attempt. |
+| A location saved on each pass | The second pass saves the arena as the place to return to. | "Teleport back" sent players to the arena |
+| No reservation between the match and the start | Two starts take one place. | one tick matched each queued challenger with the same NPC gym |
+| An end handler with early returns | The cleanup at the end does not run. | When the challenger was offline, the NPC stayed, the leader stayed in the arena, and no end event fired. |
+| An outcome that nobody decided | A disconnect, a flight, a death or a server stop gives a random result. | A server stop counted as a defeat of the challenger. A leader who fled gave the challenger nothing. |
+| A tick counter for a schedule that must outlive a restart | The counter starts at 0 after each restart. | weekly leader rewards never paid out on a server that restarts each day |
+| A start that waits for an answer, with no way out | If no answer comes, the arena stays reserved and the fee stays paid. | a Pixelmon team selection after a player logged out |
+| A page that opens itself again when it closes | The page stays usable after what it shows has ended. | The team selection page came back after its challenge expired, and its Start button still worked. |
+
+`startBattle` came from the legacy mod, where the fee check ran on the first entry and the teleport delay made a second
+one:
+
+```java
+public boolean startBattle(Challenge challenge, Pokemon[] challengerTeam, boolean npc, boolean waited, Player gp, EliteFour eliteFour) {
+    ...
+    if (!waited && fee > 0) {
+        if (!EconomyUtils.deductBalance(challenger, fee)) {
+```
+
+AquaGyms replaced it with one `BattleStart` object for each start, which goes through its phases once: check,
+announce, pay, teleport, start. The checks have no side effects, the fee comes last, and each failure after the payment
+refunds it (see [§12](#12-redesign-during-a-port)).
+
+### Threads, pages and events
+
+| Look for | Why it breaks | In AquaGyms |
+|---|---|---|
+| A blocking read of a URL or a file on the server thread | The server stops until it ends, with no time limit. | the PokePaste import |
+| `getNow(null)` on player data, with no check for `null` | Player data loads after the login, so the value can be `null` for an online player. | 58 calls of `getNow(null)` in the legacy mod |
+| A collection that a menu reads while the server thread writes it | Menus build on the Atlantis thread pool, so the read can throw `ConcurrentModificationException`. | the cooldown records of gym data |
+| A static field that holds state | A reload of the Tine keeps the old state, and a thread pool in a static initializer never stops. | the thread pool, the battle maps, the last editor page of each player |
+| A click that acts on what the page showed | The state changed since the page opened. | A stale queue page made a second challenge for a player who had left the queue. |
+| A handler that finds its entry by slot | Two entries on one slot both act, and a list that moves makes a second click act on the next entry. | categories with the same index; a double click deleted two rewards |
+| A button and its click that use different rules | The button says one thing and the click does another. | The join button said "no leaders", but the click joined the queue. |
+| A click that is refused without a message | The player cannot tell why nothing happened. | disabled join buttons |
+| An exit only by a middle click | A client in survival mode sends no middle click in a container. | the slot pickers of the editor |
+| A destructive action on one click | One wrong click forfeits or deletes. | the forfeit of a team selection and of an Elite Four run |
+| An event without accessors | A listener cannot read it, so it cannot decide. | five cancellable events |
+| An event that fires before the check, with `null` data, or not on every path | Listeners see things that did not happen, or miss things that did. | `JoinQueueEvent` fired before the queue check; the badge events fired with `null` data for an unknown badge |
+| A reflective name in an editor | A rename of the field breaks the editor without a compile error. | each `getDeclaredField("...")` had to be checked after the acronym renames |
+| A save followed at once by a read of the same file | Both run on other threads, so the read can bring back the old value. | text edits in the editor |
+
+## 12. Testing
 
 Test as [Testing](TINE_STYLE_GUIDE.md#14-testing) says. A port that compiles is not a port that works: testing the
-AquaGyms port found three Atlantis bugs that only show on a real server (see [§12](#12-worked-example-aquagyms)).
+AquaGyms port found three Atlantis bugs that only show on a real server (see [§13](#13-worked-example-aquagyms)).
 
 Legacy mods have no unit tests. From Atlantis 9.4.0, a Tine has JUnit 5 in `src/test/java`, and `TineTesting` builds
 pages without a server. Write tests for the rules that the port changes or that a redesign makes pure. AquaGyms tests
 its outcome table, its ID rule, cooldowns, fees, the battle settings of each side, the join state of the player pages,
 the team slots and its command tree (`VanillaArguments`), and it builds its main editor pages.
 
-## 12. Worked example: AquaGyms
+## 13. Worked example: AquaGyms
 
 The AquaGyms port touched almost every file. The interesting parts:
 
@@ -656,7 +759,7 @@ an end, `keepExperience`, `endBattles`, `CsvLog`, `TextUtils.ordinal`, `TimeUtil
 scheduler of `TineContext`, the logger prefix, `TineTesting`, `VanillaArguments`, the universal jar, and Tines in
 `mods/`.
 
-## 13. Porting checklist
+## 14. Porting checklist
 
 - [ ] Tine project builds with the right plugin version; `tine.json` is correct.
 - [ ] `@Mod` → `@Tine` + `@Tine.Barb`; no templated constants or Atlantis checker left.
@@ -670,4 +773,5 @@ scheduler of `TineContext`, the logger prefix, `TineTesting`, `VanillaArguments`
 - [ ] Item NBT replaced with data components.
 - [ ] Java cleanup done ([§9](#9-java-cleanup)); config data simplified, or the old shape kept on purpose.
 - [ ] Every item of the [review checklist](TINE_STYLE_GUIDE.md#15-review-checklist) of the style guide is done.
-- [ ] Tested on Fabric + Cobblemon, NeoForge + Pixelmon and NeoForge + Cobblemon ([§11](#11-testing)).
+- [ ] Tested on Fabric + Cobblemon, NeoForge + Pixelmon and NeoForge + Cobblemon ([§12](#12-testing)).
+- [ ] The logic is reviewed for the bugs of [§11](#11-bugs-that-a-port-carries), not only the API moves.
