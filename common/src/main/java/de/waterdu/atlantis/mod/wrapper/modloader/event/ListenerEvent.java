@@ -2,6 +2,7 @@ package de.waterdu.atlantis.mod.wrapper.modloader.event;
 
 import com.google.common.annotations.VisibleForTesting;
 import de.waterdu.atlantis.Atlantis;
+import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.mod.impl.common.event.Cancellable;
 import de.waterdu.atlantis.mod.impl.common.event.EventPayload;
 import de.waterdu.atlantis.mod.object.ModObjectKey;
@@ -65,7 +66,10 @@ public final class ListenerEvent<Payload extends EventPayload> extends UEvent<Pa
 
     /**
      * Calls each listener in priority order. If the payload is {@link Cancellable}, a result other than
-     * {@link InteractionResult#PASS} cancels it, and the loop stops before the next listener.
+     * {@link InteractionResult#PASS} cancels it, and the loop stops before the next listener. A listener that throws
+     * does not stop the other listeners: the exception is logged with the owner of the listener, and the listener
+     * counts as a {@link InteractionResult#PASS}. Repeated exceptions of one type from one listener are logged at most
+     * once a minute.
      *
      * @param payload the payload to give to the listeners
      * @return the same payload
@@ -159,11 +163,41 @@ public final class ListenerEvent<Payload extends EventPayload> extends UEvent<Pa
                 break;
             }
 
-            if (listener.handler().apply(payload) != InteractionResult.PASS && cancellable != null) {
+            InteractionResult result;
+            try {
+                result = listener.handler().apply(payload);
+            } catch (RuntimeException | LinkageError error) {
+                this.report(listener, error);
+                continue;
+            }
+
+            if (result != InteractionResult.PASS && cancellable != null) {
                 cancellable.cancel();
             }
         }
         return payload;
+    }
+
+    /**
+     * Logs the exception of a listener, unless the listener threw an exception of the same type less than a minute
+     * ago.
+     *
+     * @param listener the listener that threw
+     * @param error the exception
+     */
+    private void report(Listener<Payload> listener, Throwable error) {
+        var suppressed = listener.failures().record(error.getClass(), System.nanoTime());
+        if (suppressed == ListenerFailures.SUPPRESSED) {
+            return;
+        }
+
+        var owner = listener.owner() == null ? "" : " of Tine " + listener.owner();
+        var repeats = suppressed == 0 ? "" : " It threw " + suppressed + " more times since the last report.";
+        AtlantisLogger.error(
+            "A listener" + owner + " (" + listener.handler().getClass().getName() + ") of event " + this.eventType()
+                + " threw an exception. The other listeners still run." + repeats,
+            error
+        );
     }
 
     /**
@@ -177,7 +211,7 @@ public final class ListenerEvent<Payload extends EventPayload> extends UEvent<Pa
     @Override
     public void listen(Priority priority, Function<Payload, InteractionResult> handler) {
         var owner = TineOwnership.callerTine().orElse(null);
-        var listener = new Listener<>(priority, handler, owner);
+        var listener = new Listener<>(priority, handler, owner, new ListenerFailures());
         synchronized (this) {
             this.listeners.add(listener);
             this.listeners.sort(Comparator.comparing(Listener::priority));
@@ -207,9 +241,10 @@ public final class ListenerEvent<Payload extends EventPayload> extends UEvent<Pa
      * @param priority the priority of the listener
      * @param handler the handler to call when the event is emitted
      * @param owner the ID of the Tine that added the listener, or {@code null} if no Tine added it
+     * @param failures the exceptions that the listener threw, for the rate limit of their logs
      * @param <Payload> the type of the event payload
      */
-    private record Listener<Payload>(Priority priority, Function<Payload, InteractionResult> handler, @Nullable String owner) {
+    private record Listener<Payload>(Priority priority, Function<Payload, InteractionResult> handler, @Nullable String owner, ListenerFailures failures) {
 
         /**
          * @param other the other object

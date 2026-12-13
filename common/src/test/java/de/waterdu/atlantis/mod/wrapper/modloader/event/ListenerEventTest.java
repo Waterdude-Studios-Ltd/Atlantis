@@ -243,6 +243,71 @@ class ListenerEventTest {
     }
 
     /**
+     * Checks that a listener that throws does not stop the next listeners, and that it does not cancel the payload.
+     */
+    @Test
+    void throwingListenerDoesNotStopTheOthers() {
+        Key<UEvent<Cancelable>> key = freshKey();
+        var event = ListenerEvent.of(key);
+        var order = new ArrayList<String>();
+        event.listen(UEvent.Priority.HIGH, __ -> pass(order, "first"));
+        TineOwnership.runAs("tine_t", () -> event.listen(UEvent.Priority.NORMAL, __ -> {
+            order.add("thrower");
+            throw new IllegalStateException("test");
+        }));
+        event.listen(UEvent.Priority.LOW, __ -> pass(order, "after"));
+
+        var payload = event.emit(new Cancelable(key));
+        event.emit(new Cancelable(key));
+
+        assertThat(payload.cancelled()).isFalse();
+        assertThat(order).containsExactly("first", "thrower", "after", "first", "thrower", "after");
+    }
+
+    /**
+     * Checks that a {@link LinkageError}, such as the {@link NoClassDefFoundError} of a Tine that was torn down, does
+     * not stop the next listeners.
+     */
+    @Test
+    void linkageErrorDoesNotStopTheOthers() {
+        Key<UEvent<Plain>> key = freshKey();
+        var event = ListenerEvent.of(key);
+        var order = new ArrayList<String>();
+        event.listen(UEvent.Priority.HIGH, __ -> {
+            throw new NoClassDefFoundError("test");
+        });
+        event.listen(UEvent.Priority.LOW, __ -> pass(order, "after"));
+
+        event.emit(new Plain(key));
+
+        assertThat(order).containsExactly("after");
+    }
+
+    /**
+     * Checks that a listener that throws can still cancel through the other listeners, and that the next listener
+     * after a cancel does not run.
+     */
+    @Test
+    void cancelAfterThrowingListenerStillStops() {
+        Key<UEvent<Cancelable>> key = freshKey();
+        var event = ListenerEvent.of(key);
+        var order = new ArrayList<String>();
+        event.listen(UEvent.Priority.HIGHEST, __ -> {
+            throw new IllegalStateException("test");
+        });
+        event.listen(UEvent.Priority.NORMAL, __ -> {
+            order.add("canceller");
+            return InteractionResult.FAIL;
+        });
+        event.listen(UEvent.Priority.LOW, __ -> pass(order, "skipped"));
+
+        var payload = event.emit(new Cancelable(key));
+
+        assertThat(payload.cancelled()).isTrue();
+        assertThat(order).containsExactly("canceller");
+    }
+
+    /**
      * Checks that {@code emit} returns the payload instance that it got.
      */
     @Test
