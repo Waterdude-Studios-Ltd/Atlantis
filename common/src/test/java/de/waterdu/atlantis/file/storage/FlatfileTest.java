@@ -1271,6 +1271,145 @@ class FlatfileTest {
     }
 
     /**
+     * Tests the write after the read at a server start, which {@code AtlantisConfig.postRegistration} runs for each
+     * config: a file is written only if its bytes change.
+     */
+    @Nested
+    @MinecraftBootstrapped
+    @ExtendWith(AtlantisTestEnvironment.class)
+    class StartWrites {
+
+        private static final FileTime OLD = FileTime.fromMillis(1_000_000L);
+
+        /**
+         * Checks that a start does not write a configuration file that is up to date: its bytes and its modification
+         * time stay.
+         *
+         * @throws Exception if the file cannot be changed or a wait fails
+         */
+        @Test
+        void anUpToDateFileIsNotWritten() throws Exception {
+            var config = StorageTestConfigs.single(new Flatfile());
+            var file = modDir().resolve("sampleconfiguration.json");
+            assertThat(await(config.write())).isTrue();
+            var bytes = Files.readAllBytes(file);
+            Files.setLastModifiedTime(file, OLD);
+
+            start(config);
+
+            assertThat(Files.getLastModifiedTime(file)).isEqualTo(OLD);
+            assertThat(Files.readAllBytes(file)).isEqualTo(bytes);
+        }
+
+        /**
+         * Checks that a start writes a file that lacks a new field once, with the field, and that the next start
+         * writes nothing.
+         *
+         * @throws Exception if the file cannot be changed or a wait fails
+         */
+        @Test
+        void aFileWithoutANewFieldIsWrittenOnce() throws Exception {
+            var config = StorageTestConfigs.single(new Flatfile());
+            var file = modDir().resolve("sampleconfiguration.json");
+            Files.writeString(file, "{\"number\": 7}");
+            Files.setLastModifiedTime(file, OLD);
+
+            start(config);
+
+            assertThat(Files.getLastModifiedTime(file)).isNotEqualTo(OLD);
+            assertThat(read(file)).contains("\"number\": 7", "\"text\": \"default\"");
+            var bytes = Files.readAllBytes(file);
+            Files.setLastModifiedTime(file, OLD);
+
+            start(config);
+
+            assertThat(Files.getLastModifiedTime(file)).isEqualTo(OLD);
+            assertThat(Files.readAllBytes(file)).isEqualTo(bytes);
+        }
+
+        /**
+         * Checks that a start does not write an AON file that is up to date, with its comments.
+         *
+         * @throws Exception if the file cannot be changed or a wait fails
+         */
+        @Test
+        void anUpToDateAonFileIsNotWritten() throws Exception {
+            var config = StorageTestConfigs.aon(new Flatfile());
+            var file = modDir().resolve("commented.aon");
+            assertThat(await(config.write())).isTrue();
+            var bytes = Files.readAllBytes(file);
+            Files.setLastModifiedTime(file, OLD);
+
+            start(config);
+
+            assertThat(Files.getLastModifiedTime(file)).isEqualTo(OLD);
+            assertThat(Files.readAllBytes(file)).isEqualTo(bytes);
+        }
+
+        /**
+         * Checks that a start does not write data files that are up to date, writes a data file that lacks a field
+         * once, and that the next start writes no data file.
+         *
+         * @throws Exception if a file cannot be changed or a wait fails
+         */
+        @Test
+        void dataFilesAreWrittenOnlyWhenTheyChange() throws Exception {
+            var config = StorageTestConfigs.data(new Flatfile());
+            var current = StorageTestConfigs.newData(2);
+            await(config.storage().writeSpecific(config, current));
+            var currentFile = modDir().resolve("sampledata/" + current.uuid() + ".json");
+            var missing = UUID.randomUUID();
+            var missingFile = modDir().resolve("sampledata/" + missing + ".json");
+            Files.writeString(missingFile, "{\"uuid\": \"" + missing + "\"}");
+            Files.setLastModifiedTime(currentFile, OLD);
+            Files.setLastModifiedTime(missingFile, OLD);
+
+            start(config);
+
+            assertThat(Files.getLastModifiedTime(currentFile)).isEqualTo(OLD);
+            assertThat(Files.getLastModifiedTime(missingFile)).isNotEqualTo(OLD);
+            assertThat(read(missingFile)).contains("\"value\": 0");
+            Files.setLastModifiedTime(missingFile, OLD);
+
+            start(config);
+
+            assertThat(Files.getLastModifiedTime(currentFile)).isEqualTo(OLD);
+            assertThat(Files.getLastModifiedTime(missingFile)).isEqualTo(OLD);
+        }
+
+        /**
+         * Checks that a start does not write a configuration file that failed to read.
+         *
+         * @throws Exception if the file cannot be changed or a wait fails
+         */
+        @Test
+        void aFileThatFailedToReadIsNotWritten() throws Exception {
+            var config = StorageTestConfigs.single(new Flatfile());
+            var file = modDir().resolve("sampleconfiguration.json");
+            Files.writeString(file, "{\"number\": ");
+            var bytes = Files.readAllBytes(file);
+            Files.setLastModifiedTime(file, OLD);
+
+            start(config);
+
+            assertThat(Files.getLastModifiedTime(file)).isEqualTo(OLD);
+            assertThat(Files.readAllBytes(file)).isEqualTo(bytes);
+        }
+
+        /**
+         * Runs the read and the write after it, as a server start does, and waits for the writes.
+         *
+         * @param config the config to start
+         * @throws Exception if a wait fails
+         */
+        private static void start(de.waterdu.atlantis.file.Config<?> config) throws Exception {
+            await(config.read(true));
+            await(config.writeAfterRead());
+            awaitScheduledTasks();
+        }
+    }
+
+    /**
      * Tests how {@link Flatfile#init} turns a path into a file or a directory.
      */
     @Nested

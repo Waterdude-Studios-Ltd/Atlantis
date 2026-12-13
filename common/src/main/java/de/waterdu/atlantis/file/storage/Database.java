@@ -567,6 +567,18 @@ public class Database implements Storage {
     }
 
     /**
+     * Returns {@code false}, because other servers can share the table, and a write after a read would put this
+     * server's copy over rows that did not change. The table gets new columns when it opens, and each row gets the
+     * values of new fields at its next save.
+     *
+     * @return {@code false}
+     */
+    @Override
+    public boolean writeAfterRead() {
+        return false;
+    }
+
+    /**
      * Reads the row with the given UUID and puts the decoded instance in memory. This runs on
      * {@link Atlantis#THREAD_POOL}. A row that fails to decode stays as it is, is recorded in
      * {@link Config#readFailures()}, and is not written until it reads again or a person deletes it.

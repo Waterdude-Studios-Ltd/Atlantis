@@ -27,6 +27,7 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -214,8 +215,9 @@ public class Flatfile implements Storage {
 
     /**
      * Writes the configuration to a new temporary file, with comments for AON configs, then moves it over the file of
-     * the configuration. A failed write keeps the old file. If the last read of an AON config came from its old JSON
-     * file, it deletes the JSON file after the write. A write of an older snapshot than the last write is skipped.
+     * the configuration. A failed write keeps the old file. A file that already holds the same bytes is not written,
+     * so it keeps its modification time. If the last read of an AON config came from its old JSON file, it deletes the
+     * JSON file after the write. A write of an older snapshot than the last write is skipped.
      *
      * @param config the config to write
      * @param json the serialized configuration
@@ -234,17 +236,20 @@ public class Flatfile implements Storage {
                 return;
             }
 
-            var isNew = !this.file.exists();
-            var temp = Flatfile.writeTemp(this.file, json);
-            if (!Flatfile.replace(temp, this.file)) {
-                Files.deleteIfExists(temp.toPath());
-                AtlantisLogger.error("Failed to move the new file of {} over its old file", config.name());
-                result.complete(false);
-                return;
-            }
+            var unchanged = Flatfile.holds(this.file, json);
+            if (!unchanged) {
+                var isNew = !this.file.exists();
+                var temp = Flatfile.writeTemp(this.file, json);
+                if (!Flatfile.replace(temp, this.file)) {
+                    Files.deleteIfExists(temp.toPath());
+                    AtlantisLogger.error("Failed to move the new file of {} over its old file", config.name());
+                    result.complete(false);
+                    return;
+                }
 
-            if (isNew) {
-                AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Creating new file for {}", config.name());
+                if (isNew) {
+                    AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Creating new file for {}", config.name());
+                }
             }
 
             if (config.isAON() && this.readFromJson) {
@@ -256,7 +261,10 @@ public class Flatfile implements Storage {
             }
 
             SEQUENCER.record(key, ticket);
-            AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully saved {}", config.name());
+            if (!unchanged) {
+                AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully saved {}", config.name());
+            }
+
             config.remapLang();
             result.complete(true);
         } catch (Exception e) {
@@ -296,8 +304,9 @@ public class Flatfile implements Storage {
 
     /**
      * Writes the serialized data instance to a new temporary file on {@link Atlantis#THREAD_POOL}, then moves it over
-     * the file of the instance. If another instance in memory with another UUID uses the same file, it logs an error
-     * and does not write (see {@link Config#updateIdentifier}).
+     * the file of the instance. A file that already holds the same bytes is not written, so it keeps its modification
+     * time. If another instance in memory with another UUID uses the same file, it logs an error and does not write
+     * (see {@link Config#updateIdentifier}).
      *
      * @param config the config of the data
      * @param data the data instance, which gives the file
@@ -357,9 +366,10 @@ public class Flatfile implements Storage {
                     }
                 }
 
+                var unchanged = Flatfile.holds(output, json);
                 var isNew = !output.exists();
-                var temp = Flatfile.writeTemp(output, json);
-                if (Flatfile.replace(temp, output)) {
+                var temp = unchanged ? null : Flatfile.writeTemp(output, json);
+                if (temp == null || Flatfile.replace(temp, output)) {
                     SEQUENCER.record(path, ticket);
                     var previous = this.lastFiles.put(data.uuid(), output.getAbsoluteFile());
                     if (previous != null && !previous.equals(output.getAbsoluteFile())) {
@@ -446,6 +456,25 @@ public class Flatfile implements Storage {
             throw e;
         }
         return temp.toFile();
+    }
+
+    /**
+     * Checks if the file holds exactly the bytes that a write of the content would give it. The writer writes the
+     * content as UTF-8 and changes nothing else, so a file that differs only in white space or key order counts as
+     * different and is written once in the form of the writer.
+     *
+     * @param file the file
+     * @param content the content that a write would put in the file
+     * @return {@code true} if the file exists and holds the same bytes
+     * @throws IOException if the file cannot be read
+     */
+    static boolean holds(File file, String content) throws IOException {
+        if (!file.isFile()) {
+            return false;
+        }
+
+        var bytes = content.getBytes(StandardCharsets.UTF_8);
+        return file.length() == bytes.length && Arrays.equals(Files.readAllBytes(file.toPath()), bytes);
     }
 
     /**

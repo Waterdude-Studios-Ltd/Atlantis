@@ -941,7 +941,8 @@ public class Config<T extends Configuration> {
 
     /**
      * Writes the whole config after a read, so that the storage gets new fields and defaults. Does nothing for a
-     * storage whose {@link Storage#writeAfterRead()} is {@code false}.
+     * storage whose {@link Storage#writeAfterRead()} is {@code false}. A file whose bytes would not change is not
+     * written, and a file that failed to read is never written.
      *
      * @return a future of the result of the write, or of {@code true} if nothing was written
      */

@@ -290,9 +290,10 @@ public interface Storage {
     }
 
     /**
-     * Checks if a config writes its storage after it reads it, so that the files get new fields and defaults. A
-     * storage that shares its data with other servers returns {@code false}, because the write would replace their
-     * data with this server's defaults.
+     * Checks if a config writes its storage after the read at a server start, so that the files get new fields and
+     * defaults. A storage that writes after a read writes only what changed: {@code Flatfile} does not write a file
+     * that already holds the same bytes. A storage that shares its data with other servers returns {@code false},
+     * because the write would replace their data with this server's copy.
      *
      * @return {@code true} if configs write after a read
      */
