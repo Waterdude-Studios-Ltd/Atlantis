@@ -22,6 +22,8 @@ import java.util.function.Consumer;
  * looks and acts the same.
  *
  * <ul>
+ *     <li>The title of the menu is the path to the page, such as {@code Gyms > Fire > Battle}
+ *     ({@link #menuTitle()}).</li>
  *     <li>"Go Back" opens the parent page, with any mouse button. Without a parent, it closes the page.</li>
  *     <li>A page shows a change with {@link #refresh(PlayerReference)}, which keeps the current pages of its lists.</li>
  *     <li>The page belongs to the Tine that makes it, or else to the Tine of its parent. A teardown of that Tine
@@ -56,6 +58,18 @@ public abstract class EditorPage implements Page {
      */
     public Object title() {
         return this.title;
+    }
+
+    /**
+     * Gets the title that the menu shows. The default is the path to the page: the titles of its editor parent pages
+     * in dark gray, then its own title, such as {@code Gyms > Fire > Battle}. A path that is too wide for the menu
+     * loses parents from its start, and {@code …} shows that they are missing. A page without an editor page as its
+     * parent shows its title. Override it to show a title of your own.
+     *
+     * @return the title, as any value that {@code PageOptions.Builder#title} accepts
+     */
+    protected Object menuTitle() {
+        return TitlePath.of(this);
     }
 
     /**
@@ -106,7 +120,8 @@ public abstract class EditorPage implements Page {
     }
 
     /**
-     * Gets the options of the page: the title, the rows, the start page and a hidden player inventory.
+     * Gets the options of the page: the title of {@link #menuTitle()}, the rows, the start page and a hidden player
+     * inventory.
      *
      * @param player the player who views the page
      * @return the page options
@@ -114,7 +129,7 @@ public abstract class EditorPage implements Page {
     @Override
     public final PageOptions options(PlayerReference player) {
         return PageOptions.builder()
-                .title(this.title)
+                .title(this.menuTitle())
                 .rows(this.rows())
                 .startPage(this.startPage())
                 .inventoryHidden(true)
