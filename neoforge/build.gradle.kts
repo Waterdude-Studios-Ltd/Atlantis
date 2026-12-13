@@ -20,6 +20,7 @@ java {
 }
 
 publishAtlantis("atlantis-neoforge", jar = "jar", sources = "sourcesJar", api = adventureLibraries)
+offerLoaderJar("jar")
 
 dependencies {
     compileOnly("pixelmon:Pixelmon-${commonMod.mc}-${commonMod.pixelmon}-universal:${commonMod.pixelmon}")

@@ -5,6 +5,7 @@ import de.waterdu.atlantis.tine.gradle.remote.UploadUpdateJson
 
 plugins {
     id("dev.kikugie.stonecutter")
+    `maven-publish`
 }
 
 stonecutter active "1.21.1"
@@ -60,10 +61,80 @@ val generateUpdateJson = tasks.register<GenerateUpdateJson>("generateUpdateJson"
     outputDirectory = layout.buildDirectory.dir("updates")
 }
 
+val universalFabric: Configuration = configurations.create("universalFabric") {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
+val universalNeoForge: Configuration = configurations.create("universalNeoForge") {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
+
+dependencies {
+    universalFabric(project(path = ":fabric:$publishMinecraft", configuration = LOADER_JAR))
+    universalNeoForge(project(path = ":neoforge:$publishMinecraft", configuration = LOADER_JAR))
+}
+
+fun modProperty(key: String) = providers.gradleProperty("mod.$key")
+
+val universalJar = tasks.register<UniversalJar>("universalJar") {
+    group = "build"
+    description = "Builds build/libs/atlantis-<version>+<mc>.jar, which holds the Fabric and NeoForge jars and runs on both loaders."
+    dependsOn(universalFabric, universalNeoForge)
+    fabricJar.fileProvider(universalFabric.elements.map { it.single().asFile })
+    neoForgeJar.fileProvider(universalNeoForge.elements.map { it.single().asFile })
+    modId = modProperty("id")
+    modName = modProperty("name")
+    modVersion = modProperty("version")
+    minecraft = publishMinecraft
+    mavenGroup = modProperty("group").map { "$it.atlantis" }
+    modDescription = modProperty("description")
+    authors = modProperty("author").map { listOf(it) }
+    license = modProperty("license")
+    homepage = modProperty("homepage")
+    sources = modProperty("github")
+    archiveFile = layout.buildDirectory.file(modProperty("id").zip(modProperty("version")) { id, version -> "libs/$id-$version+$publishMinecraft.jar" })
+}
+
+publishing {
+    publications.create<MavenPublication>("universal") {
+        groupId = modProperty("group").get() + ".atlantis"
+        artifactId = "atlantis-universal"
+        version = modVersion.get() + "+" + publishMinecraft
+        artifact(universalJar.flatMap { it.archiveFile }) {
+            builtBy(universalJar)
+            extension = "jar"
+        }
+        pom {
+            name = modProperty("name").map { "$it (atlantis-universal)" }
+            description = modProperty("description")
+            url = modProperty("homepage")
+            licenses {
+                modProperty("license").get().split(",").map { it.trim() }.forEach { license ->
+                    license { name = license }
+                }
+            }
+            developers {
+                developer { name = modProperty("author") }
+            }
+            scm {
+                url = modProperty("github")
+            }
+        }
+    }
+    repositories {
+        maven(layout.buildDirectory.dir(MAVEN_STAGING)) { name = "Staging" }
+    }
+}
+
+tasks.matching { it.name.endsWith("ToStagingRepository") }.configureEach {
+    mustRunAfter(cleanMavenStaging)
+}
+
 val uploadMaven = tasks.register<UploadMaven>("uploadMaven") {
     group = "publishing"
-    description = "Uploads the staged Atlantis, loader and Tine Gradle plugin artifacts to the Waterdude maven over SFTP."
-    dependsOn(cleanMavenStaging, stageTineGradle)
+    description = "Uploads the staged Atlantis, loader, universal and Tine Gradle plugin artifacts to the Waterdude maven over SFTP."
+    dependsOn(cleanMavenStaging, stageTineGradle, "publishUniversalPublicationToStagingRepository")
     mustRunAfter(generateUpdateJson)
     listOf("common", "fabric", "neoforge").forEach { dependsOn(":$it:$publishMinecraft:publishAllPublicationsToStagingRepository") }
 

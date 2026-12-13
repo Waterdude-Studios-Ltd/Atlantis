@@ -18,6 +18,7 @@ java {
 }
 
 publishAtlantis("atlantis-fabric", sources = "remapSourcesJar", bundled = "include", api = adventureLibraries)
+offerLoaderJar("remapJar")
 
 dependencies {
     minecraft("com.mojang:minecraft:${commonMod.mc}")
