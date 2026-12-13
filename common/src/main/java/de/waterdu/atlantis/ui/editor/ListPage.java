@@ -113,7 +113,7 @@ public final class ListPage<T> extends EditorPage {
     /**
      * Adds buttons of your own in the action row below the chest: {@code page.navigation().action(column)}, columns 1
      * to 8, and column 0 if the page has no "Add" button. Put a destructive action at column 8. The page calls it at
-     * each build. A button at an index in the chest rows keeps that index, and the entries then end above its row.
+     * each build. The entries fill the chest rows, so a button there covers an entry.
      *
      * <pre>{@code
      * list.controls((page, player, buttons) -> buttons.collect(EditorButtons.toggle("Locked", team.field("locked"), page.navigation().action(1), page)));
@@ -245,7 +245,7 @@ public final class ListPage<T> extends EditorPage {
         });
 
         var entries = this.current();
-        var pages = EditorButtons.paged(buttons, entries, EditorButtons.slots(controls.contentSlots(navigation)), (entry, slot) -> this.entryButton(entry).index(slot));
+        var pages = EditorButtons.paged(buttons, entries, EditorButtons.slots(navigation.contentSlots()), (entry, slot) -> this.entryButton(entry).index(slot));
         EditorButtons.pageButtons(buttons, pages, navigation);
 
         var empty = this.empty;

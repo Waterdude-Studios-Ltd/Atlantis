@@ -103,8 +103,8 @@ public abstract class SettingsPage extends EditorPage {
 
     /**
      * Adds the actions of the page, such as a delete button, in the action row below the chest:
-     * {@code this.navigation().action(column)}, with a destructive action at column 8. The default adds none. A button
-     * at an index in the chest rows keeps that index, and the settings then end above its row.
+     * {@code this.navigation().action(column)}, with a destructive action at column 8. The default adds none. The
+     * settings fill the chest rows, so a button there covers a setting.
      *
      * <pre>{@code
      * @Override
@@ -154,7 +154,7 @@ public abstract class SettingsPage extends EditorPage {
 
         var navigation = this.navigation();
         var controls = PageControls.of(buttons, collector -> this.addControls(player, collector));
-        var pages = fields.collect(buttons, controls.contentSlots(navigation));
+        var pages = fields.collect(buttons, navigation.contentSlots());
         EditorButtons.pageButtons(buttons, pages, navigation);
         controls.release();
     }

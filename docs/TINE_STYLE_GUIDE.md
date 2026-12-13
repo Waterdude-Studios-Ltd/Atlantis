@@ -971,8 +971,8 @@ kit are. Pages and messages for players use lang text (see [§7](#7-text)).
 - **Layout.** The settings fill the page in order, in every chest row: "Go Back" and the page buttons are on the
   navigation bar below the chest ([Navigation](#navigation)), so give a page only the rows its settings need.
   `fields.gap()` leaves a slot empty, `fields.newRow()` starts the next row, and `fields.row(row -> ...)` puts related
-  settings, such as the commands of one side of a battle, in a row of their own. A control of your own at an index in
-  the chest keeps that index, and the settings then end above its row; put new controls in the action row.
+  settings, such as the commands of one side of a battle, in a row of their own. Put controls of your own in the
+  action row: the settings fill the chest rows.
 - **The title** of each editor page is the path to it, such as `Gyms > Fire > Battle`, from the titles of its editor
   parent pages. A path that is too wide loses its first parents. Give a page a title that names the thing it edits,
   such as the name of the gym, not "Gym". Override `menuTitle()` for a title of your own.

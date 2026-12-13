@@ -165,21 +165,15 @@ class KitNavigationTest {
     }
 
     /**
-     * Checks that a control of the Tine at an index in the chest keeps that index, and the settings end above its
-     * row, and that a control in the action row leaves every chest row to the settings.
+     * Checks that a control of the Tine in the action row leaves every chest row to the settings.
      */
     @Test
-    void aControlOfTheTineInTheChestKeepsItsIndex() {
+    void aControlOfTheTineInTheActionRowLeavesTheChestToTheSettings() {
         var values = new Values();
-        var target = Binding.target(values, () -> {});
-        var old = new Controlled(target, 50);
-        var placed = new Controlled(target, Navigation.of(6).action(8));
+        var placed = new Controlled(Binding.target(values, () -> {}), Navigation.of(6).action(8));
 
-        var oldButtons = TineTesting.buttons(old, TineTesting.operator());
         var placedButtons = TineTesting.buttons(placed, TineTesting.operator());
 
-        assertThat(KitPagesTest.name(KitPagesTest.at(oldButtons, 50))).isEqualTo("Delete");
-        assertThat(oldButtons).filteredOn(button -> button.page() == 0 && button.index() < 54 && !KitPagesTest.name(button).equals("Delete")).hasSize(45);
         assertThat(KitPagesTest.name(KitPagesTest.at(placedButtons, Navigation.of(6).action(8)))).isEqualTo("Delete");
         assertThat(placedButtons).filteredOn(button -> button.page() == 0 && button.index() < 54).hasSize(54);
     }
