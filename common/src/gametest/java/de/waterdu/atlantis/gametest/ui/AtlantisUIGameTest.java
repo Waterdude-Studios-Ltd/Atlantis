@@ -18,6 +18,7 @@ import de.waterdu.atlantis.ui.api.ButtonCollector;
 import de.waterdu.atlantis.ui.api.Click;
 import de.waterdu.atlantis.ui.api.Decorations;
 import de.waterdu.atlantis.ui.api.Layout;
+import de.waterdu.atlantis.ui.api.Navigation;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.ui.api.PageOptions;
 import de.waterdu.atlantis.ui.internal.AtlantisContainerMenuInternal;
@@ -1119,6 +1120,40 @@ public final class AtlantisUIGameTest {
             helper.assertTrue(container(helper, editorPlayer).atlantisInventory().page() instanceof DecorationEditor, "DecorationEditor");
             helper.assertTrue(container(helper, palettePlayer).atlantisInventory().page() instanceof DecorationPalette, "DecorationPalette");
         });
+    }
+
+    /**
+     * Checks that the decoration palette keeps its page buttons and "Go Back" on the navigation bar and "Clear" in the
+     * action row, below the chest, and that "Go Back" opens the editor.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void thePaletteKeepsItsNavigationBelowTheChest(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var navigation = Navigation.of(6);
+        AtlantisUI.open(player, new DecorationPalette(new DecorationEditor(EditedPage.class)));
+
+        helper.startSequence()
+                .thenWaitUntil(() -> unlocked(helper, player))
+                .thenExecute(() -> {
+                    var menu = container(helper, player);
+                    var misplaced = new ArrayList<Integer>();
+                    menu.atlantisInventory().buttons().forEachButton(0, (counter, button, group, page) -> {
+                        if (button != null && button.isNavigation() && navigation.isInChest(button.index())) {
+                            misplaced.add(button.index());
+                        }
+                        return counter + 1;
+                    });
+                    helper.assertTrue(misplaced.isEmpty(), "navigation in the chest rows: " + misplaced);
+                    helper.assertValueEqual(menu.getSlot(navigation.nextPage()).getItem().getHoverName().getString(), "Next Page", "next page button");
+                    helper.assertValueEqual(menu.getSlot(navigation.back()).getItem().getHoverName().getString(), "Go Back", "Go Back");
+                    helper.assertValueEqual(menu.getSlot(navigation.action(0)).getItem().getHoverName().getString(), "Clear", "Clear");
+                    helper.assertFalse(menu.getSlot(53).getItem().isEmpty(), "the last chest slot has no item");
+                    menu.clicked(navigation.back(), 0, ClickType.PICKUP, player);
+                })
+                .thenWaitUntil(() -> helper.assertTrue(container(helper, player).atlantisInventory().page() instanceof DecorationEditor, "Go Back did not open the editor"))
+                .thenSucceed();
     }
 
     /**

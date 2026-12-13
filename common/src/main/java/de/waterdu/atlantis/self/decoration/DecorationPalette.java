@@ -3,6 +3,7 @@ package de.waterdu.atlantis.self.decoration;
 import de.waterdu.atlantis.Settings;
 import de.waterdu.atlantis.ui.api.Button;
 import de.waterdu.atlantis.ui.api.ButtonCollector;
+import de.waterdu.atlantis.ui.api.Navigation;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.ui.api.PageOptions;
 import de.waterdu.atlantis.util.entity.PlayerReference;
@@ -21,12 +22,15 @@ import net.minecraft.world.item.Items;
  */
 public record DecorationPalette(DecorationEditor parent) implements Page {
 
+    private static final int ROWS = 6;
+    private static final int PER_PAGE = ROWS * 9;
     private static final Text LORE_A = Text.of(ChatFormatting.GRAY + "Left click to select brush");
     private static final Text LORE_B = Text.of(ChatFormatting.GRAY + "Right click to pin brush");
     private static final Text LORE_C = Text.of(ChatFormatting.RED + "Right click to unpin brush");
 
     /**
-     * Gets the options of the palette: six rows, a fixed title and a hidden inventory.
+     * Gets the options of the palette: six rows, a fixed title and a hidden inventory, whose section holds the
+     * navigation.
      *
      * @param player the player that views the page
      * @return the page options
@@ -35,33 +39,38 @@ public record DecorationPalette(DecorationEditor parent) implements Page {
     public PageOptions options(PlayerReference player) {
         return PageOptions.builder()
                 .title("Choose a brush")
-                .rows(6)
-                .inventoryHidden(true)
+                .rows(ROWS)
+                .inventoryNavigation()
                 .build();
     }
 
     /**
-     * Adds the page arrows, a button that clears the brush, and a button for each pinned item and each registered
-     * item. The item buttons fill 54 slots on each page.
+     * Adds the page arrows and "Go Back" to the editor on the navigation bar, a button that clears the brush at the
+     * start of the action row, and a button for each pinned item and each registered item. The item buttons fill the
+     * 54 chest slots of each page.
      *
      * @param player the player that views the page
      * @param buttons the collector for the buttons
      */
     @Override
     public void addButtons(PlayerReference player, ButtonCollector buttons) {
+        var navigation = Navigation.of(ROWS);
         buttons.collect(
-                Button.builder().index(64).item(Items.ARROW).name(ChatFormatting.YELLOW + "<-").prevPage().build(),
-                Button.builder().index(70).item(Items.ARROW).name(ChatFormatting.YELLOW + "->").nextPage().build(),
+                Button.builder().index(navigation.previousPage()).item(Items.ARROW).name("<blue>Previous Page").prevPage().build(),
+                Button.builder().index(navigation.nextPage()).item(Items.ARROW).name("<blue>Next Page").nextPage().build(),
                 Button.builder()
-                        .index(67)
+                        .index(navigation.back())
+                        .item(Items.BLUE_STAINED_GLASS_PANE)
+                        .name("<blue>Go Back")
+                        .navigation()
+                        .onLeftClick(click -> click.open(this.editor(this.parent.brush)))
+                        .build(),
+                Button.builder()
+                        .index(navigation.action(0))
                         .item(Items.BARRIER)
-                        .name(ChatFormatting.WHITE + "Clear")
+                        .name("<white>Clear")
                         .loreLine(DecorationPalette.LORE_A)
-                        .onLeftClick(click ->
-                                click.open(
-                                        new DecorationEditor(this.parent.clazz, this.parent.name, ItemStack.EMPTY, 0, this.parent.decorations, 0)
-                                )
-                        )
+                        .onLeftClick(click -> click.open(this.editor(ItemStack.EMPTY)))
                         .build()
         );
 
@@ -77,7 +86,7 @@ public record DecorationPalette(DecorationEditor parent) implements Page {
 
             this.addItemButton(buttons, item, true, page, slot++);
 
-            if (slot >= 54) {
+            if (slot >= PER_PAGE) {
                 slot = 0;
                 page++;
             }
@@ -90,7 +99,7 @@ public record DecorationPalette(DecorationEditor parent) implements Page {
 
             this.addItemButton(buttons, item, false, page, slot++);
 
-            if (slot >= 54) {
+            if (slot >= PER_PAGE) {
                 slot = 0;
                 page++;
             }
@@ -106,6 +115,16 @@ public record DecorationPalette(DecorationEditor parent) implements Page {
     @Override
     public void afterClose(PlayerReference player) {
         this.parent.afterClose(player);
+    }
+
+    /**
+     * Makes the editor of the decorations again, with a brush.
+     *
+     * @param brush the item to paint, or {@link ItemStack#EMPTY} to clear slots
+     * @return the editor
+     */
+    private DecorationEditor editor(ItemStack brush) {
+        return new DecorationEditor(this.parent.clazz, this.parent.name, brush, 0, this.parent.decorations, 0);
     }
 
     /**
@@ -129,9 +148,7 @@ public record DecorationPalette(DecorationEditor parent) implements Page {
                 .singlePress()
                 .loreLine(DecorationPalette.LORE_A)
                 .loreLine(pinned ? DecorationPalette.LORE_C : DecorationPalette.LORE_B)
-                .onLeftClick(click ->
-                        click.open(new DecorationEditor(this.parent.clazz, this.parent.name, stack, 0, this.parent.decorations, 0))
-                )
+                .onLeftClick(click -> click.open(this.editor(stack)))
                 .onRightClick(click -> {
                     var settings = Settings.get();
                     if (pinned) {
