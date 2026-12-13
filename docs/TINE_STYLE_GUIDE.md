@@ -981,6 +981,12 @@ run `./gradlew runClient`. The client also needs Cobblemon, and the dev runtime 
 - Options that the mod does not support are disabled.
 - On a Fabric production server, Atlantis remaps the jar when it first loads it (`config/atlantis/trident/.cache`).
 
+**Production servers.** The dev runs do not load jars as a production server does. Before a release, start the Tine
+on a production server of each loader. One Atlantis jar serves both: build it in the Atlantis repository with
+`./gradlew universalJar` (`build/libs/atlantis-<version>+<mc>.jar`), put it in `mods/`, and put the Tine jar in
+`config/atlantis/trident/`. Fabric also needs Fabric API in `mods/`. Look for `♆ Loaded 1 Tine(s)` and the Barb's
+log line.
+
 ## 15. Review checklist
 
 - [ ] `tine.json` is correct. Constants in Java are literals.

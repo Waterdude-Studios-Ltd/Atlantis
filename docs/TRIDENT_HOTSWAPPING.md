@@ -70,21 +70,37 @@ default of its check, but LuckPerms does not suggest it until the next start.
 
 ## 3. The agent
 
-Hotswap and reload need an instrumentation agent. Atlantis' loader jars contain one
+Hotswap and reload need an instrumentation agent. Each Atlantis jar contains one
 (`de.waterdu.atlantis.agent.AtlantisAgent`). Load it with `-javaagent`, before the `-jar` argument. The path is the
-Atlantis jar in `mods/`.
+Atlantis jar in `mods/`, the same file that the loader loads as the mod.
+
+Atlantis has three server jars. Put one of them in `mods/`, never two:
+
+| Jar | Loaders |
+|---|---|
+| `atlantis-<version>+<mc>.jar` (the universal jar) | NeoForge and Fabric |
+| `atlantis-neoforge-<version>+<mc>.jar` | NeoForge |
+| `atlantis-fabric-<version>+<mc>.jar` | Fabric |
+
+The universal jar holds the two loader jars, and each loader loads only its own. Its agent classes are in
+`META-INF/versions/`, and the JVM finds them there.
 
 **Fabric server:**
 
 ```sh
-java -javaagent:mods/atlantis-fabric-<version>.jar -jar fabric-server-launch.jar nogui
+java -javaagent:mods/atlantis-<version>+<mc>.jar -jar fabric-server-launch.jar nogui
 ```
 
 **NeoForge server:** add this line to `user_jvm_args.txt`, then start with `run.sh` or `run.bat` as usual:
 
 ```
--javaagent:mods/atlantis-neoforge-<version>.jar
+-javaagent:mods/atlantis-<version>+<mc>.jar
 ```
+
+With a loader jar, the path is `mods/atlantis-fabric-<version>+<mc>.jar` or `mods/atlantis-neoforge-<version>+<mc>.jar`.
+
+With the universal jar, Fabric lists two mods: `atlantis_universal`, which only holds the Fabric jar, and `atlantis`.
+Mods that depend on `atlantis` find it. `/atlantis mods` shows only Atlantis.
 
 **Atlantis' own dev runs:** do not use the mod jar as the agent. Fabric Loader then sees Atlantis twice and can
 pick the intermediary jar, which crashes the named dev runtime. Build the agent-only jar with
