@@ -268,7 +268,14 @@ Keep the data that a Tine writes to files small and direct:
 
 - **Store objects, not text that the code parses.** AquaGyms keeps a list of `Badge` records in the player data, not
   strings that hold the values with `\n` between them.
-- **Refer to other data by UUID,** not by the index in a list. An index changes when the list changes.
+- **Refer to other data by a stable ID.** Do not refer to it by the index in a list, which changes when the list
+  changes, or by its display name, which changes when an admin renames it.
+  - A thing that an admin defines and names, such as a category, a difficulty, a gym or a kit, has a `String` ID that
+    the admin chooses. Use only lower case letters, digits and `_`. Set the ID when the thing is made, and do not
+    change it when the thing is renamed. Each ID is unique in its kind. Use the ID in files, in commands, and as the
+    file name of a `Data` instance (`identifier()`).
+  - A thing that the code makes, such as a player or a record made at run time, has a UUID.
+  - Atlantis `Data` needs `uuid()` as its key. That UUID stays in the file, but other data does not refer to it.
 - **Put fields that come in pairs into one class.** AquaGyms' `GymData` has one `Versus` object for player leaders and
   one for NPC leaders. Each holds the rules, the commands and the `BattleStats`. `versus(npc)` replaces each
   `npc ? a : b`.
@@ -894,6 +901,7 @@ run `./gradlew runClient`. The client also needs Cobblemon, and the dev runtime 
   Classes that only hold values that do not change are records.
 - [ ] Each class is `final`, unless it is abstract or another class extends it. Each class with only static members
   has a private constructor that calls `ExceptionUtils.throwCannotInstantiateClassException()`.
-- [ ] Data has no text that the code parses, no list indexes as references, and no fields that no code reads.
+- [ ] Data has no text that the code parses, no list indexes or display names as references, and no fields that no
+  code reads. Things that admins name have a `String` ID that they choose.
 - [ ] The code obeys the [code style](#code-style).
 - [ ] The Tine works on each supported combination ([§14](#14-testing)).
