@@ -730,8 +730,13 @@ public final class GymsCommand extends TineCommand {
 - **Messages get escaped input.** The `notFound` functions get the typed text through `TextUtils.escape`. Escape other
   typed text, such as `text(...)` values, before you show it. `ARG.typed(context)` gives the escaped typed text.
 - **Do not make a node from typed text.** Each sub-command has its own literal and its own constant node.
-- Atlantis cannot send new argument types to the client, so the arguments use the Brigadier types and read the value
-  on the server.
+- **Use only the argument types of Brigadier and Minecraft.** The factories do, and read the value on the server. The
+  server sends the command tree to each player with the type of each argument, and a vanilla client or a client of
+  another loader reads only these types. With the type of another mod, such a client cannot join a Fabric server, and
+  a NeoForge server hides the command from it. A type of the Tine itself (a class that implements `ArgumentType`)
+  stops the server from sending the tree, so no player can join. `VanillaArguments.isVanilla(type)` and
+  `VanillaArguments.nonVanilla(node)` check a type and a tree, for example in a unit test after
+  `Bootstrap.bootStrap()`. Atlantis logs a warning for each node with another type.
 
 For a simple command that reads `String... args`, extend `de.waterdu.atlantis.util.server.ArgumentCommand`:
 

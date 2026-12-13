@@ -2,12 +2,14 @@ package de.waterdu.atlantis.util.server;
 
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.tree.CommandNode;
+import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.proxy.delegate.ModLoaderDelegate;
 import de.waterdu.atlantis.trident.TineContext;
 import de.waterdu.atlantis.trident.TineOwnership;
 import de.waterdu.atlantis.trident.TridentLogger;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import de.waterdu.atlantis.util.server.command.VanillaArguments;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.server.MinecraftServer;
 import org.jspecify.annotations.Nullable;
@@ -35,6 +37,7 @@ public final class CommandRegistry {
 
     private static final List<Registrant> REGISTRANTS = new CopyOnWriteArrayList<>();
     private static final String[] NODE_MAPS = {"children", "literals", "arguments"};
+    private static final Set<String> WARNED_ARGUMENTS = ConcurrentHashMap.newKeySet();
     private static @Nullable List<MethodHandle> nodeMapGetters;
 
     private CommandRegistry() {
@@ -290,6 +293,38 @@ public final class CommandRegistry {
 
         for (var edge : added) {
             registrant.nodes().add(edge.path());
+        }
+
+        CommandRegistry.warnAboutArgumentTypes(registrant, added);
+    }
+
+    /**
+     * Logs a warning for each added argument node whose type some clients cannot read (see
+     * {@link VanillaArguments}). It warns once for each owner and node. A failed check is ignored, so that it never
+     * stops the registration.
+     *
+     * @param registrant the registrant that added the nodes
+     * @param added the added nodes, with their parents
+     */
+    private static void warnAboutArgumentTypes(Registrant registrant, List<NodeEdge> added) {
+        try {
+            for (var edge : added) {
+                var parent = edge.path().substring(0, edge.path().length() - edge.child().getName().length()).trim();
+                for (var node : VanillaArguments.nonVanilla(edge.child())) {
+                    var path = parent.isEmpty() ? node : parent + " " + node;
+                    if (!WARNED_ARGUMENTS.add(registrant.owner() + " " + path)) {
+                        continue;
+                    }
+
+                    if (registrant.owner() == null) {
+                        AtlantisLogger.warn("The command node /{} has an argument type that only clients with its mod can read. Vanilla clients and clients of another loader cannot join a Fabric server, and do not get the command from a NeoForge server.", path);
+                    } else {
+                        TridentLogger.warn("Tine {} adds the command node /{}, whose argument type only clients with its mod can read. Vanilla clients and clients of another loader cannot join a Fabric server, and do not get the command from a NeoForge server. Use a CommandArgument factory or an argument type of Minecraft.", registrant.owner(), path);
+                    }
+                }
+            }
+        } catch (RuntimeException e) {
+            AtlantisLogger.debug("Cannot check the argument types of commands: {}", e.getMessage());
         }
     }
 

@@ -37,7 +37,8 @@ import java.util.regex.Pattern;
  * Describes one argument of a Brigadier command: its name, its Brigadier type, its suggestions and how its value is
  * read. Keep each argument in a constant, add it to the tree with {@link #node()}, and read it in the handler with
  * {@link #get(CommandContext)}. Atlantis cannot add argument types that the client does not know, so the arguments use
- * the types of Brigadier and read the value on the server. A value that is not valid throws a {@link CommandFailure}
+ * the types of Brigadier and read the value on the server. That way clients of every loader, and vanilla clients, can
+ * read the command tree (see {@link VanillaArguments}). A value that is not valid throws a {@link CommandFailure}
  * with the message of the Tine. The typed text in that message is escaped with {@link TextUtils#escape(String)}.
  *
  * <pre>{@code
@@ -60,10 +61,16 @@ public final class CommandArgument<T> {
     private final Resolver<T> resolver;
 
     /**
-     * Creates an argument.
+     * Creates an argument. Prefer the factories, which use only types that every client can read. Give a type of
+     * Brigadier or Minecraft here, such as {@code StringArgumentType.word()} or {@code BlockPosArgument.blockPos()}. A
+     * type of another mod, or of the Tine itself, reaches only clients with that mod: a vanilla client or a client of
+     * another loader cannot join a Fabric server, and does not get the command from a NeoForge server. A type that no
+     * registry knows stops the server from sending the command tree, so no player can join.
+     * {@link VanillaArguments#isVanilla} tells if a type is safe, and {@code CommandRegistry} logs a warning for each
+     * node with a type that is not.
      *
      * @param name the name of the argument, unique among the arguments of one command path
-     * @param type the Brigadier type, which the client knows
+     * @param type the Brigadier type, which must be a type of Brigadier or Minecraft
      * @param suggestions gives the suggestions, or {@code null} for the suggestions of the type
      * @param resolver reads the value from the context
      */
