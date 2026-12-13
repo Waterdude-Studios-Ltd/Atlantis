@@ -335,7 +335,10 @@ public class NeoForgeProxy implements ModLoaderDelegate {
      */
     @Override
     public void updateClassSource(TineContainer container) {
-        TridentClassLoader.instance().ifPresent(loader -> loader.update(container));
+        var loader = TridentClassLoader.instance();
+        if (loader != null) {
+            loader.update(container);
+        }
     }
 
     /**
@@ -346,7 +349,10 @@ public class NeoForgeProxy implements ModLoaderDelegate {
      */
     @Override
     public void removeClassSource(String tineId) {
-        TridentClassLoader.instance().ifPresent(loader -> loader.remove(tineId));
+        var loader = TridentClassLoader.instance();
+        if (loader != null) {
+            loader.remove(tineId);
+        }
     }
 
     /**

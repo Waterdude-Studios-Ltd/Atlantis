@@ -13,6 +13,7 @@ import de.waterdu.atlantis.util.config.Key;
 import net.minecraft.gametest.framework.GameTestHelper;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -65,13 +66,13 @@ public final class TridentGameTest {
             if (TridentInstrumentation.capabilities().canRedefine()) {
                 helper.assertTrue(result.success(), "the reload failed: " + result.messages());
                 fixture.assertRunning(2);
-                helper.assertValueEqual(Trident.container(TridentFixture.ID).orElseThrow().metadata().version(), "2.0.0", "version in tine.json");
+                helper.assertValueEqual(Objects.requireNonNull(Trident.container(TridentFixture.ID)).metadata().version(), "2.0.0", "version in tine.json");
             } else {
                 TridentLogger.info("Trident GameTest: no agent, expecting the reload to be refused");
                 helper.assertFalse(result.success(), "the reload succeeded without the agent: " + result.messages());
                 helper.assertTrue(String.join("\n", result.messages()).contains("nothing was changed"), "the refusal does not say that nothing changed: " + result.messages());
                 fixture.assertRunning(1);
-                helper.assertValueEqual(Trident.container(TridentFixture.ID).orElseThrow().metadata().version(), "1.0.0", "version in tine.json");
+                helper.assertValueEqual(Objects.requireNonNull(Trident.container(TridentFixture.ID)).metadata().version(), "1.0.0", "version in tine.json");
             }
         });
 
@@ -102,7 +103,7 @@ public final class TridentGameTest {
                 helper.assertFalse(result.success(), "the schema change was not refused: " + result.messages());
                 helper.assertTrue(String.join("\n", result.messages()).contains("nothing was changed"), "the refusal does not say that nothing changed: " + result.messages());
                 fixture.assertRunning(1);
-                helper.assertValueEqual(Trident.container(TridentFixture.ID).orElseThrow().metadata().version(), "1.0.0", "version in tine.json");
+                helper.assertValueEqual(Objects.requireNonNull(Trident.container(TridentFixture.ID)).metadata().version(), "1.0.0", "version in tine.json");
             }
         });
 

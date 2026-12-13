@@ -229,7 +229,7 @@ public final class AtlantisConfig {
 
         for (var instance : INSTANCES.values()) {
             var before = instance.customizers.size();
-            instance.customizers.removeIf(customizer -> tineId.equals(customizer.owner()) || TineOwnership.ownerOfObject(customizer.consumer()).map(tineId::equals).orElse(false));
+            instance.customizers.removeIf(customizer -> tineId.equals(customizer.owner()) || tineId.equals(TineOwnership.ownerOfObject(customizer.consumer())));
             removed += before - instance.customizers.size();
         }
 
@@ -279,10 +279,10 @@ public final class AtlantisConfig {
      * @return {@code true} if the Tine added the adapter, or owns the adapter or its type
      */
     private static boolean isAdapterOwnedBy(String tineId, Type type, Object adapter) {
-        if (tineId.equals(TYPE_ADAPTER_OWNERS.get(type)) || TineOwnership.ownerOfObject(adapter).map(tineId::equals).orElse(false)) {
+        if (tineId.equals(TYPE_ADAPTER_OWNERS.get(type)) || tineId.equals(TineOwnership.ownerOfObject(adapter))) {
             return true;
         }
-        return type instanceof Class<?> clazz && TineOwnership.ownerOf(clazz).map(tineId::equals).orElse(false);
+        return type instanceof Class<?> clazz && tineId.equals(TineOwnership.ownerOf(clazz));
     }
 
     /**
@@ -337,7 +337,7 @@ public final class AtlantisConfig {
      * register.
      */
     public void registerTypeAdapters(Consumer<GsonBuilder> consumer) {
-        this.customizers.add(new Customizer(TineOwnership.callerTine().orElse(null), consumer));
+        this.customizers.add(new Customizer(TineOwnership.callerTine(), consumer));
         this.gsonBuilder(consumer);
     }
 

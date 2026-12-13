@@ -105,9 +105,9 @@ class TineContextTest {
         var none = TineContext.recordForCaller(() -> runs.add("none"));
         var owner = TineOwnership.runAs("tine_caller", () -> TineContext.recordForCaller(() -> runs.add("tine")));
 
-        assertThat(none).isEmpty();
-        assertThat(owner).contains("tine_caller");
-        assertThat(TineContext.find("tine_caller")).isPresent();
+        assertThat(none).isNull();
+        assertThat(owner).isEqualTo("tine_caller");
+        assertThat(TineContext.find("tine_caller")).isNotNull();
         assertThat(TineContext.of("tine_caller").teardown()).isZero();
         assertThat(runs).containsExactly("tine");
     }
@@ -120,8 +120,8 @@ class TineContextTest {
     void detachGivesANewContext() {
         var first = TineContext.of("tine_detach");
 
-        assertThat(TineContext.detach("tine_detach")).containsSame(first);
-        assertThat(TineContext.find("tine_detach")).isEmpty();
+        assertThat(TineContext.detach("tine_detach")).isSameAs(first);
+        assertThat(TineContext.find("tine_detach")).isNull();
         assertThat(TineContext.of("tine_detach")).isNotSameAs(first);
     }
 

@@ -615,7 +615,7 @@ public final class AtlantisConfigFinder {
             return true;
         }
 
-        return TineOwnership.ownerOf(clazz).map(tineId::equals).orElse(false);
+        return tineId.equals(TineOwnership.ownerOf(clazz));
     }
 
     /**

@@ -9,8 +9,8 @@ import de.waterdu.atlantis.trident.TridentLogger;
 import net.neoforged.bus.api.Event;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.common.NeoForge;
+import org.jspecify.annotations.Nullable;
 
-import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
@@ -42,12 +42,12 @@ public class NeoForgeEventBus extends UEventBus<IEventBus, Event> {
     @Override
     public <E extends Event> void listen(Class<E> clazz, Consumer<E> callback) {
         var owner = TineOwnership.callerTine();
-        if (owner.isEmpty()) {
+        if (owner == null) {
             this.dereference().addListener(clazz, callback);
             return;
         }
 
-        this.warnIfLate(owner.get(), clazz.getName());
+        this.warnIfLate(owner, clazz.getName());
         var live = new AtomicReference<Consumer<E>>(callback);
         this.dereference().addListener(clazz, (E event) -> {
             var current = live.get();
@@ -56,7 +56,7 @@ public class NeoForgeEventBus extends UEventBus<IEventBus, Event> {
             }
         });
 
-        TineContext.of(owner.get()).record(() -> live.set(null));
+        TineContext.of(owner).record(() -> live.set(null));
     }
 
     /**
@@ -78,10 +78,14 @@ public class NeoForgeEventBus extends UEventBus<IEventBus, Event> {
     @Override
     public void register(Object listener) {
         this.dereference().register(listener);
-        var owner = TineOwnership.callerTine().or(() -> NeoForgeEventBus.ownerOfListener(listener));
-        if (owner.isPresent()) {
-            this.warnIfLate(owner.get(), listener.toString());
-            TineContext.of(owner.get()).record(() -> this.unregister(listener));
+        var owner = TineOwnership.callerTine();
+        if (owner == null) {
+            owner = NeoForgeEventBus.ownerOfListener(listener);
+        }
+
+        if (owner != null) {
+            this.warnIfLate(owner, listener.toString());
+            TineContext.of(owner).record(() -> this.unregister(listener));
         }
     }
 
@@ -100,9 +104,9 @@ public class NeoForgeEventBus extends UEventBus<IEventBus, Event> {
 
     /**
      * @param listener a listener object, or a class with static listener methods
-     * @return the ID of the Tine that owns the listener, or an empty optional if no Tine owns it
+     * @return the ID of the Tine that owns the listener, or {@code null} if no Tine owns it
      */
-    private static Optional<String> ownerOfListener(Object listener) {
+    private static @Nullable String ownerOfListener(Object listener) {
         return listener instanceof Class<?> clazz ? TineOwnership.ownerOf(clazz) : TineOwnership.ownerOfObject(listener);
     }
 

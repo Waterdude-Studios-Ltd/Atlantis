@@ -101,11 +101,19 @@ public final class AtlantisPlaceholderProxy {
         var selected = Mods.events().emitSetPlaceholderProvider(provider).provider();
         var previous = AtlantisPlaceholderProxy.PROVIDER.getAndSet(selected);
         AtlantisPlaceholderProxy.replayRegistrations(selected);
-        TineOwnership.ownerOfObject(selected).or(TineOwnership::callerTine).ifPresent(owner -> TineContext.of(owner).record(() -> {
-            if (AtlantisPlaceholderProxy.PROVIDER.compareAndSet(selected, previous)) {
-                AtlantisPlaceholderProxy.replayRegistrations(previous);
-            }
-        }));
+
+        var owner = TineOwnership.ownerOfObject(selected);
+        if (owner == null) {
+            owner = TineOwnership.callerTine();
+        }
+
+        if (owner != null) {
+            TineContext.of(owner).record(() -> {
+                if (AtlantisPlaceholderProxy.PROVIDER.compareAndSet(selected, previous)) {
+                    AtlantisPlaceholderProxy.replayRegistrations(previous);
+                }
+            });
+        }
     }
 
     /**
@@ -130,8 +138,12 @@ public final class AtlantisPlaceholderProxy {
      * @param type the class of the context object
      */
     public static <T> void register(String id, String name, AtlantisPlaceholderExtension<T> extension, Class<T> type) {
-        var owner = extension == null ? TineOwnership.callerTine() : TineOwnership.callerTine().or(() -> TineOwnership.ownerOfObject(extension));
-        if (owner.isEmpty()) {
+        var owner = TineOwnership.callerTine();
+        if (owner == null && extension != null) {
+            owner = TineOwnership.ownerOfObject(extension);
+        }
+
+        if (owner == null) {
             var registration = new Registration<>(id, name, extension, type);
             AtlantisPlaceholderProxy.REGISTRATIONS.add(registration);
             registration.registerWith(AtlantisPlaceholderProxy.PROVIDER.get());
@@ -142,7 +154,7 @@ public final class AtlantisPlaceholderProxy {
         var registration = new Registration<>(id, name, bound, type);
         AtlantisPlaceholderProxy.REGISTRATIONS.add(registration);
         registration.registerWith(AtlantisPlaceholderProxy.PROVIDER.get());
-        TineContext.of(owner.get()).record(() -> {
+        TineContext.of(owner).record(() -> {
             bound.release();
             AtlantisPlaceholderProxy.REGISTRATIONS.remove(registration);
         });

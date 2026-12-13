@@ -126,7 +126,7 @@ public final class RuntimeLevels {
      *     {@link RuntimeLevelException}
      */
     public static CompletableFuture<RuntimeLevel> create(RuntimeLevelSpec spec) {
-        var callerTine = TineOwnership.callerTine().orElse(null);
+        var callerTine = TineOwnership.callerTine();
         var owner = spec.owner() != null ? spec.owner() : callerTine != null ? callerTine : Atlantis.ID;
         var tineOwner = spec.owner() != null ? RuntimeLevels.tineWithId(spec.owner()) : callerTine;
         var future = new CompletableFuture<RuntimeLevel>();
@@ -1352,8 +1352,8 @@ public final class RuntimeLevels {
             return;
         }
 
-        var usesTineClasses = tine.equals(TineOwnership.ownerOfObject(generator).orElse(null))
-                || (runtime.spec().source() instanceof LevelSource.GeneratorSupplier supplier && tine.equals(TineOwnership.ownerOfObject(supplier.factory()).orElse(null)));
+        var usesTineClasses = tine.equals(TineOwnership.ownerOfObject(generator))
+                || (runtime.spec().source() instanceof LevelSource.GeneratorSupplier supplier && tine.equals(TineOwnership.ownerOfObject(supplier.factory())));
         if (usesTineClasses) {
             TineRegistries.markRestartRequired(tine, "keeps the runtime level " + runtime.key().location() + ", which uses its classes");
         }
@@ -1421,7 +1421,7 @@ public final class RuntimeLevels {
      * @return the ID if a Tine with it is loaded, otherwise {@code null}
      */
     private static @Nullable String tineWithId(String id) {
-        return Trident.container(id).isPresent() ? id : null;
+        return Trident.container(id) != null ? id : null;
     }
 
     /**

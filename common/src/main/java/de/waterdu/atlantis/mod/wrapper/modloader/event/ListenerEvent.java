@@ -214,7 +214,7 @@ public final class ListenerEvent<Payload extends EventPayload> extends UEvent<Pa
      */
     @Override
     public void listen(Priority priority, Function<Payload, InteractionResult> handler) {
-        var owner = TineOwnership.callerTine().orElse(null);
+        var owner = TineOwnership.callerTine();
         var listener = new Listener<>(priority, handler, owner, new ListenerFailures());
         synchronized (this) {
             this.listeners.add(listener);

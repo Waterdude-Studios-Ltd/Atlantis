@@ -25,7 +25,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -389,26 +388,27 @@ public final class TridentWatcher {
         for (var jar : jars) {
             var tine = TridentWatcher.tineOfJar(jar);
             var exists = Files.isRegularFile(jar);
-            if (tine.isPresent() && exists) {
-                changed.put(tine.get().id(), tine.get());
-                sources.put(tine.get().id(), jar.getFileName().toString());
-            } else if (tine.isPresent()) {
-                var replacement = Trident.findJar(tine.get().id());
-                if (replacement.isPresent()) {
-                    changed.put(tine.get().id(), tine.get());
-                    sources.put(tine.get().id(), jar.getFileName() + " -> " + replacement.get().getFileName());
+            if (tine != null && exists) {
+                changed.put(tine.id(), tine);
+                sources.put(tine.id(), jar.getFileName().toString());
+            } else if (tine != null) {
+                var replacement = Trident.findJar(tine.id());
+                if (replacement != null) {
+                    changed.put(tine.id(), tine);
+                    sources.put(tine.id(), jar.getFileName() + " -> " + replacement.getFileName());
                 } else {
-                    TridentLogger.info("File {} of Tine {} was removed. Run '/atlantis trident unload {}' to remove the Tine.", jar.getFileName(), tine.get().id(), tine.get().id());
+                    TridentLogger.info("File {} of Tine {} was removed. Run '/atlantis trident unload {}' to remove the Tine.", jar.getFileName(), tine.id(), tine.id());
                 }
             } else if (exists && TridentWatcher.isTineJar(jar)) {
-                var loaded = Trident.idOfJar(jar).flatMap(Trident::container);
-                if (loaded.isEmpty()) {
+                var id = Trident.idOfJar(jar);
+                var loaded = id == null ? null : Trident.container(id);
+                if (loaded == null) {
                     TridentWatcher.added(jar);
-                } else if (Trident.rank(folders, jar) > Trident.rank(folders, loaded.get().paths().getFirst())) {
-                    TridentLogger.info("Ignoring {}, because Tine {} loads from {}, which comes first", Trident.describe(jar), loaded.get().id(), Trident.describe(loaded.get().paths().getFirst()));
+                } else if (Trident.rank(folders, jar) > Trident.rank(folders, loaded.paths().getFirst())) {
+                    TridentLogger.info("Ignoring {}, because Tine {} loads from {}, which comes first", Trident.describe(jar), loaded.id(), Trident.describe(loaded.paths().getFirst()));
                 } else {
-                    changed.put(loaded.get().id(), loaded.get());
-                    sources.putIfAbsent(loaded.get().id(), "new file " + jar.getFileName());
+                    changed.put(loaded.id(), loaded);
+                    sources.putIfAbsent(loaded.id(), "new file " + jar.getFileName());
                 }
             }
         }
@@ -417,8 +417,8 @@ public final class TridentWatcher {
 
         if (dev) {
             var tine = TridentWatcher.devTine();
-            if (tine.isPresent()) {
-                TridentWatcher.changed(tine.get(), "dev Tine paths");
+            if (tine != null) {
+                TridentWatcher.changed(tine, "dev Tine paths");
             } else {
                 TridentLogger.info("The dev Tine paths changed, but no loaded Tine loads from them");
             }
@@ -506,19 +506,19 @@ public final class TridentWatcher {
      * Finds the loaded Tine that loads from the jar, by path, or by file name in the same folder.
      *
      * @param jar the path of the jar
-     * @return the Tine, or an empty optional if no loaded Tine loads from the jar
+     * @return the Tine, or {@code null} if no loaded Tine loads from the jar
      */
-    private static Optional<TineContainer> tineOfJar(Path jar) {
+    private static @Nullable TineContainer tineOfJar(Path jar) {
         var name = jar.getFileName().toString();
         for (var tine : Trident.tines()) {
             for (var path : tine.paths()) {
                 var normalized = path.toAbsolutePath().normalize();
                 if (normalized.equals(jar) || (normalized.getFileName().toString().equals(name) && Objects.equals(normalized.getParent(), jar.getParent()))) {
-                    return Optional.of(tine);
+                    return tine;
                 }
             }
         }
-        return Optional.empty();
+        return null;
     }
 
     /**
@@ -535,18 +535,18 @@ public final class TridentWatcher {
     /**
      * Finds the loaded Tine that loads from the paths of the {@value Trident#DEV_PROPERTY} system property.
      *
-     * @return the dev Tine, or an empty optional if no loaded Tine loads from those paths
+     * @return the dev Tine, or {@code null} if no loaded Tine loads from those paths
      */
-    private static Optional<TineContainer> devTine() {
+    private static @Nullable TineContainer devTine() {
         var dev = new HashSet<>(TridentWatcher.devPaths());
         for (var tine : Trident.tines()) {
             for (var path : tine.paths()) {
                 if (dev.contains(path.toAbsolutePath().normalize())) {
-                    return Optional.of(tine);
+                    return tine;
                 }
             }
         }
-        return Optional.empty();
+        return null;
     }
 
     /**

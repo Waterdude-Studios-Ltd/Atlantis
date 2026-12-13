@@ -223,7 +223,7 @@ public final class TridentLogger {
             return cached.text();
         }
 
-        var tineId = TineOwnership.ownerOf(className).orElse(null);
+        var tineId = TineOwnership.ownerOf(className);
         var text = tineId == null ? PREFIX : TridentLogger.prefixOfTine(tineId);
         if (PREFIXES.size() >= CACHE_LIMIT) {
             PREFIXES.clear();
@@ -242,11 +242,9 @@ public final class TridentLogger {
      */
     @VisibleForTesting
     static String prefixOfTine(String tineId) {
-        var name = Trident.container(tineId)
-                .map(container -> container.metadata().name())
-                .filter(value -> !value.isBlank())
-                .orElse(tineId);
-        return PREFIX + "[" + name + "] ";
+        var container = Trident.container(tineId);
+        var name = container == null ? null : container.metadata().name();
+        return PREFIX + "[" + (name == null || name.isBlank() ? tineId : name) + "] ";
     }
 
     /**

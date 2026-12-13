@@ -51,7 +51,7 @@ public final class CommandRegistry {
      * @param registrant the registrant that adds commands to a dispatcher
      */
     public static void register(Consumer<CommandDispatcher<CommandSourceStack>> registrant) {
-        var owner = TineOwnership.callerTine().orElse(null);
+        var owner = TineOwnership.callerTine();
         var entry = new Registrant(owner, registrant, ConcurrentHashMap.newKeySet(), Collections.synchronizedMap(new WeakHashMap<>()));
         REGISTRANTS.add(entry);
 

@@ -327,7 +327,7 @@ public final class AtlantisUI {
      * @return {@code true} if the Tine owns the class of the object
      */
     private static boolean isOwned(String tineId, @Nullable Object object) {
-        return object != null && TineOwnership.ownerOfObject(object).map(tineId::equals).orElse(false);
+        return object != null && tineId.equals(TineOwnership.ownerOfObject(object));
     }
 
     /**

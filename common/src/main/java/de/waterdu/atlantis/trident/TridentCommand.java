@@ -156,12 +156,17 @@ public final class TridentCommand {
                     + ChatFormatting.GRAY + "  generation: " + ChatFormatting.WHITE + tine.generation()
                     + ChatFormatting.GRAY + "  reloadable: " + TridentCommand.flag(metadata.reloadable())
                     + ChatFormatting.GRAY + "  strategy: " + ChatFormatting.WHITE + metadata.reloadStrategy().name().toLowerCase()
-                    + ChatFormatting.GRAY + "  restart required: " + TridentCommand.flag(restart.isPresent())
+                    + ChatFormatting.GRAY + "  restart required: " + TridentCommand.flag(restart != null)
                     + ChatFormatting.GRAY + "  state: " + ChatFormatting.WHITE + TineReloader.state(tine.id()).name().toLowerCase();
             MessageUtils.send(text, source);
-            restart.ifPresent(reason -> MessageUtils.send(ChatFormatting.GRAY + "     " + ChatFormatting.RED + reason, source));
-            TineReloader.lastResult(tine.id()).ifPresent(result -> MessageUtils.send(ChatFormatting.GRAY + "     last change: "
-                    + (result.success() ? ChatFormatting.GREEN : ChatFormatting.RED) + result.messages().getLast(), source));
+            if (restart != null) {
+                MessageUtils.send(ChatFormatting.GRAY + "     " + ChatFormatting.RED + restart, source);
+            }
+
+            var result = TineReloader.lastResult(tine.id());
+            if (result != null) {
+                MessageUtils.send(ChatFormatting.GRAY + "     last change: " + (result.success() ? ChatFormatting.GREEN : ChatFormatting.RED) + result.messages().getLast(), source);
+            }
         }
 
         return tines.size();

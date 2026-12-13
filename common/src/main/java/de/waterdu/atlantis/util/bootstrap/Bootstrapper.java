@@ -111,7 +111,7 @@ public final class Bootstrapper {
             var added = TINE_CLASSES.remove(tineId);
             for (var annotated : ANNOTATED_CLASSES.values()) {
                 var before = annotated.size();
-                annotated.removeIf(entry -> (added != null && added.contains(entry)) || TineOwnership.ownerOf(entry.clazz()).map(tineId::equals).orElse(false));
+                annotated.removeIf(entry -> (added != null && added.contains(entry)) || tineId.equals(TineOwnership.ownerOf(entry.clazz())));
                 removed += before - annotated.size();
             }
 
@@ -134,7 +134,7 @@ public final class Bootstrapper {
             var count = 0;
             for (var annotated : ANNOTATED_CLASSES.values()) {
                 for (var entry : annotated) {
-                    if (added.contains(entry) || TineOwnership.ownerOf(entry.clazz()).map(tineId::equals).orElse(false)) {
+                    if (added.contains(entry) || tineId.equals(TineOwnership.ownerOf(entry.clazz()))) {
                         count++;
                     }
                 }
@@ -247,7 +247,10 @@ public final class Bootstrapper {
                     ANNOTATED_CLASSES.computeIfAbsent(annotation, k -> new ArrayList<>()).add(annotated);
 
                     if (tineClasses.contains(className)) {
-                        TineOwnership.ownerOf(clazz).ifPresent(owner -> TINE_CLASSES.computeIfAbsent(owner, k -> new ArrayList<>()).add(annotated));
+                        var owner = TineOwnership.ownerOf(clazz);
+                        if (owner != null) {
+                            TINE_CLASSES.computeIfAbsent(owner, k -> new ArrayList<>()).add(annotated);
+                        }
                     }
                 }
             }

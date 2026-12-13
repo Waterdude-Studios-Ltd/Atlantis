@@ -307,7 +307,8 @@ final class TineRemapper {
 
         var result = new ArrayList<Path>();
         for (var other : Trident.jars()) {
-            if (Trident.idOfJar(other).filter(depends::contains).isPresent()) {
+            var id = Trident.idOfJar(other);
+            if (id != null && depends.contains(id)) {
                 result.add(other);
             }
         }

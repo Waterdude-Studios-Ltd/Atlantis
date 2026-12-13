@@ -3,11 +3,11 @@ package de.waterdu.atlantis.trident;
 import com.google.common.annotations.VisibleForTesting;
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.mod.Mods;
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
@@ -58,10 +58,10 @@ public final class TineContext {
 
     /**
      * @param tineId the ID of the Tine
-     * @return the live context of the Tine, or an empty optional if the Tine has none
+     * @return the live context of the Tine, or {@code null} if the Tine has none
      */
-    public static Optional<TineContext> find(String tineId) {
-        return Optional.ofNullable(CONTEXTS.get(tineId));
+    public static @Nullable TineContext find(String tineId) {
+        return CONTEXTS.get(tineId);
     }
 
     /**
@@ -69,10 +69,10 @@ public final class TineContext {
      * the context down.
      *
      * @param tineId the ID of the Tine
-     * @return the removed context, or an empty optional if the Tine had none
+     * @return the removed context, or {@code null} if the Tine had none
      */
-    public static Optional<TineContext> detach(String tineId) {
-        return Optional.ofNullable(CONTEXTS.remove(tineId));
+    public static @Nullable TineContext detach(String tineId) {
+        return CONTEXTS.remove(tineId);
     }
 
     /**
@@ -87,11 +87,14 @@ public final class TineContext {
      * Records the undo action in the context of the calling Tine. It does nothing if no Tine makes the call.
      *
      * @param undo the action that undoes the registration
-     * @return the ID of the calling Tine, or an empty optional if no Tine makes the call
+     * @return the ID of the calling Tine, or {@code null} if no Tine makes the call
      */
-    public static Optional<String> recordForCaller(Runnable undo) {
+    public static @Nullable String recordForCaller(Runnable undo) {
         var owner = TineOwnership.callerTine();
-        owner.ifPresent(id -> TineContext.of(id).record(undo));
+        if (owner != null) {
+            TineContext.of(owner).record(undo);
+        }
+
         return owner;
     }
 
@@ -101,11 +104,14 @@ public final class TineContext {
      *
      * @param clazz the class whose owner gets the undo action
      * @param undo the action that undoes the registration
-     * @return the ID of the owning Tine, or an empty optional if no Tine owns the class
+     * @return the ID of the owning Tine, or {@code null} if no Tine owns the class
      */
-    public static Optional<String> recordForOwnerOf(Class<?> clazz, Runnable undo) {
+    public static @Nullable String recordForOwnerOf(Class<?> clazz, Runnable undo) {
         var owner = TineOwnership.ownerOf(clazz);
-        owner.ifPresent(id -> TineContext.of(id).record(undo));
+        if (owner != null) {
+            TineContext.of(owner).record(undo);
+        }
+
         return owner;
     }
 

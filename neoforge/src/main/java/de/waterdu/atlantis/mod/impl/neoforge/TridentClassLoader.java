@@ -20,7 +20,7 @@ import java.util.Enumeration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -54,10 +54,10 @@ public final class TridentClassLoader extends ClassLoader {
     /**
      * Gets the loader that {@link #install} created.
      *
-     * @return the loader, or an empty optional if it is not installed
+     * @return the loader, or {@code null} if it is not installed
      */
-    public static Optional<TridentClassLoader> instance() {
-        return Optional.ofNullable(instance);
+    public static @Nullable TridentClassLoader instance() {
+        return instance;
     }
 
     /**
@@ -174,10 +174,9 @@ public final class TridentClassLoader extends ClassLoader {
         var entry = TineSource.entryName(name);
         for (var source : this.sources.values()) {
             var bytes = source.read(entry);
-            if (bytes.isPresent()) {
-                var origin = source.origin(entry).orElseThrow();
-                var data = bytes.get();
-                return this.defineClass(name, data, 0, data.length, this.domain(origin));
+            if (bytes != null) {
+                var origin = Objects.requireNonNull(source.origin(entry));
+                return this.defineClass(name, bytes, 0, bytes.length, this.domain(origin));
             }
         }
 
@@ -194,8 +193,8 @@ public final class TridentClassLoader extends ClassLoader {
     protected @Nullable URL findResource(String name) {
         for (var source : this.sources.values()) {
             var url = source.url(name);
-            if (url.isPresent()) {
-                return url.get();
+            if (url != null) {
+                return url;
             }
         }
         return null;

@@ -18,6 +18,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
@@ -267,7 +268,7 @@ public final class Permissions {
      * @return {@code true} if the node was added. {@code false} if it is not valid.
      */
     public static boolean declare(String node, PermissionDefault fallback) {
-        return PermissionRegistry.declare(TineOwnership.callerTine().orElse(PermissionRegistry.DECLARED), node, fallback);
+        return PermissionRegistry.declare(Objects.requireNonNullElse(TineOwnership.callerTine(), PermissionRegistry.DECLARED), node, fallback);
     }
 
     /**

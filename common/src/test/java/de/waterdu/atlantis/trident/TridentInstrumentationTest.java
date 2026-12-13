@@ -24,7 +24,7 @@ class TridentInstrumentationTest {
         assertThatCode(TridentInstrumentation::isEnhancedRedefinitionEnabled).doesNotThrowAnyException();
 
         var capabilities = TridentInstrumentation.capabilities();
-        assertThat(TridentInstrumentation.get()).isEmpty();
+        assertThat(TridentInstrumentation.get()).isNull();
         assertThat(capabilities.agent()).isFalse();
         assertThat(capabilities.redefine()).isFalse();
         assertThat(capabilities.retransform()).isFalse();
@@ -52,10 +52,10 @@ class TridentInstrumentationTest {
         var jar = Files.createFile(directory.resolve("atlantis.jar"));
         try {
             var uri = jar.toUri().toString();
-            assertThat(TridentInstrumentation.jarOf(URI.create(uri).toURL())).contains(jar);
-            assertThat(TridentInstrumentation.jarOf(URI.create("jar:" + uri + "!/").toURL())).contains(jar);
-            assertThat(TridentInstrumentation.jarOf(directory.toUri().toURL())).isEmpty();
-            assertThat(TridentInstrumentation.jarOf(Path.of("missing.jar").toUri().toURL())).isEmpty();
+            assertThat(TridentInstrumentation.jarOf(URI.create(uri).toURL())).isEqualTo(jar);
+            assertThat(TridentInstrumentation.jarOf(URI.create("jar:" + uri + "!/").toURL())).isEqualTo(jar);
+            assertThat(TridentInstrumentation.jarOf(directory.toUri().toURL())).isNull();
+            assertThat(TridentInstrumentation.jarOf(Path.of("missing.jar").toUri().toURL())).isNull();
         } finally {
             Files.deleteIfExists(jar);
             Files.deleteIfExists(directory);

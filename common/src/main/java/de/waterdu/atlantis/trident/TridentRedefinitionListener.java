@@ -35,12 +35,12 @@ public final class TridentRedefinitionListener implements ClassFileTransformer {
         }
 
         var instrumentation = TridentInstrumentation.get();
-        if (instrumentation.isEmpty()) {
+        if (instrumentation == null) {
             return false;
         }
 
-        instrumentation.get().addTransformer(INSTANCE, false);
-        installed = instrumentation.get();
+        instrumentation.addTransformer(INSTANCE, false);
+        installed = instrumentation;
 
         return true;
     }
@@ -94,8 +94,8 @@ public final class TridentRedefinitionListener implements ClassFileTransformer {
 
             var name = className.replace('/', '.');
             var owner = TineOwnership.ownerOf(name);
-            if (owner.isPresent()) {
-                consumer.accept(new Redefinition(name, owner.get(), classfileBuffer.clone(),
+            if (owner != null) {
+                consumer.accept(new Redefinition(name, owner, classfileBuffer.clone(),
                         !TridentInstrumentation.isRedefining()));
             }
         } catch (Throwable t) {

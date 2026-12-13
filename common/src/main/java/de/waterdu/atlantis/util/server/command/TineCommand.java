@@ -284,7 +284,11 @@ public abstract class TineCommand {
      * @throws IllegalStateException if no Tine holds the class. Override the method in a command of a mod.
      */
     protected String modId() {
-        return TineOwnership.ownerOf(this.getClass()).orElseThrow(() -> new IllegalStateException(this.getClass().getName() + " is not in a Tine. Override modId()."));
+        var owner = TineOwnership.ownerOf(this.getClass());
+        if (owner == null) {
+            throw new IllegalStateException(this.getClass().getName() + " is not in a Tine. Override modId().");
+        }
+        return owner;
     }
 
     /**
@@ -464,7 +468,7 @@ public abstract class TineCommand {
      * @param dispatcher the dispatcher to register the command with
      */
     private void register(CommandDispatcher<CommandSourceStack> dispatcher) {
-        var owner = TineOwnership.ownerOf(this.getClass()).orElse(null);
+        var owner = TineOwnership.ownerOf(this.getClass());
         for (var name : CommandRegistration.free(dispatcher, CommandRegistration.names(this.name(), this.aliases()), owner)) {
             var root = Commands.literal(name);
             this.build(root);
@@ -511,7 +515,7 @@ public abstract class TineCommand {
             return;
         }
 
-        var owner = TineOwnership.ownerOf(this.getClass()).orElse(null);
+        var owner = TineOwnership.ownerOf(this.getClass());
         if (owner == null) {
             AtlantisLogger.error("Command /" + this.name() + " failed", error);
         } else {

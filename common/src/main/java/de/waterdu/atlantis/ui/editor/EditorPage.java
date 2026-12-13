@@ -338,7 +338,7 @@ public abstract class EditorPage implements Page {
      * @return the ID of the owning Tine, or {@code null}
      */
     private static @Nullable String ownerOf(@Nullable Page parent) {
-        var caller = TineOwnership.callerTine().orElse(null);
+        var caller = TineOwnership.callerTine();
         if (caller != null) {
             return caller;
         }
@@ -347,7 +347,7 @@ public abstract class EditorPage implements Page {
             return editor.ownerTineId();
         }
 
-        return parent == null ? null : TineOwnership.ownerOfObject(parent).orElse(null);
+        return parent == null ? null : TineOwnership.ownerOfObject(parent);
     }
 
     /**

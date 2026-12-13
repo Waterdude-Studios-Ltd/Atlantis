@@ -31,7 +31,6 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
@@ -100,7 +99,11 @@ public final class TineMixinReloader {
             synchronized (access.processor()) {
                 for (var entry : mixins.entrySet()) {
                     var name = TineMixinReloader.binaryName(entry.getKey());
-                    var info = access.findMixin(name).orElseThrow(() -> new IllegalStateException("Mixin " + name + " is not part of a selected mixin config"));
+                    var info = access.findMixin(name);
+                    if (info == null) {
+                        throw new IllegalStateException("Mixin " + name + " is not part of a selected mixin config");
+                    }
+
                     saved.put(info, access.state(info));
                     var node = new ClassNode();
                     new ClassReader(entry.getValue()).accept(node, ClassReader.EXPAND_FRAMES);
@@ -253,7 +256,8 @@ public final class TineMixinReloader {
      * @return the names of the targets, or an empty set if Mixin has not selected the config
      */
     public static Set<String> targetsOf(String config) {
-        return TineMixinReloader.access().findConfig(config).<Set<String>>map(info -> new LinkedHashSet<>(info.getTargets())).orElse(Set.of());
+        var info = TineMixinReloader.access().findConfig(config);
+        return info == null ? Set.of() : new LinkedHashSet<>(info.getTargets());
     }
 
     /**
@@ -265,7 +269,11 @@ public final class TineMixinReloader {
     public static Set<String> mixinsOf(String config) {
         var access = TineMixinReloader.access();
         var result = new LinkedHashSet<String>();
-        access.findConfig(config).ifPresent(info -> access.mixins(info).forEach(mixin -> result.add(mixin.getClassName())));
+        var info = access.findConfig(config);
+        if (info != null) {
+            access.mixins(info).forEach(mixin -> result.add(mixin.getClassName()));
+        }
+
         return result;
     }
 
@@ -273,10 +281,11 @@ public final class TineMixinReloader {
      * Finds the selected mixin config that declares a mixin class.
      *
      * @param mixinClassName the binary name of the mixin class
-     * @return the name of the config, or an empty optional if no selected config declares the class
+     * @return the name of the config, or {@code null} if no selected config declares the class
      */
-    public static Optional<String> configOf(String mixinClassName) {
-        return TineMixinReloader.access().findMixin(TineMixinReloader.binaryName(mixinClassName)).map(info -> info.getConfig().getName());
+    public static @Nullable String configOf(String mixinClassName) {
+        var mixin = TineMixinReloader.access().findMixin(TineMixinReloader.binaryName(mixinClassName));
+        return mixin == null ? null : mixin.getConfig().getName();
     }
 
     /**
@@ -353,7 +362,7 @@ public final class TineMixinReloader {
                 return true;
             }
         }
-        return TineMixinReloader.access().findConfig(name).isPresent();
+        return TineMixinReloader.access().findConfig(name) != null;
     }
 
     /**
@@ -415,7 +424,11 @@ public final class TineMixinReloader {
                 access.setService(loaded, service);
             }
 
-            var selected = access.findConfig(config).orElseThrow(() -> new IllegalStateException("Mixin did not select mixin config " + config + ", see the Mixin errors in the log"));
+            var selected = access.findConfig(config);
+            if (selected == null) {
+                throw new IllegalStateException("Mixin did not select mixin config " + config + ", see the Mixin errors in the log");
+            }
+
             var missing = access.declaredMixins(loaded);
             access.mixins(selected).forEach(mixin -> missing.remove(mixin.getClassName()));
 
@@ -498,7 +511,7 @@ public final class TineMixinReloader {
      */
     private static void removeQuietly(Access access, String config) {
         synchronized (access.processor()) {
-            if (access.findConfig(config).isEmpty()) {
+            if (access.findConfig(config) == null) {
                 return;
             }
 
@@ -606,7 +619,7 @@ public final class TineMixinReloader {
      * @throws IllegalStateException if Mixin knows the config
      */
     private static void requireUnknown(Access access, String config) {
-        if (access.findConfig(config).isPresent()) {
+        if (access.findConfig(config) != null) {
             throw new IllegalStateException("Mixin already has a mixin config named " + config + ", use the name of a new generation");
         }
     }
@@ -720,7 +733,7 @@ public final class TineMixinReloader {
                 return;
             }
 
-            var instrumentation = TridentInstrumentation.get().orElse(null);
+            var instrumentation = TridentInstrumentation.get();
             if (instrumentation == null) {
                 this.undo.run();
                 throw new IllegalStateException("The Atlantis agent is not loaded, " + RESTART_REQUIRED);
@@ -771,7 +784,11 @@ public final class TineMixinReloader {
             var names = new ArrayList<String>(this.targets.size());
             this.targets.keySet().forEach(type -> names.add(type.getName()));
             var bytes = TineMixinReloader.build(names, retransformTarget);
-            var instrumentation = TridentInstrumentation.get().orElseThrow(() -> new IllegalStateException("The Atlantis agent is not loaded, " + RESTART_REQUIRED));
+            var instrumentation = TridentInstrumentation.get();
+            if (instrumentation == null) {
+                throw new IllegalStateException("The Atlantis agent is not loaded, " + RESTART_REQUIRED);
+            }
+
             var definitions = new ArrayList<ClassDefinition>(bytes.size());
             bytes.forEach((type, value) -> definitions.add(new ClassDefinition(type, value)));
 
@@ -1017,28 +1034,28 @@ public final class TineMixinReloader {
          * Finds a selected or pending config by name.
          *
          * @param name the name of the config
-         * @return the config, or an empty optional if there is none
+         * @return the config, or {@code null} if there is none
          */
-        Optional<IMixinConfig> findConfig(String name) {
-            return Optional.ofNullable(this.findConfigObject(name)).map(IMixinConfig.class::cast);
+        @Nullable IMixinConfig findConfig(String name) {
+            return (IMixinConfig) this.findConfigObject(name);
         }
 
         /**
          * Finds a selected mixin by the name of its class.
          *
          * @param className the binary name of the mixin class
-         * @return the mixin, or an empty optional if no selected config declares it
+         * @return the mixin, or {@code null} if no selected config declares it
          */
-        Optional<IMixinInfo> findMixin(String className) {
+        @Nullable IMixinInfo findMixin(String className) {
             for (var config : this.configs()) {
                 for (var mixin : this.mixins(config)) {
                     if (mixin.getClassName().equals(className)) {
-                        return Optional.of(mixin);
+                        return mixin;
                     }
                 }
             }
 
-            return Optional.empty();
+            return null;
         }
 
         /**

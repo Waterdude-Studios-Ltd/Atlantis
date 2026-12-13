@@ -18,7 +18,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Map;
-import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -51,25 +50,25 @@ public final class TridentInstrumentation {
      * Gets the instrumentation of the agent. The agent can be loaded later through {@link #attach(Duration)}, so an
      * empty result is not kept.
      *
-     * @return the instrumentation of the Atlantis agent, or an empty optional if the agent is not loaded
+     * @return the instrumentation of the Atlantis agent, or {@code null} if the agent is not loaded
      */
-    public static Optional<Instrumentation> get() {
+    public static @Nullable Instrumentation get() {
         var instrumentation = cached;
         if (instrumentation != null) {
-            return Optional.of(instrumentation);
+            return instrumentation;
         }
 
         try {
             var agent = ClassLoader.getSystemClassLoader().loadClass(AGENT_CLASS);
             if (agent.getField("instrumentation").get(null) instanceof Instrumentation found) {
                 cached = found;
-                return Optional.of(found);
+                return found;
             }
         } catch (ReflectiveOperationException | LinkageError | SecurityException ignored) {
-            return Optional.empty();
+            return null;
         }
 
-        return Optional.empty();
+        return null;
     }
 
     /**
@@ -78,10 +77,11 @@ public final class TridentInstrumentation {
     public static Capabilities capabilities() {
         var instrumentation = TridentInstrumentation.get();
         return new Capabilities(
-                instrumentation.isPresent(),
-                instrumentation.map(Instrumentation::isRedefineClassesSupported).orElse(false),
-                instrumentation.map(Instrumentation::isRetransformClassesSupported).orElse(false),
-                TridentInstrumentation.isEnhancedRedefinitionEnabled());
+                instrumentation != null,
+                instrumentation != null && instrumentation.isRedefineClassesSupported(),
+                instrumentation != null && instrumentation.isRetransformClassesSupported(),
+                TridentInstrumentation.isEnhancedRedefinitionEnabled()
+        );
     }
 
     /**
@@ -120,12 +120,11 @@ public final class TridentInstrumentation {
         }
 
         var instrumentation = TridentInstrumentation.get();
-        if (instrumentation.isEmpty()) {
+        if (instrumentation == null) {
             return Result.failure("The Atlantis agent is not loaded", null);
         }
 
-        var inst = instrumentation.get();
-        if (!inst.isRedefineClassesSupported()) {
+        if (!instrumentation.isRedefineClassesSupported()) {
             return Result.failure("The JVM cannot redefine classes", null);
         }
 
@@ -134,7 +133,7 @@ public final class TridentInstrumentation {
                 .toArray(ClassDefinition[]::new);
         REDEFINING.set(true);
         try {
-            inst.redefineClasses(array);
+            instrumentation.redefineClasses(array);
             return Result.success("Redefined " + array.length + " class(es)");
         } catch (Exception | LinkageError e) {
             return Result.failure("Could not redefine " + array.length + " class(es): " + e, e);
@@ -146,18 +145,18 @@ public final class TridentInstrumentation {
     /**
      * Finds the jar that holds Atlantis' classes, which is also the agent jar.
      *
-     * @return the path of Atlantis' jar, or an empty optional if Atlantis does not run from a plain jar file, such as
-     *     in a development environment
+     * @return the path of Atlantis' jar, or {@code null} if Atlantis does not run from a plain jar file, such as in a
+     *     development environment
      */
-    public static Optional<Path> ownJar() {
+    public static @Nullable Path ownJar() {
         try {
             var source = TridentInstrumentation.class.getProtectionDomain().getCodeSource();
             if (source == null || source.getLocation() == null) {
-                return Optional.empty();
+                return null;
             }
             return TridentInstrumentation.jarOf(source.getLocation());
         } catch (SecurityException e) {
-            return Optional.empty();
+            return null;
         }
     }
 
@@ -166,9 +165,9 @@ public final class TridentInstrumentation {
      * NeoForge's {@code union:} locations.
      *
      * @param location the code source location
-     * @return the path of the jar file, or an empty optional if the location is not a jar file
+     * @return the path of the jar file, or {@code null} if the location is not a jar file
      */
-    static Optional<Path> jarOf(URL location) {
+    static @Nullable Path jarOf(URL location) {
         var text = location.toString();
         if (text.startsWith("jar:")) {
             text = text.substring(4);
@@ -186,14 +185,14 @@ public final class TridentInstrumentation {
         }
 
         if (!text.startsWith("file:")) {
-            return Optional.empty();
+            return null;
         }
 
         try {
             var path = Path.of(new URI(text));
-            return Files.isRegularFile(path) && path.toString().endsWith(".jar") ? Optional.of(path) : Optional.empty();
+            return Files.isRegularFile(path) && path.toString().endsWith(".jar") ? path : null;
         } catch (URISyntaxException | IllegalArgumentException | SecurityException e) {
-            return Optional.empty();
+            return null;
         }
     }
 
@@ -205,16 +204,16 @@ public final class TridentInstrumentation {
      * @see #attach(Path, Duration)
      */
     public static Result attach(Duration timeout) {
-        if (TridentInstrumentation.get().isPresent()) {
+        if (TridentInstrumentation.get() != null) {
             return Result.success("The Atlantis agent is already loaded");
         }
 
         var jar = TridentInstrumentation.ownJar();
-        if (jar.isEmpty()) {
+        if (jar == null) {
             return Result.failure("Could not find Atlantis' jar file. Launch with -javaagent instead", null);
         }
 
-        return TridentInstrumentation.attach(jar.get(), timeout);
+        return TridentInstrumentation.attach(jar, timeout);
     }
 
     /**
@@ -227,7 +226,7 @@ public final class TridentInstrumentation {
      * @return the result of the attach
      */
     public static Result attach(Path agentJar, Duration timeout) {
-        if (TridentInstrumentation.get().isPresent()) {
+        if (TridentInstrumentation.get() != null) {
             return Result.success("The Atlantis agent is already loaded");
         }
 
@@ -261,7 +260,7 @@ public final class TridentInstrumentation {
             return Result.failure("Interrupted while waiting for the attach process", e);
         }
 
-        return TridentInstrumentation.get().isPresent()
+        return TridentInstrumentation.get() != null
                 ? Result.success("Loaded the Atlantis agent through a dynamic attach")
                 : Result.failure("The attach process finished, but the agent is not visible from the system class loader", null);
     }

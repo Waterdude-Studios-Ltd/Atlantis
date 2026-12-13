@@ -95,7 +95,7 @@ public class TineReloaderTest {
         assertThat(CALLS).containsExactly("a.barb", "a.unbarb", "a.barb", "a.restore:a.state");
         assertThat(ListenerEvent.countAllOwnedBy("a")).isEqualTo(1);
         assertThat(TineReloader.state("a")).isEqualTo(TineReloader.State.LOADED);
-        assertThat(TineReloader.lastResult("a")).contains(result);
+        assertThat(TineReloader.lastResult("a")).isEqualTo(result);
     }
 
     /**
@@ -195,7 +195,7 @@ public class TineReloaderTest {
             var loaded = TineReloader.load(jar).get(30, TimeUnit.SECONDS);
             assertThat(loaded.success()).as(String.join("\n", loaded.messages())).isTrue();
             assertThat(CALLS).containsExactly("b.unbarb", "b.barb");
-            assertThat(Trident.container("b")).hasValueSatisfying(container -> assertThat(container.generation()).isEqualTo(2));
+            assertThat(Trident.container("b")).isNotNull().satisfies(container -> assertThat(container.generation()).isEqualTo(2));
             assertThat(ListenerEvent.countAllOwnedBy("b")).isEqualTo(1);
         } finally {
             System.clearProperty("atlantis.trident.hotswap.enabled");
@@ -281,12 +281,12 @@ public class TineReloaderTest {
 
         System.setProperty("atlantis.trident.hotswap.enabled", "true");
         try {
-            assertThat(Trident.container("a")).hasValueSatisfying(container -> assertThat(container.paths()).containsExactly(jar));
+            assertThat(Trident.container("a")).isNotNull().satisfies(container -> assertThat(container.paths()).containsExactly(jar));
 
             var result = TineReloader.hotswap("a").get(30, TimeUnit.SECONDS);
 
             assertThat(result.success()).as(String.join("\n", result.messages())).isTrue();
-            assertThat(Trident.container("a")).hasValueSatisfying(container -> assertThat(container.paths()).containsExactly(tine));
+            assertThat(Trident.container("a")).isNotNull().satisfies(container -> assertThat(container.paths()).containsExactly(tine));
         } finally {
             System.clearProperty("atlantis.trident.hotswap.enabled");
         }

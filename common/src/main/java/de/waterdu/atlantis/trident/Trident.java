@@ -40,7 +40,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.UUID;
@@ -158,17 +157,17 @@ public final class Trident {
      * Finds the loaded Tine with the ID.
      *
      * @param id the ID of the Tine
-     * @return the container of the current generation of the Tine, or an empty optional if it is not loaded
+     * @return the container of the current generation of the Tine, or {@code null} if it is not loaded
      */
-    public static Optional<TineContainer> container(String id) {
-        return Optional.ofNullable(tines.get(id));
+    public static @Nullable TineContainer container(String id) {
+        return tines.get(id);
     }
 
     /**
-     * @return the host that Trident used for discovery, or an empty optional before discovery
+     * @return the host that Trident used for discovery, or {@code null} before discovery
      */
-    public static Optional<TridentHost> host() {
-        return Optional.ofNullable(host);
+    public static @Nullable TridentHost host() {
+        return host;
     }
 
     /**
@@ -273,23 +272,23 @@ public final class Trident {
      * is its next generation, and it keeps the current generation as its previous one.
      *
      * @param paths the jar, or the directories of a dev Tine
-     * @return the container of the Tine, or an empty optional if the paths are not a valid Tine. The cause is logged.
+     * @return the container of the Tine, or {@code null} if the paths are not a valid Tine. The cause is logged.
      * @throws IllegalStateException if Trident has not discovered Tines yet
      */
-    public static Optional<TineContainer> scanTine(List<Path> paths) {
+    public static @Nullable TineContainer scanTine(List<Path> paths) {
         var host = Trident.requireHost();
         var container = Trident.scan(host, paths, annotations);
         if (container == null) {
-            return Optional.empty();
+            return null;
         }
 
         var current = tines.get(container.id());
         if (current == null) {
-            return Optional.of(container);
+            return container;
         }
 
         var source = container.source().withGeneration(current.generation() + 1, current.source());
-        return Optional.of(new TineContainer(container.metadata(), container.paths(), container.mainClass(), source, container.classNames(), container.classes()));
+        return new TineContainer(container.metadata(), container.paths(), container.mainClass(), source, container.classNames(), container.classes());
     }
 
     /**
@@ -458,20 +457,20 @@ public final class Trident {
      * defined. This does not tear the Tine down.
      *
      * @param id the ID of the Tine
-     * @return the removed container, or an empty optional if the Tine was not loaded
+     * @return the removed container, or {@code null} if the Tine was not loaded
      */
-    public static Optional<TineContainer> remove(String id) {
+    public static @Nullable TineContainer remove(String id) {
         synchronized (LOCK) {
             var current = tines.get(id);
             if (current == null) {
-                return Optional.empty();
+                return null;
             }
 
             var updated = new LinkedHashMap<>(tines);
             updated.remove(id);
             tines = Collections.unmodifiableMap(updated);
             TineOwnership.unregister(id);
-            return Optional.of(current);
+            return current;
         }
     }
 
@@ -507,7 +506,11 @@ public final class Trident {
         Trident.openLiveSession(loader.configDir());
         var sources = new ArrayList<List<Path>>();
         Trident.select(Trident.filesByRank(folders), true).forEach(file -> sources.add(List.of(file)));
-        Trident.devTine().ifPresent(sources::add);
+        var devTine = Trident.devTine();
+        if (devTine != null) {
+            sources.add(devTine);
+        }
+
         var candidates = Trident.read(loader, sources, annotations);
         var ordered = Trident.resolve(loader, candidates);
         if (ordered.isEmpty()) {
@@ -553,7 +556,11 @@ public final class Trident {
         TridentLogger.info("Loading {} Tine(s)", tines.size());
 
         for (var tine : tines.values()) {
-            tine.source().read(PermissionRegistry.MANIFEST).ifPresent(manifest -> PermissionRegistry.load(tine.id(), manifest, classLoader));
+            var manifest = tine.source().read(PermissionRegistry.MANIFEST);
+            if (manifest != null) {
+                PermissionRegistry.load(tine.id(), manifest, classLoader);
+            }
+
             var mainClass = tine.mainClass();
             if (mainClass == null) {
                 continue;
@@ -580,7 +587,8 @@ public final class Trident {
      * @return the bytes of each resource, by name, or an empty map if the Tine is not loaded
      */
     public static Map<String, byte[]> resources(String id, String prefix) {
-        return Trident.container(id).map(container -> container.source().snapshot().entriesUnder(prefix)).orElse(Map.of());
+        var container = Trident.container(id);
+        return container == null ? Map.of() : container.source().snapshot().entriesUnder(prefix);
     }
 
     /**
@@ -589,24 +597,24 @@ public final class Trident {
      * first rank that has a file with the ID. This is the file that discovery loads for the ID.
      *
      * @param id the ID of the Tine
-     * @return the file, or an empty optional if no file has the ID, or if the first rank with the ID has more than one
-     *     such file
+     * @return the file, or {@code null} if no file has the ID, or if the first rank with the ID has more than one such
+     *     file
      */
-    public static Optional<Path> findJar(String id) {
+    public static @Nullable Path findJar(String id) {
         for (var rank : Trident.filesByRank(Trident.folders(Trident.requireHost()))) {
             var found = new ArrayList<Path>();
             for (var file : rank) {
-                if (Trident.idOfJar(file).filter(id::equals).isPresent()) {
+                if (id.equals(Trident.idOfJar(file))) {
                     found.add(file);
                 }
             }
 
             if (!found.isEmpty()) {
-                return found.size() == 1 ? Optional.of(found.getFirst()) : Optional.empty();
+                return found.size() == 1 ? found.getFirst() : null;
             }
         }
 
-        return Optional.empty();
+        return null;
     }
 
     /**
@@ -803,7 +811,7 @@ public final class Trident {
         for (var rank : ranks) {
             var found = new HashMap<String, Path>();
             for (var file : rank) {
-                var id = compare ? Trident.idOfJar(file).orElse(null) : null;
+                var id = compare ? Trident.idOfJar(file) : null;
                 var winner = id == null ? null : winners.get(id);
                 if (winner != null) {
                     if (log) {
@@ -848,21 +856,21 @@ public final class Trident {
      * Reads the ID from the {@code tine.json} of a jar, without scanning or loading it.
      *
      * @param jar the jar
-     * @return the ID, or an empty optional if the jar has no valid {@code tine.json}
+     * @return the ID, or {@code null} if the jar has no valid {@code tine.json}
      */
-    public static Optional<String> idOfJar(Path jar) {
+    public static @Nullable String idOfJar(Path jar) {
         try (var zip = new ZipFile(jar.toFile())) {
             var entry = zip.getEntry(TineMetadata.FILE_NAME);
             if (entry == null) {
-                return Optional.empty();
+                return null;
             }
 
             try (var input = zip.getInputStream(entry)) {
-                return Optional.of(TineMetadata.parse(new String(input.readAllBytes(), StandardCharsets.UTF_8)).id());
+                return TineMetadata.parse(new String(input.readAllBytes(), StandardCharsets.UTF_8)).id();
             }
         } catch (IOException | RuntimeException e) {
             TridentLogger.debug("Failed to read the ID of {}: {}", jar.getFileName(), e.toString());
-            return Optional.empty();
+            return null;
         }
     }
 
@@ -890,12 +898,12 @@ public final class Trident {
      * Gets the paths of the dev Tine from the {@value #DEV_PROPERTY} system property. Paths that do not exist are
      * left out.
      *
-     * @return the paths, or an empty optional if the property is not set or no path exists
+     * @return the paths, or {@code null} if the property is not set or no path exists
      */
-    private static Optional<List<Path>> devTine() {
+    private static @Nullable List<Path> devTine() {
         var property = System.getProperty(DEV_PROPERTY);
         if (property == null || property.isBlank()) {
-            return Optional.empty();
+            return null;
         }
 
         var paths = Arrays.stream(property.split(Pattern.quote(File.pathSeparator)))
@@ -903,7 +911,7 @@ public final class Trident {
                 .map(Path::of)
                 .filter(Files::exists)
                 .toList();
-        return paths.isEmpty() ? Optional.empty() : Optional.of(paths);
+        return paths.isEmpty() ? null : paths;
     }
 
     /**
@@ -1265,7 +1273,7 @@ public final class Trident {
      * @return the host that Trident used for discovery
      * @throws IllegalStateException if Trident has not discovered Tines yet
      */
-    private static TridentHost requireHost() {
+    static TridentHost requireHost() {
         var current = host;
         if (current == null) {
             throw new IllegalStateException("Trident has not discovered Tines yet");

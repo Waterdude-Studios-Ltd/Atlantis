@@ -132,8 +132,8 @@ class ListenerEventTest {
     void registryInjectListenerMarksRestartRequired() {
         TineOwnership.runAs("tine_r", () -> ListenerEvent.of(UEvent.REGISTRY_INJECT).listen(__ -> InteractionResult.PASS));
 
-        assertThat(TineRegistries.restartRequiredReason("tine_r")).isPresent();
-        assertThat(TineRegistries.restartRequiredReason("tine_other")).isEmpty();
+        assertThat(TineRegistries.restartRequiredReason("tine_r")).isNotNull();
+        assertThat(TineRegistries.restartRequiredReason("tine_other")).isNull();
         ListenerEvent.unlistenAll("tine_r");
     }
 

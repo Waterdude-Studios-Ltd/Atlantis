@@ -206,7 +206,7 @@ public final class ChatPrompt {
      */
     public void ask(ServerPlayer player, Consumer<String> onAnswer, Consumer<EndReason> onEnd) {
         var reference = PlayerReference.get(player);
-        this.ask(player.getUUID(), message -> MessageUtils.send(message, reference), TineOwnership.callerTine().orElse(null), onAnswer, onEnd);
+        this.ask(player.getUUID(), message -> MessageUtils.send(message, reference), TineOwnership.callerTine(), onAnswer, onEnd);
     }
 
     /**
@@ -219,7 +219,7 @@ public final class ChatPrompt {
      */
     public static void askAll(ServerPlayer player, List<ChatPrompt> prompts, Consumer<List<String>> onAnswers, Consumer<EndReason> onEnd) {
         var reference = PlayerReference.get(player);
-        ChatPrompt.askFrom(player.getUUID(), message -> MessageUtils.send(message, reference), TineOwnership.callerTine().orElse(null), List.copyOf(prompts), new ArrayList<>(), onAnswers, onEnd);
+        ChatPrompt.askFrom(player.getUUID(), message -> MessageUtils.send(message, reference), TineOwnership.callerTine(), List.copyOf(prompts), new ArrayList<>(), onAnswers, onEnd);
     }
 
     /**

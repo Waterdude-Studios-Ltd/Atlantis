@@ -159,7 +159,11 @@ public final class OccasionManager {
     static Occasion add(Occasion occasion) {
         OCCASIONS.add(occasion);
         UUID_MAP.put(occasion.uuid(), occasion);
-        TineOwnership.callerTine().ifPresent(tine -> TineContext.of(tine).record(() -> OccasionManager.discard(occasion)));
+
+        var tine = TineOwnership.callerTine();
+        if (tine != null) {
+            TineContext.of(tine).record(() -> OccasionManager.discard(occasion));
+        }
 
         return occasion;
     }
