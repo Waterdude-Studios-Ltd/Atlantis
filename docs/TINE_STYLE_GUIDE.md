@@ -995,9 +995,10 @@ kit are. Pages and messages for players use lang text (see [§7](#7-text)).
   one red line. Do the same in your own buttons: refuse with one line, not with no reaction.
 - For a page of your own that looks the same, extend `EditorPage` and implement `addPageButtons(...)`. It gets the
   title, "Go Back" on the navigation bar, gates, the outside click and `refresh(player)`; `navigation()` gives the
-  places of its actions and page buttons. Override `showsInventory()` only for a page where the player uses the items
-  of their inventory: its navigation is then in its last chest row. A kit page belongs to the Tine that makes it, so
-  Atlantis closes it at teardown.
+  places of its actions and page buttons. Override `rows()` (the default is 3) to give it only the rows its content
+  needs, as the kit pages do: a single value in the middle of one row, at slot 4, with its controls on both sides.
+  Override `showsInventory()` only for a page where the player uses the items of their inventory: its navigation is
+  then in its last chest row. A kit page belongs to the Tine that makes it, so Atlantis closes it at teardown.
 - **Test each page** in a unit test with `TineTesting.buttons(page, TineTesting.operator())` (see
   [Pages in unit tests](#14-testing)). A binding finds its field when the page builds, so a wrong field name fails
   there. `TineTesting.fieldCounts(page, TineTesting.operator())` gives the number of settings of the page and of each
