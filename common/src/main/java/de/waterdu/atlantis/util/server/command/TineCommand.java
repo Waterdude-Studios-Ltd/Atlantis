@@ -439,7 +439,6 @@ public abstract class TineCommand {
         if (description == null) {
             return TextUtils.format(lang.helpLine, command, Placeholders.USAGE.with(usage));
         }
-
         return TextUtils.format(lang.helpLineWithDescription, command, Placeholders.USAGE.with(usage), Placeholders.DESCRIPTION.with(TextUtils.asText(description)));
     }
 

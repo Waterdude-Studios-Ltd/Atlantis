@@ -617,7 +617,6 @@ public class AtlantisCommand {
         if (names.isEmpty()) {
             return AtlantisCommand.prefixed(messages.waterJoined);
         }
-
         return AtlantisCommand.prefixed(TextUtils.format(messages.waterJoinedWithMods, Placeholders.MODS.with(AtlantisCommand.joinModNames(names))));
     }
 
