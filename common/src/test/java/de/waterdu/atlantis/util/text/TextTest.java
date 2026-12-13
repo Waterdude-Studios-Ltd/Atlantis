@@ -146,13 +146,16 @@ class TextTest {
     }
 
     /**
-     * Checks that {@code format} replaces numbered placeholders such as {@code %1} and {@code %10} with the matching
-     * argument.
+     * Checks that {@code format} fills named placeholders such as {@code %player%}, and leaves a numbered {@code %1}
+     * as text.
      */
     @Test
     void format() {
-        assertThat(Text.of("%1 has %2 points, %10 total").format("Steve", 5, 1, 2, 3, 4, 5, 6, 7, 8).get())
-                .isEqualTo("Steve has 5 points, 8 total");
+        var player = Placeholder.of("player");
+        var points = Placeholder.of("points");
+
+        assertThat(Text.of("%player% has %points% points, %1 total").format(player.with("Steve"), points.with(5)).get())
+                .isEqualTo("Steve has 5 points, %1 total");
     }
 
     /**

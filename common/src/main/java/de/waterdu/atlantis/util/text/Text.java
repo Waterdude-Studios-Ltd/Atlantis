@@ -376,14 +376,6 @@ public class Text implements Serializable, Comparable<Text>, CharSequence, Compo
     }
 
     /**
-     * @return a new {@link Text} with {@code %1}, {@code %2} and so on replaced
-     * @see TextUtils#format(String, Object...)
-     */
-    public Text format(Object... args) {
-        return TextUtils.format(this.value, args);
-    }
-
-    /**
      * @see TextUtils#asTextWithPlaceholders(Object, Object...)
      */
     public Text formatPlaceholders(Object... contexts) {

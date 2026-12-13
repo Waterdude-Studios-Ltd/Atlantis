@@ -31,10 +31,6 @@ import java.util.regex.Pattern;
 public final class TextUtils {
 
     /**
-     * Prefix of the numbered placeholders that {@link #format(String, Object...)} replaces, for example {@code %1}.
-     */
-    public static final String PLACEHOLDER_CHAR = "%";
-    /**
      * Color code prefix that {@link #colorize(String)} accepts and converts to {@link #TRUE_COLOR_CHAR}.
      */
     public static final String COLOR_CHAR = "&";
@@ -118,78 +114,6 @@ public final class TextUtils {
         }
 
         return Text.of(Placeholder.fill(in, texts));
-    }
-
-    /**
-     * Replaces {@code %1}, {@code %2} and so on with the matching argument.
-     *
-     * @param in the text that contains the placeholders
-     * @param args the values for each placeholder, starting at {@code %1}. Components lose their styling.
-     * @return a new {@link Text}
-     */
-    public static Text format(Text in, Object... args) {
-        return TextUtils.format(in.get(), args);
-    }
-
-    /**
-     * Replaces {@code %1}, {@code %2} and so on with the matching argument, in one pass from left to right. A value
-     * that holds a placeholder is not changed again, so player text cannot pull in other arguments. A placeholder
-     * number is read with as many digits as give an argument, so {@code %10} is argument 10 if there are 10 arguments,
-     * and argument 1 followed by {@code 0} if not. Color codes in the values still apply; pass player text through
-     * {@link #escape(String)} first.
-     *
-     * @param in the text that contains the placeholders
-     * @param args the values for each placeholder, starting at {@code %1}. Components lose their styling.
-     * @return a new {@link Text}
-     */
-    public static Text format(String in, Object... args) {
-        if (args.length == 0) {
-            return Text.of(in);
-        }
-
-        var out = new StringBuilder(in.length());
-        var i = 0;
-        while (i < in.length()) {
-            var c = in.charAt(i);
-            if (c == '%') {
-                var digits = i + 1;
-                while (digits < in.length() && Character.isDigit(in.charAt(digits))) {
-                    digits++;
-                }
-
-                var used = TextUtils.argumentEnd(in, i + 1, digits, args.length);
-                if (used > i + 1) {
-                    var arg = args[Integer.parseInt(in.substring(i + 1, used)) - 1];
-                    out.append(arg instanceof Component component ? component.getString() : String.valueOf(arg));
-                    i = used;
-                    continue;
-                }
-            }
-
-            out.append(c);
-            i++;
-        }
-
-        return Text.of(out.toString());
-    }
-
-    /**
-     * Finds the longest run of digits from {@code start} that is the number of an argument.
-     *
-     * @param in the text
-     * @param start the index of the first digit
-     * @param end the index after the last digit
-     * @param count the number of arguments
-     * @return the index after the digits of the argument number, or {@code start} if no run is a valid number
-     */
-    private static int argumentEnd(String in, int start, int end, int count) {
-        for (var stop = Math.min(end, start + 9); stop > start; stop--) {
-            var number = Integer.parseInt(in.substring(start, stop));
-            if (number >= 1 && number <= count) {
-                return stop;
-            }
-        }
-        return start;
     }
 
     /**

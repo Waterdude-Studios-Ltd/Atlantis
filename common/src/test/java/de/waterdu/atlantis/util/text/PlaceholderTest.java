@@ -1,10 +1,19 @@
 package de.waterdu.atlantis.util.text;
 
+import de.waterdu.atlantis.file.AtlantisConfigProxy;
+import de.waterdu.atlantis.file.Config;
+import de.waterdu.atlantis.file.Message;
+import de.waterdu.atlantis.ui.api.Layout;
+import de.waterdu.atlantis.util.server.Command;
+import de.waterdu.atlantis.util.server.ServerUtils;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.lang.reflect.Modifier;
+import java.util.Arrays;
 import java.util.Map;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -114,6 +123,24 @@ class PlaceholderTest {
     void namesListsThePlaceholdersOfAText() {
         assertThat(Placeholder.names("%venue% %player% %venue% %1 %p %Player% 100%")).containsExactly("venue", "player");
         assertThat(Placeholder.names("no placeholders")).isEmpty();
+    }
+
+    /**
+     * Checks that no entry point that fills a text takes numbered arguments as {@code Object...}, so a call that
+     * passes a plain value does not compile, and that each takes {@link Placeholder.Value} values.
+     *
+     * @param type the class of the entry points
+     */
+    @ParameterizedTest
+    @ValueSource(classes = {TextUtils.class, Text.class, Message.class, Config.class, AtlantisConfigProxy.Impl.class, Layout.class, ServerUtils.class, Command.Executable.class, Command.CommandContext.class})
+    void noEntryPointTakesNumberedArguments(Class<?> type) {
+        var names = Set.of("format", "formatPositive", "formatNeutral", "formatNegative", "get", "title", "buttonAt", "makeSimplePage", "openSimplePage", "performCommand", "execute", "executeUnsafe", "placeholders");
+        var methods = Arrays.stream(type.getDeclaredMethods())
+                .filter(method -> Modifier.isPublic(method.getModifiers()) && names.contains(method.getName()))
+                .toList();
+
+        assertThat(methods).isNotEmpty();
+        assertThat(methods).noneMatch(method -> Arrays.asList(method.getParameterTypes()).contains(Object[].class));
     }
 
     /**

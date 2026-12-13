@@ -272,27 +272,6 @@ class TextUtilsTest {
     }
 
     /**
-     * Checks that {@link TextUtils#format} replaces numbered placeholders, including repeated and two-digit ones.
-     */
-    @Test
-    void format() {
-        assertThat(TextUtils.format("%1 %2 %1", "a", Component.literal("b")).get()).isEqualTo("a b a");
-        assertThat(TextUtils.format(Text.of("%1 of %11"), 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11).get()).isEqualTo("1 of 11");
-        assertThat(TextUtils.format("no placeholders").get()).isEqualTo("no placeholders");
-    }
-
-    /**
-     * Checks that {@link TextUtils#format} does not replace placeholders inside the values of arguments, and reads
-     * only as many digits as give an argument.
-     */
-    @Test
-    void formatDoesNotReplaceInsideValues() {
-        assertThat(TextUtils.format("%1: %2", "Bob", "%1").get()).isEqualTo("Bob: %1");
-        assertThat(TextUtils.format("%10%", "a").get()).isEqualTo("a0%");
-        assertThat(TextUtils.format("%3 %0", "a").get()).isEqualTo("%3 %0");
-    }
-
-    /**
      * Checks that {@link TextUtils#combine} joins strings, components and other objects with no separator.
      */
     @Test
