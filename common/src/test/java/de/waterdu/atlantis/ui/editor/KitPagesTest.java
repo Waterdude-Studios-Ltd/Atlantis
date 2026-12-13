@@ -7,6 +7,7 @@ import de.waterdu.atlantis.ui.api.ChatPrompt;
 import de.waterdu.atlantis.ui.api.Navigation;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.util.text.TextUtils;
+import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.Items;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -207,6 +208,27 @@ class KitPagesTest {
     }
 
     /**
+     * Checks that a color page has two rows of eight colors around an empty middle column, with each light color tag
+     * below its dark one, for color tags and for dye colors.
+     */
+    @Test
+    void aColorPageHasTwoRowsOfEightColors() {
+        var values = new Values();
+        values.text = "<gold>";
+        var tags = new ColorPage("Color", Binding.field(values, "text", () -> {}), null);
+        var dyes = new ColorPage("Dye", Binding.field(values, "dye", () -> {}), null);
+        var slots = List.of(0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17);
+
+        assertThat(tags.options(TineTesting.operator()).rows()).isEqualTo(2);
+        assertThat(KitPagesTest.chest(tags)).extracting(Button::index).containsExactlyElementsOf(slots);
+        assertThat(KitPagesTest.chest(dyes)).extracting(Button::index).containsExactlyElementsOf(slots);
+        assertThat(KitPagesTest.name(KitPagesTest.at(KitPagesTest.chest(tags), 1))).isEqualTo("Dark Blue");
+        assertThat(KitPagesTest.name(KitPagesTest.at(KitPagesTest.chest(tags), 10))).isEqualTo("Blue");
+        assertThat(KitPagesTest.chest(tags)).filteredOn(Button::hasEffect).extracting(Button::index).containsExactly(7);
+        assertThat(KitPagesTest.chest(dyes)).filteredOn(Button::hasEffect).extracting(Button::index).containsExactly(16);
+    }
+
+    /**
      * Gets the buttons of a page in its chest rows, by index.
      *
      * @param page the page
@@ -258,6 +280,7 @@ class KitPagesTest {
 
         int slot = -1;
         String text = "";
+        DyeColor dye = DyeColor.RED;
         List<String> names = new ArrayList<>(List.of("a", "b"));
     }
 }

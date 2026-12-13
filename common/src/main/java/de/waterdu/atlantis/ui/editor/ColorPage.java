@@ -15,11 +15,16 @@ import java.util.Locale;
  * Picks a color. For a {@link String} value it shows the 16 named color tags of {@link Colors} as wool, and for a
  * {@link DyeColor} value the 16 dye colors as glass panes. The current color glows. A click sets the color and saves.
  *
+ * <p>The page has two rows of eight colors, four on each side of the middle column, so that each light color tag is
+ * below its dark color tag.
+ *
  * <pre>{@code
  * AtlantisUI.open(player, new ColorPage("Gym Color", gym.field("color"), this));
  * }</pre>
  */
 public final class ColorPage extends EditorPage {
+
+    private static final int COLORS_PER_ROW = 8;
 
     private final Binding<Object> binding;
 
@@ -53,7 +58,17 @@ public final class ColorPage extends EditorPage {
     }
 
     /**
-     * Adds a button for each color in slots 0 to 15.
+     * Gets the number of rows: 2.
+     *
+     * @return 2
+     */
+    @Override
+    protected int rows() {
+        return 2;
+    }
+
+    /**
+     * Adds a button for each color, in the slots of {@link #slot(int)}.
      *
      * @param player the player who views the page
      * @param buttons the collector that receives the buttons
@@ -65,7 +80,7 @@ public final class ColorPage extends EditorPage {
         for (var i = 0; i < colors.size(); i++) {
             var color = colors.get(i);
             buttons.collect(ColorPage.button(color, ColorPage.matches(color, current))
-                    .index(i)
+                    .index(ColorPage.slot(i))
                     .sync()
                     .onClick(click -> {
                         this.binding.set(color);
@@ -73,6 +88,17 @@ public final class ColorPage extends EditorPage {
                     })
             );
         }
+    }
+
+    /**
+     * Gets the slot of a color: eight colors in each row, four on each side of the empty middle column.
+     *
+     * @param position the position of the color in its list, from 0 to 15
+     * @return the slot, from 0 to 3 and 5 to 8 in the first row, and from 9 to 12 and 14 to 17 in the second row
+     */
+    static int slot(int position) {
+        var column = position % COLORS_PER_ROW;
+        return position / COLORS_PER_ROW * 9 + (column < COLORS_PER_ROW / 2 ? column : column + 1);
     }
 
     /**
