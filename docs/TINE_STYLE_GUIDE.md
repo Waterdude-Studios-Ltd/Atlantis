@@ -652,8 +652,65 @@ one check misses the other.
 ## 6. UI pages
 
 A page implements `Page`. `options(player)` gives the `PageOptions`
-(`PageOptions.builder().title(...).rows(...).inventoryHidden(...)`), and `addButtons(player, buttons)` collects the
+(`PageOptions.builder().title(...).rows(...).inventoryNavigation()`), and `addButtons(player, buttons)` collects the
 buttons with `buttons.collect(...)`. `AtlantisUI.currentContainer(player)` returns the open container, or `null`.
+
+### Navigation
+
+The chest rows of a page hold its content. How the player moves, and the actions of the page, go in the inventory
+section below the chest, in the same places on every page, whatever the number of rows. Hide the inventory with
+`PageOptions.builder().inventoryNavigation()`, and get each place from `de.waterdu.atlantis.ui.api.Navigation`. Do not
+count slots.
+
+```
+chest rows          content: settings, entries, values
+inventory row 1     action row       [Add] ...                      [Delete]
+inventory rows 2-3  empty
+hotbar row          navigation bar   [◀]  ...  [Go Back]  ...  [▶]
+```
+
+- **The navigation bar** is the hotbar row: `previousPage()` at the left, `back()` in the middle, `nextPage()` at the
+  right. "Go Back" is always in the middle; a page without a parent puts its close button there. More navigation, such
+  as "Categories" or "Home", goes next to it: `bar(3)` and `bar(5)` first, then `bar(2)` and `bar(6)`. Mark each
+  navigation button with `.navigation()`; `prevPage()`, `nextPage()` and `closePage()` mark it.
+- **The action row** is the first inventory row. Put the action that makes something, such as "Add" or "Clone", at
+  `action(0)`, the other actions after it, such as "Search", and a destructive action, such as "Delete" or "Reset",
+  last at `action(8)`, with a confirmation.
+- Content never goes in the inventory section, and navigation never goes in the chest rows. `contentSlots()` is the
+  number of slots for content, from slot 0.
+- `PageOptions.navigation()` gives the places for the options of a page. `Navigation.of(rows)` gives them for a chest
+  page whose rows come from a config.
+- **A page that shows the inventory** is the exception: use it only where the player must see or use the items of
+  their inventory, such as a page where the player clicks one of their items. A page that reads the item in the hand
+  does not need it. Such a page calls `showInventory()`. Its navigation bar is its last chest row, with the same
+  columns (`Navigation.withInventory(rows)`, or `PageOptions.navigation()`), its actions take the free columns of the
+  bar (`action(0)` to `action(2)` and `action(6)` to `action(8)`; the middle columns have no slot), and its content
+  the rows above. A draggable page is such a page.
+- The real items are safe. A page that hides the inventory only shows buttons in its place, no click moves a real
+  item, the client gets the real items back when the page ends, and Atlantis ignores what a creative client sends for
+  its inventory until it has the real items again.
+
+A list for players, whose rows come from a config:
+
+```java
+@Override
+public PageOptions options(PlayerReference player) {
+    return PageOptions.builder()
+            .title(Config.format("gymsTitle"))
+            .rows(Config.menus().rows(Menu.GYMS))
+            .inventoryNavigation()
+            .build();
+}
+
+@Override
+public void addButtons(PlayerReference player, ButtonCollector buttons) {
+    var navigation = Navigation.of(Config.menus().rows(Menu.GYMS));
+    var pages = EditorButtons.paged(buttons, this.gyms, EditorButtons.slots(navigation.contentSlots()), (gym, slot) -> GymViews.button(gym, slot));
+    EditorButtons.pageButtons(buttons, pages, navigation.previousPage(), navigation.nextPage());
+    buttons.collect(Buttons.categories(navigation.bar(3)).navigation().sync().onClick(click -> this.openCategories(player)));
+    buttons.collect(Buttons.back(navigation.back()).navigation().sync().onClick(click -> AtlantisUI.open(player, this.parent)));
+}
+```
 
 ### Buttons
 
@@ -750,7 +807,8 @@ and let Atlantis change the page.
 
 - Put a list on the pages with `EditorButtons.paged(buttons, entries, slots, (entry, slot) -> ...)`. It returns the
   number of pages.
-- Make the page buttons with `.prevPage()` and `.nextPage()`. They loop around at the ends. For no previous page button
+- Make the page buttons with `.prevPage()` and `.nextPage()`, at `navigation.previousPage()` and
+  `navigation.nextPage()` (see [Navigation](#navigation)). They loop around at the ends. For no previous page button
   on the first page and no next page button on the last page, use
   `EditorButtons.pageButtons(buttons, pages, previousIndex, nextIndex)`.
 - Give the handler of a list button its entry, not its slot.
@@ -1603,6 +1661,9 @@ server only. A dev client joins at start with `--quickPlayMultiplayer 127.0.0.1:
   No node comes from typed text. One node for each action, also checked by the pages that do it, again at the click.
 - [ ] Buttons use `Button.builder()` with the correct lore method for each line. Click logic is on the buttons, and
   handlers that change the game are `.sync()`. Destructive buttons need a confirmation.
+- [ ] The chest rows hold only content. Navigation is on the navigation bar in the inventory section, and actions are
+  in the action row, at the places of `Navigation`, never at counted slots. Only a page where the player uses the
+  items of their inventory shows it, with its navigation in the last chest row ([§6](#navigation)).
 - [ ] Editors use the editor kit: bindings, `SettingsPage` and the kit pages, no page that edits one field.
 - [ ] Editor pages have about a dozen settings at most, in groups by task, with no second page of settings. Units are
   in `.unit(...)`, not in names. Each button has at most one line of its own. Actions are in `addControls(...)`.
