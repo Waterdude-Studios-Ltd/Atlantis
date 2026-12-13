@@ -5,6 +5,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 import java.util.List;
+import java.util.Objects;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -20,12 +21,12 @@ class VersionRangeTest {
      */
     @Test
     void parsesLenientVersions() {
-        assertThat(Version.parse("1.2")).contains(new Version(1, 2, 0));
-        assertThat(Version.parse("v3")).contains(new Version(3, 0, 0));
-        assertThat(Version.parse("0.116.6+1.21.1")).contains(new Version(0, 116, 6));
-        assertThat(Version.parse("1.0.0-beta.2")).contains(new Version(1, 0, 0, List.of("beta", "2")));
-        assertThat(Version.parse("not a version")).isEmpty();
-        assertThat(Version.parse("1.2.3.4")).contains(new Version(1, 2, 3, List.of(4), List.of()));
+        assertThat(Version.parse("1.2")).isEqualTo(new Version(1, 2, 0));
+        assertThat(Version.parse("v3")).isEqualTo(new Version(3, 0, 0));
+        assertThat(Version.parse("0.116.6+1.21.1")).isEqualTo(new Version(0, 116, 6));
+        assertThat(Version.parse("1.0.0-beta.2")).isEqualTo(new Version(1, 0, 0, List.of("beta", "2")));
+        assertThat(Version.parse("not a version")).isNull();
+        assertThat(Version.parse("1.2.3.4")).isEqualTo(new Version(1, 2, 3, List.of(4), List.of()));
     }
 
     /**
@@ -33,10 +34,10 @@ class VersionRangeTest {
      */
     @Test
     void ordersPreReleasesBeforeReleases() {
-        assertThat(Version.parse("1.0.0-alpha").orElseThrow()).isLessThan(Version.parse("1.0.0-alpha.1").orElseThrow());
-        assertThat(Version.parse("1.0.0-alpha.1").orElseThrow()).isLessThan(Version.parse("1.0.0-beta").orElseThrow());
-        assertThat(Version.parse("1.0.0-beta.2").orElseThrow()).isLessThan(Version.parse("1.0.0-beta.11").orElseThrow());
-        assertThat(Version.parse("1.0.0-rc.1").orElseThrow()).isLessThan(Version.parse("1.0.0").orElseThrow());
+        assertThat(Objects.requireNonNull(Version.parse("1.0.0-alpha"))).isLessThan(Objects.requireNonNull(Version.parse("1.0.0-alpha.1")));
+        assertThat(Objects.requireNonNull(Version.parse("1.0.0-alpha.1"))).isLessThan(Objects.requireNonNull(Version.parse("1.0.0-beta")));
+        assertThat(Objects.requireNonNull(Version.parse("1.0.0-beta.2"))).isLessThan(Objects.requireNonNull(Version.parse("1.0.0-beta.11")));
+        assertThat(Objects.requireNonNull(Version.parse("1.0.0-rc.1"))).isLessThan(Objects.requireNonNull(Version.parse("1.0.0")));
     }
 
     /**
@@ -100,11 +101,11 @@ class VersionRangeTest {
      */
     @Test
     void versionsWithMoreThanThreeNumbersWork() {
-        assertThat(Version.parse("19.21.0.247")).contains(new Version(19, 21, 0, List.of(247), List.of()));
-        assertThat(Version.parse("1.2.3.0")).contains(new Version(1, 2, 3));
-        assertThat(Version.parse("19.21.0.247").orElseThrow()).isGreaterThan(Version.parse("19.21.0.30").orElseThrow());
-        assertThat(Version.parse("19.21.0.247").orElseThrow()).isGreaterThan(Version.parse("19.21.0").orElseThrow());
-        assertThat(Version.parse("19.21.0.247").orElseThrow().toString()).isEqualTo("19.21.0.247");
+        assertThat(Version.parse("19.21.0.247")).isEqualTo(new Version(19, 21, 0, List.of(247), List.of()));
+        assertThat(Version.parse("1.2.3.0")).isEqualTo(new Version(1, 2, 3));
+        assertThat(Objects.requireNonNull(Version.parse("19.21.0.247"))).isGreaterThan(Objects.requireNonNull(Version.parse("19.21.0.30")));
+        assertThat(Objects.requireNonNull(Version.parse("19.21.0.247"))).isGreaterThan(Objects.requireNonNull(Version.parse("19.21.0")));
+        assertThat(Objects.requireNonNull(Version.parse("19.21.0.247")).toString()).isEqualTo("19.21.0.247");
         assertThat(VersionRange.parse(">=19.0.0").test("19.21.0.247")).isTrue();
         assertThat(VersionRange.parse(">=19.21.0.300").test("19.21.0.247")).isFalse();
     }

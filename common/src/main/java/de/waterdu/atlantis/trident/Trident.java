@@ -1190,7 +1190,7 @@ public final class Trident {
      */
     static boolean testWithoutPrefix(VersionRange range, String version) {
         var dash = version.indexOf('-');
-        if (dash <= 0 || version.substring(0, dash).indexOf('.') < 0 || Version.parse(version.substring(0, dash)).isEmpty()) {
+        if (dash <= 0 || version.substring(0, dash).indexOf('.') < 0 || Version.parse(version.substring(0, dash)) == null) {
             return false;
         }
         return range.test(version.substring(dash + 1));

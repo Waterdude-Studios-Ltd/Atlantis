@@ -58,7 +58,11 @@ public record VersionRange(List<List<Constraint>> alternatives) {
                 : part.startsWith(">") || part.startsWith("<") || part.startsWith("=") || part.startsWith("~") || part.startsWith("^") ? part.substring(0, 1)
                 : "";
         var text = part.substring(prefix.length());
-        var version = Version.parse(text).orElseThrow(() -> new IllegalArgumentException("Invalid version '" + text + "' in range '" + part + "'"));
+        var version = Version.parse(text);
+        if (version == null) {
+            throw new IllegalArgumentException("Invalid version '" + text + "' in range '" + part + "'");
+        }
+
         var components = text.replaceFirst("^v", "").split("[-+]", 2)[0].split("\\.").length;
 
         switch (prefix) {
@@ -105,7 +109,12 @@ public record VersionRange(List<List<Constraint>> alternatives) {
      * @return {@code false} if the text is not a valid version, unless the range matches any version
      */
     public boolean test(String version) {
-        return this.isAny() || Version.parse(version).map(this::test).orElse(false);
+        if (this.isAny()) {
+            return true;
+        }
+
+        var parsed = Version.parse(version);
+        return parsed != null && this.test(parsed);
     }
 
     /**
