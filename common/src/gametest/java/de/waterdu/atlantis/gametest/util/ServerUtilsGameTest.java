@@ -14,6 +14,7 @@ import de.waterdu.atlantis.util.network.NetworkUtils;
 import de.waterdu.atlantis.util.server.Command;
 import de.waterdu.atlantis.util.server.ServerUtils;
 import de.waterdu.atlantis.util.text.MessageUtils;
+import de.waterdu.atlantis.util.text.Placeholder;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
@@ -100,7 +101,6 @@ public final class ServerUtilsGameTest {
         var gameTime = (int) (helper.getLevel().getServer().overworld().getGameTime() % Integer.MAX_VALUE);
 
         helper.assertValueEqual(ServerUtils.performCommand("time query gametime"), gameTime, "command result");
-        helper.assertValueEqual(ServerUtils.performCommand("time query %1", "gametime"), gameTime, "formatted command result");
 
         try {
             ServerUtils.performCommand("atlantis_test_no_such_command");
@@ -573,7 +573,7 @@ public final class ServerUtilsGameTest {
         var name = player.getName().getString();
 
         var self = Command.of("say @s").prepareContext().source(player).defer();
-        var injected = Command.of("say %target%").prepareContext().source(player).placeholder("target", "@a").defer();
+        var injected = Command.of("say %target%").prepareContext().source(player).placeholders(Placeholder.of("target").with("@a")).defer();
         var failed = Command.of("say @s[type=minecraft:pig,type=minecraft:cow]").prepareContext().source(player).defer();
 
         helper.assertValueEqual(self.commands(), List.of("say " + name), "commands of @s");
@@ -583,19 +583,29 @@ public final class ServerUtilsGameTest {
     }
 
     /**
-     * Checks that a {@link Command} fills its placeholders by their names, and that the short names {@code %p%} and
-     * {@code %dim%} of 9.3 stay text.
+     * Checks that a {@link Command} fills its placeholders by their names in one pass, that the short names
+     * {@code %p%} and {@code %dim%} of 9.3 and the numbered {@code %1} stay text, and that a value that holds a
+     * placeholder stays as it is.
      *
      * @param helper the GameTest helper
      */
     @AtlantisGameTest(batch = BATCH)
     public static void commandPlaceholdersFillTheirNames(GameTestHelper helper) {
         var position = LevelPosition.of("minecraft:the_nether", 1.7, 64.2, -3.5);
-        var named = Command.of("say %player% %x% %y% %z% %dimension% %gym_name%").prepareContext().player("Steve").position(position).placeholder("gym_name", "Rock").defer();
-        var shortNames = Command.of("say %p% %dim%").prepareContext().player("Steve").position(position).defer();
+        var gym = Placeholder.of("gym_name");
+        var leader = Placeholder.of("leader");
+        var player = GameTestPlayers.mock(helper);
+        var named = Command.of("say %player% %x% %y% %z% %dimension% %gym_name% %leader%").prepareContext()
+                .player("Steve")
+                .position(position)
+                .placeholders(gym.with("Rock%player%"))
+                .extraPlayer(leader, player)
+                .defer();
+        var shortNames = Command.of("say %p% %dim% %1").prepareContext().player("Steve").position(position).defer();
 
-        helper.assertValueEqual(named.commands(), List.of("say Steve 1 64 -3 minecraft:the_nether Rock"), "commands with the names");
-        helper.assertValueEqual(shortNames.commands(), List.of("say %p% %dim%"), "commands with the short names");
+        helper.assertValueEqual(named.commands(), List.of("say Steve 1 64 -3 minecraft:the_nether Rock%player% " + player.getName().getString()), "commands with the names");
+        helper.assertValueEqual(shortNames.commands(), List.of("say %p% %dim% %1"), "commands with the short names");
+        helper.assertValueEqual(Command.PLAYER.toString(), "%player%", "the player placeholder");
         helper.succeed();
     }
 

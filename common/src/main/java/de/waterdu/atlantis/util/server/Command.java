@@ -11,8 +11,8 @@ import com.mojang.brigadier.StringReader;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.util.entity.PlayerReference;
-import de.waterdu.atlantis.util.java.collection.UnaryMap;
 import de.waterdu.atlantis.util.level.LevelPosition;
+import de.waterdu.atlantis.util.text.Placeholder;
 import de.waterdu.atlantis.util.text.Text;
 import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.commands.CommandSourceStack;
@@ -23,41 +23,41 @@ import net.minecraft.world.entity.player.Player;
 
 import java.lang.reflect.Type;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * Holds a command line that runs as the server. It can contain entity selectors and placeholders between two
- * {@code %} characters, such as {@code %player%}.
+ * Holds a command line that runs as the server. It can contain entity selectors and placeholders such as
+ * {@code %player%}. Fill the placeholders with {@link #prepareContext()}.
  *
  * @param value the command, without the {@code /}
  */
 public record Command(String value) {
 
-    public static final char PLACEHOLDER_CHAR = '%';
     public static final char SELECTOR_CHAR = '@';
 
     /**
-     * The name of the player, {@code %player%}. Before 9.4.0 it was {@code %p%}.
+     * The name of the player, {@code %player%}. {@link CommandContext#player(String)} fills it.
      */
-    public static final String PLAYER_PLACEHOLDER = PLACEHOLDER_CHAR + "player" + PLACEHOLDER_CHAR;
+    public static final Placeholder PLAYER = Placeholder.of("player");
     /**
-     * The x coordinate of the position, as an integer, {@code %x%}.
+     * The x coordinate of the position, as an integer, {@code %x%}. {@link CommandContext#position(LevelPosition)}
+     * fills it.
      */
-    public static final String X_PLACEHOLDER = PLACEHOLDER_CHAR + "x" + PLACEHOLDER_CHAR;
+    public static final Placeholder X = Placeholder.of("x");
     /**
      * The y coordinate of the position, as an integer, {@code %y%}.
      */
-    public static final String Y_PLACEHOLDER = PLACEHOLDER_CHAR + "y" + PLACEHOLDER_CHAR;
+    public static final Placeholder Y = Placeholder.of("y");
     /**
      * The z coordinate of the position, as an integer, {@code %z%}.
      */
-    public static final String Z_PLACEHOLDER = PLACEHOLDER_CHAR + "z" + PLACEHOLDER_CHAR;
+    public static final Placeholder Z = Placeholder.of("z");
     /**
-     * The ID of the dimension of the position, such as {@code minecraft:overworld}, {@code %dimension%}. Before 9.4.0
-     * it was {@code %dim%}.
+     * The ID of the dimension of the position, such as {@code minecraft:overworld}, {@code %dimension%}.
      */
-    public static final String DIMENSION_PLACEHOLDER = PLACEHOLDER_CHAR + "dimension" + PLACEHOLDER_CHAR;
+    public static final Placeholder DIMENSION = Placeholder.of("dimension");
 
     /**
      * Creates a command from a string.
@@ -97,7 +97,7 @@ public record Command(String value) {
         private CommandSourceStack source;
         private String player;
         private LevelPosition position;
-        private final UnaryMap<String> placeholders = UnaryMap.create();
+        private final Map<String, String> placeholders = new HashMap<>();
 
         /**
          * Creates a context for the command.
@@ -176,18 +176,28 @@ public record Command(String value) {
         }
 
         /**
-         * Fills {@code %key%} with the name of the player. Does nothing when the player is not found.
+         * Fills a placeholder with the name of a player. Does nothing when the player is not found.
+         *
+         * @param placeholder the placeholder, such as {@code %leader%}
+         * @param player a UUID, name, Player, PlayerReference or PlayerData
+         * @return this context
          */
-        public CommandContext extraPlayer(String key, Object player) {
-            PlayerReference.getSafely(player).ifPresent(reference -> this.placeholders.put(key, reference.name()));
+        public CommandContext extraPlayer(Placeholder placeholder, Object player) {
+            PlayerReference.getSafely(player).ifPresent(reference -> this.placeholders.put(placeholder.name(), reference.name()));
             return this;
         }
 
         /**
-         * @param key the placeholder name without the {@code %} characters
+         * Fills placeholders of the Tine, such as {@code %gym%}. A later value replaces an earlier value of the same
+         * name. {@link #player(String)} and {@link #position(LevelPosition)} win over a value of their names.
+         *
+         * @param values the value of each placeholder, made with {@link Placeholder#with(Object)}
+         * @return this context
          */
-        public CommandContext placeholder(String key, Object value) {
-            this.placeholders.put(key, String.valueOf(value));
+        public CommandContext placeholders(Placeholder.Value... values) {
+            for (var value : values) {
+                this.placeholders.put(value.placeholder().name(), value.text());
+            }
             return this;
         }
 
@@ -253,8 +263,9 @@ public record Command(String value) {
                 }
             }
 
+            var values = this.values();
             for (var i = 0; i < words.length; i++) {
-                words[i] = this.fill(words[i]);
+                words[i] = Placeholder.fill(words[i], values);
             }
 
             if (selectorIndex < 0) {
@@ -276,28 +287,24 @@ public record Command(String value) {
         }
 
         /**
-         * Fills the placeholders of one word of a command.
+         * Collects the text of each placeholder of this context, by name.
          *
-         * @param word the word of the template
-         * @return the word with the placeholders replaced
+         * @return the values of the placeholders of the Tine, then of the player and the position
          */
-        private String fill(String word) {
+        private Map<String, String> values() {
+            var values = new HashMap<>(this.placeholders);
             if (this.player != null) {
-                word = word.replace(PLAYER_PLACEHOLDER, this.player);
+                values.put(PLAYER.name(), this.player);
             }
 
             if (this.position != null) {
-                word = word.replace(X_PLACEHOLDER, String.valueOf((int) this.position.x()))
-                        .replace(Y_PLACEHOLDER, String.valueOf((int) this.position.y()))
-                        .replace(Z_PLACEHOLDER, String.valueOf((int) this.position.z()))
-                        .replace(DIMENSION_PLACEHOLDER, this.position.levelKey().location().toString());
+                values.put(X.name(), String.valueOf((int) this.position.x()));
+                values.put(Y.name(), String.valueOf((int) this.position.y()));
+                values.put(Z.name(), String.valueOf((int) this.position.z()));
+                values.put(DIMENSION.name(), this.position.levelKey().location().toString());
             }
 
-            for (Map.Entry<String, String> entry : this.placeholders.entrySet()) {
-                word = word.replace(PLACEHOLDER_CHAR + entry.getKey() + PLACEHOLDER_CHAR, entry.getValue());
-            }
-
-            return word;
+            return values;
         }
     }
 
@@ -332,23 +339,23 @@ public record Command(String value) {
         }
 
         /**
-         * {@link #execute(Object...)}, but stops and throws at the first command that fails.
+         * {@link #execute()}, but stops and throws at the first command that fails.
+         *
+         * @throws CommandSyntaxException if a command does not parse
          */
-        public void executeUnsafe(Object... args) throws CommandSyntaxException {
+        public void executeUnsafe() throws CommandSyntaxException {
             for (var command : this.commands) {
-                ServerUtils.performCommand(command, args);
+                ServerUtils.performCommand(command);
             }
         }
 
         /**
          * Runs each command as the server. Logs the commands that fail.
-         *
-         * @param args the values for {@code %1}, {@code %2} and so on in each command
          */
-        public void execute(Object... args) {
+        public void execute() {
             for (var command : this.commands) {
                 try {
-                    ServerUtils.performCommand(command, args);
+                    ServerUtils.performCommand(command);
                 } catch (CommandSyntaxException e) {
                     AtlantisLogger.error("Failed to execute command '{}': {}", command, e.getMessage());
                 }
