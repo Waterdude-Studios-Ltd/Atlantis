@@ -597,7 +597,7 @@ it.
 | Server tick | `UEvent.SERVER_TICK_PRE`, `UEvent.SERVER_TICK_POST` |
 | Server lifecycle | `UEvent.SERVER_STARTING`, `STARTED`, `STOPPING`, `STOPPED` |
 | Battle start | `UEvent.POKEMON_BATTLE_START_PRE` (cancellable), `POKEMON_BATTLE_START_POST` |
-| Battle end | `UEvent.POKEMON_BATTLE_END` (`results()`, `winners()`, `losers()`). It fires for each type of end on both mods. |
+| Battle end | `UEvent.POKEMON_BATTLE_END` (`reason()`, `cause()`, `results()`, `winners()`, `losers()`). It fires for each type of end on both mods. |
 | Experience | `UEvent.POKEMON_EXPERIENCE_GAIN` (cancellable; `fromBattle()`) |
 | Capture, evolution, level up, faint, send out, trade | the other `UEvent.POKEMON_*` keys |
 
@@ -705,8 +705,21 @@ Mods.pokemon().startTrainerBattle(player, chosenTeam, trainer, new TrainerSettin
 - **Know your battles.** Do not put NBT markers on entities to find your battles later. Keep a map in memory: put the
   challenger in a pending map before the start, move it to an active map with the key `battle.id()` in
   `POKEMON_BATTLE_START_POST`, and remove it in `POKEMON_BATTLE_END`. See AquaGyms' `GymBattles`.
-- **Results.** `BattleEventPayload.End.results()` gives each participant victory, defeat, draw or flee. When a
-  command, a disconnect or an error stops a battle, all participants get a draw.
+- **Results.** `BattleEventPayload.End.results()` gives each participant victory, defeat, draw or flee. Decide the
+  outcome from `reason()` (`BattleEndReason`) first, then from the results:
+
+  | `reason()` | Meaning | `cause()` |
+  |---|---|---|
+  | `NORMAL`, `CAPTURE` | The battle ended by its rules. Use the results. | `null` |
+  | `FORFEIT`, `FLEE` | A side forfeited or fled. | The UUID of a participant of that side, or `null` for a flight with more than one player |
+  | `DISCONNECT` | A player left the server or reconfigured. | The UUID of the player |
+  | `DEATH` | A player or a trainer died. | Its UUID |
+  | `COMMAND`, `SERVER_STOP`, `ERROR`, `OTHER` | Abnormal (`isAbnormal()`): treat the battle as if it did not occur. | `null` |
+
+  Compare the cause with `participant.uuid()`, or use `isCause(participant)`, `causeParticipant()` and
+  `result(uuid)`. Do not check the connection of a player yourself: Atlantis finds the player who left also when the
+  mod ends the battle before the player is marked as disconnected (Cobblemon on Fabric). When the reason is not
+  `NORMAL` or `CAPTURE`, the mods give draws, and Pixelmon can give results by health if its config says so.
 - **NPC messages.** The NPCs of both mods have no fields for greeting, win or lose text. Send these as chat messages
   at the start and the end.
 - **Right-clicks on trainers.** `spawnTrainer` makes an NPC with no interactions. Use `PLAYER_INTERACT_ENTITY` to

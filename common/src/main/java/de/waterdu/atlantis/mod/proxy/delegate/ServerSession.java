@@ -57,6 +57,15 @@ public final class ServerSession {
     }
 
     /**
+     * Checks if the server stops: the stop hooks started, and the server did not start again.
+     *
+     * @return {@code true} if the server stops
+     */
+    public static boolean isStopping() {
+        return STOPPING.get();
+    }
+
+    /**
      * Marks the end of the stop of the server. No player is online, and the shutdown hook no longer waits.
      */
     static void markStopped() {

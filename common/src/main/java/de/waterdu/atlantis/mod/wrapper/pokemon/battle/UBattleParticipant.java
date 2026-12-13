@@ -10,6 +10,7 @@ import net.minecraft.world.entity.Entity;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;
+import java.util.UUID;
 
 /**
  * Wraps a participant of a battle, such as a player, a wild Pokémon or an NPC trainer.
@@ -52,6 +53,22 @@ public abstract class UBattleParticipant<T> extends ModWrapper<T> {
      * @return the entity of the participant, or {@code null} if it has none
      */
     public abstract @Nullable Entity entity();
+
+    /**
+     * Gets the UUID of the participant: the UUID of the player, or else of the entity. It is also known while the
+     * player leaves the server.
+     *
+     * @return the UUID, or {@code null} if the participant has no player and no entity
+     */
+    public @Nullable UUID uuid() {
+        var player = this.player();
+        if (player != null) {
+            return player.getUUID();
+        }
+
+        var entity = this.entity();
+        return entity == null ? null : entity.getUUID();
+    }
 
     /**
      * Gets the Pokémon of the participant as the battle sees them. On Cobblemon these are the Pokémon themselves. On

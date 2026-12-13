@@ -5,7 +5,9 @@ import com.pixelmonmod.pixelmon.api.battles.BattleEndCause;
 import com.pixelmonmod.pixelmon.api.battles.BattleResults;
 import com.pixelmonmod.pixelmon.battles.controller.BattleController;
 import com.pixelmonmod.pixelmon.battles.controller.participants.BattleParticipant;
+import de.waterdu.atlantis.mod.impl.common.battle.BattleEnds;
 import de.waterdu.atlantis.mod.object.ModObjectKey;
+import de.waterdu.atlantis.mod.wrapper.pokemon.battle.BattleEndReason;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.UBattle;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.UBattleParticipant;
 import net.minecraft.server.level.ServerPlayer;
@@ -99,14 +101,32 @@ public class PixelmonBattle extends UBattle<BattleController> {
             results.put(participant, participant.team == side ? BattleResults.DEFEAT : BattleResults.VICTORY);
         }
 
-        this.dereference().endBattle(BattleEndCause.FORFEIT, results);
+        var id = this.id();
+        BattleEnds.expect(id, BattleEndReason.FORFEIT, loser.uuid());
+        try {
+            this.dereference().endBattle(BattleEndCause.FORFEIT, results);
+        } finally {
+            BattleEnds.forget(id);
+        }
     }
 
     /**
-     * Ends the battle with the command end cause.
+     * Ends the battle with the command end cause, and a draw for each participant. Without the draws, Pixelmon gives
+     * results by health when its {@code forceEndBattleResult} is {@code WINNER}.
      */
     @Override
     public void end() {
-        this.dereference().endBattle(BattleEndCause.COMMAND);
+        var results = new HashMap<BattleParticipant, BattleResults>();
+        for (var participant : this.dereference().participants()) {
+            results.put(participant, BattleResults.DRAW);
+        }
+
+        var id = this.id();
+        BattleEnds.expectIfAbsent(id, BattleEndReason.COMMAND);
+        try {
+            this.dereference().endBattle(BattleEndCause.COMMAND, results);
+        } finally {
+            BattleEnds.forget(id);
+        }
     }
 }

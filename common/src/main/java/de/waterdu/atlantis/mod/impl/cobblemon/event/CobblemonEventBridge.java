@@ -22,6 +22,7 @@ import de.waterdu.atlantis.mod.impl.cobblemon.wrapper.pokemon.entity.CobblemonPo
 import de.waterdu.atlantis.mod.impl.cobblemon.wrapper.pokemon.pokemon.CobblemonPokemon;
 import de.waterdu.atlantis.mod.impl.cobblemon.wrapper.pokemon.pokemon.properties.CobblemonPokeBall;
 import de.waterdu.atlantis.mod.impl.common.battle.BattleCopies;
+import de.waterdu.atlantis.mod.impl.common.battle.BattleEnds;
 import de.waterdu.atlantis.mod.impl.common.event.EventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.pokemon.BattleEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.pokemon.CaptureEventPayload;
@@ -42,6 +43,7 @@ import de.waterdu.atlantis.mod.impl.common.event.pokemon.SpawnEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.pokemon.StarterChosenEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.pokemon.TradeEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
+import de.waterdu.atlantis.mod.wrapper.pokemon.battle.BattleEndReason;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.UBattleParticipant;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.UBattleResult;
 import de.waterdu.atlantis.util.config.Key;
@@ -106,7 +108,16 @@ public final class CobblemonEventBridge {
         on(CobblemonEvents.BATTLE_ENDED, event -> {
             var battle = event.getBattle();
             keepExperience(battle);
-            emit(UEvent.POKEMON_BATTLE_END, new BattleEventPayload.End(event, new CobblemonBattle(battle), results(battle, actor -> {
+            var wrapper = new CobblemonBattle(battle);
+            var reason = switch (event.getResult()) {
+                case VICTORY -> BattleEndReason.NORMAL;
+                case CAPTURE -> BattleEndReason.CAPTURE;
+                case FORFEIT -> BattleEndReason.FORFEIT;
+                case FLED -> BattleEndReason.FLEE;
+                case STOPPED -> BattleEndReason.COMMAND;
+            };
+            var ending = BattleEnds.ending(wrapper, reason, cause(event.getResult(), event.getForfeitedBy(), battle));
+            emit(UEvent.POKEMON_BATTLE_END, new BattleEventPayload.End(event, wrapper, results(battle, actor -> {
                 if (battle.getWinners().contains(actor)) {
                     return CobblemonBattleResult.VICTORY_RESULT;
                 }
@@ -116,7 +127,7 @@ public final class CobblemonEventBridge {
                 }
 
                 return event.getResult() == BattleEndResult.FLED && actor.getType() == ActorType.PLAYER ? CobblemonBattleResult.FLEE_RESULT : CobblemonBattleResult.DRAW_RESULT;
-            })));
+            }), ending.reason(), ending.cause()));
         });
 
         on(CobblemonEvents.EVOLUTION_ACCEPTED, event -> {
@@ -266,6 +277,39 @@ public final class CobblemonEventBridge {
      */
     private static <P extends EventPayload> P emit(Key<UEvent<P>> key, P payload) {
         return Mods.modLoader().event(key).emit(payload);
+    }
+
+    /**
+     * Gets the actor that Cobblemon makes the cause of the end, where the event tells it. Checked in Cobblemon 1.8.3:
+     * {@code PokemonBattle.end()} gives {@code forfeitedBy} only for {@code FORFEIT}. A flight is known only when one
+     * actor is a player. {@code STOPPED} names nobody: Cobblemon stops the battle when a player leaves or dies, and
+     * {@link BattleEnds} finds that player.
+     *
+     * @param result the end result of Cobblemon
+     * @param forfeitedBy the actor that forfeited, or {@code null}
+     * @param battle the battle
+     * @return the UUID of the cause, or {@code null}
+     */
+    private static @Nullable UUID cause(BattleEndResult result, @Nullable BattleActor forfeitedBy, PokemonBattle battle) {
+        if (result == BattleEndResult.FORFEIT && forfeitedBy != null) {
+            return new CobblemonBattleParticipant(forfeitedBy).uuid();
+        }
+
+        if (result == BattleEndResult.FLED) {
+            UUID player = null;
+            for (var actor : battle.getActors()) {
+                if (actor.getType() == ActorType.PLAYER) {
+                    if (player != null) {
+                        return null;
+                    }
+
+                    player = new CobblemonBattleParticipant(actor).uuid();
+                }
+            }
+            return player;
+        }
+
+        return null;
     }
 
     /**

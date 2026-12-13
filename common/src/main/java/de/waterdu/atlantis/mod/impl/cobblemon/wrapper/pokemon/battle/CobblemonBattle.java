@@ -3,7 +3,9 @@ package de.waterdu.atlantis.mod.impl.cobblemon.wrapper.pokemon.battle;
 import com.cobblemon.mod.common.Cobblemon;
 import com.cobblemon.mod.common.api.battles.model.PokemonBattle;
 import com.cobblemon.mod.common.api.battles.model.actor.BattleActor;
+import de.waterdu.atlantis.mod.impl.common.battle.BattleEnds;
 import de.waterdu.atlantis.mod.object.ModObjectKey;
+import de.waterdu.atlantis.mod.wrapper.pokemon.battle.BattleEndReason;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.UBattle;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.UBattleParticipant;
 import net.minecraft.server.level.ServerPlayer;
@@ -89,15 +91,23 @@ public class CobblemonBattle extends UBattle<PokemonBattle> {
     }
 
     /**
-     * Stops the battle at once.
+     * Stops the battle at once with a Showdown tie. {@code PokemonBattle.stop()} ends the battle in the same call, so
+     * the end event fires before this method returns.
      */
     @Override
     public void end() {
-        this.dereference().stop();
+        var id = this.id();
+        BattleEnds.expectIfAbsent(id, BattleEndReason.COMMAND);
+        try {
+            this.dereference().stop();
+        } finally {
+            BattleEnds.forget(id);
+        }
     }
 
     /**
-     * Sends a Showdown {@code >forcewin} action for the side that does not contain the given participant.
+     * Sends a Showdown {@code >forcewin} action for the side that does not contain the given participant. Showdown
+     * ends the battle later, so the reason waits for the end event.
      *
      * @param loser the participant whose side loses
      */
@@ -106,6 +116,7 @@ public class CobblemonBattle extends UBattle<PokemonBattle> {
         var battle = this.dereference();
         var actor = (BattleActor) loser.dereference();
         var winner = Arrays.asList(battle.getSide1().getActors()).contains(actor) ? "p2" : "p1";
+        BattleEnds.expect(this.id(), BattleEndReason.FORFEIT, loser.uuid());
         battle.writeShowdownAction(">forcewin " + winner);
     }
 }
