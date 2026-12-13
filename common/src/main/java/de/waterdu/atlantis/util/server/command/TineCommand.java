@@ -13,6 +13,7 @@ import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
 import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.permission.Permissions;
 import de.waterdu.atlantis.trident.TineOwnership;
+import de.waterdu.atlantis.trident.TridentLogger;
 import de.waterdu.atlantis.util.server.CommandRegistration;
 import de.waterdu.atlantis.util.server.CommandUtils;
 import de.waterdu.atlantis.util.server.ServerUtils;
@@ -436,7 +437,13 @@ public abstract class TineCommand {
             return;
         }
 
-        AtlantisLogger.error("Command /" + this.name() + " of " + TineOwnership.ownerOf(this.getClass()).orElse("a mod") + " failed", error);
+        var owner = TineOwnership.ownerOf(this.getClass()).orElse(null);
+        if (owner == null) {
+            AtlantisLogger.error("Command /" + this.name() + " failed", error);
+        } else {
+            TridentLogger.logFor(owner, AtlantisLogger.Severity.ERROR, "Command /" + this.name() + " failed", error);
+        }
+
         MessageUtils.send(this.failedMessage(), source);
     }
 

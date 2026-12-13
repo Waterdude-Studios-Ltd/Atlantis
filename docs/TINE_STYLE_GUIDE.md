@@ -79,8 +79,10 @@ public final class AquaGyms {
 ```
 
 - Do not add a check that Atlantis is installed. The `atlantis` range in `tine.json` does this.
-- Log with `TridentLogger` (`info`, `warn`, `error`, `debug`, with `{}` placeholders). It puts `♆` in front of each
-  line.
+- Log with `TridentLogger` (`info`, `warn`, `error`, `debug`, with `{}` placeholders). It puts `♆` and the `name` of
+  the Tine in front of each line: `TridentLogger.info("Loaded {} gyms", 12)` logs `♆ [AquaGyms] Loaded 12 gyms`. The
+  name comes from the class that calls the logger, so a log helper of the Tine works too. Do not put the name of the
+  Tine in the message.
 - To show the version of the Tine, read it at runtime:
   ```java
   Mods.modLoader().mods().stream().filter(mod -> mod.id().equals(ID)).map(ModInfo::version).findFirst().orElse("unknown");

@@ -9,6 +9,7 @@ import de.waterdu.atlantis.mod.object.ModObjectKey;
 import de.waterdu.atlantis.trident.TineContext;
 import de.waterdu.atlantis.trident.TineOwnership;
 import de.waterdu.atlantis.trident.TineRegistries;
+import de.waterdu.atlantis.trident.TridentLogger;
 import de.waterdu.atlantis.util.config.Key;
 import net.minecraft.world.InteractionResult;
 import org.jspecify.annotations.Nullable;
@@ -180,7 +181,7 @@ public final class ListenerEvent<Payload extends EventPayload> extends UEvent<Pa
 
     /**
      * Logs the exception of a listener, unless the listener threw an exception of the same type less than a minute
-     * ago.
+     * ago. The exception of a listener of a Tine goes through {@link TridentLogger}, which names the Tine.
      *
      * @param listener the listener that threw
      * @param error the exception
@@ -191,13 +192,16 @@ public final class ListenerEvent<Payload extends EventPayload> extends UEvent<Pa
             return;
         }
 
-        var owner = listener.owner() == null ? "" : " of Tine " + listener.owner();
         var repeats = suppressed == 0 ? "" : " It threw " + suppressed + " more times since the last report.";
-        AtlantisLogger.error(
-            "A listener" + owner + " (" + listener.handler().getClass().getName() + ") of event " + this.eventType()
-                + " threw an exception. The other listeners still run." + repeats,
-            error
-        );
+        var message = "A listener (" + listener.handler().getClass().getName() + ") of event " + this.eventType()
+            + " threw an exception. The other listeners still run." + repeats;
+        var owner = listener.owner();
+        if (owner == null) {
+            AtlantisLogger.error(message, error);
+            return;
+        }
+
+        TridentLogger.logFor(owner, AtlantisLogger.Severity.ERROR, message, error);
     }
 
     /**
