@@ -243,13 +243,17 @@ final class TineRemapper {
 
     /**
      * Lists the mods whose classes a Tine can extend: Minecraft and every mod that is not built in, nested mods
-     * included.
+     * included. The universal jar of Atlantis holds no mod classes, so it is left out.
      *
      * @return the mods, sorted by ID
      */
     private static List<ModContainer> hierarchyMods() {
         var mods = new ArrayList<ModContainer>();
         for (var container : FabricLoader.getInstance().getAllMods()) {
+            if (FabricTridentHost.isUniversalJar(container)) {
+                continue;
+            }
+
             if (container.getMetadata().getId().equals("minecraft") || !FabricTridentHost.isBuiltin(container)) {
                 mods.add(container);
             }

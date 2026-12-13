@@ -112,4 +112,16 @@ public interface TridentHost {
     default byte[] retransformTarget(String className) {
         throw new UnsupportedOperationException("This loader cannot transform " + className + " again");
     }
+
+    /**
+     * Finds the jar in the mods folder that holds Atlantis, for a dynamic attach of the agent and for the
+     * {@code -javaagent} hint. A loader that extracts nested jars to a cache, such as Fabric Loader, gives the jar
+     * that the server owner installed, not the extracted copy. By default, this returns {@code null}, and Trident uses
+     * the jar of Atlantis' classes.
+     *
+     * @return the installed jar of Atlantis, or {@code null} if the loader cannot tell
+     */
+    default @Nullable Path agentJar() {
+        return null;
+    }
 }

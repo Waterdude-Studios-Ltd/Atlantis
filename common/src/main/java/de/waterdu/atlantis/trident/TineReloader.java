@@ -114,7 +114,8 @@ public final class TineReloader {
         var settings = Settings.get();
         if (settings.isTridentHotswapEnabled()) {
             if (TridentInstrumentation.get().isEmpty() && settings.isTridentHotswapAttach()) {
-                var result = TridentInstrumentation.attach(ATTACH_TIMEOUT);
+                var jar = Trident.host().map(TridentHost::agentJar).orElse(null);
+                var result = jar != null ? TridentInstrumentation.attach(jar, ATTACH_TIMEOUT) : TridentInstrumentation.attach(ATTACH_TIMEOUT);
                 if (result.success()) {
                     TridentLogger.info(result.message());
                 } else {

@@ -145,7 +145,7 @@ public class FabricProxy extends FabricTridentHost implements ModLoaderDelegate 
         var paths = new LinkedHashSet<Path>();
         var nestedRoots = new LinkedHashSet<Path>();
         for (var mod : FabricLoader.getInstance().getAllMods()) {
-            if (FabricTridentHost.isBuiltin(mod) || mod.getMetadata().containsCustomValue(LOOM_GENERATED)) {
+            if (FabricTridentHost.isBuiltin(mod) || FabricTridentHost.isUniversalJar(mod) || mod.getMetadata().containsCustomValue(LOOM_GENERATED)) {
                 continue;
             }
 
