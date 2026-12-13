@@ -6,10 +6,14 @@ import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
+import de.waterdu.atlantis.test.MockServers;
+import de.waterdu.atlantis.test.TestModLoader;
 import de.waterdu.atlantis.util.server.CommandRegistry;
 import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
@@ -22,6 +26,12 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * Tests the permission filter, the names and the failures of {@link TineCommand}.
@@ -103,6 +113,31 @@ class TineCommandTest {
 
         assertThat(playerMessages).containsExactlyInAnyOrder("Commands of /" + name + ":", "/" + name + " info", "/" + name + " self", "/" + name + " about", "/" + name + " help");
         assertThat(adminMessages).contains("/" + name + " open", "/" + name + " reload", "Reloaded atlantis_test_command.", "atlantis_test_command version unknown.");
+    }
+
+    /**
+     * Checks that {@link TineCommand#resend(ServerPlayer)} sends the command tree to a player who is online, on the
+     * server thread, and not to a player who left.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void resendSendsTheTreeToPlayersWhoAreOnline(TestModLoader loader) {
+        var server = MockServers.executingInline();
+        var commands = mock(Commands.class);
+        when(server.getCommands()).thenReturn(commands);
+        loader.server(server);
+        var online = mock(ServerPlayer.class);
+        var left = mock(ServerPlayer.class);
+        when(left.hasDisconnected()).thenReturn(true);
+
+        TineCommand.resend(online);
+        TineCommand.resend(left);
+        TineCommand.resend(null);
+
+        verify(commands).sendCommands(online);
+        verify(commands, never()).sendCommands(left);
+        verify(server, times(2)).execute(any());
     }
 
     /**

@@ -127,6 +127,26 @@ public abstract class TineCommand {
     }
 
     /**
+     * Sends the command tree to the player again, so that the client shows the sub-commands that the player may use
+     * now. A requirement that depends on data of the Tine, such as a role, needs this when the data changes. It runs on
+     * the server thread, and does nothing if the player left or no server runs.
+     *
+     * @param player the player, or {@code null} for none
+     */
+    public static void resend(@Nullable ServerPlayer player) {
+        if (player == null) {
+            return;
+        }
+
+        TineCommand.onServerThread(() -> {
+            var server = ServerUtils.server();
+            if (server != null && !player.hasDisconnected()) {
+                server.getCommands().sendCommands(player);
+            }
+        });
+    }
+
+    /**
      * Makes a literal node.
      *
      * @param name the literal
