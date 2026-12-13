@@ -8,6 +8,7 @@ import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.meta.PageEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.trident.TineOwnership;
+import de.waterdu.atlantis.ui.editor.EditorHistory;
 import de.waterdu.atlantis.ui.editor.EditorPage;
 import de.waterdu.atlantis.ui.internal.AtlantisContainerMenuInternal;
 import de.waterdu.atlantis.ui.internal.AtlantisInventoryInternal;
@@ -190,6 +191,7 @@ public final class AtlantisUI {
         if (!AtlantisUI.REGISTERED.getAndSet(true)) {
             InventoryListener.register();
             ChatPrompt.register();
+            EditorHistory.register();
             Mods.modLoader().event(UEvent.LOG_OUT).listen(payload -> {
                 if (payload.player() instanceof ServerPlayer player) {
                     AtlantisUI.forget(player);

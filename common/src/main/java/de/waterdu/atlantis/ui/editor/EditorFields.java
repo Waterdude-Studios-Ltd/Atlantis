@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.ui.editor;
 
+import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.ui.api.AtlantisUI;
 import de.waterdu.atlantis.ui.api.Button;
 import de.waterdu.atlantis.ui.api.ButtonCollector;
@@ -18,6 +19,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntFunction;
@@ -361,6 +363,7 @@ public final class EditorFields {
         private final @Nullable Supplier<? extends P> opener;
         private final List<Consumer<Button.Builder>> changes = new ArrayList<>();
         private final List<Consumer<? super P>> options = new ArrayList<>();
+        private final List<Map.Entry<String, PermissionDefault>> gates = new ArrayList<>();
 
         /**
          * Creates a field.
@@ -407,6 +410,20 @@ public final class EditorFields {
         }
 
         /**
+         * Adds a permission gate. A player without the node sees a "No Permission" barrier in the slot of the field,
+         * checked at each build. The page that the field opens gets the same gate. Give the node as a constant, so
+         * that the permission manifest of the Tine lists it.
+         *
+         * @param node the permission node
+         * @param fallback the default of the node
+         * @return this field
+         */
+        public Field<P> requires(String node, PermissionDefault fallback) {
+            this.gates.add(Map.entry(node, fallback));
+            return this;
+        }
+
+        /**
          * Makes the button of the field.
          *
          * @param page the settings page
@@ -415,6 +432,12 @@ public final class EditorFields {
          * @return the button builder
          */
         Button.Builder build(SettingsPage page, PlayerReference player, int index) {
+            for (var gate : this.gates) {
+                if (!player.permission(gate.getKey(), gate.getValue())) {
+                    return EditorButtons.noPermission(index);
+                }
+            }
+
             var builder = this.display.apply(index);
             this.changes.forEach(change -> change.accept(builder));
             var opener = this.opener;
@@ -423,6 +446,10 @@ public final class EditorFields {
                     page.keepPage(click.page());
                     var next = opener.get();
                     this.options.forEach(option -> option.accept(next));
+                    if (next instanceof EditorPage editor) {
+                        this.gates.forEach(gate -> editor.requires(gate.getKey(), gate.getValue()));
+                    }
+
                     AtlantisUI.open(click.player(), next);
                 });
             }
@@ -501,6 +528,12 @@ public final class EditorFields {
         @Override
         public NumberField button(Consumer<Button.Builder> change) {
             super.button(change);
+            return this;
+        }
+
+        @Override
+        public NumberField requires(String node, PermissionDefault fallback) {
+            super.requires(node, fallback);
             return this;
         }
     }

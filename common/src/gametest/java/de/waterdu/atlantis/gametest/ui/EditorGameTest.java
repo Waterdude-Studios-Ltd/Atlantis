@@ -2,6 +2,7 @@ package de.waterdu.atlantis.gametest.ui;
 
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.gametest.GameTestPlayers;
+import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.ui.api.AtlantisUI;
 import de.waterdu.atlantis.ui.api.Button;
 import de.waterdu.atlantis.ui.api.Page;
@@ -9,6 +10,7 @@ import de.waterdu.atlantis.ui.api.PageOptions;
 import de.waterdu.atlantis.ui.editor.Binding;
 import de.waterdu.atlantis.ui.editor.EditorButtons;
 import de.waterdu.atlantis.ui.editor.EditorFields;
+import de.waterdu.atlantis.ui.editor.EditorHistory;
 import de.waterdu.atlantis.ui.editor.ListPage;
 import de.waterdu.atlantis.ui.editor.NumberPage;
 import de.waterdu.atlantis.ui.editor.SettingsPage;
@@ -183,6 +185,59 @@ public final class EditorGameTest {
     }
 
     /**
+     * Checks that a page gate shows a barrier in place of the page, and that a field gate shows a barrier in place of
+     * the field.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void gatesShowABarrierWithoutTheNode(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var values = new Values();
+        Binding<Integer> amount = Binding.field(values, "amount", () -> {});
+        var gated = new NumberPage<>("Amount", amount, null);
+        gated.requires("atlantis.test.editor.denied", PermissionDefault.NONE);
+        var settings = new Settings(values, new AtomicInteger()).gateToggle();
+        AtlantisUI.open(player, gated);
+
+        helper.startSequence()
+                .thenWaitUntil(() -> EditorGameTest.unlocked(player))
+                .thenExecute(() -> {
+                    helper.assertValueEqual(EditorGameTest.name(player, 4), "No Permission", "barrier of the page");
+                    helper.assertTrue(EditorGameTest.container(player).getSlot(13).getItem().isEmpty(), "the value shows without the node");
+                    helper.assertValueEqual(EditorGameTest.name(player, 22), "Go Back", "back button");
+                    AtlantisUI.open(player, settings);
+                })
+                .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.page(player) == settings, "the settings did not open"))
+                .thenWaitUntil(() -> helper.assertValueEqual(EditorGameTest.name(player, 0), "No Permission", "barrier of the field"))
+                .thenSucceed();
+    }
+
+    /**
+     * Checks that a click outside the screen keeps the page and closes it, and that {@link EditorHistory#reopen} opens
+     * it again.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void anOutsideClickKeepsThePageForLater(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var values = new Values();
+        var page = new NumberPage<>("Amount", Binding.<Integer>field(values, "amount", () -> {}), null);
+        AtlantisUI.open(player, page);
+
+        helper.startSequence()
+                .thenWaitUntil(() -> EditorGameTest.unlocked(player))
+                .thenExecute(() -> EditorGameTest.click(player, AtlantisContainerMenuInternal.OUTSIDE_SCREEN_INDEX))
+                .thenWaitUntil(() -> helper.assertTrue(EditorHistory.last(player.getUUID()) == page, "the page is not kept"))
+                .thenWaitUntil(() -> helper.assertTrue(AtlantisUI.currentContainer(player) == null, "the page did not close"))
+                .thenExecute(() -> helper.assertTrue(EditorHistory.reopen(PlayerReference.get(player)), "nothing to reopen"))
+                .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.page(player) == page, "the kept page did not open"))
+                .thenExecute(() -> helper.assertTrue(EditorHistory.last(player.getUUID()) == null, "the page is still kept"))
+                .thenSucceed();
+    }
+
+    /**
      * Clicks a slot of the open page.
      *
      * @param player the player
@@ -271,6 +326,7 @@ public final class EditorGameTest {
 
         private final Values values;
         private final AtomicInteger saves;
+        private boolean gated;
 
         /**
          * Creates the page.
@@ -284,10 +340,24 @@ public final class EditorGameTest {
             this.saves = saves;
         }
 
+        /**
+         * Gates the toggle with a node that no player has.
+         *
+         * @return this page
+         */
+        private Settings gateToggle() {
+            this.gated = true;
+            return this;
+        }
+
         @Override
         protected void addFields(PlayerReference player, EditorFields fields) {
             var target = Binding.target(this.values, this.saves::incrementAndGet);
-            fields.toggle("Enabled", target.field("enabled"));
+            var toggle = fields.toggle("Enabled", target.field("enabled"));
+            if (this.gated) {
+                toggle.requires("atlantis.test.editor.denied", PermissionDefault.NONE);
+            }
+
             for (var i = 0; i < 45; i++) {
                 fields.gap();
             }

@@ -1,0 +1,141 @@
+package de.waterdu.atlantis.ui.editor;
+
+import de.waterdu.atlantis.file.datatypes.PlayerData;
+import de.waterdu.atlantis.mod.Mods;
+import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
+import de.waterdu.atlantis.trident.TineContext;
+import de.waterdu.atlantis.ui.api.AtlantisUI;
+import de.waterdu.atlantis.util.entity.PlayerReference;
+import de.waterdu.atlantis.util.java.ExceptionUtils;
+import net.minecraft.world.InteractionResult;
+import org.jetbrains.annotations.ApiStatus;
+import org.jspecify.annotations.Nullable;
+
+import java.util.Collections;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * Keeps the last editor page of each player, so that an admin can leave the editor and return to the same page. A
+ * click outside the screen of an {@link EditorPage} keeps the page and closes it. The command that opens the editor
+ * then opens the kept page again, and the page checks its permission gates again.
+ *
+ * <pre>{@code
+ * if (!EditorHistory.reopen(PlayerReference.get(player))) {
+ *     AtlantisUI.open(player, new StartEditor());
+ * }
+ * }</pre>
+ *
+ * <p>A kept page is dropped when the player logs out, when a config of the Tine that owns the page is read again,
+ * and at a teardown of that Tine.
+ */
+public final class EditorHistory {
+
+    private static final Map<UUID, EditorPage> LAST = new ConcurrentHashMap<>();
+    private static final Set<TineContext> HOOKED = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+    private static final AtomicBoolean REGISTERED = new AtomicBoolean();
+
+    private EditorHistory() {
+        ExceptionUtils.throwCannotInstantiateClassException();
+    }
+
+    /**
+     * Keeps a page as the last editor page of a player.
+     *
+     * @param player the player
+     * @param page the page
+     */
+    public static void remember(PlayerReference player, EditorPage page) {
+        LAST.put(player.uuid(), page);
+
+        var owner = page.ownerTineId();
+        if (owner != null) {
+            var context = TineContext.of(owner);
+            if (HOOKED.add(context)) {
+                context.record(() -> EditorHistory.forgetOwnedBy(owner));
+            }
+        }
+    }
+
+    /**
+     * Opens the kept page of a player and forgets it.
+     *
+     * @param player the player
+     * @return {@code true} if a page was kept and opens
+     */
+    public static boolean reopen(PlayerReference player) {
+        var page = LAST.remove(player.uuid());
+        if (page == null) {
+            return false;
+        }
+
+        AtlantisUI.open(player, page);
+        return true;
+    }
+
+    /**
+     * Gets the kept page of a player.
+     *
+     * @param player the UUID of the player
+     * @return the page, or {@code null} if none is kept
+     */
+    public static @Nullable EditorPage last(UUID player) {
+        return LAST.get(player);
+    }
+
+    /**
+     * Forgets the kept page of a player.
+     *
+     * @param player the UUID of the player
+     */
+    public static void forget(UUID player) {
+        LAST.remove(player);
+    }
+
+    /**
+     * Forgets the kept pages that a Tine owns.
+     *
+     * @param tineId the ID of the Tine
+     * @return the number of pages that were forgotten
+     */
+    public static int forgetOwnedBy(String tineId) {
+        var count = 0;
+        var iterator = LAST.values().iterator();
+        while (iterator.hasNext()) {
+            if (tineId.equals(iterator.next().ownerTineId())) {
+                iterator.remove();
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    /**
+     * Registers the listeners that forget kept pages at a logout and when a config is read again. Only the first call
+     * has an effect.
+     */
+    @ApiStatus.Internal
+    public static void register() {
+        if (REGISTERED.getAndSet(true)) {
+            return;
+        }
+
+        Mods.modLoader().event(UEvent.LOG_OUT).listen(payload -> {
+            EditorHistory.forget(payload.player().getUUID());
+            return InteractionResult.PASS;
+        });
+        Mods.modLoader().event(UEvent.READ_CONFIG).listen(payload -> {
+            var config = payload.config();
+            if (!PlayerData.class.isAssignableFrom(config.classes().getConfigurationClass())) {
+                EditorHistory.forgetOwnedBy(config.owner());
+            }
+
+            return InteractionResult.PASS;
+        });
+    }
+}

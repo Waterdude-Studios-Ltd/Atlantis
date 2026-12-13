@@ -139,6 +139,19 @@ public final class EditorButtons {
     }
 
     /**
+     * Makes a barrier for a setting or a page that the player has no permission for. It has no click action.
+     *
+     * @param index the index of the button
+     * @return the button builder
+     */
+    public static Button.Builder noPermission(int index) {
+        return Button.builder()
+                .name("<red>No Permission")
+                .item(Blocks.BARRIER)
+                .index(index);
+    }
+
+    /**
      * Makes a button that opens the previous page of group 0.
      *
      * @param index the index of the button

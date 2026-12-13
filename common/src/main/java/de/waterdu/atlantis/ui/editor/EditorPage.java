@@ -1,15 +1,19 @@
 package de.waterdu.atlantis.ui.editor;
 
+import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.trident.TineOwnership;
 import de.waterdu.atlantis.ui.api.AtlantisUI;
 import de.waterdu.atlantis.ui.api.ButtonCollector;
 import de.waterdu.atlantis.ui.api.ChatPrompt;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.ui.api.PageOptions;
+import de.waterdu.atlantis.util.concurrency.Concurrency;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 
 /**
@@ -22,6 +26,8 @@ import java.util.function.Consumer;
  *     <li>A page shows a change with {@link #refresh(PlayerReference)}, which keeps the current pages of its lists.</li>
  *     <li>The page belongs to the Tine that makes it, or else to the Tine of its parent. A teardown of that Tine
  *     closes it.</li>
+ *     <li>A click outside the screen keeps the page in {@link EditorHistory} and closes it.</li>
+ *     <li>{@link #requires} adds a permission gate, which the page and its child pages check at each build.</li>
  * </ul>
  */
 public abstract class EditorPage implements Page {
@@ -29,6 +35,7 @@ public abstract class EditorPage implements Page {
     private final Object title;
     private final @Nullable Page parent;
     private final @Nullable String owner;
+    private final List<Gate> gates = new CopyOnWriteArrayList<>();
 
     /**
      * Creates a page.
@@ -111,19 +118,86 @@ public abstract class EditorPage implements Page {
                 .rows(this.rows())
                 .startPage(this.startPage())
                 .inventoryHidden(true)
+                .outsideScreenClick(click -> Concurrency.sync(() -> this.keep(click.player())))
                 .build();
     }
 
     /**
-     * Adds the buttons of the page, then the "Go Back" button.
+     * Adds the buttons of the page, then the "Go Back" button. A player who fails a permission gate of the page or of
+     * a parent page sees only a "No Permission" barrier and "Go Back".
      *
      * @param player the player who views the page
      * @param buttons the collector that receives the buttons
      */
     @Override
     public final void addButtons(PlayerReference player, ButtonCollector buttons) {
-        this.addPageButtons(player, buttons);
+        if (this.isAllowed(player)) {
+            this.addPageButtons(player, buttons);
+        } else {
+            buttons.collect(EditorButtons.noPermission(this.backIndex() == 4 ? 3 : 4));
+        }
+
         buttons.collect(EditorButtons.back(this.parent, this.backIndex()));
+    }
+
+    /**
+     * Adds a permission gate. The page checks it each time it builds, so a page that opens again, for example from
+     * {@link EditorHistory}, checks it again. The pages that have this page as their parent check it too. Give the
+     * node as a constant, so that the permission manifest of the Tine lists it.
+     *
+     * @param node the permission node
+     * @param fallback the default of the node
+     * @return this page
+     */
+    public final EditorPage requires(String node, PermissionDefault fallback) {
+        this.gates.add(new Gate(node, fallback));
+        return this;
+    }
+
+    /**
+     * Checks the permission gates of the page and of its parent pages.
+     *
+     * @param player the player
+     * @return {@code true} if the player passes every gate
+     */
+    public final boolean isAllowed(PlayerReference player) {
+        for (var gate : this.gates) {
+            if (!player.permission(gate.node(), gate.fallback())) {
+                return false;
+            }
+        }
+
+        return !(this.parent instanceof EditorPage editor) || editor.isAllowed(player);
+    }
+
+    /**
+     * Gets the message that a player gets when a click outside the screen keeps the page in {@link EditorHistory}.
+     * Override it in the first page of the editor to name the command that opens the editor.
+     *
+     * @return the message. The default is the message of the parent page, if it is an editor page.
+     */
+    protected Object keptMessage() {
+        if (this.parent instanceof EditorPage editor) {
+            return editor.keptMessage();
+        }
+
+        return "<gray>The editor page is kept. Open the editor again to return to it.";
+    }
+
+    /**
+     * Keeps the page in {@link EditorHistory}, closes it and tells the player. Runs on the server thread.
+     *
+     * @param player the player
+     */
+    private void keep(PlayerReference player) {
+        var entity = player.entityDirect();
+        if (entity == null) {
+            return;
+        }
+
+        EditorHistory.remember(player, this);
+        AtlantisUI.close(entity);
+        player.send(this.keptMessage());
     }
 
     /**
@@ -201,4 +275,12 @@ public abstract class EditorPage implements Page {
 
         return parent == null ? null : TineOwnership.ownerOfObject(parent).orElse(null);
     }
+
+    /**
+     * A permission gate of a page.
+     *
+     * @param node the permission node
+     * @param fallback the default of the node
+     */
+    private record Gate(String node, PermissionDefault fallback) {}
 }
