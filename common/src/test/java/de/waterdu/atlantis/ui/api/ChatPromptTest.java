@@ -143,6 +143,48 @@ class ChatPromptTest {
     }
 
     /**
+     * Checks that a prompt that keeps white space gives the text between double quotes with its spaces, keeps an
+     * answer without quotes as it is, and still cancels and refuses an empty answer.
+     */
+    @Test
+    void aPromptKeepsWhiteSpaceWhenAsked() {
+        var kept = ChatPrompt.builder().message("ask").keepWhiteSpace().build();
+
+        this.ask(kept);
+        ChatPrompt.answer(this.player, "\"Hello \"");
+        this.ask(kept);
+        ChatPrompt.answer(this.player, " both ends ");
+        this.ask(kept);
+        ChatPrompt.answer(this.player, "\" \"");
+        this.ask(kept);
+        ChatPrompt.answer(this.player, "\"\"");
+        ChatPrompt.answer(this.player, "  ");
+        ChatPrompt.answer(this.player, " cancel ");
+
+        assertThat(this.answers).containsExactly("Hello ", " both ends ", " ");
+        assertThat(this.ends).containsExactly(ChatPrompt.EndReason.CANCELLED);
+        assertThat(this.messages).filteredOn("<red>The answer cannot be empty!"::equals).hasSize(2);
+        assertThat(ChatPrompt.answerOf("\"Hello \"", false)).as("the default strips and keeps the quotes").isEqualTo("\"Hello \"");
+        assertThat(ChatPrompt.answerOf(" a ", false)).isEqualTo("a");
+    }
+
+    /**
+     * Checks that a builder from a prompt keeps its settings, and that an added validator runs after the first.
+     */
+    @Test
+    void aCopiedPromptAddsAValidator() {
+        var shortNumber = NUMBER.toBuilder().andValidator(text -> text.length() > 2 ? "too long" : null).build();
+        this.ask(shortNumber);
+
+        ChatPrompt.answer(this.player, "abc");
+        ChatPrompt.answer(this.player, "123");
+        ChatPrompt.answer(this.player, "12");
+
+        assertThat(this.messages).containsExactly("ask", "not a number", "ask", "too long", "ask");
+        assertThat(this.answers).containsExactly("12");
+    }
+
+    /**
      * Asks the prompt with the lists of this test.
      *
      * @param prompt the prompt

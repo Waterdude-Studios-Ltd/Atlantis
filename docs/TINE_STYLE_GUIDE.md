@@ -570,6 +570,11 @@ NAME.ask(player, name -> {
   player logs out. The second callback gets the `EndReason`.
 - Close the page before you ask, or open the next page in the callbacks: a page that opens ends the prompt.
 - `ChatPrompt.askAll(player, prompts, answers -> ..., reason -> ...)` asks several prompts in order.
+- The answer has no white space at its ends. For a text that can start or end with a space, such as a lang text, use
+  `keepWhiteSpace()`: the chat of the client removes those spaces, so the player types the text in double quotes
+  (`"Hello "`), and the message of the prompt must say so. Do not invent a sign of your own for a space.
+- `prompt.toBuilder()` gives a builder with the settings of a prompt, and `andValidator(...)` adds a check after its
+  validator.
 - A chat line holds at most 256 characters. For longer text, players type `/atlantis prompt append <text>` for each
   part, and then the last part. `/atlantis prompt answer <text>` and `/atlantis prompt cancel` work too. For a command
   of your own, call `ChatPrompt.answer(uuid, text)`.
@@ -625,7 +630,7 @@ Build an admin editor from the editor kit in `de.waterdu.atlantis.ui.editor`. Do
   |---|---|---|
   | `NumberPage` | `int`, `long`, `double`, `float`, `short`, `byte`; steps, bounds, typed value | `number(...).steps(...).range(...)` |
   | `EditorButtons.toggle` | `boolean` | `toggle(...)` |
-  | `TextPage` | `String` or `Text`, typed in chat | `text(...)` |
+  | `TextPage` | `String` or `Text`, typed in chat; `.prompt(prompt)` asks with a prompt of the Tine | `text(...)` |
   | `ColorPage` | a color tag or a `DyeColor` | `color(...)` |
   | `ItemPage` | `ConfigurableItemStack`; registry, search, item in hand | `item(...)` |
   | `SlotPage`, `SlotListPage` | one slot, or a list of slots with a minimum; `SlotPage.none(-1)` adds "None" for a hidden button | `slot(...)`, `slots(...)` |

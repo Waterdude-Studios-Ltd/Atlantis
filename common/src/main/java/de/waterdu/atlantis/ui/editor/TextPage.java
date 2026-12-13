@@ -22,8 +22,11 @@ import java.util.function.Function;
  */
 public final class TextPage extends EditorPage {
 
+    private static final String MESSAGE = "<gray>Type the new value, or <white>cancel<gray>:";
+
     private final Binding<Object> binding;
     private @Nullable Function<String, @Nullable Object> validator;
+    private @Nullable ChatPrompt prompt;
     private boolean clearable;
 
     /**
@@ -64,6 +67,23 @@ public final class TextPage extends EditorPage {
      */
     public TextPage validator(@Nullable Function<String, @Nullable Object> validator) {
         this.validator = validator;
+        return this;
+    }
+
+    /**
+     * Sets the prompt that asks for the value in chat, for example with a message of the Tine, a hint about
+     * {@code /atlantis prompt append} for a long text, or {@link ChatPrompt.Builder#keepWhiteSpace()} for a text that
+     * ends with a space. The validator of the page also applies, after the validator of the prompt.
+     *
+     * <pre>{@code
+     * fields.text("Greeting", npc.field("greeting")).configure(page -> page.prompt(LONG_TEXT));
+     * }</pre>
+     *
+     * @param prompt the prompt, or {@code null} for the default prompt
+     * @return this page
+     */
+    public TextPage prompt(@Nullable ChatPrompt prompt) {
+        this.prompt = prompt;
         return this;
     }
 
@@ -116,13 +136,24 @@ public final class TextPage extends EditorPage {
      * @param player the player
      */
     private void type(PlayerReference player) {
-        var prompt = ChatPrompt.builder().message("<gray>Type the new value, or <white>cancel<gray>:");
+        this.ask(player, this.typingPrompt(), text -> this.binding.set(this.convert(text)));
+    }
+
+    /**
+     * Makes the prompt that asks for the value: the prompt of the page, or the default prompt, with the validator of
+     * the page after its own.
+     *
+     * @return the prompt
+     */
+    ChatPrompt typingPrompt() {
+        var prompt = this.prompt;
+        var builder = prompt == null ? ChatPrompt.builder().message(MESSAGE) : prompt.toBuilder();
         var validator = this.validator;
         if (validator != null) {
-            prompt.validator(validator);
+            builder.andValidator(validator);
         }
 
-        this.ask(player, prompt.build(), text -> this.binding.set(this.convert(text)));
+        return builder.build();
     }
 
     /**

@@ -3,13 +3,17 @@ package de.waterdu.atlantis.ui.editor;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.testing.TineTesting;
 import de.waterdu.atlantis.ui.api.Button;
+import de.waterdu.atlantis.ui.api.ChatPrompt;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.util.text.TextUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
+import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -61,6 +65,34 @@ class KitPagesTest {
     }
 
     /**
+     * Checks that a text page asks with its own prompt, which keeps white space here, and that the validator of the
+     * page runs after the validator of the prompt.
+     *
+     * @throws ReflectiveOperationException if the prompt cannot ask
+     */
+    @Test
+    void aTextPageAsksWithItsPrompt() throws ReflectiveOperationException {
+        var values = new Values();
+        var page = new TextPage("Text", Binding.field(values, "text", () -> {}), null)
+                .validator(text -> text.length() > 5 ? "too long" : null)
+                .prompt(ChatPrompt.builder().message("custom").validator(text -> text.contains("x") ? "no x" : null).keepWhiteSpace().build());
+        var player = UUID.randomUUID();
+        List<Object> messages = new ArrayList<>();
+        List<String> answers = new ArrayList<>();
+        var ask = ChatPrompt.class.getDeclaredMethod("ask", UUID.class, Consumer.class, String.class, Consumer.class, Consumer.class);
+        ask.setAccessible(true);
+
+        ask.invoke(page.typingPrompt(), player, (Consumer<Object>) messages::add, null, (Consumer<String>) answers::add, (Consumer<ChatPrompt.EndReason>) reason -> {});
+        ChatPrompt.answer(player, "xyz");
+        ChatPrompt.answer(player, "abcdefg");
+        ChatPrompt.answer(player, "\"ab \"");
+
+        assertThat(messages).containsExactly("custom", "no x", "custom", "too long", "custom");
+        assertThat(answers).containsExactly("ab ");
+        assertThat(new TextPage("Text", Binding.field(values, "text", () -> {}), null).typingPrompt()).isNotNull();
+    }
+
+    /**
      * Builds the page for an operator.
      *
      * @param page the page
@@ -97,5 +129,6 @@ class KitPagesTest {
     static final class Values {
 
         int slot = -1;
+        String text = "";
     }
 }

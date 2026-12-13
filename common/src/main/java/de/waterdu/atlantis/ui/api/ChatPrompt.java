@@ -71,6 +71,7 @@ public final class ChatPrompt {
     private final @Nullable Object cancelledMessage;
     private final @Nullable Object timedOutMessage;
     private final Object emptyMessage;
+    private final boolean keepWhiteSpace;
 
     /**
      * Creates a prompt. Use {@link #builder()}.
@@ -85,6 +86,7 @@ public final class ChatPrompt {
         this.cancelledMessage = builder.cancelledMessage;
         this.timedOutMessage = builder.timedOutMessage;
         this.emptyMessage = builder.emptyMessage;
+        this.keepWhiteSpace = builder.keepWhiteSpace;
     }
 
     /**
@@ -95,10 +97,28 @@ public final class ChatPrompt {
     }
 
     /**
+     * Makes a builder with the settings of this prompt, for a prompt that differs in some of them.
+     *
+     * @return a new builder
+     */
+    public Builder toBuilder() {
+        var builder = new Builder();
+        builder.message = this.message;
+        builder.validator = this.validator;
+        builder.cancelWord = this.cancelWord;
+        builder.timeout = this.timeout;
+        builder.cancelledMessage = this.cancelledMessage;
+        builder.timedOutMessage = this.timedOutMessage;
+        builder.emptyMessage = this.emptyMessage;
+        builder.keepWhiteSpace = this.keepWhiteSpace;
+        return builder;
+    }
+
+    /**
      * Asks the player for a line. The prompt sends its message, and waits for the next chat line of the player.
      *
      * @param player the player
-     * @param onAnswer gets the valid answer, without the spaces at its ends
+     * @param onAnswer gets the valid answer, without the spaces at its ends unless the prompt keeps white space
      */
     public void ask(ServerPlayer player, Consumer<String> onAnswer) {
         this.ask(player, onAnswer, reason -> {});
@@ -108,7 +128,7 @@ public final class ChatPrompt {
      * Asks the player for a line. The prompt sends its message, and waits for the next chat line of the player.
      *
      * @param player the player
-     * @param onAnswer gets the valid answer, without the spaces at its ends
+     * @param onAnswer gets the valid answer, without the spaces at its ends unless the prompt keeps white space
      * @param onEnd runs when the prompt ends without an answer, with the reason
      */
     public void ask(ServerPlayer player, Consumer<String> onAnswer, Consumer<EndReason> onEnd) {
@@ -153,14 +173,17 @@ public final class ChatPrompt {
             return false;
         }
 
-        var answer = pending.join(text).strip();
+        var joined = pending.join(text);
         var prompt = pending.prompt;
-        if (answer.equalsIgnoreCase(prompt.cancelWord)) {
+        if (joined.strip().equalsIgnoreCase(prompt.cancelWord)) {
             ChatPrompt.end(player, pending, EndReason.CANCELLED, prompt.cancelledMessage);
             return true;
         }
 
-        var error = answer.isEmpty() ? prompt.emptyMessage : prompt.validator.apply(answer);
+        var quoted = prompt.keepWhiteSpace && ChatPrompt.isQuoted(joined);
+        var answer = ChatPrompt.answerOf(joined, prompt.keepWhiteSpace);
+        var empty = quoted ? answer.isEmpty() : answer.isBlank();
+        var error = empty ? prompt.emptyMessage : prompt.validator.apply(answer);
         if (error != null) {
             pending.clearParts();
             pending.extend();
@@ -173,6 +196,39 @@ public final class ChatPrompt {
             ChatPrompt.run(() -> pending.onAnswer.accept(answer));
         }
         return true;
+    }
+
+    /**
+     * Gets the answer from the typed text. Without {@code keepWhiteSpace}, it is the text without the white space at
+     * its ends. With it, it is the text between the double quotes of a quoted text, else the text as typed.
+     *
+     * @param text the typed text, with its parts
+     * @param keepWhiteSpace {@code true} if the prompt keeps white space
+     * @return the answer
+     */
+    @VisibleForTesting
+    static String answerOf(String text, boolean keepWhiteSpace) {
+        if (!keepWhiteSpace) {
+            return text.strip();
+        }
+
+        if (ChatPrompt.isQuoted(text)) {
+            var stripped = text.strip();
+            return stripped.substring(1, stripped.length() - 1);
+        }
+
+        return text;
+    }
+
+    /**
+     * Checks if a text, without the white space at its ends, starts and ends with a double quote.
+     *
+     * @param text the text
+     * @return {@code true} if the text is quoted
+     */
+    private static boolean isQuoted(String text) {
+        var stripped = text.strip();
+        return stripped.length() >= 2 && stripped.startsWith("\"") && stripped.endsWith("\"");
     }
 
     /**
@@ -440,11 +496,25 @@ public final class ChatPrompt {
         private @Nullable Object cancelledMessage = "<gray>Cancelled.";
         private @Nullable Object timedOutMessage = "<red>The time to answer ran out!";
         private Object emptyMessage = "<red>The answer cannot be empty!";
+        private boolean keepWhiteSpace;
 
         /**
          * Creates a builder with the defaults.
          */
         private Builder() {}
+
+        /**
+         * Keeps the white space at the ends of the answer, for a text that can start or end with a space. The chat of
+         * a client removes the spaces at the ends of a line and joins runs of spaces, so the player puts the text in
+         * double quotes: {@code "Hello "} gives {@code Hello } with its space. A text without quotes stays as it is,
+         * and the cancel word still cancels. Tell the player about the quotes in the message.
+         *
+         * @return this builder
+         */
+        public Builder keepWhiteSpace() {
+            this.keepWhiteSpace = true;
+            return this;
+        }
 
         /**
          * @param message the message that asks, sent when the prompt asks and again after an answer that is not valid
@@ -463,6 +533,22 @@ public final class ChatPrompt {
          */
         public Builder validator(Function<String, @Nullable Object> validator) {
             this.validator = validator;
+            return this;
+        }
+
+        /**
+         * Adds a check after the validator: an answer must pass the validator, and then this check.
+         *
+         * @param validator gives the error message for an answer that is not valid, or {@code null} for a valid
+         *     answer
+         * @return this builder
+         */
+        public Builder andValidator(Function<String, @Nullable Object> validator) {
+            var first = this.validator;
+            this.validator = text -> {
+                var error = first.apply(text);
+                return error != null ? error : validator.apply(text);
+            };
             return this;
         }
 
