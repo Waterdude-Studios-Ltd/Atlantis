@@ -365,6 +365,17 @@ public class Text implements Serializable, Comparable<Text>, CharSequence, Compo
     }
 
     /**
+     * Fills the placeholders of this text, such as {@code %player%}.
+     *
+     * @param values the value of each placeholder, made with {@link Placeholder#with(Object)}
+     * @return a new mutable {@link Text}, without the raw, translatable and MiniMessage flags
+     * @see TextUtils#format(String, Placeholder.Value...)
+     */
+    public Text format(Placeholder.Value... values) {
+        return TextUtils.format(this.value, values);
+    }
+
+    /**
      * @return a new {@link Text} with {@code %1}, {@code %2} and so on replaced
      * @see TextUtils#format(String, Object...)
      */

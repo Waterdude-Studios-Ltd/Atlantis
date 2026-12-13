@@ -10,17 +10,26 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Tests how {@link TextUtils#format} puts values into a text: the raw text that it gives, and the text that a player
- * sees after the compile.
+ * sees after the compile. Each case has the inputs and the results of the numbered arguments before 9.4.0, with names
+ * in place of the numbers.
  */
 @MinecraftBootstrapped
 class TextFormatTest {
+
+    private static final Placeholder PLAYER = Placeholder.of("player");
+    private static final Placeholder GYM = Placeholder.of("gym");
+    private static final Placeholder LEADER = Placeholder.of("leader");
+    private static final Placeholder COUNT = Placeholder.of("count");
+    private static final Placeholder PRICE = Placeholder.of("price");
+    private static final Placeholder REWARDS = Placeholder.of("rewards");
+    private static final Placeholder WHEN = Placeholder.of("when");
 
     /**
      * Checks that a {@link Text} value goes in as its raw value, so its color codes and tags apply.
      */
     @Test
     void aTextValueKeepsItsCodesAndTags() {
-        var formatted = TextUtils.format(Tags.GRAY + "Hello %1" + Tags.GRAY + "!", Text.of("&bSteve"));
+        var formatted = TextUtils.format(Tags.GRAY + "Hello %player%" + Tags.GRAY + "!", PLAYER.with(Text.of("&bSteve")));
 
         assertThat(formatted.get()).isEqualTo("<gray>Hello &bSteve<gray>!");
         assertThat(TextUtils.plain(formatted)).isEqualTo("Hello Steve!");
@@ -31,7 +40,7 @@ class TextFormatTest {
      */
     @Test
     void aComponentValueLosesItsStyle() {
-        var formatted = TextUtils.format("Gym %1", Component.literal("Rock").withStyle(ChatFormatting.RED));
+        var formatted = TextUtils.format("Gym %gym%", GYM.with(Component.literal("Rock").withStyle(ChatFormatting.RED)));
 
         assertThat(formatted.get()).isEqualTo("Gym Rock");
         assertThat(formatted.compile().getString()).isEqualTo("Gym Rock");
@@ -42,7 +51,7 @@ class TextFormatTest {
      */
     @Test
     void aNullValueIsTheWordNull() {
-        assertThat(TextUtils.format("Leader: %1", (Object) null).get()).isEqualTo("Leader: null");
+        assertThat(TextUtils.format("Leader: %leader%", LEADER.with(null)).get()).isEqualTo("Leader: null");
     }
 
     /**
@@ -50,7 +59,7 @@ class TextFormatTest {
      */
     @Test
     void numbersGoInAsTheyAre() {
-        assertThat(TextUtils.format("%1 for $%2", 3, 2.5).get()).isEqualTo("3 for $2.5");
+        assertThat(TextUtils.format("%count% for $%price%", COUNT.with(3), PRICE.with(2.5)).get()).isEqualTo("3 for $2.5");
     }
 
     /**
@@ -59,7 +68,7 @@ class TextFormatTest {
     @Test
     void anEscapedValueShowsAsItIs() {
         var name = "<red>&cEvil\\";
-        var formatted = TextUtils.format(Tags.GRAY + "Hi %1", TextUtils.escape(name));
+        var formatted = TextUtils.format(Tags.GRAY + "Hi %player%", PLAYER.with(TextUtils.escape(name)));
 
         assertThat(formatted.get()).isEqualTo("<gray>Hi " + TextUtils.escape(name));
         assertThat(TextUtils.plain(formatted)).isEqualTo("Hi " + name);
@@ -70,7 +79,7 @@ class TextFormatTest {
      */
     @Test
     void aTagInAValueStylesTheText() {
-        var formatted = TextUtils.format("%1 wins", Tags.RED + "Steve");
+        var formatted = TextUtils.format("%player% wins", PLAYER.with(Tags.RED + "Steve"));
         var shown = formatted.compile();
 
         assertThat(formatted.get()).isEqualTo("<red>Steve wins");
@@ -83,7 +92,7 @@ class TextFormatTest {
      */
     @Test
     void aPlaceholderInAValueStays() {
-        assertThat(TextUtils.format("%1: %2", "Bob", "%1").get()).isEqualTo("Bob: %1");
+        assertThat(TextUtils.format("%player%: %gym%", PLAYER.with("Bob"), GYM.with("%player%")).get()).isEqualTo("Bob: %player%");
     }
 
     /**
@@ -91,8 +100,8 @@ class TextFormatTest {
      */
     @Test
     void aFormattedTextCanBeAValue() {
-        var rewards = TextUtils.format("&7%1 items", 3);
-        var formatted = TextUtils.format("%1: %2", "Rock Gym", rewards);
+        var rewards = TextUtils.format("&7%count% items", COUNT.with(3));
+        var formatted = TextUtils.format("%gym%: %rewards%", GYM.with("Rock Gym"), REWARDS.with(rewards));
 
         assertThat(formatted.get()).isEqualTo("Rock Gym: &73 items");
         assertThat(TextUtils.plain(formatted)).isEqualTo("Rock Gym: 3 items");
@@ -104,10 +113,10 @@ class TextFormatTest {
      */
     @Test
     void theResultIsANewPlainText() {
-        var miniMessage = Text.of("<click:run_command:/spawn>Go</click> %1").miniMessage();
-        var formatted = TextUtils.format(miniMessage, "now");
+        var miniMessage = Text.of("<click:run_command:/spawn>Go</click> %when%").miniMessage();
+        var formatted = TextUtils.format(miniMessage, WHEN.with("now"));
 
-        assertThat(TextUtils.format("no values %1").get()).isEqualTo("no values %1");
+        assertThat(TextUtils.format("no values %when%").get()).isEqualTo("no values %when%");
         assertThat((Object) formatted).isNotSameAs(miniMessage).isNotInstanceOf(Text.Immutable.class);
         assertThat(formatted.compile().getString()).isEqualTo("<click:run_command:/spawn>Go</click> now");
     }

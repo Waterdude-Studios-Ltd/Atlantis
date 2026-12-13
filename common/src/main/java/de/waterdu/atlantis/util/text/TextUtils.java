@@ -2,6 +2,7 @@ package de.waterdu.atlantis.util.text;
 
 import com.google.common.base.CharMatcher;
 import com.google.common.collect.Sets;
+import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.placeholder.AtlantisPlaceholderProxy;
 import de.waterdu.atlantis.util.text.adventure.Adventure;
@@ -18,6 +19,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
@@ -65,6 +67,57 @@ public final class TextUtils {
 
     private TextUtils() {
         ExceptionUtils.throwCannotInstantiateClassException();
+    }
+
+    /**
+     * Fills the placeholders of a text, as {@link #format(String, Placeholder.Value...)} does.
+     *
+     * @param in the text that holds the placeholders, such as {@code %player%}. Only its raw value is read.
+     * @param values the value of each placeholder, made with {@link Placeholder#with(Object)}
+     * @return a new mutable {@link Text}, without the raw, translatable and MiniMessage flags
+     */
+    public static Text format(Text in, Placeholder.Value... values) {
+        return TextUtils.format(in.get(), values);
+    }
+
+    /**
+     * Fills the placeholders of a text, such as {@code %player%}, in one pass from left to right.
+     * <ul>
+     *     <li>A placeholder whose name has a value is replaced by the text of the value. See
+     *     {@link Placeholder#with(Object)}. If two values have the same name, the last one counts.</li>
+     *     <li>A placeholder without a value stays as it is, so a placeholder of a placeholder mod can be filled
+     *     later.</li>
+     *     <li>A value is never read again, so a placeholder in a value stays text. The value is not escaped: color
+     *     codes and tags in it apply. Pass the text of a player through {@link #escape(String)} first.</li>
+     *     <li>A value whose name the text does not have is left out, and logged at the debug level.</li>
+     * </ul>
+     *
+     * <pre>{@code
+     * TextUtils.format("%player% has %points% points", PLAYER.with("Steve"), POINTS.with(5)); // Steve has 5 points
+     * }</pre>
+     *
+     * @param in the text that holds the placeholders
+     * @param values the value of each placeholder, made with {@link Placeholder#with(Object)}
+     * @return a new mutable {@link Text}, without the raw, translatable and MiniMessage flags
+     */
+    public static Text format(String in, Placeholder.Value... values) {
+        if (values.length == 0) {
+            return Text.of(in);
+        }
+
+        var texts = new HashMap<String, String>();
+        for (var value : values) {
+            texts.put(value.placeholder().name(), value.text());
+        }
+
+        var names = Placeholder.names(in);
+        for (var name : texts.keySet()) {
+            if (!names.contains(name)) {
+                AtlantisLogger.debug("The text '{}' has no placeholder {}", in, Placeholder.of(name));
+            }
+        }
+
+        return Text.of(Placeholder.fill(in, texts));
     }
 
     /**
