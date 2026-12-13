@@ -120,6 +120,30 @@ class KitPagesTest {
     }
 
     /**
+     * Checks that the validator of a slot page refuses a slot, a bar slot and a choice with its message, takes the
+     * other values, and does not check the current value.
+     */
+    @Test
+    void aSlotPageRefusesAPickThatTheValidatorRefuses() {
+        var stored = new java.util.concurrent.atomic.AtomicReference<@Nullable Integer>(3);
+        var binding = Binding.of(Integer.class, stored::get, stored::set, () -> {});
+        var page = new SlotPage("Back", binding, 2, null).bar()
+                .choice("Hidden", "No button", Items.BARRIER, -1)
+                .validator(slot -> slot != null && (slot == 5 || slot == -1 || slot == Navigation.barSlot(2)) ? "Taken!" : null);
+
+        assertThat(page.refusal(5)).isEqualTo("Taken!");
+        assertThat(page.refusal(-1)).isEqualTo("Taken!");
+        assertThat(page.refusal(Navigation.barSlot(2))).isEqualTo("Taken!");
+        assertThat(page.refusal(6)).isNull();
+        assertThat(page.refusal(Navigation.barSlot(3))).isNull();
+
+        stored.set(5);
+
+        assertThat(page.refusal(5)).as("the current value").isNull();
+        assertThat(new SlotPage("Back", binding, 2, null).refusal(-1)).as("no validator").isNull();
+    }
+
+    /**
      * Checks that a slot page without the bar and choices keeps its slots, its "None" and its "Go Back" where they
      * were, and that "None" is replaced, not added, by a second call.
      */

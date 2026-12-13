@@ -1,6 +1,7 @@
 package de.waterdu.atlantis.gametest.ui;
 
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
+import de.waterdu.atlantis.gametest.GameTestConnections;
 import de.waterdu.atlantis.gametest.GameTestPlayers;
 import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.ui.api.AtlantisUI;
@@ -24,6 +25,7 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.network.chat.Component;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.item.Items;
@@ -149,6 +151,32 @@ public final class EditorGameTest {
                 .thenWaitUntil(() -> EditorGameTest.unlocked(player))
                 .thenExecute(() -> EditorGameTest.click(player, navigation.action(1)))
                 .thenWaitUntil(() -> helper.assertTrue(Objects.equals(stored.get(), -1), "Hidden did not set -1"))
+                .thenSucceed();
+    }
+
+    /**
+     * Checks that a slot page keeps the old value and tells the player when its validator refuses a click, and takes a
+     * click that the validator allows.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void aSlotPageRefusesAPickOfTheValidator(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var stored = new java.util.concurrent.atomic.AtomicReference<@Nullable Integer>(4);
+        var binding = Binding.of(Integer.class, stored::get, stored::set, () -> {});
+        AtlantisUI.open(player, new SlotPage("Slot", binding, 2, null).validator(slot -> Objects.equals(slot, 7) ? "Another button is in Slot 7!" : null));
+
+        helper.startSequence()
+                .thenWaitUntil(() -> EditorGameTest.unlocked(player))
+                .thenExecute(() -> GameTestConnections.sent(player))
+                .thenExecute(() -> EditorGameTest.click(player, 7))
+                .thenWaitUntil(() -> helper.assertTrue(GameTestConnections.sent(player).stream()
+                        .anyMatch(packet -> packet instanceof ClientboundSystemChatPacket chat && chat.content().getString().contains("Another button is in Slot 7!")), "no refusal message"))
+                .thenExecute(() -> helper.assertValueEqual(stored.get(), 4, "slot after the refused pick"))
+                .thenWaitUntil(() -> EditorGameTest.unlocked(player))
+                .thenExecute(() -> EditorGameTest.click(player, 8))
+                .thenWaitUntil(() -> helper.assertValueEqual(stored.get(), 8, "slot after the allowed pick"))
                 .thenSucceed();
     }
 

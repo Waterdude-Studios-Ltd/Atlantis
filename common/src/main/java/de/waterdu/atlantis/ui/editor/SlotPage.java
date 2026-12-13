@@ -12,6 +12,7 @@ import org.jspecify.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Function;
 
 /**
  * Picks one slot of a menu, such as the index of a button. The page has the rows of that menu, and each slot is a
@@ -33,6 +34,9 @@ import java.util.Objects;
  *         .choice("Hidden", "The menu has no button", Blocks.BARRIER, -1)
  * );
  * }</pre>
+ *
+ * With {@link #validator(Function)}, the page refuses a pick that the Tine does not allow, such as a slot that another
+ * button has, tells the player why, and keeps the old value.
  */
 public final class SlotPage extends EditorPage {
 
@@ -43,6 +47,7 @@ public final class SlotPage extends EditorPage {
     private final int rows;
     private final List<Choice> choices = new ArrayList<>();
     private boolean bar;
+    private @Nullable Function<@Nullable Integer, @Nullable Object> validator;
 
     /**
      * Creates a slot page.
@@ -110,6 +115,22 @@ public final class SlotPage extends EditorPage {
      */
     public SlotPage bar() {
         this.bar = true;
+        return this;
+    }
+
+    /**
+     * Sets the check of a pick: a slot, a bar slot or the value of a choice. A refused pick changes nothing, and the
+     * player gets the message in chat. A pick of the current value is not checked.
+     *
+     * <pre>{@code
+     * page.validator(slot -> layout.isTaken(slot, button) ? Tags.RED + "Another button is in that slot!" : null);
+     * }</pre>
+     *
+     * @param validator gives an error message for a value that the page must refuse, or {@code null} for a valid value
+     * @return this page
+     */
+    public SlotPage validator(@Nullable Function<@Nullable Integer, @Nullable Object> validator) {
+        this.validator = validator;
         return this;
     }
 
@@ -239,14 +260,36 @@ public final class SlotPage extends EditorPage {
     }
 
     /**
-     * Sets the value, saves, and shows the page again.
+     * Sets the value, saves, and shows the page again. If the validator refuses the value, sends its message and keeps
+     * the old value.
      *
      * @param player the player
      * @param value the new value
      */
     private void write(PlayerReference player, @Nullable Integer value) {
+        var refusal = this.refusal(value);
+        if (refusal != null) {
+            player.send(refusal);
+            return;
+        }
+
         this.binding.set(value);
         this.refresh(player);
+    }
+
+    /**
+     * Checks a pick with the validator.
+     *
+     * @param value the picked value
+     * @return the message of the validator for a refused value, or {@code null} if the page takes the value
+     */
+    @Nullable Object refusal(@Nullable Integer value) {
+        var validator = this.validator;
+        if (validator == null || Objects.equals(value, this.binding.get())) {
+            return null;
+        }
+
+        return validator.apply(value);
     }
 
     /**

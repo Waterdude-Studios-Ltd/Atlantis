@@ -154,7 +154,9 @@ public final class EditorFields {
      * Adds a slot of a menu. The button opens a {@link SlotPage}, and shows "None" for a value outside the menu. For a
      * value that stands for no slot, add {@code .configure(page -> page.none(-1))}. With
      * {@code .configure(page -> page.bar().choice(...))}, the page also offers the navigation bar of the menu and
-     * values of the Tine, and the button shows a bar slot or the name of a choice.
+     * values of the Tine, and the button shows a bar slot or the name of a choice. With
+     * {@code .configure(page -> page.validator(slot -> ...))}, the page refuses a pick with a message and keeps the old
+     * value.
      *
      * @param name the name of the setting
      * @param binding the slot index
