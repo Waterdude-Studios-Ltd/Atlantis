@@ -144,7 +144,7 @@ references.
 | "Go Back", page buttons and "Close" in the last chest row, at slot numbers from a config | the places of `Navigation` below the chest: `previousPage()`, `back()`, `nextPage()`, `bar(column)`, actions at `action(column)`; drop the slot settings of these buttons (see [Navigation](TINE_STYLE_GUIDE.md#navigation)) |
 | `options.getRows()` | `options.rows()` |
 | `addButtons(PlayerReference, Set<Button>)` | `addButtons(PlayerReference, ButtonCollector)`; `collector.collect(button)` |
-| `onButtonClick(PlayerReference, int, ClickState)` | click handlers on the buttons (see below). `onButtonClick(PlayerReference, int, Click)` is deprecated. |
+| `onButtonClick(PlayerReference, int, ClickState)` | click handlers on the buttons (see below). `onButtonClick(PlayerReference, int, Click)` is only for clicks in slots without a button. |
 | `clickState.getStyle() == ClickState.ClickStyle.SHIFT` | `click.style().isShift()` (also `isNormal()`) |
 | `clickState.getButton() == ClickState.MouseButton.MIDDLE` | `click.button().isMiddle()` |
 | `Button.builder().setName(...).setItem(...).setIndex(...).setLore(...).addLoreLine(...)` | `Button.builder().name(...).item(...).index(...).lore(...).loreLine(...)` |

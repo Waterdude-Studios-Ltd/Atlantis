@@ -253,14 +253,14 @@ public final class AtlantisUIGameTest {
         AtlantisUI.open(player, page, true);
 
         helper.startSequence()
-                .thenExecute(() -> helper.assertTrue(AtlantisUI.FUTURE_OPEN.get(player.getUUID()) == page, "page not queued"))
+                .thenExecute(() -> helper.assertTrue(AtlantisUI.waitingPage(player) == page, "page not queued"))
                 .thenIdle(10)
                 .thenExecute(() -> {
                     helper.assertTrue(player.containerMenu == other, "page opened over another screen");
                     player.containerMenu = player.inventoryMenu;
                 })
                 .thenWaitUntil(() -> container(helper, player))
-                .thenExecute(() -> helper.assertFalse(AtlantisUI.FUTURE_OPEN.containsKey(player.getUUID()), "page still queued"))
+                .thenExecute(() -> helper.assertTrue(AtlantisUI.waitingPage(player) == null, "page still queued"))
                 .thenSucceed();
     }
 
@@ -938,7 +938,7 @@ public final class AtlantisUIGameTest {
         helper.startSequence()
                 .thenWaitUntil(() -> unlocked(helper, player))
                 .thenExecute(player::closeContainer)
-                .thenExecute(() -> helper.assertTrue(AtlantisUI.FUTURE_OPEN.get(player.getUUID()) == page, "page was not queued to reopen"))
+                .thenExecute(() -> helper.assertTrue(AtlantisUI.waitingPage(player) == page, "page was not queued to reopen"))
                 .thenWaitUntil(() -> helper.assertTrue(container(helper, player).atlantisInventory().page() == page, "page was not reopened"))
                 .thenSucceed();
     }

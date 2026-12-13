@@ -27,6 +27,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
 import org.jetbrains.annotations.ApiStatus;
+import org.jetbrains.annotations.VisibleForTesting;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;
@@ -50,12 +51,12 @@ import java.util.function.Predicate;
 public final class AtlantisUI {
 
     /**
-     * Pages that open when the player has no other screen open. The server tick opens and removes them.
-     * {@link Page#CLOSURE_PAGE} closes the current Atlantis page instead. A Tine does not change this map: it adds a
-     * page with {@link #open(Player, Page, boolean)}, reads it with {@link #waitingPage(Player)} and removes it with
-     * {@link #dropWaiting(Player, Predicate)}, so that the buttons that wait with a page go with it.
+     * Pages that open when the player has no other screen open. The server tick opens and removes them. A page goes in
+     * with {@link #open(Player, Page, boolean)}, and {@link #dropWaiting(Player, Predicate)} takes it out together with
+     * the buttons that wait with it.
      */
-    public static final Map<UUID, Page> FUTURE_OPEN = new ConcurrentHashMap<>();
+    @VisibleForTesting
+    static final Map<UUID, Page> FUTURE_OPEN = new ConcurrentHashMap<>();
     /**
      * Players whose button presses have no effect. A button press adds the player.
      * The next display update or page open removes the player.
@@ -118,7 +119,7 @@ public final class AtlantisUI {
     public static int countOwnedBy(String tineId) {
         var count = 0;
         for (var page : AtlantisUI.FUTURE_OPEN.values()) {
-            if (!page.closureMarker() && AtlantisUI.isOwnedBy(tineId, page, null)) {
+            if (AtlantisUI.isOwnedBy(tineId, page, null)) {
                 count++;
             }
         }
@@ -180,15 +181,13 @@ public final class AtlantisUI {
     }
 
     /**
-     * Gets the page that waits to open for the player. A closure marker ({@link Page#CLOSURE_PAGE}) is not a page that
-     * waits.
+     * Gets the page that waits to open for the player.
      *
      * @param uuid the UUID of the player
      * @return the page, or {@code null} if no page waits
      */
     private static @Nullable Page waitingPage(UUID uuid) {
-        var page = AtlantisUI.FUTURE_OPEN.get(uuid);
-        return page == null || page.closureMarker() ? null : page;
+        return AtlantisUI.FUTURE_OPEN.get(uuid);
     }
 
     /**
@@ -715,14 +714,27 @@ public final class AtlantisUI {
     }
 
     /**
+     * Opens each page that waits for a player who has no screen open, with the buttons or the inventory that wait with
+     * it. The server tick calls it.
+     */
+    @ApiStatus.Internal
+    public static void openWaitingPages() {
+        for (var entry : AtlantisUI.FUTURE_OPEN.entrySet()) {
+            var player = PlayerReference.get(entry.getKey()).entityDirect();
+            if (player != null && !Mods.modLoader().isFakePlayer(player) && player.containerMenu == player.inventoryMenu) {
+                AtlantisUI.openWaiting(player, entry.getValue());
+            }
+        }
+    }
+
+    /**
      * Opens the page that waits for the player, with the buttons or the inventory that wait with it. Runs on the
      * server thread, when the player has no screen open.
      *
      * @param player the player
      * @param page the page from {@link #FUTURE_OPEN}
      */
-    @ApiStatus.Internal
-    public static void openWaiting(ServerPlayer player, Page page) {
+    private static void openWaiting(ServerPlayer player, Page page) {
         var uuid = player.getUUID();
         AtlantisUI.FUTURE_OPEN.remove(uuid, page);
         var waiting = AtlantisUI.WAITING.remove(uuid);

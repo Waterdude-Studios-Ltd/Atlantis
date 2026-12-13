@@ -57,24 +57,6 @@ class WaitingPagesTest {
     }
 
     /**
-     * Checks that the marker that closes a page is not a page that waits, and that no filter drops it.
-     */
-    @Test
-    void theClosureMarkerIsNotAWaitingPage() {
-        var player = TineTesting.player();
-        AtlantisUI.FUTURE_OPEN.put(player.uuid(), Page.CLOSURE_PAGE);
-
-        try {
-            assertThat(AtlantisUI.waitingPage(player)).isNull();
-            assertThat(AtlantisUI.isOpenOrWaiting(player, page -> true)).isFalse();
-            assertThat(AtlantisUI.dropWaiting(player, page -> true)).isFalse();
-            assertThat(AtlantisUI.FUTURE_OPEN.get(player.uuid())).isSameAs(Page.CLOSURE_PAGE);
-        } finally {
-            AtlantisUI.FUTURE_OPEN.remove(player.uuid());
-        }
-    }
-
-    /**
      * A page of one kind.
      */
     private static final class Kind implements Page {

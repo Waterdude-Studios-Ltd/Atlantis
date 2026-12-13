@@ -754,7 +754,8 @@ var rules = Button.builder()
 
 ### Clicks
 
-- Put the click logic on the button with `onClick(...)`. Do not override `Page.onButtonClick`: it is deprecated.
+- Put the click logic on the button with `onClick(...)`. Override `Page.onButtonClick` only for clicks in slots
+  without a button, such as a canvas.
 - `onClick(...)` runs for each click on the button. Check `click.style().isShift()` and `isNormal()` in the handler.
 - Do not give an action only to a middle click. A client in survival mode sends no middle click in a container. Use a
   shift click, or the drop key (`Click.Style.THROW`).
@@ -809,8 +810,7 @@ leaves the queue, a leader declines, an admin deletes a gym.
 - **A page without its data closes.** If a build cannot find its data, such as player data that loads or a deleted
   gym, it tells the player and closes the page. It does not throw on the pool.
 - **A page that waits to open.** `AtlantisUI.open(player, page, true)` opens the page when the player has no other
-  screen open. Do not read or change `AtlantisUI.FUTURE_OPEN`: `AtlantisUI.isOpenOrWaiting(player, Kind.class::isInstance)`
-  tells if a page of a kind is open or waits, `waitingPage(player)` and `openPage(player)` give each page, and
+  screen open. `AtlantisUI.isOpenOrWaiting(player, Kind.class::isInstance)` tells if a page of a kind is open or waits, `waitingPage(player)` and `openPage(player)` give each page, and
   `dropWaiting(player, Kind.class::isInstance)` removes a waiting page of that kind with the buttons that wait with
   it, on the server thread. `AtlantisUI.close(player)` closes the open page and drops any waiting page.
 
