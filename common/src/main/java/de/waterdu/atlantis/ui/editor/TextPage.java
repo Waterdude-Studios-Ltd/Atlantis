@@ -13,8 +13,8 @@ import org.jspecify.annotations.Nullable;
 import java.util.function.Function;
 
 /**
- * Edits a {@link String} or a {@link Text}. The value button shows the value with its formatting, and the raw text in
- * the lore. A click on it asks for a new value in chat. Each change saves at once.
+ * Edits a {@link String} or a {@link Text}. The value button shows the value with its formatting, and, for a value with
+ * tags or color codes, the raw text in the lore. A click on it asks for a new value in chat. Each change saves at once.
  *
  * <pre>{@code
  * AtlantisUI.open(player, new TextPage("NPC Name", npc.field("name"), this).validator(text -> text.length() > 32 ? "<red>Too long!" : null));
@@ -108,7 +108,7 @@ public final class TextPage extends EditorPage {
         var raw = TextPage.raw(this.binding.get());
         buttons.collect(Button.builder()
                 .name(raw.isEmpty() ? "<gray>Empty" : "<white>" + raw)
-                .doIf(!raw.isEmpty(), builder -> builder.loreLine("<gray>Raw: <white>" + TextUtils.escape(raw)))
+                .doIf(TextPage.isFormatted(raw), builder -> builder.loreLine("<gray>Raw: <white>" + TextUtils.escape(raw)))
                 .loreLine("<dark_gray>Click to type a value")
                 .item(Blocks.PURPLE_STAINED_GLASS_PANE)
                 .index(NumberPage.VALUE_INDEX)
@@ -174,5 +174,15 @@ public final class TextPage extends EditorPage {
      */
     static String raw(@Nullable Object value) {
         return value == null ? "" : TextUtils.asString(value);
+    }
+
+    /**
+     * Checks if raw text has tags or color codes, so that it shows other than it reads.
+     *
+     * @param raw the raw text
+     * @return {@code true} if the shown text differs from the raw text
+     */
+    static boolean isFormatted(String raw) {
+        return !raw.isEmpty() && !TextUtils.plain(raw).equals(raw);
     }
 }

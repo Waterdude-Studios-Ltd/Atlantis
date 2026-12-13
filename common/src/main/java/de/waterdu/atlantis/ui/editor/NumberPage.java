@@ -30,6 +30,7 @@ public final class NumberPage<T extends Number> extends EditorPage {
     private double[] steps;
     private @Nullable Number min;
     private @Nullable Number max;
+    private @Nullable Unit unit;
 
     /**
      * Creates a number page with the default steps: 1, 10 and 100, or 0.1, 1 and 10 for decimals.
@@ -99,6 +100,28 @@ public final class NumberPage<T extends Number> extends EditorPage {
     }
 
     /**
+     * Sets the unit that the value and the bounds show, the same after every number, such as {@code %}.
+     *
+     * @param unit the unit
+     * @return this page
+     */
+    public NumberPage<T> unit(String unit) {
+        return this.unit(unit, unit);
+    }
+
+    /**
+     * Sets the unit that the value and the bounds show, such as {@code 1 second} and {@code 30 seconds}.
+     *
+     * @param singular the unit after 1
+     * @param plural the unit after any other number
+     * @return this page
+     */
+    public NumberPage<T> unit(String singular, String plural) {
+        this.unit = new Unit(singular, plural);
+        return this;
+    }
+
+    /**
      * Adds the value button and the step buttons.
      *
      * @param player the player who views the page
@@ -110,7 +133,7 @@ public final class NumberPage<T extends Number> extends EditorPage {
         var value = this.binding.get();
         var range = this.rangeText();
         buttons.collect(Button.builder()
-                .name("<yellow>" + Numbers.format(value))
+                .name("<yellow>" + Unit.format(this.unit, value))
                 .doIf(!range.isEmpty(), builder -> builder.loreLine("<gray>" + range))
                 .loreLine("<dark_gray>Click to type a value")
                 .item(Blocks.YELLOW_STAINED_GLASS_PANE)
@@ -175,7 +198,7 @@ public final class NumberPage<T extends Number> extends EditorPage {
     private void type(PlayerReference player) {
         var type = this.binding.type();
         var range = this.rangeText();
-        var expected = (Numbers.isInteger(type) ? "a whole number" : "a number") + (range.isEmpty() ? "" : " " + range.toLowerCase());
+        var expected = (Numbers.isInteger(type) ? "a whole number" : "a number") + (range.isEmpty() ? "" : " " + Character.toLowerCase(range.charAt(0)) + range.substring(1));
         var prompt = ChatPrompt.builder()
                 .message("<gray>Type " + expected + ", or <white>cancel<gray>:")
                 .validator(text -> Numbers.parse(type, text, this.min, this.max) == null ? "<red>" + TextUtils.escape(text) + " is not " + expected + "!" : null)
@@ -186,15 +209,16 @@ public final class NumberPage<T extends Number> extends EditorPage {
     /**
      * Describes the bounds.
      *
-     * @return {@code From 1 to 6}, {@code At least 1}, {@code At most 6}, or an empty string without bounds
+     * @return {@code From 1 to 6}, {@code At least 1}, {@code At most 6}, or an empty string without bounds. The last
+     *     number has the unit of the page.
      */
     private String rangeText() {
         if (this.min != null && this.max != null) {
-            return "From " + Numbers.format(this.min) + " to " + Numbers.format(this.max);
+            return "From " + Numbers.format(this.min) + " to " + Unit.format(this.unit, this.max);
         } else if (this.min != null) {
-            return "At least " + Numbers.format(this.min);
+            return "At least " + Unit.format(this.unit, this.min);
         } else if (this.max != null) {
-            return "At most " + Numbers.format(this.max);
+            return "At most " + Unit.format(this.unit, this.max);
         }
 
         return "";

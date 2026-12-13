@@ -93,9 +93,16 @@ public final class ItemPage extends EditorPage {
                 .sync()
                 .onClick(click -> {
                     var entity = click.player().entityDirect();
-                    if (entity != null && !entity.getMainHandItem().isEmpty()) {
-                        this.pick(click.player(), ConfigurableItemStack.of(entity.getMainHandItem().copy()));
+                    if (entity == null) {
+                        return;
                     }
+
+                    if (entity.getMainHandItem().isEmpty()) {
+                        click.player().send("<red>Hold an item in your main hand!");
+                        return;
+                    }
+
+                    this.pick(click.player(), ConfigurableItemStack.of(entity.getMainHandItem().copy()));
                 })
         );
 

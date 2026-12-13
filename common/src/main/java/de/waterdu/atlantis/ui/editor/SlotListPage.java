@@ -77,10 +77,13 @@ public final class SlotListPage extends EditorPage {
                     .sync()
                     .onClick(click -> {
                         var changed = SlotListPage.toggle(this.current(), index, this.minimum);
-                        if (changed != null) {
-                            this.binding.set(changed);
-                            this.refresh(click.player());
+                        if (changed == null) {
+                            click.player().send("<red>Keep at least " + this.minimum + (this.minimum == 1 ? " slot!" : " slots!"));
+                            return;
                         }
+
+                        this.binding.set(changed);
+                        this.refresh(click.player());
                     })
             );
         }

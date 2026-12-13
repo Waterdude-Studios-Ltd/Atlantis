@@ -22,13 +22,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.function.IntFunction;
 import java.util.function.Supplier;
 
 /**
  * Receives the settings of a {@link SettingsPage}, one line for each. Each method adds a button that shows the name
  * and the current value, and returns a {@link Field} for more options. A click on the button opens the kit page that
  * edits the value, with the name as its title and the settings page as its parent. A toggle changes at once.
+ *
+ * <p>Each button has the same form: the name in yellow, then the value, then the line of {@link Field#lore} that
+ * says what the setting does, if it has one. A value that is set is white, a value that is not set is gray, and a
+ * toggle is green or red. Each kind of setting has its own item, which {@link Field#icon} changes.
  *
  * <p>Each method checks the type of the binding, so a binding of the wrong type fails when the page builds.
  */
@@ -54,7 +57,7 @@ public final class EditorFields {
      *
      * @param name the name of the setting
      * @param binding the number
-     * @return the field, for the steps and bounds of the number page
+     * @return the field, for the steps, bounds and unit of the number
      * @throws IllegalArgumentException if the value is not a number
      */
     @SuppressWarnings("unchecked")
@@ -63,14 +66,7 @@ public final class EditorFields {
             throw new IllegalArgumentException("A number field needs a number, but " + binding.name() + " is " + binding.type().getSimpleName());
         }
 
-        var field = new NumberField(index -> Button.builder()
-                .name("<yellow>" + TextUtils.asString(name))
-                .loreLine("<gray>" + Numbers.format(binding.get()))
-                .item(Blocks.YELLOW_STAINED_GLASS_PANE)
-                .index(index),
-                () -> new NumberPage<>(name, (Binding<Number>) binding, this.page)
-        );
-        return this.add(field);
+        return this.add(new NumberField(name, binding, () -> new NumberPage<>(name, (Binding<Number>) binding, this.page)));
     }
 
     /**
@@ -83,7 +79,7 @@ public final class EditorFields {
      */
     public Field<Page> toggle(Object name, Binding<Boolean> binding) {
         binding.require(Boolean.class, "toggle");
-        return this.add(new Field<>(index -> EditorButtons.toggle(name, binding, index, this.page), null));
+        return this.add(new Field<>(name, () -> EditorButtons.yesNo(binding), (index, value) -> EditorButtons.toggle(name, value, binding, index, this.page), null));
     }
 
     /**
@@ -96,18 +92,14 @@ public final class EditorFields {
      */
     public Field<TextPage> text(Object name, Binding<?> binding) {
         TextPage.check(binding);
-        return this.add(new Field<>(index -> {
+        return this.add(new Field<>(name, () -> {
             var raw = TextPage.raw(binding.get());
-            return Button.builder()
-                    .name("<light_purple>" + TextUtils.asString(name))
-                    .loreLines(raw.isEmpty() ? "<gray>Empty" : "<white>" + raw)
-                    .item(Blocks.PURPLE_STAINED_GLASS_PANE)
-                    .index(index);
-        }, () -> new TextPage(name, binding, this.page)));
+            return raw.isEmpty() ? "<gray>Empty" : "<white>" + raw;
+        }, EditorFields.setting(name, Blocks.PURPLE_STAINED_GLASS_PANE), () -> new TextPage(name, binding, this.page)));
     }
 
     /**
-     * Adds a color tag or a {@link DyeColor}. The button opens a {@link ColorPage}.
+     * Adds a color tag or a {@link DyeColor}. The button shows the color and opens a {@link ColorPage}.
      *
      * @param name the name of the setting
      * @param binding the color
@@ -116,15 +108,18 @@ public final class EditorFields {
      */
     public Field<ColorPage> color(Object name, Binding<?> binding) {
         ColorPage.check(binding);
-        return this.add(new Field<>(index -> {
+        return this.add(new Field<>(name, () -> {
             var value = binding.get();
-            var builder = Button.builder().index(index);
             if (value instanceof DyeColor dye) {
-                return builder.name("<white>" + TextUtils.asString(name)).loreLine("<gray>" + Colors.friendlyName(dye)).item(Colors.pane(dye));
+                return String.format("<#%06x>", dye.getTextColor() & 0xFFFFFF) + Colors.friendlyName(dye);
             }
 
             var tag = value == null ? "<white>" : value.toString();
-            return builder.name(tag + TextUtils.asString(name)).loreLine("<gray>" + Colors.friendlyName(tag)).item(Colors.wool(tag));
+            return tag + Colors.friendlyName(tag);
+        }, (index, value) -> {
+            var color = binding.get();
+            var item = color instanceof DyeColor dye ? Colors.pane(dye) : Colors.wool(color == null ? "<white>" : color.toString());
+            return EditorButtons.setting(name, value, item, index);
         }, () -> new ColorPage(name, binding, this.page)));
     }
 
@@ -138,13 +133,12 @@ public final class EditorFields {
      */
     public Field<ItemPage> item(Object name, Binding<ConfigurableItemStack> binding) {
         binding.require(ConfigurableItemStack.class, "item field");
-        return this.add(new Field<>(index -> {
+        return this.add(new Field<>(name, () -> {
             var value = binding.get();
-            var empty = value == null || value.stack().isEmpty();
-            return EditorFields.item(Button.builder()
-                    .name("<aqua>" + TextUtils.asString(name))
-                    .loreLines("<gray>" + (empty ? "None" : TextUtils.escape(value.originalString())))
-                    .index(index), empty ? Blocks.BARRIER : value);
+            return value == null || value.stack().isEmpty() ? "<gray>None" : "<white>" + TextUtils.escape(value.originalString());
+        }, (index, value) -> {
+            var item = binding.get();
+            return EditorButtons.setting(name, value, item == null || item.stack().isEmpty() ? Blocks.BARRIER : item, index);
         }, () -> new ItemPage(name, binding, this.page)));
     }
 
@@ -161,13 +155,10 @@ public final class EditorFields {
     public Field<SlotPage> slot(Object name, Binding<Integer> binding, int rows) {
         binding.require(Integer.class, "slot field");
         SlotPage.checkRows(rows);
-        return this.add(new Field<>(index -> Button.builder()
-                .name("<yellow>" + TextUtils.asString(name))
-                .loreLine("<gray>" + SlotPage.describe(binding.get(), rows))
-                .item(Blocks.YELLOW_STAINED_GLASS_PANE)
-                .index(index),
-                () -> new SlotPage(name, binding, rows, this.page)
-        ));
+        return this.add(new Field<>(name, () -> {
+            var slot = SlotPage.describe(binding.get(), rows);
+            return (slot.equals("None") ? "<gray>" : "<white>") + slot;
+        }, EditorFields.setting(name, Blocks.YELLOW_STAINED_GLASS_PANE), () -> new SlotPage(name, binding, rows, this.page)));
     }
 
     /**
@@ -183,15 +174,11 @@ public final class EditorFields {
     public Field<SlotListPage> slots(Object name, Binding<List<Integer>> binding, int rows, int minimum) {
         binding.require(List.class, "slot list field");
         SlotPage.checkRows(rows);
-        return this.add(new Field<>(index -> {
+        return this.add(new Field<>(name, () -> {
             var value = binding.get();
             var count = value == null ? 0 : value.size();
-            return Button.builder()
-                    .name("<yellow>" + TextUtils.asString(name))
-                    .loreLine("<gray>" + count + (count == 1 ? " slot" : " slots"))
-                    .item(Blocks.YELLOW_STAINED_GLASS_PANE)
-                    .index(index);
-        }, () -> new SlotListPage(name, binding, rows, minimum, this.page)));
+            return (count == 0 ? "<gray>" : "<white>") + count + (count == 1 ? " slot" : " slots");
+        }, EditorFields.setting(name, Blocks.YELLOW_STAINED_GLASS_PANE), () -> new SlotListPage(name, binding, rows, minimum, this.page)));
     }
 
     /**
@@ -205,13 +192,8 @@ public final class EditorFields {
      */
     public Field<LocationPage> location(Object name, Binding<?> binding) {
         LocationPage.check(binding);
-        return this.add(new Field<>(index -> Button.builder()
-                .name("<dark_aqua>" + TextUtils.asString(name))
-                .lore(LocationPage.describe(binding.get()))
-                .item(Blocks.CYAN_STAINED_GLASS_PANE)
-                .index(index),
-                () -> new LocationPage(name, binding, this.page)
-        ));
+        return this.add(new Field<>(name, () -> String.join("\n", LocationPage.describe(binding.get())),
+                EditorFields.setting(name, Blocks.CYAN_STAINED_GLASS_PANE), () -> new LocationPage(name, binding, this.page)));
     }
 
     /**
@@ -226,13 +208,8 @@ public final class EditorFields {
      */
     public <T> Field<ChoicePage<T>> choice(Object name, Binding<T> binding, List<? extends T> values, Function<? super T, ?> label) {
         var copy = new ArrayList<T>(values);
-        return this.add(new Field<>(index -> Button.builder()
-                .name("<aqua>" + TextUtils.asString(name))
-                .loreLines("<gray>" + TextUtils.asString(label.apply(binding.get())))
-                .item(Blocks.LIGHT_BLUE_STAINED_GLASS_PANE)
-                .index(index),
-                () -> new ChoicePage<>(name, binding, copy, label, this.page)
-        ));
+        return this.add(new Field<>(name, () -> "<white>" + TextUtils.asString(label.apply(binding.get())),
+                EditorFields.setting(name, Blocks.LIGHT_BLUE_STAINED_GLASS_PANE), () -> new ChoicePage<>(name, binding, copy, label, this.page)));
     }
 
     /**
@@ -250,19 +227,14 @@ public final class EditorFields {
     }
 
     /**
-     * Adds a button that opens another page, such as the editor of a list or of a part of the settings.
+     * Adds a button that opens another page, such as the editor of a list. Give a short state of the page, such as the number of entries of a list, with {@link Field#value(Object)}.
      *
      * @param name the name of the button
      * @param page makes the page when the button is clicked. Give it the settings page as its parent.
      * @return the field
      */
     public Field<Page> page(Object name, Supplier<? extends Page> page) {
-        return this.add(new Field<Page>(index -> Button.builder()
-                .name("<light_purple>" + TextUtils.asString(name))
-                .item(Blocks.MAGENTA_STAINED_GLASS_PANE)
-                .index(index),
-                page
-        ));
+        return this.add(new Field<Page>(name, null, EditorFields.setting(name, Blocks.MAGENTA_STAINED_GLASS_PANE), page));
     }
 
     /**
@@ -274,7 +246,7 @@ public final class EditorFields {
      * @return the field
      */
     public Field<Page> button(Button.Builder button) {
-        return this.add(new Field<>(button::index, null));
+        return this.add(new Field<>(null, null, (index, value) -> button.index(index), null));
     }
 
     /**
@@ -285,7 +257,7 @@ public final class EditorFields {
      * @return the field
      */
     public Field<Page> unsupported(Object name) {
-        return this.add(new Field<>(index -> EditorButtons.unsupported(name, index), null));
+        return this.add(new Field<>(name, null, (index, value) -> EditorButtons.unsupported(name, index), null));
     }
 
     /**
@@ -335,6 +307,17 @@ public final class EditorFields {
     }
 
     /**
+     * Makes the display of a setting with a fixed item.
+     *
+     * @param name the name of the setting
+     * @param item the item
+     * @return the display
+     */
+    private static Display setting(Object name, Object item) {
+        return (index, value) -> EditorButtons.setting(name, value, item, index);
+    }
+
+    /**
      * Sets the item of a button from an item of any kind.
      *
      * @param builder the button
@@ -362,31 +345,64 @@ public final class EditorFields {
      */
     public static class Field<P extends Page> {
 
-        private final IntFunction<Button.Builder> display;
+        private final @Nullable Object name;
+        private final @Nullable Supplier<@Nullable String> value;
+        private final Display display;
         private final @Nullable Supplier<? extends P> opener;
         private final List<Consumer<Button.Builder>> changes = new ArrayList<>();
         private final List<Consumer<? super P>> options = new ArrayList<>();
         private final List<Map.Entry<String, PermissionDefault>> gates = new ArrayList<>();
+        private @Nullable Object shownValue;
 
         /**
          * Creates a field.
          *
-         * @param display makes the button for an index
+         * @param name the name of the setting, or {@code null} for a button of the Tine
+         * @param value gives the value text, or {@code null} for a field without a value
+         * @param display makes the button for an index and the value text
          * @param opener makes the page that a click opens, or {@code null} if the button has its own click action
          */
-        Field(IntFunction<Button.Builder> display, @Nullable Supplier<? extends P> opener) {
+        Field(@Nullable Object name, @Nullable Supplier<@Nullable String> value, Display display, @Nullable Supplier<? extends P> opener) {
+            this.name = name;
+            this.value = value;
             this.display = display;
             this.opener = opener;
         }
 
         /**
-         * Adds a line of lore after the value, such as a hint or a unit.
+         * Adds a line of lore after the value. Use it for one short line that says what the setting does, in
+         * {@code <dark_gray>}, such as {@code "<dark_gray>0 = none"}.
          *
          * @param line the line. A {@code \n} starts a new line.
          * @return this field
          */
         public Field<P> lore(Object line) {
             this.changes.add(builder -> builder.loreLines(line));
+            return this;
+        }
+
+        /**
+         * Sets the value text that the button shows in place of the value of the kit, such as the number of entries of
+         * a list for {@link #page}. Give it its color: white for a value that is set, gray for one that is not.
+         *
+         * @param value the value text. A {@code \n} starts a new line.
+         * @return this field
+         */
+        public Field<P> value(Object value) {
+            this.shownValue = value;
+            return this;
+        }
+
+        /**
+         * Sets the item of the button in place of the item of its kind.
+         *
+         * @param item an {@code Item}, a {@code Block}, an {@code ItemStack}, a {@code ConfigurableItemStack} or an
+         *     item ID
+         * @return this field
+         * @throws IllegalArgumentException when the page builds, for any other object
+         */
+        public Field<P> icon(Object item) {
+            this.changes.add(builder -> EditorFields.item(builder, item));
             return this;
         }
 
@@ -441,7 +457,7 @@ public final class EditorFields {
                 }
             }
 
-            var builder = this.display.apply(index);
+            var builder = this.display.make(index, this.shownValue());
             this.changes.forEach(change -> change.accept(builder));
             var opener = this.opener;
             if (opener == null) {
@@ -462,6 +478,34 @@ public final class EditorFields {
             return builder;
         }
 
+        /**
+         * Gets the value text that the button shows: the text of {@link #value(Object)}, or the value of the kit.
+         *
+         * @return the value text with its color, or {@code null} for a field without a value
+         */
+        final @Nullable String shownValue() {
+            var shown = this.shownValue;
+            return shown == null ? this.kitValue() : TextUtils.asString(shown);
+        }
+
+        /**
+         * Gets the value text of the kit.
+         *
+         * @return the value text with its color, or {@code null} for a field without a value
+         */
+        @Nullable String kitValue() {
+            var value = this.value;
+            return value == null ? null : value.get();
+        }
+
+        /**
+         * Gets the name of the setting.
+         *
+         * @return the name, or {@code null} for a button of the Tine
+         */
+        final @Nullable Object name() {
+            return this.name;
+        }
     }
 
     /**
@@ -469,14 +513,54 @@ public final class EditorFields {
      */
     public static final class NumberField extends Field<NumberPage<?>> {
 
+        private final Binding<? extends Number> binding;
+        private @Nullable Unit unit;
+
         /**
          * Creates a number field.
          *
-         * @param display makes the button for an index
+         * @param name the name of the setting
+         * @param binding the number
          * @param opener makes the number page
          */
-        NumberField(IntFunction<Button.Builder> display, Supplier<? extends NumberPage<?>> opener) {
-            super(display, opener);
+        NumberField(Object name, Binding<? extends Number> binding, Supplier<? extends NumberPage<?>> opener) {
+            super(name, null, EditorFields.setting(name, Blocks.YELLOW_STAINED_GLASS_PANE), opener);
+            this.binding = binding;
+        }
+
+        /**
+         * Sets the unit after the number, the same after every number, such as {@code %}. The button and the number
+         * page show it.
+         *
+         * @param unit the unit
+         * @return this field
+         */
+        public NumberField unit(String unit) {
+            return this.unit(unit, unit);
+        }
+
+        /**
+         * Sets the unit after the number, such as {@code 1 second} and {@code 30 seconds}. The button and the number
+         * page show it, so the name of the setting does not need it.
+         *
+         * <pre>{@code
+         * fields.number("Turn Time", battle.field("turnSeconds")).unit("second", "seconds").steps(5, 10, 30).range(0, 600);
+         * }</pre>
+         *
+         * @param singular the unit after 1
+         * @param plural the unit after any other number
+         * @return this field
+         */
+        public NumberField unit(String singular, String plural) {
+            this.unit = new Unit(singular, plural);
+            this.configure(page -> page.unit(singular, plural));
+            return this;
+        }
+
+        @Override
+        @Nullable String kitValue() {
+            var value = this.binding.get();
+            return (value == null ? "<gray>" : "<white>") + Unit.format(this.unit, value);
         }
 
         /**
@@ -541,5 +625,33 @@ public final class EditorFields {
             super.requires(node, fallback);
             return this;
         }
+
+        @Override
+        public NumberField value(Object value) {
+            super.value(value);
+            return this;
+        }
+
+        @Override
+        public NumberField icon(Object item) {
+            super.icon(item);
+            return this;
+        }
+    }
+
+    /**
+     * Makes the button of a field.
+     */
+    @FunctionalInterface
+    interface Display {
+
+        /**
+         * Makes the button.
+         *
+         * @param index the index of the button
+         * @param value the value text that the button shows, or {@code null} for no value
+         * @return the button builder
+         */
+        Button.Builder make(int index, @Nullable String value);
     }
 }

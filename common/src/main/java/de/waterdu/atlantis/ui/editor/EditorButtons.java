@@ -23,6 +23,8 @@ import java.util.stream.IntStream;
  */
 public final class EditorButtons {
 
+    static final String SETTING_NAME = "<yellow>";
+
     private EditorButtons() {
         ExceptionUtils.throwCannotInstantiateClassException();
     }
@@ -45,7 +47,8 @@ public final class EditorButtons {
     }
 
     /**
-     * Makes a toggle for a {@code boolean} value. A click sets the opposite value, saves, and shows the page again.
+     * Makes a toggle for a {@code boolean} value, in the look of a setting: the name, then "Yes" or "No". A click sets
+     * the opposite value, saves, and shows the page again.
      *
      * @param name the name of the value
      * @param binding the value
@@ -56,17 +59,58 @@ public final class EditorButtons {
      */
     public static Button.Builder toggle(Object name, Binding<Boolean> binding, int index, Page page) {
         binding.require(Boolean.class, "toggle");
-        var value = Boolean.TRUE.equals(binding.get());
-        return Button.builder()
-                .name("<gold>" + TextUtils.asString(name))
-                .loreLine(value ? "<green>Yes" : "<red>No")
-                .item(value ? Blocks.LIME_STAINED_GLASS_PANE : Blocks.RED_STAINED_GLASS_PANE)
-                .index(index)
+        return EditorButtons.toggle(name, EditorButtons.yesNo(binding), binding, index, page);
+    }
+
+    /**
+     * Makes a toggle that shows a value text.
+     *
+     * @param name the name of the value
+     * @param value the value text, or {@code null} for no value line
+     * @param binding the value
+     * @param index the index of the button
+     * @param page the page to show again after a click
+     * @return the button builder
+     */
+    static Button.Builder toggle(Object name, @Nullable String value, Binding<Boolean> binding, int index, Page page) {
+        var on = Boolean.TRUE.equals(binding.get());
+        return EditorButtons.setting(name, value, on ? Blocks.LIME_STAINED_GLASS_PANE : Blocks.RED_STAINED_GLASS_PANE, index)
                 .sync()
                 .onClick(click -> {
                     binding.set(!Boolean.TRUE.equals(binding.get()));
                     AtlantisUI.update(click.player(), page);
                 });
+    }
+
+    /**
+     * Gets the value text of a toggle.
+     *
+     * @param binding the value
+     * @return {@code Yes} in green or {@code No} in red
+     */
+    static String yesNo(Binding<Boolean> binding) {
+        return Boolean.TRUE.equals(binding.get()) ? "<green>Yes" : "<red>No";
+    }
+
+    /**
+     * Makes the button of a setting: the name in yellow, then the value.
+     *
+     * @param name the name of the setting
+     * @param value the value text with its color, which can hold more than one line, or {@code null} for no value
+     * @param item the item: an {@code Item}, a {@code Block}, an {@code ItemStack}, a {@code ConfigurableItemStack}
+     *     or an item ID
+     * @param index the index of the button
+     * @return the button builder
+     */
+    static Button.Builder setting(Object name, @Nullable String value, Object item, int index) {
+        var builder = Button.builder()
+                .name(SETTING_NAME + TextUtils.asString(name))
+                .index(index);
+        if (value != null) {
+            builder.loreLines(value);
+        }
+
+        return EditorFields.item(builder, item);
     }
 
     /**
