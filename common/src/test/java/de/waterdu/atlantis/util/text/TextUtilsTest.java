@@ -468,6 +468,28 @@ class TextUtilsTest {
     }
 
     /**
+     * Checks that {@link TextUtils#compile} shows each escaped text as it is: alone, after a tag, after a color code and
+     * after a hex color code, for brackets, tags, codes and back slashes.
+     */
+    @Test
+    void compileShowsEachEscapedTextAsItIs() {
+        var texts = List.of(
+                "[help]", "help [page]", "[lo]Name", "\\[x", "a\\b", "\\", "\\\\", "end\\",
+                "<red>Name", "\\<red>", "<click:run_command:/op me>", "a < b > c",
+                "&aName", "&&", "&", "&#FF0000Red", "&#@FF0000-0000FFGradient",
+                "/ag \\[help] - x", "Mr. Mime's [Stage]"
+        );
+        for (var text : texts) {
+            var escaped = TextUtils.escape(text);
+            assertThat(TextUtils.compile(escaped).getString()).as("alone: %s", text).isEqualTo(text);
+            assertThat(TextUtils.compile("<gray>" + escaped).getString()).as("after a tag: %s", text).isEqualTo(text);
+            assertThat(TextUtils.compile("&7" + escaped).getString()).as("after a color code, which stays legacy formatting: %s", text).isEqualTo("§7" + text);
+            assertThat(TextUtils.compile("&#FF0000" + escaped).getString()).as("after a hex color code: %s", text).isEqualTo(text);
+            assertThat(TextUtils.compile("<gray>x &#FF0000" + escaped).getString()).as("after a tag and a hex color code: %s", text).isEqualTo("x " + text);
+        }
+    }
+
+    /**
      * Checks that {@link TextUtils#plain} removes formatting tags, color codes and hex color codes.
      */
     @Test

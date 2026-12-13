@@ -140,17 +140,18 @@ public final class TextUtils {
     }
 
     /**
-     * Escapes text so that {@link #compile(String)} shows it as it is: each {@code &} becomes {@code &&}, each
-     * formatting tag such as {@code <red>} becomes {@code \<red>}, and a {@code [} at the start becomes {@code \[}, so
-     * that the text cannot start a style group after a color code. Use it for text that players can change, such as
-     * names, before it is put into a message.
+     * Escapes text so that {@link #compile(String)} shows it as it is, alone and after tags and color codes: each
+     * {@code \} becomes {@code \\}, each {@code &} becomes {@code &&}, each formatting tag such as {@code <red>} becomes
+     * {@code \<red>}, and each {@code [} becomes {@code \[}, so that the text cannot start a style group after a color
+     * code. Use it for text that players can change, such as names, before it is put into a message. A {@code §} stays
+     * formatting, because a client reads it as formatting in any text.
      *
      * @param in the text to escape
      * @return the escaped text
      */
     public static String escape(String in) {
-        var escaped = Adventure.formatting().escapeTags(in.replace(TextUtils.COLOR_CHAR, TextUtils.COLOR_CHAR + TextUtils.COLOR_CHAR));
-        return escaped.startsWith("[") ? "\\" + escaped : escaped;
+        var escaped = Adventure.formatting().escapeTags(in.replace("\\", "\\\\").replace(TextUtils.COLOR_CHAR, TextUtils.COLOR_CHAR + TextUtils.COLOR_CHAR));
+        return escaped.replace("[", "\\[");
     }
 
     /**
@@ -199,7 +200,9 @@ public final class TextUtils {
     private static MutableComponent colorizeText(Component component) {
         MutableComponent result;
         if (component.getContents() instanceof PlainTextContents plain && TextUtils.hasColorCodes(plain.text())) {
-            result = Component.empty().withStyle(component.getStyle()).append(TextUtils.colorize(plain.text()));
+            var scanner = new ColorScanner(plain.text(), false);
+            scanner.scan();
+            result = Component.empty().withStyle(component.getStyle()).append(scanner.root);
         } else {
             result = MutableComponent.create(component.getContents()).withStyle(component.getStyle());
         }
@@ -212,13 +215,13 @@ public final class TextUtils {
     }
 
     /**
-     * Checks whether a string can hold a color code.
+     * Checks whether a string can hold a color code, or an escaped bracket that {@link #colorize(String)} reads.
      *
      * @param in the string to check
-     * @return {@code true} if the string holds {@code &} or {@code §}
+     * @return {@code true} if the string holds {@code &}, {@code §} or {@code \[}
      */
     private static boolean hasColorCodes(String in) {
-        return in.contains(TextUtils.COLOR_CHAR) || in.contains(TextUtils.TRUE_COLOR_CHAR);
+        return in.contains(TextUtils.COLOR_CHAR) || in.contains(TextUtils.TRUE_COLOR_CHAR) || in.contains("\\[");
     }
 
     /**
@@ -235,7 +238,9 @@ public final class TextUtils {
      *     <li>Directly after a hex or gradient code, brackets that hold only style codes ({@code k}, {@code l},
      *     {@code m}, {@code n}, {@code o} and {@code r}, in any case), for example {@code &#FF0000[lo]}, set the styles
      *     of the colored text. See {@link #getStyleArray(String)}. Empty brackets set no styles. Other brackets are
-     *     text, and {@code \[} there is a literal {@code [}.</li>
+     *     text.</li>
+     *     <li>{@code \[} is a literal {@code [}, and {@code \\} a literal {@code \}, as in MiniMessage. In the text
+     *     between the tags of {@link #compile(String)}, MiniMessage has read {@code \\} already.</li>
      * </ul>
      * The result is an empty component with one child for each part, so {@code §r} resets to an empty style.
      *
@@ -243,7 +248,7 @@ public final class TextUtils {
      * @return the colorized component, which is empty if there is no text
      */
     public static MutableComponent colorize(String in) {
-        var scanner = new ColorScanner(in);
+        var scanner = new ColorScanner(in, true);
         scanner.scan();
         return scanner.root;
     }
@@ -313,6 +318,7 @@ public final class TextUtils {
         private static final Pattern STYLE_GROUP = Pattern.compile("[klmnorKLMNOR]*");
 
         private final String in;
+        private final boolean backslashes;
         private final MutableComponent root = Component.empty();
         private final StringBuilder text = new StringBuilder();
         private int @Nullable [] colors;
@@ -323,9 +329,12 @@ public final class TextUtils {
          * Creates a scanner for the string.
          *
          * @param in the string with color codes
+         * @param backslashes {@code true} to read {@code \\} as one back slash, as MiniMessage does. Literal text that
+         *     MiniMessage already read has its back slashes as they are.
          */
-        private ColorScanner(String in) {
+        private ColorScanner(String in, boolean backslashes) {
             this.in = in;
+            this.backslashes = backslashes;
         }
 
         /**
@@ -345,6 +354,16 @@ public final class TextUtils {
                     if (next == '#' && this.readColorCode()) {
                         continue;
                     }
+                }
+
+                if (c == '\\' && this.index + 1 < this.in.length() && (this.in.charAt(this.index + 1) == '[' || this.backslashes && this.in.charAt(this.index + 1) == '\\')) {
+                    this.text.append(this.in.charAt(this.index + 1));
+                    this.index += 2;
+                    continue;
+                }
+
+                if ((c == '&' || c == '§') && this.index + 1 < this.in.length()) {
+                    var next = this.in.charAt(this.index + 1);
 
                     if (LEGACY_CODES.indexOf(next) >= 0) {
                         this.flush();
