@@ -1127,6 +1127,23 @@ public final class AquaGymsEvents {
 - A payload that listeners can cancel or change is a class that implements `Cancellable`.
 - Where the Tine makes a value, such as a battle result, use an enum of the Tine and not a wrapper of Atlantis.
   Wrappers come only from the Pokémon mod. AquaGyms uses `GymResult`.
+- **A cancellable event carries what a listener needs to decide,** such as the player, the gym data and the leader.
+  Give it an accessor for each, also when no code of the Tine calls it: the rule "only the accessors that code calls"
+  does not apply to the API of a Tine.
+- **Fire an event once, before the side effect that it guards.** AquaGyms fires `StartBattleEvent` after the checks
+  and before the fee, so a cancel takes nothing. Fire it from the one path of the action, so that each way to do the
+  action fires it. Do not fire it on a path that does not do the action: a battle that starts is not a cancelled
+  challenge.
+- **A cancel has a default message.** A listener that cancels does not have to give a text:
+
+  ```java
+  var event = new JoinQueueEvent(player, data);
+  if (AquaGymsEvents.post(event)) {
+      var message = event.errorMessage();
+      return message == null || message.isEmpty() ? Config.format("joinQueueCancelled").get() : message;
+  }
+  ```
+- **Do not fire an event with `null` data.** Find the thing first, and fire nothing if it does not exist.
 
 ## 11. Pokémon mods
 
