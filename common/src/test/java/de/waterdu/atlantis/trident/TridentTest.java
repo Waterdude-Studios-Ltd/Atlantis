@@ -22,8 +22,10 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.jar.Attributes;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
+import java.util.jar.Manifest;
 
 import static com.google.testing.compile.CompilationSubject.assertThat;
 import static com.google.testing.compile.Compiler.javac;
@@ -260,6 +262,140 @@ public class TridentTest {
         bootstrap(loader);
 
         assertThat(Trident.tines()).isEmpty();
+    }
+
+    /**
+     * Checks that a Tine jar in the mods folder loads, next to a mod jar, and that it loads from that jar.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void loadsTinesFromTheModsFolder(TestModLoader loader) throws IOException {
+        var jar = jar(loader.modsDirectory(), "a.jar", """
+                {"id": "a", "version": "1.0.0"}
+                """, compile(Map.of("a.Main", MAIN.formatted("a"))));
+        file(loader.modsDirectory(), "some-mod.jar", Map.of("fabric.mod.json", "{}"), null);
+
+        bootstrap(loader);
+
+        assertThat(Trident.isLoaded("a")).isTrue();
+        assertThat(Trident.container("a")).hasValueSatisfying(tine -> assertThat(tine.paths()).containsExactly(jar));
+        assertThat(CALLS).containsExactly("a");
+        assertThat(Trident.folders()).containsExactly(
+                loader.configDir().resolve(Trident.DIRECTORY).toAbsolutePath().normalize(),
+                loader.modsDirectory().toAbsolutePath().normalize()
+        );
+    }
+
+    /**
+     * Checks that jars in the mods folder that a loader loads as mods are never Tines, even with a {@code tine.json},
+     * and that a jar that cannot be read is skipped without an error.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void skipsModsAndBrokenJarsInTheModsFolder(TestModLoader loader) throws IOException {
+        var metadata = """
+                {"id": "%s", "version": "1.0.0"}
+                """;
+        var fabric = file(loader.modsDirectory(), "fabric.jar", Map.of("tine.json", metadata.formatted("fabric"), "fabric.mod.json", "{}"), null);
+        var neoForge = file(loader.modsDirectory(), "neoforge.jar", Map.of("tine.json", metadata.formatted("neoforge"), "META-INF/neoforge.mods.toml", ""), null);
+        var forge = file(loader.modsDirectory(), "forge.jar", Map.of("tine.json", metadata.formatted("forge"), "META-INF/mods.toml", ""), null);
+        var library = file(loader.modsDirectory(), "library.jar", Map.of("tine.json", metadata.formatted("library")), "LIBRARY");
+        var plain = file(loader.modsDirectory(), "plain.jar", Map.of("a.txt", "a"), null);
+        var broken = loader.modsDirectory().resolve("broken.jar");
+        Files.writeString(broken, "not a zip");
+        var tine = file(loader.modsDirectory(), "tine.jar", Map.of("tine.json", metadata.formatted("tine")), null);
+
+        bootstrap(loader);
+
+        assertThat(List.of(fabric, neoForge, forge, library, plain, broken)).noneMatch(Trident::isModsFolderTine);
+        assertThat(Trident.isModsFolderTine(tine)).isTrue();
+        assertThat(Trident.tines()).extracting(TineContainer::id).containsExactly("tine");
+    }
+
+    /**
+     * Checks that the Trident folder wins over the mods folder for the same ID, also for {@link Trident#findJar} and
+     * {@link Trident#jars()}.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void theTridentFolderWinsOverTheModsFolder(TestModLoader loader) throws IOException {
+        var trident = jar(loader, "a-1.jar", """
+                {"id": "a", "version": "1.0.0"}
+                """, Map.of());
+        var mods = jar(loader.modsDirectory(), "a-2.jar", """
+                {"id": "a", "version": "2.0.0"}
+                """, Map.of());
+
+        bootstrap(loader);
+
+        assertThat(Trident.container("a")).hasValueSatisfying(tine -> {
+            assertThat(tine.metadata().version()).isEqualTo("1.0.0");
+            assertThat(tine.paths()).containsExactly(trident);
+        });
+        assertThat(Trident.findJar("a")).contains(trident);
+        assertThat(Trident.jars()).contains(trident).doesNotContain(mods);
+    }
+
+    /**
+     * Checks that two jars with the same ID in the mods folder are both skipped, as in the Trident folder.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void skipsDuplicateIdsInTheModsFolder(TestModLoader loader) throws IOException {
+        jar(loader.modsDirectory(), "a.jar", """
+                {"id": "dup", "version": "1.0.0"}
+                """, Map.of());
+        jar(loader.modsDirectory(), "b.jar", """
+                {"id": "dup", "version": "2.0.0"}
+                """, Map.of());
+
+        bootstrap(loader);
+
+        assertThat(Trident.tines()).isEmpty();
+        assertThat(Trident.findJar("dup")).isEmpty();
+    }
+
+    /**
+     * Checks that the system property {@value Trident#MODS_PROPERTY} set to {@code false} turns the mods folder off.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void theModsFolderCanBeTurnedOff(TestModLoader loader) throws IOException {
+        jar(loader.modsDirectory(), "a.jar", """
+                {"id": "a", "version": "1.0.0"}
+                """, Map.of());
+        System.setProperty(Trident.MODS_PROPERTY, "false");
+
+        try {
+            bootstrap(loader);
+
+            assertThat(Trident.tines()).isEmpty();
+            assertThat(Trident.folders()).containsExactly(loader.configDir().resolve(Trident.DIRECTORY).toAbsolutePath().normalize());
+        } finally {
+            System.clearProperty(Trident.MODS_PROPERTY);
+        }
+    }
+
+    /**
+     * Checks that a jar in the Trident folder that cannot be read is skipped, and that the other Tines still load.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void skipsBrokenJarsInTheTridentFolder(TestModLoader loader) throws IOException {
+        Files.writeString(jar(loader, "a.jar", null, Map.of()), "not a zip");
+        jar(loader, "b.jar", """
+                {"id": "b", "version": "1.0.0"}
+                """, Map.of());
+
+        bootstrap(loader);
+
+        assertThat(Trident.tines()).extracting(TineContainer::id).containsExactly("b");
     }
 
     /**
@@ -592,6 +728,36 @@ public class TridentTest {
             for (var entry : classes.entrySet()) {
                 output.putNextEntry(new JarEntry(entry.getKey()));
                 output.write(entry.getValue());
+                output.closeEntry();
+            }
+        }
+
+        return jar;
+    }
+
+    /**
+     * Writes a jar with text entries and an optional {@code FMLModType} in its manifest.
+     *
+     * @param directory the directory to write the jar to. It is created if it does not exist.
+     * @param name the file name of the jar
+     * @param entries the text of each entry by path
+     * @param modType the value of {@code FMLModType} in the manifest, or {@code null} to leave it out
+     * @return the path of the jar
+     */
+    static Path file(Path directory, String name, Map<String, String> entries, @Nullable String modType) throws IOException {
+        Files.createDirectories(directory);
+        var jar = directory.resolve(name);
+        var manifest = new Manifest();
+        manifest.getMainAttributes().put(Attributes.Name.MANIFEST_VERSION, "1.0");
+
+        if (modType != null) {
+            manifest.getMainAttributes().putValue("FMLModType", modType);
+        }
+
+        try (var output = new JarOutputStream(Files.newOutputStream(jar), manifest)) {
+            for (var entry : entries.entrySet()) {
+                output.putNextEntry(new JarEntry(entry.getKey()));
+                output.write(entry.getValue().getBytes(StandardCharsets.UTF_8));
                 output.closeEntry();
             }
         }

@@ -6,7 +6,6 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import de.waterdu.atlantis.Settings;
-import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.permission.Permissions;
 import de.waterdu.atlantis.self.AtlantisCommand;
@@ -18,7 +17,6 @@ import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
 import org.jspecify.annotations.Nullable;
 
-import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
@@ -28,6 +26,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 /**
  * Builds the {@code /atlantis trident} command, which shows the Tines and changes them at runtime. It needs the
@@ -141,6 +140,7 @@ public final class TridentCommand {
         TridentCommand.line(source, "Hotswap: " + TridentCommand.flag(settings.isTridentHotswapEnabled())
                 + ChatFormatting.GRAY + "  Watcher: " + TridentCommand.flag(TridentWatcher.isRunning())
                 + ChatFormatting.GRAY + " (" + ChatFormatting.WHITE + settings.getTridentWatchAction().name().toLowerCase() + ChatFormatting.GRAY + ")");
+        TridentCommand.line(source, "Folders: " + ChatFormatting.WHITE + Trident.folders().stream().map(Trident::display).collect(Collectors.joining(ChatFormatting.GRAY + ", " + ChatFormatting.WHITE)));
 
         if (tines.isEmpty()) {
             TridentCommand.line(source, "No Tines are loaded.");
@@ -184,7 +184,7 @@ public final class TridentCommand {
         TridentCommand.send(source, ChatFormatting.GRAY + "Tines (" + ChatFormatting.WHITE + tines.size() + ChatFormatting.GRAY + "):");
 
         for (var tine : tines) {
-            var paths = tine.paths().stream().map(path -> path.getFileName() == null ? path.toString() : path.getFileName().toString()).toList();
+            var paths = tine.paths().stream().map(path -> path.getFileName() == null ? path.toString() : Trident.describe(path)).toList();
             MessageUtils.send(ChatFormatting.GRAY + " - " + ChatFormatting.WHITE + tine.id() + " " + tine.metadata().version()
                     + ChatFormatting.GRAY + " (" + tine.metadata().name() + ") from " + ChatFormatting.WHITE + String.join(", ", paths), source);
         }
@@ -193,26 +193,30 @@ public final class TridentCommand {
     }
 
     /**
-     * Loads a jar from the Tine directory. The file must be a jar directly in {@code <configDir>/atlantis/trident}.
+     * Loads a jar from a Tine folder. The file must be the name of a jar directly in a folder of
+     * {@link Trident#folders()}. The Trident folder is searched first. In the mods folder, the jar must be a Tine.
      *
      * @param context the command context
      * @return the change number if the load started, else {@code -1}
      */
     private static int load(CommandContext<CommandSourceStack> context) {
         var name = StringArgumentType.getString(context, "file").trim();
-        var directory = TridentCommand.tineDirectory();
-        var jar = directory.resolve(name).normalize();
-        if (!directory.equals(jar.getParent()) || !name.endsWith(".jar")) {
-            TridentCommand.send(context.getSource(), ChatFormatting.RED + "The file must be the name of a jar in " + directory + ".");
+        var folders = Trident.folders();
+        var names = folders.stream().map(Trident::display).collect(Collectors.joining(" or "));
+        if (!name.endsWith(".jar") || Path.of(name).getNameCount() != 1) {
+            TridentCommand.send(context.getSource(), ChatFormatting.RED + "The file must be the name of a jar in " + names + "!");
             return -1;
         }
 
-        if (!Files.isRegularFile(jar)) {
-            TridentCommand.send(context.getSource(), ChatFormatting.RED + "No file " + name + " in " + directory + ".");
-            return -1;
+        for (var i = 0; i < folders.size(); i++) {
+            var jar = folders.get(i).resolve(name).normalize();
+            if (Files.isRegularFile(jar) && (i == 0 || Trident.isModsFolderTine(jar))) {
+                return TridentCommand.gated(context, "load", () -> TineReloader.load(jar));
+            }
         }
 
-        return TridentCommand.gated(context, "load", () -> TineReloader.load(jar));
+        TridentCommand.send(context.getSource(), ChatFormatting.RED + "No Tine jar " + name + " in " + names + "!");
+        return -1;
     }
 
     /**
@@ -370,36 +374,26 @@ public final class TridentCommand {
     }
 
     /**
-     * @return suggests the jars in the Tine directory that no loaded Tine loads from
+     * @return suggests the jars in the Tine folders that no loaded Tine loads from
      */
     private static SuggestionProvider<CommandSourceStack> jarNames() {
         return (context, builder) -> SharedSuggestionProvider.suggest(TridentCommand.unloadedJars(), builder);
     }
 
     /**
-     * @return the names of the jars in the Tine directory that no loaded Tine loads from
+     * @return the names of the Tine jars of {@link Trident#jars()} that no loaded Tine loads from
      */
     private static List<String> unloadedJars() {
         var loaded = Trident.tines().stream()
                 .flatMap(tine -> tine.paths().stream())
-                .map(path -> path.getFileName() == null ? "" : path.getFileName().toString())
+                .map(path -> path.toAbsolutePath().normalize())
+                .collect(Collectors.toSet());
+        return Trident.jars().stream()
+                .filter(jar -> !loaded.contains(jar.toAbsolutePath().normalize()))
+                .map(jar -> jar.getFileName().toString())
+                .distinct()
+                .sorted()
                 .toList();
-        try (var files = Files.list(TridentCommand.tineDirectory())) {
-            return files.filter(Files::isRegularFile)
-                    .map(path -> path.getFileName().toString())
-                    .filter(name -> name.endsWith(".jar") && !loaded.contains(name))
-                    .sorted()
-                    .toList();
-        } catch (IOException e) {
-            return List.of();
-        }
-    }
-
-    /**
-     * @return the absolute, normalized Tine directory
-     */
-    private static Path tineDirectory() {
-        return Mods.modLoader().configDir().resolve(Trident.DIRECTORY).toAbsolutePath().normalize();
     }
 
     /**

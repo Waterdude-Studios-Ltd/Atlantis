@@ -180,6 +180,14 @@ public class NeoForgeProxy implements ModLoaderDelegate {
     }
 
     /**
+     * @return the mods folder from {@link FMLPaths#MODSDIR}
+     */
+    @Override
+    public Path modsDirectory() {
+        return FMLPaths.MODSDIR.get();
+    }
+
+    /**
      * Checks if the distribution is a dedicated server.
      *
      * @return {@code true} on a dedicated server, {@code false} on a client

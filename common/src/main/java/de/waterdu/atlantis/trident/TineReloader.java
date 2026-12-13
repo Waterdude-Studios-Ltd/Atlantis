@@ -495,9 +495,9 @@ public final class TineReloader {
     }
 
     /**
-     * Reads the next generation of the Tine from its paths. If the jar of the Tine is gone, it reads the one jar in
-     * the Tine folder whose {@code tine.json} has the ID of the Tine, for example after an update with a new file
-     * name.
+     * Reads the next generation of the Tine from its paths. If the jar of the Tine is gone, it reads the jar that
+     * {@link Trident#findJar(String)} finds in the Tine folders for the ID of the Tine, for example after an update
+     * with a new file name.
      *
      * @param current the current generation
      * @return the next generation

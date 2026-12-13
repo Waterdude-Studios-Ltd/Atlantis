@@ -19,6 +19,16 @@ public interface TridentHost {
     Path configDir();
 
     /**
+     * Gives the folder where the mod loader finds mod jars. Trident also finds Tine jars there. By default, this
+     * returns {@code null}, and Trident finds Tines only in its own folder.
+     *
+     * @return the mods folder of the mod loader, or {@code null} if the loader has none
+     */
+    default @Nullable Path modsDirectory() {
+        return null;
+    }
+
+    /**
      * Checks if a mod with the ID is loaded.
      *
      * @param modId the ID of the mod

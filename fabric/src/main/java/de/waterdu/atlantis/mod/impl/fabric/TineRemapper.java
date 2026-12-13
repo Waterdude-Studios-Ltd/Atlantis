@@ -161,7 +161,7 @@ final class TineRemapper {
                 continue;
             }
 
-            var tineDependencies = TineRemapper.dependencyJars(path, configDir);
+            var tineDependencies = TineRemapper.dependencyJars(path);
             var output = cache.resolve("tines").resolve(TineRemapper.sha256(path, minecraft, modSet, tineDependencies) + ".jar");
             outputs.put(path, output);
 
@@ -279,14 +279,13 @@ final class TineRemapper {
     }
 
     /**
-     * Finds the jars of the Tines that the Tine depends on, in the Tine folder. Their classes are in Mojang names, so
-     * they go on the class path as they are.
+     * Finds the jars of the Tines that the Tine depends on, in the folders of {@link Trident#jars()}. Their classes are
+     * in Mojang names, so they go on the class path as they are.
      *
      * @param jar the jar of the Tine
-     * @param configDir the config directory of the loader
-     * @return the jars of the Tine dependencies that are in the Tine folder
+     * @return the jars of the Tine dependencies that are in the Tine folders
      */
-    private static List<Path> dependencyJars(Path jar, Path configDir) {
+    private static List<Path> dependencyJars(Path jar) {
         Set<String> depends;
         try (var zip = new ZipFile(jar.toFile())) {
             var entry = zip.getEntry(TineMetadata.FILE_NAME);
@@ -306,16 +305,11 @@ final class TineRemapper {
         }
 
         var result = new ArrayList<Path>();
-        try (var files = Files.list(configDir.resolve(Trident.DIRECTORY))) {
-            for (var other : files.filter(path -> path.getFileName().toString().endsWith(".jar")).sorted().toList()) {
-                if (Trident.idOfJar(other).filter(depends::contains).isPresent()) {
-                    result.add(other);
-                }
+        for (var other : Trident.jars()) {
+            if (Trident.idOfJar(other).filter(depends::contains).isPresent()) {
+                result.add(other);
             }
-        } catch (IOException e) {
-            TridentLogger.debug("Failed to list the Tine folder: {}", e.toString());
         }
-
         return result;
     }
 

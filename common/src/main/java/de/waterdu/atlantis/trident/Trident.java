@@ -42,6 +42,7 @@ import java.util.Optional;
 import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.UUID;
+import java.util.jar.JarFile;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.zip.ZipFile;
@@ -51,7 +52,10 @@ import java.util.zip.ZipFile;
  * either launcher.
  * For this reason, Atlantis manages the loading of these mods itself.
  * This loading system is called "Trident", and an individual mod is called a "Tine".
- * Put these JARs in "./config/atlantis/trident". Each JAR describes itself with a {@value TineMetadata#FILE_NAME}.
+ * Put these JARs in "./config/atlantis/trident" or in the mods folder of the loader. Each JAR describes itself with a
+ * {@value TineMetadata#FILE_NAME}. In the mods folder, a JAR is a Tine only if it is not also a mod of the loader (see
+ * {@link #isModsFolderTine(Path)}). If both folders have a Tine with the same ID, the JAR in the Trident folder wins.
+ * The system property {@value #MODS_PROPERTY} set to {@code false} turns the search in the mods folder off.
  * Trident loads them before anything else. Thus, they can still register lifecycle listeners through loader proxies
  * and set up everything they need. Their {@link Bootstrapped} and config classes are discovered together with the
  * classes of Atlantis.
@@ -73,6 +77,7 @@ public final class Trident {
 
     public static final String DIRECTORY = "atlantis/trident";
     public static final String DEV_PROPERTY = "atlantis.trident.dev";
+    public static final String MODS_PROPERTY = "atlantis.trident.mods";
     public static final String LIVE = DIRECTORY + "/.cache/live";
     public static final String LIVE_CLASSES = "classes";
 
@@ -81,6 +86,9 @@ public final class Trident {
     private static volatile @Nullable FileLock sessionLock;
 
     private static final String STAGING = DIRECTORY + "/.cache/staging";
+    private static final String JAR_SUFFIX = ".jar";
+    private static final List<String> MOD_METADATA = List.of("META-INF/neoforge.mods.toml", "META-INF/mods.toml", "fabric.mod.json");
+    private static final String MOD_TYPE = "FMLModType";
     private static final int SHADOW_HASH_LENGTH = 16;
     private static final Object LOCK = new Object();
 
@@ -488,11 +496,12 @@ public final class Trident {
      * @return the class loader and the names of the Tine classes that have each annotation
      */
     private static Discovery find(TridentHost loader, Collection<Class<? extends Annotation>> annotations) {
-        TridentLogger.info("Starting Tine discovery");
+        var folders = Trident.folders(loader);
+        TridentLogger.info("Starting Tine discovery in {}", folders.stream().map(Trident::display).collect(Collectors.joining(" and ")));
 
         Trident.openLiveSession(loader.configDir());
         var sources = new ArrayList<List<Path>>();
-        Trident.jars(loader.configDir().resolve(DIRECTORY)).forEach(jar -> sources.add(List.of(jar)));
+        Trident.select(Trident.jarsByFolder(folders), true).forEach(jar -> sources.add(List.of(jar)));
         Trident.devTine().ifPresent(sources::add);
         var candidates = Trident.read(loader, sources, annotations);
         var ordered = Trident.resolve(loader, candidates);
@@ -570,20 +579,182 @@ public final class Trident {
     }
 
     /**
-     * Finds the jar in the Tine folder whose {@code tine.json} has the ID, for example after the jar of a loaded Tine
-     * was replaced by a jar with another file name.
+     * Finds the jar whose {@code tine.json} has the ID, for example after the jar of a loaded Tine was replaced by a jar
+     * with another file name. It looks in the folders of {@link #folders()} in their order, and stops at the first
+     * folder that has a jar with the ID.
      *
      * @param id the ID of the Tine
-     * @return the jar, or an empty optional if no jar or more than one jar has the ID
+     * @return the jar, or an empty optional if no jar has the ID, or if the first folder with the ID has more than one
+     *     such jar
      */
     public static Optional<Path> findJar(String id) {
-        var found = new ArrayList<Path>();
-        for (var jar : Trident.jars(Trident.requireHost().configDir().resolve(DIRECTORY))) {
-            if (Trident.idOfJar(jar).filter(id::equals).isPresent()) {
-                found.add(jar);
+        for (var folder : Trident.jarsByFolder(Trident.folders(Trident.requireHost()))) {
+            var found = new ArrayList<Path>();
+            for (var jar : folder) {
+                if (Trident.idOfJar(jar).filter(id::equals).isPresent()) {
+                    found.add(jar);
+                }
+            }
+
+            if (!found.isEmpty()) {
+                return found.size() == 1 ? Optional.of(found.getFirst()) : Optional.empty();
             }
         }
-        return found.size() == 1 ? Optional.of(found.getFirst()) : Optional.empty();
+
+        return Optional.empty();
+    }
+
+    /**
+     * Lists the folders where Trident finds Tine jars, in the order in which they win: the Trident folder
+     * {@code <configDir>/}{@value #DIRECTORY}, then the mods folder of the loader, unless {@link #isModsFolderEnabled()}
+     * is {@code false} or the loader has none.
+     *
+     * @return the absolute, normalized folders
+     * @throws IllegalStateException if Trident has not discovered Tines yet
+     */
+    public static List<Path> folders() {
+        return Trident.folders(Trident.requireHost());
+    }
+
+    /**
+     * Lists the Tine jars of every folder of {@link #folders()}. A jar is left out if a folder that comes first has a
+     * jar with the same ID. Jars with the same ID in one folder all stay, so that discovery can report them.
+     *
+     * @return the jars, folder by folder, each folder sorted by path
+     * @throws IllegalStateException if Trident has not discovered Tines yet
+     */
+    public static List<Path> jars() {
+        return Trident.select(Trident.jarsByFolder(Trident.folders(Trident.requireHost())), false);
+    }
+
+    /**
+     * Checks the system property {@value #MODS_PROPERTY}. A missing or blank value means {@code true}. The FML
+     * locator of the universal jar reads the same property.
+     *
+     * @return {@code true} if Trident finds Tines in the mods folder of the loader
+     */
+    public static boolean isModsFolderEnabled() {
+        var value = System.getProperty(MODS_PROPERTY);
+        return value == null || value.isBlank() || Boolean.parseBoolean(value.trim());
+    }
+
+    /**
+     * Checks if a jar in the mods folder is a Tine and not a mod of the loader: it has a
+     * {@value TineMetadata#FILE_NAME} at its root, but no {@code neoforge.mods.toml}, {@code mods.toml} or
+     * {@code fabric.mod.json}, and its manifest has no {@value #MOD_TYPE}. It reads only the zip directory, and the
+     * manifest of a jar that has a {@value TineMetadata#FILE_NAME}, so it skips other mods quickly. The FML locator of
+     * the universal jar uses the same test.
+     *
+     * @param jar the jar
+     * @return {@code true} if the jar is a Tine. A jar that cannot be read is not a Tine; the loader reports it.
+     */
+    public static boolean isModsFolderTine(Path jar) {
+        try (var file = new JarFile(jar.toFile(), false)) {
+            if (file.getEntry(TineMetadata.FILE_NAME) == null) {
+                return false;
+            }
+
+            for (var name : MOD_METADATA) {
+                if (file.getEntry(name) != null) {
+                    return false;
+                }
+            }
+
+            var manifest = file.getManifest();
+            return manifest == null || manifest.getMainAttributes().getValue(MOD_TYPE) == null;
+        } catch (IOException | RuntimeException e) {
+            TridentLogger.debug("Failed to read {} in the mods folder: {}", jar.getFileName(), e.toString());
+            return false;
+        }
+    }
+
+    /**
+     * Names a jar by its folder and file name for the log, such as {@code mods/example-1.0.0.jar}.
+     *
+     * @param jar the jar
+     * @return the name of the folder and the file
+     */
+    static String describe(Path jar) {
+        var folder = jar.toAbsolutePath().normalize().getParent();
+        return folder == null || folder.getFileName() == null ? jar.getFileName().toString() : folder.getFileName() + "/" + jar.getFileName();
+    }
+
+    /**
+     * Gives a folder relative to the working folder if it is inside it, for the log.
+     *
+     * @param folder the folder
+     * @return the relative path, or the absolute path if the folder is outside the working folder
+     */
+    static String display(Path folder) {
+        var working = Path.of("").toAbsolutePath().normalize();
+        var absolute = folder.toAbsolutePath().normalize();
+        return absolute.startsWith(working) && !absolute.equals(working) ? working.relativize(absolute).toString() : absolute.toString();
+    }
+
+    /**
+     * Lists the folders where Trident finds Tine jars for the host.
+     *
+     * @param host the host that gives the config directory and the mods folder
+     * @return the absolute, normalized folders, the Trident folder first
+     */
+    private static List<Path> folders(TridentHost host) {
+        var trident = host.configDir().resolve(DIRECTORY).toAbsolutePath().normalize();
+        var mods = Trident.isModsFolderEnabled() ? host.modsDirectory() : null;
+        if (mods == null || mods.toAbsolutePath().normalize().equals(trident)) {
+            return List.of(trident);
+        }
+        return List.of(trident, mods.toAbsolutePath().normalize());
+    }
+
+    /**
+     * Lists the jars of each folder. The first folder is the Trident folder, where every jar counts, so that a jar that
+     * is not a valid Tine is reported. In the other folders, only jars that pass {@link #isModsFolderTine(Path)} count.
+     *
+     * @param folders the folders from {@link #folders(TridentHost)}
+     * @return the jars of each folder, in the order of the folders
+     */
+    private static List<List<Path>> jarsByFolder(List<Path> folders) {
+        var result = new ArrayList<List<Path>>();
+        for (var i = 0; i < folders.size(); i++) {
+            var jars = Trident.jars(folders.get(i));
+            result.add(i == 0 ? jars : jars.stream().filter(Trident::isModsFolderTine).toList());
+        }
+        return result;
+    }
+
+    /**
+     * Leaves out each jar whose ID a jar of a folder that comes first has. Jars whose ID cannot be read stay, so that
+     * the scan reports them.
+     *
+     * @param folders the jars of each folder, in the order in which the folders win
+     * @param log {@code true} to log a warning that names both jars for each jar that is left out
+     * @return the jars that stay, in their order
+     */
+    private static List<Path> select(List<List<Path>> folders, boolean log) {
+        var selected = new ArrayList<Path>();
+        var winners = new HashMap<String, Path>();
+        for (var folder : folders) {
+            var found = new HashMap<String, Path>();
+            for (var jar : folder) {
+                var id = folders.size() > 1 ? Trident.idOfJar(jar).orElse(null) : null;
+                var winner = id == null ? null : winners.get(id);
+                if (winner != null) {
+                    if (log) {
+                        TridentLogger.warn("Skipping {}, because {} has Tine {} too, and the Trident folder comes first", Trident.describe(jar), Trident.describe(winner), id);
+                    }
+                    continue;
+                }
+
+                selected.add(jar);
+
+                if (id != null) {
+                    found.putIfAbsent(id, jar);
+                }
+            }
+
+            winners.putAll(found);
+        }
+        return selected;
     }
 
     /**
@@ -619,7 +790,7 @@ public final class Trident {
             Files.createDirectories(directory);
 
             try (var files = Files.list(directory)) {
-                return files.filter(path -> Files.isRegularFile(path) && path.getFileName().toString().endsWith(".jar")).sorted().toList();
+                return files.filter(path -> Files.isRegularFile(path) && path.getFileName().toString().endsWith(JAR_SUFFIX)).sorted().toList();
             }
         } catch (IOException e) {
             TridentLogger.error("Failed to list Tines in " + directory, e);
@@ -677,7 +848,7 @@ public final class Trident {
      */
     private static Map<String, TineContainer> read(TridentHost loader, List<List<Path>> sources, Collection<Class<? extends Annotation>> annotations) {
         var candidates = new LinkedHashMap<String, TineContainer>();
-        var duplicates = new ArrayList<String>();
+        var files = new HashMap<String, List<String>>();
 
         for (var paths : sources) {
             var jar = paths.getFirst();
@@ -691,16 +862,18 @@ public final class Trident {
                 TridentLogger.error("Skipping Tine {} ({}), a mod with that ID is already loaded", metadata.id(), jar.getFileName());
             } else if (!metadata.atlantisRange().test(Atlantis.VERSION)) {
                 TridentLogger.error("Skipping Tine {} ({}), it requires Atlantis {} but {} is installed", metadata.id(), jar.getFileName(), metadata.atlantis(), Atlantis.VERSION);
-            } else if (candidates.putIfAbsent(metadata.id(), candidate) != null) {
-                duplicates.add(metadata.id());
+            } else {
+                candidates.putIfAbsent(metadata.id(), candidate);
+                files.computeIfAbsent(metadata.id(), __ -> new ArrayList<>()).add(Trident.describe(jar));
             }
         }
 
-        for (var id : duplicates) {
-            if (candidates.remove(id) != null) {
-                TridentLogger.error("Skipping Tine {}, more than one jar declares that ID", id);
+        files.forEach((id, names) -> {
+            if (names.size() > 1) {
+                candidates.remove(id);
+                TridentLogger.error("Skipping Tine {}, more than one jar declares that ID: {}", id, String.join(", ", names));
             }
-        }
+        });
 
         return candidates;
     }

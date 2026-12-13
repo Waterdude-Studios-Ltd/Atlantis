@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://waterdu.de/atlantis/schemas/tine.schema.json",
   "title": "Tine",
-  "description": "Metadata of a Tine, a mod loaded by Atlantis' Trident loader from config/atlantis/trident. Placed at the root of the Tine's jar as tine.json.",
+  "description": "Metadata of a Tine, a mod loaded by Atlantis' Trident loader from config/atlantis/trident or the mods folder. Placed at the root of the Tine's jar as tine.json.",
   "type": "object",
   "required": ["id", "version"],
   "additionalProperties": false,

@@ -12,6 +12,7 @@ import net.fabricmc.loader.api.metadata.CustomValue;
 import net.fabricmc.loader.api.metadata.ModMetadata;
 import net.fabricmc.loader.api.metadata.ModOrigin;
 import net.fabricmc.loader.api.metadata.Person;
+import net.fabricmc.loader.impl.FabricLoaderImpl;
 import net.fabricmc.loader.impl.launch.FabricLauncherBase;
 import org.jspecify.annotations.Nullable;
 
@@ -47,6 +48,18 @@ public class FabricTridentHost implements TridentHost {
     @Override
     public Path configDir() {
         return FabricLoader.getInstance().getConfigDir();
+    }
+
+    /**
+     * Gives the mods folder of Fabric Loader, which follows the system property {@code fabric.modsFolder}. The API of
+     * Fabric Loader has no method for it, so this uses the method of its legacy class, which the loader implements.
+     *
+     * @return the mods folder that Fabric Loader searches
+     */
+    @Override
+    @SuppressWarnings("deprecation")
+    public Path modsDirectory() {
+        return FabricLoaderImpl.INSTANCE.getModsDirectory().toPath();
     }
 
     /**

@@ -128,6 +128,14 @@ public final class TestModLoader implements ModLoaderDelegate {
     }
 
     /**
+     * @return the folder {@code mods} in the config directory, so that each test has its own
+     */
+    @Override
+    public Path modsDirectory() {
+        return this.configDir.resolve("mods");
+    }
+
+    /**
      * Checks if this is a dedicated server. The test loader always reports a dedicated server.
      *
      * @return {@code true}
