@@ -3,13 +3,17 @@ package de.waterdu.atlantis.gametest.command;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.gametest.GameTestPlayers;
+import de.waterdu.atlantis.mod.impl.common.battle.BattleEnds;
 import de.waterdu.atlantis.ui.api.PageRegistry;
 import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Tests the {@code /atlantis} command and its subcommands.
@@ -17,6 +21,8 @@ import java.util.List;
 public final class AtlantisCommandGameTest {
 
     private static final List<String> SUBCOMMANDS = List.of("mods", "reload", "logpages", "schematics", "decorate", "testpage", "levelinfo", "goto");
+    private static final String SOURCE_COMMAND = "atlantis_test_command_source";
+    private static final List<String> SEEN_SOURCES = new ArrayList<>();
 
     /**
      * Prevents instantiation.
@@ -136,6 +142,35 @@ public final class AtlantisCommandGameTest {
             deop(helper, player);
         }
 
+        helper.succeed();
+    }
+
+    /**
+     * Checks that a command that the server performs knows its source while it runs, as a battle that the end battle
+     * command of a Pokémon mod ends needs it: the UUID of a player, nothing for the console, and the source from before
+     * after the command.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void aRunningCommandKnowsItsSource(GameTestHelper helper) {
+        var server = helper.getLevel().getServer();
+        var dispatcher = server.getCommands().getDispatcher();
+        if (dispatcher.getRoot().getChild(SOURCE_COMMAND) == null) {
+            dispatcher.register(Commands.literal(SOURCE_COMMAND).executes(context -> {
+                SEEN_SOURCES.add(String.valueOf(BattleEnds.commandSource()));
+                return 1;
+            }));
+        }
+
+        var before = BattleEnds.commandSource();
+        var player = GameTestPlayers.mock(helper);
+        SEEN_SOURCES.clear();
+        server.getCommands().performPrefixedCommand(player.createCommandSourceStack().withPermission(4), SOURCE_COMMAND);
+        server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), SOURCE_COMMAND);
+
+        helper.assertValueEqual(List.copyOf(SEEN_SOURCES), List.of(player.getUUID().toString(), "null"), "sources while the command ran");
+        helper.assertTrue(Objects.equals(BattleEnds.commandSource(), before), "the source after the command is " + BattleEnds.commandSource() + ", not " + before);
         helper.succeed();
     }
 

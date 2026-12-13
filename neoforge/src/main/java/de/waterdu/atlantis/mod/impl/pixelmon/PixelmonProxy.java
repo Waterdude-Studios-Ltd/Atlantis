@@ -108,6 +108,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
@@ -119,11 +120,13 @@ import java.util.function.Consumer;
 public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccount> {
 
     /**
-     * Registers the Pixelmon event handlers on the Pixelmon event bus with {@link PixelmonEventBridge#register}.
+     * Registers the Pixelmon event handlers on the Pixelmon event bus with {@link PixelmonEventBridge#register}, and
+     * the listeners of {@link PixelmonTeamSelections}.
      */
     @Override
     public void setup() {
         PixelmonEventBridge.register(Pixelmon.EVENT_BUS);
+        PixelmonTeamSelections.register();
     }
 
     /**
@@ -722,7 +725,9 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
 
     /**
      * Starts a battle between two players. If the settings have a team select time and neither team is given, the
-     * players select their teams first, and they cannot close the selection.
+     * players select their teams first, and they cannot close the selection. Then the future completes when the battle
+     * starts, or with {@code null} when the selection stops: Pixelmon cancels it, a player of it logs out, a listener
+     * refuses the start, or the server stops (see {@link PixelmonTeamSelections}).
      *
      * @param player1 the first player
      * @param team1 the team of the first player, or {@code null} for their party
@@ -736,10 +741,13 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
         var builder = this.battleBuilder(settings)
                 .teamOne(new PlayerParticipant(player1, this.battleTeam(player1, team1, settings, 0)))
                 .teamTwo(new PlayerParticipant(player2, this.battleTeam(player2, team2, settings, 1)));
-        if (settings.teamSelectTime() > 0 && team1 == null && team2 == null) {
-            builder.teamSelection(true).teamSelectionBuilder(TeamSelectionRegistry.builder().notCloseable());
+        if (settings.teamSelectTime() <= 0 || team1 != null || team2 != null) {
+            return this.start(builder);
         }
-        return this.start(builder);
+
+        var pending = PixelmonTeamSelections.pending(Set.of(player1.getUUID(), player2.getUUID()));
+        builder.teamSelection(true).teamSelectionBuilder(TeamSelectionRegistry.builder().notCloseable().cancelConsumer(selection -> pending.cancel()));
+        return pending.follow(this.start(builder));
     }
 
     /**

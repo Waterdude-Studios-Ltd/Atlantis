@@ -289,7 +289,8 @@ public final class CobblemonEventBridge {
      * Gets the actor that Cobblemon makes the cause of the end, where the event tells it. Checked in Cobblemon 1.8.3:
      * {@code PokemonBattle.end()} gives {@code forfeitedBy} only for {@code FORFEIT}. A flight is known only when one
      * actor is a player. {@code STOPPED} names nobody: Cobblemon stops the battle when a player leaves or dies, and
-     * {@link BattleEnds} finds that player.
+     * {@link BattleEnds} finds that player. {@code StopBattleCommand} ({@code /stopbattle <player>}) also stops it, in
+     * the call of the command, and {@link BattleEnds} names the source of the command.
      *
      * @param result the end result of Cobblemon
      * @param forfeitedBy the actor that forfeited, or {@code null}

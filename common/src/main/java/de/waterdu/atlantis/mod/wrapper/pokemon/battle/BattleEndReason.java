@@ -3,7 +3,8 @@ package de.waterdu.atlantis.mod.wrapper.pokemon.battle;
 /**
  * Tells why a battle ended. {@code BattleEventPayload.End#reason()} gives it on Pixelmon and Cobblemon. For
  * {@link #FORFEIT}, {@link #FLEE}, {@link #DISCONNECT} and {@link #DEATH}, {@code BattleEventPayload.End#cause()} names
- * the side that caused the end, where the mod tells it.
+ * the side that caused the end, where the mod tells it. For {@link #COMMAND}, it names the player who ran the end
+ * battle command of the mod.
  */
 public enum BattleEndReason {
 
@@ -32,7 +33,10 @@ public enum BattleEndReason {
      */
     DEATH(false),
     /**
-     * A command, a mod or a Tine ended the battle with no winner, for example with {@code UBattle#end()}.
+     * A command, a mod or a Tine ended the battle with no winner, for example with {@code UBattle#end()}. When the end
+     * battle command of the mod ended it ({@code /endbattle} on Pixelmon, {@code /stopbattle} on Cobblemon),
+     * {@code BattleEventPayload.End#cause()} is the UUID of the player or the entity that ran the command. That is not
+     * always a participant: an operator can end the battle of another player.
      */
     COMMAND(true),
     /**

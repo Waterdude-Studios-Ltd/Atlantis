@@ -413,7 +413,11 @@ public interface PokemonDelegate extends ModProxy {
      * <p>Call the start methods on the server thread. Then, on both mods, the battle has started, or failed to start,
      * before the method returns, so the future is already complete. The exception is Pixelmon's team selection
      * ({@link BattleSettings#teamSelectTime()} above 0 with both teams {@code null}): the future completes when both
-     * players have chosen. Do not rely on more than the future: a player can log out before it completes, so check
+     * players have chosen. If the selection stops first, the future completes with {@code null} on the server thread:
+     * when Pixelmon cancels the selection, when either player logs out (in {@code LOG_OUT}, so the player is still in
+     * the player list), when a listener cancels the start after the selection ({@code POKEMON_BATTLE_START_PRE}), and
+     * when the server stops (in {@code SERVER_STOPPING}). The selection screens that are still open close. The future never stays incomplete. A battle that Pixelmon starts after the future completed with
+     * {@code null} ends at once with {@link BattleEndReason#OTHER}. Do not rely on more than the future: check
      * {@code hasDisconnected()} in the callback.
      */
     CompletableFuture<@Nullable UBattle<?>> startPlayerBattle(ServerPlayer player1, @Nullable List<? extends UPokemon<?>> team1, ServerPlayer player2, @Nullable List<? extends UPokemon<?>> team2, BattleSettings settings);

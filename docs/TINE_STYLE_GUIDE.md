@@ -845,8 +845,10 @@ Mods.pokemon().startTrainerBattle(player, chosenTeam, trainer, new TrainerSettin
 - **Futures.** A battle start returns `CompletableFuture<@Nullable UBattle<?>>`. It completes with `null` when the
   battle does not start, for example because a player is in a battle, a clause fails or a listener cancels it. Start
   battles on the server thread: then the future is complete when the call returns, on both mods (from Atlantis
-  9.4.0). On Pixelmon with a team selection screen, it completes after the selection, so a player can log out before
-  it completes. Check `hasDisconnected()` in the callback.
+  9.4.0). On Pixelmon with a team selection screen, it completes after the selection. If the selection stops first, it
+  completes with `null`: when Pixelmon cancels the selection, when either player logs out, when a listener cancels the
+  start, and when the server stops. It never stays incomplete, so a Tine needs no timer of its own for it. Check
+  `hasDisconnected()` in the callback.
 - **Know your battles.** Do not put NBT markers on entities to find your battles later. Keep a map in memory: put the
   challenger in a pending map before the start, move it to an active map with the key `battle.id()` in
   `POKEMON_BATTLE_START_POST`, and remove it in `POKEMON_BATTLE_END`. See AquaGyms' `GymBattles`.
@@ -859,12 +861,16 @@ Mods.pokemon().startTrainerBattle(player, chosenTeam, trainer, new TrainerSettin
   | `FORFEIT`, `FLEE` | A side forfeited or fled. | The UUID of a participant of that side, or `null` for a flight with more than one player |
   | `DISCONNECT` | A player left the server or reconfigured. | The UUID of the player |
   | `DEATH` | A player or a trainer died. | Its UUID |
-  | `COMMAND`, `SERVER_STOP`, `ERROR`, `OTHER` | Abnormal (`isAbnormal()`): treat the battle as if it did not occur. | `null` |
+  | `COMMAND` | Abnormal (`isAbnormal()`): a command, a mod or a Tine ended it with no winner. | The UUID of the player who ran the end battle command of the mod (`/endbattle`, `/stopbattle`), or `null` |
+  | `SERVER_STOP`, `ERROR`, `OTHER` | Abnormal (`isAbnormal()`): treat the battle as if it did not occur. | `null` |
 
   Compare the cause with `participant.uuid()`, or use `isCause(participant)`, `causeParticipant()` and
   `result(uuid)`. Do not check the connection of a player yourself: Atlantis finds the player who left also when the
   mod ends the battle before the player is marked as disconnected (Cobblemon on Fabric). When the reason is not
-  `NORMAL` or `CAPTURE`, the mods give draws, and Pixelmon can give results by health if its config says so.
+  `NORMAL` or `CAPTURE`, the mods give draws, and Pixelmon can give results by health if its config says so. To
+  treat the end battle command of a participant like a forfeit, compare the cause of a `COMMAND` end with the
+  participant: `payload.reason() == BattleEndReason.COMMAND && challenger.equals(payload.cause())`. Do not listen to
+  `UEvent.COMMAND` for it. The cause can be an operator who does not take part.
 - **Ending battles.** `battle.end()` ends a battle with no winner (`COMMAND`); `battle.end(BattleEndReason.X)` gives
   another reason. `Mods.pokemon().battles()` lists the battles that run, and
   `Mods.pokemon().endBattles(battle -> myBattles.containsKey(battle.id()), BattleEndReason.SERVER_STOP)` ends yours

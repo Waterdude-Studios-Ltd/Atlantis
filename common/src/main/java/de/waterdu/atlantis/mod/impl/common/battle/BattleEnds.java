@@ -26,12 +26,16 @@ import java.util.concurrent.ConcurrentHashMap;
  *     has disconnected, or whose connection is closed has left. On Fabric, Cobblemon stops the battle from the
  *     disconnect event of Fabric, before {@code ServerPlayer.disconnect()}, but the connection is already closed then.
  *     A participant with no health has died.</li>
+ *     <li>The mods do not tell who ran their end battle command ({@code /endbattle} on Pixelmon, {@code /stopbattle} on
+ *     Cobblemon). Both end the battle in the call of the command, so a {@link BattleEndReason#COMMAND} end while a
+ *     command runs names the player or the entity that runs it.</li>
  * </ul>
  */
 @ApiStatus.Internal
 public final class BattleEnds {
 
     private static final Map<String, Ending> EXPECTED = new ConcurrentHashMap<>();
+    private static final ThreadLocal<@Nullable UUID> COMMAND_SOURCE = new ThreadLocal<>();
 
     private BattleEnds() {
         ExceptionUtils.throwCannotInstantiateClassException();
@@ -69,6 +73,41 @@ public final class BattleEnds {
     }
 
     /**
+     * Remembers the source of the command that the server performs now on this thread. Call it before the command
+     * runs, and give the result to {@link #commandEnded(UUID)} after it ran, also if it fails.
+     *
+     * @param source the UUID of the player or the entity that runs the command, or {@code null} for a source with no
+     *     entity, such as the console
+     * @return the source that was remembered before, for a command that runs inside another command
+     */
+    public static @Nullable UUID commandStarted(@Nullable UUID source) {
+        var previous = COMMAND_SOURCE.get();
+        COMMAND_SOURCE.set(source);
+        return previous;
+    }
+
+    /**
+     * Restores the source of the command that ran before the command that ended.
+     *
+     * @param previous the result of {@link #commandStarted(UUID)}
+     */
+    public static void commandEnded(@Nullable UUID previous) {
+        if (previous == null) {
+            COMMAND_SOURCE.remove();
+        } else {
+            COMMAND_SOURCE.set(previous);
+        }
+    }
+
+    /**
+     * @return the UUID of the player or the entity that runs the command that the server performs now on this thread,
+     *     or {@code null} if no command runs or its source has no entity
+     */
+    public static @Nullable UUID commandSource() {
+        return COMMAND_SOURCE.get();
+    }
+
+    /**
      * Works out the reason and the cause of the end of a battle.
      *
      * @param battle the battle that ends
@@ -94,7 +133,8 @@ public final class BattleEnds {
             }
         }
 
-        return BattleEnds.resolve(EXPECTED.remove(battle.id()), reported, reportedCause, BattleEnds.isServerStopping(), leaving, dying);
+        var cause = reported == BattleEndReason.COMMAND && reportedCause == null ? BattleEnds.commandSource() : reportedCause;
+        return BattleEnds.resolve(EXPECTED.remove(battle.id()), reported, cause, BattleEnds.isServerStopping(), leaving, dying);
     }
 
     /**

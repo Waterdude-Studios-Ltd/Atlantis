@@ -241,10 +241,19 @@ public final class PixelmonEventBridge {
     }
 
     /**
-     * Gets the reason for a Pixelmon end cause. Checked in Pixelmon 9.4.2: {@code PixelmonPlayerTracker} ends the
-     * battle of a player with {@code player_quit} at logout and {@code entity_death} at death, and
-     * {@code StandardBattleController} uses {@code normal}, {@code flee}, {@code forfeit}, {@code entity_death} and
-     * {@code battle_error}.
+     * Gets the reason for a Pixelmon end cause. Checked in the bytecode of Pixelmon 9.4.2:
+     * <ul>
+     *     <li>{@code PixelmonPlayerTracker} ends the battle of a player with {@code player_quit} at logout and
+     *     {@code entity_death} at death.</li>
+     *     <li>{@code StandardBattleController} uses {@code normal}, {@code flee}, {@code forfeit},
+     *     {@code entity_death} and {@code battle_error}.</li>
+     *     <li>{@code EndBattleCommand} ({@code /endbattle [player]}) ends with {@code command}, and
+     *     {@code BattleController.endBattleWithoutXP()} with {@code force}. Both are {@link BattleEndReason#COMMAND}.
+     *     The command source is the cause (see {@link BattleEnds#commandSource()}).</li>
+     *     <li>The other abnormal causes ({@code entity_despawn}, {@code player_login}, {@code player_editing_party},
+     *     {@code too_far_from_battle}) and the abnormal causes of other mods are {@link BattleEndReason#OTHER}. A
+     *     cause that Pixelmon does not know and that is not abnormal is {@link BattleEndReason#NORMAL}.</li>
+     * </ul>
      *
      * @param cause the end cause of Pixelmon
      * @return the reason
@@ -263,6 +272,7 @@ public final class PixelmonEventBridge {
             case "player_quit" -> BattleEndReason.DISCONNECT;
             case "battle_error" -> BattleEndReason.ERROR;
             case "command", "force" -> BattleEndReason.COMMAND;
+            case "entity_despawn", "player_login", "player_editing_party", "too_far_from_battle" -> BattleEndReason.OTHER;
             default -> cause.abnormal() ? BattleEndReason.OTHER : BattleEndReason.NORMAL;
         };
     }

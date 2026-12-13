@@ -97,6 +97,40 @@ class BattleEndsTest {
     }
 
     /**
+     * Checks that a command end keeps the source of the command as its cause, unless a player leaves.
+     */
+    @Test
+    void commandEndNamesTheCommandSource() {
+        assertThat(BattleEnds.resolve(null, BattleEndReason.COMMAND, PLAYER, false, null, null))
+                .isEqualTo(new BattleEnds.Ending(BattleEndReason.COMMAND, PLAYER));
+        assertThat(BattleEnds.resolve(null, BattleEndReason.COMMAND, PLAYER, false, OTHER, null))
+                .isEqualTo(new BattleEnds.Ending(BattleEndReason.DISCONNECT, OTHER));
+    }
+
+    /**
+     * Checks that the command source is known only while the command runs, and that a command inside another command
+     * restores the outer source.
+     */
+    @Test
+    void commandSourceIsKnownWhileTheCommandRuns() {
+        assertThat(BattleEnds.commandSource()).isNull();
+
+        var outer = BattleEnds.commandStarted(PLAYER);
+        assertThat(outer).isNull();
+        assertThat(BattleEnds.commandSource()).isEqualTo(PLAYER);
+
+        var inner = BattleEnds.commandStarted(null);
+        assertThat(inner).isEqualTo(PLAYER);
+        assertThat(BattleEnds.commandSource()).isNull();
+
+        BattleEnds.commandEnded(inner);
+        assertThat(BattleEnds.commandSource()).isEqualTo(PLAYER);
+
+        BattleEnds.commandEnded(outer);
+        assertThat(BattleEnds.commandSource()).isNull();
+    }
+
+    /**
      * Checks which reasons are abnormal.
      */
     @Test

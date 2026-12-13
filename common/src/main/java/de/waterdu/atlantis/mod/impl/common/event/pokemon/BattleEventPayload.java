@@ -109,7 +109,9 @@ public abstract class BattleEventPayload extends PokemonModEventPayload {
     /**
      * A battle has ended. Every participant has a result, and {@link #reason()} tells why the battle ended. For
      * {@link BattleEndReason#FORFEIT}, {@link BattleEndReason#FLEE}, {@link BattleEndReason#DISCONNECT} and
-     * {@link BattleEndReason#DEATH}, {@link #cause()} names the side that caused the end. Decide the outcome from the
+     * {@link BattleEndReason#DEATH}, {@link #cause()} names the side that caused the end. For
+     * {@link BattleEndReason#COMMAND}, it names the player who ran the end battle command of the mod, if a player ran
+     * it. Decide the outcome from the
      * reason first: when a battle does not end by its rules, the mods give draws, and Pixelmon can give results by
      * health if its config says so.
      */
@@ -158,7 +160,10 @@ public abstract class BattleEventPayload extends PokemonModEventPayload {
 
         /**
          * Gets the UUID of the participant that caused the end: the player or the entity that forfeited, fled, left or
-         * died. Compare it with {@link UBattleParticipant#uuid()}.
+         * died. Compare it with {@link UBattleParticipant#uuid()}. For {@link BattleEndReason#COMMAND}, it is the
+         * player or the entity that ran the end battle command of the Pokémon mod ({@code /endbattle} on Pixelmon,
+         * {@code /stopbattle} on Cobblemon), which can be a player who does not take part. It is {@code null} for an
+         * end from the console or from code, such as {@code UBattle#end()}.
          *
          * @return the UUID, or {@code null} if no side caused the end or the mod does not tell which
          */
