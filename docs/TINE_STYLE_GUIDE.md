@@ -798,9 +798,9 @@ Build an admin editor from the editor kit in `de.waterdu.atlantis.ui.editor`. Do
   | `Binding.of(Integer.class, getter, setter, save)` | a binding from lambdas, for a map entry or a value with a unit |
   | `binding.onChange(COMMAND::refresh)` | a binding that runs a task after each write |
 
-- **A `SettingsPage` shows one line for each setting.** The page lays the settings out on pages, and a click opens the
-  kit page that edits the setting. "Go Back" returns to the same page of the settings, also from a page that a button
-  of your own (`fields.button(...)`) opens with the settings as its parent.
+- **A `SettingsPage` shows one button for each setting.** A click opens the kit page that edits the setting. "Go Back"
+  returns to the same page of the settings, also from a page that a button of your own (`fields.button(...)`) opens
+  with the settings as its parent.
 
   ```java
   public final class SettingsEditor extends SettingsPage {
@@ -810,27 +810,62 @@ Build an admin editor from the editor kit in `de.waterdu.atlantis.ui.editor`. Do
       }
 
       @Override
+      protected int rows() {
+          return 2;
+      }
+
+      @Override
       protected void addFields(PlayerReference player, EditorFields fields) {
           var settings = Binding.config(CONFIG, Settings.class);
           var battle = settings.section("battle");
-          fields.toggle("Leaders Gain Experience", battle.field("leadersGainExperience"));
-          fields.number("Turn Time (seconds)", battle.field("turnSeconds")).steps(5, 10, 20).range(5, 300);
-          fields.choice("Battle Format", battle.field("format"));
+          var aliases = Config.settings().command().aliases().size();
+          fields.group("Battles", (page, group) -> {
+              group.number("Turn Time", battle.field("turnSeconds")).unit("second", "seconds").steps(5, 10, 20).range(5, 300);
+              group.choice("Battle Format", battle.field("format"));
+              group.toggle("Leaders Gain Experience", battle.field("leadersGainExperience")).lore("<dark_gray>Player leaders only");
+          }).icon(Items.IRON_SWORD);
+          fields.group("Command", (page, group) -> {
+              group.text("Command Name", settings.section("command").<String>field("name").onChange(COMMAND::refresh));
+              group.page("Aliases", () -> new AliasesEditor(page)).value("<white>" + aliases + (aliases == 1 ? " alias" : " aliases"));
+          }).icon(Items.NAME_TAG);
           fields.item("Warp Button", settings.field("warpButtonItem"));
-          fields.text("Command Name", settings.section("command").<String>field("name").onChange(COMMAND::refresh));
           fields.page("Difficulties", () -> new DifficultiesEditor(this)).requires("example.editor.difficulties", PermissionDefault.GAMEMASTER);
       }
   }
   ```
 
-- **A group of settings** that needs no class of its own is `SettingsPage.of(title, parent, rows, (page, fields) -> ...)`.
-  Give `page` as the parent of the pages that its fields open. For buttons in the last row, extend `SettingsPage` and
-  override `addControls(...)`.
+- **Structure an editor by what the admin wants to do.** Put the settings of one task in a group, such as "Battle",
+  "Entry" or "Badge", not one group for each data class. Put the most used group first. Keep each page at about a
+  dozen choices; a page that needs a second page of settings needs groups. Keep actions of the page, such as "Delete"
+  or "Reset the Stats", in `addControls(...)`, apart from the settings.
+- **`fields.group(name, (page, group) -> ...)`** adds a group: one button that opens a settings page of its own, with
+  the rows that it needs. Groups can be in groups.
+  - The button shows the values of the first four settings of the group, and how many more there are. Give it an item
+    with `.icon(...)`, and a value of your own with `.value(...)`.
+  - Give `page`, not `this`, as the parent of a page that a setting in the group opens, so that "Go Back" returns to
+    the group. The function runs at each build of the parent page, to show the values, so it only adds fields.
+  - `.requires(node, fallback)` on the group covers every setting in it.
+  - A group with only one setting that the player may use shows that setting in its place. A group without settings
+    takes no slot, and a group whose settings the player may not use shows a "No Permission" barrier.
+  - `SettingsPage.of(title, parent, rows, (page, fields) -> ...)` makes the same page without a button, for example
+    for a page that a list opens.
+- **Each button has the same form, so add no text that the kit already shows.** The name is yellow, the value comes
+  next (white when set, gray when not set, a toggle green or red), and then at most one line of your own that says
+  what the setting does, in `<dark_gray>`: `.lore("<dark_gray>0 = none")`. Put the unit after the number with
+  `.unit("second", "seconds")` (or `.unit("%")`), not in the name: the button and the number page show it. For a
+  page, such as a list, give its state with `.value("<white>3 Pokémon")`. Each kind of setting has its own item;
+  change it with `.icon(item)`.
+- **Layout.** The settings fill the page in order. `fields.gap()` leaves a slot empty, `fields.newRow()` starts the
+  next row, and `fields.row(row -> ...)` puts related settings, such as the commands of one side of a battle, in a row
+  of their own.
+- **The title** of each editor page is the path to it, such as `Gyms > Fire > Battle`, from the titles of its editor
+  parent pages. A path that is too wide loses its first parents. Give a page a title that names the thing it edits,
+  such as the name of the gym, not "Gym". Override `menuTitle()` for a title of your own.
 - **The kit pages** each edit one value. Each has a title, a binding and a parent page, and saves each change at once:
 
   | Page | Value | `EditorFields` method |
   |---|---|---|
-  | `NumberPage` | `int`, `long`, `double`, `float`, `short`, `byte`; steps, bounds, typed value | `number(...).steps(...).range(...)` |
+  | `NumberPage` | `int`, `long`, `double`, `float`, `short`, `byte`; steps, bounds, unit, typed value | `number(...).steps(...).range(...).unit(...)` |
   | `EditorButtons.toggle` | `boolean` | `toggle(...)` |
   | `TextPage` | `String` or `Text`, typed in chat; `.prompt(prompt)` asks with a prompt of the Tine | `text(...)` |
   | `ColorPage` | a color tag or a `DyeColor` | `color(...)` |
@@ -849,12 +884,15 @@ Build an admin editor from the editor kit in `de.waterdu.atlantis.ui.editor`. Do
   name the command. Atlantis forgets the page at logout, at a reload of the configs of the Tine, and at teardown.
   At a reload, the chat prompts of editor pages of the Tine end too, so an answer never writes to the old object.
 - **Destructive buttons** go in `addControls(...)` of a settings page, with `EditorButtons.confirmed(...)`.
+- **Feedback.** Each change shows on the page at once. When a kit page refuses a change, it tells the player why in
+  one red line. Do the same in your own buttons: refuse with one line, not with no reaction.
 - For a page of your own that looks the same, extend `EditorPage` and implement `addPageButtons(...)`. It gets the
   title, "Go Back", gates, the outside click and `refresh(player)`. A kit page belongs to the Tine that makes it, so
   Atlantis closes it at teardown.
 - **Test each page** in a unit test with `TineTesting.buttons(page, TineTesting.operator())` (see
   [Pages in unit tests](#14-testing)). A binding finds its field when the page builds, so a wrong field name fails
-  there.
+  there. `TineTesting.fieldCounts(page, TineTesting.operator())` gives the number of settings of the page and of each
+  group page under it, by title path, so a test can keep each page at about a dozen.
 
 ## 7. Text
 
@@ -1519,6 +1557,8 @@ server only. A dev client joins at start with `--quickPlayMultiplayer 127.0.0.1:
   handlers that change the game are `.sync()`.
 - [ ] Editors use the editor kit: bindings, `SettingsPage` and the kit pages, no page that edits one field.
   Destructive buttons need a confirmation.
+- [ ] Editor pages have about a dozen settings at most, in groups by task, with no second page of settings. Units are
+  in `.unit(...)`, not in names. Each button has at most one line of its own. Actions are in `addControls(...)`.
 - [ ] Text uses MiniMessage tags. Text from players goes through `TextUtils.escape`.
 - [ ] Stored `Text` is never changed in place. Text that players see comes from the lang file.
 - [ ] Each click checks the live state, and a refused click says why. A button and its click use one rule. No action
