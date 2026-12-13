@@ -126,6 +126,25 @@ tasks.named("processResources") {
     dependsOn(":common:${commonMod.propOrNull("minecraft_version")}:stonecutterGenerate")
 }
 
+/*
+ * Fletching Table (0.1.0-alpha.13 and alpha.14) adds build/generated/ksp to every ProcessResources task with
+ * inputs.dir, which fails when the folder is missing. No task declares the folder as an output: KSP makes it only when
+ * it runs. When KSP generates nothing, it has no outputs, so after clean it is up to date, does not run, and the folder
+ * stays missing. This task makes the folder before each ProcessResources task.
+ */
+pluginManager.withPlugin("com.google.devtools.ksp") {
+    val kspOutput = layout.buildDirectory.dir("generated/ksp")
+    val createKspOutput = tasks.register("createKspOutput") {
+        description = "Creates build/generated/ksp, which Fletching Table needs as an input of each ProcessResources task."
+        doLast {
+            kspOutput.get().asFile.mkdirs()
+        }
+    }
+    tasks.withType<ProcessResources>().configureEach {
+        dependsOn(createKspOutput)
+    }
+}
+
 val mockitoAgent: Configuration by configurations.creating
 
 dependencies {
