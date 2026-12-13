@@ -109,7 +109,7 @@ public abstract class SettingsPage extends EditorPage {
      * <pre>{@code
      * @Override
      * protected void addControls(PlayerReference player, ButtonCollector buttons) {
-     *     buttons.collect(EditorButtons.confirmed(Button.builder().name(Tags.RED + "Delete Gym").item(Blocks.BARRIER).index(this.navigation().action(8)), click -> {
+     *     buttons.collect(ConfirmedButtons.confirmed(Button.builder().name(Tags.RED + "Delete Gym").item(Blocks.BARRIER).index(this.navigation().action(8)), click -> {
      *         Gyms.delete(this.gym);
      *         AtlantisUI.open(click.player(), this.parent());
      *     }));

@@ -950,7 +950,7 @@ kit are. Pages and messages for players use lang text (see [§7](#7-text)).
   dozen choices; a page that needs a second page of settings needs groups. Keep actions of the page, such as "Delete"
   or "Reset the Stats", in `addControls(...)`, apart from the settings, in the action row:
   `this.navigation().action(column)`, "Add" or "Clone" at column 0, a destructive action at column 8 with
-  `EditorButtons.confirmed(...)`.
+  `ConfirmedButtons.confirmed(...)`.
 - **`fields.group(name, (page, group) -> ...)`** adds a group: one button that opens a settings page of its own, with
   the rows that it needs. Groups can be in groups.
   - The button shows the values of the first four settings of the group, and how many more there are. Give it an item

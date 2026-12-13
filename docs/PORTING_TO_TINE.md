@@ -200,7 +200,7 @@ Legacy mods have admin editors with one hand-written page for each kind of field
 | a slot picker that closes on a middle click | "Go Back" below the menu, any click |
 | a chat listener that dispatches on field names | `TextPage`, or `ListPage.adds(prompt, parser)` |
 | a list page whose handler looks up the entry by slot | `ListPage` with `.opens`, `.removable()`, `.reorderable()`, `.adds(...)` |
-| a delete button on a plain or a shift click | `EditorButtons.confirmed(...)` or `shiftConfirmed(...)` |
+| a delete button on a plain or a shift click | `ConfirmedButtons.confirmed(...)` or `shiftConfirmed(...)` |
 | a config of page class, slot and node (`PermGates`) | `field.requires(node, fallback)`, `page.requires(node, fallback)` |
 | a static map of the last page (`LastEditorUI`) | `EditorHistory.reopen(player)` |
 | a settings page with `i++` slots over two pages | one `SettingsPage` with one `fields.x(...)` line for each setting |

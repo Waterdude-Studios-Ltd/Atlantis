@@ -3,8 +3,6 @@ package de.waterdu.atlantis.ui.editor;
 import de.waterdu.atlantis.ui.api.AtlantisUI;
 import de.waterdu.atlantis.ui.api.Button;
 import de.waterdu.atlantis.ui.api.ButtonCollector;
-import de.waterdu.atlantis.ui.api.Click;
-import de.waterdu.atlantis.ui.api.ConfirmedButtons;
 import de.waterdu.atlantis.ui.api.Navigation;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
@@ -16,7 +14,6 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.List;
 import java.util.function.BiFunction;
-import java.util.function.Consumer;
 import java.util.stream.IntStream;
 
 /**
@@ -115,70 +112,6 @@ public final class EditorButtons {
         }
 
         return EditorFields.item(builder, item);
-    }
-
-    /**
-     * Makes a button for a destructive action run only on a second click. The first click arms the button for three
-     * seconds and changes its name to "Click again to confirm". A second click in that time runs the action. When the
-     * time runs out, the name changes back. The second click of a double click is ignored, so a quick double click
-     * does not confirm. A lore line tells the rule. Set the name of the button before the call.
-     *
-     * <pre>{@code
-     * buttons.collect(EditorButtons.confirmed(Button.builder().name(Tags.RED + "Delete Gym").item(Blocks.BARRIER).index(50), click -> {
-     *     Gyms.delete(gym);
-     *     AtlantisUI.open(click.player(), new GymsEditor());
-     * }));
-     * }</pre>
-     *
-     * <p>The texts are English. For a page with the texts of the Tine, such as a page for players, use
-     * {@link #confirmed(Button.Builder, Object, Object, Consumer)} or {@link ConfirmedButtons}.
-     *
-     * @param builder the button, with its name, item and index
-     * @param action runs on the server thread after the second click
-     * @return the button builder
-     */
-    public static Button.Builder confirmed(Button.Builder builder, Consumer<Click> action) {
-        return ConfirmedButtons.confirmed(builder, action);
-    }
-
-    /**
-     * Makes a button for a destructive action run only on a second click, with the texts of the Tine. The same as
-     * {@link ConfirmedButtons#confirmed(Button.Builder, Object, Object, Consumer)}.
-     *
-     * @param builder the button, with its name, item and index
-     * @param lore the lore line that tells the rule, or {@code null} for no line
-     * @param armedName the name while the button waits for the second click
-     * @param action runs on the server thread after the second click
-     * @return the button builder
-     */
-    public static Button.Builder confirmed(Button.Builder builder, @Nullable Object lore, Object armedName, Consumer<Click> action) {
-        return ConfirmedButtons.confirmed(builder, lore, armedName, action);
-    }
-
-    /**
-     * Makes a button for a destructive action run only on a shift click. Other clicks do nothing. A lore line tells
-     * the rule, in English. For the text of the Tine, use {@link #shiftConfirmed(Button.Builder, Object, Consumer)} or
-     * {@link ConfirmedButtons}.
-     *
-     * @param builder the button, with its name, item and index
-     * @param action runs on the server thread after a shift click
-     * @return the button builder
-     */
-    public static Button.Builder shiftConfirmed(Button.Builder builder, Consumer<Click> action) {
-        return ConfirmedButtons.shiftConfirmed(builder, action);
-    }
-
-    /**
-     * Makes a button for a destructive action run only on a shift click, with the lore line of the Tine. The same as
-     * {@link ConfirmedButtons#shiftConfirmed(Button.Builder, Object, Consumer)}.
-     *
-     * @param builder the button, with its name, item and index
-     * @param lore the lore line that tells the rule, or {@code null} for no line
-     * @param action runs on the server thread after a shift click
-     * @return the button builder
-     */
-    public static Button.Builder shiftConfirmed(Button.Builder builder, @Nullable Object lore, Consumer<Click> action) {
-        return ConfirmedButtons.shiftConfirmed(builder, lore, action);
     }
 
     /**

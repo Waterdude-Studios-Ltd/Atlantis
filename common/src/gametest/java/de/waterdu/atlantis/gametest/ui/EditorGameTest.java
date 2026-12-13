@@ -11,7 +11,6 @@ import de.waterdu.atlantis.ui.api.Navigation;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.ui.api.PageOptions;
 import de.waterdu.atlantis.ui.editor.Binding;
-import de.waterdu.atlantis.ui.editor.EditorButtons;
 import de.waterdu.atlantis.ui.editor.EditorFields;
 import de.waterdu.atlantis.ui.editor.EditorHistory;
 import de.waterdu.atlantis.ui.editor.ListPage;
@@ -274,7 +273,7 @@ public final class EditorGameTest {
         var player = GameTestPlayers.mock(helper);
         var runs = new AtomicInteger();
         var armedAt = new AtomicLong();
-        var button = EditorButtons.confirmed(Button.builder().name("Delete").item(Items.BARRIER).index(4), click -> runs.incrementAndGet());
+        var button = ConfirmedButtons.confirmed(Button.builder().name("Delete").item(Items.BARRIER).index(4), click -> runs.incrementAndGet());
         AtlantisUI.open(player, AtlantisUI.createPage(PageOptions.builder().rows(1).build(), button.build()));
 
         helper.startSequence()
