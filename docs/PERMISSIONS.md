@@ -74,7 +74,8 @@ plugins {
 - The plugin's `generatePermissionManifest` task reads the compiled classes and writes
   `META-INF/atlantis/permissions.json` into the jar. Atlantis reads it at startup.
 - It finds every constant node passed to a check method (`check`, `checkOffline`, `hasPermission`, `permission`,
-  `requires`, `requiresPlayer`, `sendToAllWithPerm` or `declare`), with the default of the check. Java constants and
+  `requires`, `requiresPlayer`, `sendToAllWithPerm`, `declare` or `reloadCommand`), with the default of the check.
+  Java constants and
   Kotlin `const val` count as constants.
 - The build fails if a node is not valid, or if two checks give one node different defaults.
 - A check whose node comes from a parameter of its method is a wrapper and is skipped.
