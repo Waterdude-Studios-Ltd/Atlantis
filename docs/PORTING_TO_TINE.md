@@ -5,9 +5,9 @@ single loader-agnostic jar that Atlantis loads on Minecraft 1.21.1 under NeoForg
 Cobblemon. AquaGyms was the first mod ported this way, and its port is used as the worked example throughout (see
 [Worked example](#16-worked-example-aquagyms)).
 
-This guide tells you how to move old code, and what to review and redesign on the way. The
-[Tine style guide](TINE_STYLE_GUIDE.md) gives the rules that the code must obey when you are done: read it before you
-start. Firstly, read the [`tine-example`](../../tine-example) README for the basics of a Tine project.
+This guide tells you how to move old code, and what to review and redesign on the way. Before you start, read the
+[`tine-example`](../../tine-example) README for the basics of a Tine project, and then the
+[Tine style guide](TINE_STYLE_GUIDE.md), which gives the rules that the code must obey when you are done.
 
 Work in this order: move the code ([§2](#2-project-setup) to [§10](#10-mixins)), review its logic
 ([§11](#11-bugs-that-a-port-carries)), redesign what has no local fix ([§12](#12-redesign-during-a-port)), test
@@ -79,7 +79,7 @@ To run the Tine with Cobblemon in the dev runtime, see
 | `ServerStartedEvent` | `UEvent.SERVER_STARTED` (configs are loaded by now) |
 | `ServerStoppingEvent` / `ServerStoppedEvent` | `UEvent.SERVER_STOPPING` / `UEvent.SERVER_STOPPED` |
 | `RegisterCommandsEvent` | `new MyCommand().register()` from the Barb (see [Commands](#commands-atlantiscommand-to-a-tinecommand-tree)), or `CommandRegistry.register(dispatcher -> ...)` |
-| Config loaded callbacks | `CONFIG.loaded().thenAccept(...)`, `UEvent.READ_CONFIG` |
+| Config loaded callbacks | `CONFIG.loaded().thenAccept(...)` (see [Loading and reloading](TINE_STYLE_GUIDE.md#loading-and-reloading)) |
 | `PlayerLoggedInEvent` work that needs the data of the player | `PlayerData.onLogin(player)` |
 
 Old code often read a command name from a config while it registered the command. In a Tine, configs load after
@@ -266,12 +266,13 @@ constant of `Tags` (`de.waterdu.atlantis.util.text.Tags`, Atlantis 9.4.0 and lat
   kept the `&` color codes in its config and lang defaults, so existing configs look the same.
 - Delete the mod's own copy of `ChatFormatting`, such as AquaGyms' `helper/ChatFormatting`.
 - Rename the placeholders of the old mod to descriptive names between two `%` (see
-  [Text](TINE_STYLE_GUIDE.md#7-text)): AquaGyms' `%p`, `%l` and `%g`, and the `@p`, `@l` and `@g` of its reward
-  commands, became names such as `%player%`, `%leader%` and `%venue%`. Change the defaults and the docs; old files need
-  no alias.
+  [Text](TINE_STYLE_GUIDE.md#7-text)): the `%p`, `%l` and `%g` of AquaGyms' battle broadcast became `%challenger%`,
+  `%leader%` and `%venue%`, and the `@p`, `@l` and `@g` of its reward commands became `%player%`, `%leader%` and
+  `%facility%`. Change the defaults and the docs; old files need no alias.
 - Rename the numbered arguments of the lang texts too, because Atlantis 9.4.0 fills only names: `"%1's %2 Team"`
-  becomes `"%player%'s %facility% Team"`, and its call `Config.format("viewTeamTitle", name, facility)` becomes
-  `Config.format("viewTeamTitle", Placeholders.PLAYER.with(name), Placeholders.FACILITY.with(facility))`.
+  becomes `"%leader%'s %facility_kind% Team"`, and its call `Config.format("viewTeamTitle", name, parent.facilityName())`
+  becomes
+  `Config.format("viewTeamTitle", Placeholders.LEADER.with(name), Placeholders.FACILITY_KIND.with(parent.facilityName()))`.
   - First list the meanings: one name for each value in the whole Tine, declared once as a `Placeholder` constant.
     Reuse the names that the Tine already has.
   - Change each text and its calls together. A text keyed by a variable, such as `venue.kind().promotedKey()`, gets
@@ -378,6 +379,8 @@ time of the move.
 - `generatePermissionManifest` lists each check whose node is built at runtime. The notice stays after a
   `@DynamicPermissions` method lists those nodes.
 
+### Atlantis 9.3 to 9.4
+
 A Tine that was built against Atlantis 9.3 needs these changes for 9.4. The full list is under "Breaking changes" in
 `changelogs/9.4.0.md`.
 
@@ -385,9 +388,10 @@ A Tine that was built against Atlantis 9.3 needs these changes for 9.4. The full
 |---|---|
 | a method of Atlantis that returns an `Optional`, such as `ServerUtils.player(uuid)` or `ItemUtils.item(id)` | It returns the value or `null`. Replace `.orElse(null)` with the call, `.isPresent()` with `!= null`, and `.ifPresent(...)` or `.map(...)` with an `if`. |
 | `PlayerReference.getSafely(player)`, `reference.entityDirect()`, `player.safeReference()` | `PlayerReference.find(player)`, `reference.entity()`, `player.reference()` |
+| `%1` and `%2` in lang texts, and `format(key, a, b)` | named placeholders: `format(key, NAME_A.with(a), NAME_B.with(b))` (see [Text](#text-chatformatting-to-minimessage)) |
+| `Command.PLAYER_PLACEHOLDER` (`%p%`), `DIMENSION_PLACEHOLDER` (`%dim%`), `context.placeholder(key, value)` | `Command.PLAYER` (`%player%`), `Command.DIMENSION` (`%dimension%`), `context.placeholders(NAME.with(value))` |
 | `ArgumentCommand` | `TineCommand` (see [Commands](#commands-atlantiscommand-to-a-tinecommand-tree)) |
 | `AtlantisUI.FUTURE_OPEN`, `Page.CLOSURE_PAGE` | `AtlantisUI.waitingPage`, `dropWaiting`, `isOpenOrWaiting`; `AtlantisUI.close(player)` |
-| `EditorButtons.confirmed(...)`, `shiftConfirmed(...)` | `ConfirmedButtons.confirmed(...)`, `shiftConfirmed(...)` |
 
 ## 5. Forge events to Atlantis events
 
@@ -782,7 +786,7 @@ the owner chose `String` IDs for the things that admins name, so the references 
 
 ## 13. Working method
 
-The port of a large mod and its review are a long series of changes. AquaGyms' review run made about 400 commits.
+The port of a large mod and its review are a long series of changes. AquaGyms' review run made more than 600 commits.
 This method held up:
 
 1. **One change in each commit, and each commit compiles.** A refactor that a fix needs is a commit of its own,
@@ -822,7 +826,7 @@ AquaGyms port found three Atlantis bugs that only show on a real server (see [§
 Legacy mods have no unit tests. From Atlantis 9.4.0, a Tine has JUnit 5 in `src/test/java`, and `TineTesting` builds
 pages without a server. Write tests for the rules that the port changes or that a redesign makes pure. AquaGyms tests
 its outcome table, its ID rule, cooldowns, fees, the battle settings of each side, the join state of the player pages,
-the team slots and its command tree (`VanillaArguments`), and it builds its main editor pages.
+the team slots and its command tree (`VanillaArguments`), and it builds each page of its menus and its editor.
 
 Unit tests cannot load the jar as a server does, join a client or run a battle. For the first run on a server, start
 from the list of what is not verified (see [§13](#13-working-method)). After its review run, AquaGyms' list held:
@@ -883,10 +887,10 @@ The AquaGyms port touched almost every file. The interesting parts:
 | Menus | clicks that act on the state of the page, handlers that find their entry by slot | each click reads the live state again; the button and the click share one `ui/players/JoinState`; `ConfirmedButtons` for forfeits |
 | Text (9.3) | `ChatFormatting` and a copy of it in `helper/ChatFormatting` | MiniMessage tags; color fields hold tags |
 | Helpers | `GuiHelper`, `LevelHelper`, `ModItems`, `Position`, `RandomHelper`, `ReflectionHelper`, `CommandExecutor`, `Logger` | `Colors`, `ConfigurableLevel.getOrOverworld`, `PokemonItems`, `LocalPosition`, `RandomUtils`, `ReflectionUtils`, Atlantis `Command`, `CsvLog` |
-| Java | Lombok, explicit local types, Guava collection factories, public fields, acronyms in upper case | accessors by hand, `var`, constructors of `java.util` collections, private and `final` fields, records, `npcName`-style names |
+| Java | Lombok, explicit local types, Guava collection factories, public fields, acronyms in upper case | accessors by hand, `var`, constructors of `java.util` collections, private and `final` fields, records, `isNpc`-style names |
 | Config data | see [What AquaGyms redesigned](#what-aquagyms-redesigned) | |
 | Editors | seven field pages with `getDeclaredField`, a chat listener, `PermGates` and `LastEditorUI` | the editor kit: bindings, `SettingsPage`, the kit pages, `ListPage`, `requires(...)` and `EditorHistory` |
-| State | a thread pool in a static initializer, static maps that a reload kept | `TineContext.of(ID).scheduler()`; the Unbarb ends the battles and clears the maps |
+| State | a thread pool in a static initializer, static maps that a reload kept | the scheduler and an executor of `TineContext.of(ID)`; the Unbarb ends the battles and clears the maps |
 | Tests | none | JUnit tests in `src/test/java`; pages built with `TineTesting` |
 
 Testing found three Atlantis bugs that only show on a real server, all fixed in the same effort: Pixelmon battles
