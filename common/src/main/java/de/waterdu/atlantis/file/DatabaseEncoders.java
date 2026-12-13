@@ -3,6 +3,7 @@ package de.waterdu.atlantis.file;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.java.interfaces.SQLBiFunction;
 import de.waterdu.atlantis.util.java.interfaces.TriFunction;
+import org.jspecify.annotations.Nullable;
 
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
@@ -11,7 +12,6 @@ import java.sql.SQLException;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -210,20 +210,20 @@ public final class DatabaseEncoders {
      * Gets the encoder that has the name.
      *
      * @param name the name of the encoder. Case does not matter.
-     * @return the encoder, or an empty optional if no encoder has the name
+     * @return the encoder, or {@code null} if no encoder has the name
      */
-    public static Optional<Encoder<?>> getEncoder(String name) {
-        return Optional.ofNullable(DatabaseEncoders.ENCODERS.get(name.toLowerCase(Locale.ROOT)));
+    public static @Nullable Encoder<?> getEncoder(String name) {
+        return DatabaseEncoders.ENCODERS.get(name.toLowerCase(Locale.ROOT));
     }
 
     /**
      * Gets the decoder that has the name.
      *
      * @param name the name of the decoder. Case does not matter.
-     * @return the decoder, or an empty optional if no decoder has the name
+     * @return the decoder, or {@code null} if no decoder has the name
      */
-    public static Optional<Decoder<?>> getDecoder(String name) {
-        return Optional.ofNullable(DatabaseEncoders.DECODERS.get(name.toLowerCase(Locale.ROOT)));
+    public static @Nullable Decoder<?> getDecoder(String name) {
+        return DatabaseEncoders.DECODERS.get(name.toLowerCase(Locale.ROOT));
     }
 
     /**

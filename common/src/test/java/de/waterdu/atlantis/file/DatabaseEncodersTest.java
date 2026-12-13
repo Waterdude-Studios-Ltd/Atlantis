@@ -12,6 +12,7 @@ import java.sql.SQLException;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -53,8 +54,8 @@ class DatabaseEncodersTest {
             "boolean", "tinytext", "text", "mediumtext", "longtext", "tinyblob", "blob", "mediumblob", "longblob", "varchar"
     })
     void everyDefaultHasAnEncoderAndDecoder(String name) {
-        assertThat(DatabaseEncoders.getEncoder(name)).isPresent();
-        assertThat(DatabaseEncoders.getDecoder(name)).isPresent();
+        assertThat(DatabaseEncoders.getEncoder(name)).isNotNull();
+        assertThat(DatabaseEncoders.getDecoder(name)).isNotNull();
     }
 
     /**
@@ -62,7 +63,7 @@ class DatabaseEncodersTest {
      */
     @Test
     void lookupIgnoresCase() {
-        assertThat(DatabaseEncoders.getEncoder("VarChar")).containsSame(DatabaseEncoders.getEncoder("varchar").orElseThrow());
+        assertThat(DatabaseEncoders.getEncoder("VarChar")).isSameAs(Objects.requireNonNull(DatabaseEncoders.getEncoder("varchar")));
     }
 
     /**
@@ -73,7 +74,7 @@ class DatabaseEncodersTest {
         var original = Locale.getDefault();
         try {
             Locale.setDefault(Locale.forLanguageTag("tr-TR"));
-            assertThat(DatabaseEncoders.getEncoder("INT")).isPresent();
+            assertThat(DatabaseEncoders.getEncoder("INT")).isNotNull();
         } finally {
             Locale.setDefault(original);
         }
@@ -84,8 +85,8 @@ class DatabaseEncodersTest {
      */
     @Test
     void unknownNamesAreEmpty() {
-        assertThat(DatabaseEncoders.getEncoder("no_such_encoder")).isEmpty();
-        assertThat(DatabaseEncoders.getDecoder("no_such_encoder")).isEmpty();
+        assertThat(DatabaseEncoders.getEncoder("no_such_encoder")).isNull();
+        assertThat(DatabaseEncoders.getDecoder("no_such_encoder")).isNull();
     }
 
     /**
@@ -97,8 +98,8 @@ class DatabaseEncodersTest {
         var decoder = new DatabaseEncoders.Decoder<>(ResultSet::getString);
         DatabaseEncoders.register(encoder, decoder, "Test_Custom_A", "test_custom_b");
 
-        assertThat(DatabaseEncoders.getEncoder("test_custom_a")).containsSame(encoder);
-        assertThat(DatabaseEncoders.getDecoder("TEST_CUSTOM_B")).containsSame(decoder);
+        assertThat(DatabaseEncoders.getEncoder("test_custom_a")).isSameAs(encoder);
+        assertThat(DatabaseEncoders.getDecoder("TEST_CUSTOM_B")).isSameAs(decoder);
     }
 
     /**
@@ -108,7 +109,7 @@ class DatabaseEncodersTest {
      */
     @Test
     void defaultEncoderUsesStringValueOf() throws NoSuchFieldException {
-        var encoder = DatabaseEncoders.getEncoder("int").orElseThrow();
+        var encoder = Objects.requireNonNull(DatabaseEncoders.getEncoder("int"));
 
         assertThat(encoder.encode(this.config, this.field("plainField"), 42)).isEqualTo("42");
     }
@@ -120,8 +121,8 @@ class DatabaseEncodersTest {
      */
     @Test
     void booleansEncodeAsBits() throws Exception {
-        var encoder = DatabaseEncoders.getEncoder("boolean").orElseThrow();
-        var decoder = DatabaseEncoders.getDecoder("bool").orElseThrow();
+        var encoder = Objects.requireNonNull(DatabaseEncoders.getEncoder("boolean"));
+        var decoder = Objects.requireNonNull(DatabaseEncoders.getDecoder("bool"));
         when(this.resultSet.getBoolean("flag")).thenReturn(true);
 
         assertThat(encoder.encode(this.config, this.field("plainField"), true)).isEqualTo("1");
@@ -139,8 +140,8 @@ class DatabaseEncodersTest {
     void jsonRoundTripsThroughTheConfigGson() throws Exception {
         when(this.config.gson()).thenReturn(new Gson());
         var field = this.field("listField");
-        var encoder = DatabaseEncoders.getEncoder("json").orElseThrow();
-        var decoder = DatabaseEncoders.getDecoder("json").orElseThrow();
+        var encoder = Objects.requireNonNull(DatabaseEncoders.getEncoder("json"));
+        var decoder = Objects.requireNonNull(DatabaseEncoders.getDecoder("json"));
 
         var encoded = encoder.encode(this.config, field, List.of("a", "b"));
         when(this.resultSet.getString("list")).thenReturn(encoded);
@@ -157,10 +158,10 @@ class DatabaseEncodersTest {
     @Test
     void uuidDecodesFromString() throws Exception {
         var uuid = UUID.randomUUID();
-        var decoder = DatabaseEncoders.getDecoder("uuid").orElseThrow();
+        var decoder = Objects.requireNonNull(DatabaseEncoders.getDecoder("uuid"));
         when(this.resultSet.getString("id")).thenReturn(uuid.toString());
 
-        assertThat(DatabaseEncoders.getEncoder("uuid").orElseThrow().encode(this.config, this.field("plainField"), uuid)).isEqualTo(uuid.toString());
+        assertThat(Objects.requireNonNull(DatabaseEncoders.getEncoder("uuid")).encode(this.config, this.field("plainField"), uuid)).isEqualTo(uuid.toString());
         assertThat(decoder.decode(this.config, this.field("plainField"), decoder.extract(this.resultSet, "id"))).isEqualTo(uuid);
     }
 
@@ -171,7 +172,7 @@ class DatabaseEncodersTest {
      */
     @Test
     void bigintDecodesFromLong() throws Exception {
-        var decoder = DatabaseEncoders.getDecoder("bigint").orElseThrow();
+        var decoder = Objects.requireNonNull(DatabaseEncoders.getDecoder("bigint"));
         when(this.resultSet.getLong("n")).thenReturn(Long.MAX_VALUE);
 
         assertThat(decoder.decode(this.config, this.field("plainField"), decoder.extract(this.resultSet, "n"))).isEqualTo(BigInteger.valueOf(Long.MAX_VALUE));
@@ -186,8 +187,8 @@ class DatabaseEncodersTest {
     @ParameterizedTest
     @ValueSource(strings = {"tinyblob", "blob", "mediumblob", "longblob"})
     void blobsRoundTripTheirText(String type) throws Exception {
-        var encoder = DatabaseEncoders.getEncoder(type).orElseThrow();
-        var decoder = DatabaseEncoders.getDecoder(type).orElseThrow();
+        var encoder = Objects.requireNonNull(DatabaseEncoders.getEncoder(type));
+        var decoder = Objects.requireNonNull(DatabaseEncoders.getDecoder(type));
         var written = encoder.encode(this.config, this.field("plainField"), "héllo wörld");
         when(this.resultSet.getBytes("data")).thenReturn(written.getBytes(StandardCharsets.UTF_8));
 
@@ -201,7 +202,7 @@ class DatabaseEncodersTest {
      */
     @Test
     void nullBlobDecodesToNull() throws Exception {
-        var decoder = DatabaseEncoders.getDecoder("blob").orElseThrow();
+        var decoder = Objects.requireNonNull(DatabaseEncoders.getDecoder("blob"));
         when(this.resultSet.getBytes("data")).thenReturn(null);
 
         assertThat(decoder.decode(this.config, this.field("plainField"), decoder.extract(this.resultSet, "data"))).isNull();
@@ -227,7 +228,7 @@ class DatabaseEncodersTest {
                 "string", "seven", "text", "seven", "varchar", "seven"
         );
         for (var entry : expected.entrySet()) {
-            assertThat((Object) DatabaseEncoders.getDecoder(entry.getKey()).orElseThrow().extract(this.resultSet, "c")).as(entry.getKey()).isEqualTo(entry.getValue());
+            assertThat((Object) Objects.requireNonNull(DatabaseEncoders.getDecoder(entry.getKey())).extract(this.resultSet, "c")).as(entry.getKey()).isEqualTo(entry.getValue());
         }
     }
 

@@ -34,6 +34,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -942,8 +943,8 @@ public class Database implements Storage {
                         FieldHolder.of(field),
                         field.getName().toLowerCase(),
                         annotation.type().toUpperCase(),
-                        DatabaseEncoders.getEncoder(annotation.encoder()).orElseThrow(() -> new NullPointerException("Invalid encoder " + annotation.encoder())),
-                        DatabaseEncoders.getDecoder(annotation.encoder()).orElseThrow(() -> new NullPointerException("Invalid decoder " + annotation.encoder())),
+                        Objects.requireNonNull(DatabaseEncoders.getEncoder(annotation.encoder()), "Invalid encoder " + annotation.encoder()),
+                        Objects.requireNonNull(DatabaseEncoders.getDecoder(annotation.encoder()), "Invalid decoder " + annotation.encoder()),
                         annotation.primaryKey(),
                         annotation.autoIncrement(),
                         annotation.primaryKey() || annotation.uniqueKey(),
@@ -1204,7 +1205,7 @@ public class Database implements Storage {
                     var value = Queries.encode(element, config, data);
                     var nullable = nullableColumns != null ? nullableColumns.contains(element.name) : !element.notNull;
                     if (value == null && !nullable) {
-                        if (element.encoder != DatabaseEncoders.getEncoder(DatabaseEncoders.Defaults.JSON).orElse(null)) {
+                        if (element.encoder != DatabaseEncoders.getEncoder(DatabaseEncoders.Defaults.JSON)) {
                             throw new IllegalArgumentException("Field " + element.name + " of " + config.name() + " is null, but its column cannot hold NULL");
                         }
 
