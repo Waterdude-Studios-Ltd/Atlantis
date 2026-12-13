@@ -568,6 +568,11 @@ NAME.ask(player, name -> {
 - The prompt ends without an answer when the player types the cancel word (default `cancel`), when the time runs out
   (default five minutes, `timeout(...)`), when a page opens for the player, when another prompt asks, or when the
   player logs out. The second callback gets the `EndReason`.
+- An answer that comes after a reload would change an object that the reload replaced. A prompt with
+  `endsOnReload()` ends with `RELOADED` when a config of the Tine is read again (not player data); the prompts of
+  editor pages always do. `ChatPrompt.cancelOwnedBy(ID)` ends every prompt of the Tine with `RELOADED`, for a reload
+  of your own. At teardown, Atlantis drops the prompts of the Tine without a callback. Do not open the old page again
+  on `RELOADED`.
 - Close the page before you ask, or open the next page in the callbacks: a page that opens ends the prompt.
 - `ChatPrompt.askAll(player, prompts, answers -> ..., reason -> ...)` asks several prompts in order.
 - The answer has no white space at its ends. For a text that can start or end with a space, such as a lang text, use
@@ -649,6 +654,7 @@ Build an admin editor from the editor kit in `de.waterdu.atlantis.ui.editor`. Do
 - **The last page.** A click outside the screen keeps an editor page in `EditorHistory` and closes it. The command
   that opens the editor calls `EditorHistory.reopen(player)` first. Override `keptMessage()` in the first page to
   name the command. Atlantis forgets the page at logout, at a reload of the configs of the Tine, and at teardown.
+  At a reload, the chat prompts of editor pages of the Tine end too, so an answer never writes to the old object.
 - **Destructive buttons** go in `addControls(...)` of a settings page, with `EditorButtons.confirmed(...)`.
 - For a page of your own that looks the same, extend `EditorPage` and implement `addPageButtons(...)`. It gets the
   title, "Go Back", gates, the outside click and `refresh(player)`. A kit page belongs to the Tine that makes it, so

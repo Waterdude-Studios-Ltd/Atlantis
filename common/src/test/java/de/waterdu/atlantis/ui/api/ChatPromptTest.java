@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.ui.api;
 
+import de.waterdu.atlantis.file.datatypes.PlayerData;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -182,6 +183,34 @@ class ChatPromptTest {
 
         assertThat(this.messages).containsExactly("ask", "not a number", "ask", "too long", "ask");
         assertThat(this.answers).containsExactly("12");
+    }
+
+    /**
+     * Checks that a reload of a Tine ends only its prompts that end on a reload, and that {@link ChatPrompt#cancelOwnedBy}
+     * ends every prompt of the Tine, each with {@link ChatPrompt.EndReason#RELOADED} and the reloaded message.
+     */
+    @Test
+    void aReloadEndsThePromptsOfTheTine() {
+        var editor = ChatPrompt.builder().message("editor").endsOnReload().build();
+        var plain = ChatPrompt.builder().message("plain").reloadedMessage("gone").build();
+        var other = UUID.randomUUID();
+        var third = UUID.randomUUID();
+        editor.ask(this.player, this.messages::add, "example", this.answers::add, this.ends::add);
+        plain.ask(other, this.messages::add, "example", this.answers::add, this.ends::add);
+        editor.ask(third, this.messages::add, "another", this.answers::add, this.ends::add);
+
+        assertThat(ChatPrompt.onRead("example", PlayerData.class)).as("a read of player data").isZero();
+        assertThat(ChatPrompt.onRead("example", String.class)).isEqualTo(1);
+        assertThat(ChatPrompt.isWaiting(this.player)).isFalse();
+        assertThat(ChatPrompt.isWaiting(other)).as("a prompt that does not end on a reload").isTrue();
+        assertThat(ChatPrompt.cancelOwnedBy("example")).isEqualTo(1);
+        assertThat(ChatPrompt.isWaiting(other)).isFalse();
+        assertThat(ChatPrompt.isWaiting(third)).as("a prompt of another Tine").isTrue();
+        assertThat(this.ends).containsExactly(ChatPrompt.EndReason.RELOADED, ChatPrompt.EndReason.RELOADED);
+        assertThat(this.messages).containsExactly("editor", "plain", "editor", "<gray>The configs were read again, so the prompt ended.", "gone");
+
+        editor.toBuilder().message("copy").build().ask(this.player, this.messages::add, "example", this.answers::add, this.ends::add);
+        assertThat(ChatPrompt.endOwnedBy("example", true)).as("a copy ends on a reload too").isEqualTo(1);
     }
 
     /**

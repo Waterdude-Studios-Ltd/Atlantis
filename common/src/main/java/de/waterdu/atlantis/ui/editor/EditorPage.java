@@ -228,9 +228,9 @@ public abstract class EditorPage implements Page {
 
     /**
      * Closes the page, asks the player in chat, and opens the page again after the answer. If the player cancels or
-     * the time runs out, the page opens again without a change. If another page opens, another prompt asks, or the
-     * player logs out, the page does not open again. The prompt belongs to the Tine that owns the page. Code outside
-     * the page can call it too, for example the "Add" action of a {@link ListPage}.
+     * the time runs out, the page opens again without a change. If another page opens, another prompt asks, the player
+     * logs out, or a config of the Tine is read again, the page does not open again. The prompt belongs to the Tine
+     * that owns the page. Code outside the page can call it too, for example the "Add" action of a {@link ListPage}.
      *
      * @param player the player
      * @param prompt the prompt
@@ -272,7 +272,8 @@ public abstract class EditorPage implements Page {
         }
 
         AtlantisUI.close(entity);
-        Runnable ask = () -> prompt.ask(entity, answer -> {
+        var reloading = prompt.toBuilder().endsOnReload().build();
+        Runnable ask = () -> reloading.ask(entity, answer -> {
             onAnswer.accept(answer);
             if (reopen) {
                 AtlantisUI.open(entity, this);

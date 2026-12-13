@@ -5,6 +5,7 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import de.waterdu.atlantis.AtlantisLogger;
+import de.waterdu.atlantis.file.datatypes.PlayerData;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.permission.PermissionDefault;
@@ -37,7 +38,8 @@ import java.util.function.Function;
 /**
  * Asks a player to type a line in chat, for example a new value for an editor page. The line that answers the prompt
  * is not broadcast. A player has at most one prompt: a new prompt, a page that opens for the player, a logout and the
- * teardown of the Tine that asked end the old prompt. The callbacks run on the server thread.
+ * teardown of the Tine that asked end the old prompt. A prompt that {@link Builder#endsOnReload() ends on a reload}
+ * also ends when a config of the Tine that asked is read again. The callbacks run on the server thread.
  *
  * <pre>{@code
  * static final ChatPrompt NAME = ChatPrompt.builder()
@@ -72,6 +74,8 @@ public final class ChatPrompt {
     private final @Nullable Object timedOutMessage;
     private final Object emptyMessage;
     private final boolean keepWhiteSpace;
+    private final boolean endsOnReload;
+    private final @Nullable Object reloadedMessage;
 
     /**
      * Creates a prompt. Use {@link #builder()}.
@@ -87,6 +91,8 @@ public final class ChatPrompt {
         this.timedOutMessage = builder.timedOutMessage;
         this.emptyMessage = builder.emptyMessage;
         this.keepWhiteSpace = builder.keepWhiteSpace;
+        this.endsOnReload = builder.endsOnReload;
+        this.reloadedMessage = builder.reloadedMessage;
     }
 
     /**
@@ -111,6 +117,8 @@ public final class ChatPrompt {
         builder.timedOutMessage = this.timedOutMessage;
         builder.emptyMessage = this.emptyMessage;
         builder.keepWhiteSpace = this.keepWhiteSpace;
+        builder.endsOnReload = this.endsOnReload;
+        builder.reloadedMessage = this.reloadedMessage;
         return builder;
     }
 
@@ -248,6 +256,39 @@ public final class ChatPrompt {
     }
 
     /**
+     * Ends each prompt that a Tine asked, with {@link EndReason#RELOADED} and the reloaded message of the prompt.
+     * Call it when an answer would change objects that are no longer in use, for example in a reload of your own. The
+     * prompts of editor pages end by themselves when a config of the Tine is read again, and every prompt of a Tine
+     * ends without a callback at its teardown.
+     *
+     * @param tineId the ID of the Tine
+     * @return the number of prompts that ended
+     */
+    public static int cancelOwnedBy(String tineId) {
+        return ChatPrompt.endOwnedBy(tineId, false);
+    }
+
+    /**
+     * Ends the prompts that a Tine asked, with {@link EndReason#RELOADED}.
+     *
+     * @param tineId the ID of the Tine
+     * @param reloadOnly {@code true} to end only the prompts that end on a reload
+     * @return the number of prompts that ended
+     */
+    @VisibleForTesting
+    static int endOwnedBy(String tineId, boolean reloadOnly) {
+        var count = 0;
+        for (var entry : PENDING.entrySet()) {
+            var pending = entry.getValue();
+            if (tineId.equals(pending.owner) && (!reloadOnly || pending.prompt.endsOnReload) && ChatPrompt.end(entry.getKey(), pending, EndReason.RELOADED, pending.prompt.reloadedMessage)) {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    /**
      * Registers the listeners of the prompts. Only the first call has an effect.
      */
     @ApiStatus.Internal
@@ -271,6 +312,32 @@ public final class ChatPrompt {
             ChatPrompt.expire(System.nanoTime());
             return InteractionResult.PASS;
         });
+        Mods.modLoader().event(UEvent.READ_CONFIG).listen(payload -> {
+            var config = payload.config();
+            if (config != null) {
+                var owner = config.owner();
+                var type = config.classes().getConfigurationClass();
+                ChatPrompt.onServerThread(() -> ChatPrompt.onRead(owner, type));
+            }
+
+            return InteractionResult.PASS;
+        });
+    }
+
+    /**
+     * Ends the prompts of a Tine that end on a reload, after a read of a config of the Tine. A read of player data is
+     * no reload, so it ends none.
+     *
+     * @param owner the ID of the mod or Tine that owns the config
+     * @param type the class of the config
+     * @return the number of prompts that ended
+     */
+    @VisibleForTesting
+    static int onRead(String owner, Class<?> type) {
+        if (PlayerData.class.isAssignableFrom(type)) {
+            return 0;
+        }
+        return ChatPrompt.endOwnedBy(owner, true);
     }
 
     /**
@@ -390,10 +457,11 @@ public final class ChatPrompt {
      * @param pending the prompt
      * @param reason the reason
      * @param message the message to send, or {@code null} for none
+     * @return {@code true} if the prompt still waited
      */
-    private static void end(UUID player, Pending pending, EndReason reason, @Nullable Object message) {
+    private static boolean end(UUID player, Pending pending, EndReason reason, @Nullable Object message) {
         if (!PENDING.remove(player, pending)) {
-            return;
+            return false;
         }
 
         if (message != null) {
@@ -401,6 +469,7 @@ public final class ChatPrompt {
         }
 
         ChatPrompt.run(() -> pending.onEnd.accept(reason));
+        return true;
     }
 
     /**
@@ -481,7 +550,13 @@ public final class ChatPrompt {
         /**
          * The player logged out.
          */
-        LOGGED_OUT
+        LOGGED_OUT,
+        /**
+         * A config of the Tine that asked was read again, for a prompt that ends on a reload, or the Tine called
+         * {@link #cancelOwnedBy(String)}. The answer would change objects that are no longer in use, so do not open
+         * the old page again.
+         */
+        RELOADED
     }
 
     /**
@@ -497,11 +572,35 @@ public final class ChatPrompt {
         private @Nullable Object timedOutMessage = "<red>The time to answer ran out!";
         private Object emptyMessage = "<red>The answer cannot be empty!";
         private boolean keepWhiteSpace;
+        private boolean endsOnReload;
+        private @Nullable Object reloadedMessage = "<gray>The configs were read again, so the prompt ended.";
 
         /**
          * Creates a builder with the defaults.
          */
         private Builder() {}
+
+        /**
+         * Ends the prompt with {@link EndReason#RELOADED} when a config of the Tine that asks is read again, for
+         * example at a reload. Use it when the answer changes an object of a config. The prompts of editor pages
+         * always end on a reload.
+         *
+         * @return this builder
+         */
+        public Builder endsOnReload() {
+            this.endsOnReload = true;
+            return this;
+        }
+
+        /**
+         * @param reloadedMessage the message when the prompt ends with {@link EndReason#RELOADED}, or {@code null}
+         *     for none
+         * @return this builder
+         */
+        public Builder reloadedMessage(@Nullable Object reloadedMessage) {
+            this.reloadedMessage = reloadedMessage;
+            return this;
+        }
 
         /**
          * Keeps the white space at the ends of the answer, for a text that can start or end with a space. The chat of
