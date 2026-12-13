@@ -19,6 +19,7 @@ import de.waterdu.atlantis.util.server.CommandRegistration;
 import de.waterdu.atlantis.util.server.CommandUtils;
 import de.waterdu.atlantis.util.server.ServerUtils;
 import de.waterdu.atlantis.util.text.MessageUtils;
+import de.waterdu.atlantis.util.text.Tags;
 import de.waterdu.atlantis.util.text.Text;
 import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.commands.CommandSourceStack;
@@ -322,15 +323,15 @@ public abstract class TineCommand {
     protected Object reloadedMessage(boolean success, Map<String, String> failures) {
         var name = TextUtils.escape(this.displayName());
         if (success) {
-            return "<green>Reloaded <white>" + name + "<green>.";
+            return Tags.GREEN + "Reloaded " + Tags.WHITE + name + Tags.GREEN + ".";
         }
 
         if (failures.isEmpty()) {
-            return "<red>Failed to reload <white>" + name + "<red>. See the log!";
+            return Tags.RED + "Failed to reload " + Tags.WHITE + name + Tags.RED + ". See the log!";
         }
 
-        return "<red>Reloaded <white>" + name + "<red>, but <white>" + TextUtils.count(failures.size(), "file", "files") + "<red> could not be read: <white>"
-                + TextUtils.escape(String.join(", ", failures.keySet())) + "<red>. See the log!";
+        return Tags.RED + "Reloaded " + Tags.WHITE + name + Tags.RED + ", but " + Tags.WHITE + TextUtils.count(failures.size(), "file", "files")
+                + Tags.RED + " could not be read: " + Tags.WHITE + TextUtils.escape(String.join(", ", failures.keySet())) + Tags.RED + ". See the log!";
     }
 
     /**
@@ -356,9 +357,9 @@ public abstract class TineCommand {
     protected List<Object> aboutMessages() {
         var info = this.modInfo();
         var messages = new ArrayList<Object>();
-        messages.add("<white>" + TextUtils.escape(this.displayName()) + " <gray>version <white>" + TextUtils.escape(info == null ? "unknown" : info.version()) + "<gray>.");
+        messages.add(Tags.WHITE + TextUtils.escape(this.displayName()) + " " + Tags.GRAY + "version " + Tags.WHITE + TextUtils.escape(info == null ? "unknown" : info.version()) + Tags.GRAY + ".");
         if (info != null && !info.authors().isEmpty()) {
-            messages.add("<gray>By <white>" + TextUtils.escape(String.join(", ", info.authors())) + "<gray>.");
+            messages.add(Tags.GRAY + "By " + Tags.WHITE + TextUtils.escape(String.join(", ", info.authors())) + Tags.GRAY + ".");
         }
 
         return messages;
@@ -409,7 +410,7 @@ public abstract class TineCommand {
      * @return the message. The default is {@code Commands of /<label>:}.
      */
     protected Object helpHeader(String label) {
-        return "<gray>Commands of <white>/" + label + "<gray>:";
+        return Tags.GRAY + "Commands of " + Tags.WHITE + "/" + label + Tags.GRAY + ":";
     }
 
     /**
@@ -422,8 +423,8 @@ public abstract class TineCommand {
      * @return the message. The default is {@code /<label> <usage>}, then {@code - <description>} if there is one.
      */
     protected Object helpLine(String label, String usage, @Nullable Object description) {
-        var line = "<white>/" + label + " " + usage;
-        return description == null ? line : Text.of(line + " <gray>- ").append(description);
+        var line = Tags.WHITE + "/" + label + " " + usage;
+        return description == null ? line : Text.of(line + " " + Tags.GRAY + "- ").append(description);
     }
 
     /**
@@ -444,7 +445,7 @@ public abstract class TineCommand {
      * @return the message
      */
     protected Object notPlayerMessage() {
-        return "<red>Only players can use this command!";
+        return Tags.RED + "Only players can use this command!";
     }
 
     /**
@@ -454,7 +455,7 @@ public abstract class TineCommand {
      * @return the message
      */
     protected Object failedMessage() {
-        return "<red>The command failed. See the log!";
+        return Tags.RED + "The command failed. See the log!";
     }
 
     /**
