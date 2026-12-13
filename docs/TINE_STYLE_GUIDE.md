@@ -806,6 +806,11 @@ leaves the queue, a leader declines, an admin deletes a gym.
   Showdown text, at the first build, and keep it in the page. A refresh uses it again.
 - **A page without its data closes.** If a build cannot find its data, such as player data that loads or a deleted
   gym, it tells the player and closes the page. It does not throw on the pool.
+- **A page that waits to open.** `AtlantisUI.open(player, page, true)` opens the page when the player has no other
+  screen open. Do not read or change `AtlantisUI.FUTURE_OPEN`: `AtlantisUI.isOpenOrWaiting(player, Kind.class::isInstance)`
+  tells if a page of a kind is open or waits, `waitingPage(player)` and `openPage(player)` give each page, and
+  `dropWaiting(player, Kind.class::isInstance)` removes a waiting page of that kind with the buttons that wait with
+  it, on the server thread. `AtlantisUI.close(player)` closes the open page and drops any waiting page.
 
 ### Lists on more than one page
 

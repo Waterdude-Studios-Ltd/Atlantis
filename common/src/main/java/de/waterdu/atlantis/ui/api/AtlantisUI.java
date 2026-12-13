@@ -29,6 +29,7 @@ import net.minecraft.world.entity.player.Player;
 import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -36,6 +37,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /**
  * <h1>AtlantisUI</h1>
@@ -49,7 +51,9 @@ public final class AtlantisUI {
 
     /**
      * Pages that open when the player has no other screen open. The server tick opens and removes them.
-     * {@link Page#CLOSURE_PAGE} closes the current Atlantis page instead.
+     * {@link Page#CLOSURE_PAGE} closes the current Atlantis page instead. A Tine does not change this map: it adds a
+     * page with {@link #open(Player, Page, boolean)}, reads it with {@link #waitingPage(Player)} and removes it with
+     * {@link #dropWaiting(Player, Predicate)}, so that the buttons that wait with a page go with it.
      */
     public static final Map<UUID, Page> FUTURE_OPEN = new ConcurrentHashMap<>();
     /**
@@ -76,13 +80,8 @@ public final class AtlantisUI {
      */
     public static int closeOwnedBy(String tineId) {
         var count = 0;
-        var iterator = AtlantisUI.FUTURE_OPEN.entrySet().iterator();
-        while (iterator.hasNext()) {
-            var entry = iterator.next();
-            var page = entry.getValue();
-            if (!page.closureMarker() && AtlantisUI.isOwnedBy(tineId, page, null)) {
-                iterator.remove();
-                AtlantisUI.WAITING.remove(entry.getKey());
+        for (var uuid : List.copyOf(AtlantisUI.FUTURE_OPEN.keySet())) {
+            if (AtlantisUI.dropWaiting(uuid, page -> AtlantisUI.isOwnedBy(tineId, page, null))) {
                 count++;
             }
         }
@@ -135,6 +134,153 @@ public final class AtlantisUI {
         }
 
         return count;
+    }
+
+    /**
+     * Gets the page of the open Atlantis menu of the player.
+     *
+     * @param player the player
+     * @return the page, or {@code null} if the player is offline or has no Atlantis menu open
+     */
+    public static @Nullable Page openPage(PlayerReference player) {
+        var container = AtlantisUI.currentContainer(player);
+        return container == null ? null : container.atlantisInventory().page();
+    }
+
+    /**
+     * Gets the page of the open Atlantis menu of the player.
+     *
+     * @param player the player
+     * @return the page, or {@code null} if the player has no Atlantis menu open
+     */
+    public static @Nullable Page openPage(Player player) {
+        var container = AtlantisUI.currentContainer(player);
+        return container == null ? null : container.atlantisInventory().page();
+    }
+
+    /**
+     * Gets the page that waits to open for the player, from {@link #open(Player, Page, boolean)} or a page that refused
+     * to close. It opens when the player has no other screen open.
+     *
+     * @param player the player
+     * @return the page, or {@code null} if no page waits
+     */
+    public static @Nullable Page waitingPage(PlayerReference player) {
+        return AtlantisUI.waitingPage(player.uuid());
+    }
+
+    /**
+     * Gets the page that waits to open for the player. See {@link #waitingPage(PlayerReference)}.
+     *
+     * @param player the player
+     * @return the page, or {@code null} if no page waits
+     */
+    public static @Nullable Page waitingPage(Player player) {
+        return AtlantisUI.waitingPage(player.getUUID());
+    }
+
+    /**
+     * Gets the page that waits to open for the player. A closure marker ({@link Page#CLOSURE_PAGE}) is not a page that
+     * waits.
+     *
+     * @param uuid the UUID of the player
+     * @return the page, or {@code null} if no page waits
+     */
+    private static @Nullable Page waitingPage(UUID uuid) {
+        var page = AtlantisUI.FUTURE_OPEN.get(uuid);
+        return page == null || page.closureMarker() ? null : page;
+    }
+
+    /**
+     * Checks if a page of a kind is open for the player or waits to open, for example before a Tine offers the page a
+     * second time.
+     *
+     * <pre>{@code
+     * if (!AtlantisUI.isOpenOrWaiting(player, TeamSelectionUI.class::isInstance)) {
+     *     AtlantisUI.open(player, new TeamSelectionUI(challenge), true);
+     * }
+     * }</pre>
+     *
+     * @param player the player
+     * @param filter accepts the pages of the kind
+     * @return {@code true} if the filter accepts the open page or the page that waits
+     */
+    public static boolean isOpenOrWaiting(PlayerReference player, Predicate<? super Page> filter) {
+        return AtlantisUI.matches(AtlantisUI.openPage(player), filter) || AtlantisUI.matches(AtlantisUI.waitingPage(player), filter);
+    }
+
+    /**
+     * Checks if a page of a kind is open for the player or waits to open. See
+     * {@link #isOpenOrWaiting(PlayerReference, Predicate)}.
+     *
+     * @param player the player
+     * @param filter accepts the pages of the kind
+     * @return {@code true} if the filter accepts the open page or the page that waits
+     */
+    public static boolean isOpenOrWaiting(Player player, Predicate<? super Page> filter) {
+        return AtlantisUI.matches(AtlantisUI.openPage(player), filter) || AtlantisUI.matches(AtlantisUI.waitingPage(player), filter);
+    }
+
+    /**
+     * Removes the page that waits to open for the player if the filter accepts it, with the buttons that wait with it.
+     * The open page and a page of another kind that waits stay. Call it on the server thread, so that the page cannot
+     * open in the same tick.
+     *
+     * <pre>{@code
+     * if (AtlantisUI.openPage(player) instanceof TeamSelectionUI) {
+     *     AtlantisUI.close(player);
+     * } else {
+     *     AtlantisUI.dropWaiting(player, TeamSelectionUI.class::isInstance);
+     * }
+     * }</pre>
+     *
+     * @param player the player
+     * @param filter accepts the page to remove
+     * @return {@code true} if a page was removed
+     */
+    public static boolean dropWaiting(PlayerReference player, Predicate<? super Page> filter) {
+        return AtlantisUI.dropWaiting(player.uuid(), filter);
+    }
+
+    /**
+     * Removes the page that waits to open for the player if the filter accepts it. See
+     * {@link #dropWaiting(PlayerReference, Predicate)}.
+     *
+     * @param player the player
+     * @param filter accepts the page to remove
+     * @return {@code true} if a page was removed
+     */
+    public static boolean dropWaiting(Player player, Predicate<? super Page> filter) {
+        return AtlantisUI.dropWaiting(player.getUUID(), filter);
+    }
+
+    /**
+     * Removes the page that waits to open for the player if the filter accepts it, and the buttons or the inventory
+     * that wait with that page.
+     *
+     * @param uuid the UUID of the player
+     * @param filter accepts the page to remove
+     * @return {@code true} if a page was removed
+     */
+    private static boolean dropWaiting(UUID uuid, Predicate<? super Page> filter) {
+        var page = AtlantisUI.waitingPage(uuid);
+        if (page == null || !filter.test(page) || !AtlantisUI.FUTURE_OPEN.remove(uuid, page)) {
+            return false;
+        }
+
+        AtlantisUI.WAITING.computeIfPresent(uuid, (key, waiting) -> waiting.page() == page ? null : waiting);
+        return true;
+    }
+
+    /**
+     * Checks a page with a filter.
+     *
+     * @param page the page, or {@code null}
+     * @param filter the filter
+     * @return {@code true} if the page is not {@code null} and the filter accepts it
+     */
+    private static boolean matches(@Nullable Page page, Predicate<? super Page> filter) {
+        return page != null && filter.test(page);
     }
 
     /**

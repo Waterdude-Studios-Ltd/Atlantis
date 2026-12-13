@@ -264,6 +264,43 @@ public final class AtlantisUIGameTest {
     }
 
     /**
+     * Checks that a page that waits to open is found and dropped by kind, that a dropped page does not open when the
+     * other screen closes, and that the open page is found too.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void aWaitingPageCanBeDropped(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var other = new ChestMenu(MenuType.GENERIC_9x1, 7, player.getInventory(), new SimpleContainer(9), 1);
+        player.containerMenu = other;
+        var page = AtlantisUI.createPage(PageOptions.builder().build());
+        var kept = AtlantisUI.createPage(PageOptions.builder().build());
+
+        AtlantisUI.open(player, page, true);
+
+        helper.startSequence()
+                .thenExecute(() -> {
+                    helper.assertTrue(AtlantisUI.waitingPage(player) == page, "page not waiting");
+                    helper.assertTrue(AtlantisUI.isOpenOrWaiting(player, page::equals), "the waiting page is not found");
+                    helper.assertTrue(AtlantisUI.openPage(player) == null, "a vanilla menu has a page");
+                    helper.assertFalse(AtlantisUI.dropWaiting(player, kept::equals), "a page that the filter refuses was dropped");
+                    helper.assertTrue(AtlantisUI.waitingPage(player) == page, "the page stopped waiting");
+                    helper.assertTrue(AtlantisUI.dropWaiting(player, page::equals), "the page was not dropped");
+                    helper.assertTrue(AtlantisUI.waitingPage(player) == null, "the page still waits");
+                    helper.assertFalse(AtlantisUI.isOpenOrWaiting(player, page::equals), "the dropped page is found");
+                    player.containerMenu = player.inventoryMenu;
+                })
+                .thenIdle(10)
+                .thenExecute(() -> helper.assertTrue(AtlantisUI.openPage(player) == null, "the dropped page opened"))
+                .thenExecute(() -> AtlantisUI.open(player, kept))
+                .thenWaitUntil(() -> helper.assertTrue(AtlantisUI.openPage(player) == kept, "the page did not open"))
+                .thenExecute(() -> helper.assertTrue(AtlantisUI.isOpenOrWaiting(player, kept::equals), "the open page is not found"))
+                .thenExecute(() -> helper.assertFalse(AtlantisUI.dropWaiting(player, kept::equals), "the open page was dropped"))
+                .thenSucceed();
+    }
+
+    /**
      * Checks that configured decorations show in the page and that {@link UEvent#DECORATE_PAGE} fires.
      *
      * @param helper the GameTest helper
