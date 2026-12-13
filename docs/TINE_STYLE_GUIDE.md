@@ -1,0 +1,663 @@
+# Tine style guide
+
+This guide gives the rules for the code of a **Tine**: a jar that Atlantis loads on Minecraft 1.21.1 under NeoForge or
+Fabric, with Pixelmon or Cobblemon. Use it for each new Tine and for each change to a Tine. To move an old Forge mod
+to a Tine, also read [Porting a legacy Atlantis mod to a Tine](PORTING_TO_TINE.md). That guide tells how to change old
+code until it obeys these rules.
+
+Read the [`tine-example`](../../tine-example) README for the basics of a Tine project. The examples come from
+AquaGyms, the first Tine.
+
+## Contents
+
+1. [Limits of a Tine](#1-limits-of-a-tine)
+2. [Project](#2-project)
+3. [Lifecycle](#3-lifecycle)
+4. [Configs and data](#4-configs-and-data)
+5. [Java](#5-java)
+6. [UI pages](#6-ui-pages)
+7. [Text](#7-text)
+8. [Permissions](#8-permissions)
+9. [Commands](#9-commands)
+10. [Events](#10-events)
+11. [Pokémon mods](#11-pokémon-mods)
+12. [Minecraft 1.21.1](#12-minecraft-1211)
+13. [Mixins](#13-mixins)
+14. [Testing](#14-testing)
+15. [Review checklist](#15-review-checklist)
+
+## 1. Limits of a Tine
+
+A Tine compiles against `atlantis-common` and vanilla Minecraft only. It never sees NeoForge, Fabric, Pixelmon or
+Cobblemon classes. Because of this, one jar runs on all of them, and these limits apply:
+
+- **Server side only.** Atlantis does not load Tines on the client. All that a player sees must come from vanilla
+  packets: chest menus (Atlantis pages), chat, items, and entities that the Pokémon mod already syncs.
+- **No access transformers or access wideners.** Use `@Accessor` and `@Invoker` mixins.
+- **No direct calls to a Pokémon mod.** Use `Mods.pokemon()` (see [§11](#11-pokémon-mods)). If a feature is missing,
+  add it to Atlantis (see [When a feature is missing](#when-a-feature-is-missing)).
+- **No registries.** A Tine cannot register blocks, items, entities or menus, because clients do not know them.
+
+A mod that needs one of these cannot be a Tine. Keep it as a mod for each loader.
+
+## 2. Project
+
+Describe the Tine in `src/main/resources/tine.json`. List `mixins` only if the Tine has mixins.
+
+```json
+{
+  "$schema": "https://waterdu.de/atlantis/schemas/tine.schema.json",
+  "id": "aquagyms",
+  "version": "${version}",
+  "name": "AquaGyms",
+  "authors": ["Atlantis Development"],
+  "atlantis": ">=${atlantisVersion}"
+}
+```
+
+The build fills in `${version}` and `${atlantisVersion}`. It fills in nothing else in the jar, so constants in Java
+are literals.
+
+Give the jar one `@Tine` class with a `@Tine.Barb` entrypoint:
+
+```java
+@Tine
+public final class AquaGyms {
+
+    public static final String ID = "aquagyms";
+    public static final AtlantisConfigProxy.Impl CONFIG = AtlantisConfigProxy.of(AquaGyms.ID);
+
+    private AquaGyms() {
+        ExceptionUtils.throwCannotInstantiateClassException();
+    }
+
+    @Tine.Barb
+    static void barb() {
+        // Register listeners, commands and placeholders.
+    }
+}
+```
+
+- Do not add a check that Atlantis is installed. The `atlantis` range in `tine.json` does this.
+- Log with `TridentLogger` (`info`, `warn`, `error`, `debug`, with `{}` placeholders). It puts `♆` in front of each
+  line.
+- To show the version of the Tine, read it at runtime:
+  ```java
+  Mods.modLoader().mods().stream().filter(mod -> mod.id().equals(ID)).map(ModInfo::version).findFirst().orElse("unknown");
+  ```
+- Do not use Lombok or Guava collection factories (see [§5](#5-java)).
+
+### Dev runtime with a Pokémon mod
+
+`./gradlew runServer` always runs Fabric. To run the Tine with a Pokémon mod, add the Fabric build of Cobblemon. You
+need three more things than the dependency:
+
+```kotlin
+plugins {
+    id("de.waterdu.atlantis.tine") version "9.3.3"
+    // No Kotlin sources: Loom only remaps the Kotlin metadata of Kotlin mods, such as Cobblemon on the dev runtime, when this is applied.
+    kotlin("jvm") version "2.2.20"
+}
+
+repositories {
+    exclusiveContent {
+        forRepository { maven("https://maven.impactdev.net/repository/development/") { name = "ImpactDev" } }
+        filter { includeGroup("com.cobblemon") }
+    }
+}
+
+dependencies {
+    // Transitive, because dev runs don't load the libraries Cobblemon bundles; its POM lists the same ones.
+    modLocalRuntime("com.cobblemon:fabric:1.8.3+1.21.1")
+}
+
+configurations.matching { it.name.endsWith("untimeClasspath") }.configureEach {
+    // Minecraft's newer icu4j would otherwise win, and the GraalJS that runs Cobblemon's Showdown can't use it.
+    resolutionStrategy.force("com.ibm.icu:icu4j:71.1")
+}
+```
+
+Also put `kotlin.stdlib.default.dependency=false` in `gradle.properties`, so that the Kotlin plugin does not add the
+standard library to the Tine. If one of these is missing, you see this:
+
+| Missing | Symptom |
+|---|---|
+| Kotlin plugin | `ClassNotFoundException: net.minecraft.class_2960` from `kotlin.reflect` while Cobblemon starts |
+| Transitive dependency | `NoClassDefFoundError: kotlin/io/CloseableKt`, then `org/graalvm/polyglot/HostAccess` |
+| icu4j pin | `NoClassDefFoundError: com/ibm/icu/text/DateFormat` on the "Cobblemon Showdown" thread, and the server stops before `Done` |
+
+These lines change only the dev run, not the jar. If you change the Atlantis or Cobblemon version but not the version
+string, delete `.gradle/loom-cache/remapped_mods/remapped/<group>`, so that Loom remaps them again. Pixelmon is only
+on NeoForge. See [§14](#14-testing) to test on NeoForge.
+
+## 3. Lifecycle
+
+| When | Use |
+|---|---|
+| Set-up of the Tine | `@Tine.Barb`. It runs while mods are constructed, after `Mods` is ready. |
+| Set-up that needs other mods | `UEvent.SERVER_STARTING`. On NeoForge it fires before the server object exists, so `server()` is `null`. |
+| Work that needs the configs | `UEvent.SERVER_STARTED`, `UEvent.READ_CONFIG`, or `CONFIG.enqueue(...)` |
+| Stop | `UEvent.SERVER_STOPPING` and `UEvent.SERVER_STOPPED` |
+| Commands | `CommandRegistry.register(dispatcher -> ...)` or `ArgumentCommand.register()`, from the Barb |
+
+**Configs load after commands are first built.** Commands register while the server is constructed, before
+`onServerStarting` loads the configs. Do not call `CONFIG.get(...)` while commands register, because it forces an
+early read. Use `CONFIG.orElse(Settings.class, new Settings())`, and register again after the configs load.
+`ArgumentCommand` does this (see [§9](#9-commands)).
+
+## 4. Configs and data
+
+Mark each config class with `@FileBackedObject(mod = ..., path = ...)`. Get configs through the proxy of the Tine:
+
+| Call | Gives |
+|---|---|
+| `CONFIG.get(Settings.class)` | the configuration |
+| `CONFIG.get(Player.class, key)` | a `CompletableFuture` of the data for a UUID, a name or a player |
+| `CONFIG.now(Player.class, key)` | the data, and blocks until it is read |
+| `CONFIG.all(Gym.class)` | all data in memory |
+| `CONFIG.orElse(Settings.class, fallback)` | the configuration, or the fallback if the configs are not ready |
+
+- Data classes override `uuid()` and `identifier()`. Player data overrides `NamedData.name()`: the default returns the
+  UUID.
+- For the Atlantis record of a player, use `AtlantisData.get(uuid)`. For the head of a player, use
+  `AtlantisData.headItem(uuid)`.
+- The economy is optional and asynchronous. `Mods.economy()` throws if there is no economy (for example, Cobblemon
+  without Impactor). Check `Mods.isDelegatePresent(EconomyDelegate.class)` first. `withdraw`, `deposit` and `balance`
+  return futures. Finish the work in `Concurrency.sync(...)`. A menu cannot wait, so it shows a cached balance, and the
+  real check occurs when the money is taken. AquaGyms' `helper/EconomyHelper` does this, and makes fees free when there
+  is no economy.
+
+### How Gson reads and writes data
+
+Atlantis reads and writes configs and data with Gson, with `FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES`:
+
+- The key in the file comes from the name of the field: `allowedDifficultyIds` is `allowed_difficulty_ids`. When you
+  rename a field, the key changes, and Gson reads the field as missing from old files. If old files must load, add
+  `@SerializedName(value = ..., alternate = ...)` or a migration.
+- Gson makes an object with the constructor without parameters, then sets the fields that the file has. A class with
+  another constructor needs `public Category() {}`, or the field defaults are not set.
+- Gson writes the fields of superclasses too. It does not write `transient` fields. Make back references `transient`,
+  such as the `Gym` that holds a `GymData`.
+- Gson 2.10.1 (in Minecraft 1.21.1) reads and writes records. For a missing component, Gson gives `null` or `0`. Set
+  defaults in the compact constructor: `ability = ability == null ? "" : ability;`.
+- An enum key in a map is written as its name: `Map<Menu, List<String>>` is `{"MAIN_MENU": [...]}`.
+
+### Lang classes
+
+A lang class has `@FileBackedObject(i18n = true)`. Each `String` field is a message, and the name of the field is the
+key: `Config.format("permanentNpcs")`. The case of the key does not matter.
+
+Keep the fields of a lang class `public`. `Config.remapLang()` reads them with `Field.get`, and does not make them
+accessible.
+
+### Fields that editors set by name
+
+Editor pages often set a config field by its name, through reflection. `ReflectionUtils.declaredField` finds only the
+fields that the class itself declares, and it does not make them accessible. So the field must be public, and it
+cannot be in a superclass. Use a lookup that searches the superclasses and calls `setAccessible(true)`, such as
+AquaGyms' `helper/Fields.of(type, name)`. Then the field can be private. Do not make it `final`.
+
+### The shape of the data
+
+Keep the data that a Tine writes to files small and direct:
+
+- **Store objects, not text that the code parses.** AquaGyms keeps a list of `Badge` records in the player data, not
+  strings that hold the values with `\n` between them.
+- **Refer to other data by UUID,** not by the index in a list. An index changes when the list changes.
+- **Put fields that come in pairs into one class.** AquaGyms' `GymData` has one `Versus` object for player leaders and
+  one for NPC leaders. Each holds the rules, the commands and the `BattleStats`. `versus(npc)` replaces each
+  `npc ? a : b`.
+- **Put fields that two classes share into a superclass.** AquaGyms' `GymDataE4` and `GymDataChampion` extend
+  `EliteFourStage`.
+- **Use a map with enum keys for a set of similar lists,** not one field for each and a `switch` on a number. AquaGyms'
+  `Decorations` holds `Map<Menu, List<String>>`.
+- **Remove fields that no code reads,** and fields that only convert old data after the old data is gone.
+
+## 5. Java
+
+Write Java that converts to Kotlin easily. The converter cannot see members that an annotation processor makes, so do
+not use Lombok. Write the members by hand.
+
+### Names
+
+- Name an accessor after its field, without `get`: `displayIndex()`. For a `boolean`, use `isGym()`. Name a setter
+  `setDisplayIndex(int displayIndex)`.
+- Name every other method without `get` too, also a method that calculates a value: `Category.name()`. Keep the name
+  of a method that overrides a method of Atlantis, Minecraft or Java, such as `setUUID`.
+- When the name is taken by a final method, pick another name. An enum cannot have `name()` for its display name, so
+  AquaGyms' `TypeHelper` has `displayName()`.
+- Write an acronym in the name of a field, local variable, parameter or method as a word: `npcName`, `uniqueId`,
+  `openLastUi`, `hasNpcLeaders`. Constants stay in upper case: `PERMANENT_NPC_ID`.
+  - Keep the names of methods that you call on Atlantis, Minecraft or a Pokémon mod: `getUUID()`, `trainerAIs()`.
+  - Keep text that is stored in the world, such as NBT keys (`"IsGymNPC"`). Entities that exist keep the old key.
+  - The article "a" is not an acronym: `isALeaderOnline` and `notAPlayer` stay.
+
+### Fields
+
+- Make every instance field `private`. Use `protected` only for a field that a subclass uses. The fields of lang
+  classes are the exception (see [Lang classes](#lang-classes)).
+- Write only the accessors that code calls.
+- Make a field `final` when only the constructor sets it. These fields are not `final`:
+  - Fields of classes that Gson reads from a file: configs, data, and the objects that they hold. Gson sets these
+    fields after the constructor. Also, the compiler copies a `final` field with a constant value, such as
+    `final int cooldown = 60`, into the code that reads it. That code then ignores the value from the file.
+  - Fields that an editor sets by name.
+
+### Records
+
+Use a record for a class that holds values that do not change after construction. AquaGyms has 18 records, such as
+`Badge`, `LastFought`, `QueueData` and most of its event payloads.
+
+- A record has value equality. Before you change a class to a record, check `equals`, `remove`, `contains` and map
+  keys that used identity.
+- A record does not copy a list that it holds. Where code changes the list of one copy, give the record a `copy()`
+  method. AquaGyms' `Allowance` does this.
+- Do not override `equals` to compare with other types. Use a named method, such as `Badge.isFor(data)`.
+- Do not use `clone()` or `Cloneable`. Write a `copy()` method or a copy constructor.
+- Keep a class when its constructor must not be public, such as a type that a factory method makes. Pages stay
+  classes.
+
+### Classes
+
+Make each class `final`, unless it is abstract or another class extends it. Records and enums are already final.
+Before you remove `final` from a class, make sure that the class is made to be extended.
+
+Make a utility class, and each other class that has only static members, `final`. Give it a private constructor that
+throws:
+
+```java
+public final class Gyms {
+
+    private Gyms() {
+        ExceptionUtils.throwCannotInstantiateClassException();
+    }
+
+    public static List<GymData> everything() { ... }
+}
+```
+
+- `ExceptionUtils` is in `de.waterdu.atlantis.util.java`. Do not write the `throw` yourself.
+- This includes the `@Tine` class. Atlantis does not make an instance of it.
+
+### Local variables
+
+Declare a local variable with `var` when its initializer gives the type:
+
+```java
+var sender = context.getSource();
+for (var i = 0; i < colors.size(); i++) { ... }
+for (var gate : gates) { ... }
+```
+
+Keep the type when the initializer is `null`, uses the diamond (`List<String> names = new ArrayList<>();`), or is a
+lambda or a method reference. With `var`, these give no type or the wrong type. Keep it also where `var` gives
+another type than the declaration. The code then compiles, but it does a different thing:
+
+| Declaration | Type with `var` |
+|---|---|
+| `long total = 0;` | `int` |
+| `int slot = slots.get(i);` | `Integer` |
+| `List<Gym> gyms = new CopyOnWriteArrayList<>(...);` | `CopyOnWriteArrayList<Gym>` |
+
+### Collections
+
+Use the constructors of `java.util`: `new ArrayList<>()`, `new HashMap<>()`, `new CopyOnWriteArrayList<>(list)`.
+
+- `List.of` makes a list that cannot change. Put `new ArrayList<>(...)` around it where code can change the list,
+  such as a config default.
+- `List.of` does not accept `null` elements. Use `Arrays.asList` for an array.
+
+### Exceptions
+
+- A lambda cannot throw a checked exception. For reflection, use `ReflectionUtils.declaredField(type, name)`,
+  `read(field, target)` and `write(field, target, value)`. They throw unchecked exceptions. Move other bodies that
+  throw into a private method that catches the exception.
+- An exception of the Tine that callers cannot recover from extends `RuntimeException`.
+
+### Code style
+
+- Put a space between `if`, `for`, `while`, `switch` or `catch` and its opening parenthesis.
+- When a chain of calls continues over more than one line, put the closing parenthesis of the enclosing call on a new
+  line, at the indent of the parent.
+- Put a blank line after a guard clause. There is no blank line when nothing or only variable declarations come before
+  it and the final `return` comes after it, or when the method has only the guard and one other statement. A block
+  statement, such as `try` or `for`, is a section, so a blank line still comes before it.
+- Put a blank line between the logical sections of a method. Variable declarations can be part of a section.
+- Use the arrow form of `switch`.
+- Write Javadoc in Simplified Technical English. Do not put comments in method bodies, except where the code cannot be
+  clear without one.
+
+## 6. UI pages
+
+A page implements `Page`. `options(player)` gives the `PageOptions`
+(`PageOptions.builder().title(...).rows(...).inventoryHidden(...)`), and `addButtons(player, buttons)` collects the
+buttons with `buttons.collect(...)`. `AtlantisUI.currentContainer(player)` returns the open container, or `null`.
+
+### Buttons
+
+Make each button with `Button.builder()`. Give each line of the lore its own call, and pick the method for each line:
+
+| Method | Does | Use it for |
+|---|---|---|
+| `lore(text)` | replaces the lore with the text, split at each `\n` | the only lore of a new builder that the same chain builds or collects |
+| `loreLine(text)` | adds the text as one line | a line that can never hold a `\n`: literals, constants and numbers |
+| `loreLines(text)` | adds the text, split at each `\n` | lang text, names, other text from configs, multi-line values, and builders that a method returns |
+| `blankLoreLine()` | adds an empty line | an empty line |
+
+```java
+buttons.collect(Button.builder()
+        .name("<yellow>Display Index")
+        .loreLine("<dark_gray>Left click +1")
+        .loreLine("<dark_gray>Shift click -1")
+        .item(Blocks.YELLOW_STAINED_GLASS_PANE)
+        .index(19)
+        .sync()
+        .onClick(click -> this.changeDisplayIndex(player, click))
+        .build()
+);
+```
+
+- A second `lore(...)` removes the lines before it.
+- Give `.item(...)` the item, the block, an item ID or a `ConfigurableItemStack`. The builder makes a stack of one, so
+  `new ItemStack(...)` is necessary only where the other branch of a conditional is already a stack.
+- A method that makes a button for more than one page returns a `Button.Builder`, so that each page adds its own
+  handler. `ButtonCollector.collect` takes a builder. AquaGyms keeps these methods in `helper/Buttons`.
+- In a loop, copy the counter into an effectively final local before `index(i++)` changes it: `int slot = i;`.
+- Do not hide an option that a Pokémon mod does not support, because then the slots after it move. Show a gray "Not
+  supported by this Pokémon mod" button in the same slot, and ignore its clicks.
+
+### Clicks
+
+- Put the click logic on the button with `onClick(...)`. Do not override `Page.onButtonClick`: it is deprecated.
+- `onClick(...)` runs for each click on the button. Check `click.style().isShift()`, `isNormal()` and
+  `click.button().isMiddle()` in the handler.
+- A handler runs on the Atlantis thread pool. Put `.sync()` before `.onClick(...)` when the handler changes the game or
+  the configs.
+- A click outside the screen (slot `-999`) has no button. Give its handler to
+  `PageOptions.builder().outsideScreenClick(...)`. It runs off the server thread, so put the work in
+  `Concurrency.sync(...)`.
+- For a check before each click, such as a permission, use one `UEvent.PRESS_PAGE` listener. It runs before the
+  handlers. A result other than `InteractionResult.PASS` stops the click. AquaGyms stops clicks on the slots that
+  `PermGates` locks.
+
+## 7. Text
+
+`Text` compiles MiniMessage tags (see [Adventure](ADVENTURE.md)). Write colors and styles as tags: `"<aqua>Gyms"`,
+`(open ? "<green>" : "<red>") + "Open"`. Do not use `ChatFormatting`.
+
+- A color in a config is a `String` field that holds a tag, such as `"<white>"`. For lists, names and wool of colors,
+  use `Colors.named()`, `Colors.friendlyName(tag)` and `Colors.wool(tag)`.
+- A tag sets only what it names. `<gray>` keeps the bold of an earlier `<bold>`. Use `<reset>` to remove earlier
+  styles.
+- Lore lines of buttons are not italic unless a line sets italic. Do not start a lore line with `<reset>`.
+- Color codes such as `&b` still compile, so configs that use them still look correct.
+- Put names and other text that players can change through `TextUtils.escape`, so that tags in that text stay text.
+- Set the name and lore of an item with `ItemUtils.setDisplayName` and `ItemUtils.setDisplayLore`.
+
+## 8. Permissions
+
+Each permission is a node with a default. Give the default at the check, so that servers without a permission mod
+work: `Permissions.check(source, "aquagyms.viewteams", PermissionDefault.GAMEMASTER)`. See
+[Permissions](PERMISSIONS.md).
+
+- The Tine plugin registers each node that is a constant. List the other nodes, such as nodes from a config, in a
+  `@DynamicPermissions` method.
+- **Do not make a node from typed text.** `match` ignores case, so `"aquagyms.admin." + args[0]` checks
+  `aquagyms.admin.Reload` for `/aquagyms Reload`. That node is not valid, and no permission mod or manifest knows it.
+  Compare the argument with the list of known subcommands, and let the `@DynamicPermissions` method return the same
+  list. AquaGyms does this in `Command.isAdmin`.
+- **Check nodes from a config** with `PermissionRegistry.isValid(node)`.
+- **Check offline players through a `PlayerReference`.** `Permissions.check(PlayerReference, ...)` returns `false`
+  when the player is offline.
+- To see the nodes that Atlantis knows, run `/atlantis permissions <tine id>` on the dev server.
+
+## 9. Commands
+
+For a command that reads `String... args`, extend `de.waterdu.atlantis.util.server.ArgumentCommand`:
+
+| Member | Does |
+|---|---|
+| `name()`, `aliases()` | the name and the aliases. Read them from a config with `CONFIG.orElse`. |
+| `execute(CommandContext, String... args)` | runs the command |
+| `suggestions(CommandContext, String... args)` | gives the suggestions. `ArgumentCommand` filters them by the typed text. |
+| `requirement()` | limits who can use the command: `CommandUtils.requires(node, default)` |
+| `match(arg, options...)`, `send(source, message)` | helpers |
+
+Call `new MyCommand().register()` in the Barb. It registers the command again after the server starts, so names from
+a config take effect without a reload. For other commands, use Brigadier through `CommandRegistry.register(...)`.
+
+## 10. Events
+
+Listen with `Mods.modLoader().event(UEvent.KEY).listen([priority,] payload -> InteractionResult)`. Return
+`InteractionResult.PASS` to continue. A different result cancels a cancellable payload and skips the listeners after
+it.
+
+| Event | Key |
+|---|---|
+| Chat | `UEvent.CHAT` (cancellable; `player()`, `text()`, `message()`) |
+| Command | `UEvent.COMMAND` (cancellable; `source()`, `parse()`, `command()`, `rootLiteral()`) |
+| Player hits or uses an entity | `UEvent.PLAYER_INTERACT_ENTITY` (cancellable; `action()` is `ATTACK`, `INTERACT` or `INTERACT_AT`) |
+| Entity joins a level | `UEvent.ENTITY_JOIN_LEVEL` (cancellable; `loadedFromDisk()`) |
+| Log in and log out | `UEvent.LOG_IN`, `UEvent.LOG_OUT` |
+| Server tick | `UEvent.SERVER_TICK_PRE`, `UEvent.SERVER_TICK_POST` |
+| Server lifecycle | `UEvent.SERVER_STARTING`, `STARTED`, `STOPPING`, `STOPPED` |
+| Battle start | `UEvent.POKEMON_BATTLE_START_PRE` (cancellable), `POKEMON_BATTLE_START_POST` |
+| Battle end | `UEvent.POKEMON_BATTLE_END` (`results()`, `winners()`, `losers()`). It fires for each type of end on both mods. |
+| Experience | `UEvent.POKEMON_EXPERIENCE_GAIN` (cancellable; `fromBattle()`) |
+| Capture, evolution, level up, faint, send out, trade | the other `UEvent.POKEMON_*` keys |
+
+- **A right-click comes twice.** Clients send `INTERACT_AT` and then `INTERACT`, once for each hand. To take over
+  right-clicks on an entity, cancel each action on it, and act only on `INTERACT` with `InteractionHand.MAIN_HAND`.
+- **Do not cancel chat with `INTERCEPT_PACKET`.** That hook runs on the network thread before the server checks the
+  chain of signed messages. If you drop a chat packet there, the chain breaks and the server kicks the player. Use
+  `UEvent.CHAT`.
+- **Commands from all sources go through `COMMAND`,** also from the console and from command blocks. Check
+  `source()`.
+- **Find a command by its root literal,** and remove the namespace, so that `/pixelmon:endbattle` and `/endbattle`
+  match.
+- **If you cancel `ENTITY_JOIN_LEVEL` for an entity that loads from disk, the entity is removed permanently** when its
+  chunk saves.
+
+### Events of the Tine
+
+Give each event of the Tine a key that the Tine owns. Other Tines and mods listen to it in the same way as to the
+events of Atlantis.
+
+```java
+public final class AquaGymsEvents {
+
+    public static final Key<UEvent<AddBadgeEvent>> ADD_BADGE = Key.of(AquaGyms.ID, "event/add_badge");
+
+    /**
+     * Fires the event.
+     *
+     * @return {@code true} if a listener cancelled the event
+     */
+    @SuppressWarnings("unchecked")
+    public static <E extends EventPayload> boolean post(E event) {
+        var payload = Mods.modLoader().event((Key<UEvent<E>>) event.type()).emit(event);
+        return payload instanceof Cancellable cancellable && cancellable.cancelled();
+    }
+}
+```
+
+- A payload that listeners only read is a record:
+  `public record AddLeaderEvent(Player player, GymData data) implements EventPayload`.
+- A payload that listeners can cancel or change is a class that implements `Cancellable`.
+- Where the Tine makes a value, such as a battle result, use an enum of the Tine and not a wrapper of Atlantis.
+  Wrappers come only from the Pokémon mod. AquaGyms uses `GymResult`.
+
+## 11. Pokémon mods
+
+`Mods.pokemon()` returns the `PokemonDelegate` of the installed Pokémon mod. Its wrappers (`UPokemon`, `UParty`,
+`UBattle`, `UTrainer` and others) work the same on Pixelmon and Cobblemon.
+
+- **Wrappers are views.** Each lookup returns a new wrapper, so do not compare wrappers with `==`. Compare their
+  `uuid()`. Pokémon that come from Showdown text get a new UUID each time, so compare their Showdown text.
+- **Store your own types, not the types of the mod.** AquaGyms stores types as its `TypeHelper` enum, and converts
+  from `UElementalType.name()`.
+- **Pick defaults for the installed mod.** Config defaults that name items come from the mod that is installed when
+  the default config is written. Use `PokemonItems.pick(pixelmonId, cobblemonId, vanillaId)`, or
+  `PokemonItems.shared(path, vanillaId)` for items that both mods name the same, such as `rare_candy`.
+
+### Battles
+
+```java
+var settings = BattleSettings.builder()
+        .levelCap(50).raiseToCap(true)
+        .format(UBattleFormat.SINGLES)
+        .teamSize(6)
+        .clauses(List.of("species_clause"))
+        .fullHeal(true)
+        .experience(false)
+        .cloneTeams(true)
+        .build();
+
+var trainer = Mods.pokemon().spawnTrainer(level, position, yaw, Component.literal("Lt. Surge"));
+trainer.setTeam(team);
+trainer.setSkin("SomePlayerName");
+
+Mods.pokemon().startTrainerBattle(player, chosenTeam, trainer, new TrainerSettings("tactical", null), settings)
+        .thenAccept(battle -> {
+            if (battle == null) {
+                // The battle did not start.
+            }
+        });
+```
+
+- **Teams.** A `null` team is the real party of the player. A list can hold Pokémon from the PC, or Pokémon from
+  Showdown text that exist nowhere. Set `cloneTeams`, so that the battle does not change the originals. With
+  `experience(false)`, Cobblemon always clones, because that is the only way to stop experience there.
+- **Futures.** A battle start returns `CompletableFuture<@Nullable UBattle<?>>`. It completes with `null` when the
+  battle does not start, for example because a player is in a battle, a clause fails or a listener cancels it. On
+  Pixelmon with a team selection screen, it completes after the selection.
+- **Know your battles.** Do not put NBT markers on entities to find your battles later. Keep a map in memory: put the
+  challenger in a pending map before the start, move it to an active map with the key `battle.id()` in
+  `POKEMON_BATTLE_START_POST`, and remove it in `POKEMON_BATTLE_END`. See AquaGyms' `GymBattles`.
+- **Results.** `BattleEventPayload.End.results()` gives each participant victory, defeat, draw or flee. When a
+  command, a disconnect or an error stops a battle, all participants get a draw.
+- **NPC messages.** The NPCs of both mods have no fields for greeting, win or lose text. Send these as chat messages
+  at the start and the end.
+- **Right-clicks on trainers.** `spawnTrainer` makes an NPC with no interactions. Use `PLAYER_INTERACT_ENTITY` to
+  start a challenge.
+
+### Showdown text
+
+`ShowdownFormat.read(Mods.pokemon(), text, formAliases)` reads Showdown team text into `UPokemon`s on both mods. It
+finds species, abilities, moves, natures and balls by more than one spelling (`Swords Dance`, `swordsdance`,
+`swords_dance`). `formAliases` maps Showdown formes to the form names of the mod where they are different, such as
+`alola` to `Alolan`. It finds held items by ID in the namespace of the mod (`Choice Scarf` is
+`cobblemon:choice_scarf`).
+
+### Features that only one mod has
+
+Check `Mods.pokemon().supports(PokemonFeature.X)`, and give the Tine a fallback:
+
+| Feature | Pixelmon 9.4.2 | Cobblemon 1.8.3 |
+|---|---|---|
+| `TRAINER_BATTLES`, `LEVEL_CAP`, `RAISE_TO_CAP`, `BATTLE_AI`, `IN_BATTLE_CLAUSES` | yes | yes |
+| `TEAM_PREVIEW` | yes | no (Cobblemon ignores requests for team preview) |
+| `TEAM_SELECTION_SCREEN` | yes | no |
+| `TURN_TIMER` | yes | no |
+| `BOSS_TIERS` | yes | no |
+| `BATTLE_GIMMICKS` (mega, dynamax) | yes | no |
+
+The lists of options come from the mod: `trainerAIs()` (Pixelmon AI IDs such as `tactical`; Cobblemon skill levels `0`
+to `5`), `bossTiers()`, `battleGimmicks()` and `battleClauses()` (the datapack rules of Pixelmon, such as
+`species_clause` and `ban/baton_pass_clause`; the `TeamClause` set of Atlantis on Cobblemon).
+
+### Cobblemon 1.8
+
+- `PokedexEntryProgress` is `UNREGISTERED`, `SEEN` or `OWNED`.
+- `BATTLE_ENDED` fires for each type of end. `BATTLE_VICTORY` fires after the battle closes.
+- The `BattleFormat` constants are shared. Always `copy(...)` them before you change rules or `adjustLevel`.
+- `pvn` does not check if the NPC is in a battle, and with `adjustLevel` it changes the real Pokémon of the NPC.
+  Atlantis gives the NPC new copies for each battle.
+
+### When a feature is missing
+
+Add it to Atlantis: a method on `PokemonDelegate` or on a wrapper, with the implementations in
+`neoforge/.../mod/impl/pixelmon/` and `common/.../mod/impl/cobblemon/`. Check the real API with `javap` or a
+decompiler (Vineflower is in the Gradle cache, from Loom), not from memory. Both mods changed much between versions.
+
+A Tine *can* compile against Pixelmon as a last step, but this breaks easily. The bootstrap of Atlantis loads each
+annotated class on each loader, so a `@Bootstrapped` or config class that touches Pixelmon crashes Fabric. Also, the
+events of Pixelmon need the NeoForge bus API to compile. If you must do this, keep the Pixelmon code in a separate
+package with no Atlantis annotations, behind an interface, and enter it only after `Mods.isPresent("pixelmon")`.
+
+## 12. Minecraft 1.21.1
+
+- **Items have data components, not NBT.** Use `stack.get(DataComponents.CONTAINER)` and `BUNDLE_CONTENTS`, or
+  `Mods.pokemon().containedItems(stack)` for bags and boxes. Skulls use `DataComponents.PROFILE`.
+- **Make a `ResourceLocation`** with `ResourceLocation.parse`, `fromNamespaceAndPath` or `tryParse`.
+- **Use `BuiltInRegistries`** for vanilla registries.
+- **Persistent data of entities.** `Entity.getPersistentData()` is only on NeoForge. Use
+  `EntityUtils.persistentData(entity)`, which works on both loaders.
+- **Nullable.** `javax.annotation.Nullable` is not on the classpath. Use `org.jspecify.annotations.Nullable`.
+
+## 13. Mixins
+
+Use events first. If you need a mixin:
+
+- Write it against Mojang names. There is no refmap, and Atlantis remaps the jar on Fabric production servers.
+- List the config in `mixins` in `tine.json`.
+- Do not target classes that load before NeoForge finds the Tines (while mods are constructed), or Mixin fails with
+  "loaded too early". Packet listeners, menus and entities are safe.
+- Use `@Accessor` and `@Invoker`. There are no access wideners.
+- Reflection that finds Minecraft members by name breaks on Fabric production, because only references in bytecode
+  are remapped.
+
+## 14. Testing
+
+Test on each combination that the Tine supports: Fabric + Cobblemon, NeoForge + Pixelmon, NeoForge + Cobblemon. A
+Tine that compiles is not tested.
+
+**Fabric + Cobblemon (dev).** With Cobblemon on `modLocalRuntime` (see
+[Dev runtime with a Pokémon mod](#dev-runtime-with-a-pokémon-mod)), run `./gradlew runServer`, wait for `Done`, then
+run `./gradlew runClient`. The client also needs Cobblemon, and the dev runtime gives it.
+
+**NeoForge (the dev server of Atlantis).**
+
+1. Build the Tine: `./gradlew build` gives `build/libs/<name>-<version>.jar`.
+2. In the Atlantis repository, put the Pokémon mod in `neoforge/versions/1.21.1/run/mods/` (never both mods), and the
+   Tine jar in `neoforge/versions/1.21.1/run/config/atlantis/trident/`.
+   - **Pixelmon:** `Pixelmon-1.21.1-9.4.2-universal.jar`. Gradle downloads it into its cache when it builds Atlantis.
+   - **Cobblemon:** `com.cobblemon:neoforge:1.8.3+1.21.1`, and KotlinForForge 5.10 or later from
+     `https://thedarkcolour.github.io/KotlinForForge/`. KotlinForForge has four jars: `kotlinforforge-neoforge` (only
+     the Kotlin libraries), `kfflang-neoforge` (the language provider), `kffmod-neoforge` and `kfflib-neoforge`. With
+     only the first, NeoForge reports that Cobblemon "needs language provider kotlinforforge".
+   - Cobblemon 1.8.3 needs a newer NeoForge than its declared `[21,)`. On 21.1.100 it fails with
+     `NoSuchMethodError: Registry.getKeyOrNull`. Atlantis builds against 21.1.265.
+3. Run `./gradlew :neoforge:1.21.1:runServer`. The NeoForge dev server stops when stdin closes, so control it through
+   RCON (`enable-rcon=true` and `rcon.password=...` in `server.properties`). Set `online-mode=false` to join with a dev
+   client.
+
+**Check at least this:**
+
+- The Tine loads (`♆ Loaded 1 Tine(s)`), and its configs have defaults for the installed mod.
+- Each command, permission and menu works. Chat input works, and normal chat works after it.
+- Each type of battle starts and ends: normally, by forfeit, by command and by disconnect. The Tine handles each end.
+- Options that the mod does not support are disabled.
+- On a Fabric production server, Atlantis remaps the jar when it first loads it (`config/atlantis/trident/.cache`).
+
+## 15. Review checklist
+
+- [ ] `tine.json` is correct. Constants in Java are literals.
+- [ ] Listeners, commands and placeholders register in the Barb. No code reads configs while commands register.
+- [ ] No Pokémon mod classes. Features of one mod are behind `supports(...)`, and config defaults suit the installed
+  mod.
+- [ ] The economy is optional and asynchronous.
+- [ ] Each permission check gives a `PermissionDefault`. A `@DynamicPermissions` method lists the nodes from configs.
+  No node comes from typed text.
+- [ ] Buttons use `Button.builder()` with the correct lore method for each line. Click logic is on the buttons, and
+  handlers that change the game are `.sync()`.
+- [ ] Text uses MiniMessage tags. Text from players goes through `TextUtils.escape`.
+- [ ] No Lombok, no Guava collection factories. Locals use `var` where the initializer gives the type.
+- [ ] Accessors have no `get`. Acronyms in names are words.
+- [ ] Instance fields are private, except in lang classes. Fields are `final` where Gson and editors do not set them.
+  Classes that only hold values that do not change are records.
+- [ ] Each class is `final`, unless it is abstract or another class extends it. Each class with only static members
+  has a private constructor that calls `ExceptionUtils.throwCannotInstantiateClassException()`.
+- [ ] Data has no text that the code parses, no list indexes as references, and no fields that no code reads.
+- [ ] The code obeys the [code style](#code-style).
+- [ ] The Tine works on each supported combination ([§14](#14-testing)).
