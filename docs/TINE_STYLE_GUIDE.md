@@ -237,6 +237,11 @@ on NeoForge. See [§14](#14-testing) to test on NeoForge.
 | Stop | `UEvent.SERVER_STOPPING` and `UEvent.SERVER_STOPPED` |
 | Commands | `new MyCommand().register()` for a `TineCommand`, or `CommandRegistry.register(dispatcher -> ...)`, from the Barb |
 
+**Configs load after commands are first built.** Commands register while the server is constructed, before
+`onServerStarting` loads the configs. Do not call `CONFIG.get(...)` while commands register, because it forces an
+early read. Use `CONFIG.orElse(Settings.class, new Settings())`, and register again after the configs load.
+`TineCommand` does this (see [§9](#9-commands)).
+
 ### Teardown
 
 `/atlantis trident reinit` (and `reload`, `unload`) tears a Tine down and sets it up again in the same server. Atlantis
@@ -291,11 +296,6 @@ static void unbarb() {
 BattleEndReason.SERVER_STOP)`. The end event of each battle reaches AquaGyms' listener, which gives the fee back and
 teleports the players back. `Queue.clear()` stops each battle start in the same way. `teardownStep` logs an error of
 one step, so that the next steps still run.
-
-**Configs load after commands are first built.** Commands register while the server is constructed, before
-`onServerStarting` loads the configs. Do not call `CONFIG.get(...)` while commands register, because it forces an
-early read. Use `CONFIG.orElse(Settings.class, new Settings())`, and register again after the configs load.
-`TineCommand` does this (see [§9](#9-commands)).
 
 ### Threads
 
@@ -689,7 +689,7 @@ library gives an `Optional`, unwrap it where you get it, with `orElse(null)`, an
 - When a lookup has two forms, `get` never returns `null` (it throws or gives a stand-in) and `find` returns
   `@Nullable`: `PlayerReference.get(uuid)` and `PlayerReference.find(uuid)`.
 
-A value that is absent is `null`, not a placeholder value such as `Util.NIL_UUID` or `""`. With two values for "absent",
+A value that is absent is `null`, not a stand-in value such as `Util.NIL_UUID` or `""`. With two values for "absent",
 one check misses the other.
 
 ### Exceptions
@@ -743,8 +743,7 @@ hotbar row          navigation bar   [◀]  ...  [Go Back]  ...  [▶]
 - **The action row** is the first inventory row. Put the action that makes something, such as "Add" or "Clone", at
   `action(0)`, the other actions after it, such as "Search", and a destructive action, such as "Delete" or "Reset",
   last at `action(8)`, with a confirmation.
-- Content never goes in the inventory section, and navigation never goes in the chest rows. `contentSlots()` is the
-  number of slots for content, from slot 0.
+- `contentSlots()` is the number of slots for content, from slot 0.
 - `PageOptions.navigation()` gives the places for the options of a page. `Navigation.of(rows)` gives them for a chest
   page whose rows come from a config.
 - **A page that shows the inventory** is the exception: use it only where the player must see or use the items of
@@ -806,6 +805,15 @@ public static Button.Builder previousPage() {
             .item(Config.menus().item(MenuButton.PREVIOUS_PAGE));
 }
 ```
+
+### Players on pages
+
+A page takes each player that it shows or changes, such as the target of a "give badges" page, as a
+`PlayerReference`, never as a `ServerPlayer`. Pages get their viewer as a `PlayerReference` too. A `ServerPlayer`
+exists only on a running server, so a page that needs one cannot build in a unit test, and it keeps an object that a
+respawn or a logout makes stale. Use `name()` and `uuid()`, `skull()` for the head, and `entity() == null` where the
+page must know if the player is online, such as before a click changes the player. A command that opens the page
+passes `PlayerReference.get(serverPlayer)`.
 
 ### Buttons
 
@@ -936,8 +944,8 @@ private static final ChatPrompt URL = ChatPrompt.builder()
         .build();
 ```
 
-`EditorPage` in Atlantis closes the page, asks, and opens the page again after the answer, or after a cancel or a
-timeout:
+To ask from a page that is not an `EditorPage`, close the page, ask, and open the page again after the answer, or
+after a cancel or a timeout, as `EditorPage` in Atlantis does:
 
 ```java
 AtlantisUI.close(entity);
@@ -1063,9 +1071,8 @@ kit are. Pages and messages for players use lang text (see [§7](#7-text)).
 - **Structure an editor by what the admin wants to do.** Put the settings of one task in a group, such as "Battle",
   "Entry" or "Badge", not one group for each data class. Put the most used group first. Keep each page at about a
   dozen choices; a page that needs a second page of settings needs groups. Keep actions of the page, such as "Delete"
-  or "Reset the Stats", in `addControls(...)`, apart from the settings, in the action row:
-  `this.navigation().action(column)`, "Add" or "Clone" at column 0, a destructive action at column 8 with
-  `ConfirmedButtons.confirmed(...)`.
+  or "Reset the Stats", in `addControls(...)`, in the action row at `this.navigation().action(column)` (see
+  [Navigation](#navigation)).
 - **`fields.group(name, (page, group) -> ...)`** adds a group: one button that opens a settings page of its own, with
   the rows that it needs. Groups can be in groups.
   - The button shows the values of the first four settings of the group, and how many more there are. Give it an item
@@ -1086,8 +1093,8 @@ kit are. Pages and messages for players use lang text (see [§7](#7-text)).
 - **Layout.** The settings fill the page in order, in every chest row: "Go Back" and the page buttons are on the
   navigation bar below the chest ([Navigation](#navigation)), so give a page only the rows its settings need.
   `fields.gap()` leaves a slot empty, `fields.newRow()` starts the next row, and `fields.row(row -> ...)` puts related
-  settings, such as the commands of one side of a battle, in a row of their own. Put controls of your own in the
-  action row: the settings fill the chest rows.
+  settings, such as the commands of one side of a battle, in a row of their own. A control in the chest covers a
+  setting.
 - **The title** of each editor page is the path to it, such as `Gyms > Fire > Battle`, from the titles of its editor
   parent pages. A path that is too wide loses its first parents. Give a page a title that names the thing it edits,
   such as the name of the gym, not "Gym". Override `menuTitle()` for a title of your own.
@@ -1806,12 +1813,8 @@ and `TineTestingTest.names(page, player)` gives the plain names of `TineTesting.
 | A party or a PC | `TineTesting.pokemon().party(player, pokemon...)`, `.pc(player, pokemon...)` with your own `UPokemon` objects, for example Mockito mocks. They are empty until set, and `pokeBallItem` gives a snowball. |
 | Configs of Atlantis | `TineTesting.configs(de.waterdu.atlantis.Settings.class)` works. `clearConfigs()` gives Atlantis back its state, so later tests see the defaults again. |
 
-**Pages take players as `PlayerReference`.** A page takes each player that it shows or changes, such as the target
-of a "give badges" page, as a `PlayerReference`, never as a `ServerPlayer`. Pages get their viewer as a
-`PlayerReference` too. A `ServerPlayer` exists only on a running server, so a page that needs one cannot build in a
-unit test, and it keeps an object that a respawn or a logout makes stale. Use `name()` and `uuid()`, `skull()` for
-the head, and `entity() == null` where the page must know if the player is online, such as before a click changes
-the player. A command that opens the page passes `PlayerReference.get(serverPlayer)`.
+A page takes its players as `PlayerReference`, so it builds in a unit test (see
+[Players on pages](#players-on-pages)).
 
 **Pages that read the configs of the Tine.** Register the configs in `@BeforeEach`, put the data of the test, and
 build the page. AquaGyms' `PageTests` registers the configs, and `ListPagesTest` builds the badges page:
@@ -1937,65 +1940,88 @@ the Tine plugin does. Use `127.0.0.1`, because `localhost` can resolve to IPv6, 
 
 ## 15. Review checklist
 
-- [ ] `tine.json` is correct. Constants in Java are literals.
-- [ ] Listeners, commands and placeholders register in the Barb. No code reads configs while commands register. State
-  is made in the Barb and cleared in the Unbarb, which also ends the battles and flows of the Tine with refunds.
-- [ ] Page builds only read. Data that the pool reads is in concurrent collections. Nothing blocks the server thread,
-  downloads have time limits, and code handles `null` from `CONFIG.loadedData`. Schedules that must last through a
-  restart store the wall-clock time ([§3](#threads)).
-- [ ] No Pokémon mod classes. Features of one mod are behind `supports(...)`, and config defaults suit the installed
-  mod.
-- [ ] The economy is optional and asynchronous. Failed economy futures are handled, and a page asks for a balance
-  once.
-- [ ] Getters and constructors only read. Each data object has one save path, called once for each change. A lookup
-  that gives nothing removes nothing. Code that holds data across calls keeps IDs, not objects.
-- [ ] An add makes what depends on it. A delete is refused while the thing is in use and says why, cleans up what
-  refers to it in the same action, and keeps what players own ([§4](#adds-and-deletes)).
-- [ ] Data has no text that the code parses, no list indexes or display names as references, and no fields that no
-  code reads. Things that admins name have a `String` ID that they choose, repaired after each read. Settings are in
-  sections, with the unit in the name of each time.
-- [ ] Each permission check gives a `PermissionDefault`. A `@DynamicPermissions` method lists the nodes from configs.
-  No node comes from typed text. One node for each action, also checked by the pages that do it, again at the click.
-- [ ] Buttons use `Button.builder()` with the correct lore method for each line. Click logic is on the buttons, and
-  handlers that change the game are `.sync()`. Destructive buttons need a confirmation.
-- [ ] The chest rows hold only content. Navigation is on the navigation bar in the inventory section, and actions are
-  in the action row, at the places of `Navigation`, never at counted slots. Only a page where the player uses the
-  items of their inventory shows it, with its navigation in the last chest row ([§6](#navigation)).
-- [ ] Editors use the editor kit: bindings, `SettingsPage` and the kit pages, no page that edits one field.
-- [ ] Editor pages have about a dozen settings at most, in groups by task, with no second page of settings. Units are
-  in `.unit(...)`, not in names. Each button has at most one line of its own. Actions are in `addControls(...)`, in
-  the action row.
-- [ ] Text uses MiniMessage tags. Code writes each tag with a constant of `Tags`, never as a literal; only the
-  defaults of lang and config fields, assertions and test data keep tags as text. Text from players goes through
-  `TextUtils.escape`.
-- [ ] Placeholders are descriptive names between two `%`, such as `%player%`, never `%1`, `%p` or `@p`, in lang texts
-  too. Each meaning has one name in the whole Tine, declared once as a `Placeholder` constant, and each call fills it
-  with `CONSTANT.with(value)`. A test asserts `TineTesting.oldPlaceholders(Messages.class)` is empty.
-- [ ] A page takes the players it shows or changes as `PlayerReference`, never `ServerPlayer`.
-- [ ] Stored `Text` is never changed in place. Text that players see comes from the lang file, except on editor pages
-  for admins.
-- [ ] Each click checks the live state, and a refused click says why. A button and its click use one rule. No action
-  needs a middle click. Slow work runs once for each page, and a page without its data closes ([§6](#live-state)).
-- [ ] Command arguments take IDs, and each missing thing gives a lang `CommandFailure`. A command and a page that do
-  the same action call one method. Commands from configs run through Atlantis `Command`.
-- [ ] Events of the Tine have accessors for what a listener needs, and fire once, from the one path of the action,
-  before its side effect, never with `null` data. A cancel has a default message.
-- [ ] A battle start runs in phases with one state object: checks first, the fee last, a refund at each later failure,
-  and a way out of each wait. The end of a battle has one cleanup path that always runs, and one tested table gives
-  the outcome ([§11](#the-flow-of-a-battle)).
-- [ ] No Lombok, no Guava collection factories. Locals use `var` where the initializer gives the type.
-- [ ] Accessors have no `get`. Acronyms in names are words. No two classes share a simple name.
-- [ ] Methods and fields do not use `Optional`. Values that can be absent are `@Nullable`, and absent is
-  `null`, not a placeholder value.
-- [ ] No `instanceof` chains on a kind, no codes in an `int` or a `boolean`, names for special numbers, and
-  milliseconds in a `long`. Exceptions are logged with `TridentLogger`, never with `printStackTrace()` or dropped.
-- [ ] Instance fields are private, except in lang classes. Fields are `final` where Gson and editors do not set them.
-  Classes that only hold values that do not change are records.
-- [ ] Each class is `final`, unless it is abstract or another class extends it. Each class with only static members
-  has a private constructor that calls `ExceptionUtils.throwCannotInstantiateClassException()`.
 - [ ] Vanilla clients and clients of each loader can join: the Tine sends only vanilla packets, adds no registry
   entries or channels, and its commands use only argument types of Brigadier and Minecraft
   ([§1](#clients-of-every-loader)).
+- [ ] `tine.json` is correct, and constants in Java are literals. No code checks that Atlantis is installed. Logs go
+  through `TridentLogger`, without the name of the Tine ([§2](#2-project)).
+- [ ] Listeners, commands and placeholders register in the Barb, and no code reads configs while commands register.
+  State is made in the Barb and cleared in the Unbarb, which also ends the battles and flows of the Tine with
+  refunds. Threads come from `TineContext`. Work for a server stop is in a `SERVER_STOPPING` listener
+  ([§3](#3-lifecycle)).
+- [ ] Page builds only read. Data that the pool reads is in concurrent collections. Nothing blocks the server thread,
+  downloads have time limits, and code handles `null` from `CONFIG.loadedData`. Schedules that must last through a
+  restart store the wall-clock time ([§3](#threads)).
+- [ ] The economy is optional and asynchronous. Failed economy futures are handled, and a page asks for a balance
+  once ([§4](#4-configs-and-data)).
+- [ ] The Tine has no loading flag of its own. It repairs its configs when a load completes, not in `READ_CONFIG`. A
+  lookup that gives nothing removes nothing, and code that holds data across calls keeps IDs, not objects
+  ([§4](#loading-and-reloading)).
+- [ ] A lang class holds only public text fields, without constants ([§4](#lang-classes)).
+- [ ] Data has no text that the code parses, no list indexes or display names as references, and no fields that no
+  code reads. Things that admins name have a `String` ID that they choose, repaired after each load. Settings are in
+  sections, with the unit in the name of each time ([§4](#the-shape-of-the-data)).
+- [ ] Getters and constructors only read. Each data object has one save path, called once for each change
+  ([§4](#changes-and-saves)).
+- [ ] An add makes what depends on it. A delete is refused while the thing is in use and says why, cleans up what
+  refers to it in the same action, and keeps what players own ([§4](#adds-and-deletes)).
+- [ ] Accessors have no `get`. Acronyms in names are words. No two classes share a simple name ([§5](#names)).
+- [ ] Instance fields are private, except in lang classes. Fields are `final` where Gson and editors do not set them.
+  Classes that only hold values that do not change are records ([§5](#fields), [Records](#records)).
+- [ ] Each class is `final`, unless it is abstract or another class extends it. Each class with only static members
+  has a private constructor that calls `ExceptionUtils.throwCannotInstantiateClassException()` ([§5](#classes)).
+- [ ] No `instanceof` chains on a kind, no codes in an `int` or a `boolean`, names for special numbers, and
+  milliseconds in a `long` ([§5](#kinds-and-codes)).
+- [ ] No Lombok, no Guava collection factories, and no `List.of` for a list that code changes. Locals use `var` where
+  the initializer gives the type ([§5](#local-variables), [Collections](#collections)).
+- [ ] Methods and fields do not use `Optional`. Values that can be absent are `@Nullable`, and absent is `null`, not
+  a stand-in value. Of a pair of lookups, `get` never returns `null` and `find` is `@Nullable`
+  ([§5](#values-that-can-be-absent)).
+- [ ] Exceptions are logged with `TridentLogger`, never with `printStackTrace()` or dropped ([§5](#exceptions)).
 - [ ] The code obeys the [code style](#code-style).
+- [ ] The chest rows hold only content. Navigation is on the navigation bar in the inventory section, and actions are
+  in the action row, at the places of `Navigation`, never at counted slots. Only a page where the player uses the
+  items of their inventory shows it, with its navigation in the last chest row ([§6](#navigation)).
+- [ ] A page takes the players it shows or changes as `PlayerReference`, never `ServerPlayer`
+  ([§6](#players-on-pages)).
+- [ ] Buttons use `Button.builder()` with the correct lore method for each line. An option that the Pokémon mod does
+  not support shows a gray button in its slot ([§6](#buttons)).
+- [ ] Click logic is on the buttons, and handlers that change the game are `.sync()`. No action needs a middle
+  click. Destructive buttons need a confirmation ([§6](#clicks)).
+- [ ] Each click checks the live state, and a refused click says why. A button and its click use one rule. Slow work
+  runs once for each page, and a page without its data closes ([§6](#live-state)).
+- [ ] A list puts its buttons on pages with `.page(n)` and does not open the page again. Page buttons of a page for
+  players take their names from the lang file ([§6](#lists-on-more-than-one-page)).
+- [ ] Text from chat comes through `ChatPrompt`, not a chat listener of the Tine ([§6](#text-from-chat)).
+- [ ] Editors use the editor kit: bindings, `SettingsPage` and the kit pages, no page that edits one field
+  ([§6](#editors)).
+- [ ] Editor pages have about a dozen settings at most, in groups by task, with no second page of settings. Units are
+  in `.unit(...)`, not in names. Each button has at most one line of its own. Actions are in `addControls(...)`, in
+  the action row ([§6](#editors)).
+- [ ] Text uses MiniMessage tags. Code writes each tag with a constant of `Tags`, never as a literal; only the
+  defaults of lang and config fields, assertions and test data keep tags as text. Text from players goes through
+  `TextUtils.escape` ([§7](#7-text)).
+- [ ] Stored `Text` is never changed in place. Text that players see comes from the lang file, as whole sentences,
+  except on editor pages for admins ([§7](#7-text)).
+- [ ] Placeholders are descriptive names between two `%`, such as `%player%`, never `%1`, `%p` or `@p`, in lang texts
+  too. Each meaning has one name in the whole Tine, declared once as a `Placeholder` constant, and each call fills it
+  with `CONSTANT.with(value)`. A test asserts `TineTesting.oldPlaceholders(Messages.class)` is empty ([§7](#7-text)).
+- [ ] Each permission check gives a `PermissionDefault`. A `@DynamicPermissions` method lists the nodes from configs.
+  No node comes from typed text. One node for each action, also checked by the pages that do it, again at the click
+  ([§8](#8-permissions)).
+- [ ] Commands with sub-commands are `TineCommand` trees. Command arguments take IDs, and each missing thing gives a
+  lang `CommandFailure`. A command and a page that do the same action call one method. Commands from configs run
+  through Atlantis `Command` ([§9](#9-commands)).
+- [ ] Chat is cancelled through `UEvent.CHAT`, never through `INTERCEPT_PACKET` ([§10](#10-events)).
+- [ ] Events of the Tine have accessors for what a listener needs, and fire once, from the one path of the action,
+  before its side effect, never with `null` data. A cancel has a default message ([§10](#events-of-the-tine)).
+- [ ] No Pokémon mod classes. Features of one mod are behind `supports(...)`, config defaults suit the installed mod,
+  and data stores types of the Tine, not types of the mod ([§11](#11-pokémon-mods)).
+- [ ] The Tine finds its battles in a map in memory, not by NBT markers ([§11](#battles)).
+- [ ] A battle start runs in phases with one state object: checks first, the fee last, a refund at each later failure,
+  and a way out of each wait. The end of a battle has one cleanup path that always runs, and one tested table gives
+  the outcome ([§11](#the-flow-of-a-battle)).
+- [ ] Mixins are used only where no event exists, with `@Accessor` and `@Invoker` for access, and are listed in
+  `tine.json`. No reflection finds Minecraft members by name ([§13](#13-mixins)).
 - [ ] The rules that decide something have unit tests. The Tine works on each supported combination
   ([§14](#14-testing)).
