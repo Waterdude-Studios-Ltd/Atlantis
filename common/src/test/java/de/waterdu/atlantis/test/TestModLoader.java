@@ -194,16 +194,15 @@ public final class TestModLoader implements ModLoaderDelegate {
     }
 
     /**
-     * Checks if a player can place a block. The test loader allows every placement.
+     * Checks if a player can place a block. The test loader refuses every placement.
      *
      * @param player the player who places the block
      * @param pos the position of the block
-     * @return {@code true}
+     * @return {@code false}
      */
     @Override
-    @SuppressWarnings("removal")
-    public boolean onBlockPlace(ServerPlayer player, BlockPos pos) {
-        return true;
+    public boolean canPlaceBlock(ServerPlayer player, BlockPos pos) {
+        return false;
     }
 
     /**

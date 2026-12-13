@@ -377,9 +377,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
      * @param pos the position of the block
      * @return {@code true} if the player can place the block, {@code false} if a listener canceled it
      */
-    default boolean canPlaceBlock(ServerPlayer player, BlockPos pos) {
-        return !this.onBlockPlace(player, pos);
-    }
+    boolean canPlaceBlock(ServerPlayer player, BlockPos pos);
 
     /**
      * Places the block as the player. It fires {@link UEvent#BLOCK_PLACE} first, and does not place the block if a
@@ -400,17 +398,6 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         player.serverLevel().setBlock(pos, state, flags);
         return true;
     }
-
-    /**
-     * Fires {@link UEvent#BLOCK_PLACE} and the loader's block place event, if the loader has one.
-     *
-     * @param player the player that places the block
-     * @param pos the position of the block
-     * @return {@code true} if a listener canceled the placement
-     * @deprecated the result is the opposite of the other block hooks. Use {@link #canPlaceBlock}.
-     */
-    @Deprecated(forRemoval = true)
-    boolean onBlockPlace(ServerPlayer player, BlockPos pos);
 
     /**
      * Fires the loader's block break event before the block is removed.
