@@ -27,7 +27,7 @@ package de.waterdu.atlantis.ui.api;
  * The places are the same for each number of rows. Get them from the options of the page:
  * <pre>{@code
  * var navigation = this.options(player).navigation();
- * buttons.collect(Button.builder().name("<blue>Go Back").item(Items.ARROW).index(navigation.back()).navigation());
+ * buttons.collect(Button.builder().name(Tags.BLUE + "Go Back").item(Items.ARROW).index(navigation.back()).navigation());
  * }</pre>
  */
 public final class Navigation {

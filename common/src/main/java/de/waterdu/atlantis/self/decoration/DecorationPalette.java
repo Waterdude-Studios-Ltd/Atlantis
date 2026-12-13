@@ -8,6 +8,7 @@ import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.ui.api.PageOptions;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.item.ConfigurableItemStack;
+import de.waterdu.atlantis.util.text.Tags;
 import de.waterdu.atlantis.util.text.Text;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.registries.Registries;
@@ -56,19 +57,19 @@ public record DecorationPalette(DecorationEditor parent) implements Page {
     public void addButtons(PlayerReference player, ButtonCollector buttons) {
         var navigation = Navigation.of(ROWS);
         buttons.collect(
-                Button.builder().index(navigation.previousPage()).item(Items.ARROW).name("<blue>Previous Page").prevPage().build(),
-                Button.builder().index(navigation.nextPage()).item(Items.ARROW).name("<blue>Next Page").nextPage().build(),
+                Button.builder().index(navigation.previousPage()).item(Items.ARROW).name(Tags.BLUE + "Previous Page").prevPage().build(),
+                Button.builder().index(navigation.nextPage()).item(Items.ARROW).name(Tags.BLUE + "Next Page").nextPage().build(),
                 Button.builder()
                         .index(navigation.back())
                         .item(Items.BLUE_STAINED_GLASS_PANE)
-                        .name("<blue>Go Back")
+                        .name(Tags.BLUE + "Go Back")
                         .navigation()
                         .onLeftClick(click -> click.open(this.editor(this.parent.brush)))
                         .build(),
                 Button.builder()
                         .index(navigation.action(0))
                         .item(Items.BARRIER)
-                        .name("<white>Clear")
+                        .name(Tags.WHITE + "Clear")
                         .loreLine(DecorationPalette.LORE_A)
                         .onLeftClick(click -> click.open(this.editor(ItemStack.EMPTY)))
                         .build()

@@ -15,6 +15,7 @@ import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.server.CommandUtils;
 import de.waterdu.atlantis.util.server.ServerUtils;
 import de.waterdu.atlantis.util.text.MessageUtils;
+import de.waterdu.atlantis.util.text.Tags;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.server.level.ServerPlayer;
@@ -43,8 +44,8 @@ import java.util.function.Function;
  *
  * <pre>{@code
  * static final ChatPrompt NAME = ChatPrompt.builder()
- *         .message("<gray>Type the new name, or <white>cancel<gray>:")
- *         .validator(text -> text.length() > 32 ? "<red>The name is too long!" : null)
+ *         .message(Tags.GRAY + "Type the new name, or " + Tags.WHITE + "cancel" + Tags.GRAY + ":")
+ *         .validator(text -> text.length() > 32 ? Tags.RED + "The name is too long!" : null)
  *         .build();
  *
  * AtlantisUI.close(player);
@@ -419,7 +420,7 @@ public final class ChatPrompt {
                 .then(Commands.literal("cancel").executes(context -> {
                     var player = context.getSource().getPlayer();
                     if (player == null || !ChatPrompt.cancel(player.getUUID())) {
-                        MessageUtils.send("<red>No prompt waits for your answer!", context.getSource());
+                        MessageUtils.send(Tags.RED + "No prompt waits for your answer!", context.getSource());
                         return 0;
                     }
                     return 1;
@@ -548,14 +549,14 @@ public final class ChatPrompt {
         var text = StringArgumentType.getString(context, TEXT);
         var pending = player == null ? null : PENDING.get(player.getUUID());
         if (pending == null) {
-            MessageUtils.send("<red>No prompt waits for your answer!", context.getSource());
+            MessageUtils.send(Tags.RED + "No prompt waits for your answer!", context.getSource());
             return 0;
         }
 
         if (append) {
             pending.append(text);
             pending.extend();
-            MessageUtils.send("<gray>Added the part. Type the next part, or the last part in chat.", context.getSource());
+            MessageUtils.send(Tags.GRAY + "Added the part. Type the next part, or the last part in chat.", context.getSource());
             return 1;
         }
 
@@ -628,16 +629,16 @@ public final class ChatPrompt {
      */
     public static final class Builder {
 
-        private Object message = "<gray>Type your answer in chat, or <white>cancel<gray>:";
+        private Object message = Tags.GRAY + "Type your answer in chat, or " + Tags.WHITE + "cancel" + Tags.GRAY + ":";
         private Function<String, @Nullable Object> validator = text -> null;
         private String cancelWord = "cancel";
         private @Nullable Duration timeout = Duration.ofMinutes(5);
-        private @Nullable Object cancelledMessage = "<gray>Cancelled.";
-        private @Nullable Object timedOutMessage = "<red>The time to answer ran out!";
-        private Object emptyMessage = "<red>The answer cannot be empty!";
+        private @Nullable Object cancelledMessage = Tags.GRAY + "Cancelled.";
+        private @Nullable Object timedOutMessage = Tags.RED + "The time to answer ran out!";
+        private Object emptyMessage = Tags.RED + "The answer cannot be empty!";
         private boolean keepWhiteSpace;
         private boolean endsOnReload;
-        private @Nullable Object reloadedMessage = "<gray>The configs were read again, so the prompt ended.";
+        private @Nullable Object reloadedMessage = Tags.GRAY + "The configs were read again, so the prompt ended.";
 
         /**
          * Creates a builder with the defaults.

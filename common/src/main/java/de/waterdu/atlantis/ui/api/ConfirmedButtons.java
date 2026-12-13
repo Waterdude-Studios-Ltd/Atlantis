@@ -1,6 +1,7 @@
 package de.waterdu.atlantis.ui.api;
 
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import de.waterdu.atlantis.util.text.Tags;
 import org.jspecify.annotations.Nullable;
 
 import java.util.function.Consumer;
@@ -15,15 +16,15 @@ public final class ConfirmedButtons {
     /**
      * The lore line that {@link #confirmed(Button.Builder, Consumer)} adds.
      */
-    public static final String CLICK_TWICE = "<dark_gray>Click twice to confirm";
+    public static final String CLICK_TWICE = Tags.DARK_GRAY + "Click twice to confirm";
     /**
      * The name that {@link #confirmed(Button.Builder, Consumer)} shows while the button waits for the second click.
      */
-    public static final String CLICK_AGAIN = "<red>Click again to confirm";
+    public static final String CLICK_AGAIN = Tags.RED + "Click again to confirm";
     /**
      * The lore line that {@link #shiftConfirmed(Button.Builder, Consumer)} adds.
      */
-    public static final String SHIFT_CLICK = "<dark_gray>Shift click to confirm";
+    public static final String SHIFT_CLICK = Tags.DARK_GRAY + "Shift click to confirm";
 
     private ConfirmedButtons() {
         ExceptionUtils.throwCannotInstantiateClassException();
