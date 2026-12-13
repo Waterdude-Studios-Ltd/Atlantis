@@ -267,8 +267,17 @@ constant of `Tags` (`de.waterdu.atlantis.util.text.Tags`, Atlantis 9.4.0 and lat
 - Delete the mod's own copy of `ChatFormatting`, such as AquaGyms' `helper/ChatFormatting`.
 - Rename the placeholders of the old mod to descriptive names between two `%` (see
   [Text](TINE_STYLE_GUIDE.md#7-text)): AquaGyms' `%p`, `%l` and `%g`, and the `@p`, `@l` and `@g` of its reward
-  commands, became names such as `%player%`, `%leader%` and `%gym%`. Change the defaults and the docs; old files need
+  commands, became names such as `%player%`, `%leader%` and `%venue%`. Change the defaults and the docs; old files need
   no alias.
+- Rename the numbered arguments of the lang texts too, because Atlantis 9.4.0 fills only names: `"%1's %2 Team"`
+  becomes `"%player%'s %facility% Team"`, and its call `Config.format("viewTeamTitle", name, facility)` becomes
+  `Config.format("viewTeamTitle", Placeholders.PLAYER.with(name), Placeholders.FACILITY.with(facility))`.
+  - First list the meanings: one name for each value in the whole Tine, declared once as a `Placeholder` constant.
+    Reuse the names that the Tine already has.
+  - Change each text and its calls together. A text keyed by a variable, such as `venue.kind().promotedKey()`, gets
+    the same names in each text that the key can pick.
+  - The compiler finds each call: a plain value in place of a `Placeholder.Value` does not compile.
+  - Add `assertThat(TineTesting.oldPlaceholders(Messages.class)).isEmpty();` to the tests, so no `%1` or `%p` stays.
 
 ### Helpers that Atlantis has
 
@@ -653,7 +662,7 @@ public Text formattedName() {
 | A `HashSet` of objects without `equals` | Two equal draws give one prize. | prizes to give |
 | A copy of a helper that Atlantis has | It has its own bugs. | ordinals gave `11st`; durations gave `0 minutes ` with a space at the end; the CSV log did not escape commas; on an offline-mode server, `@p` in a reward command became the selector `@a` for a player named `@a` |
 | Defaults that name Pixelmon items | The item is air on Cobblemon. | the default item of a category was `pixelmon:poke_ball` |
-| Lang text and its arguments | A wrong argument or key shows wrong text or nothing. | `%22` for argument 2, two arguments in the wrong order, a key with no field |
+| Lang text and its arguments | A wrong argument or key shows wrong text or nothing. | `%22` for argument 2, two arguments in the wrong order, a key with no field. Named placeholders (`%player%`) remove the first two. |
 
 ### Battle flow
 

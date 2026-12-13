@@ -391,7 +391,9 @@ Atlantis reads and writes configs and data with Gson, with `FieldNamingPolicy.LO
 ### Lang classes
 
 A lang class has `@FileBackedObject(i18n = true)`. Each `String` field is a message, and the name of the field is the
-key: `Config.format("permanentNpcNoQueue")`. The case of the key does not matter.
+key: `Config.format("permanentNpcNoQueue")`. The case of the key does not matter. A message with placeholders gets
+their values by name: `Config.format("playerNotOnline", Placeholders.PLAYER.with(name))` (see
+[Text](#7-text)).
 
 Keep the fields of a lang class `public`. `Config.remapLang()` reads them with `Field.get`, and does not make them
 accessible.
@@ -1056,17 +1058,41 @@ error in a constant does not compile, and a typing error in a literal shows as t
   ```
 - **Text that players see comes from the lang file:** messages, page titles, lore, and the texts of confirmed buttons.
   Do not make a sentence from parts in code, such as a possessive. Put the full sentence in one lang text with
-  placeholders: AquaGyms' `viewTeamTitle` is `"%1's %2 Team"`. Editor pages for admins are the one exception (see
-  [Editors](#editors)).
+  placeholders: AquaGyms' `viewTeamTitle` is `"%player%'s %facility% Team"`. Editor pages for admins are the one
+  exception (see [Editors](#editors)).
 - **Placeholders have names.** A placeholder that the Tine defines, in a lang text, a broadcast or a command from a
   config, is a descriptive name in lower case between two `%` characters, with `_` between words: `%player%`,
-  `%gym%`, `%leader_name%`. Never write a single `%` with one letter, such as `%p`, or a sign of your own, such as
-  `@p`.
+  `%gym%`, `%leader_name%`. Never write a numbered argument, such as `%1`, a single `%` with one letter, such as `%p`,
+  or a sign of your own, such as `@p`. Since 9.4.0 Atlantis does not fill `%1`: it stays text.
   - Use one name for each meaning in the whole Tine: the player is `%player%` in every text and command.
-  - Declare each name once, as a constant, and fill it through that constant.
+  - Declare each name once, as a `de.waterdu.atlantis.util.text.Placeholder` constant, in one class of the Tine.
+    `Placeholder.of(name)` refuses a name that is not lower case letters, digits and `_`. Atlantis' own names are
+    `Command.PLAYER`, `X`, `Y`, `Z` and `DIMENSION`; use `Command.PLAYER` for the player.
+    ```java
+    public static final Placeholder PLAYER = Command.PLAYER;
+    public static final Placeholder FACILITY = Placeholder.of("facility");
+    ```
+  - Fill a lang text with `with(value)` on the constant. Each entry point takes the values in any order:
+    `CONFIG.format`, `formatPositive`, `formatNeutral`, `formatNegative`, `Message.get`, `Text.format`,
+    `TextUtils.format` and the `Layout` methods.
+    ```java
+    // public String viewTeamTitle = "%player%'s %facility% Team";
+    Config.format("viewTeamTitle", Placeholders.PLAYER.with(name), Placeholders.FACILITY.with(parent.facilityName()));
+    ```
+  - A value goes in as it is, in one pass: a `Text` as its raw text with its tags, so a formatted lang text can be a
+    value; a Minecraft `Component` as its plain text; `null` as `null`. A placeholder in a value is not filled. Escape
+    the text of players with `TextUtils.escape` first.
+  - A placeholder that gets no value stays in the text, so a placeholder of a placeholder mod still works. A value
+    whose name the text does not have changes nothing, and Atlantis logs it at the debug level: the owner can remove
+    a placeholder from a text.
+  - A call whose key is a variable, such as `venue.kind().promotedKey()`, passes the same values to each text that it
+    can pick, so those texts use the same names.
   - Fill a command from a config with `de.waterdu.atlantis.util.server.Command` (see [Commands](#9-commands)):
-    `placeholder(key, value)` fills `%key%`, `player(...)` fills `%player%`, and `position(...)` fills `%x%`, `%y%`,
-    `%z%` and `%dimension%`.
+    `placeholders(values...)` fills the names of the Tine, `player(...)` fills `%player%`, `position(...)` fills
+    `%x%`, `%y%`, `%z%` and `%dimension%`, and `extraPlayer(placeholder, player)` fills a name with the name of a
+    player.
+  - Check the defaults in a unit test: `assertThat(TineTesting.oldPlaceholders(Messages.class)).isEmpty();` finds
+    `%1` and `%p`, and `TineTesting.placeholders(Messages.class)` lists the names of each text.
   - When a name changes, change it in the defaults and the docs. Old files need no alias.
 - Set the name and lore of an item with `ItemUtils.setDisplayName` and `ItemUtils.setDisplayLore`.
 - For ordinals, use `TextUtils.ordinal(n)` (`1st`, `11th`), or `TextUtils.ordinalSuffix(n)` as a lang key. For a
@@ -1224,9 +1250,9 @@ final class LeaderCommands extends CommandGroup {
   it reads the selectors, so a player named `@a` stays a name. Do not fill a command with `replace(...)` yourself.
   AquaGyms' `RewardCommand.run(...)`:
   ```java
-  var context = Command.of(RewardCommand.toAtlantis(this.command)).prepareContext().player(player.name());
-  if (venueName != null) {
-      context.placeholder("gym", venueName);
+  var context = Command.of(this.command).prepareContext().player(player.name());
+  if (facilityName != null) {
+      context.placeholders(Placeholders.FACILITY.with(facilityName));
   }
   context.execute();
   ```
@@ -1630,6 +1656,8 @@ and `names(page, player)` gives the plain names of `TineTesting.buttons(page, pl
 | `TineTesting.put(instance)` | adds data (`Data`) to its config, or replaces a config such as the settings or the lang class; the lang text follows. Returns the instance. |
 | `TineTesting.playerData(player, data)` | gives the data the UUID and the name of the test player and puts it, so `CONFIG.loadedData(Player.class, uuid)` gives it |
 | `TineTesting.clearConfigs()` | removes the configs of `configs(...)`; call it after each test |
+| `TineTesting.placeholders(langClass)` | the names of the placeholders of each text of a lang class, by field name, such as `{viewTeamTitle=[player, facility], ...}`. A text without placeholders has an empty set. Needs no `bootstrap()`. |
+| `TineTesting.oldPlaceholders(langClass)` | the numbered (`%1`) and single-letter (`%p`) placeholders of each text that has one, by field name; empty when every text uses names. Needs no `bootstrap()`. |
 
 **Pages that read the configs of the Tine.** Register the configs in `@BeforeEach`, put the data of the test, and
 build the page:
@@ -1757,8 +1785,9 @@ server only. A dev client joins at start with `--quickPlayMultiplayer 127.0.0.1:
 - [ ] Text uses MiniMessage tags. Code writes each tag with a constant of `Tags`, never as a literal; only the
   defaults of lang and config fields, assertions and test data keep tags as text. Text from players goes through
   `TextUtils.escape`.
-- [ ] Placeholders are descriptive names between two `%`, such as `%player%`, never `%p` or `@p`. Each meaning has one
-  name in the whole Tine, declared once as a constant.
+- [ ] Placeholders are descriptive names between two `%`, such as `%player%`, never `%1`, `%p` or `@p`, in lang texts
+  too. Each meaning has one name in the whole Tine, declared once as a `Placeholder` constant, and each call fills it
+  with `CONSTANT.with(value)`. A test asserts `TineTesting.oldPlaceholders(Messages.class)` is empty.
 - [ ] Stored `Text` is never changed in place. Text that players see comes from the lang file, except on editor pages
   for admins.
 - [ ] Each click checks the live state, and a refused click says why. A button and its click use one rule. No action
