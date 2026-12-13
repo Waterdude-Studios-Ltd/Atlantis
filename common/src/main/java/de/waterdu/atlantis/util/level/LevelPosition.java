@@ -19,7 +19,6 @@ import org.jspecify.annotations.Nullable;
 
 import java.lang.reflect.Type;
 import java.util.Objects;
-import java.util.Optional;
 
 /**
  * Holds a {@link LocalPosition} together with the level that it is in.
@@ -215,21 +214,12 @@ public class LevelPosition {
     }
 
     /**
-     * Teleports the entity to this position if it is present.
-     *
-     * @param entity the entity to teleport
-     */
-    public void teleport(Optional<? extends Entity> entity) {
-        entity.ifPresent(this::teleport);
-    }
-
-    /**
      * Teleports the entity to this position and rotation in the level. Does nothing when the entity is null or the
      * level is not loaded.
      *
      * @param entity the entity to teleport
      */
-    public void teleport(Entity entity) {
+    public void teleport(@Nullable Entity entity) {
         this.position.teleport(entity, this.level);
     }
 
