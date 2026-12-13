@@ -99,14 +99,14 @@ val universalJar = tasks.register<UniversalJar>("universalJar") {
 publishing {
     publications.create<MavenPublication>("universal") {
         groupId = modProperty("group").get() + ".atlantis"
-        artifactId = "atlantis-universal"
+        artifactId = modProperty("id").get()
         version = modVersion.get() + "+" + publishMinecraft
         artifact(universalJar.flatMap { it.archiveFile }) {
             builtBy(universalJar)
             extension = "jar"
         }
         pom {
-            name = modProperty("name").map { "$it (atlantis-universal)" }
+            name = modProperty("name")
             description = modProperty("description")
             url = modProperty("homepage")
             licenses {
@@ -133,7 +133,7 @@ tasks.matching { it.name.endsWith("ToStagingRepository") }.configureEach {
 
 val uploadMaven = tasks.register<UploadMaven>("uploadMaven") {
     group = "publishing"
-    description = "Uploads the staged Atlantis, loader, universal and Tine Gradle plugin artifacts to the Waterdude maven over SFTP."
+    description = "Uploads the staged Atlantis (universal jar), loader and Tine Gradle plugin artifacts to the Waterdude maven over SFTP."
     dependsOn(cleanMavenStaging, stageTineGradle, "publishUniversalPublicationToStagingRepository")
     mustRunAfter(generateUpdateJson)
     listOf("common", "fabric", "neoforge").forEach { dependsOn(":$it:$publishMinecraft:publishAllPublicationsToStagingRepository") }

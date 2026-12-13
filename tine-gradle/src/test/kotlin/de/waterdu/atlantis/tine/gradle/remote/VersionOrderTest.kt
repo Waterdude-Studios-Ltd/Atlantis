@@ -53,4 +53,17 @@ class VersionOrderTest {
         assertEquals("9.2.0+1.21.1", VersionOrder.highest(listOf("9.1.2+1.21.1", "9.2.0+1.21.1", "9.0.0+1.21.1", "9.2.0-SNAPSHOT+1.21.1")))
         assertNull(VersionOrder.highest(emptyList()))
     }
+
+    /**
+     * Checks that the universal jar, published as `de.waterdu.atlantis:atlantis` from 9.4.0, is the latest version
+     * and the latest release next to the legacy 5.x versions of that artifact.
+     */
+    @Test
+    fun theUniversalJarIsAboveTheLegacyVersions() {
+        val versions = listOf("5.5.12", "5.5.13", "5.5.13b", "5.5.14", "5.5.19", "5.6.0", "9.4.0+1.21.1")
+
+        assertEquals("9.4.0+1.21.1", VersionOrder.highest(versions))
+        assertEquals("9.4.0+1.21.1", VersionOrder.highest(versions.filter(VersionOrder::isRelease)))
+        assertEquals("5.6.0", VersionOrder.highest(versions.filter { VersionOrder.compare(it, "9") < 0 }))
+    }
 }

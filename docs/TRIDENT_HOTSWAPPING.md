@@ -83,7 +83,7 @@ Atlantis has three server jars. Put one of them in `mods/`, never two:
 | `atlantis-fabric-<version>+<mc>.jar` | Fabric |
 
 The universal jar holds the two loader jars, and each loader loads only its own. Its agent classes are in
-`META-INF/versions/`, and the JVM finds them there.
+`META-INF/versions/`, and the JVM finds them there. On the Waterdude maven it is `de.waterdu.atlantis:atlantis`.
 
 **Fabric server:**
 
