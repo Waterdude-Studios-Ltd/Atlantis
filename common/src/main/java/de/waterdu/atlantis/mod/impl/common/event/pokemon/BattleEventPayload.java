@@ -122,20 +122,6 @@ public abstract class BattleEventPayload extends PokemonModEventPayload {
         private final @Nullable UUID cause;
 
         /**
-         * Creates the payload for a battle that has ended, with {@link BattleEndReason#OTHER} and no cause.
-         *
-         * @param source the event of the Pokémon mod that this payload wraps
-         * @param battle the battle that has ended
-         * @param results the result of each participant
-         * @deprecated give the reason with
-         *     {@link #End(Object, UBattle, Map, BattleEndReason, UUID)}
-         */
-        @Deprecated
-        public End(Object source, UBattle<?> battle, Map<UBattleParticipant<?>, UBattleResult<?>> results) {
-            this(source, battle, results, BattleEndReason.OTHER, null);
-        }
-
-        /**
          * Creates the payload for a battle that has ended.
          *
          * @param source the event of the Pokémon mod that this payload wraps
