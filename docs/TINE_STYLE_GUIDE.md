@@ -913,39 +913,86 @@ Build a command with sub-commands as a Brigadier tree: extend
 `de.waterdu.atlantis.util.server.command.TineCommand`. Brigadier then parses, suggests and checks permissions for each
 node, and each handler is a short sequence of lookups.
 
-```java
-public final class GymsCommand extends TineCommand {
+AquaGyms' root command adds the common sub-commands and a group for each part of the tree:
 
-    private static final CommandArgument<Gym> GYM = CommandArgument.named("gym", Gyms::all, Gym::name,
-            input -> Messages.negative("gymDoesntExist", input));
-    private static final CommandArgument<CompletableFuture<Player>> PLAYER = CommandArgument.playerData("player",
-            AquaGyms.CONFIG, Player.class, input -> Messages.negative("notOnline", input));
+```java
+public final class AquaGymsCommand extends TineCommand {
+
+    static final String ADMIN_RELOAD = "aquagyms.admin.reload";
 
     @Override
     public String name() {
-        return AquaGyms.CONFIG.orElse(Settings.class, new Settings()).command();
+        return CommandGroup.settings().playerCommand().name();
     }
 
     @Override
     protected void build(LiteralArgumentBuilder<CommandSourceStack> root) {
+        root.executes(this.runAsPlayer(this::open));
         root.then(this.helpCommand());
         root.then(this.aboutCommand("about"));
-        root.then(this.reloadCommand("aquagyms.admin.reload", PermissionDefault.GAMEMASTER));
-        root.then(literal("leader")
-                .requires(this.requires("aquagyms.admin.leader", PermissionDefault.GAMEMASTER))
-                .then(literal("add").then(GYM.node().then(PLAYER.node().executes(this.run(context -> {
-                    var gym = GYM.get(context);
-                    this.later(context, PLAYER.get(context), target -> {
-                        if (!gym.addLeader(target)) {
-                            throw CommandFailure.of(Messages.negative("alreadyGymLeader", target.name(), gym.name()));
-                        }
+        root.then(this.reloadCommand(ADMIN_RELOAD, PermissionDefault.GAMEMASTER));
+        this.addGroups(
+                root,
+                new BadgeCommands(this),
+                new LeaderCommands(this),
+                new TeamCommands(this)
+        );
+    }
+}
+```
 
-                        this.reply(context, Messages.positive("addGymLeader", target.name(), gym.name()));
-                    });
-                }))))));
-        root.then(literal("editor")
-                .requires(this.requires("aquagyms.admin.editor", PermissionDefault.GAMEMASTER))
-                .executes(this.runAsPlayer((context, player) -> new StartUI().open(player))));
+`CommandGroup.settings()` reads the settings with `CONFIG.orElse`. A group builds its part of the tree.
+`Arguments.venues(...)` adds the branches `gym <gym> <difficulty>` and `elitefour <elite_four> <stage> <difficulty>`:
+
+```java
+final class LeaderCommands extends CommandGroup {
+
+    static final String ADD_GYM = "aquagyms.admin.addgymleader";
+    static final String ADD_ELITE_FOUR = "aquagyms.admin.adde4leader";
+    static final String REMOVE_GYM = "aquagyms.admin.removegymleader";
+    static final String REMOVE_ELITE_FOUR = "aquagyms.admin.removee4leader";
+    static final String CLEAR = "aquagyms.admin.removeallleaderships";
+
+    LeaderCommands(AquaGymsCommand command) {
+        super(command);
+    }
+
+    @Override
+    protected void build(LiteralArgumentBuilder<CommandSourceStack> root) {
+        var addGym = this.requires(ADD_GYM, PermissionDefault.GAMEMASTER);
+        var addEliteFour = this.requires(ADD_ELITE_FOUR, PermissionDefault.GAMEMASTER);
+        var removeGym = this.requires(REMOVE_GYM, PermissionDefault.GAMEMASTER);
+        var removeEliteFour = this.requires(REMOVE_ELITE_FOUR, PermissionDefault.GAMEMASTER);
+        var clear = this.requires(CLEAR, PermissionDefault.GAMEMASTER);
+
+        var add = literal("add").requires(addGym.or(addEliteFour));
+        Arguments.venues(add, addGym, addEliteFour, (difficulty, lookup) -> difficulty
+                .then(Arguments.PLAYER.node().executes(this.run(context -> this.add(context, lookup))))
+        );
+
+        var remove = literal("remove").requires(removeGym.or(removeEliteFour));
+        Arguments.venues(remove, removeGym, removeEliteFour, (difficulty, lookup) -> {
+            var leader = Arguments.leader(lookup);
+            difficulty.then(leader.node().executes(this.run(context -> this.remove(context, lookup, leader))));
+        });
+
+        root.then(literal("leader")
+                .requires(addGym.or(addEliteFour).or(removeGym).or(removeEliteFour).or(clear))
+                .then(add)
+                .then(remove)
+                .then(literal("clear").requires(clear).then(Arguments.PLAYER.node().executes(this.run(this::clear))))
+        );
+    }
+
+    private void add(CommandContext<CommandSourceStack> context, Arguments.VenueLookup lookup) throws CommandSyntaxException {
+        var data = lookup.data(context);
+        var venue = data.venue();
+        this.later(context, Arguments.PLAYER.get(context), target -> {
+            if (!data.addLeader(target)) {
+                throw CommandFailure.of(Config.negative(venue.kind().isEliteFour() ? "alreadyE4Leader" : "alreadyGymLeader", target.name(), venue.facility().name()));
+            }
+            this.reply(context, LeaderCommands.added(target.name(), venue));
+        });
     }
 }
 ```
@@ -972,10 +1019,26 @@ public final class GymsCommand extends TineCommand {
 | `integer(name, min, max)`, `bool(name)`, `word(name)`, `text(name)` | the Brigadier types. `text` takes the rest of the input. |
 | `player(name, notFound)` | an online player, by name |
 | `playerData(name, CONFIG, Player.class, notFound)` | a future of the player data of a player who can be offline, by name or UUID. Continue with `later`. |
-| `named(name, values, notFound)`, `named(name, values, nameOf, notFound)` | one of a list of named values, such as gyms or difficulties. The sender types the name as plain text, without case, with `_` for spaces. |
+| `named(name, values, notFound)`, `named(name, values, nameOf, notFound)` | one of a list of named values, such as gyms or difficulties. The sender types the key as plain text, without case, with `_` for spaces. |
 
 - **Throw `CommandFailure.of(message)` to stop a handler** with a lang message. Do not nest `if` blocks for each
-  check.
+  check. Each lookup that can give nothing, such as the data of a difficulty or a player whose data is not in memory,
+  ends with a lang `CommandFailure`, never with an exception.
+- **Arguments name things by their ID** (see [The shape of the data](#the-shape-of-the-data)). Give `named(...)` a map
+  from the ID to the thing, and show the display name in replies. When two kinds can have the same ID, such as a gym
+  and an Elite Four, put a literal before each: `leader add gym <gym> ...` and `leader add elitefour <elite_four> ...`.
+- **An action has one path.** A command and a page that do the same action call the same method, with the same
+  checks, events and save: AquaGyms' `leader add` and the editor both call `GymData.addLeader(...)`.
+- **Run a command from a config through `de.waterdu.atlantis.util.server.Command`.** It fills the placeholders after
+  it reads the selectors, so a player named `@a` stays a name. Do not fill a command with `replace(...)` yourself.
+  AquaGyms' `RewardCommand.run(...)`:
+  ```java
+  var context = Command.of(RewardCommand.toAtlantis(this.command)).prepareContext().player(player.name());
+  if (venueName != null) {
+      context.placeholder("g", venueName);
+  }
+  context.execute();
+  ```
 - **Messages get escaped input.** The `notFound` functions get the typed text through `TextUtils.escape`. Escape other
   typed text, such as `text(...)` values, before you show it. `ARG.typed(context)` gives the escaped typed text.
 - **Do not make a node from typed text.** Each sub-command has its own literal and its own constant node.
