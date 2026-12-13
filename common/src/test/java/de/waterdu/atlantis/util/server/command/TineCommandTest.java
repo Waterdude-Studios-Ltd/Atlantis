@@ -1,0 +1,180 @@
+package de.waterdu.atlantis.util.server.command;
+
+import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import de.waterdu.atlantis.permission.PermissionDefault;
+import de.waterdu.atlantis.test.AtlantisTestEnvironment;
+import de.waterdu.atlantis.test.MinecraftBootstrapped;
+import de.waterdu.atlantis.util.server.CommandRegistry;
+import net.minecraft.commands.CommandSource;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.phys.Vec2;
+import net.minecraft.world.phys.Vec3;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * Tests the permission filter, the names and the failures of {@link TineCommand}.
+ */
+@MinecraftBootstrapped
+@ExtendWith(AtlantisTestEnvironment.class)
+class TineCommandTest {
+
+    /**
+     * Checks that a node that needs a permission is hidden from a source without it, and visible to a source with it.
+     * The usage of Brigadier filters the nodes as the command tree that the client gets does.
+     */
+    @Test
+    void aNodeThatNeedsAPermissionIsHiddenFromSourcesWithoutIt() {
+        var command = new TestCommand(new ArrayList<>());
+        var dispatcher = TineCommandTest.registered(command);
+        var player = TineCommandTest.source(0, new ArrayList<>());
+        var admin = TineCommandTest.source(2, new ArrayList<>());
+        var root = dispatcher.getRoot().getChild(command.name());
+
+        assertThat(root.getChild("open").canUse(player)).isFalse();
+        assertThat(root.getChild("open").canUse(admin)).isTrue();
+        assertThat(dispatcher.getSmartUsage(root, player).values()).containsExactlyInAnyOrder("info", "self");
+        assertThat(dispatcher.getSmartUsage(root, admin).values()).containsExactlyInAnyOrder("info", "open", "self");
+        assertThat(command.permissions()).containsEntry("atlantis_test.command.open", PermissionDefault.GAMEMASTER);
+    }
+
+    /**
+     * Checks that the command is registered under its name and each alias.
+     */
+    @Test
+    void theCommandIsRegisteredUnderEachName() {
+        var command = new TestCommand(new ArrayList<>());
+        var dispatcher = TineCommandTest.registered(command);
+
+        assertThat(dispatcher.getRoot().getChild(command.name())).isNotNull();
+        assertThat(dispatcher.getRoot().getChild(command.name() + "_alias")).isNotNull();
+    }
+
+    /**
+     * Checks that a {@link CommandFailure} sends its message to the source and gives {@code 0}, and that a node that
+     * only players can use sends the message for other sources.
+     *
+     * @throws CommandSyntaxException if the command cannot be parsed
+     */
+    @Test
+    void aFailureRepliesWithItsMessage() throws CommandSyntaxException {
+        var command = new TestCommand(new ArrayList<>());
+        var dispatcher = TineCommandTest.registered(command);
+        var messages = new ArrayList<String>();
+        var admin = TineCommandTest.source(2, messages);
+
+        assertThat(dispatcher.execute(command.name() + " open", admin)).isZero();
+        assertThat(dispatcher.execute(command.name() + " info", admin)).isEqualTo(1);
+        assertThat(dispatcher.execute(command.name() + " self", admin)).isZero();
+
+        assertThat(messages).containsExactly("Closed", "Info", "Only players can use this command!");
+        assertThatThrownBy(() -> dispatcher.execute(command.name() + " open", TineCommandTest.source(0, messages))).isInstanceOf(CommandSyntaxException.class);
+    }
+
+    /**
+     * Registers the command and builds a dispatcher with it.
+     *
+     * @param command the command
+     * @return the dispatcher
+     */
+    private static CommandDispatcher<CommandSourceStack> registered(TineCommand command) {
+        command.register();
+        var dispatcher = new CommandDispatcher<CommandSourceStack>();
+        CommandRegistry.registerAll(dispatcher);
+        return dispatcher;
+    }
+
+    /**
+     * Makes a source that is not a player.
+     *
+     * @param level the permission level of the source
+     * @param messages gets the plain text of each message that the source gets
+     * @return the source
+     */
+    private static CommandSourceStack source(int level, List<String> messages) {
+        var output = new CommandSource() {
+
+            @Override
+            public void sendSystemMessage(Component component) {
+                messages.add(component.getString());
+            }
+
+            @Override
+            public boolean acceptsSuccess() {
+                return true;
+            }
+
+            @Override
+            public boolean acceptsFailure() {
+                return true;
+            }
+
+            @Override
+            public boolean shouldInformAdmins() {
+                return false;
+            }
+        };
+        return new CommandSourceStack(output, Vec3.ZERO, Vec2.ZERO, null, level, "test", Component.literal("test"), null, null);
+    }
+
+    /**
+     * Is a command with a node for admins, a node for everyone and a node for players.
+     */
+    private static final class TestCommand extends TineCommand {
+
+        private final String name = "atlantis_test_" + UUID.randomUUID().toString().substring(0, 8);
+        private final List<String> log;
+
+        /**
+         * Creates the command.
+         *
+         * @param log gets an entry for each run
+         */
+        private TestCommand(List<String> log) {
+            this.log = log;
+        }
+
+        /**
+         * @return a random name
+         */
+        @Override
+        public String name() {
+            return this.name;
+        }
+
+        /**
+         * @return one alias
+         */
+        @Override
+        public List<String> aliases() {
+            return List.of(this.name + "_alias");
+        }
+
+        /**
+         * Adds {@code open}, which needs a permission and always fails, {@code info}, and {@code self}, which only
+         * players can use.
+         *
+         * @param root the root node
+         */
+        @Override
+        protected void build(LiteralArgumentBuilder<CommandSourceStack> root) {
+            root.then(literal("open")
+                    .requires(this.requires("atlantis_test.command.open", PermissionDefault.GAMEMASTER))
+                    .executes(this.run(context -> {
+                        throw CommandFailure.of("<red>Closed");
+                    })));
+            root.then(literal("info").executes(this.run(context -> this.reply(context, "<gray>Info"))));
+            root.then(literal("self").executes(this.runAsPlayer((context, player) -> this.log.add(player.getScoreboardName()))));
+        }
+    }
+}
