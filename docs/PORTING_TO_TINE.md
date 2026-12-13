@@ -3,7 +3,7 @@
 This guide is for turning an old Forge (1.16–1.20) Atlantis mod, usually one built on Pixelmon, into a **Tine**: a
 single loader-agnostic jar that Atlantis loads on Minecraft 1.21.1 under NeoForge or Fabric, with Pixelmon or
 Cobblemon. AquaGyms was the first mod ported this way, and its port is used as the worked example throughout (see
-[Worked example](#13-worked-example-aquagyms)).
+[Worked example](#14-worked-example-aquagyms)).
 
 This guide tells you how to move old code. The [Tine style guide](TINE_STYLE_GUIDE.md) gives the rules that the code
 must obey when you are done: read it before you start. Firstly, read the [`tine-example`](../../tine-example) README
@@ -22,9 +22,10 @@ for the basics of a Tine project.
 9. [Java cleanup](#9-java-cleanup)
 10. [Mixins](#10-mixins)
 11. [Bugs that a port carries](#11-bugs-that-a-port-carries)
-12. [Testing](#12-testing)
-13. [Worked example: AquaGyms](#13-worked-example-aquagyms)
-14. [Porting checklist](#14-porting-checklist)
+12. [Redesign during a port](#12-redesign-during-a-port)
+13. [Testing](#13-testing)
+14. [Worked example: AquaGyms](#14-worked-example-aquagyms)
+15. [Porting checklist](#15-porting-checklist)
 
 ## 1. Is a Tine the right fit?
 
@@ -571,24 +572,6 @@ Change classes that only hold values that do not change into records (see [Recor
 - AquaGyms changed 18 classes, among them `Badge`, `LastFought`, `Challenge`, `QueueData`, `SpeciesAG` and six event
   payloads.
 
-### Config data
-
-Old mods store data in a shape that grew over the years. Simplify it to the
-[shape that the style guide gives](TINE_STYLE_GUIDE.md#the-shape-of-the-data). Old files then do not load, so first
-make sure that the owner of the mod accepts this, or write a migration.
-
-AquaGyms did these changes:
-
-| Before | After |
-|---|---|
-| `int` indexes of categories and difficulties next to their UUIDs, and code that converted them at start | a `String` ID that the admin chooses |
-| gym data IDs such as `<gym>-<index of the difficulty>#G` | the UUID of the gym data |
-| 2 rule sets, 8 command lists and 12 counters in `GymData`, one of each for player leaders and NPC leaders | two `Versus` objects with rules, commands and `BattleStats` |
-| `GymDataE4` and `GymDataChampion` with the same fields | one `EliteFourStage` with an `ordinal`: 0 to 3 for the members, 4 for the champion |
-| badges as strings with `\n` between the values, parsed on each check | a list of `Badge` records, each with a `BadgeSnapshot` |
-| 10 lists of decorations and a `switch` on a page number | `Menus`: a `MenuLayout` for each `Menu` constant, a `ButtonStyle` for each `MenuButton` constant |
-| `GymDataChampion.crownedAt`, which no code read | removed |
-
 ### Code style
 
 Format the code to the [code style](TINE_STYLE_GUIDE.md#code-style). AquaGyms did each rule in a separate commit.
@@ -700,17 +683,80 @@ refunds it (see [§12](#12-redesign-during-a-port)).
 | A reflective name in an editor | A rename of the field breaks the editor without a compile error. | each `getDeclaredField("...")` had to be checked after the acronym renames |
 | A save followed at once by a read of the same file | Both run on other threads, so the read can bring back the old value. | text edits in the editor |
 
-## 12. Testing
+## 12. Redesign during a port
+
+Some bugs of [§11](#11-bugs-that-a-port-carries) have no local fix, because they come from the shape of the data or of
+a flow. Redesign those parts during the port, while the code is open anyway. Simplify the data to the
+[shape that the style guide gives](TINE_STYLE_GUIDE.md#the-shape-of-the-data). Old files then do not load, so first
+make sure that the owner of the mod accepts this, or write a migration. The owner of AquaGyms accepted no migration.
+
+### The order
+
+AquaGyms did the rework in this order:
+
+1. **Contained fixes.** Fix each bug that has a local fix, one commit each: arithmetic, conditions, lang text, copy
+   constructors, defaults.
+2. **Stable IDs, pure getters and one save path.** Replace each reference by index or by display name with an ID.
+   Make each getter a pure read. Give each data object one method that saves it, and call it once for each logical
+   change. AquaGyms' is `GymData.changed()`.
+3. **One source of truth.** Where a fact is stored twice, give it one add path and one remove path that keep both
+   sides in step. Rename classes that have the same name. AquaGyms renamed the leader `Player` to `Leader`.
+4. **Deletes and reload.** Make each delete refuse while the thing is in use, say why, and remove the references to the
+   thing in the same action. Make the code safe while a reload or a failed file hides data.
+5. **The core flow.** Rewrite the flow that the mod exists for, as phases that each run once. For AquaGyms, this was
+   the queue, the battle start and the battle end. Then have it reviewed by someone who did not write it (see
+   [Working method](#13-working-method)).
+6. **The model and the settings.** Put shared fields into a superclass, groups of fields into small classes, and
+   fields that come in pairs into one class. Split a flat config into sections. Give each thing that an admin defines
+   a `String` ID.
+7. **Missing features into Atlantis.** What the Tine needs and other Tines will need goes into Atlantis (see
+   [When a feature is missing](TINE_STYLE_GUIDE.md#when-a-feature-is-missing)). Then adopt it in the Tine.
+8. **Menus, commands and editors**, on the new model and on the new Atlantis features.
+9. **Cleanup.** Remove dead code, apply the code style, and do the
+   [review checklist](TINE_STYLE_GUIDE.md#15-review-checklist).
+
+The order matters because each step is then written once, on the final shape:
+
+- Menus, commands and editors read the model. If they come before it, they are written twice. The briefs for the
+  AquaGyms menus were written before the model changed, and when they ran, most of their names and line numbers were
+  wrong.
+- Each later step uses the IDs and the save path of step 2, and the delete rules of step 4 need to know which code
+  writes data.
+- A cleanup before the redesign removes code that the redesign deletes anyway, and a style pass on code that a later
+  step rewrites is lost.
+
+Decide the kind of ID with the owner before step 2. AquaGyms changed its references to UUIDs in step 2, and in step 6
+the owner chose `String` IDs for the things that admins name, so the references changed twice.
+
+### What AquaGyms redesigned
+
+| Before | After |
+|---|---|
+| `int` indexes of categories and difficulties next to their UUIDs, and code that converted them at start | a `String` ID that the admin chooses |
+| gym data IDs such as `<gym>-<index of the difficulty>#G` | the UUID of the gym data |
+| the fields of `Gym` and `EliteFour`, in both classes | the superclass `Facility`, and the interface `Venue` for a place where a battle happens |
+| `GymDataE4` and `GymDataChampion` with the same fields | one `EliteFourStage` with an `ordinal`: 0 to 3 for the members, 4 for the champion |
+| 2 rule sets, 8 command lists and 12 counters in `GymData`, one of each for player leaders and NPC leaders | two `Versus` objects with rules, commands and `BattleStats` |
+| the fee, cooldown, badge, NPC and battle fields in `GymData` | `Fee`, `Cooldown`, `BadgeSpec`, `NpcProfile` and `BattleOptions` |
+| badges as strings with `\n` between the values, removed when their gym was not found | a list of `Badge` records, each with a `BadgeSnapshot`; the badge of a deleted gym stays and shows as "vintage" |
+| banned items as `held@<item>` strings | `ItemBan` records with a scope |
+| one flat `Settings` class | sections such as `QueueSettings` and `GymBattleSettings`; categories and difficulties in `Catalogue`; the look of the menus in `Menus` |
+| 10 lists of decorations and a `switch` on a page number | `Menus`: a `MenuLayout` for each `Menu` constant, a `ButtonStyle` for each `MenuButton` constant |
+| durations in mixed units | the unit in the name of the field, such as `demoteAfterHours`, and one getter that converts |
+| a tick counter for the weekly leader rewards | the time of the last payout, in `Payouts` |
+| `GymDataChampion.crownedAt`, `Player.championSince` and other fields that no code read | removed |
+
+## 13. Testing
 
 Test as [Testing](TINE_STYLE_GUIDE.md#14-testing) says. A port that compiles is not a port that works: testing the
-AquaGyms port found three Atlantis bugs that only show on a real server (see [§13](#13-worked-example-aquagyms)).
+AquaGyms port found three Atlantis bugs that only show on a real server (see [§14](#14-worked-example-aquagyms)).
 
 Legacy mods have no unit tests. From Atlantis 9.4.0, a Tine has JUnit 5 in `src/test/java`, and `TineTesting` builds
 pages without a server. Write tests for the rules that the port changes or that a redesign makes pure. AquaGyms tests
 its outcome table, its ID rule, cooldowns, fees, the battle settings of each side, the join state of the player pages,
 the team slots and its command tree (`VanillaArguments`), and it builds its main editor pages.
 
-## 13. Worked example: AquaGyms
+## 14. Worked example: AquaGyms
 
 The AquaGyms port touched almost every file. The interesting parts:
 
@@ -738,7 +784,7 @@ The AquaGyms port touched almost every file. The interesting parts:
 | Text (9.3) | `ChatFormatting` and a copy of it in `helper/ChatFormatting` | MiniMessage tags; color fields hold tags |
 | Helpers | `GuiHelper`, `LevelHelper`, `ModItems`, `Position`, `RandomHelper`, `ReflectionHelper`, `CommandExecutor`, `Logger` | `Colors`, `ConfigurableLevel.getOrOverworld`, `PokemonItems`, `LocalPosition`, `RandomUtils`, `ReflectionUtils`, Atlantis `Command`, `CsvLog` |
 | Java | Lombok, explicit local types, Guava collection factories, public fields, acronyms in upper case | accessors by hand, `var`, constructors of `java.util` collections, private and `final` fields, records, `npcName`-style names |
-| Config data | see [Config data](#config-data) | |
+| Config data | see [What AquaGyms redesigned](#what-aquagyms-redesigned) | |
 | Editors | seven field pages with `getDeclaredField`, a chat listener, `PermGates` and `LastEditorUI` | the editor kit: bindings, `SettingsPage`, the kit pages, `ListPage`, `requires(...)` and `EditorHistory` |
 | State | a thread pool in a static initializer, static maps that a reload kept | `TineContext.of(ID).scheduler()`; the Unbarb ends the battles and clears the maps |
 | Tests | none | JUnit tests in `src/test/java`; pages built with `TineTesting` |
@@ -759,7 +805,7 @@ an end, `keepExperience`, `endBattles`, `CsvLog`, `TextUtils.ordinal`, `TimeUtil
 scheduler of `TineContext`, the logger prefix, `TineTesting`, `VanillaArguments`, the universal jar, and Tines in
 `mods/`.
 
-## 14. Porting checklist
+## 15. Porting checklist
 
 - [ ] Tine project builds with the right plugin version; `tine.json` is correct.
 - [ ] `@Mod` → `@Tine` + `@Tine.Barb`; no templated constants or Atlantis checker left.
@@ -771,7 +817,9 @@ scheduler of `TineContext`, the logger prefix, `TineTesting`, `VanillaArguments`
 - [ ] The admin editor uses the editor kit; no page that edits one field is left.
 - [ ] No `ChatFormatting` is left; the mod's copies of Atlantis helpers are deleted.
 - [ ] Item NBT replaced with data components.
-- [ ] Java cleanup done ([§9](#9-java-cleanup)); config data simplified, or the old shape kept on purpose.
+- [ ] Java cleanup done ([§9](#9-java-cleanup)).
+- [ ] Config data simplified ([§12](#12-redesign-during-a-port)), or the old shape kept on purpose. The owner accepts
+  that old files do not load, or a migration exists.
 - [ ] Every item of the [review checklist](TINE_STYLE_GUIDE.md#15-review-checklist) of the style guide is done.
-- [ ] Tested on Fabric + Cobblemon, NeoForge + Pixelmon and NeoForge + Cobblemon ([§12](#12-testing)).
+- [ ] Tested on Fabric + Cobblemon, NeoForge + Pixelmon and NeoForge + Cobblemon ([§13](#13-testing)).
 - [ ] The logic is reviewed for the bugs of [§11](#11-bugs-that-a-port-carries), not only the API moves.
