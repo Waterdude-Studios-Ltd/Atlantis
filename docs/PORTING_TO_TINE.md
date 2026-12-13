@@ -197,23 +197,34 @@ these first, then fix what's left by hand.
 inside `Button.builder() ... .build()` and `new Button.Builder() ... .build()` chains only.
 
 **Use the builder instead of `Button.of`.** `Button.of(name, lore, item, index)` is
-`Button.builder().name(name).lore(lore).item(item).index(index)`, and `lore(...)` splits its text at each `\n`. But
-`lore(...)` also replaces the lore, so a second `lore(...)` removes the first lines. To convert a call, give each line
-of the lore its own `.loreLines(...)` (Atlantis 9.3.2 and later), and each empty line `.blankLoreLine()`:
+`Button.builder().name(name).lore(lore).item(item).index(index)`. Give each line of the lore its own call, and pick the
+method for each line:
+
+| Method | Does | Use it for |
+|---|---|---|
+| `lore(text)` | replaces the lore with the text, split at each `\n` | the only lore of a new builder that the same chain builds or collects |
+| `loreLine(text)` | adds the text as one line | a line that can never hold a `\n`: literals, constants and numbers |
+| `loreLines(text)` | adds the text, split at each `\n` (Atlantis 9.3.2 and later) | lang text, names, other text from configs, multi-line values, and builders that a method returns |
+| `blankLoreLine()` | adds an empty line | an empty line |
 
 ```java
 buttons.collect(Button.builder()
         .name("<yellow>Display Index")
-        .loreLines("<dark_gray>Left click +1")
-        .loreLines("<dark_gray>Shift click -1")
+        .loreLine("<dark_gray>Left click +1")
+        .loreLine("<dark_gray>Shift click -1")
         .item(Blocks.YELLOW_STAINED_GLASS_PANE)
         .index(19)
         .build()
 );
 ```
 
-- `.loreLines(...)` adds to the lore and splits a `\n` in config or lang text into lines, as `Button.of` did.
-  `.loreLine(...)` adds the text as one line.
+- A second `lore(...)` removes the lines before it. AquaGyms' first conversion gave each line its own `lore(...)`, so
+  its buttons showed only their last line.
+- `Button.of` split lang text at each `\n`. `loreLines` does the same, so lang text with line breaks still shows as
+  more than one line. `loreLine` would show it as one line.
+- Give `.item(...)` the item or the block itself. `.item(new ItemStack(Blocks.STONE))` is the same as
+  `.item(Blocks.STONE)`, because the builder makes a stack of one. Keep `new ItemStack(...)` only where the other branch
+  of a conditional is already a stack.
 - Keep the arguments in their old order. A counter such as `index(i++)` then counts as before.
 - AquaGyms converted 243 calls with a script that reads the source with the JDK's parser (`com.sun.source`). It split
   the lore at literal `\n` and at `TextHelper.NEWLINE`. A regex cannot find the end of a multi-line call reliably.
@@ -610,11 +621,23 @@ cannot see the members that Lombok makes.
 | `@Getter` on `displayIndex` | `public int displayIndex()`. Name an accessor after its field, without `get`. |
 | `@Getter` on a `boolean` such as `gym` | `public boolean isGym()` |
 | `@Setter` | `public void setDisplayIndex(int displayIndex)` |
-| `@NoArgsConstructor` | `public Category() {}`. Configs and data need it. |
+| `@NoArgsConstructor` | `public Category() {}`, where the class has another constructor. Gson and Atlantis configs make objects with it, and without it the field defaults are not set. A class without another constructor needs nothing. |
+| `@AllArgsConstructor` | a constructor with every field, where code calls it |
 | `@SneakyThrows` | `ReflectionUtils.read` and `write` (see [§4](#helpers-that-atlantis-has)), or a `try`/`catch` |
 
-- Rename only the accessors that Lombok made. A method that calculates a value keeps its name. For example,
-  AquaGyms' `Category.getName()` adds the color to the name.
+- Write only the members that code calls. AquaGyms needed 202 of the getters and 39 of the setters that Lombok made.
+- An interface method that a Lombok getter implemented gets the new name too. AquaGyms' `NPCGym.getDimension()` became
+  `dimension()`.
+- A checked exception of the mod that `@SneakyThrows` hid can extend `RuntimeException`. AquaGyms'
+  `PokemonImportException` did.
+- Rename every other `getX` method to `x` too, also a method that calculates a value, such as AquaGyms'
+  `Category.name()`. Rename a method together with the methods that override it. Keep the name of a method that
+  overrides a method of Atlantis, Minecraft or Java.
+- When the new name is taken by a method that returns the same value, delete the `getX` method and call the other one.
+  AquaGyms' `Player.getUUID()` became calls to `uuid()`. Otherwise, pick another name: `TypeHelper.getName()` became
+  `displayName()`, because `Enum.name()` is final.
+- Search the strings for the old names. Atlantis finds some methods by name, such as
+  `@FileBackedObject(providerMethod = "playerStorage")`.
 - Remove `lombok.version` from `gradle.properties` and the Lombok dependencies from `build.gradle.kts`.
 
 ### `var`
@@ -628,7 +651,16 @@ for (var gate : gates) { ... }
 ```
 
 Keep the type when the initializer is `null`, uses the diamond (`List<String> names = new ArrayList<>();`), or is a
-lambda or a method reference. With `var`, these give no type or the wrong type. AquaGyms changed 1,107 declarations.
+lambda or a method reference. With `var`, these give no type or the wrong type. Keep it also where `var` gives another
+type than the declaration, because the code then compiles but behaves differently:
+
+| Declaration | Type with `var` |
+|---|---|
+| `long total = 0;` | `int` |
+| `int slot = slots.get(i);` | `Integer` |
+| `List<Gym> gyms = new CopyOnWriteArrayList<>(...);` | `CopyOnWriteArrayList<Gym>` |
+
+AquaGyms compared the type of each variable before and after with the compiler, and kept the type of 29 variables. AquaGyms changed 1,107 declarations.
 
 ### Guava collection factories
 
