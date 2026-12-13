@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.ui.editor;
 
+import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.ui.api.AtlantisUI;
 import de.waterdu.atlantis.ui.api.Button;
 import de.waterdu.atlantis.ui.api.ButtonCollector;
@@ -30,8 +31,9 @@ public final class EditorButtons {
     }
 
     /**
-     * Makes the "Go Back" button. Any click opens the parent page, so a survival client can always use it. It is a
-     * navigation button: put it at {@link Navigation#back()}.
+     * Makes the "Go Back" button, named with the text {@code goBack} of the lang file of Atlantis. Any click opens the
+     * parent page, so a survival client can always use it. It is a navigation button: put it at
+     * {@link Navigation#back()}.
      *
      * @param parent the page to open, or {@code null} to close the page
      * @param index the index of the button
@@ -39,7 +41,7 @@ public final class EditorButtons {
      */
     public static Button back(@Nullable Page parent, int index) {
         return Button.builder()
-                .name(Tags.BLUE + "Go Back")
+                .name(Atlantis.messages().goBack)
                 .item(Blocks.BLUE_STAINED_GLASS_PANE)
                 .index(index)
                 .navigation()
@@ -145,28 +147,30 @@ public final class EditorButtons {
     }
 
     /**
-     * Makes a button that opens the previous page of group 0. Put it at {@link Navigation#previousPage()}.
+     * Makes a button that opens the previous page of group 0, named with the text {@code previousPage} of the lang
+     * file of Atlantis. Put it at {@link Navigation#previousPage()}.
      *
      * @param index the index of the button
      * @return the button builder
      */
     public static Button.Builder previousPage(int index) {
         return Button.builder()
-                .name(Tags.BLUE + "Previous Page")
+                .name(Atlantis.messages().previousPage)
                 .item(Items.ARROW)
                 .index(index)
                 .prevPage();
     }
 
     /**
-     * Makes a button that opens the next page of group 0. Put it at {@link Navigation#nextPage()}.
+     * Makes a button that opens the next page of group 0, named with the text {@code nextPage} of the lang file of
+     * Atlantis. Put it at {@link Navigation#nextPage()}.
      *
      * @param index the index of the button
      * @return the button builder
      */
     public static Button.Builder nextPage(int index) {
         return Button.builder()
-                .name(Tags.BLUE + "Next Page")
+                .name(Atlantis.messages().nextPage)
                 .item(Items.ARROW)
                 .index(index)
                 .nextPage();
@@ -240,9 +244,9 @@ public final class EditorButtons {
 
     /**
      * Adds page buttons of the Tine at their places on the navigation bar: a previous page button on each page but the
-     * first, and a next page button on each page but the last. Use it on pages for players, whose text comes from the
-     * lang file of the Tine. The buttons of {@link #pageButtons(ButtonCollector, int, Navigation)} have English names
-     * and are for editor pages.
+     * first, and a next page button on each page but the last. Use it when the buttons have the names and items of the
+     * Tine, from its lang file. The buttons of {@link #pageButtons(ButtonCollector, int, Navigation)} have the names of
+     * the lang file of Atlantis.
      *
      * <pre>{@code
      * EditorButtons.pageButtons(buttons, pages, navigation,

@@ -1,7 +1,11 @@
 package de.waterdu.atlantis.ui.api;
 
+import de.waterdu.atlantis.Messages;
 import de.waterdu.atlantis.file.datatypes.PlayerData;
+import de.waterdu.atlantis.mod.Mods;
+import de.waterdu.atlantis.testing.TineTesting;
 import de.waterdu.atlantis.util.text.Tags;
+import de.waterdu.atlantis.util.text.TextUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -78,6 +82,34 @@ class ChatPromptTest {
         assertThat(this.ends).containsExactly(ChatPrompt.EndReason.CANCELLED);
         assertThat(this.messages).containsExactly("ask", "<gray>Cancelled.");
         assertThat(this.answers).isEmpty();
+    }
+
+    /**
+     * Checks that a message that the Tine does not set comes from the lang file of Atlantis when it is sent, with the
+     * cancel word of the prompt, and that a message of the Tine wins, also {@code null} for no message.
+     */
+    @Test
+    void theDefaultMessagesComeFromTheLangFileOfAtlantis() {
+        TineTesting.configs(Messages.class);
+        var lang = new Messages();
+        lang.promptAsk = "<gray>Antworte, oder %cancel_word%:";
+        lang.promptCancelled = "<gray>Abgebrochen.";
+        TineTesting.put(lang);
+
+        try {
+            var prompt = ChatPrompt.builder().cancelWord("stopp").build();
+            var silent = ChatPrompt.builder().message("ask").cancelledMessage(null).build();
+            this.ask(prompt);
+            ChatPrompt.answer(this.player, "stopp");
+            this.ask(silent);
+            ChatPrompt.answer(this.player, "cancel");
+
+            assertThat(this.messages).extracting(TextUtils::plain).containsExactly("Antworte, oder stopp:", "Abgebrochen.", "ask");
+            assertThat(this.ends).containsExactly(ChatPrompt.EndReason.CANCELLED, ChatPrompt.EndReason.CANCELLED);
+        } finally {
+            TineTesting.clearConfigs();
+            Mods.resetForTesting();
+        }
     }
 
     /**

@@ -4,7 +4,9 @@ import com.google.common.annotations.VisibleForTesting;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
+import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.AtlantisLogger;
+import de.waterdu.atlantis.Placeholders;
 import de.waterdu.atlantis.file.datatypes.PlayerData;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
@@ -15,7 +17,7 @@ import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.server.CommandUtils;
 import de.waterdu.atlantis.util.server.ServerUtils;
 import de.waterdu.atlantis.util.text.MessageUtils;
-import de.waterdu.atlantis.util.text.Tags;
+import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.server.level.ServerPlayer;
@@ -35,6 +37,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * Asks a player to type a line in chat, for example a new value for an editor page. The line that answers the prompt
@@ -67,16 +70,16 @@ public final class ChatPrompt {
     private static final AtomicBoolean REGISTERED = new AtomicBoolean(false);
     private static final String TEXT = "text";
 
-    private final Object message;
+    private final @Nullable Object message;
     private final Function<String, @Nullable Object> validator;
     private final String cancelWord;
     private final @Nullable Duration timeout;
-    private final @Nullable Object cancelledMessage;
-    private final @Nullable Object timedOutMessage;
-    private final Object emptyMessage;
+    private final Supplier<@Nullable Object> cancelledMessage;
+    private final Supplier<@Nullable Object> timedOutMessage;
+    private final @Nullable Object emptyMessage;
     private final boolean keepWhiteSpace;
     private final boolean endsOnReload;
-    private final @Nullable Object reloadedMessage;
+    private final Supplier<@Nullable Object> reloadedMessage;
 
     /**
      * Creates a prompt. Use {@link #builder()}.
@@ -126,10 +129,22 @@ public final class ChatPrompt {
     /**
      * Gets the message that the prompt sends when it asks, and again after each answer that is not valid.
      *
-     * @return the message, as given to {@link Builder#message(Object)}
+     * @return the message given to {@link Builder#message(Object)}, else the text {@code promptAsk} of the lang file of
+     *     Atlantis with the cancel word of this prompt
      */
     public Object message() {
-        return this.message;
+        if (this.message != null) {
+            return this.message;
+        }
+        return TextUtils.format(Atlantis.messages().promptAsk, Placeholders.CANCEL_WORD.with(TextUtils.escape(this.cancelWord)));
+    }
+
+    /**
+     * @return the message given to {@link Builder#emptyMessage(Object)}, else the text {@code promptEmpty} of the lang
+     *     file of Atlantis
+     */
+    private Object emptyMessage() {
+        return this.emptyMessage != null ? this.emptyMessage : Atlantis.messages().promptEmpty;
     }
 
     /**
@@ -249,19 +264,19 @@ public final class ChatPrompt {
         var joined = pending.join(text);
         var prompt = pending.prompt;
         if (joined.strip().equalsIgnoreCase(prompt.cancelWord)) {
-            ChatPrompt.end(player, pending, EndReason.CANCELLED, prompt.cancelledMessage);
+            ChatPrompt.end(player, pending, EndReason.CANCELLED, prompt.cancelledMessage.get());
             return true;
         }
 
         var quoted = prompt.keepWhiteSpace && ChatPrompt.isQuoted(joined);
         var answer = ChatPrompt.answerOf(joined, prompt.keepWhiteSpace);
         var empty = quoted ? answer.isEmpty() : answer.isBlank();
-        var error = empty ? prompt.emptyMessage : prompt.validator.apply(answer);
+        var error = empty ? prompt.emptyMessage() : prompt.validator.apply(answer);
         if (error != null) {
             pending.clearParts();
             pending.extend();
             pending.reply.accept(error);
-            pending.reply.accept(prompt.message);
+            pending.reply.accept(prompt.message());
             return true;
         }
 
@@ -316,7 +331,7 @@ public final class ChatPrompt {
             return false;
         }
 
-        ChatPrompt.end(player, pending, EndReason.CANCELLED, pending.prompt.cancelledMessage);
+        ChatPrompt.end(player, pending, EndReason.CANCELLED, pending.prompt.cancelledMessage.get());
         return true;
     }
 
@@ -345,7 +360,7 @@ public final class ChatPrompt {
         var count = 0;
         for (var entry : PENDING.entrySet()) {
             var pending = entry.getValue();
-            if (tineId.equals(pending.owner) && (!reloadOnly || pending.prompt.endsOnReload) && ChatPrompt.end(entry.getKey(), pending, EndReason.RELOADED, pending.prompt.reloadedMessage)) {
+            if (tineId.equals(pending.owner) && (!reloadOnly || pending.prompt.endsOnReload) && ChatPrompt.end(entry.getKey(), pending, EndReason.RELOADED, pending.prompt.reloadedMessage.get())) {
                 count++;
             }
         }
@@ -420,7 +435,7 @@ public final class ChatPrompt {
                 .then(Commands.literal("cancel").executes(context -> {
                     var player = context.getSource().getPlayer();
                     if (player == null || !ChatPrompt.cancel(player.getUUID())) {
-                        MessageUtils.send(Tags.RED + "No prompt waits for your answer!", context.getSource());
+                        MessageUtils.send(Atlantis.messages().promptNotWaiting, context.getSource());
                         return 0;
                     }
                     return 1;
@@ -437,7 +452,7 @@ public final class ChatPrompt {
         for (var entry : PENDING.entrySet()) {
             var pending = entry.getValue();
             if (pending.isExpired(nowNanos)) {
-                ChatPrompt.end(entry.getKey(), pending, EndReason.TIMED_OUT, pending.prompt.timedOutMessage);
+                ChatPrompt.end(entry.getKey(), pending, EndReason.TIMED_OUT, pending.prompt.timedOutMessage.get());
             }
         }
     }
@@ -488,7 +503,7 @@ public final class ChatPrompt {
             }
         }
 
-        reply.accept(this.message);
+        reply.accept(this.message());
     }
 
     /**
@@ -549,14 +564,14 @@ public final class ChatPrompt {
         var text = StringArgumentType.getString(context, TEXT);
         var pending = player == null ? null : PENDING.get(player.getUUID());
         if (pending == null) {
-            MessageUtils.send(Tags.RED + "No prompt waits for your answer!", context.getSource());
+            MessageUtils.send(Atlantis.messages().promptNotWaiting, context.getSource());
             return 0;
         }
 
         if (append) {
             pending.append(text);
             pending.extend();
-            MessageUtils.send(Tags.GRAY + "Added the part. Type the next part, or the last part in chat.", context.getSource());
+            MessageUtils.send(Atlantis.messages().promptPartAdded, context.getSource());
             return 1;
         }
 
@@ -625,20 +640,22 @@ public final class ChatPrompt {
     }
 
     /**
-     * Builds a {@link ChatPrompt}.
+     * Builds a {@link ChatPrompt}. A message that the Tine does not set is a text of the lang file of Atlantis, read
+     * when the prompt sends it: {@code promptAsk}, {@code promptCancelled}, {@code promptTimedOut}, {@code promptEmpty}
+     * and {@code promptReloaded}.
      */
     public static final class Builder {
 
-        private Object message = Tags.GRAY + "Type your answer in chat, or " + Tags.WHITE + "cancel" + Tags.GRAY + ":";
+        private @Nullable Object message;
         private Function<String, @Nullable Object> validator = text -> null;
         private String cancelWord = "cancel";
         private @Nullable Duration timeout = Duration.ofMinutes(5);
-        private @Nullable Object cancelledMessage = Tags.GRAY + "Cancelled.";
-        private @Nullable Object timedOutMessage = Tags.RED + "The time to answer ran out!";
-        private Object emptyMessage = Tags.RED + "The answer cannot be empty!";
+        private Supplier<@Nullable Object> cancelledMessage = () -> Atlantis.messages().promptCancelled;
+        private Supplier<@Nullable Object> timedOutMessage = () -> Atlantis.messages().promptTimedOut;
+        private @Nullable Object emptyMessage;
         private boolean keepWhiteSpace;
         private boolean endsOnReload;
-        private @Nullable Object reloadedMessage = Tags.GRAY + "The configs were read again, so the prompt ended.";
+        private Supplier<@Nullable Object> reloadedMessage = () -> Atlantis.messages().promptReloaded;
 
         /**
          * Creates a builder with the defaults.
@@ -663,7 +680,7 @@ public final class ChatPrompt {
          * @return this builder
          */
         public Builder reloadedMessage(@Nullable Object reloadedMessage) {
-            this.reloadedMessage = reloadedMessage;
+            this.reloadedMessage = () -> reloadedMessage;
             return this;
         }
 
@@ -681,7 +698,8 @@ public final class ChatPrompt {
         }
 
         /**
-         * @param message the message that asks, sent when the prompt asks and again after an answer that is not valid
+         * @param message the message that asks, sent when the prompt asks and again after an answer that is not valid.
+         *     Name the cancel word in it.
          * @return this builder
          */
         public Builder message(Object message) {
@@ -741,7 +759,7 @@ public final class ChatPrompt {
          * @return this builder
          */
         public Builder cancelledMessage(@Nullable Object cancelledMessage) {
-            this.cancelledMessage = cancelledMessage;
+            this.cancelledMessage = () -> cancelledMessage;
             return this;
         }
 
@@ -750,7 +768,7 @@ public final class ChatPrompt {
          * @return this builder
          */
         public Builder timedOutMessage(@Nullable Object timedOutMessage) {
-            this.timedOutMessage = timedOutMessage;
+            this.timedOutMessage = () -> timedOutMessage;
             return this;
         }
 

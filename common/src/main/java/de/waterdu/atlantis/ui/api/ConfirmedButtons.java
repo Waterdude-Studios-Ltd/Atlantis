@@ -1,7 +1,7 @@
 package de.waterdu.atlantis.ui.api;
 
+import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
-import de.waterdu.atlantis.util.text.Tags;
 import org.jspecify.annotations.Nullable;
 
 import java.util.function.Consumer;
@@ -9,37 +9,26 @@ import java.util.function.Consumer;
 /**
  * Makes buttons for destructive actions that run only after a confirmation: a second click, or a shift click. Use them
  * on any page, for admins and for players. Give the texts from the lang file of the Tine, or use the overloads with the
- * English texts.
+ * texts of the lang file of Atlantis.
  */
 public final class ConfirmedButtons {
-
-    /**
-     * The lore line that {@link #confirmed(Button.Builder, Consumer)} adds.
-     */
-    public static final String CLICK_TWICE = Tags.DARK_GRAY + "Click twice to confirm";
-    /**
-     * The name that {@link #confirmed(Button.Builder, Consumer)} shows while the button waits for the second click.
-     */
-    public static final String CLICK_AGAIN = Tags.RED + "Click again to confirm";
-    /**
-     * The lore line that {@link #shiftConfirmed(Button.Builder, Consumer)} adds.
-     */
-    public static final String SHIFT_CLICK = Tags.DARK_GRAY + "Shift click to confirm";
 
     private ConfirmedButtons() {
         ExceptionUtils.throwCannotInstantiateClassException();
     }
 
     /**
-     * Makes a button that runs its action only on a second click, with the English texts {@link #CLICK_TWICE} and
-     * {@link #CLICK_AGAIN}. See {@link #confirmed(Button.Builder, Object, Object, Consumer)}.
+     * Makes a button that runs its action only on a second click, with the texts {@code clickTwiceToConfirm} and
+     * {@code clickAgainToConfirm} of the lang file of Atlantis. See
+     * {@link #confirmed(Button.Builder, Object, Object, Consumer)}.
      *
      * @param builder the button, with its name, item and index
      * @param action runs on the server thread after the second click
      * @return the button builder
      */
     public static Button.Builder confirmed(Button.Builder builder, Consumer<Click> action) {
-        return ConfirmedButtons.confirmed(builder, CLICK_TWICE, CLICK_AGAIN, action);
+        var messages = Atlantis.messages();
+        return ConfirmedButtons.confirmed(builder, messages.clickTwiceToConfirm, messages.clickAgainToConfirm, action);
     }
 
     /**
@@ -91,15 +80,15 @@ public final class ConfirmedButtons {
     }
 
     /**
-     * Makes a button that runs its action only on a shift click, with the English lore line {@link #SHIFT_CLICK}. See
-     * {@link #shiftConfirmed(Button.Builder, Object, Consumer)}.
+     * Makes a button that runs its action only on a shift click, with the lore line {@code shiftClickToConfirm} of the
+     * lang file of Atlantis. See {@link #shiftConfirmed(Button.Builder, Object, Consumer)}.
      *
      * @param builder the button, with its name, item and index
      * @param action runs on the server thread after a shift click
      * @return the button builder
      */
     public static Button.Builder shiftConfirmed(Button.Builder builder, Consumer<Click> action) {
-        return ConfirmedButtons.shiftConfirmed(builder, SHIFT_CLICK, action);
+        return ConfirmedButtons.shiftConfirmed(builder, Atlantis.messages().shiftClickToConfirm, action);
     }
 
     /**

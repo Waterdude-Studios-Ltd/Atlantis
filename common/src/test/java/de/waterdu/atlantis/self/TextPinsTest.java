@@ -217,7 +217,7 @@ class TextPinsTest {
         assertThat(TextPinsTest.name(group.display(player))).isEqualTo("white\"Group 1, page 1\"");
         assertThat(TextPinsTest.name(sprite.display(player))).isEqualTo("yellow\"Sprite Test\"");
         assertThat(TextPinsTest.lore(confirmed.display(player))).containsExactly("dark_gray\"Click twice to confirm\"");
-        assertThat(ShownText.of(TextUtils.asComponent(ConfirmedButtons.CLICK_AGAIN))).isEqualTo("red\"Click again to confirm\"");
+        assertThat(ShownText.of(TextUtils.asComponent(Atlantis.messages().clickAgainToConfirm))).isEqualTo("red\"Click again to confirm\"");
         assertThat(TextPinsTest.lore(shift.display(player))).containsExactly("dark_gray\"Shift click to confirm\"");
         assertThat(TextPinsTest.name(EditorButtons.previousPage(0).build().display(player))).isEqualTo("blue\"Previous Page\"");
         assertThat(TextPinsTest.name(EditorButtons.nextPage(0).build().display(player))).isEqualTo("blue\"Next Page\"");
@@ -238,6 +238,50 @@ class TextPinsTest {
         assertThat(ShownText.of(TextUtils.asComponent(command.helpLine("example", "reload", "Read the files again")))).isEqualTo("white\"/example reload \" gray\"- Read the files again\"");
         assertThat(command.aboutMessages()).extracting(message -> ShownText.of(TextUtils.asComponent(message))).containsExactly("white\"atlantis_pins \" gray\"version \" white\"unknown\" gray\".\"");
         assertThat(ShownText.of(TextUtils.asComponent(ChatPrompt.builder().build().message()))).isEqualTo("gray\"Type your answer in chat, or \" white\"cancel\" gray\":\"");
+    }
+
+    /**
+     * Checks that the default texts of buttons and command replies come from the lang file of Atlantis, so that a
+     * changed text changes them.
+     */
+    @Test
+    void theDefaultTextsComeFromTheLangFile() {
+        TineTesting.configs(Messages.class);
+        var lang = new Messages();
+        lang.clickTwiceToConfirm = "<gray>Zweimal klicken";
+        lang.shiftClickToConfirm = "<gray>Mit Umschalt klicken";
+        lang.previousPage = "<blue>Zurück";
+        lang.nextPage = "<blue>Weiter";
+        lang.goBack = "<blue>Zurückgehen";
+        lang.notAPlayer = "<red>Nur Spieler!";
+        lang.commandFailed = "<red>Fehler!";
+        lang.helpHeader = "<gray>Befehle von %command%:";
+        lang.helpLineWithDescription = "%command% %usage%: %description%";
+        lang.aboutVersion = "%mod% %version%";
+        lang.unknownVersion = "?";
+        TineTesting.put(lang);
+
+        try {
+            var player = TineTesting.player();
+            var command = new PinnedCommand();
+            var confirmed = ConfirmedButtons.confirmed(Button.builder().item(Items.BARRIER).name("Delete"), click -> {}).build();
+            var shift = ConfirmedButtons.shiftConfirmed(Button.builder().item(Items.BARRIER).name("Delete"), click -> {}).build();
+            var own = ConfirmedButtons.confirmed(Button.builder().item(Items.BARRIER).name("Delete"), "<gray>Own", "Again", click -> {}).build();
+
+            assertThat(TextPinsTest.lore(confirmed.display(player))).containsExactly("gray\"Zweimal klicken\"");
+            assertThat(TextPinsTest.lore(shift.display(player))).containsExactly("gray\"Mit Umschalt klicken\"");
+            assertThat(TextPinsTest.lore(own.display(player))).containsExactly("gray\"Own\"");
+            assertThat(EditorButtons.previousPage(0).build().name().get()).isEqualTo("<blue>Zurück");
+            assertThat(EditorButtons.nextPage(0).build().name().get()).isEqualTo("<blue>Weiter");
+            assertThat(EditorButtons.back(null, 0).name().get()).isEqualTo("<blue>Zurückgehen");
+            assertThat(TextUtils.plain(command.notPlayerMessage())).isEqualTo("Nur Spieler!");
+            assertThat(TextUtils.plain(command.failedMessage())).isEqualTo("Fehler!");
+            assertThat(TextUtils.plain(command.helpHeader("example"))).isEqualTo("Befehle von /example:");
+            assertThat(TextUtils.plain(command.helpLine("example", "reload", "Read again"))).isEqualTo("/example reload: Read again");
+            assertThat(command.aboutMessages()).extracting(TextUtils::plain).containsExactly("atlantis_pins ?");
+        } finally {
+            TineTesting.clearConfigs();
+        }
     }
 
     /**
