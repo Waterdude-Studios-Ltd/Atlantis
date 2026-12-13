@@ -110,21 +110,29 @@ public final class AquaGyms {
   ```
 - Do not use Lombok or Guava collection factories (see [§5](#5-java)).
 
-**Where the jar goes.** A server owner puts the Tine jar in `mods/`, next to Atlantis, or in
-`config/atlantis/trident/`. Trident loads it from either folder, and works the same for both: remap on Fabric, mixins,
-commands, reload, watcher and update check. In `mods/`, a jar is a Tine only if it has a `tine.json` and no loader
-metadata (`fabric.mod.json`, `META-INF/neoforge.mods.toml`, `META-INF/mods.toml` or `FMLModType` in the manifest). Do
-not give a Tine loader metadata: the loader then loads its classes, and Trident does not. If both folders hold a Tine
-with the same ID, the jar in `config/atlantis/trident/` wins, and Trident logs a warning that names both files. What
-each loader does with a Tine jar in `mods/`:
+**Where the Tine file goes.** A Tine file is the jar that the build makes. Its name ends with `.tine` or `.jar`; the
+content is the same. A server owner puts it in `mods/`, next to Atlantis, or in `config/atlantis/trident/`. Trident
+loads it from either folder, and works the same for both: remap on Fabric, mixins, commands, reload, watcher and update
+check.
 
-- **NeoForge with the universal Atlantis jar:** FML skips the jar without a warning. Its log shows
-  `Found Tine file "<jar>" [locator: Atlantis Tine locator]. Atlantis loads it.`
-- **NeoForge with `atlantis-neoforge`:** FML skips the jar, but warns: `Skipping jar. File <jar> is not a valid mod
-  file` and `Mods loaded with 1 issues`. A client shows a warning screen. Install the universal jar, or put the Tine in
-  `config/atlantis/trident/`.
-- **Fabric:** Fabric Loader skips the jar and logs one warning, `Found 1 non-fabric mod: - <jar>`. Fabric Loader has no
-  way to turn this line off.
+- **In `mods/`, use `<name>-<version>.tine`.** The loaders only read `*.jar` files in `mods/`, so a `*.tine` file is
+  silent on every loader and with each Atlantis jar. It needs a `tine.json`, or Trident reports it and skips it.
+- **A `*.jar` file in `mods/` works too,** but the loaders see it. It is a Tine only if it has a `tine.json` and no
+  loader metadata (`fabric.mod.json`, `META-INF/neoforge.mods.toml`, `META-INF/mods.toml` or `FMLModType` in the
+  manifest). Do not give a Tine loader metadata: the loader then loads its classes, and Trident does not. What each
+  loader does with a Tine `*.jar` file in `mods/`:
+  - **NeoForge with the universal Atlantis jar:** FML skips the jar without a warning. Its log shows
+    `Found Tine file "<jar>" [locator: Atlantis Tine locator]. Atlantis loads it.`
+  - **NeoForge with `atlantis-neoforge`:** FML skips the jar, but warns: `Skipping jar. File <jar> is not a valid mod
+    file` and `Mods loaded with 1 issues`. A client shows a warning screen.
+  - **Fabric:** Fabric Loader skips the jar and logs one warning, `Found 1 non-fabric mod: - <jar>`. Fabric Loader has
+    no way to turn this line off.
+- **In `config/atlantis/trident/`,** the extension does not matter, because no loader reads that folder.
+
+For one Tine ID in more than one file, the file that comes first wins, and Trident logs a warning that names both
+files: `config/atlantis/trident/` comes before `mods/`, and in one folder a `*.tine` file comes before a `*.jar` file.
+Two files with the same ID in the same place, such as two `*.tine` files in `mods/`, both fail to load. Reload, hotswap
+and the watcher follow the same rule.
 
 The system property `-Datlantis.trident.mods=false` stops the search in `mods/`.
 
@@ -1108,9 +1116,10 @@ run `./gradlew runClient`. The client also needs Cobblemon, and the dev runtime 
 
 **Production servers.** The dev runs do not load jars as a production server does. Before a release, start the Tine
 on a production server of each loader. One Atlantis jar serves both: build it in the Atlantis repository with
-`./gradlew universalJar` (`build/libs/atlantis-<version>+<mc>.jar`), and put it and the Tine jar in `mods/` (see
-[Where the jar goes](#2-project)). Fabric also needs Fabric API in `mods/`. Look for `♆ Loaded 1 Tine(s)` and the
-Barb's log line, and check that `/atlantis trident list` shows the Tine `from mods/<jar>`. Fabric's mod list in the log
+`./gradlew universalJar` (`build/libs/atlantis-<version>+<mc>.jar`), and put it and the Tine file in `mods/`, as
+`<name>-<version>.tine` (see [Where the Tine file goes](#2-project)). Fabric also needs Fabric API in `mods/`. Look for
+`♆ Loaded 1 Tine(s)` and the Barb's log line, check that the loader logs no line about the Tine file, and check that
+`/atlantis trident list` shows the Tine `from mods/<name>-<version>.tine`. Fabric's mod list in the log
 shows Atlantis once, as `atlantis`, with its classes in the nested library `de_waterdu_atlantis_atlantis-fabric`. The
 dev servers of Atlantis load Atlantis from the class path, without the FML locator of the universal jar, so there put
 the Tine in `config/atlantis/trident/`.

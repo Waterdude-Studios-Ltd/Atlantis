@@ -3,6 +3,7 @@ package de.waterdu.atlantis.mod.impl.fabric;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import de.waterdu.atlantis.Atlantis;
+import de.waterdu.atlantis.file.FileExtensions;
 import de.waterdu.atlantis.trident.TineMetadata;
 import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.trident.TridentLogger;
@@ -279,8 +280,8 @@ final class TineRemapper {
     }
 
     /**
-     * Finds the jars of the Tines that the Tine depends on, in the folders of {@link Trident#jars()}. Their classes are
-     * in Mojang names, so they go on the class path as they are.
+     * Finds the files of the Tines that the Tine depends on, in the folders of {@link Trident#jars()}, {@code *.tine}
+     * and {@code *.jar}. Their classes are in Mojang names, so they go on the class path as they are.
      *
      * @param jar the jar of the Tine
      * @return the jars of the Tine dependencies that are in the Tine folders
@@ -422,6 +423,7 @@ final class TineRemapper {
 
     /**
      * Remaps the jars with tiny-remapper. Each output is written to a temporary file first and then moved into place.
+     * Each input and class path file goes through {@link #readable(Path, List)} first.
      *
      * @param mappings the mappings to use
      * @param from the source namespace
@@ -431,7 +433,7 @@ final class TineRemapper {
      * @param mixins {@code true} to also remap mixin annotations with {@link MixinExtension}
      * @throws IOException if a file operation fails
      */
-    private static void run(MemoryMappingTree mappings, String from, String to, Map<Path, Path> jars, List<Path> classpath, boolean mixins) throws IOException {
+    static void run(MemoryMappingTree mappings, String from, String to, Map<Path, Path> jars, List<Path> classpath, boolean mixins) throws IOException {
         var builder = TinyRemapper.newRemapper()
                 .withMappings(TinyUtils.createMappingProvider(mappings, from, to))
                 .renameInvalidLocals(true)
@@ -440,15 +442,24 @@ final class TineRemapper {
             builder.extension(new MixinExtension());
         }
 
+        var copies = new ArrayList<Path>();
         var remapper = builder.build();
         try {
-            remapper.readClassPath(classpath.toArray(Path[]::new));
+            var readableClasspath = new ArrayList<Path>();
+            for (var path : classpath) {
+                readableClasspath.add(TineRemapper.readable(path, copies));
+            }
 
+            remapper.readClassPath(readableClasspath.toArray(Path[]::new));
+
+            var inputs = new LinkedHashMap<Path, Path>();
             var tags = new LinkedHashMap<Path, InputTag>();
             for (var jar : jars.keySet()) {
+                var input = TineRemapper.readable(jar, copies);
                 var tag = remapper.createInputTag();
+                inputs.put(jar, input);
                 tags.put(jar, tag);
-                remapper.readInputs(tag, jar);
+                remapper.readInputs(tag, input);
             }
 
             for (var entry : jars.entrySet()) {
@@ -459,7 +470,7 @@ final class TineRemapper {
                 Files.delete(temporary);
 
                 try (var consumer = new OutputConsumerPath.Builder(temporary).assumeArchive(true).build()) {
-                    consumer.addNonClassFiles(entry.getKey(), NonClassCopyMode.FIX_META_INF, remapper);
+                    consumer.addNonClassFiles(inputs.get(entry.getKey()), NonClassCopyMode.FIX_META_INF, remapper);
                     remapper.apply(consumer, tags.get(entry.getKey()));
                 }
 
@@ -467,7 +478,33 @@ final class TineRemapper {
             }
         } finally {
             remapper.finish();
+
+            for (var copy : copies) {
+                Files.deleteIfExists(copy);
+            }
         }
+    }
+
+    /**
+     * Gives a path that tiny-remapper reads. tiny-remapper reads a file only if its name ends with {@code .jar},
+     * {@code .zip} or {@code .class}, and skips any other file without a message. Thus, a Tine file such as
+     * {@code example.tine}, for example a Tine dependency on the class path, is copied to a temporary {@code *.jar}.
+     *
+     * @param path a file or folder
+     * @param copies the list that gets the copy, so that the caller can delete it
+     * @return the path itself if tiny-remapper reads it, else the copy
+     * @throws IOException if the copy fails
+     */
+    static Path readable(Path path, List<Path> copies) throws IOException {
+        var name = path.getFileName() == null ? "" : path.getFileName().toString();
+        if (!Files.isRegularFile(path) || name.endsWith(FileExtensions.JAR) || name.endsWith(FileExtensions.ZIP) || name.endsWith(FileExtensions.CLASS)) {
+            return path;
+        }
+
+        var copy = Files.createTempFile("atlantis-tine-", FileExtensions.JAR);
+        copies.add(copy);
+        Files.copy(path, copy, StandardCopyOption.REPLACE_EXISTING);
+        return copy;
     }
 
     /**

@@ -193,8 +193,9 @@ public final class TridentCommand {
     }
 
     /**
-     * Loads a jar from a Tine folder. The file must be the name of a jar directly in a folder of
-     * {@link Trident#folders()}. The Trident folder is searched first. In the mods folder, the jar must be a Tine.
+     * Loads a Tine file from a Tine folder. The file must be the name of a {@code *.tine} or {@code *.jar} file directly
+     * in a folder of {@link Trident#folders()}. The Trident folder is searched first. In the mods folder, the file must
+     * pass {@link Trident#isTineFile(Path, boolean)}.
      *
      * @param context the command context
      * @return the change number if the load started, else {@code -1}
@@ -203,19 +204,19 @@ public final class TridentCommand {
         var name = StringArgumentType.getString(context, "file").trim();
         var folders = Trident.folders();
         var names = folders.stream().map(Trident::display).collect(Collectors.joining(" or "));
-        if (!name.endsWith(".jar") || Path.of(name).getNameCount() != 1) {
-            TridentCommand.send(context.getSource(), ChatFormatting.RED + "The file must be the name of a jar in " + names + "!");
+        if (!Trident.isTineFileName(name) || Path.of(name).getNameCount() != 1) {
+            TridentCommand.send(context.getSource(), ChatFormatting.RED + "The file must be the name of a .tine or .jar file in " + names + "!");
             return -1;
         }
 
         for (var i = 0; i < folders.size(); i++) {
-            var jar = folders.get(i).resolve(name).normalize();
-            if (Files.isRegularFile(jar) && (i == 0 || Trident.isModsFolderTine(jar))) {
-                return TridentCommand.gated(context, "load", () -> TineReloader.load(jar));
+            var file = folders.get(i).resolve(name).normalize();
+            if (Files.isRegularFile(file) && Trident.isTineFile(file, i > 0)) {
+                return TridentCommand.gated(context, "load", () -> TineReloader.load(file));
             }
         }
 
-        TridentCommand.send(context.getSource(), ChatFormatting.RED + "No Tine jar " + name + " in " + names + "!");
+        TridentCommand.send(context.getSource(), ChatFormatting.RED + "No Tine file " + name + " in " + names + "!");
         return -1;
     }
 
@@ -374,14 +375,14 @@ public final class TridentCommand {
     }
 
     /**
-     * @return suggests the jars in the Tine folders that no loaded Tine loads from
+     * @return suggests the Tine files in the Tine folders that no loaded Tine loads from
      */
     private static SuggestionProvider<CommandSourceStack> jarNames() {
         return (context, builder) -> SharedSuggestionProvider.suggest(TridentCommand.unloadedJars(), builder);
     }
 
     /**
-     * @return the names of the Tine jars of {@link Trident#jars()} that no loaded Tine loads from
+     * @return the names of the Tine files of {@link Trident#jars()} that no loaded Tine loads from
      */
     private static List<String> unloadedJars() {
         var loaded = Trident.tines().stream()

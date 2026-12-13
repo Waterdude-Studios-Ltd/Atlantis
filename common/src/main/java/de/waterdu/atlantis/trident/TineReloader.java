@@ -25,7 +25,6 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayDeque;
@@ -495,9 +494,10 @@ public final class TineReloader {
     }
 
     /**
-     * Reads the next generation of the Tine from its paths. If the jar of the Tine is gone, it reads the jar that
-     * {@link Trident#findJar(String)} finds in the Tine folders for the ID of the Tine, for example after an update
-     * with a new file name.
+     * Reads the next generation of the Tine. A Tine from a file reads the file that {@link Trident#findJar(String)}
+     * finds in the Tine folders for the ID of the Tine, which is the file that discovery would load now: a file with a
+     * new name after an update, or a file that comes first, such as a {@code *.tine} file next to the {@code *.jar} file
+     * of the Tine. If it finds none, it reads the paths of the current generation, as a dev Tine always does.
      *
      * @param current the current generation
      * @return the next generation
@@ -505,7 +505,7 @@ public final class TineReloader {
      */
     private static TineContainer scanNext(TineContainer current) {
         var paths = current.paths();
-        if (!current.source().isLive() && !paths.stream().allMatch(Files::isRegularFile)) {
+        if (!current.source().isLive()) {
             paths = Trident.findJar(current.id()).map(List::of).orElse(paths);
         }
 

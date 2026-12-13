@@ -20,7 +20,7 @@ For Tine basics, read the [`tine-example`](../../tine-example) README first.
 | --- | --- | --- |
 | **hotswap** | Redefines the changed classes in place. No Tine code runs. Objects, listeners and static fields stay as they are. | The agent and hotswap turned on ([§4](#4-settings)) |
 | **reinit** | Tears the Tine down and initializes it again on the classes that are already loaded. Does not read a new jar. | `"reloadable": true` (or `--force`) |
-| **reload** | Teardown, then redefines the classes from the new jar or dev directories, then initializes the Tine again. | The agent, hotswap turned on and `"reloadable": true` (or `--force`) |
+| **reload** | Teardown, then redefines the classes from the new Tine file or dev directories, then initializes the Tine again. | The agent, hotswap turned on and `"reloadable": true` (or `--force`) |
 
 Reinit and reload also act on every Tine that depends on the Tine, directly or not. Teardown runs in reverse dependency
 order and init runs in dependency order. All steps that change the game run on the server thread between ticks.
@@ -127,7 +127,7 @@ Set these in `config/atlantis/atlantis.aon`. A system property (`-D<name>=<value
 | --- | --- | --- | --- |
 | `tridentHotswapEnabled` | `atlantis.trident.hotswap.enabled` | `false` | Allows `hotswap`, `reload`, `load` and `unload`. Reinit is always available for reloadable Tines. |
 | `tridentHotswapAttach` | `atlantis.trident.hotswap.attach` | `false` | Attaches the Atlantis agent with a helper process when the server did not start with `-javaagent`. |
-| `tridentWatch` | `atlantis.trident.watch` | `AUTO` | Watches the Tine folders (the Trident directory and `mods/`) and the dev Tine paths, and acts when files change. In `mods/`, it acts only on Tine jars. Changes are debounced until writes stop. `AUTO` watches only when `atlantis.trident.dev` is set; `ON` and `OFF` (`true` and `false` as a property) always or never watch. |
+| `tridentWatch` | `atlantis.trident.watch` | `AUTO` | Watches the Tine folders (the Trident directory and `mods/`) and the dev Tine paths, and acts when files change. It acts on `*.tine` and `*.jar` files; in `mods/`, a `*.jar` file must be a Tine and not a mod. Changes are debounced until writes stop. `AUTO` watches only when `atlantis.trident.dev` is set; `ON` and `OFF` (`true` and `false` as a property) always or never watch. |
 | `tridentWatchAction` | `atlantis.trident.watch.action` | `HOTSWAP` | What the watcher does on a change: `HOTSWAP`, `RELOAD` or `NOTIFY` (log only). |
 | `tridentReloadReplayLogins` | `atlantis.trident.reload.replayLogins` | `true` | Replays the login event of each online player to a Tine after a reinit or reload. A Tine can turn this off with `reloadReplaysLogins`. |
 | none | `atlantis.trident.dev` | none | One extra Tine, as paths joined by the path separator, for example its classes and resources directories. |
@@ -144,14 +144,18 @@ Long steps run off the server thread and send progress messages.
 | `list` | Lists the loaded Tines and the folder and file that each loads from. |
 | `hotswap <id>` | Redefines the changed classes of the Tine. |
 | `reinit <id> [--force]` | Tears the Tine down and initializes it again. |
-| `reload <id> [--force]` | Teardown, redefinition from the new jar or dev directories, then init. |
-| `load <file>` | Loads a new Tine jar from the Trident directory, or else from `mods/`. |
+| `reload <id> [--force]` | Teardown, redefinition from the new Tine file or dev directories, then init. |
+| `load <file>` | Loads a new Tine file (`*.tine` or `*.jar`) from the Trident directory, or else from `mods/`. |
 | `unload <id>` | Tears the Tine down and removes it. Refused if a loaded Tine depends on it. Its classes stay defined, and on a stock JVM its mixins stay applied to loaded targets. A later `load` of the same Tine is its next generation: Trident redefines its loaded classes and keeps the mixin configs that are still registered, so the same limits as a reload apply. |
 | `result <number>` | Shows if a change is still running, finished or failed, with its messages. |
 | `gc` | Runs the leak check now. |
 
 `--force` lets Trident reinit or reload a Tine that is not `reloadable`. Use it only when you know that the Tine can
 be torn down safely.
+
+Hotswap and reload read the Tine file that discovery would load now: of the files with the ID of the Tine, the one
+that comes first. The Trident directory comes before `mods/`, and in one folder a `*.tine` file comes before a `*.jar`
+file. Thus, a Tine moves to a file with a new name after an update, or to a `*.tine` file next to its `*.jar` file.
 
 Each change (`hotswap`, `reinit`, `reload`, `load`, `unload`) gets a number, which its first message shows. The outcome
 is sent when the change completes, on a later tick. A source that only gets the messages that a command sends while it

@@ -264,6 +264,35 @@ public class TineReloaderTest {
     }
 
     /**
+     * Checks that a hotswap moves a Tine to a {@code *.tine} file that comes first, here next to its {@code *.jar} file
+     * in the same folder, as discovery would.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void aHotswapMovesToATineFileThatComesFirst(TestModLoader loader) throws Exception {
+        var classes = TridentTest.compile(Map.of("a.Main", MAIN.formatted("a")));
+        var json = """
+                {"id": "a", "version": "1.0.0", "reloadable": true}
+                """;
+        var jar = TridentTest.jar(loader, "a.jar", json, classes);
+        TridentTest.bootstrap(loader);
+        var tine = TridentTest.jar(loader, "a.tine", json, classes);
+
+        System.setProperty("atlantis.trident.hotswap.enabled", "true");
+        try {
+            assertThat(Trident.container("a")).hasValueSatisfying(container -> assertThat(container.paths()).containsExactly(jar));
+
+            var result = TineReloader.hotswap("a").get(30, TimeUnit.SECONDS);
+
+            assertThat(result.success()).as(String.join("\n", result.messages())).isTrue();
+            assertThat(Trident.container("a")).hasValueSatisfying(container -> assertThat(container.paths()).containsExactly(tine));
+        } finally {
+            System.clearProperty("atlantis.trident.hotswap.enabled");
+        }
+    }
+
+    /**
      * Checks that a change whose server-thread step never runs fails when the server stops, so that later changes do
      * not wait on it.
      *

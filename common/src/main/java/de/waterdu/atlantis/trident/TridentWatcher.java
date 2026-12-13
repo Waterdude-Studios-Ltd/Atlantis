@@ -37,12 +37,14 @@ import java.util.stream.Collectors;
 /**
  * Watches the Tine folders of {@link Trident#folders()} and the paths of the dev Tine, and changes the Tines when their
  * files change. It waits until no file changed for {@value #DEBOUNCE_MILLIS} milliseconds, because a build writes many
- * files. In the mods folder, it acts only on Tine jars ({@link Trident#isModsFolderTine(Path)}) and on the jars of
- * loaded Tines.
+ * files. It acts on Tine files, {@code *.tine} and {@code *.jar} ({@link Trident#isTineFile(Path, boolean)}), and on
+ * the files of loaded Tines. In the mods folder, a {@code *.jar} file must be a Tine and not a mod.
  * <ul>
- *     <li>A new jar in a Tine folder is loaded with {@link TineReloader#load(Path)}.</li>
- *     <li>A removed jar is only logged. Use {@code /atlantis trident unload} to remove the Tine.</li>
- *     <li>A changed jar or a change in the dev Tine runs the action of {@link Settings#getTridentWatchAction()}.</li>
+ *     <li>A new file in a Tine folder is loaded with {@link TineReloader#load(Path)}.</li>
+ *     <li>A removed file is only logged. Use {@code /atlantis trident unload} to remove the Tine.</li>
+ *     <li>A changed file or a change in the dev Tine runs the action of {@link Settings#getTridentWatchAction()}.</li>
+ *     <li>A new file with the ID of a loaded Tine is ignored if the file of the loaded Tine comes first
+ *     ({@link Trident#rank(List, Path)}). Else it changes the Tine, which then loads from the new file.</li>
  * </ul>
  * Hotswap, reload and load also need {@link Settings#isTridentHotswapEnabled()}. If it is off, the watcher only logs
  * the change.
@@ -239,7 +241,7 @@ public final class TridentWatcher {
             }
 
             if (folders.contains(directory)) {
-                if (path.getFileName().toString().endsWith(".jar")) {
+                if (Trident.isTineFileName(path.getFileName().toString())) {
                     TridentWatcher.markJar(path);
                 }
             } else if (DEV_DIRECTORIES.contains(directory)) {
@@ -327,7 +329,7 @@ public final class TridentWatcher {
         }
 
         try (var files = Files.list(directory)) {
-            files.filter(path -> path.getFileName().toString().endsWith(".jar")).forEach(TridentWatcher::markJar);
+            files.filter(path -> Trident.isTineFileName(path.getFileName().toString())).forEach(TridentWatcher::markJar);
         } catch (IOException e) {
             TridentLogger.warn("Failed to list " + directory + " after lost file events", e);
         }
@@ -396,17 +398,17 @@ public final class TridentWatcher {
                     changed.put(tine.get().id(), tine.get());
                     sources.put(tine.get().id(), jar.getFileName() + " -> " + replacement.get().getFileName());
                 } else {
-                    TridentLogger.info("Jar {} of Tine {} was removed. Run '/atlantis trident unload {}' to remove the Tine.", jar.getFileName(), tine.get().id(), tine.get().id());
+                    TridentLogger.info("File {} of Tine {} was removed. Run '/atlantis trident unload {}' to remove the Tine.", jar.getFileName(), tine.get().id(), tine.get().id());
                 }
             } else if (exists && TridentWatcher.isTineJar(jar)) {
                 var loaded = Trident.idOfJar(jar).flatMap(Trident::container);
                 if (loaded.isEmpty()) {
                     TridentWatcher.added(jar);
-                } else if (TridentWatcher.folderIndex(jar) > TridentWatcher.folderIndex(loaded.get().paths().getFirst())) {
-                    TridentLogger.info("Ignoring {}, because Tine {} loads from {}, whose folder comes first", Trident.describe(jar), loaded.get().id(), Trident.describe(loaded.get().paths().getFirst()));
+                } else if (Trident.rank(folders, jar) > Trident.rank(folders, loaded.get().paths().getFirst())) {
+                    TridentLogger.info("Ignoring {}, because Tine {} loads from {}, which comes first", Trident.describe(jar), loaded.get().id(), Trident.describe(loaded.get().paths().getFirst()));
                 } else {
                     changed.put(loaded.get().id(), loaded.get());
-                    sources.putIfAbsent(loaded.get().id(), "new jar " + jar.getFileName());
+                    sources.putIfAbsent(loaded.get().id(), "new file " + jar.getFileName());
                 }
             }
         }
@@ -457,11 +459,11 @@ public final class TridentWatcher {
      */
     private static void added(Path jar) {
         if (!Settings.get().isTridentHotswapEnabled()) {
-            TridentLogger.info("New Tine jar {}, but hotswap is off. Restart the server or turn on 'tridentHotswapEnabled' to load it.", jar.getFileName());
+            TridentLogger.info("New Tine file {}, but hotswap is off. Restart the server or turn on 'tridentHotswapEnabled' to load it.", jar.getFileName());
             return;
         }
 
-        TridentLogger.info("New Tine jar {}, loading it", jar.getFileName());
+        TridentLogger.info("New Tine file {}, loading it", jar.getFileName());
         TridentWatcher.run(jar.getFileName().toString(), "load", () -> TineReloader.load(jar));
     }
 
@@ -520,25 +522,14 @@ public final class TridentWatcher {
     }
 
     /**
-     * Checks if a changed jar can be a Tine. Every jar in the Trident folder can. In the mods folder, only a jar that
-     * passes {@link Trident#isModsFolderTine(Path)} can, so that changes to mods are ignored.
+     * Checks if a changed file can be a Tine, with {@link Trident#isTineFile(Path, boolean)}, so that changes to mods
+     * in the mods folder are ignored.
      *
-     * @param jar the absolute, normalized path of the jar
-     * @return {@code true} if the watcher acts on the jar
+     * @param jar the absolute, normalized path of the file
+     * @return {@code true} if the watcher acts on the file
      */
     private static boolean isTineJar(Path jar) {
-        return TridentWatcher.folderIndex(jar) == 0 || Trident.isModsFolderTine(jar);
-    }
-
-    /**
-     * @param jar the path of a jar
-     * @return the index of the folder of the jar in {@link Trident#folders()}, or the number of folders if the jar is
-     *     in none of them
-     */
-    private static int folderIndex(Path jar) {
-        var current = folders;
-        var index = current.indexOf(jar.toAbsolutePath().normalize().getParent());
-        return index < 0 ? current.size() : index;
+        return Trident.isTineFile(jar, folders.indexOf(jar.toAbsolutePath().normalize().getParent()) != 0);
     }
 
     /**

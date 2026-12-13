@@ -2,6 +2,7 @@ package de.waterdu.atlantis.trident;
 
 import com.google.common.annotations.VisibleForTesting;
 import de.waterdu.atlantis.Atlantis;
+import de.waterdu.atlantis.file.FileExtensions;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapped;
 import de.waterdu.atlantis.permission.PermissionRegistry;
@@ -38,6 +39,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.PriorityQueue;
 import java.util.Set;
@@ -52,9 +54,12 @@ import java.util.zip.ZipFile;
  * either launcher.
  * For this reason, Atlantis manages the loading of these mods itself.
  * This loading system is called "Trident", and an individual mod is called a "Tine".
- * Put these JARs in "./config/atlantis/trident" or in the mods folder of the loader. Each JAR describes itself with a
- * {@value TineMetadata#FILE_NAME}. In the mods folder, a JAR is a Tine only if it is not also a mod of the loader (see
- * {@link #isModsFolderTine(Path)}). If both folders have a Tine with the same ID, the JAR in the Trident folder wins.
+ * Put these files in "./config/atlantis/trident" or in the mods folder of the loader. A Tine file is a JAR, named
+ * {@code *.tine} or {@code *.jar} (see {@link #isTineFileName(String)}). The loaders only look at {@code *.jar} files
+ * in their mods folder, so a {@code *.tine} file there is silent on every loader. Each file describes itself with a
+ * {@value TineMetadata#FILE_NAME}. In the mods folder, a {@code *.jar} file is a Tine only if it is not also a mod of
+ * the loader (see {@link #isTineFile(Path, boolean)}). For the same ID, the Trident folder wins over the mods folder,
+ * and in one folder a {@code *.tine} file wins over a {@code *.jar} file (see {@link #rank(List, Path)}).
  * The system property {@value #MODS_PROPERTY} set to {@code false} turns the search in the mods folder off.
  * Trident loads them before anything else. Thus, they can still register lifecycle listeners through loader proxies
  * and set up everything they need. Their {@link Bootstrapped} and config classes are discovered together with the
@@ -68,9 +73,10 @@ import java.util.zip.ZipFile;
  * during mod construction, after much of the game has loaded.
  * During development, Trident can load one more Tine from the paths in the {@value #DEV_PROPERTY} system property.
  * The paths are joined by {@link File#pathSeparator}. The Tine Gradle plugin sets this property on its runs.
- * Trident never reads a Tine jar after its scan. It copies each jar to {@value #LIVE}/&lt;session&gt;/&lt;id&gt;/ and loads the
- * classes from that copy, so the jar in the Trident directory can be replaced while the server runs. The set of
- * loaded Tines can change at runtime through {@link #add}, {@link #replace} and {@link #remove}.
+ * Trident never reads a Tine file after its scan. It copies each file to {@value #LIVE}/&lt;session&gt;/&lt;id&gt;/ as a
+ * {@code *.jar} and loads the classes from that copy, so the file in its folder can be replaced while the server runs.
+ * The scan, the remapper and the class loaders only read copies named {@code *.jar}, whatever the extension of the
+ * file. The set of loaded Tines can change at runtime through {@link #add}, {@link #replace} and {@link #remove}.
  */
 @Bootstrapped(Bootstrapped.Priority.VERY_HIGH)
 public final class Trident {
@@ -86,7 +92,6 @@ public final class Trident {
     private static volatile @Nullable FileLock sessionLock;
 
     private static final String STAGING = DIRECTORY + "/.cache/staging";
-    private static final String JAR_SUFFIX = ".jar";
     private static final List<String> MOD_METADATA = List.of("META-INF/neoforge.mods.toml", "META-INF/mods.toml", "fabric.mod.json");
     private static final String MOD_TYPE = "FMLModType";
     private static final int SHADOW_HASH_LENGTH = 16;
@@ -501,7 +506,7 @@ public final class Trident {
 
         Trident.openLiveSession(loader.configDir());
         var sources = new ArrayList<List<Path>>();
-        Trident.select(Trident.jarsByFolder(folders), true).forEach(jar -> sources.add(List.of(jar)));
+        Trident.select(Trident.filesByRank(folders), true).forEach(file -> sources.add(List.of(file)));
         Trident.devTine().ifPresent(sources::add);
         var candidates = Trident.read(loader, sources, annotations);
         var ordered = Trident.resolve(loader, candidates);
@@ -579,20 +584,20 @@ public final class Trident {
     }
 
     /**
-     * Finds the jar whose {@code tine.json} has the ID, for example after the jar of a loaded Tine was replaced by a jar
-     * with another file name. It looks in the folders of {@link #folders()} in their order, and stops at the first
-     * folder that has a jar with the ID.
+     * Finds the Tine file whose {@code tine.json} has the ID, for example after the file of a loaded Tine was replaced
+     * by a file with another name. It looks at the files in the order of {@link #rank(List, Path)}, and stops at the
+     * first rank that has a file with the ID. This is the file that discovery loads for the ID.
      *
      * @param id the ID of the Tine
-     * @return the jar, or an empty optional if no jar has the ID, or if the first folder with the ID has more than one
-     *     such jar
+     * @return the file, or an empty optional if no file has the ID, or if the first rank with the ID has more than one
+     *     such file
      */
     public static Optional<Path> findJar(String id) {
-        for (var folder : Trident.jarsByFolder(Trident.folders(Trident.requireHost()))) {
+        for (var rank : Trident.filesByRank(Trident.folders(Trident.requireHost()))) {
             var found = new ArrayList<Path>();
-            for (var jar : folder) {
-                if (Trident.idOfJar(jar).filter(id::equals).isPresent()) {
-                    found.add(jar);
+            for (var file : rank) {
+                if (Trident.idOfJar(file).filter(id::equals).isPresent()) {
+                    found.add(file);
                 }
             }
 
@@ -605,7 +610,7 @@ public final class Trident {
     }
 
     /**
-     * Lists the folders where Trident finds Tine jars, in the order in which they win: the Trident folder
+     * Lists the folders where Trident finds Tine files, in the order in which they win: the Trident folder
      * {@code <configDir>/}{@value #DIRECTORY}, then the mods folder of the loader, unless {@link #isModsFolderEnabled()}
      * is {@code false} or the loader has none.
      *
@@ -617,14 +622,66 @@ public final class Trident {
     }
 
     /**
-     * Lists the Tine jars of every folder of {@link #folders()}. A jar is left out if a folder that comes first has a
-     * jar with the same ID. Jars with the same ID in one folder all stay, so that discovery can report them.
+     * Lists the Tine files of every folder of {@link #folders()}, {@code *.tine} and {@code *.jar}. A file is left out
+     * if a file of a lower {@link #rank(List, Path)} has the same ID. Files with the same ID and the same rank all stay,
+     * so that discovery can report them.
      *
-     * @return the jars, folder by folder, each folder sorted by path
+     * @return the files in the order of their rank, each rank sorted by path
      * @throws IllegalStateException if Trident has not discovered Tines yet
      */
     public static List<Path> jars() {
-        return Trident.select(Trident.jarsByFolder(Trident.folders(Trident.requireHost())), false);
+        return Trident.select(Trident.filesByRank(Trident.folders(Trident.requireHost())), false);
+    }
+
+    /**
+     * Checks if a file name is the name of a Tine file: it ends with {@value FileExtensions#TINE} or
+     * {@value FileExtensions#JAR}. Both are JAR files. The loaders only look at {@code *.jar} files in their mods
+     * folder, so they ignore a {@code *.tine} file. Every part of Trident that finds Tine files by name uses this test.
+     *
+     * @param name the file name
+     * @return {@code true} if the name ends with {@code .tine} or {@code .jar}
+     */
+    public static boolean isTineFileName(String name) {
+        return name.endsWith(FileExtensions.TINE) || name.endsWith(FileExtensions.JAR);
+    }
+
+    /**
+     * Checks if a file in a Tine folder counts as a Tine file. In the Trident folder, every file with a name of
+     * {@link #isTineFileName(String)} counts. In the mods folder, every {@code *.tine} file counts, because the loaders
+     * ignore it, and a {@code *.jar} file counts only if it passes {@link #isModsFolderTine(Path)}. A file that counts
+     * but has no {@value TineMetadata#FILE_NAME} is reported and skipped by the scan.
+     *
+     * @param file the file
+     * @param modsFolder {@code true} if the file is in the mods folder of the loader
+     * @return {@code true} if Trident takes the file as a Tine file
+     */
+    public static boolean isTineFile(Path file, boolean modsFolder) {
+        var name = file.getFileName() == null ? "" : file.getFileName().toString();
+        if (!Trident.isTineFileName(name)) {
+            return false;
+        }
+
+        return !modsFolder || name.endsWith(FileExtensions.TINE) || Trident.isModsFolderTine(file);
+    }
+
+    /**
+     * Gives the rank of a Tine file. For the same Tine ID, the file of the lowest rank wins, and Trident skips the
+     * others with a warning that names both files. The folder counts first, in the order of {@link #folders()}, then the
+     * extension: in one folder, a {@code *.tine} file comes before a {@code *.jar} file. Two files with the same ID and
+     * the same rank are both skipped with an error.
+     *
+     * @param folders the absolute, normalized folders, in the order in which they win
+     * @param file the file
+     * @return twice the index of the folder of the file, plus one for a file that is not a {@code *.tine} file, or twice
+     *     the number of folders if the file is in none of them
+     */
+    public static int rank(List<Path> folders, Path file) {
+        var index = folders.indexOf(file.toAbsolutePath().normalize().getParent());
+        if (index < 0) {
+            return folders.size() * 2;
+        }
+
+        return index * 2 + (Trident.hasTineExtension(file) ? 0 : 1);
     }
 
     /**
@@ -639,19 +696,25 @@ public final class Trident {
     }
 
     /**
-     * Checks if a jar in the mods folder is a Tine and not a mod of the loader: it has a
-     * {@value TineMetadata#FILE_NAME} at its root, but no {@code neoforge.mods.toml}, {@code mods.toml} or
-     * {@code fabric.mod.json}, and its manifest has no {@value #MOD_TYPE}. It reads only the zip directory, and the
-     * manifest of a jar that has a {@value TineMetadata#FILE_NAME}, so it skips other mods quickly. The FML locator of
-     * the universal jar uses the same test.
+     * Checks if a file in the mods folder is a Tine and not a mod of the loader: it has a
+     * {@value TineMetadata#FILE_NAME} at its root. A {@code *.jar} file must also have no {@code neoforge.mods.toml},
+     * {@code mods.toml} or {@code fabric.mod.json}, and its manifest must have no {@value #MOD_TYPE}. A {@code *.tine}
+     * file needs no such check, because the loaders ignore it. It reads only the zip directory, and the manifest of a
+     * jar that has a {@value TineMetadata#FILE_NAME}, so it skips other mods quickly. For {@code *.jar} files, the FML
+     * locator of the universal jar uses the same test.
      *
-     * @param jar the jar
-     * @return {@code true} if the jar is a Tine. A jar that cannot be read is not a Tine; the loader reports it.
+     * @param jar the file
+     * @return {@code true} if the file is a Tine. A file that cannot be read is not a Tine; the loader reports a
+     *     {@code *.jar} file.
      */
     public static boolean isModsFolderTine(Path jar) {
         try (var file = new JarFile(jar.toFile(), false)) {
             if (file.getEntry(TineMetadata.FILE_NAME) == null) {
                 return false;
+            }
+
+            if (Trident.hasTineExtension(jar)) {
+                return true;
             }
 
             for (var name : MOD_METADATA) {
@@ -669,9 +732,9 @@ public final class Trident {
     }
 
     /**
-     * Names a jar by its folder and file name for the log, such as {@code mods/example-1.0.0.jar}.
+     * Names a Tine file by its folder and file name for the log, such as {@code mods/example-1.0.0.tine}.
      *
-     * @param jar the jar
+     * @param jar the file
      * @return the name of the folder and the file
      */
     static String describe(Path jar) {
@@ -707,54 +770,78 @@ public final class Trident {
     }
 
     /**
-     * Lists the jars of each folder. The first folder is the Trident folder, where every jar counts, so that a jar that
-     * is not a valid Tine is reported. In the other folders, only jars that pass {@link #isModsFolderTine(Path)} count.
+     * Lists the Tine files of each folder, grouped by {@link #rank(List, Path)}: for each folder, its {@code *.tine}
+     * files, then its {@code *.jar} files. Only files that pass {@link #isTineFile(Path, boolean)} count. The first
+     * folder is the Trident folder.
      *
      * @param folders the folders from {@link #folders(TridentHost)}
-     * @return the jars of each folder, in the order of the folders
+     * @return the files of each rank, in the order of the ranks
      */
-    private static List<List<Path>> jarsByFolder(List<Path> folders) {
+    private static List<List<Path>> filesByRank(List<Path> folders) {
         var result = new ArrayList<List<Path>>();
         for (var i = 0; i < folders.size(); i++) {
-            var jars = Trident.jars(folders.get(i));
-            result.add(i == 0 ? jars : jars.stream().filter(Trident::isModsFolderTine).toList());
+            var modsFolder = i > 0;
+            var files = Trident.files(folders.get(i)).stream().filter(file -> Trident.isTineFile(file, modsFolder)).toList();
+            result.add(files.stream().filter(Trident::hasTineExtension).toList());
+            result.add(files.stream().filter(file -> !Trident.hasTineExtension(file)).toList());
         }
         return result;
     }
 
     /**
-     * Leaves out each jar whose ID a jar of a folder that comes first has. Jars whose ID cannot be read stay, so that
-     * the scan reports them.
+     * Leaves out each file whose ID a file of a lower rank has. Files whose ID cannot be read stay, so that the scan
+     * reports them.
      *
-     * @param folders the jars of each folder, in the order in which the folders win
-     * @param log {@code true} to log a warning that names both jars for each jar that is left out
-     * @return the jars that stay, in their order
+     * @param ranks the files of each rank, in the order in which the ranks win
+     * @param log {@code true} to log a warning that names both files for each file that is left out
+     * @return the files that stay, in their order
      */
-    private static List<Path> select(List<List<Path>> folders, boolean log) {
+    private static List<Path> select(List<List<Path>> ranks, boolean log) {
         var selected = new ArrayList<Path>();
         var winners = new HashMap<String, Path>();
-        for (var folder : folders) {
+        var compare = ranks.stream().filter(rank -> !rank.isEmpty()).count() > 1;
+        for (var rank : ranks) {
             var found = new HashMap<String, Path>();
-            for (var jar : folder) {
-                var id = folders.size() > 1 ? Trident.idOfJar(jar).orElse(null) : null;
+            for (var file : rank) {
+                var id = compare ? Trident.idOfJar(file).orElse(null) : null;
                 var winner = id == null ? null : winners.get(id);
                 if (winner != null) {
                     if (log) {
-                        TridentLogger.warn("Skipping {}, because {} has Tine {} too, and the Trident folder comes first", Trident.describe(jar), Trident.describe(winner), id);
+                        TridentLogger.warn("Skipping {}, because {} has Tine {} too, and {}", Trident.describe(file), Trident.describe(winner), id, Trident.whyFirst(winner, file));
                     }
                     continue;
                 }
 
-                selected.add(jar);
+                selected.add(file);
 
                 if (id != null) {
-                    found.putIfAbsent(id, jar);
+                    found.putIfAbsent(id, file);
                 }
             }
 
             winners.putAll(found);
         }
         return selected;
+    }
+
+    /**
+     * Tells why a Tine file wins over another file with the same ID, for the log.
+     *
+     * @param winner the file that wins
+     * @param loser the file that is skipped
+     * @return the reason, without a period
+     */
+    private static String whyFirst(Path winner, Path loser) {
+        var sameFolder = Objects.equals(winner.toAbsolutePath().normalize().getParent(), loser.toAbsolutePath().normalize().getParent());
+        return sameFolder ? "a .tine file comes before a .jar file in one folder" : "the Trident folder comes first";
+    }
+
+    /**
+     * @param file the file
+     * @return {@code true} if the name of the file ends with {@value FileExtensions#TINE}
+     */
+    static boolean hasTineExtension(Path file) {
+        return file.getFileName() != null && file.getFileName().toString().endsWith(FileExtensions.TINE);
     }
 
     /**
@@ -780,17 +867,18 @@ public final class Trident {
     }
 
     /**
-     * Lists the jar files in the directory, sorted by path. It creates the directory if it does not exist.
+     * Lists the files in the directory whose names pass {@link #isTineFileName(String)}, sorted by path. It creates the
+     * directory if it does not exist.
      *
      * @param directory the directory to list
-     * @return the jar files, or an empty list if the directory cannot be read
+     * @return the files, or an empty list if the directory cannot be read
      */
-    private static List<Path> jars(Path directory) {
+    private static List<Path> files(Path directory) {
         try {
             Files.createDirectories(directory);
 
             try (var files = Files.list(directory)) {
-                return files.filter(path -> Files.isRegularFile(path) && path.getFileName().toString().endsWith(JAR_SUFFIX)).sorted().toList();
+                return files.filter(path -> Files.isRegularFile(path) && Trident.isTineFileName(path.getFileName().toString())).sorted().toList();
             }
         } catch (IOException e) {
             TridentLogger.error("Failed to list Tines in " + directory, e);
@@ -871,7 +959,7 @@ public final class Trident {
         files.forEach((id, names) -> {
             if (names.size() > 1) {
                 candidates.remove(id);
-                TridentLogger.error("Skipping Tine {}, more than one jar declares that ID: {}", id, String.join(", ", names));
+                TridentLogger.error("Skipping Tine {}, more than one file declares that ID: {}", id, String.join(", ", names));
             }
         });
 

@@ -5,15 +5,21 @@ import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.TestModLoader;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapped;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
+import io.github.classgraph.ClassGraph;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
 
 import javax.tools.JavaFileObject;
 import java.io.File;
 import java.io.IOException;
+import java.net.URI;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -379,6 +385,133 @@ public class TridentTest {
         } finally {
             System.clearProperty(Trident.MODS_PROPERTY);
         }
+    }
+
+    /**
+     * Checks that only names that end with {@code .tine} or {@code .jar} are names of Tine files.
+     */
+    @Test
+    void tineFileNamesEndWithTineOrJar() {
+        assertThat(List.of("a.tine", "a.jar", "a-1.0.0+1.21.1.tine")).allMatch(Trident::isTineFileName);
+        assertThat(List.of("a.zip", "a.tine.disabled", "a.jar.txt", "tine", "a.TINE", "a.JAR")).noneMatch(Trident::isTineFileName);
+    }
+
+    /**
+     * Checks that {@code *.tine} files load from both folders. In the mods folder, a {@code *.tine} file needs no check
+     * against loader metadata, because the loaders ignore it, but it still needs a {@code tine.json}.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void loadsTineFilesFromBothFolders(TestModLoader loader) throws IOException {
+        var trident = jar(loader, "a-1.0.0.tine", """
+                {"id": "a", "version": "1.0.0"}
+                """, compile(Map.of("a.Main", MAIN.formatted("a"))));
+        var mods = file(loader.modsDirectory(), "b-1.0.0.tine", Map.of("tine.json", "{\"id\": \"b\", \"version\": \"1.0.0\"}", "fabric.mod.json", "{}"), "MOD");
+        var noMetadata = file(loader.modsDirectory(), "c.tine", Map.of("a.txt", "a"), null);
+        file(loader.modsDirectory(), "d.zip", Map.of("tine.json", "{\"id\": \"d\", \"version\": \"1.0.0\"}"), null);
+
+        bootstrap(loader);
+
+        assertThat(Trident.tines()).extracting(TineContainer::id).containsExactlyInAnyOrder("a", "b");
+        assertThat(Trident.container("a")).hasValueSatisfying(tine -> assertThat(tine.paths()).containsExactly(trident));
+        assertThat(Trident.container("b")).hasValueSatisfying(tine -> assertThat(tine.paths()).containsExactly(mods));
+        assertThat(CALLS).containsExactly("a");
+        assertThat(Trident.isModsFolderTine(mods)).isTrue();
+        assertThat(Trident.isModsFolderTine(noMetadata)).isFalse();
+        assertThat(Trident.isTineFile(noMetadata, true)).isTrue();
+        assertThat(Trident.jars()).containsExactly(trident, mods, noMetadata);
+    }
+
+    /**
+     * Checks the ranks of Tine files with the same ID: the Trident folder wins over the mods folder, and in one folder
+     * a {@code *.tine} file wins over a {@code *.jar} file. Discovery, {@link Trident#findJar} and
+     * {@link Trident#jars()} follow the same ranks.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void aTineFileWinsOverAJarInOneFolder(TestModLoader loader) throws IOException {
+        var metadata = """
+                {"id": "%s", "version": "%s"}
+                """;
+        var tridentJar = jar(loader, "a.jar", metadata.formatted("a", "1.0.0"), Map.of());
+        var tridentTine = jar(loader, "a.tine", metadata.formatted("a", "2.0.0"), Map.of());
+        var modsJar = jar(loader.modsDirectory(), "b.jar", metadata.formatted("b", "1.0.0"), Map.of());
+        var modsTine = jar(loader.modsDirectory(), "b.tine", metadata.formatted("b", "2.0.0"), Map.of());
+        var tridentFolderJar = jar(loader, "c.jar", metadata.formatted("c", "1.0.0"), Map.of());
+        jar(loader.modsDirectory(), "c.tine", metadata.formatted("c", "2.0.0"), Map.of());
+
+        bootstrap(loader);
+
+        assertThat(Trident.container("a")).hasValueSatisfying(tine -> assertThat(tine.paths()).containsExactly(tridentTine));
+        assertThat(Trident.container("b")).hasValueSatisfying(tine -> assertThat(tine.paths()).containsExactly(modsTine));
+        assertThat(Trident.container("c")).hasValueSatisfying(tine -> assertThat(tine.paths()).containsExactly(tridentFolderJar));
+        assertThat(Trident.findJar("a")).contains(tridentTine);
+        assertThat(Trident.findJar("b")).contains(modsTine);
+        assertThat(Trident.findJar("c")).contains(tridentFolderJar);
+        assertThat(Trident.jars()).containsExactly(tridentTine, tridentFolderJar, modsTine);
+
+        var folders = Trident.folders();
+        assertThat(List.of(tridentTine, tridentJar, modsTine, modsJar)).extracting(file -> Trident.rank(folders, file)).containsExactly(0, 1, 2, 3);
+    }
+
+    /**
+     * Checks that two {@code *.tine} files with the same ID in one folder are both skipped, and that a {@code *.jar}
+     * file with that ID in the same folder does not load in their place.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void skipsDuplicateIdsInTineFiles(TestModLoader loader) throws IOException {
+        var metadata = """
+                {"id": "dup", "version": "1.0.0"}
+                """;
+        jar(loader.modsDirectory(), "a.tine", metadata, Map.of());
+        jar(loader.modsDirectory(), "b.tine", metadata, Map.of());
+        jar(loader.modsDirectory(), "c.jar", metadata, Map.of());
+
+        bootstrap(loader);
+
+        assertThat(Trident.tines()).isEmpty();
+        assertThat(Trident.findJar("dup")).isEmpty();
+    }
+
+    /**
+     * Checks that a {@code *.tine} file works where Java and ClassGraph take a jar: as a class path entry of a
+     * {@link URLClassLoader}, as the root of a {@code jar:} URL, as a zip file system, and as a ClassGraph class path
+     * entry. Trident itself gives only {@code *.jar} copies to class loaders, but Tine code and other mods can see the
+     * path of a Tine file.
+     *
+     * @param directory a temporary directory
+     */
+    @Test
+    void aTineFileOpensAsAJar(@TempDir Path directory) throws Exception {
+        var tine = jar(directory, "hello world.tine", """
+                {"id": "hello", "version": "1.0.0"}
+                """, compile(Map.of("x.Hello", "package x; public class Hello { public static String hello() { return \"hello\"; } }")));
+
+        try (var classLoader = new URLClassLoader(new URL[]{tine.toUri().toURL()}, null)) {
+            assertThat(classLoader.loadClass("x.Hello").getMethod("hello").invoke(null)).isEqualTo("hello");
+            var resource = classLoader.getResource(TineMetadata.FILE_NAME);
+            assertThat(resource).isNotNull();
+            assertThat(resource.toString()).startsWith("jar:file:").endsWith(".tine!/" + TineMetadata.FILE_NAME);
+        }
+
+        try (var input = URI.create("jar:" + tine.toUri() + "!/" + TineMetadata.FILE_NAME).toURL().openStream()) {
+            assertThat(new String(input.readAllBytes(), StandardCharsets.UTF_8)).contains("\"hello\"");
+        }
+
+        try (var zip = FileSystems.newFileSystem(tine)) {
+            assertThat(zip.getPath("x/Hello.class")).isRegularFile();
+        }
+
+        try (var scan = new ClassGraph().overrideClasspath(List.of(tine)).enableClassInfo().scan()) {
+            assertThat(scan.getResourcesWithPath(TineMetadata.FILE_NAME)).hasSize(1);
+            assertThat(scan.getClassInfo("x.Hello")).isNotNull();
+        }
+
+        assertThat(Trident.idOfJar(tine)).contains("hello");
     }
 
     /**
