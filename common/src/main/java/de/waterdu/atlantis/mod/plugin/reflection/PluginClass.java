@@ -13,7 +13,6 @@ import java.util.function.Supplier;
  */
 public class PluginClass<T> {
 
-    private static final Map<String, PluginClass<?>> CACHE = new ConcurrentHashMap<>();
     private static final ClassValue<PluginClass<?>> BY_CLASS = new ClassValue<>() {
 
         /**
@@ -68,23 +67,6 @@ public class PluginClass<T> {
     @SuppressWarnings("unchecked")
     public static <T> PluginClass<T> forClass(Class<T> clazz) {
         return (PluginClass<T>) BY_CLASS.get(clazz);
-    }
-
-    /**
-     * Gets the class from a global cache that is keyed by name.
-     *
-     * @param name the key of a global cache. Later calls with the same name return the cached class and do not call the
-     *     supplier.
-     * @param clazz gives the class on the first call
-     * @param <T> the type of the class
-     * @return the cached class
-     * @deprecated the cache is keyed by name, so a reloaded plugin, or two plugins that shade a class with the same
-     *     name, get the wrong class. Use {@link #wrap(String, Class)}.
-     */
-    @Deprecated
-    @SuppressWarnings("unchecked")
-    public static <T> PluginClass<T> of(String name, Supplier<Class<T>> clazz) {
-        return (PluginClass<T>) CACHE.computeIfAbsent(name, it -> new PluginClass<>(it, clazz.get()));
     }
 
     /**
