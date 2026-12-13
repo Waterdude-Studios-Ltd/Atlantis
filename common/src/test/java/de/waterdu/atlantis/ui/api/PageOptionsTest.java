@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
+import java.util.Map;
 import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -138,6 +139,53 @@ class PageOptionsTest {
         assertThat(base).isNotEqualTo(PageOptions.builder().title("Title").refreshRate(5).build());
         assertThat(base).isNotEqualTo(PageOptions.builder().title("Title").hideInventory().build());
         assertThat(base).isNotEqualTo(PageOptions.builder().title("Title").outsideScreenClick(click -> {}).build());
+    }
+
+    /**
+     * Checks that the page title gets the title of each page of group 0, and that without one each page has the
+     * title.
+     */
+    @Test
+    void thePageTitleGetsTheTitleOfEachPage() {
+        var titled = PageOptions.builder().title("Title").pageTitle(page -> "Page " + (page + 1)).build();
+        var plain = PageOptions.builder().title("Title").build();
+
+        assertThat(titled.hasPageTitle()).isTrue();
+        assertThat(titled.title(2).compile().getString()).isEqualTo("Page 3");
+        assertThat(titled.title().compile().getString()).isEqualTo("Title");
+        assertThat(plain.hasPageTitle()).isFalse();
+        assertThat(plain.title(2).compile().getString()).isEqualTo("Title");
+        assertThat(PageOptions.builder().pageTitle(page -> "Page").pageTitle(null).build().hasPageTitle()).isFalse();
+    }
+
+    /**
+     * Checks that a group without a start page starts on page 0, and that {@code toBuilder} copies the start pages
+     * and the page title without sharing the start pages.
+     */
+    @Test
+    void toBuilderCopiesTheStartPagesAndThePageTitle() {
+        var options = PageOptions.builder().pageTitle(page -> "Page").startPage(2).startPage(1, 3).build();
+        var copy = options.toBuilder().startPage(1, 5).build();
+
+        assertThat(options.startPage(0)).isEqualTo(2);
+        assertThat(options.startPage(1)).isEqualTo(3);
+        assertThat(options.startPage(4)).isZero();
+        assertThat(copy.startPage(0)).isEqualTo(2);
+        assertThat(copy.startPage(1)).isEqualTo(5);
+        assertThat(copy.hasPageTitle()).isTrue();
+        assertThat(options.startPages()).containsOnly(Map.entry(0, 2), Map.entry(1, 3));
+    }
+
+    /**
+     * Checks that options with a different start page are not equal.
+     */
+    @Test
+    void optionsWithADifferentStartPageAreNotEqual() {
+        var base = PageOptions.builder().startPage(1).build();
+
+        assertThat(base).isEqualTo(PageOptions.builder().startPage(1).build());
+        assertThat(base).isNotEqualTo(PageOptions.builder().startPage(2).build());
+        assertThat(base).isNotEqualTo(PageOptions.builder().startPage(1, 1).build());
     }
 
     /**

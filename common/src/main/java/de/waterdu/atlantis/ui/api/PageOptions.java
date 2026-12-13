@@ -2,6 +2,7 @@ package de.waterdu.atlantis.ui.api;
 
 import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.mod.Mods;
+import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.text.Text;
 import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.core.HolderLookup;
@@ -10,10 +11,14 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.MenuType;
+import org.jspecify.annotations.Nullable;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.IntFunction;
 
 /**
  * Holds the options of a page, such as its form factor, title, rows and refresh rate. Use {@link #builder()} to make
@@ -32,6 +37,7 @@ public class PageOptions {
 
     private FormFactor formFactor = FormFactor.CHEST;
     private Text title = Text.empty();
+    private @Nullable IntFunction<Text> pageTitle = null;
     private static final int MIN_ROWS = 1;
     private static final int MAX_ROWS = 6;
 
@@ -40,6 +46,7 @@ public class PageOptions {
     private long refreshRate = 1;
     private boolean inventoryHidden = false;
     private Consumer<Click> outsideScreenClick = OUTSIDE_SCREEN_CLICK_SINK;
+    private final Map<Integer, Integer> startPages = new HashMap<>();
 
     /**
      * @return the form factor of the page
@@ -60,6 +67,40 @@ public class PageOptions {
      */
     public Text title() {
         return this.title;
+    }
+
+    /**
+     * Gets the title of a page of group 0.
+     *
+     * @param page the page of group 0
+     * @return the title from {@link Builder#pageTitle(IntFunction)}, or {@link #title()} if there is none
+     */
+    public Text title(int page) {
+        return this.pageTitle == null ? this.title : this.pageTitle.apply(page);
+    }
+
+    /**
+     * @return {@code true} if the title changes with the page of group 0
+     */
+    public boolean hasPageTitle() {
+        return this.pageTitle != null;
+    }
+
+    /**
+     * Gets the page of a group that shows when the page opens.
+     *
+     * @param group the button group
+     * @return the start page, 0 if none is set
+     */
+    public int startPage(int group) {
+        return this.startPages.getOrDefault(group, 0);
+    }
+
+    /**
+     * @return the start page of each group that has one. Changes to the map do not change the options.
+     */
+    public Map<Integer, Integer> startPages() {
+        return Map.copyOf(this.startPages);
     }
 
     /**
@@ -108,12 +149,12 @@ public class PageOptions {
      */
     @Override
     public int hashCode() {
-        return Objects.hash(this.formFactor, this.title, this.rows, this.draggable, this.refreshRate, this.inventoryHidden, this.outsideScreenClick);
+        return Objects.hash(this.formFactor, this.title, this.pageTitle, this.rows, this.draggable, this.refreshRate, this.inventoryHidden, this.outsideScreenClick, this.startPages);
     }
 
     /**
-     * Checks if the object is a {@link PageOptions} with the same options. The outside screen click handlers must be
-     * the same instance.
+     * Checks if the object is a {@link PageOptions} with the same options. The page titles and the outside screen
+     * click handlers must be the same instances.
      *
      * @param obj the object to compare
      * @return {@code true} if the options are equal
@@ -134,7 +175,9 @@ public class PageOptions {
                 && this.inventoryHidden == other.inventoryHidden
                 && Objects.equals(this.formFactor, other.formFactor)
                 && Objects.equals(this.title, other.title)
-                && Objects.equals(this.outsideScreenClick, other.outsideScreenClick);
+                && Objects.equals(this.pageTitle, other.pageTitle)
+                && Objects.equals(this.outsideScreenClick, other.outsideScreenClick)
+                && this.startPages.equals(other.startPages);
     }
 
     /**
@@ -146,11 +189,13 @@ public class PageOptions {
         var builder = new Builder();
         builder.options.formFactor = this.formFactor;
         builder.options.title = this.title;
+        builder.options.pageTitle = this.pageTitle;
         builder.options.rows = this.rows;
         builder.options.draggable = this.draggable;
         builder.options.refreshRate = this.refreshRate;
         builder.options.inventoryHidden = this.inventoryHidden;
         builder.options.outsideScreenClick = this.outsideScreenClick;
+        builder.options.startPages.putAll(this.startPages);
 
         return builder;
     }
@@ -215,6 +260,45 @@ public class PageOptions {
          */
         public <T> Builder title(T title) {
             this.options.title = TextUtils.asText(title);
+            return this;
+        }
+
+        /**
+         * Sets a title that changes with the page of group 0. When the page of group 0 changes, Atlantis sends the new
+         * title with the buttons of the page.
+         *
+         * @param title gets the title of a page of group 0, converted to {@link Text} with {@link TextUtils#asText}.
+         *     {@code null} removes the page title, so that the page uses its title.
+         * @param <T> the type of the title
+         * @return this builder
+         */
+        public <T> Builder pageTitle(@Nullable IntFunction<T> title) {
+            this.options.pageTitle = title == null ? null : page -> TextUtils.asText(title.apply(page));
+            return this;
+        }
+
+        /**
+         * Sets the page of group 0 that shows when the page opens.
+         *
+         * @param page the page. See {@link #startPage(int, int)}.
+         * @return this builder
+         */
+        public Builder startPage(int page) {
+            return this.startPage(0, page);
+        }
+
+        /**
+         * Sets the page of a group that shows when the page opens. A page after the last page of the group shows the
+         * last page, and a negative page shows the first page. Pages that buttons from
+         * {@link ButtonCollector#collectLater} add do not count. {@link AtlantisUI#update(PlayerReference, Page)}
+         * keeps the current pages instead.
+         *
+         * @param group the button group
+         * @param page the page
+         * @return this builder
+         */
+        public Builder startPage(int group, int page) {
+            this.options.startPages.put(group, page);
             return this;
         }
 

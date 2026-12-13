@@ -74,6 +74,25 @@ class ButtonsTest {
     }
 
     /**
+     * Checks that {@link Buttons#applyStartPages} sets the start page of each group, clamps it to the pages of the
+     * group, and skips a group that does not exist.
+     */
+    @Test
+    void applyStartPagesClampsToThePagesOfEachGroup() {
+        var buttons = new Buttons(PageOptions.defaults(), 27, 3, null);
+        buttons.setButton(0, 0, 2, Button.builder().index(0).page(2).build());
+        buttons.setButton(0, 1, 1, Button.builder().index(0).page(1).group(1).build());
+        var options = PageOptions.builder().startPage(1).startPage(1, 4).startPage(2, -3).startPage(7, 1).build();
+
+        buttons.applyStartPages(options);
+
+        assertThat(buttons.group(0).currentPageId()).isEqualTo(1);
+        assertThat(buttons.group(1).currentPageId()).isEqualTo(1);
+        assertThat(buttons.group(2).currentPageId()).isZero();
+        assertThat(buttons.groupCount()).isEqualTo(3);
+    }
+
+    /**
      * Checks that a task can end itself while it runs, that a task added after the button was placed runs, and that a
      * task runs once for each tick, also when two viewers share it.
      */

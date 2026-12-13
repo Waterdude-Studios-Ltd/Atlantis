@@ -41,6 +41,7 @@ import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.item.Items;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -499,6 +500,79 @@ public final class AtlantisUIGameTest {
                     helper.assertValueEqual(AtlantisUI.currentPage(player, 0), 0, "group 0 page after paging group 1");
                 })
                 .thenWaitUntil(() -> helper.assertTrue(container(helper, player).atlantisInventory().getItem(9).is(PagedPage.ITEMS[1]), "group 1 page 1 shown"))
+                .thenSucceed();
+    }
+
+    /**
+     * Checks that a page opens on its start page with the title of that page, that a change of page sends the new
+     * title in the same menu, and that {@link AtlantisUI#setTitle(Player, Object)} sends a title that replaces the page
+     * title.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void opensOnTheStartPageAndSendsThePageTitle(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        GameTestConnections.sent(player);
+        var options = PageOptions.builder().rows(2).startPage(2).pageTitle(page -> "Page " + (page + 1)).build();
+        var page = AtlantisUI.createPage(
+                options,
+                Button.builder().item(PagedPage.ITEMS[0]).index(0).page(0).build(),
+                Button.builder().item(PagedPage.ITEMS[1]).index(0).page(1).build(),
+                Button.builder().item(PagedPage.ITEMS[2]).index(0).page(2).build()
+        );
+        var titles = new ArrayList<ClientboundOpenScreenPacket>();
+        var menu = new AtomicReference<AbstractContainerMenu>();
+
+        AtlantisUI.open(player, page);
+
+        helper.startSequence()
+                .thenWaitUntil(() -> unlocked(helper, player))
+                .thenExecute(() -> {
+                    menu.set(player.containerMenu);
+                    helper.assertValueEqual(AtlantisUI.currentPage(player, 0), 2, "start page");
+                    helper.assertTrue(container(helper, player).atlantisInventory().getItem(0).is(PagedPage.ITEMS[2]), "start page shown");
+                    helper.assertValueEqual(openScreens(player, titles).getFirst().getTitle().getString(), "Page 3", "start page title");
+                    titles.clear();
+                    helper.assertTrue(AtlantisUI.setPage(player, 0), "setPage");
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(lastTitle(player, titles), "Page 1", "title after setPage"))
+                .thenExecute(() -> {
+                    helper.assertTrue(player.containerMenu == menu.get(), "the page opened again");
+                    helper.assertValueEqual(titles.getLast().getContainerId(), menu.get().containerId, "container ID of the title");
+                    helper.assertTrue(container(helper, player).atlantisInventory().getItem(0).is(PagedPage.ITEMS[0]), "page 0 shown");
+                    helper.assertTrue(AtlantisUI.setTitle(player, "Fixed"), "setTitle");
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(lastTitle(player, titles), "Fixed", "title after setTitle"))
+                .thenExecute(() -> {
+                    helper.assertFalse(container(helper, player).atlantisInventory().options().hasPageTitle(), "page title after setTitle");
+                    helper.assertValueEqual(AtlantisUI.currentPage(player, 0), 0, "page after setTitle");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Checks that a start page after the last page opens the last page.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void aStartPageAfterTheLastPageOpensTheLastPage(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var page = AtlantisUI.createPage(
+                PageOptions.builder().startPage(9).build(),
+                Button.builder().item(PagedPage.ITEMS[0]).index(0).page(0).build(),
+                Button.builder().item(PagedPage.ITEMS[1]).index(0).page(1).build()
+        );
+
+        AtlantisUI.open(player, page);
+
+        helper.startSequence()
+                .thenWaitUntil(() -> container(helper, player))
+                .thenExecute(() -> {
+                    helper.assertValueEqual(AtlantisUI.currentPage(player, 0), 1, "start page");
+                    helper.assertTrue(container(helper, player).atlantisInventory().getItem(0).is(PagedPage.ITEMS[1]), "last page shown");
+                })
                 .thenSucceed();
     }
 
@@ -986,6 +1060,33 @@ public final class AtlantisUIGameTest {
             throw new GameTestAssertException("no page is open");
         }
         return container;
+    }
+
+    /**
+     * Adds the open screen packets sent to the player since the last call to the list.
+     *
+     * @param player the player
+     * @param received the open screen packets received so far
+     * @return the list
+     */
+    private static List<ClientboundOpenScreenPacket> openScreens(ServerPlayer player, List<ClientboundOpenScreenPacket> received) {
+        GameTestConnections.sent(player).stream()
+                .filter(ClientboundOpenScreenPacket.class::isInstance)
+                .map(ClientboundOpenScreenPacket.class::cast)
+                .forEach(received::add);
+        return received;
+    }
+
+    /**
+     * Gets the title of the last open screen packet sent to the player.
+     *
+     * @param player the player
+     * @param received the open screen packets received so far
+     * @return the title, or an empty string if no open screen packet was sent
+     */
+    private static String lastTitle(ServerPlayer player, List<ClientboundOpenScreenPacket> received) {
+        var screens = openScreens(player, received);
+        return screens.isEmpty() ? "" : screens.getLast().getTitle().getString();
     }
 
     /**

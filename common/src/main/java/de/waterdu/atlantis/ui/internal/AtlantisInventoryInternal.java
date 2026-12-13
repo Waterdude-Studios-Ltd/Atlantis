@@ -13,6 +13,7 @@ import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.ui.api.PageOptions;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.placeholder.AtlantisPlaceholderProxy;
+import de.waterdu.atlantis.util.text.Text;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.level.ServerPlayer;
@@ -505,18 +506,26 @@ public class AtlantisInventoryInternal extends SimpleContainer {
      * @return the title, without placeholders replaced. See {@link #displayName()}.
      */
     public Component name() {
-        return this.options().title().compile();
+        return this.title().compile();
     }
 
     /**
      * @return the title. Placeholders are replaced if placeholders in pages are enabled.
      */
     public MutableComponent displayName() {
-        var title = this.options().title();
+        var title = this.title();
         if (Settings.get().isUsePlaceholdersInPages()) {
             title = AtlantisPlaceholderProxy.replace(this.reference.entityDirect(), title);
         }
         return title.compile();
+    }
+
+    /**
+     * @return the title of the current page of group 0, without placeholders replaced
+     */
+    private Text title() {
+        var group = this.buttons.baseGroup();
+        return this.options.title(group.resolvePage(group.currentPageId()));
     }
 
     /**

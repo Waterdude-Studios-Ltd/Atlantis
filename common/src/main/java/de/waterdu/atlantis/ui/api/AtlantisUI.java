@@ -16,6 +16,8 @@ import de.waterdu.atlantis.ui.internal.InventoryListener;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.concurrency.Concurrency;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import de.waterdu.atlantis.util.text.Text;
+import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.network.protocol.game.ClientboundContainerSetDataPacket;
 import net.minecraft.network.protocol.game.ClientboundOpenScreenPacket;
 import net.minecraft.server.level.ServerPlayer;
@@ -432,6 +434,10 @@ public final class AtlantisUI {
             }
         }
 
+        if (buttons == null) {
+            inventory.buttons().applyStartPages(inventory.options());
+        }
+
         return inventory;
     }
 
@@ -815,8 +821,7 @@ public final class AtlantisUI {
         var group = container.atlantisInventory().group(groupId);
         var nextPage = looped ? group.resolvePage(group.currentPageId() + change) : group.currentPageId() + change;
         if (nextPage >= 0 && nextPage < group.pageCount()) {
-            group.setCurrentPage(nextPage);
-            container.updateDisplay(true);
+            AtlantisUI.showPage(container, group, nextPage);
             return true;
         }
         return false;
@@ -882,11 +887,65 @@ public final class AtlantisUI {
         var group = container.atlantisInventory().group(groupId);
         var nextPage = group.resolvePage(pageId);
         if (nextPage >= 0 && nextPage < group.pageCount()) {
-            group.setCurrentPage(nextPage);
-            container.updateDisplay(true);
+            AtlantisUI.showPage(container, group, nextPage);
             return true;
         }
         return false;
+    }
+
+    /**
+     * Sets the current page of a group and marks the menu for an update. If the page of group 0 changes and the page
+     * has a page title, the update also sends the title.
+     *
+     * @param container the menu
+     * @param group the group of the menu
+     * @param page the page to show, in the range of the pages of the group
+     */
+    private static void showPage(AtlantisContainerMenuInternal container, Buttons.ButtonPageGroup group, int page) {
+        var inventory = container.atlantisInventory();
+        var titled = group == inventory.buttons().baseGroup()
+                && inventory.options().hasPageTitle()
+                && group.resolvePage(group.currentPageId()) != page;
+        group.setCurrentPage(page);
+        if (titled) {
+            container.updateTitle();
+        } else {
+            container.updateDisplay(true);
+        }
+    }
+
+    /**
+     * Sends a new title for the open page. The page stays open, and keeps its buttons and current pages. The title
+     * replaces the page title of {@link PageOptions.Builder#pageTitle}.
+     *
+     * @param player the user with a page open
+     * @param title the title, converted to {@link Text} with {@link TextUtils#asText}
+     * @param <T> the type of the title
+     * @return {@code true} if the player has an Atlantis page open
+     */
+    public static <T> boolean setTitle(PlayerReference player, T title) {
+        return AtlantisUI.setTitle(player.entityDirect(), title);
+    }
+
+    /**
+     * Sends a new title for the open page. The page stays open, and keeps its buttons and current pages. The title
+     * replaces the page title of {@link PageOptions.Builder#pageTitle}.
+     *
+     * @param player the user with a page open
+     * @param title the title, converted to {@link Text} with {@link TextUtils#asText}
+     * @param <T> the type of the title
+     * @return {@code true} if the player has an Atlantis page open
+     */
+    public static <T> boolean setTitle(Player player, T title) {
+        var container = AtlantisUI.currentContainer(player);
+        if (container == null) {
+            return false;
+        }
+
+        var inventory = container.atlantisInventory();
+        inventory.setOptions(inventory.options().toBuilder().title(title).pageTitle(null).build());
+        container.updateTitle();
+        return true;
     }
 
     /**

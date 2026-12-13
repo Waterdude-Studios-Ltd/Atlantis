@@ -11,6 +11,7 @@ import de.waterdu.atlantis.util.concurrency.Concurrency;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import net.minecraft.core.NonNullList;
 import net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket;
+import net.minecraft.network.protocol.game.ClientboundOpenScreenPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
@@ -44,6 +45,7 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
     protected final AtlantisInventoryInternal inventory;
     protected Click previousClick = null;
     protected volatile boolean forceAll = false;
+    private volatile boolean titleChanged = false;
     private CloseReason closeReason = CloseReason.PLAYER;
 
     /**
@@ -491,9 +493,19 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
     }
 
     /**
+     * Marks the title to be sent again by the next update, together with the whole display. The client opens the
+     * screen again with the same container ID, so the page does not close.
+     */
+    public void updateTitle() {
+        this.titleChanged = true;
+        this.forceAll = true;
+    }
+
+    /**
      * Makes the button displays on the calling thread, which is a pool thread, then sends them on the server thread,
      * but only if this menu is still the open menu of the player. The send also removes the player from
-     * {@link AtlantisUI#LOCKED}. On a draggable page, the vanilla sync sends the slots that show buttons.
+     * {@link AtlantisUI#LOCKED}. On a draggable page, the vanilla sync sends the slots that show buttons. After
+     * {@link #updateTitle()}, it sends the title, then the whole menu.
      *
      * @param player the player that sees the page
      * @param onDone runs on the server thread when the update ends, also if nothing is sent
@@ -505,6 +517,8 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
             return;
         }
 
+        var title = this.titleChanged;
+        this.titleChanged = false;
         var force = this.forceAll;
         this.forceAll = false;
         var previous = this.inventory.displays();
@@ -517,7 +531,11 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
 
                 this.inventory.setDisplays(next);
 
-                if (this.inventory.isDraggable()) {
+                if (title) {
+                    var options = this.inventory.options();
+                    entity.connection.send(new ClientboundOpenScreenPacket(this.containerId, options.formFactor().getType(options), this.inventory.displayName()));
+                    this.sendAllDataToRemote();
+                } else if (this.inventory.isDraggable()) {
                     this.broadcastChanges();
                 } else if (force) {
                     this.sendAllDataToRemote();

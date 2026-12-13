@@ -380,6 +380,23 @@ buttons.collect(Button.builder()
   handlers. A result other than `InteractionResult.PASS` stops the click. AquaGyms stops clicks on the slots that
   `PermGates` locks.
 
+### Lists on more than one page
+
+Do not open the page again to show the next part of a list. Put the buttons on the pages of group 0 with `.page(n)`,
+and let Atlantis change the page.
+
+- AquaGyms puts a list on the pages with `Buttons.paged(buttons, entries, slots, (entry, slot) -> ...)`. It returns the
+  number of pages.
+- Make the page buttons with `.prevPage()` and `.nextPage()`. They loop around at the ends. For no previous page button
+  on the first page and no next page button on the last page, use `Buttons.pageButtons`.
+- Give the handler of a list button its entry, not its slot.
+- For a page number in the title, use `PageOptions.builder().pageTitle(page -> ...)`. Atlantis sends the new title
+  when the page changes.
+- To come back to the same page from another page, keep `click.page()` when a list button opens the other page, and
+  give it to `PageOptions.builder().startPage(...)`.
+- To show a change, use `AtlantisUI.update(player, page)`. It keeps the current pages. `AtlantisUI.open` shows the
+  start page.
+
 ## 7. Text
 
 `Text` compiles MiniMessage tags (see [Adventure](ADVENTURE.md)). Write colors and styles as tags: `"<aqua>Gyms"`,

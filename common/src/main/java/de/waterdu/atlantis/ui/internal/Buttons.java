@@ -377,6 +377,21 @@ public class Buttons {
     }
 
     /**
+     * Sets the current page of each group to its start page in the options. A start page outside the pages of the
+     * group is clamped to them. A group that does not exist is skipped.
+     *
+     * @param options the options with the start pages
+     */
+    public void applyStartPages(PageOptions options) {
+        for (var entry : options.startPages().entrySet()) {
+            var group = this.groups.get(entry.getKey());
+            if (group != null) {
+                group.setCurrentPage(Math.clamp(entry.getValue(), 0, group.pageCount() - 1));
+            }
+        }
+    }
+
+    /**
      * Copies the current page of each group from {@code other}, clamped to the pages that this object has, and the
      * state of the update tasks of the buttons in the same place on each page. The tasks themselves are not copied:
      * the task at each position of a new button gets the counters, delay and values of the task at the same position
