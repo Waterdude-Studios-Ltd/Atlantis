@@ -334,11 +334,6 @@ threw, built permission nodes from typed text, printed the lock flag where the n
 | one large class | `TineCommand.Group` classes, added with `addGroups(root, ...)` |
 | registered in `RegisterCommandsEvent` | `new MyCommand().register()` in the Barb |
 
-`ArgumentCommand` keeps the `String... args` style on Brigadier. The first AquaGyms port used it, because a large
-command class then ports with a few signature changes. Use it only as a step: it keeps the parser and its faults.
-AquaGyms' command is now `AquaGymsCommand`, a `TineCommand` with seven groups, such as `BadgeCommands` and
-`LeaderCommands`.
-
 ### Chat input
 
 Legacy mods ask for text with a chat listener of their own. Replace it with `ChatPrompt` (see
@@ -891,7 +886,7 @@ Cobblemon. Treat "it compiles" as the start of testing, not the end.
 Atlantis gained, in the first port: Pixelmon 9.4.2 / Cobblemon 1.8.3 / NeoForge 21.1.265 support, the server
 lifecycle, chat, command, entity interaction and entity join events, `EntityUtils.persistentData`, trainer battles and
 `BattleSettings`, `UTrainer`, battle clauses, `PokemonFeature`, Showdown import and export, `containedItems`,
-`PlayerSkins`, and `ArgumentCommand`.
+`PlayerSkins`, and `ArgumentCommand` (removed in 9.4.0 for `TineCommand`).
 
 Atlantis 9.4.0 came from the review and rework of the port: `TineCommand`, `ChatPrompt`, the editor kit,
 `ConfirmedButtons`, `CONFIG.loaded()`, `reload(...)`, `readFailures()`, `loadedData` and `byIdentifier`,

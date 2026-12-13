@@ -201,7 +201,7 @@ on NeoForge. See [§14](#14-testing) to test on NeoForge.
 | Set-up that needs other mods | `UEvent.SERVER_STARTING`. On NeoForge it fires before the server object exists, so `server()` is `null`. |
 | Work that needs the configs | `CONFIG.loaded().thenAccept(...)` (see [§4](#loading-and-reloading)), `UEvent.READ_CONFIG` |
 | Stop | `UEvent.SERVER_STOPPING` and `UEvent.SERVER_STOPPED` |
-| Commands | `new MyCommand().register()` for a `TineCommand` or an `ArgumentCommand`, or `CommandRegistry.register(dispatcher -> ...)`, from the Barb |
+| Commands | `new MyCommand().register()` for a `TineCommand`, or `CommandRegistry.register(dispatcher -> ...)`, from the Barb |
 
 ### Teardown
 
@@ -250,7 +250,7 @@ The end event of each battle reaches AquaGyms' listener, which gives the fee bac
 **Configs load after commands are first built.** Commands register while the server is constructed, before
 `onServerStarting` loads the configs. Do not call `CONFIG.get(...)` while commands register, because it forces an
 early read. Use `CONFIG.orElse(Settings.class, new Settings())`, and register again after the configs load.
-`TineCommand` and `ArgumentCommand` do this (see [§9](#9-commands)).
+`TineCommand` does this (see [§9](#9-commands)).
 
 ### Threads
 
@@ -1109,11 +1109,9 @@ work: `Permissions.check(source, "aquagyms.admin.viewteams", PermissionDefault.G
 
 - The Tine plugin registers each node that is a constant. List the other nodes, such as nodes from a config, in a
   `@DynamicPermissions` method.
-- **Do not make a node from typed text.** `match` ignores case, so `"aquagyms.admin." + args[0]` checks
-  `aquagyms.admin.Reload` for `/aquagyms Reload`. That node is not valid, and no permission mod or manifest knows it.
-  In a `TineCommand`, give each sub-command its own literal and `requires(node, default)` (see [§9](#9-commands)). In an
-  `ArgumentCommand`, compare the argument with the list of known subcommands, and let the `@DynamicPermissions` method
-  return the same list.
+- **Do not make a node from typed text.** `"aquagyms.admin." + typed` checks `aquagyms.admin.Reload` for
+  `/aquagyms Reload`. That node is not valid, and no permission mod or manifest knows it. Give each sub-command its own
+  literal and `requires(node, default)` (see [§9](#9-commands)).
 - **One node for one action.** Do not keep two nodes for the same action. A page that does the action of a command
   checks the node of the command: the command gives its node to the page. AquaGyms' `badge give` opens
   `BadgeManagerUI` with the node `aquagyms.admin.give`.
@@ -1266,18 +1264,7 @@ final class LeaderCommands extends CommandGroup {
   `VanillaArguments.nonVanilla(node)` check a type and a tree, for example in a unit test after
   `Bootstrap.bootStrap()`. Atlantis logs a warning for each node with another type.
 
-For a simple command that reads `String... args`, extend `de.waterdu.atlantis.util.server.ArgumentCommand`:
-
-| Member | Does |
-|---|---|
-| `name()`, `aliases()` | the name and the aliases. Read them from a config with `CONFIG.orElse`. |
-| `execute(CommandContext, String... args)` | runs the command |
-| `suggestions(CommandContext, String... args)` | gives the suggestions. `ArgumentCommand` filters them by the typed text. |
-| `requirement()` | limits who can use the command: `CommandUtils.requires(node, default)` |
-| `match(arg, options...)`, `send(source, message)` | helpers |
-
-Call `new MyCommand().register()` in the Barb. Names work as for `TineCommand`, and `refresh()` builds the command
-again. For a plain Brigadier command, use `CommandRegistry.register(...)`, or
+For a plain Brigadier command, use `CommandRegistry.register(...)`, or
 `CommandRegistration.register(names, registrant)` when the names come from a config.
 
 ## 10. Events
