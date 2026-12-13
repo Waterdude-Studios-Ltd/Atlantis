@@ -1,6 +1,7 @@
 package de.waterdu.atlantis.util.text;
 
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import org.apache.commons.lang3.StringUtils;
@@ -13,27 +14,27 @@ import java.util.stream.Collectors;
 
 /**
  * Works with colors that are stored as MiniMessage color tags, such as {@code <light_purple>}. It knows the 16 named
- * colors, their names and the wool that shows each one, for example in a color picker.
+ * colors, their names, and the wool, dye and glass pane that show each one, for example in a color picker.
  */
 public final class Colors {
 
     private static final List<NamedColor> NAMED = List.of(
-            new NamedColor("black", Blocks.BLACK_WOOL),
-            new NamedColor("dark_blue", Blocks.BLUE_WOOL),
-            new NamedColor("dark_green", Blocks.GREEN_WOOL),
-            new NamedColor("dark_aqua", Blocks.CYAN_WOOL),
-            new NamedColor("dark_red", Blocks.RED_WOOL),
-            new NamedColor("dark_purple", Blocks.PURPLE_WOOL),
-            new NamedColor("gold", Blocks.ORANGE_WOOL),
-            new NamedColor("gray", Blocks.LIGHT_GRAY_WOOL),
-            new NamedColor("dark_gray", Blocks.GRAY_WOOL),
-            new NamedColor("blue", Blocks.BLUE_WOOL),
-            new NamedColor("green", Blocks.LIME_WOOL),
-            new NamedColor("aqua", Blocks.LIGHT_BLUE_WOOL),
-            new NamedColor("red", Blocks.RED_WOOL),
-            new NamedColor("light_purple", Blocks.MAGENTA_WOOL),
-            new NamedColor("yellow", Blocks.YELLOW_WOOL),
-            new NamedColor("white", Blocks.WHITE_WOOL)
+            new NamedColor("black", Blocks.BLACK_WOOL, DyeColor.BLACK),
+            new NamedColor("dark_blue", Blocks.BLUE_WOOL, DyeColor.BLUE),
+            new NamedColor("dark_green", Blocks.GREEN_WOOL, DyeColor.GREEN),
+            new NamedColor("dark_aqua", Blocks.CYAN_WOOL, DyeColor.CYAN),
+            new NamedColor("dark_red", Blocks.RED_WOOL, DyeColor.RED),
+            new NamedColor("dark_purple", Blocks.PURPLE_WOOL, DyeColor.PURPLE),
+            new NamedColor("gold", Blocks.ORANGE_WOOL, DyeColor.ORANGE),
+            new NamedColor("gray", Blocks.LIGHT_GRAY_WOOL, DyeColor.LIGHT_GRAY),
+            new NamedColor("dark_gray", Blocks.GRAY_WOOL, DyeColor.GRAY),
+            new NamedColor("blue", Blocks.BLUE_WOOL, DyeColor.BLUE),
+            new NamedColor("green", Blocks.LIME_WOOL, DyeColor.LIME),
+            new NamedColor("aqua", Blocks.LIGHT_BLUE_WOOL, DyeColor.LIGHT_BLUE),
+            new NamedColor("red", Blocks.RED_WOOL, DyeColor.RED),
+            new NamedColor("light_purple", Blocks.MAGENTA_WOOL, DyeColor.MAGENTA),
+            new NamedColor("yellow", Blocks.YELLOW_WOOL, DyeColor.YELLOW),
+            new NamedColor("white", Blocks.WHITE_WOOL, DyeColor.WHITE)
     );
 
     /**
@@ -67,6 +68,16 @@ public final class Colors {
     }
 
     /**
+     * Gets the name of a dye color to show to players.
+     *
+     * @param color the dye color
+     * @return the name, such as {@code Light Blue}
+     */
+    public static String friendlyName(DyeColor color) {
+        return Arrays.stream(color.getName().split("_")).map(StringUtils::capitalize).collect(Collectors.joining(" "));
+    }
+
+    /**
      * Gets the named color after a color, for example to cycle through the colors.
      *
      * @param tag a color tag
@@ -87,6 +98,56 @@ public final class Colors {
     public static Block wool(String tag) {
         var color = Colors.find(tag);
         return color == null ? Blocks.WHITE_WOOL : color.wool();
+    }
+
+    /**
+     * Gets the dye color that is nearest to a named color. Two pairs of named colors share a dye: {@code dark_blue}
+     * and {@code blue} are blue, and {@code dark_red} and {@code red} are red.
+     *
+     * @param tag a color tag
+     * @return the dye color, or {@code null} if the tag is not a named color
+     */
+    public static @Nullable DyeColor dye(String tag) {
+        var color = Colors.find(tag);
+        return color == null ? null : color.dye();
+    }
+
+    /**
+     * Gets the stained glass pane that shows a color.
+     *
+     * @param tag a color tag
+     * @return the pane of the dye of a named color, or a white pane for any other color
+     */
+    public static Block pane(String tag) {
+        var dye = Colors.dye(tag);
+        return dye == null ? Blocks.WHITE_STAINED_GLASS_PANE : Colors.pane(dye);
+    }
+
+    /**
+     * Gets the stained glass pane of a dye color.
+     *
+     * @param color the dye color
+     * @return the pane
+     */
+    public static Block pane(DyeColor color) {
+        return switch (color) {
+            case WHITE -> Blocks.WHITE_STAINED_GLASS_PANE;
+            case ORANGE -> Blocks.ORANGE_STAINED_GLASS_PANE;
+            case MAGENTA -> Blocks.MAGENTA_STAINED_GLASS_PANE;
+            case LIGHT_BLUE -> Blocks.LIGHT_BLUE_STAINED_GLASS_PANE;
+            case YELLOW -> Blocks.YELLOW_STAINED_GLASS_PANE;
+            case LIME -> Blocks.LIME_STAINED_GLASS_PANE;
+            case PINK -> Blocks.PINK_STAINED_GLASS_PANE;
+            case GRAY -> Blocks.GRAY_STAINED_GLASS_PANE;
+            case LIGHT_GRAY -> Blocks.LIGHT_GRAY_STAINED_GLASS_PANE;
+            case CYAN -> Blocks.CYAN_STAINED_GLASS_PANE;
+            case PURPLE -> Blocks.PURPLE_STAINED_GLASS_PANE;
+            case BLUE -> Blocks.BLUE_STAINED_GLASS_PANE;
+            case BROWN -> Blocks.BROWN_STAINED_GLASS_PANE;
+            case GREEN -> Blocks.GREEN_STAINED_GLASS_PANE;
+            case RED -> Blocks.RED_STAINED_GLASS_PANE;
+            case BLACK -> Blocks.BLACK_STAINED_GLASS_PANE;
+        };
     }
 
     /**
@@ -115,8 +176,9 @@ public final class Colors {
      *
      * @param name the name in MiniMessage, such as {@code light_purple}
      * @param wool the wool that shows the color
+     * @param dye the dye color that is nearest to the color
      */
-    private record NamedColor(String name, Block wool) {
+    private record NamedColor(String name, Block wool, DyeColor dye) {
 
         /**
          * Gets the MiniMessage tag of the color.

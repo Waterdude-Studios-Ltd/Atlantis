@@ -128,6 +128,27 @@ class BindingTest {
     }
 
     /**
+     * Checks that a section target reads its object from the field on each access, and saves with the save step of
+     * its parent target.
+     */
+    @Test
+    void aSectionFollowsItsFieldAndSavesThroughTheParent() {
+        var settings = new Settings();
+        var root = Binding.target(settings, this.saves::incrementAndGet);
+        Binding<Integer> interval = root.section("queue").field("interval");
+        Binding<Integer> mapped = root.section(Queue.class, () -> settings.queue).field("interval");
+
+        interval.set(40);
+        settings.queue = new Queue();
+        mapped.set(60);
+
+        assertThat(settings.queue.interval).isEqualTo(60);
+        assertThat(interval.get()).isEqualTo(60);
+        assertThat(this.saves.get()).isEqualTo(2);
+        assertThatThrownBy(() -> root.section("shared")).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("static");
+    }
+
+    /**
      * A configuration with fields that editors bind.
      */
     private static final class Settings {
@@ -137,6 +158,15 @@ class BindingTest {
         private final int fixed = 2;
         private int turnTime = 30;
         private ArrayList<Integer> slots = new ArrayList<>();
+        private Queue queue = new Queue();
+    }
+
+    /**
+     * A section of the configuration.
+     */
+    private static final class Queue {
+
+        private int interval = 20;
     }
 
     /**

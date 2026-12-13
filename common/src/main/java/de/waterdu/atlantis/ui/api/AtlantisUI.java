@@ -8,6 +8,7 @@ import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.meta.PageEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.trident.TineOwnership;
+import de.waterdu.atlantis.ui.editor.EditorPage;
 import de.waterdu.atlantis.ui.internal.AtlantisContainerMenuInternal;
 import de.waterdu.atlantis.ui.internal.AtlantisInventoryInternal;
 import de.waterdu.atlantis.ui.internal.Buttons;
@@ -65,7 +66,8 @@ public final class AtlantisUI {
     /**
      * Closes every open page of the Tine at once, and drops the pages of the Tine that wait to open. A page belongs
      * to the Tine if the Tine owns the page class, or a click handler, click guard or update task of one of its
-     * buttons. Call it on the server thread, before the teardown of the Tine.
+     * buttons. An editor kit page belongs to the Tine in {@link EditorPage#ownerTineId()}. Call it on the server
+     * thread, before the teardown of the Tine.
      *
      * @param tineId the ID of the Tine
      * @return the number of closed and dropped pages
@@ -139,10 +141,11 @@ public final class AtlantisUI {
      * @param tineId the ID of the Tine
      * @param page the page
      * @param buttons the buttons of the page, or {@code null} to check only the page
-     * @return {@code true} if the Tine owns the page class, or a handler, guard or update task of a button
+     * @return {@code true} if the Tine owns the page class, an editor kit page, or a handler, guard or update task of
+     *     a button
      */
     private static boolean isOwnedBy(String tineId, Page page, @Nullable Buttons buttons) {
-        if (AtlantisUI.isOwned(tineId, page)) {
+        if (AtlantisUI.isOwned(tineId, page) || page instanceof EditorPage editor && tineId.equals(editor.ownerTineId())) {
             return true;
         }
 

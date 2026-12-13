@@ -1,0 +1,213 @@
+package de.waterdu.atlantis.gametest.ui;
+
+import de.waterdu.atlantis.gametest.AtlantisGameTest;
+import de.waterdu.atlantis.gametest.GameTestPlayers;
+import de.waterdu.atlantis.ui.api.AtlantisUI;
+import de.waterdu.atlantis.ui.api.Page;
+import de.waterdu.atlantis.ui.editor.Binding;
+import de.waterdu.atlantis.ui.editor.EditorFields;
+import de.waterdu.atlantis.ui.editor.NumberPage;
+import de.waterdu.atlantis.ui.editor.SettingsPage;
+import de.waterdu.atlantis.ui.editor.SlotPage;
+import de.waterdu.atlantis.ui.internal.AtlantisContainerMenuInternal;
+import de.waterdu.atlantis.util.entity.PlayerReference;
+import net.minecraft.gametest.framework.GameTestAssertException;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.inventory.ClickType;
+import org.jspecify.annotations.Nullable;
+
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * The pages of the editor kit on a mock player: a step saves and shows the new value, a toggle flips and saves, a
+ * slot page sets the slot, and a settings page lays its fields out on pages and opens on the same page after "Go
+ * Back". The timeout covers the waits for the Atlantis thread pool, as in {@link AtlantisUIGameTest}.
+ */
+public final class EditorGameTest {
+
+    private static final String BATCH = "atlantis_editor";
+    private static final int TIMEOUT = 200000;
+
+    /**
+     * Prevents instantiation.
+     */
+    private EditorGameTest() {}
+
+    /**
+     * Checks that a step button of a number page writes the value, saves, and shows the new value.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void aNumberStepSavesAndShowsTheValue(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var values = new Values();
+        var saves = new AtomicInteger();
+        Binding<Integer> amount = Binding.field(values, "amount", saves::incrementAndGet);
+        AtlantisUI.open(player, new NumberPage<>("Amount", amount, null).steps(1, 5).range(0, 7));
+
+        helper.startSequence()
+                .thenWaitUntil(() -> EditorGameTest.unlocked(player))
+                .thenExecute(() -> EditorGameTest.click(player, 15))
+                .thenWaitUntil(() -> helper.assertValueEqual(values.amount, 7, "value after +5 up to the maximum"))
+                .thenWaitUntil(() -> helper.assertValueEqual(EditorGameTest.name(player, 13), "7", "shown value"))
+                .thenExecute(() -> helper.assertValueEqual(saves.get(), 1, "saves"))
+                .thenExecute(() -> helper.assertValueEqual(EditorGameTest.name(player, 14), "+1", "step at the maximum"))
+                .thenSucceed();
+    }
+
+    /**
+     * Checks that a slot page sets the clicked slot, and has "Go Back" below the menu.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void aSlotPageSetsTheClickedSlot(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var values = new Values();
+        Binding<Integer> slot = Binding.field(values, "slot", () -> {});
+        AtlantisUI.open(player, new SlotPage("Slot", slot, 2, null));
+
+        helper.startSequence()
+                .thenWaitUntil(() -> EditorGameTest.unlocked(player))
+                .thenExecute(() -> helper.assertValueEqual(EditorGameTest.name(player, 22), "Go Back", "button below the menu"))
+                .thenExecute(() -> EditorGameTest.click(player, 17))
+                .thenWaitUntil(() -> helper.assertValueEqual(values.slot, 17, "slot"))
+                .thenSucceed();
+    }
+
+    /**
+     * Checks that a settings page puts its fields on two pages, that a toggle flips and saves, and that "Go Back" from
+     * a field page opens the settings on the page of the field.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void aSettingsPageKeepsItsPageAfterGoBack(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var values = new Values();
+        var saves = new AtomicInteger();
+        var settings = new Settings(values, saves);
+        AtlantisUI.open(player, settings);
+
+        helper.startSequence()
+                .thenWaitUntil(() -> EditorGameTest.unlocked(player))
+                .thenExecute(() -> helper.assertValueEqual(EditorGameTest.name(player, 53), "Next Page", "next page button"))
+                .thenExecute(() -> EditorGameTest.click(player, 0))
+                .thenWaitUntil(() -> helper.assertTrue(values.enabled, "the toggle did not flip"))
+                .thenExecute(() -> helper.assertValueEqual(saves.get(), 1, "saves"))
+                .thenWaitUntil(() -> EditorGameTest.unlocked(player))
+                .thenExecute(() -> EditorGameTest.click(player, 53))
+                .thenWaitUntil(() -> helper.assertValueEqual(AtlantisUI.currentPage(player, 0), 1, "page of the settings"))
+                .thenWaitUntil(() -> EditorGameTest.unlocked(player))
+                .thenExecute(() -> EditorGameTest.click(player, 1))
+                .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.page(player) instanceof NumberPage<?>, "the number page did not open"))
+                .thenWaitUntil(() -> EditorGameTest.unlocked(player))
+                .thenExecute(() -> EditorGameTest.click(player, 22))
+                .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.page(player) == settings, "the settings did not open again"))
+                .thenWaitUntil(() -> helper.assertValueEqual(AtlantisUI.currentPage(player, 0), 1, "page after Go Back"))
+                .thenSucceed();
+    }
+
+    /**
+     * Clicks a slot of the open page with the left mouse button.
+     *
+     * @param player the player
+     * @param slot the slot
+     */
+    private static void click(ServerPlayer player, int slot) {
+        EditorGameTest.container(player).clicked(slot, 0, ClickType.PICKUP, player);
+    }
+
+    /**
+     * Gets the name of the item in a slot of the open page.
+     *
+     * @param player the player
+     * @param slot the slot
+     * @return the plain name
+     */
+    private static String name(ServerPlayer player, int slot) {
+        return EditorGameTest.container(player).getSlot(slot).getItem().getHoverName().getString();
+    }
+
+    /**
+     * Gets the open page.
+     *
+     * @param player the player
+     * @return the page, or {@code null} if no Atlantis page is open
+     */
+    private static @Nullable Page page(ServerPlayer player) {
+        var container = AtlantisUI.currentContainer(player);
+        return container == null ? null : container.atlantisInventory().page();
+    }
+
+    /**
+     * Checks that a page is open and takes clicks.
+     *
+     * @param player the player
+     */
+    private static void unlocked(ServerPlayer player) {
+        EditorGameTest.container(player);
+        if (AtlantisUI.LOCKED.contains(player.getUUID())) {
+            throw new GameTestAssertException("player is locked");
+        }
+    }
+
+    /**
+     * Gets the open container.
+     *
+     * @param player the player
+     * @return the container
+     */
+    private static AtlantisContainerMenuInternal container(ServerPlayer player) {
+        var container = AtlantisUI.currentContainer(player);
+        if (container == null) {
+            throw new GameTestAssertException("no page is open");
+        }
+        return container;
+    }
+
+    /**
+     * The values that the pages edit.
+     */
+    private static final class Values {
+
+        private int amount = 3;
+        private int slot;
+        private boolean enabled;
+        private long delay = 20;
+    }
+
+    /**
+     * A settings page with a toggle, 45 gaps, and a number that the gaps push to slot 1 of the second page.
+     */
+    private static final class Settings extends SettingsPage {
+
+        private final Values values;
+        private final AtomicInteger saves;
+
+        /**
+         * Creates the page.
+         *
+         * @param values the values
+         * @param saves counts the saves
+         */
+        private Settings(Values values, AtomicInteger saves) {
+            super("Settings", null);
+            this.values = values;
+            this.saves = saves;
+        }
+
+        @Override
+        protected void addFields(PlayerReference player, EditorFields fields) {
+            var target = Binding.target(this.values, this.saves::incrementAndGet);
+            fields.toggle("Enabled", target.field("enabled"));
+            for (var i = 0; i < 45; i++) {
+                fields.gap();
+            }
+
+            fields.number("Delay", target.field("delay")).min(0);
+        }
+    }
+}

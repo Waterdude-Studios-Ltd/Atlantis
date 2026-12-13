@@ -301,6 +301,45 @@ public final class Binding<T> {
         }
 
         /**
+         * Makes a target for the object that a field of this object holds, such as a section of a configuration. The
+         * object is read from the field again on each access, and the save step is the save step of this target.
+         *
+         * <pre>{@code
+         * var queue = Binding.config(CONFIG, Settings.class).section("queue");
+         * Binding<Integer> interval = queue.field("checkIntervalTicks");
+         * }</pre>
+         *
+         * @param name the name of the field that holds the section, in the class or a superclass
+         * @return the target of the section
+         * @throws IllegalArgumentException if the field does not exist or is static
+         */
+        public Target section(String name) {
+            var field = ReflectionUtils.field(this.type, name);
+            if (Modifier.isStatic(field.getModifiers())) {
+                throw new IllegalArgumentException(field.getDeclaringClass().getName() + "." + name + " is static, so it is not a section");
+            }
+
+            return new Target(field.getType(), () -> Objects.requireNonNull(ReflectionUtils.read(field, this.target.get()), name), this.save);
+        }
+
+        /**
+         * Makes a target for an object that the supplier gets again for each access, with the save step of this
+         * target. Use it for an object that this object holds in a map or behind a method.
+         *
+         * <pre>{@code
+         * var menus = Binding.config(CONFIG, Menus.class);
+         * var gyms = menus.section(MenuLayout.class, () -> CONFIG.get(Menus.class).layout(Menu.GYMS));
+         * }</pre>
+         *
+         * @param type the class of the object, which the field names are checked against
+         * @param section gets the object
+         * @return the target of the section
+         */
+        public Target section(Class<?> type, Supplier<?> section) {
+            return new Target(type, section, this.save);
+        }
+
+        /**
          * Gets the object, as the supplier gives it now.
          *
          * @return the object
