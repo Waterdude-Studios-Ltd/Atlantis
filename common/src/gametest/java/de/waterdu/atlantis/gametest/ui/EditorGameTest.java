@@ -148,6 +148,33 @@ public final class EditorGameTest {
     }
 
     /**
+     * Checks that a button of the Tine in a settings page keeps the page of the settings, so that "Go Back" from the
+     * page that it opens returns to that page.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void anOwnFieldButtonKeepsThePageOfTheSettings(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var values = new Values();
+        var settings = new Settings(values, new AtomicInteger()).ownButton();
+        AtlantisUI.open(player, settings);
+
+        helper.startSequence()
+                .thenWaitUntil(() -> EditorGameTest.unlocked(player))
+                .thenExecute(() -> EditorGameTest.click(player, 53))
+                .thenWaitUntil(() -> helper.assertValueEqual(AtlantisUI.currentPage(player, 0), 1, "page of the settings"))
+                .thenWaitUntil(() -> EditorGameTest.unlocked(player))
+                .thenExecute(() -> EditorGameTest.click(player, 2))
+                .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.page(player) instanceof NumberPage<?>, "the page of the button did not open"))
+                .thenWaitUntil(() -> EditorGameTest.unlocked(player))
+                .thenExecute(() -> EditorGameTest.click(player, 22))
+                .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.page(player) == settings, "the settings did not open again"))
+                .thenWaitUntil(() -> helper.assertValueEqual(AtlantisUI.currentPage(player, 0), 1, "page after Go Back"))
+                .thenSucceed();
+    }
+
+    /**
      * Checks that a confirmed button arms on the first click, and runs its action only on a second click.
      *
      * @param helper the GameTest helper
@@ -433,6 +460,7 @@ public final class EditorGameTest {
         private final Values values;
         private final AtomicInteger saves;
         private boolean gated;
+        private boolean ownButton;
 
         /**
          * Creates the page.
@@ -444,6 +472,16 @@ public final class EditorGameTest {
             super("Settings", null);
             this.values = values;
             this.saves = saves;
+        }
+
+        /**
+         * Adds a button of the Tine after the number, which opens a number page with the settings as its parent.
+         *
+         * @return this page
+         */
+        private Settings ownButton() {
+            this.ownButton = true;
+            return this;
         }
 
         /**
@@ -469,6 +507,14 @@ public final class EditorGameTest {
             }
 
             fields.number("Delay", target.field("delay")).min(0);
+            if (this.ownButton) {
+                fields.button(Button.builder()
+                        .name("Own")
+                        .item(Items.PAPER)
+                        .sync()
+                        .onClick(click -> AtlantisUI.open(click.player(), new NumberPage<>("Amount", target.<Integer>field("amount"), this)))
+                );
+            }
         }
     }
 }

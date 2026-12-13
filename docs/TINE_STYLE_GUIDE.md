@@ -601,7 +601,8 @@ Build an admin editor from the editor kit in `de.waterdu.atlantis.ui.editor`. Do
   | `binding.onChange(COMMAND::refresh)` | a binding that runs a task after each write |
 
 - **A `SettingsPage` shows one line for each setting.** The page lays the settings out on pages, and a click opens the
-  kit page that edits the setting. "Go Back" returns to the same page of the settings.
+  kit page that edits the setting. "Go Back" returns to the same page of the settings, also from a page that a button
+  of your own (`fields.button(...)`) opens with the settings as its parent.
 
   ```java
   public final class SettingsEditor extends SettingsPage {

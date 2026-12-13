@@ -266,7 +266,9 @@ public final class EditorFields {
     }
 
     /**
-     * Adds a button of your own in the next slot. The page sets its index and its page.
+     * Adds a button of your own in the next slot. The page sets its index and its page. A click keeps the page of the
+     * settings first, as the other fields do, so a page that the button opens with the settings as its parent returns
+     * to the same page of the settings.
      *
      * @param button the button
      * @return the field
@@ -442,19 +444,21 @@ public final class EditorFields {
             var builder = this.display.apply(index);
             this.changes.forEach(change -> change.accept(builder));
             var opener = this.opener;
-            if (opener != null) {
-                builder.sync().onClick(click -> {
-                    page.keepPage(click.page());
-                    var next = opener.get();
-                    this.options.forEach(option -> option.accept(next));
-                    if (next instanceof EditorPage editor) {
-                        this.gates.forEach(gate -> editor.requires(gate.getKey(), gate.getValue()));
-                    }
-
-                    AtlantisUI.open(click.player(), next);
-                });
+            if (opener == null) {
+                builder.build().onClickTasks().addFirst(new Button.OnClickTask(click -> page.keepPage(click.page())));
+                return builder;
             }
 
+            builder.sync().onClick(click -> {
+                page.keepPage(click.page());
+                var next = opener.get();
+                this.options.forEach(option -> option.accept(next));
+                if (next instanceof EditorPage editor) {
+                    this.gates.forEach(gate -> editor.requires(gate.getKey(), gate.getValue()));
+                }
+
+                AtlantisUI.open(click.player(), next);
+            });
             return builder;
         }
 
