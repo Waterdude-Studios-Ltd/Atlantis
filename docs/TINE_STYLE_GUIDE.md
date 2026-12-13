@@ -840,8 +840,8 @@ AquaGyms' `TeamUI` asks for the URL of a PokePaste:
 
 ```java
 private static final ChatPrompt URL = ChatPrompt.builder()
-        .message("<gray>Type the URL of the PokePaste, or <white>cancel<gray>:")
-        .validator(text -> Pokepaste.rawUrl(text) == null ? "<red>Type the https URL of a PokePaste." : null)
+        .message(Tags.GRAY + "Type the URL of the PokePaste, or " + Tags.WHITE + "cancel" + Tags.GRAY + ":")
+        .validator(text -> Pokepaste.rawUrl(text) == null ? Tags.RED + "Type the https URL of a PokePaste." : null)
         .build();
 ```
 
@@ -931,11 +931,11 @@ kit are. Pages and messages for players use lang text (see [§7](#7-text)).
           fields.group("Battles", (page, group) -> {
               group.number("Turn Time", battle.field("turnSeconds")).unit("second", "seconds").steps(5, 10, 20).range(5, 300);
               group.choice("Battle Format", battle.field("format"));
-              group.toggle("Leaders Gain Experience", battle.field("leadersGainExperience")).lore("<dark_gray>Player leaders only");
+              group.toggle("Leaders Gain Experience", battle.field("leadersGainExperience")).lore(Tags.DARK_GRAY + "Player leaders only");
           }).icon(Items.IRON_SWORD);
           fields.group("Command", (page, group) -> {
               group.text("Command Name", settings.section("command").<String>field("name").onChange(COMMAND::refresh));
-              group.page("Aliases", () -> new AliasesEditor(page)).value("<white>" + aliases + (aliases == 1 ? " alias" : " aliases"));
+              group.page("Aliases", () -> new AliasesEditor(page)).value(Tags.WHITE + aliases + (aliases == 1 ? " alias" : " aliases"));
           }).icon(Items.NAME_TAG);
           fields.item("Warp Button", settings.field("warpButtonItem"));
           fields.page("Difficulties", () -> new DifficultiesEditor(this)).requires("example.editor.difficulties", PermissionDefault.GAMEMASTER);
@@ -962,9 +962,9 @@ kit are. Pages and messages for players use lang text (see [§7](#7-text)).
     for a page that a list opens.
 - **Each button has the same form, so add no text that the kit already shows.** The name is yellow, the value comes
   next (white when set, gray when not set, a toggle green or red), and then at most one line of your own that says
-  what the setting does, in `<dark_gray>`: `.lore("<dark_gray>0 = none")`. Put the unit after the number with
+  what the setting does, in dark gray: `.lore(Tags.DARK_GRAY + "0 = none")`. Put the unit after the number with
   `.unit("second", "seconds")` (or `.unit("%")`), not in the name: the button and the number page show it. For a
-  page, such as a list, give its state with `.value("<white>3 Pokémon")`. Each kind of setting has its own item;
+  page, such as a list, give its state with `.value(Tags.WHITE + "3 Pokémon")`. Each kind of setting has its own item;
   change it with `.icon(item)`.
 - **Layout.** The settings fill the page in order, in every chest row: "Go Back" and the page buttons are on the
   navigation bar below the chest ([Navigation](#navigation)), so give a page only the rows its settings need.
@@ -1013,11 +1013,35 @@ kit are. Pages and messages for players use lang text (see [§7](#7-text)).
 
 ## 7. Text
 
-`Text` compiles MiniMessage tags (see [Adventure](ADVENTURE.md)). Write colors and styles as tags: `"<aqua>Gyms"`,
-`(open ? "<green>" : "<red>") + "Open"`. Do not use `ChatFormatting`.
+`Text` compiles MiniMessage tags (see [Adventure](ADVENTURE.md)). Write colors and styles as tags. Do not use
+`ChatFormatting`.
 
-- A color in a config is a `String` field that holds a tag, such as `"<white>"`. For lists, names and wool of colors,
-  use `Colors.named()`, `Colors.friendlyName(tag)` and `Colors.wool(tag)`.
+**Tags in code come from `de.waterdu.atlantis.util.text.Tags`.** Do not write a tag as a literal in code: a typing
+error in a constant does not compile, and a typing error in a literal shows as text in the game.
+
+- `Tags` holds the 16 named colors (`Tags.GRAY`, `Tags.LIGHT_PURPLE`, ...), `BOLD`, `ITALIC`, `UNDERLINED`,
+  `STRIKETHROUGH`, `OBFUSCATED` and `RESET`, each the opening tag as a `String` constant. `Tags.close(tag)` gives the
+  closing tag, and `Tags.hex(rgb)` the tag of an RGB color, such as `<#ff5555>`. For a tag that has no constant or
+  helper, such as a gradient, put the text in the lang file.
+- Write the qualified name, `Tags.GRAY`, not a static import.
+- Write a line with several tags as one concatenation, with a constant before each part:
+  ```java
+  builder.loreLine(Tags.GRAY + "Search: " + Tags.WHITE + TextUtils.escape(this.filter));
+  return Tags.GRAY + "Type " + expected + ", or " + Tags.WHITE + "cancel" + Tags.GRAY + ":";
+  return (selected ? Tags.GREEN : Tags.WHITE) + name;
+  ```
+  A constant plus a literal is also a compile-time constant, so a `static final String`, a `case` label or an
+  annotation can hold it.
+- **Defaults in files keep their tags as text.** The default of a field in a lang class or a config class is what the
+  owner reads and changes in the file, so it is one literal, as the file shows it: tags, `&` codes and placeholders.
+  AquaGyms' `Messages`: `public String clickTwiceToConfirm = "<dark_gray>Click twice to confirm";`. A color in a
+  config is a `String` field with a tag as its default, such as `"<white>"`. Code that builds text, an enum of
+  colors, a constant of the Tine and the text of an editor page use `Tags`.
+- **Tests.** Text that a test builds, such as a name or a lore line that it gives to a page, uses `Tags`. The
+  expected value of an assertion keeps the literal that the player sees, so a wrong constant cannot hide. Values that
+  stand for the data of a file or for typed text, and tests of the text compiler itself, keep literals too.
+- Javadoc that names a tag, such as `{@code <gray>}`, stays as it is. A code example in Javadoc uses `Tags`.
+- For lists, names and wool of colors, use `Colors.named()`, `Colors.friendlyName(tag)` and `Colors.wool(tag)`.
 - A tag sets only what it names. `<gray>` keeps the bold of an earlier `<bold>`. Use `<reset>` to remove earlier
   styles.
 - Lore lines of buttons are not italic unless a line sets italic. Do not start a lore line with `<reset>`.
@@ -1720,7 +1744,9 @@ server only. A dev client joins at start with `--quickPlayMultiplayer 127.0.0.1:
 - [ ] Editor pages have about a dozen settings at most, in groups by task, with no second page of settings. Units are
   in `.unit(...)`, not in names. Each button has at most one line of its own. Actions are in `addControls(...)`, in
   the action row.
-- [ ] Text uses MiniMessage tags. Text from players goes through `TextUtils.escape`.
+- [ ] Text uses MiniMessage tags. Code writes each tag with a constant of `Tags`, never as a literal; only the
+  defaults of lang and config fields, assertions and test data keep tags as text. Text from players goes through
+  `TextUtils.escape`.
 - [ ] Stored `Text` is never changed in place. Text that players see comes from the lang file, except on editor pages
   for admins.
 - [ ] Each click checks the live state, and a refused click says why. A button and its click use one rule. No action

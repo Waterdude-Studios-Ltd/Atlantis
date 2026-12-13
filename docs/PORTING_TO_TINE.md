@@ -244,23 +244,26 @@ method.
 
 ### Text: `ChatFormatting` to MiniMessage
 
-`Text` compiles MiniMessage formatting tags in Atlantis 9.3.1 and later. Replace each `ChatFormatting` in a string
-with a tag (see [Text](TINE_STYLE_GUIDE.md#7-text)):
+`Text` compiles MiniMessage formatting tags in Atlantis 9.3.1 and later. Replace each `ChatFormatting` in code with a
+constant of `Tags` (`de.waterdu.atlantis.util.text.Tags`, Atlantis 9.4.0 and later; see
+[Text](TINE_STYLE_GUIDE.md#7-text)):
 
-| Old | Atlantis 9.3 |
+| Old | Atlantis 9.4 |
 |---|---|
-| `ChatFormatting.AQUA + "Gyms"` | `"<aqua>Gyms"` |
-| `ChatFormatting.GRAY + " - " + name + ChatFormatting.GRAY + " "` | `"<gray> - " + name + "<gray> "` |
-| `(open ? ChatFormatting.GREEN : ChatFormatting.RED) + "Open"` | `(open ? "<green>" : "<red>") + "Open"` |
-| `ChatFormatting.RESET + "" + ChatFormatting.GRAY + line` in lore | `"<gray>" + line` |
-| `text.prepend(ChatFormatting.GRAY)` | `text.prepend("<gray>")` |
-| a `ChatFormatting` color field in a config | a `String` field that holds a tag, such as `"<white>"` |
+| `ChatFormatting.AQUA + "Gyms"` | `Tags.AQUA + "Gyms"` |
+| `ChatFormatting.GRAY + " - " + name + ChatFormatting.GRAY + " "` | `Tags.GRAY + " - " + name + Tags.GRAY + " "` |
+| `(open ? ChatFormatting.GREEN : ChatFormatting.RED) + "Open"` | `(open ? Tags.GREEN : Tags.RED) + "Open"` |
+| `ChatFormatting.RESET + "" + ChatFormatting.GRAY + line` in lore | `Tags.GRAY + line` |
+| `text.prepend(ChatFormatting.GRAY)` | `text.prepend(Tags.GRAY)` |
+| a `ChatFormatting` color field in a config | a `String` field that holds a tag, with a literal default such as `"<white>"` |
 | `ChatFormatting.values()`, `getFriendlyName()`, wool from the color's metadata | `Colors.named()`, `Colors.friendlyName(tag)`, `Colors.wool(tag)` (Atlantis 9.3.3 and later) |
+| a tag literal in code, such as `"<red>No spaces!"` | `Tags.RED + "No spaces!"` |
 
-- `ChatFormatting.GRAY` turned off an earlier bold, but `<gray>` does not. Where the old text relied on this, add
-  `<reset>`, but not at the start of a lore line (see [Text](TINE_STYLE_GUIDE.md#7-text)). AquaGyms'
-  `TextHelper.NEWLINE` is `"\n<gray>"`.
-- AquaGyms kept the `&` color codes in its config and lang defaults, so existing configs look the same.
+- `ChatFormatting.GRAY` turned off an earlier bold, but `Tags.GRAY` does not. Where the old text relied on this, add
+  `Tags.RESET`, but not at the start of a lore line (see [Text](TINE_STYLE_GUIDE.md#7-text)). AquaGyms'
+  `TextHelper.NEWLINE` is `"\n" + Tags.GRAY`.
+- The defaults of lang and config fields are text in a file, so they keep their tags and codes as literals. AquaGyms
+  kept the `&` color codes in its config and lang defaults, so existing configs look the same.
 - Delete the mod's own copy of `ChatFormatting`, such as AquaGyms' `helper/ChatFormatting`.
 
 ### Helpers that Atlantis has
