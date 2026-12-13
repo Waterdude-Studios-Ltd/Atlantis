@@ -206,8 +206,9 @@ on NeoForge. See [§14](#14-testing) to test on NeoForge.
 ### Teardown
 
 `/atlantis trident reinit` (and `reload`, `unload`) tears a Tine down and sets it up again in the same server. Atlantis
-undoes what the Tine registered: listeners, commands, configs, placeholders, permission nodes, open pages and chat
-prompts. Then it calls the `@Tine.Unbarb` method. The state that the Tine keeps itself must go too:
+closes the pages of the Tine and calls its `@Tine.Unbarb` method. Then it undoes what the Tine registered: listeners,
+commands, configs, placeholders, permission nodes and chat prompts. So the listeners of the Tine still get events
+while the Unbarb runs. The state that the Tine keeps itself must go too:
 
 - **Make state in the Barb, not in static initializers.** A static initializer runs once per class, so a reinit keeps
   the old object. Keep the state in static fields that are not `final`, set them in the Barb, and clear them in the
@@ -217,28 +218,70 @@ prompts. Then it calls the `@Tine.Unbarb` method. The state that the Tine keeps 
   thread that is interrupted, and `onTeardown(action)` any other cleanup.
 - **Clear static maps and queues in the Unbarb.** To keep data across a reload, use `@Tine.Persist` and
   `@Tine.Restore`.
+- **End what the Tine runs.** After the teardown, no listener of the Tine sees the battles and other flows that it
+  started, so nothing teleports the players back, removes an NPC or gives a fee back. In the Unbarb, end the battles
+  of the Tine, and stop each flow that holds a fee or a reservation, with a refund.
 - **The Unbarb does not run when the server stops.** A server stop ends the process. Do the stop work in a
   `SERVER_STOPPING` listener (see [Battles](#battles) for battles).
 
 ```java
-private static @Nullable ExecutorService pool;
-
 @Tine.Barb
 static void barb() {
-    pool = TineContext.of(ID).executor("AquaGyms", 2);
+    new Events();
+    AquaGyms.queue = new Queue();
+    new BattleWatcher();
 }
 
 @Tine.Unbarb
 static void unbarb() {
-    pool = null;
-    QUEUE.clear();
+    Mods.pokemon().endBattles(battle -> GymBattles.isActive(battle.id()), BattleEndReason.SERVER_STOP);
+
+    if (AquaGyms.queue != null) {
+        AquaGyms.queue.clear();
+    }
+
+    GymBattles.clear();
 }
 ```
+
+The end event of each battle reaches AquaGyms' listener, which gives the fee back and teleports the players back.
+`Queue.clear()` stops each battle start in the same way.
 
 **Configs load after commands are first built.** Commands register while the server is constructed, before
 `onServerStarting` loads the configs. Do not call `CONFIG.get(...)` while commands register, because it forces an
 early read. Use `CONFIG.orElse(Settings.class, new Settings())`, and register again after the configs load.
 `TineCommand` and `ArgumentCommand` do this (see [§9](#9-commands)).
+
+### Threads
+
+| Code | Runs on |
+|---|---|
+| Listeners, commands, `PlayerData.onLogin`, `.sync()` click handlers, the callbacks of chat prompts | the server thread |
+| Page builds (`addButtons`), click handlers without `.sync()`, clicks outside the screen | the Atlantis thread pool |
+| The callbacks of a future, such as a future of the economy | the thread that completes the future, unless you give an executor |
+
+- **A page build only reads.** It runs on the pool, and again at each refresh. It does not change or save data.
+- **Data that the pool reads and the server thread changes is in a concurrent collection,** such as
+  `CopyOnWriteArrayList`. Else a page that lists it can throw `ConcurrentModificationException`.
+- **Do not block the server thread.** Do not download or read files on it, and do not wait for a future with
+  `join()`, `get()` or `CONFIG.now(...)`. Do the work on `TineContext.of(ID).scheduler()` or an executor, with a time
+  limit and a size limit, and continue on `serverExecutor()`. AquaGyms' `Pokepaste` reads a team from the web so:
+
+  ```java
+  public static CompletableFuture<@Nullable List<PokemonData>> read(String rawUrl) {
+      var context = TineContext.of(AquaGyms.ID);
+      return CompletableFuture.supplyAsync(() -> Pokepaste.download(rawUrl), task -> context.scheduler().submit(task))
+              .thenApplyAsync(text -> text == null ? null : Pokepaste.sets(rawUrl, text), context.serverExecutor());
+  }
+  ```
+
+  `download` sets a connect and a read time limit of 10 seconds, and reads at most 1 MB.
+- **The data of an online player can be missing.** `CONFIG.loadedData(Player.class, uuid)` gives `null` until the
+  data is in memory. Handle `null`: tell the player that the data loads, and close the page or skip the tick.
+- **A schedule that must last through a restart stores the wall-clock time.** A tick counter starts at 0 again at
+  each restart, so a weekly payout never comes on a server that restarts each day. AquaGyms keeps the time of the
+  last payout of leader rewards in a file of its own, `payouts.json`, and compares it with the clock each minute. Keep
+  such state out of the settings, so that a reload or a save of the settings does not reset it.
 
 ## 4. Configs and data
 
