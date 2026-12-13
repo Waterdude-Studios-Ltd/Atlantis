@@ -33,6 +33,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -59,6 +60,7 @@ public final class TineMixinReloader {
     private static final String MIXIN_AGENT = "org.spongepowered.tools.agent.MixinAgent";
 
     private static final ThreadLocal<Boolean> PREPARING = ThreadLocal.withInitial(() -> false);
+    private static final Set<String> REGISTERED = ConcurrentHashMap.newKeySet();
 
     private static volatile @Nullable Access access;
 
@@ -324,13 +326,28 @@ public final class TineMixinReloader {
     }
 
     /**
+     * Records the names of mixin configs that Trident gives to Mixin with {@link Mixins#addConfiguration(String)}.
+     * Mixin keeps each name in a private set and ignores a second registration of it, also after the config is
+     * removed, so {@link #isNameUsed(String)} must know every name that Trident gave.
+     *
+     * @param names the names of the configs
+     */
+    static void registered(Collection<String> names) {
+        REGISTERED.addAll(names);
+    }
+
+    /**
      * Checks if Mixin has seen a config with the name. Mixin keeps every name that it registered, also of configs that
-     * failed later, and refuses to register a name again.
+     * failed later or that Trident removed, and refuses to register a name again.
      *
      * @param name the name of the config
      * @return {@code true} if the name cannot be used for a new config
      */
     public static boolean isNameUsed(String name) {
+        if (REGISTERED.contains(name)) {
+            return true;
+        }
+
         for (var config : Mixins.getConfigs()) {
             if (config.getName().equals(name)) {
                 return true;
@@ -380,6 +397,7 @@ public final class TineMixinReloader {
         var previous = thread.getContextClassLoader();
         thread.setContextClassLoader(TineMixinReloader.class.getClassLoader());
         try {
+            TineMixinReloader.registered(List.of(config));
             Mixins.addConfiguration(config);
             TineMixins.decorate(Map.of(config, tineId));
             var loaded = TineMixinReloader.loadedConfig(config);
