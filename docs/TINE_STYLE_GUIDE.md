@@ -335,9 +335,8 @@ Use the constructors of `java.util`: `new ArrayList<>()`, `new HashMap<>()`, `ne
 
 ### Values that can be absent
 
-Do not use `java.util.Optional`. A value that can be absent is `@Nullable` (`org.jspecify.annotations.Nullable`), and
-the code checks it for `null`. This applies to return types, parameters and fields. When a library gives an
-`Optional`, unwrap it at once with `orElse(null)`.
+Your own methods and fields do not use `java.util.Optional`. A value that can be absent is a `@Nullable`
+(`org.jspecify.annotations.Nullable`) return, parameter or field.
 
 ### Exceptions
 
@@ -810,7 +809,7 @@ run `./gradlew runClient`. The client also needs Cobblemon, and the dev runtime 
 - [ ] Text uses MiniMessage tags. Text from players goes through `TextUtils.escape`.
 - [ ] No Lombok, no Guava collection factories. Locals use `var` where the initializer gives the type.
 - [ ] Accessors have no `get`. Acronyms in names are words.
-- [ ] No `Optional`. Values that can be absent are `@Nullable`.
+- [ ] Your own methods and fields do not use `Optional`. Values that can be absent are `@Nullable`.
 - [ ] Instance fields are private, except in lang classes. Fields are `final` where Gson and editors do not set them.
   Classes that only hold values that do not change are records.
 - [ ] Each class is `final`, unless it is abstract or another class extends it. Each class with only static members
