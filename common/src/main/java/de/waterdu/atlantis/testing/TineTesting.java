@@ -99,6 +99,7 @@ import java.util.regex.Pattern;
 public final class TineTesting {
 
     private static final String POKEMON_ID = "atlantis_test_pokemon";
+    private static final String LEGACY_CODES = "0123456789abcdefklmnorABCDEFKLMNOR";
     private static final Pattern OLD_PLACEHOLDER = Pattern.compile("%[a-z][a-z0-9_]*%|%(\\d+|[A-Za-z](?![A-Za-z0-9_]))");
     private static final Map<UUID, TestPlayer> PLAYERS = new ConcurrentHashMap<>();
     private static final TestPokemon POKEMON = new TestPokemon();
@@ -513,6 +514,67 @@ public final class TineTesting {
             }
         });
         return old;
+    }
+
+    /**
+     * Finds the legacy codes in the defaults of a lang or config class, such as {@code &c}, {@code §l} or
+     * {@code &#FF0000}. Defaults are written with MiniMessage tags ({@code "<red>No spaces!"}), never with legacy
+     * codes; an owner may still write codes in the file. {@code &&} is an escaped {@code &}, not a code. A Tine test
+     * checks that there are none:
+     *
+     * <pre>{@code
+     * assertThat(TineTesting.legacyCodes(Messages.class)).isEmpty();
+     * }</pre>
+     *
+     * @param clazz the lang or config class, with a public constructor without parameters. Its {@link String} and
+     *     {@link Message} fields that are not static or transient are read.
+     * @return the legacy codes of each text that has one, in the order of the text, by field name
+     * @throws IllegalArgumentException if the class has no public constructor without parameters
+     */
+    public static Map<String, List<String>> legacyCodes(Class<? extends Configuration> clazz) {
+        var found = new LinkedHashMap<String, List<String>>();
+        TineTesting.langTexts(clazz).forEach((field, text) -> {
+            var codes = TineTesting.legacyCodes(text);
+            if (!codes.isEmpty()) {
+                found.put(field, codes);
+            }
+        });
+        return found;
+    }
+
+    /**
+     * Finds the legacy codes in a text, from left to right.
+     *
+     * @param text the text
+     * @return each code as it is written, such as {@code &c} or {@code &#ff0000}
+     */
+    private static List<String> legacyCodes(String text) {
+        var codes = new ArrayList<String>();
+        var index = 0;
+        while (index < text.length() - 1) {
+            var c = text.charAt(index);
+            var next = text.charAt(index + 1);
+            if (c == '&' && next == '&') {
+                index += 2;
+                continue;
+            }
+
+            if ((c == '&' || c == '§') && next == '#' && text.length() >= index + 8 && text.substring(index + 2, index + 8).chars().allMatch(digit -> Character.digit(digit, 16) >= 0)) {
+                codes.add(text.substring(index, index + 8));
+                index += 8;
+                continue;
+            }
+
+            if ((c == '&' || c == '§') && LEGACY_CODES.indexOf(next) >= 0) {
+                codes.add(text.substring(index, index + 2));
+                index += 2;
+                continue;
+            }
+
+            index++;
+        }
+
+        return codes;
     }
 
     /**

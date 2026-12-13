@@ -76,6 +76,35 @@ class TineTestingPlaceholdersTest {
     }
 
     /**
+     * Checks that legacy codes are found in the order of each text, also hex codes, {@code §} codes and codes in the
+     * article of a message, and that {@code &&}, tags and a static field are not codes.
+     */
+    @Test
+    void legacyCodesAreFound() {
+        var codes = TineTesting.legacyCodes(LegacyMessages.class);
+
+        assertThat(codes).containsOnlyKeys("noSpaces", "header", "item");
+        assertThat(codes.get("noSpaces")).containsExactly("&c");
+        assertThat(codes.get("header")).containsExactly("&#FF0000", "§l", "&r");
+        assertThat(codes.get("item")).containsExactly("&7");
+        assertThat(TineTesting.legacyCodes(ShopMessages.class)).isEmpty();
+    }
+
+    /**
+     * An i18n class with legacy codes in its defaults.
+     */
+    public static final class LegacyMessages implements Configuration {
+
+        public static final String HELP = "&cstatic";
+
+        public String noSpaces = "&cNo spaces!";
+        public String header = "&#FF0000Big §lTitle&r";
+        public Message item = Message.of("<red>%item%").withArticle("&7a ");
+        public String escaped = "Fish && Chips &&c";
+        public String tags = "<red>Fine <bold>text";
+    }
+
+    /**
      * An i18n class without a public constructor without parameters.
      */
     public static final class NoConstructor implements Configuration {

@@ -49,6 +49,15 @@ class MessagesTest {
     }
 
     /**
+     * Checks that the defaults of Atlantis' lang and settings are written with tags, without a legacy code.
+     */
+    @Test
+    void noDefaultHasALegacyCode() {
+        assertThat(TineTesting.legacyCodes(Messages.class)).isEmpty();
+        assertThat(TineTesting.legacyCodes(Settings.class)).isEmpty();
+    }
+
+    /**
      * Checks that each placeholder of a text is declared in {@link Placeholders}.
      *
      * @throws IllegalAccessException if a constant cannot be read
