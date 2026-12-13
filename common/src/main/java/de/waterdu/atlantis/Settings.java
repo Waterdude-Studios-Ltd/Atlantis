@@ -51,9 +51,6 @@ public class Settings implements Configuration {
     @AonComment({"How many milliseconds a second click must be within on a page to be considered a double click.", "Default: 250"})
     private long doubleClickDelay = 250;
 
-    @AonComment({"Whether to use the error bin instead of renaming and marking files as errored.", "Default: false"})
-    private boolean useErrorBin = false;
-
     @AonComment({"Logging level at which load messages are logged to.", "Options: ERROR, WARN, INFO, DEBUG, NONE", "Default: DEBUG"})
     private AtlantisLogger.Severity logLoadMessages = AtlantisLogger.Severity.DEBUG;
 
@@ -435,22 +432,6 @@ public class Settings implements Configuration {
      */
     public void setDoubleClickDelay(long doubleClickDelay) {
         this.doubleClickDelay = doubleClickDelay;
-    }
-
-    /**
-     * @return {@code true} if errored files go to the error bin instead of being renamed and marked
-     */
-    public boolean isUseErrorBin() {
-        return this.useErrorBin;
-    }
-
-    /**
-     * Sets if errored files go to the error bin instead of being renamed and marked.
-     *
-     * @param useErrorBin {@code true} to use the error bin
-     */
-    public void setUseErrorBin(boolean useErrorBin) {
-        this.useErrorBin = useErrorBin;
     }
 
     /**

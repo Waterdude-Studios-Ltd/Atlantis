@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.file.ClassHolder;
 import de.waterdu.atlantis.file.Config;
+import de.waterdu.atlantis.file.ReadFailureException;
 import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.file.datatypes.PlayerData;
 import de.waterdu.atlantis.util.server.ServerUtils;
@@ -201,7 +202,8 @@ public interface Storage {
 
     /**
      * Logs that the data of a joining player could not be read. The player gets no new data, so that no default data
-     * replaces the stored data at the next save.
+     * replaces the stored data at the next save. A {@link ReadFailureException} gets one line without a stack trace,
+     * because the storage already logged the file or row and its error.
      *
      * @param config the config of the player data
      * @param player the player that joins
@@ -209,7 +211,13 @@ public interface Storage {
      */
     private static void failJoin(Config<?> config, ServerPlayer player, Throwable error) {
         var cause = error instanceof CompletionException && error.getCause() != null ? error.getCause() : error;
-        AtlantisLogger.error("Could not read the data of " + config.name() + " for the player " + player.getUUID() + ". The player has none of this data until the next login.", cause);
+        var message = "Could not read the data of " + config.name() + " for the player " + player.getUUID() + ". The player has none of this data until the next login.";
+        if (cause instanceof ReadFailureException) {
+            AtlantisLogger.error(message);
+            return;
+        }
+
+        AtlantisLogger.error(message, cause);
     }
 
     /**

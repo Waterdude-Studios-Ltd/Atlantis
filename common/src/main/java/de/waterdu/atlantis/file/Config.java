@@ -37,6 +37,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
@@ -342,7 +343,10 @@ public class Config<T extends Configuration> {
      * Loads player data from storage if it is not in memory.
      *
      * @param uuid can be null
-     * @return a future of the instance, or of {@code null} if there is none
+     * @return a future of the instance, or of {@code null} if there is none. If the read fails, the future completes
+     *     with an error: a {@link ReadFailureException} if the stored instance cannot be read, or the error of the
+     *     storage, such as an {@link java.sql.SQLException}. Do not make new data for the player then, because the
+     *     storage refuses to save it over a stored instance that cannot be read.
      */
     public CompletableFuture<T> get(UUID uuid) {
         if (uuid == null) {
@@ -361,7 +365,8 @@ public class Config<T extends Configuration> {
      * Loads player data from storage if it is not in memory, and blocks until storage returns it.
      *
      * @param uuid can be null
-     * @return the instance, or {@code null} if there is none
+     * @return the instance, or {@code null} if there is none or the read failed. The storage logs a failed read and
+     *     refuses to save new data over a stored instance that cannot be read.
      */
     public T now(UUID uuid) {
         if (uuid == null) {
@@ -369,11 +374,15 @@ public class Config<T extends Configuration> {
         }
 
         var data = this.uuidDataMap.get(uuid);
-        if (data == null && this.cc.isPlayerData()) {
-            return this.readPlayerData(uuid).join();
+        if (data != null || !this.cc.isPlayerData()) {
+            return data;
         }
 
-        return data;
+        try {
+            return this.readPlayerData(uuid).join();
+        } catch (CompletionException e) {
+            return null;
+        }
     }
 
     /**
@@ -847,20 +856,23 @@ public class Config<T extends Configuration> {
     }
 
     /**
-     * Gets the files that failed to read in the last full read of this config, for example because a person edited a
-     * file by hand and made a syntax error. The storage keeps such a file as it is, and does not write over it until a
-     * read of it is successful. A read that had a failure completes with {@code false}. Only {@code Flatfile} storage
-     * records failures.
+     * Gets the stored instances of this config that failed to read, for example because a person edited a file by
+     * hand and made a syntax error. It holds the failures of the last full read and of each later read of one
+     * instance, such as the read of player data at login. The storage keeps such an instance as it is, and does not
+     * write over it until a read of it is successful or a person removes it. A full read that had a failure completes
+     * with {@code false}, and a read of one instance completes with a {@link ReadFailureException}. {@code Flatfile}
+     * and {@code Database} storages record failures.
      *
-     * @return the path of each file that failed to read, relative to the config directory of the owner, mapped to the
-     *     error message. The map is a copy, and it is empty if every file was read.
+     * @return where each instance is stored, mapped to the error message: a file path relative to the config
+     *     directory of the owner, or {@code <table>/<uuid>} for a database row. The map is a copy, and it is empty if
+     *     every instance was read.
      */
     public Map<String, String> readFailures() {
         return Map.copyOf(this.readFailures);
     }
 
     /**
-     * @return {@code true} if a file failed to read in the last full read of this config
+     * @return {@code true} if a stored instance of this config failed to read
      * @see #readFailures()
      */
     public boolean hasReadFailures() {
@@ -868,14 +880,25 @@ public class Config<T extends Configuration> {
     }
 
     /**
-     * Records a file that failed to read. Only storages call this method.
+     * Records a stored instance that failed to read. Only storages call this method.
      *
-     * @param path the path of the file, relative to the config directory of the owner
+     * @param path where the instance is stored, as {@link #readFailures()} names it
      * @param message the error message
      */
     @ApiStatus.Internal
     public void recordReadFailure(String path, String message) {
         this.readFailures.put(path, message == null ? "unknown error" : message);
+    }
+
+    /**
+     * Removes the recorded failure of one stored instance, after it reads again or a person removed it. Only storages
+     * call this method.
+     *
+     * @param path where the instance is stored, as {@link #readFailures()} names it
+     */
+    @ApiStatus.Internal
+    public void clearReadFailure(String path) {
+        this.readFailures.remove(path);
     }
 
     /**

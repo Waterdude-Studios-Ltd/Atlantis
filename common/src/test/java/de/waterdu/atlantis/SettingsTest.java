@@ -36,7 +36,6 @@ class SettingsTest {
         assertThat(Settings.get()).isSameAs(settings);
         assertThat(settings.getDataSaveDelay()).isEqualTo(30);
         assertThat(settings.getScheduledTaskDelay()).isEqualTo(500);
-        assertThat(settings.isUseErrorBin()).isFalse();
     }
 
     /**

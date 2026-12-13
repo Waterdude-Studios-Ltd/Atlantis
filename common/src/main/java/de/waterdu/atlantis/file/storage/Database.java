@@ -13,6 +13,7 @@ import de.waterdu.atlantis.file.Config;
 import de.waterdu.atlantis.file.DatabaseEncoders;
 import de.waterdu.atlantis.file.DatabaseSerializable;
 import de.waterdu.atlantis.file.FieldHolder;
+import de.waterdu.atlantis.file.ReadFailureException;
 import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.file.datatypes.Data;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
@@ -38,6 +39,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Stores data in a MySQL table, one row for each instance.
@@ -54,6 +56,7 @@ public class Database implements Storage {
     private Schema schema;
     private @Nullable Queries queries;
     private volatile Set<String> nullableColumns = Set.of();
+    private final Set<UUID> failedRows = ConcurrentHashMap.newKeySet();
 
     /**
      * @param properties data source properties in the form {@code key=value}
@@ -416,7 +419,7 @@ public class Database implements Storage {
      * Inserts the data instance into the table, or updates the row if the key already exists. The query and its
      * values are created on the calling thread, and the query runs on {@link Atlantis#THREAD_POOL}. Writes and deletes
      * of the same row run one at a time, and a write of an older snapshot than the last write or delete of the row is
-     * skipped.
+     * skipped. A row that failed to decode is not written until it reads again.
      *
      * @param config the config of the data
      * @param data the data instance to write
@@ -427,6 +430,12 @@ public class Database implements Storage {
     public <T extends Configuration> CompletableFuture<Boolean> writeSpecific(Config<T> config, T data) {
         var result = new CompletableFuture<Boolean>();
         if (!this.isServerAlive()) {
+            result.complete(false);
+            return result;
+        }
+
+        if (this.failedRows.contains(data.uuid())) {
+            AtlantisLogger.warn("Did not save {} to row {}, because the row failed to read. Fix the row and read it again, or delete it", config.name(), data.uuid());
             result.complete(false);
             return result;
         }
@@ -494,6 +503,8 @@ public class Database implements Storage {
 
         if (config.container().isData()) {
             config.clearAll();
+            config.clearReadFailures();
+            this.failedRows.clear();
             return this.readAll(config, null, null);
         } else {
             result.complete(false);
@@ -504,13 +515,14 @@ public class Database implements Storage {
 
     /**
      * Reads every row of the table and puts the decoded instances in memory. This runs on
-     * {@link Atlantis#THREAD_POOL}.
+     * {@link Atlantis#THREAD_POOL}. A row with a column that fails to decode stays out of memory, is recorded in
+     * {@link Config#readFailures()}, and is not written until it reads again.
      *
      * @param config the config to read
      * @param dir ignored
      * @param names ignored
      * @param <T> the configuration type
-     * @return a future of {@code true} if the query was successful
+     * @return a future of {@code true} if the query was successful and every row decoded
      */
     @Override
     public <T extends Configuration> CompletableFuture<Boolean> readAll(Config<T> config, File dir, Set<String> names) {
@@ -523,17 +535,27 @@ public class Database implements Storage {
         Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "read " + config.name(), () -> {
             try (var connection = this.connection()) {
                 try (var stmt = this.prepareStatement(connection, this.queries.selectAll, List.of())) {
+                    var failed = 0;
                     try (var rs = stmt.executeQuery()) {
                         while (rs.next()) {
-                            var data = this.decodeRow(config, rs);
-                            if (data != null) {
-                                config.putUnsafe(data, false);
+                            try {
+                                var data = this.decodeRow(config, rs);
+                                if (data != null) {
+                                    config.putUnsafe(data, false);
+                                }
+                            } catch (ReadFailureException e) {
+                                failed++;
                             }
                         }
                     }
 
-                    AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully read {}", config.name());
-                    result.complete(true);
+                    if (failed > 0) {
+                        AtlantisLogger.error("Read {} without {} rows that failed to read", config.name(), failed);
+                    } else {
+                        AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully read {}", config.name());
+                    }
+
+                    result.complete(failed == 0);
                 }
             } catch (SQLException e) {
                 AtlantisLogger.error("SQL error in readAll on {}: {}", config.name(), e.getMessage());
@@ -546,12 +568,15 @@ public class Database implements Storage {
 
     /**
      * Reads the row with the given UUID and puts the decoded instance in memory. This runs on
-     * {@link Atlantis#THREAD_POOL}.
+     * {@link Atlantis#THREAD_POOL}. A row that fails to decode stays as it is, is recorded in
+     * {@link Config#readFailures()}, and is not written until it reads again or a person deletes it.
      *
      * @param config the config of the data
      * @param uuid the UUID of the instance
      * @param <T> the configuration type
-     * @return a future of the instance, or of {@code null} if there is none
+     * @return a future of the instance, or of {@code null} if there is none. It completes with a
+     *     {@link ReadFailureException} if the row fails to decode, and with the {@link SQLException} if the query
+     *     fails.
      */
     @Override
     public <T extends Configuration> CompletableFuture<T> readFromUUID(Config<T> config, UUID uuid) {
@@ -564,24 +589,15 @@ public class Database implements Storage {
         Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, null, "read an instance of " + config.name(), () -> {
             try (var connection = this.connection()) {
                 try (var stmt = this.prepareStatement(connection, this.queries.selectElementUUID, List.of(uuid.toString()))) {
-                    try (var rs = stmt.executeQuery()) {
-                        while (rs.next()) {
-                            var data = this.decodeRow(config, rs);
-                            if (data != null) {
-                                result.complete(StorageTasks.putAndGetLoaded(config, data));
-                                AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully read specific {} for UUID {}", config.name(), uuid);
-                            }
-                        }
-                    }
-
-                    if (!result.isDone()) {
-                        AtlantisLogger.debug("Failed to read specific {} for UUID {}", config.name(), uuid);
-                        result.complete(null);
-                    }
+                    this.readOne(config, stmt, "UUID " + uuid, result);
                 }
             } catch (SQLException e) {
                 AtlantisLogger.error("SQL error in readFromUUID on {}: {}", config.name(), e.getMessage());
-                result.complete(null);
+                result.completeExceptionally(e);
+            }
+
+            if (!result.isCompletedExceptionally()) {
+                this.forgetFailure(config, uuid);
             }
         }));
 
@@ -590,12 +606,14 @@ public class Database implements Storage {
 
     /**
      * Reads the row with the given name and puts the decoded instance in memory. This runs on
-     * {@link Atlantis#THREAD_POOL}.
+     * {@link Atlantis#THREAD_POOL}. A row that fails to decode is kept and recorded, as {@link #readFromUUID} does.
      *
      * @param config the config of the data
      * @param name the name of the instance
      * @param <T> the configuration type
-     * @return a future of the instance, or of {@code null} if there is none
+     * @return a future of the instance, or of {@code null} if there is none. It completes with a
+     *     {@link ReadFailureException} if the row fails to decode, and with the {@link SQLException} if the query
+     *     fails.
      */
     @Override
     public <T extends Configuration> CompletableFuture<T> readFromName(Config<T> config, String name) {
@@ -608,24 +626,11 @@ public class Database implements Storage {
         Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, null, "read an instance of " + config.name(), () -> {
             try (var connection = this.connection()) {
                 try (var stmt = this.prepareStatement(connection, this.queries.selectElementName, List.of(name))) {
-                    try (var rs = stmt.executeQuery()) {
-                        while (rs.next()) {
-                            var data = this.decodeRow(config, rs);
-                            if (data != null) {
-                                result.complete(StorageTasks.putAndGetLoaded(config, data));
-                                AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully read specific {} for name {}", config.name(), name);
-                            }
-                        }
-                    }
-
-                    if (!result.isDone()) {
-                        AtlantisLogger.debug("Failed to read specific {} for name {}", config.name(), name);
-                        result.complete(null);
-                    }
+                    this.readOne(config, stmt, "name " + name, result);
                 }
             } catch (SQLException e) {
                 AtlantisLogger.error("SQL error in readFromName on {}: {}", config.name(), e.getMessage());
-                result.complete(null);
+                result.completeExceptionally(e);
             }
         }));
 
@@ -633,14 +638,46 @@ public class Database implements Storage {
     }
 
     /**
-     * Creates an instance from the current row. A column that fails to decode is logged and keeps the default value
-     * of its field. SQL {@code NULL} sets {@code null} in a field that is not primitive, and keeps the default value
-     * of a primitive field.
+     * Runs the query of one row and completes the future with the decoded instance, which it puts in memory.
+     *
+     * @param config the config of the data
+     * @param stmt the query of the row
+     * @param key what identifies the row, for the log
+     * @param result completes with the instance, with {@code null} if there is no row, or with a
+     *     {@link ReadFailureException} if the row fails to decode
+     * @param <T> the configuration type
+     * @throws SQLException if the query fails
+     */
+    private <T extends Configuration> void readOne(Config<T> config, PreparedStatement stmt, String key, CompletableFuture<T> result) throws SQLException {
+        try (var rs = stmt.executeQuery()) {
+            if (rs.next()) {
+                var data = this.decodeRow(config, rs);
+                if (data != null) {
+                    this.forgetFailure(config, data.uuid());
+                    result.complete(StorageTasks.putAndGetLoaded(config, data));
+                    AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully read specific {} for {}", config.name(), key);
+                    return;
+                }
+            }
+        } catch (ReadFailureException e) {
+            result.completeExceptionally(e);
+            return;
+        }
+
+        AtlantisLogger.debug("Found no specific {} for {}", config.name(), key);
+        result.complete(null);
+    }
+
+    /**
+     * Creates an instance from the current row. SQL {@code NULL} sets {@code null} in a field that is not primitive,
+     * and keeps the default value of a primitive field. A column that fails to decode fails the whole row: the row is
+     * logged and recorded, so that no write replaces it.
      *
      * @param config the config of the data
      * @param rs the result set, at the row to decode
      * @param <T> the configuration type
      * @return the instance, or {@code null} if the class has no public zero-argument constructor
+     * @throws ReadFailureException if a column fails to decode
      */
     private <T extends Configuration> @Nullable T decodeRow(Config<T> config, ResultSet rs) {
         T data;
@@ -663,11 +700,73 @@ public class Database implements Storage {
                     field.set(data, element.decoder.decode(config, element.field, raw));
                 }
             } catch (Exception e) {
-                AtlantisLogger.error("Failed to decode column {} of {}: {}", element.name, config.name(), e.getMessage());
+                throw this.failRead(config, rs, element.name, e);
             }
         }
 
         return data;
+    }
+
+    /**
+     * Logs a row with a column that failed to decode and records it, so that no write replaces it. The row stays as
+     * it is.
+     *
+     * @param config the config of the data
+     * @param rs the result set, at the row
+     * @param column the column that failed to decode
+     * @param error the error of the decode
+     * @param <T> the configuration type
+     * @return the failure
+     */
+    private <T extends Configuration> ReadFailureException failRead(Config<T> config, ResultSet rs, String column, Exception error) {
+        String uuid;
+        try {
+            uuid = rs.getString("uuid");
+        } catch (SQLException e) {
+            uuid = null;
+        }
+
+        var path = this.schema.table() + "/" + uuid;
+        var message = "column " + column + ": " + (error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
+        var parsed = Database.parseUuid(uuid);
+        if (parsed != null) {
+            this.failedRows.add(parsed);
+        }
+
+        config.recordReadFailure(path, message);
+        AtlantisLogger.error("Failed to read {} from row {}: {}. The row stays as it is, and is not saved over until it reads", config.name(), path, message);
+        return new ReadFailureException(path, message);
+    }
+
+    /**
+     * Removes the recorded failure of a row, after the row read or a person deleted it.
+     *
+     * @param config the config of the data
+     * @param uuid the UUID of the row
+     * @param <T> the configuration type
+     */
+    private <T extends Configuration> void forgetFailure(Config<T> config, UUID uuid) {
+        if (this.failedRows.remove(uuid)) {
+            config.clearReadFailure(this.schema.table() + "/" + uuid);
+        }
+    }
+
+    /**
+     * Parses the UUID of a row.
+     *
+     * @param uuid the value of the {@code uuid} column
+     * @return the UUID, or {@code null} if the value is not a UUID
+     */
+    private static @Nullable UUID parseUuid(@Nullable String uuid) {
+        if (uuid == null) {
+            return null;
+        }
+
+        try {
+            return UUID.fromString(uuid);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     /**

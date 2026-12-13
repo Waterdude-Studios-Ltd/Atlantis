@@ -9,6 +9,7 @@ import de.waterdu.atlantis.file.AtlantisConfig;
 import de.waterdu.atlantis.file.ClassHolder;
 import de.waterdu.atlantis.file.Config;
 import de.waterdu.atlantis.file.FileExtensions;
+import de.waterdu.atlantis.file.ReadFailureException;
 import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.file.datatypes.Data;
 import de.waterdu.atlantis.file.datatypes.NamedData;
@@ -44,7 +45,6 @@ import java.util.concurrent.locks.ReentrantLock;
  */
 public class Flatfile implements Storage {
 
-    private static final String INVALID_EXT = ".invalid";
     private static final String BACKUP_EXT = ".backup";
     private static final String TEMP_EXT = ".temp";
     private static final Map<String, ReentrantLock> FILE_LOCKS = new ConcurrentHashMap<>();
@@ -152,7 +152,7 @@ public class Flatfile implements Storage {
         if (config.container().isData()) {
             this.writeAll(config, result);
         } else {
-            if (!this.failedFiles.isEmpty()) {
+            if (this.failedFiles.stream().anyMatch(path -> this.isStillBroken(config, new File(path)))) {
                 AtlantisLogger.warn("Did not save {}, because its file failed to read. Fix the file and reload, or delete it", config.name());
                 result.complete(false);
                 return result;
@@ -325,7 +325,7 @@ public class Flatfile implements Storage {
             lock.lock();
             try {
                 var path = output.getAbsolutePath();
-                if (this.failedFiles.contains(path)) {
+                if (this.isStillBroken(config, output)) {
                     AtlantisLogger.warn("Did not save {} to file {}, because the file failed to read. Fix the file and reload, or delete it", config.name(), output.getName());
                     result.complete(false);
                     return;
@@ -392,8 +392,9 @@ public class Flatfile implements Storage {
     }
 
     /**
-     * Removes the old file of an instance that was written to another file, for example after its identifier or its
-     * directory changed. It holds the lock of the old file, and does nothing if an instance in memory uses the file.
+     * Moves the old file of an instance that was written to another file to the error bin, for example after its
+     * identifier or its directory changed. It holds the lock of the old file, and does nothing if an instance in
+     * memory uses the file.
      *
      * @param config the config of the data
      * @param old the old file
@@ -407,7 +408,7 @@ public class Flatfile implements Storage {
                 return;
             }
 
-            if (Settings.get().isUseErrorBin() ? this.moveToBin(config, old) : this.markAsError(config, old)) {
+            if (this.moveToBin(config, old)) {
                 AtlantisLogger.debug("Removed the old file {} of an instance of {}", old.getName(), config.name());
             }
         } finally {
@@ -550,10 +551,10 @@ public class Flatfile implements Storage {
     }
 
     /**
-     * Reads every data file in the directory and its subdirectories and puts the instances in memory. It skips hidden,
-     * invalid and temporary files. If {@code names} is not empty, it writes again each instance whose file name is not
-     * in it. A JSON or data file that fails to read is recorded in {@link Config#readFailures()} and kept. A file with
-     * another extension that fails to read is only logged.
+     * Reads every data file in the directory and its subdirectories and puts the instances in memory. A data file has
+     * the data file extension of the config or {@code .json}, and is not hidden. If {@code names} is not empty, it
+     * writes again each instance whose file name is not in it. A data file that fails to read is recorded in
+     * {@link Config#readFailures()} and kept as it is.
      *
      * @param config the config to read
      * @param dir the directory to read
@@ -607,7 +608,7 @@ public class Flatfile implements Storage {
                     this.writeSpecific(config, in);
                 }
             } catch (Exception e) {
-                this.failParse(config, toRead, e);
+                this.failRead(config, toRead, e);
             }
         }
 
@@ -616,8 +617,8 @@ public class Flatfile implements Storage {
     }
 
     /**
-     * Parses every data file in the directory and its subdirectories. It skips hidden, invalid and temporary files,
-     * and records each file that fails to parse.
+     * Parses every data file in the directory and its subdirectories, and records each file that fails to parse.
+     * Other files, such as hidden and temporary files, stay unread.
      *
      * @param config the config to read
      * @param dir the directory to read
@@ -635,18 +636,12 @@ public class Flatfile implements Storage {
                 continue;
             }
 
-            if (toRead.isFile() && !toRead.getName().startsWith(".") && !toRead.getName().endsWith(INVALID_EXT) && !toRead.getName().endsWith(TEMP_EXT)) {
-                try (var fs = new FileInputStream(toRead);
-                     var ir = new InputStreamReader(fs, StandardCharsets.UTF_8);
-                     var br = new BufferedReader(ir)) {
-                    var in = config.gson().fromJson(br, config.classes().getConfigurationClass());
-                    if (!(in instanceof Data data) || data.uuid() == null) {
-                        throw new IOException("The file holds no data with a UUID");
-                    }
-
-                    parsed.add(new ParsedFile<>(toRead, in, config.filename(data).equals(toRead.getName())));
+            if (toRead.isFile() && Flatfile.isDataFile(config, toRead)) {
+                try {
+                    var in = Flatfile.parse(config, toRead);
+                    parsed.add(new ParsedFile<>(toRead, in, config.filename((Data) in).equals(toRead.getName())));
                 } catch (Exception e) {
-                    this.failParse(config, toRead, e);
+                    this.failRead(config, toRead, e);
                 }
             } else if (toRead.isDirectory()) {
                 if (!toRead.getName().startsWith(".")) {
@@ -659,51 +654,119 @@ public class Flatfile implements Storage {
     }
 
     /**
-     * Records a data file that failed to read. A JSON or data file goes to {@link #failRead}, and a file with another
-     * extension is only logged.
+     * Checks if the file is a data file of the config: not hidden, and with the data file extension of the config or
+     * {@code .json}.
      *
-     * @param config the config of the file
+     * @param config the config of the data
      * @param file the file
-     * @param error the error of the read
      * @param <T> the configuration type
+     * @return {@code true} if a read of the data reads the file
      */
-    private <T extends Configuration> void failParse(Config<T> config, File file, Exception error) {
-        if (file.getName().endsWith(config.dataFileExtension()) || file.getName().endsWith(FileExtensions.JSON)) {
-            this.failRead(config, file, error);
-        } else {
-            AtlantisLogger.error("Failed to read {} for file {}: {}", config.name(), file.getName(), error.getMessage());
+    private static <T extends Configuration> boolean isDataFile(Config<T> config, File file) {
+        var name = file.getName();
+        return !name.startsWith(".") && (name.endsWith(config.dataFileExtension()) || name.endsWith(FileExtensions.JSON));
+    }
+
+    /**
+     * Parses a data file.
+     *
+     * @param config the config of the data
+     * @param file the data file
+     * @param <T> the configuration type
+     * @return the instance that the file holds
+     * @throws IOException if the file cannot be read or holds no data with a UUID
+     * @throws com.google.gson.JsonParseException if the file is not valid for the data type
+     */
+    private static <T extends Configuration> T parse(Config<T> config, File file) throws IOException {
+        try (var reader = Files.newBufferedReader(file.toPath(), StandardCharsets.UTF_8)) {
+            var in = config.gson().fromJson(reader, config.classes().getConfigurationClass());
+            if (!(in instanceof Data data) || data.uuid() == null) {
+                throw new IOException("The file holds no data with a UUID");
+            }
+
+            return in;
         }
     }
 
     /**
-     * Logs a file that failed to read in a full read, and records it, so that the cleanup keeps it and no write
-     * replaces it.
+     * Logs a file that failed to read and records it, so that the cleanup keeps it and no write replaces it. The file
+     * stays as it is.
      *
      * @param config the config of the file
      * @param file the file that failed to read
      * @param error the error of the read
      * @param <T> the configuration type
+     * @return the failure, which a read of one instance completes with
      */
-    private <T extends Configuration> void failRead(Config<T> config, File file, Exception error) {
-        var dir = AtlantisConfig.dirOf(config.owner()).toPath().toAbsolutePath();
-        var path = file.toPath().toAbsolutePath();
-        var relative = path.startsWith(dir) ? dir.relativize(path).toString() : file.getName();
+    private <T extends Configuration> ReadFailureException failRead(Config<T> config, File file, Exception error) {
+        var relative = Flatfile.relativePath(config, file);
         var message = error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
         this.failedFiles.add(file.getAbsolutePath());
         config.recordReadFailure(relative, message);
         AtlantisLogger.error("Failed to read {} from file {}: {}. The file stays as it is, and is not saved over until it reads", config.name(), relative, message);
+        return new ReadFailureException(relative, message);
+    }
+
+    /**
+     * Removes the recorded failure of a file, after the file read or a person removed it.
+     *
+     * @param config the config of the file
+     * @param file the file
+     * @param <T> the configuration type
+     */
+    private <T extends Configuration> void forgetFailure(Config<T> config, File file) {
+        if (this.failedFiles.remove(file.getAbsolutePath())) {
+            config.clearReadFailure(Flatfile.relativePath(config, file));
+        }
+    }
+
+    /**
+     * Checks if a file that failed to read is still there. A recorded file that a person removed is forgotten, so
+     * that a write can create it again.
+     *
+     * @param config the config of the file
+     * @param file the file
+     * @param <T> the configuration type
+     * @return {@code true} if the file failed to read and still exists, so that no write may replace it
+     */
+    private <T extends Configuration> boolean isStillBroken(Config<T> config, File file) {
+        if (!this.failedFiles.contains(file.getAbsolutePath())) {
+            return false;
+        }
+
+        if (file.exists()) {
+            return true;
+        }
+
+        this.forgetFailure(config, file);
+        return false;
+    }
+
+    /**
+     * Gets the path of the file as {@link Config#readFailures()} names it.
+     *
+     * @param config the config of the file
+     * @param file the file
+     * @param <T> the configuration type
+     * @return the path relative to the config directory of the owner, or the file name for a file outside it
+     */
+    private static <T extends Configuration> String relativePath(Config<T> config, File file) {
+        var dir = AtlantisConfig.dirOf(config.owner()).toPath().toAbsolutePath();
+        var path = file.toPath().toAbsolutePath();
+        return path.startsWith(dir) ? dir.relativize(path).toString() : file.getName();
     }
 
     /**
      * Reads the file named after the UUID in the data directory or its subdirectories, and puts the instance in
-     * memory. A file that fails to read is marked as invalid. The read runs on the calling thread, because callers
-     * such as {@link Config#now} wait for it, and a read on the thread pool could then wait for a thread that waits for
-     * it.
+     * memory. A file that fails to read stays as it is, is recorded in {@link Config#readFailures()}, and no write
+     * replaces it until it reads or a person removes it. The read runs on the calling thread, because callers such as
+     * {@link Config#now} wait for it, and a read on the thread pool could then wait for a thread that waits for it.
      *
      * @param config the config of the data
      * @param uuid the UUID of the instance
      * @param <T> the configuration type
-     * @return a future of the instance, or of {@code null} if there is none or the config is not data
+     * @return a future of the instance, or of {@code null} if there is none or the config is not data. It completes
+     *     with a {@link ReadFailureException} if the file fails to read.
      */
     @Override
     public <T extends Configuration> CompletableFuture<T> readFromUUID(Config<T> config, UUID uuid) {
@@ -716,13 +779,14 @@ public class Flatfile implements Storage {
     /**
      * Reads the file named after the name in the data directory or its subdirectories, and puts the instance in
      * memory. If there is no such file, it searches every data file for an instance with the name, because files are
-     * named after {@link Configuration#identifier()}. A file that fails to read is marked as invalid. The read runs on
-     * the calling thread.
+     * named after {@link Configuration#identifier()}. A file named after the name that fails to read is kept and
+     * recorded, as {@link #readFromUUID} does. The read runs on the calling thread.
      *
      * @param config the config of the data
      * @param name the name of the instance
      * @param <T> the configuration type
-     * @return a future of the instance, or of {@code null} if there is none or the config is not named data
+     * @return a future of the instance, or of {@code null} if there is none or the config is not named data. It
+     *     completes with a {@link ReadFailureException} if the file named after the name fails to read.
      */
     @Override
     public <T extends Configuration> CompletableFuture<T> readFromName(Config<T> config, String name) {
@@ -795,13 +859,14 @@ public class Flatfile implements Storage {
     }
 
     /**
-     * Finds the data file with the given base name and reads it on the calling thread. It puts the instance in memory,
-     * and marks a file that fails to read as invalid.
+     * Finds the data file with the given base name and reads it on the calling thread. It puts the instance in memory.
+     * A file that fails to read stays as it is and is recorded with {@link #failRead}.
      *
      * @param config the config of the data
      * @param baseName the file name without the data file extension
      * @param <T> the configuration type
-     * @return a future of the instance, or of {@code null} if there is no file or it fails to read
+     * @return a future of the instance, or of {@code null} if there is no file. It completes with a
+     *     {@link ReadFailureException} if the file fails to read.
      */
     private <T extends Configuration> CompletableFuture<T> readOne(Config<T> config, String baseName) {
         var result = new CompletableFuture<T>();
@@ -819,20 +884,17 @@ public class Flatfile implements Storage {
                 return;
             }
 
-            try (var fs = new FileInputStream(file);
-                 var ir = new InputStreamReader(fs, StandardCharsets.UTF_8);
-                 var br = new BufferedReader(ir)) {
-                var in = config.gson().fromJson(br, config.classes().getConfigurationClass());
-                if (in instanceof Data data && data.uuid() != null) {
-                    this.lastFiles.put(data.uuid(), file.getAbsoluteFile());
-                }
-
-                result.complete(in == null ? null : StorageTasks.putAndGetLoaded(config, in));
+            T in;
+            try {
+                in = Flatfile.parse(config, file);
             } catch (Exception e) {
-                AtlantisLogger.error("Failed to read {} for file {}: {}", config.name(), file.getName(), e.getMessage());
-                this.markAsError(config, file);
-                result.complete(null);
+                result.completeExceptionally(this.failRead(config, file, e));
+                return;
             }
+
+            this.forgetFailure(config, file);
+            this.lastFiles.put(((Data) in).uuid(), file.getAbsoluteFile());
+            result.complete(StorageTasks.putAndGetLoaded(config, in));
         }).run();
 
         return result;
@@ -1058,12 +1120,11 @@ public class Flatfile implements Storage {
     }
 
     /**
-     * Goes through the directory and its subdirectories to remove data files that cannot be read, and stale copies of
-     * instances that are in memory under another file name, for example after a rename. It moves them to the error
-     * bin or marks them as invalid. Only files with the data file extension of the config are removed. Hidden files
-     * and temporary files stay. A file that reads but whose instance is not in memory stays, because the instance can
-     * have been evicted. A file that failed to read in the full read stays too, so that a person can fix it. Each
-     * removal checks again that no instance in memory uses the file name.
+     * Goes through the directory and its subdirectories to move stale copies of instances that are in memory under
+     * another file name, for example after a rename, to the error bin. Only files with the data file extension of the
+     * config are moved. Hidden files and temporary files stay. A file that reads but whose instance is not in memory
+     * stays, because the instance can have been evicted. A file that does not read stays as it is, so that a person
+     * can fix it. Each move checks again that no instance in memory uses the file name.
      *
      * @param config the config of the data
      * @param file the directory to clean
@@ -1074,8 +1135,8 @@ public class Flatfile implements Storage {
     }
 
     /**
-     * Goes through the directory and its subdirectories to remove the data files that are not in the set of loaded
-     * file names.
+     * Goes through the directory and its subdirectories to move the stale data files that are not in the set of
+     * loaded file names to the error bin.
      *
      * @param config the config of the data
      * @param file the directory to clean
@@ -1088,7 +1149,6 @@ public class Flatfile implements Storage {
             return;
         }
 
-        var useBin = Settings.get().isUseErrorBin();
         var extension = config.dataFileExtension();
         var dir = file.listFiles();
         if (dir != null) {
@@ -1100,10 +1160,10 @@ public class Flatfile implements Storage {
                             return;
                         }
 
-                        if (useBin ? this.moveToBin(config, f) : this.markAsError(config, f)) {
-                            AtlantisLogger.debug("Deleted instance of {} {}", config.name(), name);
+                        if (this.moveToBin(config, f)) {
+                            AtlantisLogger.debug("Moved the stale copy {} of an instance of {} to the error bin", name, config.name());
                         } else {
-                            AtlantisLogger.error("Failed to delete instance of {} {}", config.name(), name);
+                            AtlantisLogger.error("Failed to move the stale copy {} of an instance of {} to the error bin", name, config.name());
                         }
                     }, delay.getAndAdd(Settings.get().getDataSaveDelay()));
                 } else if (f.isDirectory()) {
@@ -1114,27 +1174,23 @@ public class Flatfile implements Storage {
     }
 
     /**
-     * Checks if the cleanup can remove the file. It can if the file cannot be read, or if it holds an instance whose
-     * UUID is in memory under another file name.
+     * Checks if the cleanup can move the file to the error bin. It can if the file holds an instance whose UUID is in
+     * memory under another file name.
      *
      * @param config the config of the data
      * @param file the data file
      * @param <T> the configuration type
-     * @return {@code false} if the file reads and its instance is not in memory
+     * @return {@code false} if the file does not read, or if its instance is not in memory
      */
     private static <T extends Configuration> boolean isRemovable(Config<T> config, File file) {
-        Object read;
-        try (var reader = Files.newBufferedReader(file.toPath(), StandardCharsets.UTF_8)) {
-            read = config.gson().fromJson(reader, config.classes().getConfigurationClass());
+        T read;
+        try {
+            read = Flatfile.parse(config, file);
         } catch (Exception e) {
-            return true;
+            return false;
         }
 
-        if (!(read instanceof Data data) || data.uuid() == null) {
-            return true;
-        }
-
-        var loaded = config.uuidDataMap().get(data.uuid());
+        var loaded = config.uuidDataMap().get(((Data) read).uuid());
         return loaded != null && !config.filename((Data) loaded).equals(file.getName());
     }
 
@@ -1174,25 +1230,6 @@ public class Flatfile implements Storage {
                 AtlantisLogger.error("Failed to delete instance of {} {}", config.name(), file.getName());
             }
         }
-    }
-
-    /**
-     * Renames the file with the {@code .invalid} extension, so that reads skip it. It adds a number if the name is
-     * already used.
-     *
-     * @param config the config of the data
-     * @param file the file to mark
-     * @param <T> the configuration type
-     * @return {@code true} if the rename was successful
-     */
-    private <T extends Configuration> boolean markAsError(Config<T> config, File file) {
-        var i = 1;
-        var parent = file.getParentFile();
-        var dest = new File(parent, file.getName() + INVALID_EXT);
-        while (dest.exists()) {
-            dest = new File(parent, file.getName() + " (" + i++ + ")" + INVALID_EXT);
-        }
-        return file.renameTo(dest);
     }
 
     /**
