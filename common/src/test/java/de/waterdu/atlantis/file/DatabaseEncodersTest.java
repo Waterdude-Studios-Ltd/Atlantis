@@ -240,13 +240,4 @@ class DatabaseEncodersTest {
         assertThat(DatabaseEncoders.Defaults.varchar(30)).isEqualTo(DatabaseEncoders.Defaults.VARCHAR_USERNAME);
         assertThat(DatabaseEncoders.Defaults.varchar(65535)).isEqualTo(DatabaseEncoders.Defaults.VARCHAR_MAX);
     }
-
-    /**
-     * Checks the characters of each quote mark constant.
-     */
-    @Test
-    void quoteMarks() {
-        assertThat(List.of(DatabaseEncoders.QuoteMarks.NONE, DatabaseEncoders.QuoteMarks.SINGLE, DatabaseEncoders.QuoteMarks.DOUBLE, DatabaseEncoders.QuoteMarks.BACKTICK))
-                .containsExactly("", "'", "\"", "`");
-    }
 }

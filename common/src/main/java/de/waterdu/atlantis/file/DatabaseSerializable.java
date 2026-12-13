@@ -17,15 +17,6 @@ public @interface DatabaseSerializable {
     String type() default DatabaseEncoders.Defaults.JSON;
 
     /**
-     * Has no effect. Values are passed to the database as query parameters, so they need no quote marks.
-     *
-     * @deprecated values are no longer put in the query text
-     */
-    @Deprecated(forRemoval = true)
-    @SuppressWarnings("removal")
-    String quoteMark() default DatabaseEncoders.QuoteMarks.SINGLE;
-
-    /**
      * The name of an encoder in {@link DatabaseEncoders}. Case does not matter.
      * If no encoder has this name, the config does not register.
      */

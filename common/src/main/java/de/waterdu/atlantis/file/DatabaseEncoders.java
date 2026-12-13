@@ -114,25 +114,6 @@ public final class DatabaseEncoders {
         }
     }
 
-    /**
-     * Holds the marks that went around an encoded value in SQL queries. See
-     * {@link DatabaseSerializable#quoteMark()}.
-     *
-     * @deprecated values are no longer put in the query text, so the marks have no effect
-     */
-    @Deprecated(forRemoval = true)
-    public static class QuoteMarks {
-
-        public static final String NONE = "";
-        public static final String SINGLE = "'";
-        public static final String DOUBLE = "\"";
-        public static final String BACKTICK = "`";
-
-        private QuoteMarks() {
-            ExceptionUtils.throwCannotInstantiateClassException();
-        }
-    }
-
     private static final Map<String, Encoder<?>> ENCODERS = new HashMap<>();
     private static final Map<String, Decoder<?>> DECODERS = new HashMap<>();
 
