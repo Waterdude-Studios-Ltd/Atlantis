@@ -5,6 +5,7 @@ import de.waterdu.atlantis.file.AtlantisConfig;
 import de.waterdu.atlantis.file.AtlantisConfigProxy;
 import de.waterdu.atlantis.file.Config;
 import de.waterdu.atlantis.file.InMemoryConfigs;
+import de.waterdu.atlantis.file.Message;
 import de.waterdu.atlantis.file.auto.BasicConfiguration;
 import de.waterdu.atlantis.file.auto.BasicData;
 import de.waterdu.atlantis.file.auto.FileBackedObject;
@@ -25,14 +26,17 @@ import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.ui.editor.SettingsPage;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import de.waterdu.atlantis.util.text.Placeholder;
 import net.minecraft.SharedConstants;
 import net.minecraft.server.Bootstrap;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.lang.reflect.Modifier;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -40,6 +44,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
 
 /**
  * Lets the unit tests of a Tine build its pages and run its code without a server. Call {@link #bootstrap()} first, for
@@ -85,6 +90,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class TineTesting {
 
     private static final String POKEMON_ID = "atlantis_test_pokemon";
+    private static final Pattern OLD_PLACEHOLDER = Pattern.compile("%[a-z][a-z0-9_]*%|%(\\d+|[A-Za-z](?![A-Za-z0-9_]))");
     private static final Map<UUID, TestPlayer> PLAYERS = new ConcurrentHashMap<>();
     private static final TestPokemon POKEMON = new TestPokemon();
     private static final List<Config<?>> CONFIGS = new ArrayList<>();
@@ -295,6 +301,95 @@ public final class TineTesting {
     public static synchronized void clearConfigs() {
         CONFIGS.forEach(InMemoryConfigs::unregister);
         CONFIGS.clear();
+    }
+
+    /**
+     * Lists the placeholders of each text of an i18n class, such as {@code %player%}: the {@link String} and
+     * {@link Message} fields of a new instance, which Atlantis maps to messages. The text of a message includes its
+     * article and its plural. A test can check that each text has the names that its calls fill:
+     *
+     * <pre>{@code
+     * assertThat(TineTesting.placeholders(Messages.class).get("viewTeamTitle")).containsExactly("player", "venue");
+     * }</pre>
+     *
+     * @param langClass the i18n class, with a public constructor without parameters
+     * @return the names of the placeholders of each text, without the {@code %} characters, in the order of the text,
+     *     by field name. A text without placeholders has an empty set.
+     * @throws IllegalArgumentException if the class has no public constructor without parameters
+     */
+    public static Map<String, Set<String>> placeholders(Class<? extends Configuration> langClass) {
+        var placeholders = new LinkedHashMap<String, Set<String>>();
+        TineTesting.langTexts(langClass).forEach((field, text) -> placeholders.put(field, Placeholder.names(text)));
+        return placeholders;
+    }
+
+    /**
+     * Finds the placeholders of the old style in the texts of an i18n class: numbered ones such as {@code %1}, and a
+     * single letter after one {@code %}, such as {@code %p}. Placeholders have names now, such as {@code %player%}, and
+     * an old placeholder is not filled. A placeholder with a name of one letter between two {@code %} characters, such
+     * as {@code %x%}, is not old. A Tine test checks that there are none:
+     *
+     * <pre>{@code
+     * assertThat(TineTesting.oldPlaceholders(Messages.class)).isEmpty();
+     * }</pre>
+     *
+     * @param langClass the i18n class, with a public constructor without parameters
+     * @return the old placeholders of each text that has one, in the order of the text, by field name
+     * @throws IllegalArgumentException if the class has no public constructor without parameters
+     */
+    public static Map<String, List<String>> oldPlaceholders(Class<? extends Configuration> langClass) {
+        var old = new LinkedHashMap<String, List<String>>();
+        TineTesting.langTexts(langClass).forEach((field, text) -> {
+            var found = new ArrayList<String>();
+            var matcher = OLD_PLACEHOLDER.matcher(text);
+            while (matcher.find()) {
+                if (matcher.group(1) != null) {
+                    found.add(matcher.group());
+                }
+            }
+
+            if (!found.isEmpty()) {
+                old.put(field, found);
+            }
+        });
+        return old;
+    }
+
+    /**
+     * Gets the texts of a new instance of an i18n class: its {@link String} and {@link Message} fields that are not
+     * static, as Atlantis maps them.
+     *
+     * @param langClass the i18n class
+     * @return the text of each field, by field name, in the order of the fields
+     * @throws IllegalArgumentException if the class has no public constructor without parameters
+     */
+    private static Map<String, String> langTexts(Class<? extends Configuration> langClass) {
+        Configuration instance;
+        try {
+            instance = langClass.getConstructor().newInstance();
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalArgumentException(langClass.getName() + " needs a public constructor without parameters", e);
+        }
+
+        var texts = new LinkedHashMap<String, String>();
+        for (var field : langClass.getDeclaredFields()) {
+            if (Modifier.isStatic(field.getModifiers()) || (field.getType() != String.class && field.getType() != Message.class) || !field.trySetAccessible()) {
+                continue;
+            }
+
+            try {
+                var value = field.get(instance);
+                if (value instanceof String string) {
+                    texts.put(field.getName(), string);
+                } else if (value instanceof Message message) {
+                    texts.put(field.getName(), message.get(true, true).get());
+                }
+            } catch (IllegalAccessException e) {
+                throw new IllegalStateException("Could not read " + langClass.getName() + "." + field.getName(), e);
+            }
+        }
+
+        return texts;
     }
 
     /**
