@@ -88,7 +88,9 @@ import java.util.regex.Pattern;
  *
  * <p>The tests run without the mixins of Atlantis, so the methods that Atlantis adds to Minecraft classes, such as
  * {@code player.audience()}, do not exist there. A test that needs a player object, a level or a battle belongs in a
- * test on a server.
+ * test on a server. There is no {@code ServerPlayer} in a unit test, so a page takes each player that it shows or
+ * changes as a {@link PlayerReference}, as {@link Page} gives the viewer: then it builds here for a test player,
+ * who is not online.
  */
 public final class TineTesting {
 

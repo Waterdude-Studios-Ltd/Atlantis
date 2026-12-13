@@ -67,6 +67,21 @@ class TineTestingAtlantisDataTest {
     }
 
     /**
+     * Checks that a page that takes the player it is about as a {@link PlayerReference} builds for a test player, who is
+     * not online: it shows the name, the head and the online state of the player.
+     */
+    @Test
+    void aPageAboutAPlayerTakesAPlayerReference() {
+        var target = TineTesting.player();
+        var page = new BadgesPage(target);
+        var buttons = TineTesting.buttons(page, TineTesting.operator());
+
+        assertThat(TextUtils.plain(page.options(target).title())).isEqualTo("Badges of " + target.name());
+        assertThat(TextUtils.plain(buttons.getFirst().name())).isEqualTo(target.name() + " (offline)");
+        TineTestingAtlantisDataTest.assertHeadOf(buttons.getFirst().item(), target);
+    }
+
+    /**
      * Checks that {@link TineTesting#clearConfigs()} gives Atlantis back the configs that it had before
      * {@link TineTesting#configs(Class[])} replaced them, and makes Atlantis not ready again, so that the settings of
      * Atlantis give their defaults in the next test.
@@ -126,6 +141,35 @@ class TineTestingAtlantisDataTest {
     public static final class HeadSettings implements Configuration {
 
         private int rows = 3;
+    }
+
+    /**
+     * A page about another player, such as a page that gives the player badges. It takes the player as a
+     * {@link PlayerReference}, so it needs no online player to build.
+     */
+    private static final class BadgesPage implements Page {
+
+        private final PlayerReference target;
+
+        /**
+         * Creates the page.
+         *
+         * @param target the player whose badges the page shows
+         */
+        private BadgesPage(PlayerReference target) {
+            this.target = target;
+        }
+
+        @Override
+        public PageOptions options(PlayerReference player) {
+            return PageOptions.builder().title("Badges of " + this.target.name()).rows(1).build();
+        }
+
+        @Override
+        public void addButtons(PlayerReference player, ButtonCollector buttons) {
+            var state = this.target.entityDirect() == null ? " (offline)" : "";
+            buttons.collect(Button.builder().name(this.target.name() + state).item(this.target.skull()).index(4));
+        }
     }
 
     /**
