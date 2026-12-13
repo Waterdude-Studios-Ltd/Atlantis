@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.util.server.command;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
@@ -377,9 +378,28 @@ public abstract class TineCommand {
             this.reply(context, this.helpHeader(label));
             var usages = new CommandDispatcher<CommandSourceStack>().getSmartUsage(root, context.getSource());
             for (var entry : usages.entrySet()) {
-                this.reply(context, this.helpLine(label, TextUtils.escape(entry.getValue()), this.helpDescription(entry.getKey().getName())));
+                var usage = TineCommand.usage(entry.getValue(), root.getCommand() != null);
+                this.reply(context, this.helpLine(label, TextUtils.escape(usage), this.helpDescription(entry.getKey().getName())));
             }
         }));
+    }
+
+    /**
+     * Gives the usage of a sub-command for the help. When the root itself runs a command, Brigadier marks each
+     * sub-command as optional with brackets around it, as {@code [help]}. In a list of sub-commands, each one is what
+     * the sender types, so the help shows {@code help}.
+     *
+     * @param usage the usage that Brigadier gives for the sub-command
+     * @param rootRuns {@code true} if the root runs a command
+     * @return the usage without the brackets around it
+     */
+    @VisibleForTesting
+    static String usage(String usage, boolean rootRuns) {
+        if (rootRuns && usage.length() >= 2 && usage.startsWith("[") && usage.endsWith("]")) {
+            return usage.substring(1, usage.length() - 1);
+        }
+
+        return usage;
     }
 
     /**

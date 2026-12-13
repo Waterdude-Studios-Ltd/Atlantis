@@ -173,6 +173,35 @@ class TineCommandTest {
     }
 
     /**
+     * Checks that the default help of a command whose root runs a command shows each sub-command as the sender types
+     * it: without the brackets that Brigadier puts around a sub-command of an executable root, and without a back
+     * slash.
+     *
+     * @throws CommandSyntaxException if the command fails
+     */
+    @Test
+    void theHelpOfARootThatRunsShowsTheSubCommandsWithoutBrackets() throws CommandSyntaxException {
+        var command = new TestCommand(new ArrayList<>()) {
+
+            @Override
+            protected void build(LiteralArgumentBuilder<CommandSourceStack> root) {
+                super.build(root);
+                root.executes(context -> 1);
+            }
+        };
+        var dispatcher = TineCommandTest.registered(command);
+        var messages = new ArrayList<String>();
+
+        dispatcher.execute(command.name() + " help", TineCommandTest.source(0, messages));
+
+        assertThat(messages).contains("/" + command.name() + " help", "/" + command.name() + " info");
+        assertThat(messages).noneMatch(line -> line.contains("[") || line.contains("\\"));
+        assertThat(TineCommand.usage("[help]", true)).isEqualTo("help");
+        assertThat(TineCommand.usage("[leader add <gym>]", true)).isEqualTo("leader add <gym>");
+        assertThat(TineCommand.usage("leader [<page>]", false)).isEqualTo("leader [<page>]");
+    }
+
+    /**
      * Checks that a group builds its sub-commands with the helpers of the root command: its node is hidden from a
      * sender without the permission, the node is in the permissions of the root, and the message for the console is
      * the one of the root.
