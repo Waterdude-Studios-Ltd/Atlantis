@@ -195,7 +195,7 @@ public record Click(
      * Keeps the current page positions and update task states. See {@link AtlantisUI#update}.
      */
     public void updatePage(Page page) {
-        AtlantisUI.open(this.player.entityDirect(), page, null, false, true);
+        AtlantisUI.open(this.player.entity(), page, null, false, true);
     }
 
     /**
@@ -203,7 +203,7 @@ public record Click(
      * the meantime stays open.
      */
     public void closePage() {
-        AtlantisUI.close(this.player.entityDirect(), this.buttons);
+        AtlantisUI.close(this.player.entity(), this.buttons);
     }
 
     /**
@@ -332,7 +332,7 @@ public record Click(
      * @return the server player who clicked
      */
     public ServerPlayer entity() {
-        return this.player.entityDirect();
+        return this.player.entity();
     }
 
     /**

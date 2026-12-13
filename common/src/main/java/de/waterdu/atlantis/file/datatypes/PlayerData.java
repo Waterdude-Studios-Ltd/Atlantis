@@ -5,7 +5,6 @@ import de.waterdu.atlantis.util.java.interfaces.UniquelyNamed;
 import net.minecraft.server.level.ServerPlayer;
 
 import org.jspecify.annotations.Nullable;
-import java.util.Optional;
 
 /**
  * Marks data that belongs to one player. The UUID of the instance is the UUID of the player.
@@ -30,15 +29,7 @@ public interface PlayerData extends NamedData, UniquelyNamed {
     /**
      * @return the player, or {@code null} if the player is not online
      */
-    @Nullable
-    default ServerPlayer entity() {
-        return this.safeEntity().orElse(null);
-    }
-
-    /**
-     * @return the player, or an empty optional if the player is not online
-     */
-    default Optional<ServerPlayer> safeEntity() {
+    default @Nullable ServerPlayer entity() {
         return this.reference().entity();
     }
 

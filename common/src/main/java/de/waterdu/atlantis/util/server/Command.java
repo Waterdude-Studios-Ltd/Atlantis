@@ -119,7 +119,11 @@ public record Command(String value) {
          * Fills {@code %player%} with the name of the player. Does nothing when the player is not found.
          */
         public CommandContext player(Object player) {
-            PlayerReference.getSafely(player).ifPresent(reference -> this.player = reference.name());
+            var reference = PlayerReference.find(player);
+            if (reference != null) {
+                this.player = reference.name();
+            }
+
             return this;
         }
 
@@ -183,7 +187,11 @@ public record Command(String value) {
          * @return this context
          */
         public CommandContext extraPlayer(Placeholder placeholder, Object player) {
-            PlayerReference.getSafely(player).ifPresent(reference -> this.placeholders.put(placeholder.name(), reference.name()));
+            var reference = PlayerReference.find(player);
+            if (reference != null) {
+                this.placeholders.put(placeholder.name(), reference.name());
+            }
+
             return this;
         }
 

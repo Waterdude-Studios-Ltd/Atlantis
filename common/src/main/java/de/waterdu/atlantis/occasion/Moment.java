@@ -135,7 +135,7 @@ public class Moment extends EventHandler<Moment> {
      * @param reference the member
      */
     public void rejoin(PlayerReference reference) {
-        var entity = reference.entity().orElse(null);
+        var entity = reference.entity();
         if (entity == null) {
             return;
         }
@@ -215,7 +215,12 @@ public class Moment extends EventHandler<Moment> {
     public void updateBossBar(Consumer<ServerBossEvent> consumer) {
         if (this.header.get() == null) {
             this.header.set(new ServerBossEvent(Component.literal(""), BossEvent.BossBarColor.WHITE, BossEvent.BossBarOverlay.PROGRESS));
-            this.occasion().forEachMember(player -> player.entity().ifPresent(entity -> this.header.get().addPlayer(entity)));
+            this.occasion().forEachMember(player -> {
+                var entity = player.entity();
+                if (entity != null) {
+                    this.header.get().addPlayer(entity);
+                }
+            });
         }
 
         consumer.accept(this.header.get());
@@ -227,7 +232,11 @@ public class Moment extends EventHandler<Moment> {
     public void updateIndividualBossBar(PlayerReference reference, Consumer<ServerBossEvent> consumer) {
         consumer.accept(this.individualHeaders.computeIfAbsent(reference, key -> {
             var event = new ServerBossEvent(Component.literal(""), BossEvent.BossBarColor.WHITE, BossEvent.BossBarOverlay.PROGRESS);
-            reference.entity().ifPresent(event::addPlayer);
+            var entity = reference.entity();
+            if (entity != null) {
+                event.addPlayer(entity);
+            }
+
             return event;
         }));
     }

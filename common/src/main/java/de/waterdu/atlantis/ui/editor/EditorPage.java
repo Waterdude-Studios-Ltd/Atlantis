@@ -231,7 +231,7 @@ public abstract class EditorPage implements Page {
      * @param player the player
      */
     private void keep(PlayerReference player) {
-        var entity = player.entityDirect();
+        var entity = player.entity();
         if (entity == null) {
             return;
         }
@@ -307,7 +307,7 @@ public abstract class EditorPage implements Page {
      * @param reopen {@code true} to open the page again after the answer
      */
     private void ask(PlayerReference player, ChatPrompt prompt, Consumer<String> onAnswer, boolean reopen) {
-        var entity = player.entityDirect();
+        var entity = player.entity();
         if (entity == null) {
             return;
         }

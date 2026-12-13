@@ -398,7 +398,7 @@ public final class AtlantisUI {
      * @return whether this action was successful
      */
     public static boolean update(PlayerReference player, @Nullable Page page) {
-        return AtlantisUI.open(player.entityDirect(), page, null, false, true);
+        return AtlantisUI.open(player.entity(), page, null, false, true);
     }
 
     /**
@@ -432,7 +432,7 @@ public final class AtlantisUI {
      * @return {@code true} if the open menu of the player shows the page now, so that the new contents are built
      */
     public static boolean refresh(PlayerReference player, Page page) {
-        return AtlantisUI.refresh(player.entityDirect(), page);
+        return AtlantisUI.refresh(player.entity(), page);
     }
 
     /**
@@ -545,7 +545,7 @@ public final class AtlantisUI {
             @Nullable Buttons buttons,
             boolean waitForScreen
     ) {
-        return AtlantisUI.open(player.entityDirect(), page, buttons, waitForScreen);
+        return AtlantisUI.open(player.entity(), page, buttons, waitForScreen);
     }
 
     /**
@@ -720,7 +720,7 @@ public final class AtlantisUI {
     @ApiStatus.Internal
     public static void openWaitingPages() {
         for (var entry : AtlantisUI.FUTURE_OPEN.entrySet()) {
-            var player = PlayerReference.get(entry.getKey()).entityDirect();
+            var player = PlayerReference.get(entry.getKey()).entity();
             if (player != null && !Mods.modLoader().isFakePlayer(player) && player.containerMenu == player.inventoryMenu) {
                 AtlantisUI.openWaiting(player, entry.getValue());
             }
@@ -835,7 +835,7 @@ public final class AtlantisUI {
      * @return whether this action was successful
      */
     public static boolean close(PlayerReference player) {
-        return AtlantisUI.close(player.entityDirect());
+        return AtlantisUI.close(player.entity());
     }
 
     /**
@@ -886,7 +886,7 @@ public final class AtlantisUI {
      * @return whether this action succeeded
      */
     public static boolean nextPage(PlayerReference player, boolean looped) {
-        return AtlantisUI.nextPage(player.entityDirect(), 0, looped);
+        return AtlantisUI.nextPage(player.entity(), 0, looped);
     }
 
     /**
@@ -908,7 +908,7 @@ public final class AtlantisUI {
      * @return whether this action succeeded
      */
     public static boolean prevPage(PlayerReference player, boolean looped) {
-        return AtlantisUI.prevPage(player.entityDirect(), 0, looped);
+        return AtlantisUI.prevPage(player.entity(), 0, looped);
     }
 
     /**
@@ -975,7 +975,7 @@ public final class AtlantisUI {
      * @return whether this action succeeded
      */
     public static boolean nextPage(PlayerReference player, int groupId, boolean looped) {
-        return AtlantisUI.nextPage(player.entityDirect(), groupId, looped);
+        return AtlantisUI.nextPage(player.entity(), groupId, looped);
     }
 
     /**
@@ -999,7 +999,7 @@ public final class AtlantisUI {
      * @return whether this action succeeded
      */
     public static boolean prevPage(PlayerReference player, int groupId, boolean looped) {
-        return AtlantisUI.prevPage(player.entityDirect(), groupId, looped);
+        return AtlantisUI.prevPage(player.entity(), groupId, looped);
     }
 
     /**
@@ -1024,7 +1024,7 @@ public final class AtlantisUI {
      * @return whether this action succeeded
      */
     public static boolean changePage(PlayerReference player, int groupId, int change, boolean looped) {
-        return AtlantisUI.changePage(player.entityDirect(), groupId, change, looped);
+        return AtlantisUI.changePage(player.entity(), groupId, change, looped);
     }
 
     /**
@@ -1069,7 +1069,7 @@ public final class AtlantisUI {
      * @return whether this action succeeded
      */
     public static boolean setPage(PlayerReference player, int pageId) {
-        return AtlantisUI.setPage(player.entityDirect(), 0, pageId);
+        return AtlantisUI.setPage(player.entity(), 0, pageId);
     }
 
     /**
@@ -1092,7 +1092,7 @@ public final class AtlantisUI {
      * @return whether this action succeeded
      */
     public static boolean setPage(PlayerReference player, int groupId, int pageId) {
-        return AtlantisUI.setPage(player.entityDirect(), groupId, pageId);
+        return AtlantisUI.setPage(player.entity(), groupId, pageId);
     }
 
     /**
@@ -1158,7 +1158,7 @@ public final class AtlantisUI {
      * @return {@code true} if the player has an Atlantis page open
      */
     public static <T> boolean setTitle(PlayerReference player, T title) {
-        return AtlantisUI.setTitle(player.entityDirect(), title);
+        return AtlantisUI.setTitle(player.entity(), title);
     }
 
     /**
@@ -1190,7 +1190,7 @@ public final class AtlantisUI {
      * @return whether a next page exists
      */
     public static boolean hasNextPage(PlayerReference player, int groupId) {
-        return AtlantisUI.hasNextPage(player.entityDirect(), groupId);
+        return AtlantisUI.hasNextPage(player.entity(), groupId);
     }
 
     /**
@@ -1219,7 +1219,7 @@ public final class AtlantisUI {
      * @return whether a previous page exists
      */
     public static boolean hasPrevPage(PlayerReference player, int groupId) {
-        return AtlantisUI.hasPrevPage(player.entityDirect(), groupId);
+        return AtlantisUI.hasPrevPage(player.entity(), groupId);
     }
 
     /**
@@ -1245,7 +1245,7 @@ public final class AtlantisUI {
      * @return their current page
      */
     public static int currentPage(PlayerReference player, int groupId) {
-        return AtlantisUI.currentPage(player.entityDirect(), groupId);
+        return AtlantisUI.currentPage(player.entity(), groupId);
     }
 
     /**
@@ -1270,7 +1270,7 @@ public final class AtlantisUI {
      * @return current AtlantisUI container
      */
     public static @Nullable AtlantisContainerMenuInternal currentContainer(PlayerReference player) {
-        return AtlantisUI.currentContainer(player.entityDirect());
+        return AtlantisUI.currentContainer(player.entity());
     }
 
     /**
@@ -1294,7 +1294,7 @@ public final class AtlantisUI {
      * @param value the value to set the property to
      */
     public static void setProperty(PlayerReference player, int element, int value) {
-        AtlantisUI.setProperty(player.entityDirect(), element, value);
+        AtlantisUI.setProperty(player.entity(), element, value);
     }
 
     /**

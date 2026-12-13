@@ -515,7 +515,7 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
      * @param onDone runs on the server thread when the update ends, also if nothing is sent
      */
     void sendUpdate(PlayerReference player, Runnable onDone) {
-        var entity = player.entityDirect();
+        var entity = player.entity();
         if (entity == null) {
             onDone.run();
             return;

@@ -203,7 +203,10 @@ public class CobblemonProxy implements PokemonDelegate {
     public void setChosenStarter(PlayerReference player, boolean chosen) {
         var data = Cobblemon.INSTANCE.getPlayerDataManager().getGenericData(player.uuid());
         data.setStarterSelected(chosen);
-        player.entity().ifPresent(entity -> CobblemonNetwork.INSTANCE.sendPacket(entity, new SetClientPlayerDataPacket(PlayerInstancedDataStoreTypes.INSTANCE.getGENERAL(), data.toClientData(), false)));
+        var entity = player.entity();
+        if (entity != null) {
+            CobblemonNetwork.INSTANCE.sendPacket(entity, new SetClientPlayerDataPacket(PlayerInstancedDataStoreTypes.INSTANCE.getGENERAL(), data.toClientData(), false));
+        }
     }
 
     /**

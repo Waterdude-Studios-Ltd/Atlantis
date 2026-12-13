@@ -26,7 +26,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -159,28 +158,29 @@ public class Occasion extends EventHandler<Occasion> {
     }
 
     /**
-     * @param members any objects that {@link PlayerReference#getSafely(Object)} accepts. Other objects are ignored.
+     * @param members any objects that {@link PlayerReference#find(Object)} accepts. Other objects are ignored.
      * @return the number of players that were not members before
      */
     public int addMembers(Object... members) {
         var added = new AtomicInteger(0);
         for (var member : members) {
-            PlayerReference.getSafely(member).ifPresent(reference -> {
-                if (!this.memberSet.contains(reference)) {
-                    this.members.add(reference);
-                    this.memberSet.add(reference);
-                    OccasionManager.addPlayer(reference, this);
-                    this.onPlayerAdded.get().accept(reference, this);
-                    this.onPlayerChanged.get().accept(reference, this);
-                    var moment = this.currentMoment();
-                    if (moment != null) {
-                        moment.onPlayerAdded.get().accept(reference, moment);
-                        moment.onPlayerChanged.get().accept(reference, moment);
-                    }
+            var reference = PlayerReference.find(member);
+            if (reference == null || this.memberSet.contains(reference)) {
+                continue;
+            }
 
-                    added.getAndIncrement();
-                }
-            });
+            this.members.add(reference);
+            this.memberSet.add(reference);
+            OccasionManager.addPlayer(reference, this);
+            this.onPlayerAdded.get().accept(reference, this);
+            this.onPlayerChanged.get().accept(reference, this);
+            var moment = this.currentMoment();
+            if (moment != null) {
+                moment.onPlayerAdded.get().accept(reference, moment);
+                moment.onPlayerChanged.get().accept(reference, moment);
+            }
+
+            added.getAndIncrement();
         }
         return added.get();
     }
@@ -199,11 +199,12 @@ public class Occasion extends EventHandler<Occasion> {
     /**
      * Checks if the player is a member of this occasion.
      *
-     * @param reference any object that {@link PlayerReference#getSafely(Object)} accepts
+     * @param reference any object that {@link PlayerReference#find(Object)} accepts
      * @return {@code true} if the player is a member. {@code false} if the object is not a valid player reference.
      */
     public boolean isMember(Object reference) {
-        return PlayerReference.getSafely(reference).map(this.memberSet::contains).orElse(false);
+        var player = PlayerReference.find(reference);
+        return player != null && this.memberSet.contains(player);
     }
 
     /**
@@ -256,8 +257,8 @@ public class Occasion extends EventHandler<Occasion> {
     public void forEachMember(Consumer<ServerPlayer> forEach, @Nullable Consumer<PlayerReference> orElse) {
         for (var reference : this.members) {
             var player = reference.entity();
-            if (player.isPresent()) {
-                forEach.accept(player.get());
+            if (player != null) {
+                forEach.accept(player);
             } else if (orElse != null) {
                 orElse.accept(reference);
             }
@@ -418,13 +419,13 @@ public class Occasion extends EventHandler<Occasion> {
      */
     public boolean removeMember(Object reference) {
         var moment = this.currentMoment();
-        return PlayerReference.getSafely(reference).map(player -> {
-            var changed = this.members.remove(player);
-            if (changed) {
-                this.removePlayer(moment, player);
-            }
-            return changed;
-        }).orElse(false);
+        var player = PlayerReference.find(reference);
+        if (player == null || !this.members.remove(player)) {
+            return false;
+        }
+
+        this.removePlayer(moment, player);
+        return true;
     }
 
     /**
@@ -452,7 +453,7 @@ public class Occasion extends EventHandler<Occasion> {
         this.logouts.remove(player);
         OccasionManager.removePlayer(player, this);
         var recovery = this.recoveryPosition(player);
-        if (player.entity().isPresent()) {
+        if (player.entity() != null) {
             OccasionRecovery.restore(player, -1, recovery);
         } else {
             OccasionRecovery.add(player, -1, recovery);

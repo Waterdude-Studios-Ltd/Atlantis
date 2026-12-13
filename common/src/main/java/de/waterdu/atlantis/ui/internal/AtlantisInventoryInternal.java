@@ -515,7 +515,7 @@ public class AtlantisInventoryInternal extends SimpleContainer {
     public MutableComponent displayName() {
         var title = this.title();
         if (Settings.get().isUsePlaceholdersInPages()) {
-            title = AtlantisPlaceholderProxy.replace(this.reference.entityDirect(), title);
+            title = AtlantisPlaceholderProxy.replace(this.reference.entity(), title);
         }
         return title.compile();
     }

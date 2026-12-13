@@ -255,7 +255,12 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     default void onPlayerLogin(ServerPlayer player) {
         ServerSession.login(player.getUUID());
         UUIDNameCache.add(player);
-        PlayerReference.getSafely(player).ifPresent(reference -> reference.reset(player));
+
+        var reference = PlayerReference.find(player);
+        if (reference != null) {
+            reference.reset(player);
+        }
+
         AtlantisConfig.onPlayerJoin(player);
         NetworkUtils.addAddress(player);
         AtlantisCommand.login(player);
@@ -269,7 +274,10 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
      * @param player the player entity after the respawn
      */
     default void onPlayerRespawn(ServerPlayer player) {
-        PlayerReference.getSafely(player).ifPresent(reference -> reference.reset(player));
+        var reference = PlayerReference.find(player);
+        if (reference != null) {
+            reference.reset(player);
+        }
     }
 
     /**
@@ -278,7 +286,10 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
      * @param player the player entity after the dimension change
      */
     default void onPlayerChangeDimension(ServerPlayer player) {
-        PlayerReference.getSafely(player).ifPresent(reference -> reference.reset(player));
+        var reference = PlayerReference.find(player);
+        if (reference != null) {
+            reference.reset(player);
+        }
     }
 
     /**
@@ -296,7 +307,12 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         }
 
         AtlantisConfig.onPlayerLeave(player);
-        PlayerReference.getSafely(player).ifPresent(PlayerReference::reset);
+
+        var reference = PlayerReference.find(player);
+        if (reference != null) {
+            reference.reset();
+        }
+
         RuntimeDimensionTypes.onPlayerLogout(player);
         this.event(UEvent.LOG_OUT).emit(new PlayerEventPayload.LogOut(player));
     }

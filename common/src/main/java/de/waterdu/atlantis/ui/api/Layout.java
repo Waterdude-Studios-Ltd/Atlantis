@@ -466,7 +466,10 @@ public class Layout<P extends Page> {
      * @param values the value of each placeholder in the title, names and lore, such as {@code %player%}
      */
     public void openSimplePage(Object playerLike, Placeholder.Value... values) {
-        PlayerReference.getSafely(playerLike).ifPresent(reference -> reference.open(this.makeSimplePage(values)));
+        var reference = PlayerReference.find(playerLike);
+        if (reference != null) {
+            reference.open(this.makeSimplePage(values));
+        }
     }
 
     /**

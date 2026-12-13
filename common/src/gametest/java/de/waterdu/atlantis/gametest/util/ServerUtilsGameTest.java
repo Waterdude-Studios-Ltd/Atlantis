@@ -24,10 +24,8 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 
-import java.net.SocketAddress;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -338,8 +336,8 @@ public final class ServerUtilsGameTest {
         helper.assertTrue(PlayerReference.get(player.getUUID()) == reference, "get(uuid) returned a different reference");
         helper.assertValueEqual(reference.uuid(), player.getUUID(), "uuid");
         helper.assertTrue(reference.is(player), "is(player)");
-        helper.assertTrue(reference.entityDirect() == player, "entityDirect()");
-        helper.assertTrue(PlayerReference.getSafely(null).isEmpty(), "getSafely(null)");
+        helper.assertTrue(reference.entity() == player, "entity()");
+        helper.assertTrue(PlayerReference.find(null) == null, "find(null)");
         helper.succeed();
     }
 
@@ -356,9 +354,9 @@ public final class ServerUtilsGameTest {
         reference.reset();
         var resolved = new AtomicReference<ServerPlayer>();
 
-        Concurrency.async(() -> resolved.set(reference.entityDirect()));
+        Concurrency.async(() -> resolved.set(reference.entity()));
 
-        helper.succeedWhen(() -> helper.assertTrue(resolved.get() == player, "entityDirect() off-thread"));
+        helper.succeedWhen(() -> helper.assertTrue(resolved.get() == player, "entity() off-thread"));
     }
 
     /**
@@ -425,14 +423,14 @@ public final class ServerUtilsGameTest {
     public static void playerReferenceForgetsTheEntityAfterLogout(GameTestHelper helper) {
         var player = GameTestPlayers.mock(helper);
         var reference = PlayerReference.get(player);
-        helper.assertTrue(reference.entityDirect() == player, "entityDirect() before logout");
+        helper.assertTrue(reference.entity() == player, "entity() before logout");
 
         player.connection.disconnect(Component.literal("GameTest"));
 
         helper.assertTrue(helper.getLevel().getServer().getPlayerList().getPlayer(player.getUUID()) == null, "player is still listed");
         helper.assertTrue(PlayerReference.get(player.getUUID()) == reference, "reference was not kept");
-        helper.assertTrue(reference.entityDirect() == null, "entityDirect() returned the logged out player");
-        helper.assertTrue(reference.entity().isEmpty(), "entity() is present after logout");
+        helper.assertTrue(reference.entity() == null, "entity() returned the logged out player");
+        helper.assertTrue(reference.entity() == null, "entity() is present after logout");
         helper.assertFalse(reference.permission(USER_NODE, PermissionDefault.ALL), "permission after logout");
         reference.send("after logout");
         helper.succeed();
@@ -534,14 +532,14 @@ public final class ServerUtilsGameTest {
         var player = GameTestPlayers.mock(helper);
         var reference = PlayerReference.get(player);
 
-        Optional<SocketAddress> address = reference.address();
+        var address = reference.address();
         var ip = reference.ip();
 
-        helper.assertTrue(address.isPresent(), "address was not recorded");
-        helper.assertTrue(ip.isPresent(), "ip was not recorded");
-        helper.assertTrue(java.util.Objects.equals(ip.get(), NetworkUtils.addressToIP(address.get())), "ip was " + ip.get());
-        helper.assertTrue(NetworkUtils.player(address.get()).contains(reference), "player(address)");
-        helper.assertTrue(NetworkUtils.player(ip.get()).contains(reference), "player(ip)");
+        helper.assertTrue(address != null, "address was not recorded");
+        helper.assertTrue(ip != null, "ip was not recorded");
+        helper.assertTrue(java.util.Objects.equals(ip, NetworkUtils.addressToIP(address)), "ip was " + ip);
+        helper.assertTrue(NetworkUtils.player(address).contains(reference), "player(address)");
+        helper.assertTrue(NetworkUtils.player(ip).contains(reference), "player(ip)");
 
         NetworkUtils.addAddress(player);
         helper.assertValueEqual(reference.ip(), ip, "ip after adding again");

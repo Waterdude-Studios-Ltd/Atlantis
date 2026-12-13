@@ -241,7 +241,8 @@ public class LevelPosition {
      *     level is not loaded
      */
     public boolean tryTeleport(PlayerReference reference) {
-        return reference != null && reference.entity().map(entity -> this.position.tryTeleport(entity, this.level.get(), false)).orElse(false);
+        var entity = reference == null ? null : reference.entity();
+        return entity != null && this.position.tryTeleport(entity, this.level.get(), false);
     }
 
     /**

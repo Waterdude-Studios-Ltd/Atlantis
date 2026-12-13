@@ -151,7 +151,7 @@ public final class LocationPage extends EditorPage {
      * @param center {@code true} to snap the location to the center of the block
      */
     private void set(PlayerReference player, boolean center) {
-        var entity = player.entityDirect();
+        var entity = player.entity();
         if (entity == null) {
             return;
         }
@@ -167,7 +167,7 @@ public final class LocationPage extends EditorPage {
      * @param player the player
      */
     private void teleport(PlayerReference player) {
-        var entity = player.entityDirect();
+        var entity = player.entity();
         var value = this.binding.get();
         if (entity == null || value == null) {
             return;

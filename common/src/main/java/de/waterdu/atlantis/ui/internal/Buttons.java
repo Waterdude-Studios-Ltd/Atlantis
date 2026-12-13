@@ -724,23 +724,26 @@ public class Buttons {
                 return;
             }
 
-            player.entity().ifPresent(entity -> {
-                var i = 0;
-                for (var stack : entity.getInventory().items) {
-                    int trueIndex = i < 9 ? i + 27 : i - 9;
-                    if (!stack.isEmpty()) {
-                        this.inventory[trueIndex] = Button.builder()
-                                .item(stack.copy())
-                                .index(trueIndex)
-                                .page(-1)
-                                .stackOverride()
-                                .lowPriority()
-                                .build();
-                    }
+            var entity = player.entity();
+            if (entity == null) {
+                return;
+            }
 
-                    i++;
+            var i = 0;
+            for (var stack : entity.getInventory().items) {
+                int trueIndex = i < 9 ? i + 27 : i - 9;
+                if (!stack.isEmpty()) {
+                    this.inventory[trueIndex] = Button.builder()
+                            .item(stack.copy())
+                            .index(trueIndex)
+                            .page(-1)
+                            .stackOverride()
+                            .lowPriority()
+                            .build();
                 }
-            });
+
+                i++;
+            }
         }
 
         /**

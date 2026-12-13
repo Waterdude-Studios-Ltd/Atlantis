@@ -171,7 +171,7 @@ public final class Permissions {
      *     player of {@code TineTesting}.
      */
     public static boolean check(PlayerReference player, String node, PermissionDefault fallback) {
-        var entity = player.entityDirect();
+        var entity = player.entity();
         if (entity == null) {
             return Mods.modLoader().checkPermissionWithoutPlayer(player.uuid(), node, fallback);
         }

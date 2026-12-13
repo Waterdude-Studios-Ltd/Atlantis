@@ -94,7 +94,7 @@ public final class ItemPage extends EditorPage {
                 .index(navigation.action(1))
                 .sync()
                 .onClick(click -> {
-                    var entity = click.player().entityDirect();
+                    var entity = click.player().entity();
                     if (entity == null) {
                         return;
                     }
