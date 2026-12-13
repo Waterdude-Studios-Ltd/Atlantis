@@ -824,8 +824,10 @@ Mods.pokemon().startTrainerBattle(player, chosenTeam, trainer, new TrainerSettin
   Mods.pokemon().startPlayerBattle(challenger, team, leader, leaderTeam, settings);
   ```
 - **Futures.** A battle start returns `CompletableFuture<@Nullable UBattle<?>>`. It completes with `null` when the
-  battle does not start, for example because a player is in a battle, a clause fails or a listener cancels it. On
-  Pixelmon with a team selection screen, it completes after the selection.
+  battle does not start, for example because a player is in a battle, a clause fails or a listener cancels it. Start
+  battles on the server thread: then the future is complete when the call returns, on both mods (from Atlantis
+  9.4.0). On Pixelmon with a team selection screen, it completes after the selection, so a player can log out before
+  it completes. Check `hasDisconnected()` in the callback.
 - **Know your battles.** Do not put NBT markers on entities to find your battles later. Keep a map in memory: put the
   challenger in a pending map before the start, move it to an active map with the key `battle.id()` in
   `POKEMON_BATTLE_START_POST`, and remove it in `POKEMON_BATTLE_END`. See AquaGyms' `GymBattles`.

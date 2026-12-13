@@ -991,8 +991,13 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
     }
 
     /**
-     * Creates a battle builder that starts in sync and applies the settings. These are the full heal, team preview,
-     * format, level cap, turn time, gimmick, experience and battle clauses.
+     * Creates a battle builder that applies the settings. These are the full heal, team preview, format, level cap,
+     * turn time, gimmick, experience and battle clauses.
+     *
+     * <p>On the server thread, the battle starts in the call of {@code start()}, as on Cobblemon. Pixelmon's
+     * {@code startSync()} goes through {@code MinecraftServer.execute}, which runs at once on the server thread, but
+     * queues the start for a later task when the caller is itself a queued task, such as a click handler. So the
+     * builder uses {@code startSync()} only on other threads.
      *
      * @param settings the battle settings
      * @return the battle builder, without participants
@@ -1000,7 +1005,6 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
     private BattleBuilder battleBuilder(BattleSettings settings) {
         var builder = BattleBuilder.builder()
                 .registryAccess(ServerUtils.registryAccess())
-                .startSync()
                 .set(ContextKeys.FULL_HEAL, settings.fullHeal())
                 .set(ContextKeys.TEAM_PREVIEW, settings.teamPreview())
                 .setBattleType(switch (settings.format()) {
@@ -1008,6 +1012,11 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
                     case DOUBLES -> BattleType.DOUBLE;
                     case TRIPLES -> BattleType.TRIPLE;
                 });
+
+        var server = ServerUtils.server();
+        if (server == null || !server.isSameThread()) {
+            builder.startSync();
+        }
 
         if (settings.hasLevelCap()) {
             builder.set(ContextKeys.LEVEL_CAP, settings.levelCap()).set(ContextKeys.RAISE_TO_CAP, settings.raiseToCap());

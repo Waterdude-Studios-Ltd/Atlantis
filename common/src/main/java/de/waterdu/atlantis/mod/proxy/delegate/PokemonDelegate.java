@@ -409,6 +409,12 @@ public interface PokemonDelegate extends ModProxy {
      * team as given. Thus, clone the team of a side ({@link BattleSettings#cloneTeam(int)}) when it contains Pokémon
      * that are not in the party. {@code player1} is side {@code 0}, {@code player2} is side {@code 1}. If the battle
      * cannot start, the future completes with {@code null}.
+     *
+     * <p>Call the start methods on the server thread. Then, on both mods, the battle has started, or failed to start,
+     * before the method returns, so the future is already complete. The exception is Pixelmon's team selection
+     * ({@link BattleSettings#teamSelectTime()} above 0 with both teams {@code null}): the future completes when both
+     * players have chosen. Do not rely on more than the future: a player can log out before it completes, so check
+     * {@code hasDisconnected()} in the callback.
      */
     CompletableFuture<@Nullable UBattle<?>> startPlayerBattle(ServerPlayer player1, @Nullable List<? extends UPokemon<?>> team1, ServerPlayer player2, @Nullable List<? extends UPokemon<?>> team2, BattleSettings settings);
 
