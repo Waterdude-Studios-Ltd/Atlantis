@@ -150,7 +150,7 @@ Legacy mods have admin editors with one hand-written page for each kind of field
 
 | Old | Atlantis 9.4 |
 |---|---|
-| `Fields.of(Settings.class, "turnTime")`, `ReflectionUtils.declaredField` | `Binding.config(CONFIG, Settings.class).field("turnTime")` |
+| `clazz.getDeclaredField("turnTime")`, or a helper of the mod over it | `Binding.config(CONFIG, Settings.class).section("battle").field("turnSeconds")` |
 | a field page with a config class and an instance, `instance != null ? instance : CONFIG.get(clazz)` | `Binding.target(object, save)`, `Binding.config(...)`, `target.section(...)` |
 | "Save and Go Back", or a save only on some pages | every write saves through the binding; "Go Back" only goes back |
 | `AtlantisUI.open(player, new XFieldUI(this))` to show a change | `refresh(player)` (`AtlantisUI.update`) |
@@ -188,9 +188,11 @@ Legacy mods have admin editors with one hand-written page for each kind of field
 | `AtlantisCommand` | `ArgumentCommand` (see below) |
 
 Give each permission check the default that keeps the old behaviour on servers without a permission mod, and list
-the nodes from configs and command arguments in a `@DynamicPermissions` method (see
-[Permissions](TINE_STYLE_GUIDE.md#8-permissions)). AquaGyms lists its `PermGates` and `aquagyms.admin.<subcommand>`
-nodes this way. Old code often built a node from typed text, such as `"aquagyms.admin." + args[0]`: replace it.
+the nodes from configs in a `@DynamicPermissions` method (see [Permissions](TINE_STYLE_GUIDE.md#8-permissions)). Old
+code often built a node from typed text, such as `"aquagyms.admin." + args[0]`: replace it. AquaGyms now gives each
+sub-command a constant node, such as `aquagyms.admin.addgymleader`, through `requires(node, default)` of its
+`TineCommand`. It keeps the old node names, so servers keep their permissions, and it needs no `@DynamicPermissions`
+method.
 
 ### Text: `ChatFormatting` to MiniMessage
 
@@ -208,7 +210,8 @@ with a tag (see [Text](TINE_STYLE_GUIDE.md#7-text)):
 | `ChatFormatting.values()`, `getFriendlyName()`, wool from the color's metadata | `Colors.named()`, `Colors.friendlyName(tag)`, `Colors.wool(tag)` (Atlantis 9.3.3 and later) |
 
 - `ChatFormatting.GRAY` turned off an earlier bold, but `<gray>` does not. Where the old text relied on this, add
-  `<reset>`. AquaGyms' `TextHelper.NEWLINE` is `"\n<reset><gray>"`.
+  `<reset>`, but not at the start of a lore line (see [Text](TINE_STYLE_GUIDE.md#7-text)). AquaGyms'
+  `TextHelper.NEWLINE` is `"\n<gray>"`.
 - AquaGyms kept the `&` color codes in its config and lang defaults, so existing configs look the same.
 - Delete the mod's own copy of `ChatFormatting`, such as AquaGyms' `helper/ChatFormatting`.
 
@@ -303,7 +306,9 @@ Forge `Event` subclasses posted on a private `IEventBus` become Atlantis payload
   `AquaGymsEvents.post(...)`.
 - `@Cancelable` events implement `Cancellable`; `setCanceled(true)` becomes `cancel()`.
 - Events that nothing changes after they are made become records. Several of AquaGyms' old events had no getters, so
-  listeners could not read them. As records, they have accessors.
+  listeners could not read them. Six are records now. The five cancellable events, such as `StartBattleEvent` and
+  `JoinQueueEvent`, stay classes, and get an accessor for each field, because a listener cannot decide to cancel what
+  it cannot read.
 - Fields typed as Pixelmon classes (`BattleResults`, `NPCTrainer`) must change type. Where your code needs to *create*
   a value, such as a result that is forced to `DEFEAT`, use your own enum. AquaGyms uses `GymResult`.
 
@@ -393,8 +398,7 @@ Remove Lombok and write its members by hand.
 | `@SneakyThrows` | `ReflectionUtils.read` and `write` (see [§4](#helpers-that-atlantis-has)), or a `try`/`catch` |
 
 - Write only the members that code calls. AquaGyms needed 202 of the getters and 39 of the setters that Lombok made.
-- An interface method that a Lombok getter implemented gets the new name too. AquaGyms' `NPCGym.getDimension()` became
-  `dimension()`.
+- An interface method that a Lombok getter implemented gets the new name too.
 - A checked exception of the mod that `@SneakyThrows` hid can extend `RuntimeException`. AquaGyms'
   `PokemonImportException` did.
 - Rename every other `getX` method to `x` too. Rename a method together with the methods that override it.
@@ -445,9 +449,10 @@ accessors that were missing. Change these by hand:
 - A toggle such as `settings.x = !settings.x` becomes `settings.setX(!settings.isX())`.
 - A compound assignment such as `rules.enforcedCap += 5` becomes `rules.setEnforcedCap(rules.enforcedCap() + 5)`.
 - A `protected` field that no subclass uses becomes `private`.
-- Editors that set fields by name stop working when the fields are private. Change their field lookup (see
-  [Fields that editors set by name](TINE_STYLE_GUIDE.md#fields-that-editors-set-by-name)). If you move a field into a
-  superclass, the lookup must search the superclasses.
+- Editors that find fields with `getDeclaredField` stop working when the fields are private or move into a
+  superclass. Move the editors to the editor kit (see [Editors](#editors-field-pages-to-the-editor-kit)): its bindings
+  find private fields and the fields of superclasses (see
+  [Fields that editors set by name](TINE_STYLE_GUIDE.md#fields-that-editors-set-by-name)).
 - Keep the fields of lang classes public.
 
 ### `final` fields
@@ -465,8 +470,8 @@ Change classes that only hold values that do not change into records (see [Recor
   Code can share it.
 - Replace the getters with the accessors of the record. A getter with another name, such as
   `challengerPlayerName()` for `challengerName`, goes.
-- AquaGyms changed 18 classes, among them `Badge`, `LastFought`, `Challenge`, `QueueData`, `SpeciesAG`, `PokemonData`
-  and six event payloads.
+- AquaGyms changed 18 classes, among them `Badge`, `LastFought`, `Challenge`, `QueueData`, `SpeciesAG` and six event
+  payloads.
 
 ### Config data
 
@@ -478,11 +483,12 @@ AquaGyms did these changes:
 
 | Before | After |
 |---|---|
-| `int` indexes of categories and difficulties next to their UUIDs, and code that converted them at start | only the UUIDs |
+| `int` indexes of categories and difficulties next to their UUIDs, and code that converted them at start | a `String` ID that the admin chooses |
+| gym data IDs such as `<gym>-<index of the difficulty>#G` | the UUID of the gym data |
 | 2 rule sets, 8 command lists and 12 counters in `GymData`, one of each for player leaders and NPC leaders | two `Versus` objects with rules, commands and `BattleStats` |
-| `GymDataE4` and `GymDataChampion` with the same fields | both extend `EliteFourStage` |
-| badges as strings with `\n` between the values, parsed on each check | a list of `Badge` records |
-| 10 lists of decorations and a `switch` on a page number | `Map<Menu, List<String>>` |
+| `GymDataE4` and `GymDataChampion` with the same fields | one `EliteFourStage` with an `ordinal`: 0 to 3 for the members, 4 for the champion |
+| badges as strings with `\n` between the values, parsed on each check | a list of `Badge` records, each with a `BadgeSnapshot` |
+| 10 lists of decorations and a `switch` on a page number | `Menus`: a `MenuLayout` for each `Menu` constant, a `ButtonStyle` for each `MenuButton` constant |
 | `GymDataChampion.crownedAt`, which no code read | removed |
 
 ### Code style
@@ -505,38 +511,48 @@ The AquaGyms port touched almost every file. The interesting parts:
 
 | Area | Before | After |
 |---|---|---|
-| Entrypoint | `@Mod` with FML listeners and a private Forge bus | `AquaGyms` `@Tine` with a Barb |
-| Events | 11 Forge `Event` classes on `AquaGyms.EVENT_BUS` | payloads with keys in `api/AquaGymsEvents`; six are records |
+| Entrypoint | `@Mod` with FML listeners and a private Forge bus | `AquaGyms` `@Tine` with a Barb and an Unbarb |
+| Events | 11 Forge `Event` classes on `AquaGyms.EVENT_BUS`, several without getters | payloads with keys in `api/AquaGymsEvents`; six records, and five cancellable classes with accessors |
 | Battle tracking | `GymID`/`GymChallenger` NBT on players and NPCs | in-memory `gym/GymBattles` |
 | NPC battles | Pixelmon's own NPC battle, intercepted in `BattleStartedEvent` | `PLAYER_INTERACT_ENTITY` on permanent NPCs → `startTrainerBattle` |
-| Team swapping | Pixelmon temporary party mode | explicit teams with `cloneTeams` |
+| Team swapping | Pixelmon temporary party mode | explicit teams with `cloneTeams`; `keepExperience` for the experience settings |
+| Battle start | `Queue.startBattle(..., waited, ...)`, entered again for each step | one `BattleStart` that goes through its phases once, in `gym/queue/BattleStarts`; arenas reserved in `gym/queue/Arenas` |
+| Battle end | early returns, and checks of `hasDisconnected()` and of flee results | one end path in `BattleWatcher`; the outcome comes from `BattleEndReason` and the cause through `gym/BattleOutcome` |
 | Showdown | a Pixelmon `PokemonConverterProxy` | `ShowdownFormat` (moved into Atlantis) |
-| Rules | Pixelmon `BattleRules` | `BattleRulesAG.getBattleSettings(...)` |
+| Rules | Pixelmon `BattleRules` | `BattleRulesAG.battleSettings(GymData, boolean npc)` |
 | Team checks | `PlayerPartyStorage`, `PokeBagItem`, shulker NBT | `List<UPokemon<?>>`, `containedItems` |
-| Fees | synchronous `EconomyUtils` | asynchronous `helper/EconomyHelper` |
-| `/endbattle` | `CommandEvent` + `instanceof EndBattleCommand` | `UEvent.COMMAND` + root literal `endbattle`/`stopbattle` |
-| Commands | `AtlantisCommand` | `ArgumentCommand` |
-| Editor chat input | `ServerChatEvent` | `UEvent.CHAT` |
+| Fees | synchronous `EconomyUtils`, taken before the checks | asynchronous `helper/EconomyHelper`; the fee is taken after the checks, and each later failure refunds it |
+| `/endbattle` | `CommandEvent` + `instanceof EndBattleCommand` | `UEvent.COMMAND` + root literal `endbattle`/`stopbattle` to block it; `End.cause()` names who ran it |
+| Commands | `AtlantisCommand` with flat sub-commands | `AquaGymsCommand`, a `TineCommand` with seven groups, such as `BadgeCommands` and `LeaderCommands` |
+| Chat input | `ServerChatEvent` and a map of pending inputs in `TextListener` | `ChatPrompt`, through `EditorPage.ask` and `askThen` in the editor |
 | Quests | three Pixelmon quest objectives | removed (no quest API in Pixelmon 9.4) |
-| Permissions (9.3) | permission groups | nodes with `GAMEMASTER` defaults; `Command.adminNodes()` and `PermGates.gateNodes()` list the runtime nodes |
+| Permissions | permission groups | nodes with `GAMEMASTER` defaults; `requires(node, default)` on the command nodes and the editor fields |
 | Buttons (9.3) | 243 `Button.of(...)` calls; buttons copied between pages | `Button.builder()` chains with one lore call for each line; shared buttons in `helper/Buttons` |
-| Clicks (9.3) | `onButtonClick` in 41 pages | `.sync().onClick(...)` on each button; `GatedPage` and a `UEvent.PRESS_PAGE` listener for the `PermGates` check |
-| Text (9.3) | `ChatFormatting` and a copy of it in `helper/ChatFormatting` | MiniMessage tags; color fields hold tags, and `ColorFieldUI` uses `Colors` |
-| Helpers (9.3) | `GuiHelper`, `LevelHelper`, `ModItems`, `Position`, `RandomHelper`, `ReflectionHelper` | `Colors`, `ConfigurableLevel.getOrOverworld`, `PokemonItems`, `LocalPosition`, `RandomUtils`, `ReflectionUtils` |
-| Java | Lombok, explicit local types, Guava collection factories, public fields, acronyms in upper case | accessors by hand, `var`, constructors of `java.util` collections, private and `final` fields, 18 records, `npcName`-style names |
-| Config data | `int` indexes, fields in player/NPC pairs, two classes with the same fields, badges as text | UUIDs, `Versus`, `EliteFourStage`, `Badge` records, decorations in an enum map |
-| Editors | `ReflectionUtils.declaredField` on public fields | `helper/Fields.of`, which makes private and inherited fields accessible |
-| Editors (9.4) | seven field pages, a chat listener, `PermGates` and `LastEditorUI` | the editor kit: bindings, `SettingsPage`, the kit pages, `ListPage`, `requires(...)` and `EditorHistory` |
+| Clicks (9.3) | `onButtonClick` in 41 pages | `.sync().onClick(...)` on each button |
+| Menus | clicks that act on the state of the page, handlers that find their entry by slot | each click reads the live state again; the button and the click share one `ui/players/JoinState`; `ConfirmedButtons` for forfeits |
+| Text (9.3) | `ChatFormatting` and a copy of it in `helper/ChatFormatting` | MiniMessage tags; color fields hold tags |
+| Helpers | `GuiHelper`, `LevelHelper`, `ModItems`, `Position`, `RandomHelper`, `ReflectionHelper`, `CommandExecutor`, `Logger` | `Colors`, `ConfigurableLevel.getOrOverworld`, `PokemonItems`, `LocalPosition`, `RandomUtils`, `ReflectionUtils`, Atlantis `Command`, `CsvLog` |
+| Java | Lombok, explicit local types, Guava collection factories, public fields, acronyms in upper case | accessors by hand, `var`, constructors of `java.util` collections, private and `final` fields, records, `npcName`-style names |
+| Config data | see [Config data](#config-data) | |
+| Editors | seven field pages with `getDeclaredField`, a chat listener, `PermGates` and `LastEditorUI` | the editor kit: bindings, `SettingsPage`, the kit pages, `ListPage`, `requires(...)` and `EditorHistory` |
+| State | a thread pool in a static initializer, static maps that a reload kept | `TineContext.of(ID).scheduler()`; the Unbarb ends the battles and clears the maps |
+| Tests | none | JUnit tests in `src/test/java`; pages built with `TineTesting` |
 
 Testing found three Atlantis bugs that only show on a real server, all fixed in the same effort: Pixelmon battles
 never started (`BattleBuilder` needed `registryAccess`), the Cobblemon integration never activated on 1.8 (Atlantis
 looked for a `CobblemonKt` class that no longer exists), and Showdown formes like `Ninetales-Alola` lost their form on
 Cobblemon. Treat "it compiles" as the start of testing, not the end.
 
-Atlantis gained, in the same effort: Pixelmon 9.4.2 / Cobblemon 1.8.3 / NeoForge 21.1.265 support, the server lifecycle, chat,
-command, entity interaction and entity join events, `EntityUtils.persistentData`, trainer battles and
+Atlantis gained, in the first port: Pixelmon 9.4.2 / Cobblemon 1.8.3 / NeoForge 21.1.265 support, the server
+lifecycle, chat, command, entity interaction and entity join events, `EntityUtils.persistentData`, trainer battles and
 `BattleSettings`, `UTrainer`, battle clauses, `PokemonFeature`, Showdown import and export, `containedItems`,
 `PlayerSkins`, and `ArgumentCommand`.
+
+Atlantis 9.4.0 came from the review and rework of the port: `TineCommand`, `ChatPrompt`, the editor kit, `ConfirmedButtons`,
+`CONFIG.loaded()`, `reload(...)`, `readFailures()`, `loadedData` and `byIdentifier`, `BattleEndReason` and the cause of
+an end, `keepExperience`, `endBattles`, `CsvLog`, `TextUtils.ordinal`, `TimeUtils.formatDuration`, the executor and
+scheduler of `TineContext`, the logger prefix, `TineTesting`, `VanillaArguments`, the universal jar, and Tines in
+`mods/`.
 
 ## 13. Porting checklist
 
