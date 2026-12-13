@@ -378,6 +378,17 @@ time of the move.
 - `generatePermissionManifest` lists each check whose node is built at runtime. The notice stays after a
   `@DynamicPermissions` method lists those nodes.
 
+A Tine that was built against Atlantis 9.3 needs these changes for 9.4. The full list is under "Breaking changes" in
+`changelogs/9.4.0.md`.
+
+| Atlantis 9.3 | Atlantis 9.4 |
+|---|---|
+| a method of Atlantis that returns an `Optional`, such as `ServerUtils.player(uuid)` or `ItemUtils.item(id)` | It returns the value or `null`. Replace `.orElse(null)` with the call, `.isPresent()` with `!= null`, and `.ifPresent(...)` or `.map(...)` with an `if`. |
+| `PlayerReference.getSafely(player)`, `reference.entityDirect()`, `player.safeReference()` | `PlayerReference.find(player)`, `reference.entity()`, `player.reference()` |
+| `ArgumentCommand` | `TineCommand` (see [Commands](#commands-atlantiscommand-to-a-tinecommand-tree)) |
+| `AtlantisUI.FUTURE_OPEN`, `Page.CLOSURE_PAGE` | `AtlantisUI.waitingPage`, `dropWaiting`, `isOpenOrWaiting`; `AtlantisUI.close(player)` |
+| `EditorButtons.confirmed(...)`, `shiftConfirmed(...)` | `ConfirmedButtons.confirmed(...)`, `shiftConfirmed(...)` |
+
 ## 5. Forge events to Atlantis events
 
 | Forge / Pixelmon event | Atlantis |

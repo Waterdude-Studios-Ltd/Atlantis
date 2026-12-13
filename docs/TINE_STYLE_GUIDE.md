@@ -621,8 +621,16 @@ Use the constructors of `java.util`: `new ArrayList<>()`, `new HashMap<>()`, `ne
 
 ### Values that can be absent
 
-Your own methods and fields do not use `java.util.Optional`. A value that can be absent is a `@Nullable`
-(`org.jspecify.annotations.Nullable`) return, parameter or field.
+Methods and fields do not use `java.util.Optional`. A value that can be absent is a `@Nullable`
+(`org.jspecify.annotations.Nullable`) return, parameter or field. Atlantis does the same: its methods return `null`
+for an absent value, such as `ServerUtils.player(uuid)` for a player who is not online. When Minecraft or another
+library gives an `Optional`, unwrap it where you get it, with `orElse(null)`, and do not pass it on.
+
+- Check a `@Nullable` value with an `if`, a guard clause or one conditional expression:
+  `var player = reference.entity(); if (player == null) { return; }`. For a default, use
+  `Objects.requireNonNullElse(ItemUtils.item(id), Items.AIR)`.
+- When a lookup has two forms, `get` never returns `null` (it throws or gives a stand-in) and `find` returns
+  `@Nullable`: `PlayerReference.get(uuid)` and `PlayerReference.find(uuid)`.
 
 A value that is absent is `null`, not a placeholder value such as `Util.NIL_UUID` or `""`. With two values for "absent",
 one check misses the other.
@@ -1788,7 +1796,7 @@ server only. A dev client joins at start with `--quickPlayMultiplayer 127.0.0.1:
   the outcome ([§11](#the-flow-of-a-battle)).
 - [ ] No Lombok, no Guava collection factories. Locals use `var` where the initializer gives the type.
 - [ ] Accessors have no `get`. Acronyms in names are words. No two classes share a simple name.
-- [ ] Your own methods and fields do not use `Optional`. Values that can be absent are `@Nullable`, and absent is
+- [ ] Methods and fields do not use `Optional`. Values that can be absent are `@Nullable`, and absent is
   `null`, not a placeholder value.
 - [ ] No `instanceof` chains on a kind, no codes in an `int` or a `boolean`, names for special numbers, and
   milliseconds in a `long`. Exceptions are logged with `TridentLogger`, never with `printStackTrace()` or dropped.
