@@ -310,9 +310,11 @@ Mark each config class with `@FileBackedObject(mod = ..., path = ...)`. Get conf
   `AtlantisData.headItem(uuid)`.
 - The economy is optional and asynchronous. `Mods.economy()` throws if there is no economy (for example, Cobblemon
   without Impactor). Check `Mods.isDelegatePresent(EconomyDelegate.class)` first. `withdraw`, `deposit` and `balance`
-  return futures. Finish the work in `Concurrency.sync(...)`. A menu cannot wait, so it shows a cached balance, and the
-  real check occurs when the money is taken. AquaGyms' `helper/EconomyHelper` does this, and makes fees free when there
-  is no economy.
+  return futures. Finish the work in `Concurrency.sync(...)`. A future of the economy can fail: handle the failure
+  (`handle(...)`), else the work after it never runs. AquaGyms' `helper/EconomyHelper` does this, and makes fees free
+  when there is no economy.
+- A page cannot wait for a balance. It asks once, at its first build, keeps the answer, and uses it at each refresh
+  (AquaGyms' `ui/players/PageBalance`). A new page asks again. The real check occurs when the money is taken.
 
 ### Loading and reloading
 
@@ -325,6 +327,7 @@ start, and each reload.
 | `CONFIG.isLoading()` | `true` before the first load starts, and while a load is in progress. Then data can be missing for a moment. |
 | `CONFIG.reload(Gym.class, EliteFour.class)` | reads the configs again as one load, and gives its future. With no classes, it reads all configs except player data. |
 | `CONFIG.config(Gym.class).readFailures()` | the files that failed to read in the last full read, with the error of each |
+| `CONFIG.readFailures()` | the same, for all configs of the Tine |
 
 ```java
 @Tine.Barb
@@ -334,8 +337,16 @@ static void barb() {
 ```
 
 - **A file that fails to read stays as it is.** Atlantis logs the file and the error, and does not save over the file
-  until a read of it is successful. Do not treat references to data that failed to read as dead: while
-  `readFailures()` is not empty, do not remove them.
+  until a read of it is successful.
+- **A lookup that gives nothing is not a delete.** A file can have failed to read, and data is missing for a moment
+  while it loads. Do not remove a reference, a role or a reward because its target is missing, and while
+  `CONFIG.isLoading()`, do not remove an entity whose data you cannot find. Only the action that deletes a thing
+  removes the references to it (see [Adds and deletes](#adds-and-deletes)), and not while `readFailures()` is not
+  empty.
+- **A reload makes new objects.** Code that holds data across ticks or calls, such as a running battle, a queue entry
+  or a download, keeps the ID of the data, not the object. It finds the object again when it needs it, and ends its
+  work with a message if the object is gone. A change to an old object is lost, and a save of it writes old data over
+  the file.
 - `CONFIG.enqueue(...)` runs when the configs register, which is before their reads complete. Use `loaded()` for work
   that needs the data.
 
@@ -349,7 +360,11 @@ Atlantis reads and writes configs and data with Gson, with `FieldNamingPolicy.LO
 - Gson makes an object with the constructor without parameters, then sets the fields that the file has. A class with
   another constructor needs `public Category() {}`, or the field defaults are not set.
 - Gson writes the fields of superclasses too. It does not write `transient` fields. Make back references `transient`,
-  such as the `Gym` that holds a `GymData`.
+  such as the `venue` of a `GymData`. The object that holds the data sets them after each read and each copy:
+  AquaGyms' `READ_CONFIG` listener calls `Facility.attachData()` for each gym and Elite Four. Do not find the holder
+  with a search of `CONFIG.all(...)` when you need it, because the search fails for a holder that left the configs.
+- Gson makes the type that a field declares. Declare a collection that threads share with its concrete type, such as
+  `CopyOnWriteArrayList<Leader> leaders`, so that the collection from the file is concurrent too.
 - Gson 2.10.1 (in Minecraft 1.21.1) reads and writes records. For a missing component, Gson gives `null` or `0`. Set
   defaults in the compact constructor: `ability = ability == null ? "" : ability;`.
 - An enum key in a map is written as its name: `Map<Menu, MenuLayout>` is `{"MAIN_MENU": {...}}`.
@@ -357,7 +372,7 @@ Atlantis reads and writes configs and data with Gson, with `FieldNamingPolicy.LO
 ### Lang classes
 
 A lang class has `@FileBackedObject(i18n = true)`. Each `String` field is a message, and the name of the field is the
-key: `Config.format("permanentNpcs")`. The case of the key does not matter.
+key: `Config.format("permanentNpcNoQueue")`. The case of the key does not matter.
 
 Keep the fields of a lang class `public`. `Config.remapLang()` reads them with `Field.get`, and does not make them
 accessible.
@@ -384,35 +399,97 @@ Keep the data that a Tine writes to files small and direct:
     the admin chooses. Use only lower case letters, digits and `_`. Set the ID when the thing is made, and do not
     change it when the thing is renamed. Each ID is unique in its kind. Use the ID in files, in commands, and as the
     file name of a `Data` instance (`identifier()`).
+  - An ID that is a file name is short (AquaGyms allows 32 characters), and is not a name that Windows keeps for
+    devices: `con`, `prn`, `aux`, `nul`, `com1` to `com9`, `lpt1` to `lpt9`. AquaGyms' `helper/Ids` makes an ID from
+    a name, and `fire_2` when `fire` is taken.
   - A thing that the code makes, such as a player or a record made at run time, has a UUID.
   - Atlantis `Data` needs `uuid()` as its key. That UUID stays in the file, but other data does not refer to it.
   - To give a `Data` class an ID that the admin chooses, keep the ID in a field and return it from `identifier()`.
     Find an instance with `CONFIG.byIdentifier(Gym.class, id)`, not with a loop over `CONFIG.all(...)`. Before you
-    make an instance, check that `byIdentifier` gives `null` for its ID, and tell the admin if the ID is taken:
+    make an instance, make sure that `byIdentifier` gives `null` for its ID: tell the admin that the ID is taken, or
+    make a free ID. AquaGyms' `Facility` and `Gyms`:
     ```java
     @Override
     public String identifier() {
-        return this.id;
+        return Ids.isValid(this.id) ? this.id : this.uuid().toString();
     }
 
-    if (AquaGyms.CONFIG.byIdentifier(Gym.class, id) != null) {
-        throw CommandFailure.of(Config.negative("gymExists", id));
+    private static <T extends Facility> @Nullable T withId(Class<T> type, @Nullable String id) {
+        if (id == null) {
+            return null;
+        }
+
+        var facility = AquaGyms.CONFIG.byIdentifier(type, id);
+        return facility != null && id.equals(facility.id()) ? facility : null;
     }
     ```
     Two instances with different UUIDs cannot use one file. If a second instance gets the ID of another, Atlantis
     logs an error, keeps the file of the first instance, and does not save the second instance until its ID is free.
     If an ID changes, the next save moves the instance to its new file and removes the old file.
+  - **Repair IDs after each read.** A file that an admin wrote by hand can have no ID, an ID that is not valid, or the
+    ID of another instance. In a `UEvent.READ_CONFIG` listener, give each of these a free ID from its name, log it,
+    and save. Until then, AquaGyms' `identifier()` above gives the UUID.
 - **Put fields that come in pairs into one class.** AquaGyms' `GymData` has one `Versus` object for player leaders and
   one for NPC leaders. Each holds the rules, the commands and the `BattleStats`. `versus(npc)` replaces each
   `npc ? a : b`.
-- **Put fields that two classes share into a superclass.** AquaGyms' `GymDataE4` and `GymDataChampion` extend
-  `EliteFourStage`.
+- **Put fields that two classes share into a superclass.** AquaGyms' `Gym` and `EliteFour` extend `Facility`, which
+  holds the ID, the name, the category, the allowed difficulties, the NPC flags and the warp.
+- **Group settings into small sections,** one class for each concern, with field defaults and a constructor without
+  parameters. AquaGyms' `Settings` holds `QueueSettings`, `GymBattleSettings`, `ChampionSettings` and others, and a
+  reader calls `Config.settings().queue().teleportDelay()`. A file without a section, or a section without a key, then
+  gets the defaults. The getter of a section gives a new default section when the file sets it to `null`.
+- **Put the unit in the name of a field that holds a time:** `checkIntervalTicks`, `teleportDelayMillis`,
+  `demoteAfterHours`. The getter is the one place that converts: `teleportDelay()` gives milliseconds.
+- **Keep what must outlast its source.** When stored data points at a thing that an admin can delete, also store a
+  copy of what you show of the thing. An AquaGyms `Badge` holds a `BadgeSnapshot`: the names, the item and the colours
+  of the gym when the badge was given. A badge of a deleted gym still shows. Refresh the copy from the live data at
+  set times, such as a login, not in a getter, and save only when it changed.
 - **Use a map with enum keys for a set of similar things,** not one field for each and a `switch` on a number.
   AquaGyms' `Menus` config holds a `MenuLayout` for each constant of its `Menu` enum (the rows, the slots of the list,
   a map from `MenuButton` to slot, and the decorations), and a `ButtonStyle` (item and colour) for each constant of its
   `MenuButton` enum. The defaults are in the enum constants, and `fillMissing()` adds the entries that a file does not
   have after each read. A new menu or button is then one enum constant, and old files still load.
 - **Remove fields that no code reads,** and fields that only convert old data after the old data is gone.
+
+### Changes and saves
+
+- **A getter and a constructor only read.** They do not remove, change or save stored data, also not to tidy it. A
+  page calls a getter for each button, and a reload empties the data for a moment, so a getter that tidies deletes
+  data that is only missing for a moment. A getter can give a default for a value that a file sets to `null`.
+  AquaGyms' `Cooldown.remaining(player)` only reads; `Cooldown.start(player)` removes the cooldowns that ended.
+- **Each data object has one save path.** Call it once for each change, after all the fields of the change, not once
+  for each field, button or tick. A change that is not saved is lost at the next reload, and a save for each button
+  writes the whole file again and again. AquaGyms' gym data saves the gym or Elite Four that holds it:
+
+  ```java
+  public void changed() {
+      var venue = this.venue();
+      if (venue != null) {
+          venue.save();
+      }
+  }
+  ```
+
+### Adds and deletes
+
+A thing that other data refers to, such as a category, a difficulty or a gym, needs rules for its add and its delete:
+
+- **An add makes what depends on it.** When an admin allows a difficulty for a gym, the gym gets its data for that
+  difficulty in the same action. Do the same step after each read. AquaGyms' `Facility.ensureData()` does both.
+- **Only an explicit action deletes.** No getter, page build or page that opens deletes data. To hide data, such as
+  the data of a difficulty that a gym no longer allows, leave it out where you show it, and keep it stored.
+- **A delete is refused while the thing is in use, and says why.** In use means that a battle runs there, a battle
+  start or a reservation holds it, or another thing needs it, such as a gym whose only allowed difficulty it is. Name
+  what uses it.
+- **A delete cleans up what refers to it, in the same action.** Remove each leader through the one remove path, so
+  that the events fire and the player data changes. Remove the NPC, end the queue entries and challenges with a
+  message and a refund, and remove the references in other data. AquaGyms' `Gyms.release(data)` does this before the
+  removal, and `Gyms.dropMissingReferences()` after it.
+- **Keep what players own.** A reward stays when its source is deleted. An AquaGyms badge of a deleted gym stays, and
+  shows from its snapshot with the lang prefix `vintageBadgePrefix`.
+- **Continue after the removal completes.** `CONFIG.remove(...)` gives a future, and `CONFIG.all(...)` can still give
+  the instance until it completes. Clean up the references and open the next page in its callback, on the server
+  thread.
 
 ## 5. Java
 
