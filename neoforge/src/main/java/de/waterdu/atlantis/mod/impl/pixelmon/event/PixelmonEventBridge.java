@@ -1,6 +1,7 @@
 package de.waterdu.atlantis.mod.impl.pixelmon.event;
 
 import com.pixelmonmod.pixelmon.api.enums.DeleteType;
+import com.pixelmonmod.pixelmon.api.enums.ExperienceGainType;
 import com.pixelmonmod.pixelmon.api.events.CaptureEvent;
 import com.pixelmonmod.pixelmon.api.events.EggHatchEvent;
 import com.pixelmonmod.pixelmon.api.events.EvolveEvent;
@@ -20,8 +21,10 @@ import com.pixelmonmod.pixelmon.api.events.pokemon.FriendshipChangedEvent;
 import com.pixelmonmod.pixelmon.api.events.pokemon.SetNicknameEvent;
 import com.pixelmonmod.pixelmon.api.events.spawning.SpawnEvent;
 import com.pixelmonmod.pixelmon.api.pokemon.Pokemon;
+import com.pixelmonmod.pixelmon.battles.controller.BattleController;
 import com.pixelmonmod.pixelmon.entities.pixelmon.PixelmonEntity;
 import de.waterdu.atlantis.mod.Mods;
+import de.waterdu.atlantis.mod.impl.common.battle.BattleCopies;
 import de.waterdu.atlantis.mod.impl.common.event.EventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.pokemon.BattleEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.pokemon.CaptureEventPayload;
@@ -97,6 +100,7 @@ public final class PixelmonEventBridge {
         });
         bus.addListener(BattleStartedEvent.Post.class, event -> emit(UEvent.POKEMON_BATTLE_START_POST, new BattleEventPayload.StartPost(event, new PixelmonBattle(event.getBattleController()))));
         bus.addListener(BattleEndEvent.class, event -> {
+            keepExperience(event.getBattleController());
             var results = new LinkedHashMap<UBattleParticipant<?>, UBattleResult<?>>();
             event.getResults().forEach((participant, result) -> results.put(new PixelmonBattleParticipant(participant), new PixelmonBattleResult(result)));
             emit(UEvent.POKEMON_BATTLE_END, new BattleEventPayload.End(event, new PixelmonBattle(event.getBattleController()), results));
@@ -123,6 +127,10 @@ public final class PixelmonEventBridge {
             }
         });
         bus.addListener(ExperienceGainEvent.class, event -> {
+            if (BattleCopies.isTransferring()) {
+                return;
+            }
+
             var payload = emit(UEvent.POKEMON_EXPERIENCE_GAIN, new ExperienceGainEventPayload(
                     event, event.pokemon.getOwnerPlayer(), pokemon(event.pokemon), event.getExperience(), event.isFromBattle()
             ));
@@ -215,6 +223,34 @@ public final class PixelmonEventBridge {
      */
     private static <P extends EventPayload> P emit(Key<UEvent<P>> key, P payload) {
         return Mods.modLoader().event(key).emit(payload);
+    }
+
+    /**
+     * Gives each real Pokémon of a side that keeps its experience the experience that its copy earned. Pixelmon writes
+     * the level and the experience of a battle Pokémon back to the copy only after {@link BattleEndEvent}, so the copy
+     * still has its experience from the start, and the battle Pokémon has the experience now. A battle Pokémon with a
+     * temporary level (a level cap) earned no experience that Pixelmon keeps, so it gives none.
+     *
+     * @param battle the battle that ends
+     */
+    private static void keepExperience(BattleController battle) {
+        for (var participant : battle.participants()) {
+            if (participant.allPokemon == null) {
+                continue;
+            }
+
+            for (var wrapper : participant.allPokemon) {
+                var copy = BattleCopies.take(wrapper.getOriginalPokemon());
+                if (copy == null || wrapper.hasTempLevel()) {
+                    continue;
+                }
+
+                var gained = copy.gained(new PixelmonPokemon(wrapper).experience());
+                if (gained > 0) {
+                    BattleCopies.transfer(() -> PixelmonPokemon.unwrap(copy.original()).getPokemonLevelContainer().awardEXP(gained, ExperienceGainType.BATTLE));
+                }
+            }
+        }
     }
 
     /**

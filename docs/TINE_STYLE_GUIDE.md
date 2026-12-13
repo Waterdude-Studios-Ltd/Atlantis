@@ -681,8 +681,24 @@ Mods.pokemon().startTrainerBattle(player, chosenTeam, trainer, new TrainerSettin
 ```
 
 - **Teams.** A `null` team is the real party of the player. A list can hold Pokémon from the PC, or Pokémon from
-  Showdown text that exist nowhere. Set `cloneTeams`, so that the battle does not change the originals. With
-  `experience(false)`, Cobblemon always clones, because that is the only way to stop experience there.
+  Showdown text that exist nowhere. Set `cloneTeams(true)`, or `cloneTeam(side, true)` for one side, so that the
+  battle does not change the originals. Side `0` is the first player of `startPlayerBattle` or the player of
+  `startTrainerBattle`; side `1` is the second player. A trainer always battles with copies.
+- **Experience with copies.** A copy earns the experience, not the real Pokémon. To level the real Pokémon of a side,
+  set `experience(true)` and `keepExperience(side, true)`. When the battle ends, each real Pokémon gains what its copy
+  earned, with the level-ups, moves and evolutions of the mod, and nothing else of the copy goes back. The rules of the
+  mod for experience apply (for example Cobblemon's `allowExperienceFromPvP`). With a level cap, Pixelmon gives no
+  experience, and Cobblemon gives none when Pokémon are raised to the cap.
+
+  ```java
+  var settings = BattleSettings.builder()
+          .cloneTeams(true)
+          .experience(true)
+          .keepExperience(0, playersLevel)
+          .keepExperience(1, leadersLevel)
+          .build();
+  Mods.pokemon().startPlayerBattle(challenger, team, leader, leaderTeam, settings);
+  ```
 - **Futures.** A battle start returns `CompletableFuture<@Nullable UBattle<?>>`. It completes with `null` when the
   battle does not start, for example because a player is in a battle, a clause fails or a listener cancels it. On
   Pixelmon with a team selection screen, it completes after the selection.

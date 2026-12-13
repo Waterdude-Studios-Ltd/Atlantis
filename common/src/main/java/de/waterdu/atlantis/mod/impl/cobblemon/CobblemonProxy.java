@@ -39,6 +39,7 @@ import com.google.gson.JsonPrimitive;
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.mod.impl.cobblemon.event.CobblemonEventBridge;
+import de.waterdu.atlantis.mod.impl.common.battle.BattleCopies;
 import de.waterdu.atlantis.mod.impl.cobblemon.wrapper.pokemon.battle.CobblemonBattle;
 import de.waterdu.atlantis.mod.impl.cobblemon.wrapper.pokemon.entity.CobblemonPokemonEntity;
 import de.waterdu.atlantis.mod.impl.cobblemon.wrapper.pokemon.entity.CobblemonTrainer;
@@ -633,8 +634,8 @@ public class CobblemonProxy implements PokemonDelegate {
      */
     @Override
     public CompletableFuture<@Nullable UBattle<?>> startPlayerBattle(ServerPlayer player1, @Nullable List<? extends UPokemon<?>> team1, ServerPlayer player2, @Nullable List<? extends UPokemon<?>> team2, BattleSettings settings) {
-        var party1 = this.battleParty(player1, team1, settings);
-        var party2 = this.battleParty(player2, team2, settings);
+        var party1 = this.battleParty(player1, team1, settings, 0);
+        var party2 = this.battleParty(player2, team2, settings, 1);
         BattleStartResult result;
         try {
             result = BattleBuilder.INSTANCE.pvp1v1(player1, player2, null, null, this.battleFormat(settings), this.cloneParties(settings), settings.fullHeal(),
@@ -692,7 +693,7 @@ public class CobblemonProxy implements PokemonDelegate {
         }
 
         var original = npc.getParty();
-        var party = this.battleParty(player, team, settings);
+        var party = this.battleParty(player, team, settings, 0);
         BattleStartResult result;
         try {
             npc.setParty(temporary);
@@ -824,15 +825,18 @@ public class CobblemonProxy implements PokemonDelegate {
     }
 
     /**
-     * Checks if Cobblemon must clone the parties when it builds the battle teams. This is so when the settings clone
-     * the teams, or raise the Pokémon to the level cap, because Cobblemon changes the level of the Pokémon it adjusts.
-     * A cap that lowers levels makes copies in {@link #battleParty}.
+     * Checks if Cobblemon must clone the parties when it builds the battle teams. This is so when the settings raise
+     * the Pokémon to the level cap, because Cobblemon changes the level of the Pokémon it adjusts. Cobblemon has one
+     * flag for both sides, so {@link #battleParty} makes the copies of a side that clones its team, and of a side with
+     * a cap that lowers levels. A copy that Cobblemon does not clone again earns experience as a real Pokémon does
+     * ({@code PlayerBattleActor.awardExperience} gives experience only when the battle Pokémon is its original), so
+     * a side that keeps its experience gets it.
      *
      * @param settings the battle settings
      * @return {@code true} if the battle must clone the parties
      */
     private boolean cloneParties(BattleSettings settings) {
-        return settings.cloneTeams() || (settings.hasLevelCap() && settings.raiseToCap());
+        return settings.hasLevelCap() && settings.raiseToCap();
     }
 
     /**
@@ -889,15 +893,18 @@ public class CobblemonProxy implements PokemonDelegate {
     /**
      * Makes the party that a player battles with. This is their real party when no change is necessary. A team or a
      * team size makes a temporary store: with the real Pokémon, whose store places are put back by
-     * {@link BattleParty#restore()} after the battle started, or with copies when the teams are cloned or a level cap
-     * lowers a level.
+     * {@link BattleParty#restore()} after the battle started, or with copies when the team of the side is cloned or a
+     * level cap lowers a level. If the side clones its team and keeps its experience, {@link BattleCopies} remembers
+     * each copy, so that {@code CobblemonEventBridge} gives the experience of the copy to the real Pokémon when the
+     * battle ends.
      *
      * @param player the player
      * @param team the team of the player, or {@code null} for their party
      * @param settings the battle settings
+     * @param side the side of the player, {@code 0} or {@code 1}
      * @return the party and the action that puts the store places of the real Pokémon back
      */
-    private BattleParty battleParty(ServerPlayer player, @Nullable List<? extends UPokemon<?>> team, BattleSettings settings) {
+    private BattleParty battleParty(ServerPlayer player, @Nullable List<? extends UPokemon<?>> team, BattleSettings settings, int side) {
         var party = Cobblemon.INSTANCE.getStorage().getParty(player);
         var members = new ArrayList<UPokemon<?>>();
         if (team == null) {
@@ -909,11 +916,13 @@ public class CobblemonProxy implements PokemonDelegate {
         }
 
         var capped = settings.hasLevelCap() && !settings.raiseToCap() && members.stream().anyMatch(pokemon -> pokemon.level() > settings.levelCap());
-        if (team == null && !capped && members.size() <= settings.teamSize()) {
+        var clone = settings.cloneTeam(side);
+        if (team == null && !capped && !clone && members.size() <= settings.teamSize()) {
             return new BattleParty(party, () -> {});
         }
 
-        var copies = capped || settings.cloneTeams();
+        var copies = capped || clone;
+        var keep = clone && settings.experience() && settings.keepsExperience(side);
         var store = new PartyStore(UUID.randomUUID());
         var restores = new ArrayList<Runnable>();
         for (var slot = 0; slot < Math.min(members.size(), Math.min(settings.teamSize(), 6)); slot++) {
@@ -925,6 +934,9 @@ public class CobblemonProxy implements PokemonDelegate {
                 }
 
                 pokemon = CobblemonPokemon.unwrap(copy);
+                if (keep) {
+                    BattleCopies.track(pokemon, members.get(slot), copy.experience());
+                }
             } else {
                 pokemon = CobblemonPokemon.unwrap(members.get(slot));
                 var coordinates = pokemon.getStoreCoordinates().get();

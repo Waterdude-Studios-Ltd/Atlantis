@@ -21,6 +21,7 @@ import de.waterdu.atlantis.mod.impl.cobblemon.wrapper.pokemon.battle.CobblemonBa
 import de.waterdu.atlantis.mod.impl.cobblemon.wrapper.pokemon.entity.CobblemonPokemonEntity;
 import de.waterdu.atlantis.mod.impl.cobblemon.wrapper.pokemon.pokemon.CobblemonPokemon;
 import de.waterdu.atlantis.mod.impl.cobblemon.wrapper.pokemon.pokemon.properties.CobblemonPokeBall;
+import de.waterdu.atlantis.mod.impl.common.battle.BattleCopies;
 import de.waterdu.atlantis.mod.impl.common.event.EventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.pokemon.BattleEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.pokemon.CaptureEventPayload;
@@ -52,6 +53,7 @@ import net.minecraft.world.InteractionResult;
 import org.jspecify.annotations.Nullable;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -103,6 +105,7 @@ public final class CobblemonEventBridge {
         on(CobblemonEvents.BATTLE_STARTED_POST, event -> emit(UEvent.POKEMON_BATTLE_START_POST, new BattleEventPayload.StartPost(event, new CobblemonBattle(event.getBattle()))));
         on(CobblemonEvents.BATTLE_ENDED, event -> {
             var battle = event.getBattle();
+            keepExperience(battle);
             emit(UEvent.POKEMON_BATTLE_END, new BattleEventPayload.End(event, new CobblemonBattle(battle), results(battle, actor -> {
                 if (battle.getWinners().contains(actor)) {
                     return CobblemonBattleResult.VICTORY_RESULT;
@@ -134,6 +137,10 @@ public final class CobblemonEventBridge {
         on(CobblemonEvents.EXPERIENCE_GAINED_EVENT_PRE, event -> {
             if (event.getSource() instanceof BattleExperienceSource source && !CobblemonProxy.givesExperience(source.getBattle())) {
                 event.cancel();
+                return;
+            }
+
+            if (BattleCopies.isTransferring()) {
                 return;
             }
 
@@ -259,6 +266,29 @@ public final class CobblemonEventBridge {
      */
     private static <P extends EventPayload> P emit(Key<UEvent<P>> key, P payload) {
         return Mods.modLoader().event(key).emit(payload);
+    }
+
+    /**
+     * Gives each real Pokémon of a side that keeps its experience the experience that its copy earned. Cobblemon gives
+     * the experience of the battle in {@code PokemonBattle.end()}, before {@code BATTLE_ENDED}, so the copy has it now.
+     *
+     * @param battle the battle that ends
+     */
+    private static void keepExperience(PokemonBattle battle) {
+        for (var actor : battle.getActors()) {
+            for (var battlePokemon : actor.getPokemonList()) {
+                var copy = BattleCopies.take(battlePokemon.getOriginalPokemon());
+                if (copy == null) {
+                    continue;
+                }
+
+                var gained = copy.gained(pokemon(battlePokemon.getOriginalPokemon()).experience());
+                if (gained > 0) {
+                    var source = new BattleExperienceSource(battle, List.of());
+                    BattleCopies.transfer(() -> CobblemonPokemon.unwrap(copy.original()).addExperience(source, gained));
+                }
+            }
+        }
     }
 
     /**

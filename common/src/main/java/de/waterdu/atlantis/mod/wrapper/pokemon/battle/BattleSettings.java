@@ -24,7 +24,10 @@ public final class BattleSettings {
     private final int teamSize;
     private final List<String> clauses;
     private final boolean experience;
-    private final boolean cloneTeams;
+    private final boolean cloneFirstTeam;
+    private final boolean cloneSecondTeam;
+    private final boolean keepFirstExperience;
+    private final boolean keepSecondExperience;
     private final @Nullable String gimmick;
 
     /**
@@ -43,7 +46,10 @@ public final class BattleSettings {
         this.teamSize = builder.teamSize;
         this.clauses = List.copyOf(builder.clauses);
         this.experience = builder.experience;
-        this.cloneTeams = builder.cloneTeams;
+        this.cloneFirstTeam = builder.cloneFirstTeam;
+        this.cloneSecondTeam = builder.cloneSecondTeam;
+        this.keepFirstExperience = builder.keepFirstExperience;
+        this.keepSecondExperience = builder.keepSecondExperience;
         this.gimmick = builder.gimmick;
     }
 
@@ -80,7 +86,10 @@ public final class BattleSettings {
                 .teamSize(this.teamSize)
                 .clauses(this.clauses)
                 .experience(this.experience)
-                .cloneTeams(this.cloneTeams)
+                .cloneTeam(0, this.cloneFirstTeam)
+                .cloneTeam(1, this.cloneSecondTeam)
+                .keepExperience(0, this.keepFirstExperience)
+                .keepExperience(1, this.keepSecondExperience)
                 .gimmick(this.gimmick);
     }
 
@@ -169,10 +178,58 @@ public final class BattleSettings {
     }
 
     /**
-     * Whether the battle uses copies of the teams. If true, events in the battle do not affect the real Pokémon.
+     * Checks if the battle uses copies of the teams of both sides. See {@link #cloneTeam(int)}.
+     *
+     * @return {@code true} if both sides battle with copies
      */
     public boolean cloneTeams() {
-        return this.cloneTeams;
+        return this.cloneFirstTeam && this.cloneSecondTeam;
+    }
+
+    /**
+     * Checks if a side battles with copies of its team. Then the battle does not change the real Pokémon of that side:
+     * not their health, PP, status, held items, level or experience. Side {@code 0} is the first player of
+     * {@code startPlayerBattle} or the player of {@code startTrainerBattle}. Side {@code 1} is the second player. A
+     * trainer always battles with copies.
+     *
+     * @param side the side, {@code 0} or {@code 1}
+     * @return {@code true} if the side battles with copies
+     * @throws IllegalArgumentException if the side is not {@code 0} or {@code 1}
+     */
+    public boolean cloneTeam(int side) {
+        return BattleSettings.checkSide(side) == 0 ? this.cloneFirstTeam : this.cloneSecondTeam;
+    }
+
+    /**
+     * Checks if the real Pokémon of a side get the experience that their copies earn in the battle. This applies only
+     * when the side battles with copies ({@link #cloneTeam(int)}) and the battle gives experience
+     * ({@link #experience()}). When the battle ends, each real Pokémon gains the experience of its copy, with the
+     * level-ups, moves and evolutions that the mod gives for experience. Nothing else of the copy goes back: health,
+     * PP, status, held items and EVs stay as they were. The mod decides what the copy earns, so its rules for
+     * experience in player battles apply. With a level cap, Pixelmon gives no experience in the battle, and Cobblemon
+     * gives none when Pokémon are raised to the cap.
+     *
+     * @param side the side, {@code 0} or {@code 1}
+     * @return {@code true} if the real Pokémon of the side get the experience of their copies
+     * @throws IllegalArgumentException if the side is not {@code 0} or {@code 1}
+     */
+    public boolean keepsExperience(int side) {
+        return BattleSettings.checkSide(side) == 0 ? this.keepFirstExperience : this.keepSecondExperience;
+    }
+
+    /**
+     * Checks that the side is {@code 0} or {@code 1}.
+     *
+     * @param side the side
+     * @return the side
+     * @throws IllegalArgumentException if the side is not {@code 0} or {@code 1}
+     */
+    private static int checkSide(int side) {
+        if (side != 0 && side != 1) {
+            throw new IllegalArgumentException("A battle side is 0 or 1, not " + side);
+        }
+
+        return side;
     }
 
     /**
@@ -197,7 +254,10 @@ public final class BattleSettings {
         private int teamSize = 6;
         private List<String> clauses = List.of();
         private boolean experience = true;
-        private boolean cloneTeams = false;
+        private boolean cloneFirstTeam = false;
+        private boolean cloneSecondTeam = false;
+        private boolean keepFirstExperience = false;
+        private boolean keepSecondExperience = false;
         private @Nullable String gimmick = null;
 
         /**
@@ -316,13 +376,49 @@ public final class BattleSettings {
         }
 
         /**
-         * Sets whether the battle uses copies of the teams.
+         * Sets whether both sides battle with copies of their teams.
          *
          * @param cloneTeams {@code true} to use copies of the teams
          * @return this builder
          */
         public Builder cloneTeams(boolean cloneTeams) {
-            this.cloneTeams = cloneTeams;
+            this.cloneFirstTeam = cloneTeams;
+            this.cloneSecondTeam = cloneTeams;
+            return this;
+        }
+
+        /**
+         * Sets whether a side battles with copies of its team. See {@link BattleSettings#cloneTeam(int)}.
+         *
+         * @param side the side, {@code 0} or {@code 1}
+         * @param cloneTeam {@code true} to use copies of the team of the side
+         * @return this builder
+         * @throws IllegalArgumentException if the side is not {@code 0} or {@code 1}
+         */
+        public Builder cloneTeam(int side, boolean cloneTeam) {
+            if (BattleSettings.checkSide(side) == 0) {
+                this.cloneFirstTeam = cloneTeam;
+            } else {
+                this.cloneSecondTeam = cloneTeam;
+            }
+            return this;
+        }
+
+        /**
+         * Sets whether the real Pokémon of a side get the experience that their copies earn. See
+         * {@link BattleSettings#keepsExperience(int)}.
+         *
+         * @param side the side, {@code 0} or {@code 1}
+         * @param keepExperience {@code true} to give the experience of the copies to the real Pokémon
+         * @return this builder
+         * @throws IllegalArgumentException if the side is not {@code 0} or {@code 1}
+         */
+        public Builder keepExperience(int side, boolean keepExperience) {
+            if (BattleSettings.checkSide(side) == 0) {
+                this.keepFirstExperience = keepExperience;
+            } else {
+                this.keepSecondExperience = keepExperience;
+            }
             return this;
         }
 

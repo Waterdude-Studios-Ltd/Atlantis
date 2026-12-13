@@ -380,8 +380,9 @@ public interface PokemonDelegate extends ModProxy {
 
     /**
      * Starts a battle between two players. A {@code null} team means the player's party. The battle uses an explicit
-     * team as given. Thus, pass {@link BattleSettings#cloneTeams()} when the team contains Pokémon that are not in the
-     * party. If the battle cannot start, the future completes with {@code null}.
+     * team as given. Thus, clone the team of a side ({@link BattleSettings#cloneTeam(int)}) when it contains Pokémon
+     * that are not in the party. {@code player1} is side {@code 0}, {@code player2} is side {@code 1}. If the battle
+     * cannot start, the future completes with {@code null}.
      */
     CompletableFuture<@Nullable UBattle<?>> startPlayerBattle(ServerPlayer player1, @Nullable List<? extends UPokemon<?>> team1, ServerPlayer player2, @Nullable List<? extends UPokemon<?>> team2, BattleSettings settings);
 

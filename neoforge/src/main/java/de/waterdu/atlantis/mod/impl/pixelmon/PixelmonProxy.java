@@ -50,6 +50,7 @@ import com.pixelmonmod.pixelmon.items.UIElementItem;
 import com.pixelmonmod.pixelmon.items.helpers.ItemHelper;
 import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.file.FileExtensions;
+import de.waterdu.atlantis.mod.impl.common.battle.BattleCopies;
 import de.waterdu.atlantis.mod.impl.neoforge.modloader.event.NeoForgeEventBus;
 import de.waterdu.atlantis.mod.impl.pixelmon.event.PixelmonEventBridge;
 import de.waterdu.atlantis.mod.impl.pixelmon.wrapper.pokemon.battle.PixelmonBattle;
@@ -733,8 +734,8 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
     @Override
     public CompletableFuture<@Nullable UBattle<?>> startPlayerBattle(ServerPlayer player1, @Nullable List<? extends UPokemon<?>> team1, ServerPlayer player2, @Nullable List<? extends UPokemon<?>> team2, BattleSettings settings) {
         var builder = this.battleBuilder(settings)
-                .teamOne(new PlayerParticipant(player1, this.battleTeam(player1, team1, settings)))
-                .teamTwo(new PlayerParticipant(player2, this.battleTeam(player2, team2, settings)));
+                .teamOne(new PlayerParticipant(player1, this.battleTeam(player1, team1, settings, 0)))
+                .teamTwo(new PlayerParticipant(player2, this.battleTeam(player2, team2, settings, 1)));
         if (settings.teamSelectTime() > 0 && team1 == null && team2 == null) {
             builder.teamSelection(true).teamSelectionBuilder(TeamSelectionRegistry.builder().notCloseable());
         }
@@ -784,7 +785,7 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
                 .canDynamax(gimmick == EnumOldGenMode.Dynamax || gimmick == EnumOldGenMode.Both)
                 .build();
         return this.start(this.battleBuilder(settings)
-                .teamOne(new PlayerParticipant(player, this.battleTeam(player, team, settings)))
+                .teamOne(new PlayerParticipant(player, this.battleTeam(player, team, settings, 0)))
                 .teamTwo(participant));
     }
 
@@ -956,20 +957,33 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
     }
 
     /**
-     * Gets the Pokémon that a player battles with, trimmed to the team size. If the settings clone the teams, the
-     * Pokémon are copies.
+     * Gets the Pokémon that a player battles with, trimmed to the team size. If the settings clone the team of the
+     * side, the Pokémon are copies. If the side also keeps its experience, {@link BattleCopies} remembers each copy,
+     * so that {@code PixelmonEventBridge} gives the experience of the copy to the real Pokémon when the battle ends.
      *
      * @param player the player
      * @param team the team of the player, or {@code null} for the team of their party
      * @param settings the battle settings
+     * @param side the side of the player, {@code 0} or {@code 1}
      * @return the Pokémon of the team
      */
-    private List<Pokemon> battleTeam(ServerPlayer player, @Nullable List<? extends UPokemon<?>> team, BattleSettings settings) {
+    private List<Pokemon> battleTeam(ServerPlayer player, @Nullable List<? extends UPokemon<?>> team, BattleSettings settings, int side) {
         var members = team == null ? StorageProxy.getPartyNow(player).getTeam() : team.stream().map(PixelmonPokemon::unwrap).toList();
+        var clone = settings.cloneTeam(side);
+        var keep = clone && settings.experience() && settings.keepsExperience(side);
         var result = new ArrayList<Pokemon>();
         for (var pokemon : members) {
             if (result.size() < settings.teamSize()) {
-                result.add(settings.cloneTeams() ? PokemonFactory.copy(pokemon) : pokemon);
+                if (!clone) {
+                    result.add(pokemon);
+                    continue;
+                }
+
+                var copy = PokemonFactory.copy(pokemon);
+                if (keep) {
+                    BattleCopies.track(copy, new PixelmonPokemon(pokemon), new PixelmonPokemon(copy).experience());
+                }
+                result.add(copy);
             }
         }
 
