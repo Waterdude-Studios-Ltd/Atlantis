@@ -313,6 +313,20 @@ public final class AtlantisConfig {
     }
 
     /**
+     * Adds the config to the class index and, if it holds player data, to the player data configs. It is the opposite
+     * of {@link #forget(Config)}. It does not add the config to its instance.
+     *
+     * @param config the config
+     */
+    @SuppressWarnings("unchecked")
+    static void remember(Config<? extends Configuration> config) {
+        CLASS_TO_MOD.put(config.classes().getConfigurationClass(), config.owner());
+        if (config.isPlayerData() && !PLAYER_CONFIGS.contains(config)) {
+            PLAYER_CONFIGS.add((Config<? extends PlayerData>) config);
+        }
+    }
+
+    /**
      * Changes the {@link GsonBuilder} and then rebuilds the {@link Gson}.
      *
      * @param scope changes the builder

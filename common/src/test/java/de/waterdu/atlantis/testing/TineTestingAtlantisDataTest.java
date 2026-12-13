@@ -1,0 +1,157 @@
+package de.waterdu.atlantis.testing;
+
+import de.waterdu.atlantis.Atlantis;
+import de.waterdu.atlantis.Settings;
+import de.waterdu.atlantis.file.AtlantisConfigProxy;
+import de.waterdu.atlantis.file.AtlantisData;
+import de.waterdu.atlantis.file.auto.BasicConfiguration;
+import de.waterdu.atlantis.file.datatypes.Configuration;
+import de.waterdu.atlantis.mod.Mods;
+import de.waterdu.atlantis.playerdata.AtlantisPlayer;
+import de.waterdu.atlantis.ui.api.Button;
+import de.waterdu.atlantis.ui.api.ButtonCollector;
+import de.waterdu.atlantis.ui.api.Page;
+import de.waterdu.atlantis.ui.api.PageOptions;
+import de.waterdu.atlantis.util.entity.PlayerReference;
+import de.waterdu.atlantis.util.text.TextUtils;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * Tests the player data of Atlantis in the tests of a Tine: the name and the head of each test player, and the state of
+ * the configs of Atlantis after {@link TineTesting#clearConfigs()}.
+ */
+class TineTestingAtlantisDataTest {
+
+    private static final String MOD = "tine_testing_heads";
+    private static final AtlantisConfigProxy.Impl CONFIG = AtlantisConfigProxy.of(MOD);
+
+    /**
+     * Starts each test without a mod loader, as a Tine test starts.
+     */
+    @BeforeEach
+    void bootstrap() {
+        Mods.resetForTesting();
+        TineTesting.bootstrap();
+    }
+
+    /**
+     * Removes the configs and the mod loader, so that the other tests of Atlantis start as before.
+     */
+    @AfterEach
+    void reset() {
+        TineTesting.clearConfigs();
+        Mods.resetForTesting();
+    }
+
+    /**
+     * Checks that a page shows the head of a test player with the name and the UUID of the player, and a plain head for
+     * a player who is not a test player.
+     */
+    @Test
+    void aPageShowsTheHeadOfATestPlayer() {
+        var leader = TineTesting.player();
+        var buttons = TineTesting.buttons(new LeaderPage(leader), TineTesting.player());
+
+        assertThat(TextUtils.plain(buttons.getFirst().name())).isEqualTo(leader.name());
+        TineTestingAtlantisDataTest.assertHeadOf(buttons.getFirst().item(), leader);
+        assertThat(AtlantisData.headItem(UUID.randomUUID()).get(DataComponents.PROFILE)).as("a player who is not a test player").isNull();
+    }
+
+    /**
+     * Checks that {@link TineTesting#clearConfigs()} gives Atlantis back the configs that it had before
+     * {@link TineTesting#configs(Class[])} replaced them, and makes Atlantis not ready again, so that the settings of
+     * Atlantis give their defaults in the next test.
+     */
+    @Test
+    void clearConfigsRestoresTheConfigsOfAtlantis() {
+        var leader = TineTesting.player();
+        TineTesting.configs(Settings.class, AtlantisPlayer.class);
+
+        assertThat(Atlantis.CONFIG.internal().ready()).isTrue();
+        assertThat(AtlantisData.headItem(leader.uuid()).get(DataComponents.PROFILE)).as("the new config of the test has no data").isNull();
+
+        TineTesting.clearConfigs();
+
+        assertThat(Atlantis.CONFIG.internal().ready()).isFalse();
+        assertThat(Settings.get()).isNotNull();
+        TineTestingAtlantisDataTest.assertHeadOf(AtlantisData.headItem(leader.uuid()), leader);
+    }
+
+    /**
+     * Checks that a config of a Tine that a second call of {@link TineTesting#configs(Class[])} replaced comes back
+     * only as it was before the first call: the Tine has no configs and is not ready.
+     */
+    @Test
+    void clearConfigsRestoresTheStateBeforeTheFirstCall() {
+        TineTesting.configs(HeadSettings.class);
+        CONFIG.get(HeadSettings.class).rows = 5;
+        TineTesting.configs(HeadSettings.class);
+
+        assertThat(CONFIG.get(HeadSettings.class).rows).isEqualTo(3);
+
+        TineTesting.clearConfigs();
+
+        assertThat(CONFIG.internal().ready()).isFalse();
+        assertThat(CONFIG.orElse(HeadSettings.class, null)).isNull();
+    }
+
+    /**
+     * Checks that an item is the head of a player.
+     *
+     * @param item the item
+     * @param player the player
+     */
+    private static void assertHeadOf(ItemStack item, PlayerReference player) {
+        var profile = item.get(DataComponents.PROFILE);
+
+        assertThat(item.getItem()).isEqualTo(Items.PLAYER_HEAD);
+        assertThat(profile).isNotNull();
+        assertThat(profile.id()).contains(player.uuid());
+        assertThat(profile.name()).contains(player.name());
+    }
+
+    /**
+     * The settings of a Tine.
+     */
+    @BasicConfiguration(mod = MOD)
+    public static final class HeadSettings implements Configuration {
+
+        private int rows = 3;
+    }
+
+    /**
+     * A page that shows the head of a leader.
+     */
+    private static final class LeaderPage implements Page {
+
+        private final PlayerReference leader;
+
+        /**
+         * Creates the page.
+         *
+         * @param leader the leader
+         */
+        private LeaderPage(PlayerReference leader) {
+            this.leader = leader;
+        }
+
+        @Override
+        public PageOptions options(PlayerReference player) {
+            return PageOptions.builder().title("Leaders").rows(1).build();
+        }
+
+        @Override
+        public void addButtons(PlayerReference player, ButtonCollector buttons) {
+            buttons.collect(Button.builder().name(this.leader.name()).item(this.leader.skull()).index(4));
+        }
+    }
+}

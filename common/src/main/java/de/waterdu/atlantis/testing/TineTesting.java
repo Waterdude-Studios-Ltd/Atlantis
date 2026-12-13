@@ -18,6 +18,7 @@ import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.proxy.delegate.ModLoaderDelegate;
 import de.waterdu.atlantis.mod.proxy.delegate.PokemonDelegate;
 import de.waterdu.atlantis.permission.PermissionDefault;
+import de.waterdu.atlantis.playerdata.AtlantisPlayer;
 import de.waterdu.atlantis.playerdata.UUIDNameCache;
 import de.waterdu.atlantis.ui.api.Button;
 import de.waterdu.atlantis.ui.api.ButtonCollector;
@@ -58,7 +59,9 @@ import java.util.regex.Pattern;
  *     <li>{@code CONFIG.orElse(...)} and {@code de.waterdu.atlantis.Settings.get()} give their defaults, and the
  *     config directory is a new temporary directory.</li>
  *     <li>Permission checks of the players of {@link #player(String...)} and {@link #operator(String...)} give the
- *     nodes of that player, so a page with gates builds. Each test player has a name, such as {@code Player1}.</li>
+ *     nodes of that player, so a page with gates builds. Each test player has a name, such as {@code Player1}, and
+ *     the player data of Atlantis, so {@code AtlantisData.headItem(uuid)} and {@link PlayerReference#skull()} give a
+ *     head with the name and the UUID of the player. Any other UUID gives a plain head.</li>
  *     <li>The configs of the Tine are not registered until the test calls {@link #configs(Class[])}. Then the
  *     accessors of the Tine give their instances from memory.</li>
  *     <li>{@code Mods.pokemon()} throws until the test calls {@link #pokemon()}.</li>
@@ -93,7 +96,7 @@ public final class TineTesting {
     private static final Pattern OLD_PLACEHOLDER = Pattern.compile("%[a-z][a-z0-9_]*%|%(\\d+|[A-Za-z](?![A-Za-z0-9_]))");
     private static final Map<UUID, TestPlayer> PLAYERS = new ConcurrentHashMap<>();
     private static final TestPokemon POKEMON = new TestPokemon();
-    private static final List<Config<?>> CONFIGS = new ArrayList<>();
+    private static final Map<String, InMemoryConfigs.State> STATES = new LinkedHashMap<>();
     private static final AtomicInteger PLAYER_NUMBER = new AtomicInteger();
     private static volatile @Nullable TestLoader loader;
     private static volatile boolean minecraft;
@@ -225,11 +228,12 @@ public final class TineTesting {
     @SafeVarargs
     public static synchronized void configs(Class<? extends Configuration>... classes) {
         TineTesting.bootstrap();
-        TineTesting.nameCache();
+        TineTesting.atlantisData();
         var mods = new LinkedHashSet<String>();
         for (var clazz : classes) {
             var properties = TineTesting.properties(clazz);
-            CONFIGS.add(TineTesting.register(properties, clazz));
+            STATES.computeIfAbsent(properties.mod(), InMemoryConfigs::state);
+            TineTesting.register(properties, clazz);
             mods.add(properties.mod());
         }
 
@@ -295,12 +299,16 @@ public final class TineTesting {
     }
 
     /**
-     * Removes the configs that {@link #configs(Class[])} registered, with their instances. A mod without configs is
-     * not ready after that. Call it after each test, so that the next test starts without them.
+     * Gives each mod of {@link #configs(Class[])} back the configs that it had before the first of these calls since
+     * the last {@code clearConfigs()}, and makes it ready or not ready as it was then. The configs of the calls go,
+     * with their instances, and a config that a call replaced comes back with its instances. So a Tine has no configs
+     * after that, and Atlantis has its configs of the tests again and is not ready, also after a test registered
+     * configs of Atlantis such as {@code de.waterdu.atlantis.Settings}. Call it after each test, so that the next test
+     * starts without them.
      */
     public static synchronized void clearConfigs() {
-        CONFIGS.forEach(InMemoryConfigs::unregister);
-        CONFIGS.clear();
+        STATES.values().forEach(InMemoryConfigs::restore);
+        STATES.clear();
     }
 
     /**
@@ -435,21 +443,31 @@ public final class TineTesting {
      */
     private static PlayerReference player(int level, String... nodes) {
         TineTesting.bootstrap();
-        TineTesting.nameCache();
+        TineTesting.atlantisData();
         var uuid = UUID.randomUUID();
+        var name = "Player" + PLAYER_NUMBER.incrementAndGet();
         PLAYERS.put(uuid, new TestPlayer(level, Set.of(nodes)));
-        UUIDNameCache.add("Player" + PLAYER_NUMBER.incrementAndGet(), uuid);
+        UUIDNameCache.add(name, uuid);
+
+        var data = new AtlantisPlayer();
+        data.setUUID(uuid);
+        data.setName(name);
+        Atlantis.CONFIG.config(AtlantisPlayer.class).put(data);
         return PlayerReference.get(uuid);
     }
 
     /**
-     * Registers the name cache of Atlantis in memory if no config of it is registered, so that
-     * {@link PlayerReference#name()} and player data with a name work. The configs of Atlantis stay not ready, so that
-     * {@code Settings.get()} still gives its defaults.
+     * Registers the name cache and the player data of Atlantis in memory if they are not registered, so that
+     * {@link PlayerReference#name()}, {@link PlayerReference#skull()} and player data with a name work. The configs of
+     * Atlantis stay not ready, so that {@code Settings.get()} still gives its defaults.
      */
-    private static void nameCache() {
+    private static void atlantisData() {
         if (AtlantisConfig.findOwnerMod(UUIDNameCache.class) == null) {
             InMemoryConfigs.register(Atlantis.ID, "uuids.json", UUIDNameCache.class, new UUIDNameCache(), false);
+        }
+
+        if (AtlantisConfig.findOwnerMod(AtlantisPlayer.class) == null) {
+            InMemoryConfigs.register(Atlantis.ID, TineTesting.properties(AtlantisPlayer.class).path(), AtlantisPlayer.class, new AtlantisPlayer(), false);
         }
     }
 
@@ -490,10 +508,9 @@ public final class TineTesting {
      * @param properties the file properties of the class
      * @param clazz the config class
      * @param <T> the configuration type
-     * @return the config
      * @throws IllegalArgumentException if the class has no public constructor without parameters
      */
-    private static <T extends Configuration> Config<T> register(FileProperties properties, Class<T> clazz) {
+    private static <T extends Configuration> void register(FileProperties properties, Class<T> clazz) {
         T instance;
         try {
             instance = clazz.getConstructor().newInstance();
@@ -501,7 +518,7 @@ public final class TineTesting {
             throw new IllegalArgumentException(clazz.getName() + " needs a public constructor without parameters", e);
         }
 
-        return InMemoryConfigs.register(properties.mod(), properties.path(), clazz, instance, properties.i18n());
+        InMemoryConfigs.register(properties.mod(), properties.path(), clazz, instance, properties.i18n());
     }
 
     /**

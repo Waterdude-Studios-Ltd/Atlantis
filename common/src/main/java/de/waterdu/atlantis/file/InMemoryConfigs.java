@@ -9,11 +9,15 @@ import de.waterdu.atlantis.mod.proxy.delegate.ModLoaderDelegate;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import org.jetbrains.annotations.ApiStatus;
 
+import java.util.List;
+import java.util.Map;
+
 /**
  * Registers configs whose instances stay in memory, for {@code de.waterdu.atlantis.testing.TineTesting}. A config of
  * this class has {@link Volatile} storage: it reads and writes no file, and it has the instances that a test puts.
  * Each method uses the same steps as the registration at server start: {@link AtlantisConfig#register},
- * {@link Config#remapLang()} and {@link AtlantisConfig#postRegistration(String)}. Each method throws while a server
+ * {@link Config#remapLang()} and {@link AtlantisConfig#postRegistration(String)}. {@link #state(String)} and
+ * {@link #restore(State)} give a mod back the configs that it had before a test. Each method throws while a server
  * runs, so that no server config changes to memory only.
  */
 @ApiStatus.Internal
@@ -67,22 +71,41 @@ public final class InMemoryConfigs {
     }
 
     /**
-     * Removes a config that {@link #register} registered, if it is still the config of its class. The configs of its
-     * mod are not ready after that if the mod has no other config.
+     * Gets the state of the configs of a mod, so that {@link #restore(State)} can give it back later.
      *
-     * @param config the config
+     * @param mod the ID of the mod
+     * @return the configs of the mod and whether they are ready, now
      * @throws IllegalStateException if a server runs
      */
-    public static void unregister(Config<?> config) {
+    public static State state(String mod) {
         InMemoryConfigs.checkNoServer();
-        var parent = AtlantisConfig.of(config.owner());
-        if (parent.configs.remove(config.key(), config)) {
-            AtlantisConfig.forget(config);
+        var instance = AtlantisConfig.of(mod);
+        return new State(mod, Map.copyOf(instance.configs), instance.ready());
+    }
+
+    /**
+     * Gives a mod back the configs and the ready state of the state: it removes each config that the state does not
+     * have, puts back each config of the state that another config replaced, and sets the ready state. A config that
+     * comes back keeps the instances that it holds. The tracker of the loads of the mod is not changed.
+     *
+     * @param state the state from {@link #state(String)}
+     * @throws IllegalStateException if a server runs
+     */
+    public static void restore(State state) {
+        InMemoryConfigs.checkNoServer();
+        var instance = AtlantisConfig.of(state.mod());
+        for (var config : List.copyOf(instance.configs.values())) {
+            if (state.configs().get(config.key()) != config && instance.configs.remove(config.key(), config)) {
+                AtlantisConfig.forget(config);
+            }
         }
 
-        if (parent.configs.isEmpty()) {
-            parent.ready.set(false);
+        for (var config : state.configs().values()) {
+            instance.configs.put(config.key(), config);
+            AtlantisConfig.remember(config);
         }
+
+        instance.ready.set(state.ready());
     }
 
     /**
@@ -95,4 +118,13 @@ public final class InMemoryConfigs {
             throw new IllegalStateException("Configs in memory are only for unit tests without a server");
         }
     }
+
+    /**
+     * The configs of a mod at one time.
+     *
+     * @param mod the ID of the mod
+     * @param configs the configs of the mod, by key
+     * @param ready {@code true} if the configs of the mod were ready
+     */
+    public record State(String mod, Map<String, Config<? extends Configuration>> configs, boolean ready) {}
 }
