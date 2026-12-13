@@ -358,6 +358,20 @@ public final class AtlantisConfigProxy {
         }
 
         /**
+         * Finds the data in memory whose {@link Data#identifier()} is the identifier, without a read from storage.
+         * Use it for data that has an ID that admins choose, for example {@code byIdentifier(Gym.class, "rock")}. It
+         * also finds an instance whose identifier changed since its last save. See {@link Config#byIdentifier}.
+         *
+         * @param clazz the data class
+         * @param identifier the identifier, which is the file name without the extension
+         * @param <T> the data type
+         * @return the instance, or {@code null} if no instance in memory has the identifier
+         */
+        public <T extends Configuration> @Nullable T byIdentifier(Class<T> clazz, String identifier) {
+            return this.config(clazz).byIdentifier(identifier);
+        }
+
+        /**
          * Loads player data from storage if it is not in memory, and blocks until storage returns it.
          *
          * @return the instance, or {@code null} if there is none

@@ -168,6 +168,38 @@ public final class ConfigFixtures {
     }
 
     /**
+     * Has an identifier that is not its UUID, like data with an ID that admins choose.
+     */
+    public static class IdentifiedData extends SampleData {
+
+        public String id = "";
+
+        /**
+         * Creates identified data with a random UUID, a value of {@code 0} and an empty ID.
+         */
+        public IdentifiedData() {}
+
+        /**
+         * Creates identified data with a random UUID.
+         *
+         * @param id the ID of the data
+         * @param value the value of the data
+         */
+        public IdentifiedData(String id, int value) {
+            super(UUID.randomUUID(), value);
+            this.id = id;
+        }
+
+        /**
+         * @return the ID of this data
+         */
+        @Override
+        public String identifier() {
+            return this.id;
+        }
+    }
+
+    /**
      * Records the thread that serializes it, so that tests can check where a storage takes its snapshot.
      */
     public static class ThreadRecordingData extends SampleData {

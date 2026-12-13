@@ -26,8 +26,10 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -294,7 +296,8 @@ public class Flatfile implements Storage {
 
     /**
      * Writes the serialized data instance to a new temporary file on {@link Atlantis#THREAD_POOL}, then moves it over
-     * the file of the instance.
+     * the file of the instance. If another instance in memory with another UUID uses the same file, it logs an error
+     * and does not write (see {@link Config#updateIdentifier}).
      *
      * @param config the config of the data
      * @param data the data instance, which gives the file
@@ -305,6 +308,15 @@ public class Flatfile implements Storage {
      *     failed
      */
     private <T extends Configuration> CompletableFuture<Boolean> writeJson(Config<T> config, T data, String json, long ticket) {
+        var user = config.updateIdentifier(data);
+        if (user != null) {
+            AtlantisLogger.error(
+                    "Did not save the instance of {} with UUID {} to file {}, because the instance with UUID {} uses that file. Give each instance its own identifier!",
+                    config.name(), ((Data) data).uuid(), config.filename((Data) data), ((Data) user).uuid()
+            );
+            return CompletableFuture.completedFuture(false);
+        }
+
         var result = new CompletableFuture<Boolean>();
         Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "save an instance of " + config.name(), () -> {
             var moved = new File[1];
@@ -557,7 +569,8 @@ public class Flatfile implements Storage {
     /**
      * Reads every data file in the directory and its subdirectories, as {@link #readAll(Config, File, Set)} does. If
      * two files hold an instance with the same UUID, the newer file wins. The cleanup after the read removes the other
-     * file.
+     * file. Instances from files whose name matches their identifier go into memory first, so that such an instance
+     * keeps its file when an instance from another file has the same identifier.
      *
      * @param config the config to read
      * @param dir the directory to read
@@ -573,52 +586,93 @@ public class Flatfile implements Storage {
             return result;
         }
 
-        var dirs = dir.listFiles();
-        if (dirs != null) {
-            for (final var toRead : dirs) {
-                if (toRead != null) {
-                    if (toRead.isFile() && !toRead.getName().startsWith(".") && !toRead.getName().endsWith(INVALID_EXT) && !toRead.getName().endsWith(TEMP_EXT)) {
-                        try {
-                            if (this.isServerAlive()) {
-                                try (var fs = new FileInputStream(toRead);
-                                     var ir = new InputStreamReader(fs, StandardCharsets.UTF_8);
-                                     var br = new BufferedReader(ir)) {
-                                    var in = config.gson().fromJson(br, config.classes().getConfigurationClass());
-                                    var uuid = ((Data) in).uuid();
-                                    var earlier = seen.get(uuid);
-                                    var newer = earlier == null || toRead.lastModified() > earlier.lastModified();
-                                    if (newer) {
-                                        seen.put(uuid, toRead);
-                                        this.lastFiles.put(uuid, toRead.getAbsoluteFile());
-                                    }
-
-                                    config.putUnsafe(in, earlier != null && newer);
-
-                                    if (!names.isEmpty() && !names.contains(config.filename((Data) in))) {
-                                        this.writeSpecific(config, in);
-                                    }
-                                }
-                            }
-                        } catch (Exception e) {
-                            if (toRead.getName().endsWith(config.dataFileExtension()) || toRead.getName().endsWith(FileExtensions.JSON)) {
-                                this.failRead(config, toRead, e);
-                            } else {
-                                AtlantisLogger.error("Failed to read {} for file {}: {}", config.name(), toRead.getName(), e.getMessage());
-                            }
-                        }
-                    } else if (toRead.isDirectory()) {
-                        if (!toRead.getName().startsWith(".")) {
-                            this.subdirectories = true;
-                        }
-
-                        this.readAll(config, toRead, names, seen);
-                    }
+        var parsed = new ArrayList<ParsedFile<T>>();
+        this.parseAll(config, dir, parsed);
+        parsed.sort(Comparator.comparing(file -> !file.named()));
+        for (var file : parsed) {
+            var toRead = file.file();
+            var in = file.instance();
+            try {
+                var uuid = ((Data) in).uuid();
+                var earlier = seen.get(uuid);
+                var newer = earlier == null || toRead.lastModified() > earlier.lastModified();
+                if (newer) {
+                    seen.put(uuid, toRead);
+                    this.lastFiles.put(uuid, toRead.getAbsoluteFile());
                 }
+
+                config.putUnsafe(in, earlier != null && newer);
+
+                if (!names.isEmpty() && !names.contains(config.filename((Data) in))) {
+                    this.writeSpecific(config, in);
+                }
+            } catch (Exception e) {
+                this.failParse(config, toRead, e);
             }
         }
 
         result.complete(true);
         return result;
+    }
+
+    /**
+     * Parses every data file in the directory and its subdirectories. It skips hidden, invalid and temporary files,
+     * and records each file that fails to parse.
+     *
+     * @param config the config to read
+     * @param dir the directory to read
+     * @param parsed receives each file and its instance
+     * @param <T> the configuration type
+     */
+    private <T extends Configuration> void parseAll(Config<T> config, File dir, List<ParsedFile<T>> parsed) {
+        var dirs = dir.listFiles();
+        if (dirs == null) {
+            return;
+        }
+
+        for (final var toRead : dirs) {
+            if (toRead == null || !this.isServerAlive()) {
+                continue;
+            }
+
+            if (toRead.isFile() && !toRead.getName().startsWith(".") && !toRead.getName().endsWith(INVALID_EXT) && !toRead.getName().endsWith(TEMP_EXT)) {
+                try (var fs = new FileInputStream(toRead);
+                     var ir = new InputStreamReader(fs, StandardCharsets.UTF_8);
+                     var br = new BufferedReader(ir)) {
+                    var in = config.gson().fromJson(br, config.classes().getConfigurationClass());
+                    if (!(in instanceof Data data) || data.uuid() == null) {
+                        throw new IOException("The file holds no data with a UUID");
+                    }
+
+                    parsed.add(new ParsedFile<>(toRead, in, config.filename(data).equals(toRead.getName())));
+                } catch (Exception e) {
+                    this.failParse(config, toRead, e);
+                }
+            } else if (toRead.isDirectory()) {
+                if (!toRead.getName().startsWith(".")) {
+                    this.subdirectories = true;
+                }
+
+                this.parseAll(config, toRead, parsed);
+            }
+        }
+    }
+
+    /**
+     * Records a data file that failed to read. A JSON or data file goes to {@link #failRead}, and a file with another
+     * extension is only logged.
+     *
+     * @param config the config of the file
+     * @param file the file
+     * @param error the error of the read
+     * @param <T> the configuration type
+     */
+    private <T extends Configuration> void failParse(Config<T> config, File file, Exception error) {
+        if (file.getName().endsWith(config.dataFileExtension()) || file.getName().endsWith(FileExtensions.JSON)) {
+            this.failRead(config, file, error);
+        } else {
+            AtlantisLogger.error("Failed to read {} for file {}: {}", config.name(), file.getName(), error.getMessage());
+        }
     }
 
     /**
@@ -1172,5 +1226,16 @@ public class Flatfile implements Storage {
         }
 
         return file.renameTo(dest);
+    }
+
+    /**
+     * A data file that a full read parsed, and its instance.
+     *
+     * @param file the file
+     * @param instance the instance that the file holds
+     * @param named {@code true} if the name of the file is the file name of the instance
+     * @param <T> the configuration type
+     */
+    private record ParsedFile<T>(File file, T instance, boolean named) {
     }
 }

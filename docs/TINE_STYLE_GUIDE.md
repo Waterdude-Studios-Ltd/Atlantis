@@ -190,6 +190,7 @@ Mark each config class with `@FileBackedObject(mod = ..., path = ...)`. Get conf
 | `CONFIG.now(Player.class, key)` | the data, and blocks until it is read |
 | `CONFIG.loadedData(Player.class, uuid)` | the data in memory, without a read, or `null`. Use it for online players, not `get(...).getNow(null)`. |
 | `CONFIG.all(Gym.class)` | all data in memory |
+| `CONFIG.byIdentifier(Gym.class, "rock")` | the data in memory whose `identifier()` is `rock`, or `null` |
 | `CONFIG.orElse(Settings.class, fallback)` | the configuration, or the fallback if the configs are not ready |
 
 - `PlayerData.onLogin(player)` runs on the server thread after the data of the player is in memory, for every
@@ -281,6 +282,22 @@ Keep the data that a Tine writes to files small and direct:
     file name of a `Data` instance (`identifier()`).
   - A thing that the code makes, such as a player or a record made at run time, has a UUID.
   - Atlantis `Data` needs `uuid()` as its key. That UUID stays in the file, but other data does not refer to it.
+  - To give a `Data` class an ID that the admin chooses, keep the ID in a field and return it from `identifier()`.
+    Find an instance with `CONFIG.byIdentifier(Gym.class, id)`, not with a loop over `CONFIG.all(...)`. Before you
+    make an instance, check that `byIdentifier` gives `null` for its ID, and tell the admin if the ID is taken:
+    ```java
+    @Override
+    public String identifier() {
+        return this.id;
+    }
+
+    if (AquaGyms.CONFIG.byIdentifier(Gym.class, id) != null) {
+        throw CommandFailure.of(Config.negative("gymExists", id));
+    }
+    ```
+    Two instances with different UUIDs cannot use one file. If a second instance gets the ID of another, Atlantis
+    logs an error, keeps the file of the first instance, and does not save the second instance until its ID is free.
+    If an ID changes, the next save moves the instance to its new file and removes the old file.
 - **Put fields that come in pairs into one class.** AquaGyms' `GymData` has one `Versus` object for player leaders and
   one for NPC leaders. Each holds the rules, the commands and the `BattleStats`. `versus(npc)` replaces each
   `npc ? a : b`.

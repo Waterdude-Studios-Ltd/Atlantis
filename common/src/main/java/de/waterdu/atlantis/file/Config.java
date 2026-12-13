@@ -21,6 +21,7 @@ import net.minecraft.Util;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 import org.jetbrains.annotations.ApiStatus;
+import org.jspecify.annotations.Nullable;
 
 import java.io.InvalidClassException;
 import java.sql.SQLException;
@@ -64,6 +65,8 @@ public class Config<T extends Configuration> {
     private final Map<UUID, T> uuidDataMap = new ConcurrentHashMap<>();
     private final Map<String, T> nameDataMap = new ConcurrentHashMap<>();
     private final Map<String, T> filenameDataMap = new ConcurrentHashMap<>();
+    private final Map<UUID, FileName> fileNames = new ConcurrentHashMap<>();
+    private final Map<String, T> fileUsers = new ConcurrentHashMap<>();
 
     private final boolean forceLoad;
     private final boolean lang;
@@ -152,6 +155,10 @@ public class Config<T extends Configuration> {
     }
 
     /**
+     * Gets the instances in memory by file name. A save of an instance, {@link #updateIdentifier} and
+     * {@link #byIdentifier} move an instance to its new file name after its identifier changed. If two instances have
+     * the same file name, the map holds the instance that used the file first.
+     *
      * @return the live map of the instances in memory, by file name
      */
     public Map<String, T> filenameDataMap() {
@@ -310,6 +317,8 @@ public class Config<T extends Configuration> {
         this.uuidDataMap.clear();
         this.nameDataMap.clear();
         this.filenameDataMap.clear();
+        this.fileNames.clear();
+        this.fileUsers.clear();
     }
 
     /**
@@ -411,7 +420,7 @@ public class Config<T extends Configuration> {
 
                 this.dataSet.add(data);
                 this.uuidDataMap.put(uuid, data);
-                this.filenameDataMap.put(this.filename(cast), data);
+                this.mapFile(data);
 
                 if (data instanceof NamedData namedData) {
                     this.nameDataMap.put(namedData.name(), data);
@@ -484,6 +493,12 @@ public class Config<T extends Configuration> {
         Config.removeIfSame(this.uuidDataMap, uuid, data);
         Config.removeIfSame(this.filenameDataMap, this.filename((Data) data), data);
 
+        var name = this.fileNames.remove(uuid);
+        if (name != null) {
+            Config.removeIfSame(this.filenameDataMap, name.filename(), data);
+            Config.removeIfSame(this.fileUsers, name.path(), data);
+        }
+
         if (data instanceof NamedData namedData) {
             Config.removeIfSame(this.nameDataMap, namedData.name(), data);
         }
@@ -536,12 +551,187 @@ public class Config<T extends Configuration> {
             if (data instanceof NamedData namedData) {
                 this.nameDataMap.remove(oldName);
                 this.nameDataMap.put(namedData.name(), data);
-                this.filenameDataMap.remove(oldFilename);
-                this.filenameDataMap.put(this.filename(namedData), data);
+                Config.removeIfSame(this.filenameDataMap, oldFilename, data);
+                if (this.uuidDataMap.get(namedData.uuid()) == data) {
+                    this.mapFile(data);
+                } else {
+                    this.filenameDataMap.put(this.filename(namedData), data);
+                }
             }
         } finally {
             this.lock.unlock();
         }
+    }
+
+    /**
+     * Finds the instance in memory whose {@link Data#identifier()} is the identifier. It does not read from storage.
+     * It also finds an instance whose identifier changed after it was put or saved. If two instances in different
+     * directories have the same identifier, it gives the instance that used the file name first.
+     *
+     * @param identifier the identifier, which is the file name without the extension
+     * @return the instance, or {@code null} if no instance in memory has the identifier or the config is not data
+     */
+    public @Nullable T byIdentifier(String identifier) {
+        var filename = identifier + this.dataFileExtension();
+        var mapped = this.filenameDataMap.get(filename);
+        if (mapped != null && this.isCurrent(mapped, identifier)) {
+            return mapped;
+        }
+
+        this.lock.lock();
+        try {
+            if (mapped != null && this.uuidDataMap.get(((Data) mapped).uuid()) == mapped) {
+                this.mapFile(mapped);
+            }
+
+            T found = null;
+            for (var data : this.dataSet) {
+                if (identifier.equals(((Data) data).identifier())) {
+                    this.mapFile(data);
+                    found = found == null ? data : found;
+                }
+            }
+
+            var holder = this.filenameDataMap.get(filename);
+            return holder != null && this.isCurrent(holder, identifier) ? holder : found;
+        } finally {
+            this.lock.unlock();
+        }
+    }
+
+    /**
+     * Moves the instance to its current file name in memory, after its {@link Data#identifier()} or
+     * {@link Data#dir()} changed. Each save of the instance calls this, so call it only where the code must find the
+     * instance by its new identifier before the save.
+     * Two instances with different UUIDs cannot use one file. The instance that used the file first keeps it, and the
+     * storage refuses to save the other instance and logs an error until it has a free identifier.
+     *
+     * @param data the instance
+     * @return the other instance that uses the same file, or {@code null} if this instance can use its file
+     */
+    public @Nullable T updateIdentifier(T data) {
+        this.lock.lock();
+        try {
+            var cast = (Data) data;
+            var uuid = AtlantisConfig.copyUUID(cast.uuid());
+            if (this.uuidDataMap.get(uuid) == data) {
+                this.mapFile(data);
+            }
+
+            var path = Config.path(cast, this.filename(cast));
+            var user = this.fileUsers.get(path);
+            if (user != null && user != data && !this.isFileUser(user, path)) {
+                if (this.uuidDataMap.get(((Data) user).uuid()) == user) {
+                    this.mapFile(user);
+                } else {
+                    Config.removeIfSame(this.fileUsers, path, user);
+                }
+
+                user = this.fileUsers.get(path);
+            }
+
+            if (user == null || user == data || ((Data) user).uuid().equals(uuid)) {
+                if (this.uuidDataMap.get(uuid) == data) {
+                    this.claimFile(data, this.fileNames.get(uuid));
+                }
+
+                return null;
+            }
+
+            return user;
+        } finally {
+            this.lock.unlock();
+        }
+    }
+
+    /**
+     * Records the current file of the instance, and moves it away from its old file. The caller must hold the lock,
+     * and the instance must be the instance in memory for its UUID.
+     *
+     * @param data the instance
+     */
+    private void mapFile(T data) {
+        var cast = (Data) data;
+        var uuid = AtlantisConfig.copyUUID(cast.uuid());
+        var filename = this.filename(cast);
+        var current = new FileName(filename, Config.path(cast, filename));
+        var previous = this.fileNames.put(uuid, current);
+        if (previous != null && !previous.equals(current)) {
+            Config.removeIfSame(this.filenameDataMap, previous.filename(), data);
+            Config.removeIfSame(this.fileUsers, previous.path(), data);
+        }
+
+        if (!this.claimFile(data, current) && !current.equals(previous)) {
+            var user = (Data) this.fileUsers.get(current.path());
+            AtlantisLogger.error(
+                    "The instance of {} with UUID {} has the identifier '{}', which the instance with UUID {} already has. Only the instance with UUID {} is saved to file {}. Give each instance its own identifier!",
+                    this.name(), cast.uuid(), cast.identifier(), user.uuid(), user.uuid(), current.path()
+            );
+        }
+    }
+
+    /**
+     * Makes the instance the user of its file and the holder of its file name, unless another instance in memory
+     * with another UUID already uses the file. The caller must hold the lock.
+     *
+     * @param data the instance
+     * @param name the current file of the instance, or {@code null} if it is not recorded
+     * @return {@code true} if the instance uses its file
+     */
+    private boolean claimFile(T data, @Nullable FileName name) {
+        if (name == null) {
+            return false;
+        }
+
+        var user = this.fileUsers.get(name.path());
+        if (user != null && user != data && this.isFileUser(user, name.path()) && !((Data) user).uuid().equals(((Data) data).uuid())) {
+            return false;
+        }
+
+        this.fileUsers.put(name.path(), data);
+
+        var holder = this.filenameDataMap.get(name.filename());
+        if (holder == null || holder == data || !this.isCurrent(holder, ((Data) holder).identifier()) || !this.filename((Data) holder).equals(name.filename())) {
+            this.filenameDataMap.put(name.filename(), data);
+        }
+
+        return true;
+    }
+
+    /**
+     * Checks that the instance is in memory and still has the identifier.
+     *
+     * @param data the instance
+     * @param identifier the identifier
+     * @return {@code true} if the instance is the instance in memory for its UUID and has the identifier
+     */
+    private boolean isCurrent(T data, String identifier) {
+        var cast = (Data) data;
+        return identifier.equals(cast.identifier()) && this.uuidDataMap.get(cast.uuid()) == data;
+    }
+
+    /**
+     * Checks that the instance is in memory and that its current file is the path.
+     *
+     * @param data the instance
+     * @param path the path from {@link #path(Data, String)}
+     * @return {@code true} if the instance still uses the file
+     */
+    private boolean isFileUser(T data, String path) {
+        var cast = (Data) data;
+        return this.uuidDataMap.get(cast.uuid()) == data && path.equals(Config.path(cast, this.filename(cast)));
+    }
+
+    /**
+     * Gets the path of the file of an instance, relative to the data directory.
+     *
+     * @param data the instance
+     * @param filename the file name of the instance
+     * @return the file name, after the directory of the instance and {@code /} if it has one
+     */
+    private static String path(Data data, String filename) {
+        var dir = data.dir();
+        return dir.isEmpty() ? filename : dir + "/" + filename;
     }
 
     /**
@@ -761,6 +951,10 @@ public class Config<T extends Configuration> {
         if (specific == null) {
             return this.storage.write(this).whenComplete((b, err) -> Mods.modLoader().event(UEvent.WRITE_CONFIG).emit(new ConfigEventPayload.Write(this, this.cc.get())));
         } else if (specific.getClass().equals(this.classes.getConfigurationClass())) {
+            if (this.isData()) {
+                this.updateIdentifier(specific);
+            }
+
             if (this.isPlayerData()) {
                 if (!immediate) {
                     this.queue(specific);
@@ -1081,5 +1275,14 @@ public class Config<T extends Configuration> {
 
         return CompletableFuture.allOf(writes.toArray(CompletableFuture[]::new))
                 .thenApply(done -> writes.stream().allMatch(write -> write.join()));
+    }
+
+    /**
+     * The file of an instance, as {@link #mapFile} recorded it.
+     *
+     * @param filename the file name, from {@link #filename(Data)}
+     * @param path the file name after the directory of the instance
+     */
+    private record FileName(String filename, String path) {
     }
 }
