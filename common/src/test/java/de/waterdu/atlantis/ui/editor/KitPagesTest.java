@@ -6,6 +6,7 @@ import de.waterdu.atlantis.ui.api.Button;
 import de.waterdu.atlantis.ui.api.ChatPrompt;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.util.text.TextUtils;
+import net.minecraft.world.item.Items;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -116,6 +117,29 @@ class KitPagesTest {
     }
 
     /**
+     * Checks that a list page adds the controls of the Tine at each build, with the page, and shows the removal rule
+     * for a removal of the Tine.
+     */
+    @Test
+    void aListPageAddsTheControlsOfTheTine() {
+        var values = new Values();
+        List<ListPage<String>> pages = new ArrayList<>();
+        var page = new ListPage<>("Names", Binding.<List<String>>field(values, "names", () -> {}), name -> Button.builder().name(name).item(Items.PAPER), null)
+                .removable(name -> {})
+                .controls((list, player, buttons) -> {
+                    pages.add(list);
+                    buttons.collect(Button.builder().name("Own").item(Items.PAPER).index(46));
+                });
+
+        var buttons = KitPagesTest.buttons(page);
+        KitPagesTest.buttons(page);
+
+        assertThat(KitPagesTest.name(KitPagesTest.at(buttons, 46))).isEqualTo("Own");
+        assertThat(KitPagesTest.at(buttons, 0).lore().stream().map(line -> TextUtils.asString(line)).toList()).anyMatch(line -> line.contains("Shift click to remove"));
+        assertThat(pages).containsExactly(page, page);
+    }
+
+    /**
      * Builds the page for an operator.
      *
      * @param page the page
@@ -153,5 +177,6 @@ class KitPagesTest {
 
         int slot = -1;
         String text = "";
+        List<String> names = new ArrayList<>(List.of("a", "b"));
     }
 }

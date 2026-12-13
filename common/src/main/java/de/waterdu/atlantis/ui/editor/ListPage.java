@@ -26,7 +26,8 @@ import java.util.function.Supplier;
  * click later ({@link #reorderable}), and a shift click removes it ({@link #removable}). The second click of a double
  * click does nothing.
  *
- * <p>Slots: 0 to 44 the entries, 45 previous page, 47 "Add", 49 "Go Back", 53 next page.
+ * <p>Slots: 0 to 44 the entries, 45 previous page, 47 "Add", 49 "Go Back", 53 next page. {@link #controls} puts
+ * buttons of the Tine in 46, 48 and 50 to 52.
  *
  * <pre>{@code
  * static final ChatPrompt ALIAS = ChatPrompt.builder().message("<gray>Type the alias, or <white>cancel<gray>:").build();
@@ -49,6 +50,8 @@ public final class ListPage<T> extends EditorPage {
     private final Function<? super T, Button.Builder> display;
     private @Nullable BiFunction<? super T, ? super ListPage<T>, ? extends Page> editor;
     private @Nullable Consumer<PlayerReference> adder;
+    private @Nullable Consumer<? super T> remover;
+    private @Nullable Controls<T> controls;
     private boolean removable;
     private boolean reorderable;
     private volatile int page;
@@ -87,6 +90,35 @@ public final class ListPage<T> extends EditorPage {
      */
     public ListPage<T> removable() {
         this.removable = true;
+        return this;
+    }
+
+    /**
+     * Makes a shift click on an entry run an action of your own in place of the removal from the list, for an entry
+     * whose removal does more, such as a leader who loses a role. The page shows the list again after the action.
+     *
+     * @param remover removes the entry and saves, on the server thread
+     * @return this page
+     */
+    public ListPage<T> removable(Consumer<? super T> remover) {
+        this.removable = true;
+        this.remover = remover;
+        return this;
+    }
+
+    /**
+     * Adds buttons of your own in the free slots of the last row: 46, 48, 50, 51 and 52, and 47 if the page has no
+     * "Add" button. The page calls it at each build.
+     *
+     * <pre>{@code
+     * list.controls((page, player, buttons) -> buttons.collect(EditorButtons.toggle("Locked", team.field("locked"), 48, page)));
+     * }</pre>
+     *
+     * @param controls adds the buttons
+     * @return this page
+     */
+    public ListPage<T> controls(Controls<T> controls) {
+        this.controls = controls;
         return this;
     }
 
@@ -196,6 +228,11 @@ public final class ListPage<T> extends EditorPage {
                     .onClick(click -> !click.rate().isDouble(), click -> adder.accept(click.player()))
             );
         }
+
+        var controls = this.controls;
+        if (controls != null) {
+            controls.add(this, player, buttons);
+        }
     }
 
     /**
@@ -228,10 +265,31 @@ public final class ListPage<T> extends EditorPage {
 
         if (this.removable) {
             builder.loreLine("<dark_gray>Shift click to remove");
-            builder.onClick(click -> ListPage.single(click) && click.button().isLeft() && click.style().isShift(), click -> this.write(click.player(), ListEdits.removed(this.current(), entry)));
+            builder.onClick(click -> ListPage.single(click) && click.button().isLeft() && click.style().isShift(), click -> this.remove(click.player(), entry));
         }
 
         return builder;
+    }
+
+    /**
+     * Removes an entry with the action of the page, or from the list, and shows the page again. An entry that is no
+     * longer in the list is not removed.
+     *
+     * @param player the player
+     * @param entry the entry
+     */
+    private void remove(PlayerReference player, T entry) {
+        var remover = this.remover;
+        if (remover == null) {
+            this.write(player, ListEdits.removed(this.current(), entry));
+            return;
+        }
+
+        if (ListEdits.indexOf(this.current(), entry) >= 0) {
+            remover.accept(entry);
+        }
+
+        this.refresh(player);
     }
 
     /**
@@ -266,5 +324,23 @@ public final class ListPage<T> extends EditorPage {
      */
     private static boolean single(Click click) {
         return !click.rate().isDouble();
+    }
+
+    /**
+     * Adds buttons of a Tine to a list page.
+     *
+     * @param <T> the type of the entries
+     */
+    @FunctionalInterface
+    public interface Controls<T> {
+
+        /**
+         * Adds the buttons, in the free slots of the last row.
+         *
+         * @param page the list page, for example the page that a toggle shows again
+         * @param player the player who views the page
+         * @param buttons the collector that receives the buttons
+         */
+        void add(ListPage<T> page, PlayerReference player, ButtonCollector buttons);
     }
 }

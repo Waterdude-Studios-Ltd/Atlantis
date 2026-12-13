@@ -272,6 +272,48 @@ public final class EditorGameTest {
     }
 
     /**
+     * Checks that a shift click on an entry of a list page runs the removal of the Tine, and that a control of the
+     * Tine in the last row runs its click.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void aListPageRunsTheRemovalAndControlsOfTheTine(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var values = new Values();
+        Binding<List<String>> names = Binding.field(values, "names", () -> {});
+        List<String> removed = new ArrayList<>();
+        var page = new ListPage<>("Names", names, name -> Button.builder().name(name).item(Items.PAPER), null)
+                .removable(name -> {
+                    removed.add(name);
+                    values.names = new ArrayList<>(List.of("b", "c"));
+                })
+                .controls((list, viewer, buttons) -> buttons.collect(Button.builder()
+                        .name("Clear")
+                        .item(Items.BARRIER)
+                        .index(46)
+                        .sync()
+                        .onClick(click -> {
+                            names.set(new ArrayList<>());
+                            list.refresh(click.player());
+                        })
+                ));
+        AtlantisUI.open(player, page);
+
+        helper.startSequence()
+                .thenWaitUntil(() -> EditorGameTest.unlocked(player))
+                .thenExecute(() -> helper.assertValueEqual(EditorGameTest.name(player, 46), "Clear", "control"))
+                .thenExecute(() -> EditorGameTest.click(player, 0, 0, ClickType.QUICK_MOVE))
+                .thenWaitUntil(() -> helper.assertValueEqual(removed, List.of("a"), "removed by the Tine"))
+                .thenWaitUntil(() -> helper.assertValueEqual(EditorGameTest.name(player, 0), "b", "first entry after the removal"))
+                .thenWaitUntil(() -> EditorGameTest.unlocked(player))
+                .thenExecute(() -> EditorGameTest.click(player, 46))
+                .thenWaitUntil(() -> helper.assertValueEqual(values.names, List.of(), "names after the control"))
+                .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.container(player).getSlot(0).getItem().isEmpty(), "an entry still shows"))
+                .thenSucceed();
+    }
+
+    /**
      * Checks that a page gate shows a barrier in place of the page, and that a field gate shows a barrier in place of
      * the field.
      *
