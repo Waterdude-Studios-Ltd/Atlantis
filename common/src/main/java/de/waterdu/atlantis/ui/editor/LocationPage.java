@@ -23,9 +23,10 @@ import java.util.List;
  * level together. A {@link LocalPosition} value stores the position and the rotation, and the Tine keeps the level
  * itself. Each change saves at once.
  *
- * <p>Slots: 10 the current value, 12 "Set to Where You Stand", 13 "Set to the Block Center" (the center of the block
- * the player stands in, the yaw turned to the nearest 90 degrees, and the pitch 0), 14 "Teleport There", 16 "Clear"
- * when the page is clearable. "Go Back" is on the navigation bar below the chest.
+ * <p>The page has one row: 2 "Set to Where You Stand", 3 "Set to the Block Center" (the center of the block the
+ * player stands in, the yaw turned to the nearest 90 degrees, and the pitch 0), 4 the current value, 5 "Teleport
+ * There" and 6 "Clear" when the page is clearable, both only while the location is set. "Go Back" is on the
+ * navigation bar below the chest.
  *
  * <pre>{@code
  * AtlantisUI.open(player, new LocationPage("Warp Position", gym.field("warpPosition"), this).clearable());
@@ -76,6 +77,16 @@ public final class LocationPage extends EditorPage {
     }
 
     /**
+     * Gets the number of rows: 1.
+     *
+     * @return 1
+     */
+    @Override
+    protected int rows() {
+        return 1;
+    }
+
+    /**
      * Adds the value button and the buttons that set, show and clear the location.
      *
      * @param player the player who views the page
@@ -85,16 +96,9 @@ public final class LocationPage extends EditorPage {
     protected void addPageButtons(PlayerReference player, ButtonCollector buttons) {
         var value = this.binding.get();
         buttons.collect(Button.builder()
-                .name("<dark_aqua>Current Location")
-                .lore(LocationPage.describe(value))
-                .item(Items.COMPASS)
-                .index(10)
-        );
-
-        buttons.collect(Button.builder()
                 .name("<green>Set to Where You Stand")
                 .item(Blocks.LIME_STAINED_GLASS_PANE)
-                .index(12)
+                .index(NumberPage.VALUE_INDEX - 2)
                 .sync()
                 .onClick(click -> this.set(click.player(), false))
         );
@@ -103,16 +107,23 @@ public final class LocationPage extends EditorPage {
                 .name("<green>Set to the Block Center")
                 .loreLine("<gray>Yaw to the nearest 90 degrees, pitch 0")
                 .item(Blocks.GREEN_STAINED_GLASS_PANE)
-                .index(13)
+                .index(NumberPage.VALUE_INDEX - 1)
                 .sync()
                 .onClick(click -> this.set(click.player(), true))
+        );
+
+        buttons.collect(Button.builder()
+                .name("<dark_aqua>Current Location")
+                .lore(LocationPage.describe(value))
+                .item(Items.COMPASS)
+                .index(NumberPage.VALUE_INDEX)
         );
 
         if (value != null) {
             buttons.collect(Button.builder()
                     .name("<aqua>Teleport There")
                     .item(Items.ENDER_PEARL)
-                    .index(14)
+                    .index(NumberPage.VALUE_INDEX + 1)
                     .sync()
                     .onClick(click -> this.teleport(click.player()))
             );
@@ -122,7 +133,7 @@ public final class LocationPage extends EditorPage {
             buttons.collect(Button.builder()
                     .name("<red>Clear")
                     .item(Blocks.RED_STAINED_GLASS_PANE)
-                    .index(16)
+                    .index(NumberPage.VALUE_INDEX + 2)
                     .sync()
                     .onClick(click -> {
                         this.binding.set(null);

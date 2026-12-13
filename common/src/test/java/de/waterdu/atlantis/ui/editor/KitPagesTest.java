@@ -6,9 +6,12 @@ import de.waterdu.atlantis.ui.api.Button;
 import de.waterdu.atlantis.ui.api.ChatPrompt;
 import de.waterdu.atlantis.ui.api.Navigation;
 import de.waterdu.atlantis.ui.api.Page;
+import de.waterdu.atlantis.util.level.LevelPosition;
+import de.waterdu.atlantis.util.level.LocalPosition;
 import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.Items;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -229,6 +232,23 @@ class KitPagesTest {
     }
 
     /**
+     * Checks that a location page has one row: the two ways to set the location on the left of the value, and
+     * "Teleport There" and "Clear" on its right only while the location is set.
+     */
+    @Test
+    void aLocationPageHasItsValueAndControlsInOneRow() {
+        var values = new Values();
+        var set = new LocationPage("Location", Binding.field(values, "location", () -> {}), null).clearable();
+        var unset = new LocationPage("Level Location", Binding.field(values, "levelLocation", () -> {}), null).clearable();
+
+        assertThat(set.options(TineTesting.operator()).rows()).isEqualTo(1);
+        assertThat(KitPagesTest.chest(set)).extracting(KitPagesTest::name)
+                .containsExactly("Set to Where You Stand", "Set to the Block Center", "Current Location", "Teleport There", "Clear");
+        assertThat(KitPagesTest.chest(set)).extracting(Button::index).containsExactly(2, 3, 4, 5, 6);
+        assertThat(KitPagesTest.chest(unset)).extracting(Button::index).containsExactly(2, 3, 4);
+    }
+
+    /**
      * Gets the buttons of a page in its chest rows, by index.
      *
      * @param page the page
@@ -281,6 +301,8 @@ class KitPagesTest {
         int slot = -1;
         String text = "";
         DyeColor dye = DyeColor.RED;
+        LocalPosition location = new LocalPosition(1, 2, 3);
+        @Nullable LevelPosition levelLocation;
         List<String> names = new ArrayList<>(List.of("a", "b"));
     }
 }
