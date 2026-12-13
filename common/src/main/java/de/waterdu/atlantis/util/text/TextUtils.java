@@ -219,7 +219,9 @@ public final class TextUtils {
      *     <li>{@code \[} is a literal {@code [}, and {@code \\} a literal {@code \}, as in MiniMessage. In the text
      *     between the tags of {@link #compile(String)}, MiniMessage has read {@code \\} already.</li>
      * </ul>
-     * The result is an empty component with one child for each part, so {@code §r} resets to an empty style.
+     * The result is an empty component with one child for each part, so {@code §r} resets to an empty style. Text
+     * with legacy codes stays in one part up to the next hex or gradient code, because the client applies the codes of
+     * one part only: {@code &aGreen &lBold} shows a green, bold "Bold".
      *
      * @param in the string to colorize
      * @return the colorized component, which is empty if there is no text
@@ -343,7 +345,10 @@ public final class TextUtils {
                     var next = this.in.charAt(this.index + 1);
 
                     if (LEGACY_CODES.indexOf(next) >= 0) {
-                        this.flush();
+                        if (this.colors != null) {
+                            this.flush();
+                        }
+
                         this.colors = null;
                         this.styles = null;
                         this.text.append('§').append(next);

@@ -63,6 +63,18 @@ class TextUtilsTest {
     }
 
     /**
+     * Checks that a style code after a color code keeps the color, also with text between them and directly after
+     * each other, as the client shows the codes of one string.
+     */
+    @Test
+    void aStyleCodeKeepsTheColorBeforeIt() {
+        assertThat(ShownText.of(TextUtils.colorize("&aGreen &lBold"))).isEqualTo("green\"Green \" green+bold\"Bold\"");
+        assertThat(ShownText.of(TextUtils.colorize("&b&lHeader&f value"))).isEqualTo("aqua+bold\"Header\" white\" value\"");
+        assertThat(ShownText.of(Text.of("&b&lHeader").compile())).isEqualTo("aqua+bold\"Header\"");
+        assertThat(ShownText.of(TextUtils.colorize("&#ff0000Red&lBold"))).isEqualTo("#ff0000\"Red\" none+bold\"Bold\"");
+    }
+
+    /**
      * Checks that a {@code &#rrggbb} code is removed from the text and sets the color.
      */
     @Test
