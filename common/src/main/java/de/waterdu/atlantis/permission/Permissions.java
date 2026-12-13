@@ -255,7 +255,8 @@ public final class Permissions {
      * @return the known default, or {@link PermissionDefault#GAMEMASTER} if the node has none
      */
     public static PermissionDefault fallback(String node) {
-        return PermissionRegistry.find(node).map(PermissionRegistry.Node::fallback).orElse(PermissionDefault.GAMEMASTER);
+        var known = PermissionRegistry.find(node);
+        return known == null ? PermissionDefault.GAMEMASTER : known.fallback();
     }
 
     /**

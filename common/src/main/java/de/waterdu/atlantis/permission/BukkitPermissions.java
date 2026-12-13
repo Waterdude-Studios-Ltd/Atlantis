@@ -93,7 +93,8 @@ final class BukkitPermissions {
             }
         }
 
-        var effective = PermissionRegistry.find(node).filter(PermissionRegistry.Node::declared).map(PermissionRegistry.Node::fallback).orElse(fallback);
+        var known = PermissionRegistry.find(node);
+        var effective = known != null && known.declared() ? known.fallback() : fallback;
         if (FOREIGN.contains(node) || OWN.get(node) == BukkitPermissions.bukkitDefault(effective)) {
             return true;
         }

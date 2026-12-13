@@ -4,12 +4,12 @@ import com.google.common.collect.Maps;
 import com.google.gson.reflect.TypeToken;
 import de.waterdu.atlantis.util.java.interfaces.TriConsumer;
 import net.minecraft.nbt.CompoundTag;
+import org.jspecify.annotations.Nullable;
 
 import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.function.BiFunction;
 import java.util.stream.IntStream;
 import java.util.stream.LongStream;
@@ -44,10 +44,10 @@ public enum CompoundTagType {
     BYTE_LIST(TypeToken.getParameterized(List.class, Byte.class).getType().getTypeName(), (tag, key) -> CompoundTagType.boxBytes(tag.getByteArray(key)), (tag, key, value) -> tag.putByteArray(key, (List<Byte>) value)),
     ;
 
-    private static final Map<String, Optional<CompoundTagType>> MAPPED_TYPES = Maps.newHashMap();
+    private static final Map<String, CompoundTagType> MAPPED_TYPES = Maps.newHashMap();
     static {
         for(CompoundTagType type : CompoundTagType.values()) {
-            MAPPED_TYPES.put(type.typeName, Optional.of(type));
+            MAPPED_TYPES.put(type.typeName, type);
         }
     }
 
@@ -86,17 +86,18 @@ public enum CompoundTagType {
      * Gets the tag type for a Java type.
      *
      * @param type the Java type
-     * @return the tag type, or an empty optional if no tag type supports the type
+     * @return the tag type, or {@code null} if no tag type supports the type
      */
-    public static Optional<CompoundTagType> get(Type type) {
+    public static @Nullable CompoundTagType get(Type type) {
         return CompoundTagType.get(type.getTypeName());
     }
 
     /**
      * @param typeName a name from {@link Type#getTypeName()}, for example {@code java.util.List<java.lang.Integer>}
+     * @return the tag type, or {@code null} if no tag type supports the type
      */
-    public static Optional<CompoundTagType> get(String typeName) {
-        return MAPPED_TYPES.getOrDefault(typeName, Optional.empty());
+    public static @Nullable CompoundTagType get(String typeName) {
+        return MAPPED_TYPES.get(typeName);
     }
 
     /**

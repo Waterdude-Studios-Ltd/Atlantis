@@ -19,7 +19,6 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.TreeMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
@@ -316,10 +315,10 @@ public final class PermissionRegistry {
 
     /**
      * @param node the node to find
-     * @return the known node with that name
+     * @return the known node with that name, or {@code null} if no node has that name
      */
-    public static Optional<Node> find(String node) {
-        return Optional.ofNullable(PermissionRegistry.nodes.get(node));
+    public static @Nullable Node find(String node) {
+        return PermissionRegistry.nodes.get(node);
     }
 
     /**

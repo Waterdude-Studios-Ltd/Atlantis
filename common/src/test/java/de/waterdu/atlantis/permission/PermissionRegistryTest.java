@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -48,8 +49,8 @@ class PermissionRegistryTest {
                 ]}""");
 
         assertThat(PermissionRegistry.nodes()).extracting(PermissionRegistry.Node::node).containsExactly("mod_a.admin", "mod_a.use");
-        assertThat(PermissionRegistry.find("mod_a.use").orElseThrow().fallback()).isEqualTo(PermissionDefault.ALL);
-        var admin = PermissionRegistry.find("mod_a.admin").orElseThrow();
+        assertThat(Objects.requireNonNull(PermissionRegistry.find("mod_a.use")).fallback()).isEqualTo(PermissionDefault.ALL);
+        var admin = Objects.requireNonNull(PermissionRegistry.find("mod_a.admin"));
         assertThat(admin.fallback()).isEqualTo(PermissionDefault.GAMEMASTER);
         assertThat(admin.declared()).isFalse();
         assertThat(admin.owners()).containsExactly("mod_a");
@@ -121,11 +122,11 @@ class PermissionRegistryTest {
         load("mod_c", """
                 {"format": 1, "nodes": [{"node": "shared.node", "default": null}]}""");
 
-        var node = PermissionRegistry.find("shared.node").orElseThrow();
+        var node = Objects.requireNonNull(PermissionRegistry.find("shared.node"));
         assertThat(node.fallback()).isEqualTo(PermissionDefault.OWNER);
         assertThat(node.conflicting()).isTrue();
         assertThat(node.owners()).containsExactly("mod_a", "mod_b", "mod_c");
-        assertThat(PermissionRegistry.find("shared.none").orElseThrow().fallback()).isEqualTo(PermissionDefault.NONE);
+        assertThat(Objects.requireNonNull(PermissionRegistry.find("shared.none")).fallback()).isEqualTo(PermissionDefault.NONE);
     }
 
     /**
@@ -136,10 +137,10 @@ class PermissionRegistryTest {
         assertThat(PermissionRegistry.declare("tine_a", "tine_a.use", PermissionDefault.MODERATOR)).isTrue();
         assertThat(PermissionRegistry.declare("tine_a", "not valid", PermissionDefault.MODERATOR)).isFalse();
         assertThat(PermissionRegistry.countOwnedBy("tine_a")).isEqualTo(1);
-        assertThat(PermissionRegistry.find("tine_a.use").orElseThrow().fallback()).isEqualTo(PermissionDefault.MODERATOR);
+        assertThat(Objects.requireNonNull(PermissionRegistry.find("tine_a.use")).fallback()).isEqualTo(PermissionDefault.MODERATOR);
 
         assertThat(PermissionRegistry.remove("tine_a")).isEqualTo(1);
-        assertThat(PermissionRegistry.find("tine_a.use")).isEmpty();
+        assertThat(PermissionRegistry.find("tine_a.use")).isNull();
         assertThat(PermissionRegistry.remove("tine_a")).isZero();
     }
 
@@ -159,15 +160,15 @@ class PermissionRegistryTest {
 
         Providers.NODES.add("mod_a.first");
         PermissionRegistry.runProviders(owner -> true, waited::add);
-        assertThat(PermissionRegistry.find("mod_a.first").orElseThrow().fallback()).isEqualTo(PermissionDefault.ALL);
-        assertThat(PermissionRegistry.find("mod_a.mapped").orElseThrow().fallback()).isEqualTo(PermissionDefault.ADMIN);
+        assertThat(Objects.requireNonNull(PermissionRegistry.find("mod_a.first")).fallback()).isEqualTo(PermissionDefault.ALL);
+        assertThat(Objects.requireNonNull(PermissionRegistry.find("mod_a.mapped")).fallback()).isEqualTo(PermissionDefault.ADMIN);
         assertThat(waited).containsExactly("mod_a");
 
         Providers.NODES.clear();
         Providers.NODES.add("mod_a.second");
         PermissionRegistry.runProviders(owner -> true, waited::add);
-        assertThat(PermissionRegistry.find("mod_a.first")).isEmpty();
-        assertThat(PermissionRegistry.find("mod_a.second")).isPresent();
+        assertThat(PermissionRegistry.find("mod_a.first")).isNull();
+        assertThat(PermissionRegistry.find("mod_a.second")).isNotNull();
 
         PermissionRegistry.runProviders("mod_b"::equals, waited::add);
         assertThat(waited).containsExactly("mod_a", "mod_a");

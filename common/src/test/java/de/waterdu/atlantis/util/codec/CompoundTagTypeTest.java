@@ -10,6 +10,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import java.lang.reflect.Type;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.stream.Stream;
 
@@ -58,7 +59,7 @@ class CompoundTagTypeTest {
     @ParameterizedTest
     @MethodSource("values")
     void scalarTypesRoundTrip(Type type, CompoundTagType expected, Object value) {
-        var tagType = CompoundTagType.get(type).orElseThrow();
+        var tagType = Objects.requireNonNull(CompoundTagType.get(type));
         var tag = new CompoundTag();
 
         tagType.write(tag, "key", value);
@@ -73,9 +74,9 @@ class CompoundTagTypeTest {
     @Test
     void arraysRoundTrip() {
         var tag = new CompoundTag();
-        CompoundTagType.get(int[].class).orElseThrow().write(tag, "ints", new int[]{1, 2});
-        CompoundTagType.get(long[].class).orElseThrow().write(tag, "longs", new long[]{3L});
-        CompoundTagType.get(byte[].class).orElseThrow().write(tag, "bytes", new byte[]{4});
+        Objects.requireNonNull(CompoundTagType.get(int[].class)).write(tag, "ints", new int[]{1, 2});
+        Objects.requireNonNull(CompoundTagType.get(long[].class)).write(tag, "longs", new long[]{3L});
+        Objects.requireNonNull(CompoundTagType.get(byte[].class)).write(tag, "bytes", new byte[]{4});
 
         assertThat(CompoundTagType.INT_ARRAY.<int[]>read(tag, "ints")).containsExactly(1, 2);
         assertThat(CompoundTagType.LONG_ARRAY.<long[]>read(tag, "longs")).containsExactly(3L);
@@ -89,9 +90,9 @@ class CompoundTagTypeTest {
     @Test
     void listsRoundTrip() {
         var tag = new CompoundTag();
-        CompoundTagType.get(TypeToken.getParameterized(List.class, Integer.class).getType()).orElseThrow().write(tag, "ints", List.of(1, 2));
-        CompoundTagType.get(TypeToken.getParameterized(List.class, Long.class).getType()).orElseThrow().write(tag, "longs", List.of(3L));
-        CompoundTagType.get(TypeToken.getParameterized(List.class, Byte.class).getType()).orElseThrow().write(tag, "bytes", List.of((byte) 4));
+        Objects.requireNonNull(CompoundTagType.get(TypeToken.getParameterized(List.class, Integer.class).getType())).write(tag, "ints", List.of(1, 2));
+        Objects.requireNonNull(CompoundTagType.get(TypeToken.getParameterized(List.class, Long.class).getType())).write(tag, "longs", List.of(3L));
+        Objects.requireNonNull(CompoundTagType.get(TypeToken.getParameterized(List.class, Byte.class).getType())).write(tag, "bytes", List.of((byte) 4));
 
         assertThat(tag.getIntArray("ints")).as("stored as an array").containsExactly(1, 2);
         assertThat(CompoundTagType.INTEGER_LIST.<List<Integer>>read(tag, "ints")).containsExactly(1, 2);
@@ -104,7 +105,7 @@ class CompoundTagTypeTest {
      */
     @Test
     void unknownTypeIsEmpty() {
-        assertThat(CompoundTagType.get(Object.class)).isEmpty();
-        assertThat(CompoundTagType.get("not.a.Type")).isEmpty();
+        assertThat(CompoundTagType.get(Object.class)).isNull();
+        assertThat(CompoundTagType.get("not.a.Type")).isNull();
     }
 }

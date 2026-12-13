@@ -77,7 +77,8 @@ public final class PermissionsGameTest {
         helper.assertValueEqual(Permissions.fallback("atlantis.command"), PermissionDefault.ALL, "default of atlantis.command");
         helper.assertValueEqual(Permissions.fallback("atlantis.command.reload"), PermissionDefault.GAMEMASTER, "default of atlantis.command.reload");
         helper.assertValueEqual(Permissions.fallback("atlantis.trident.manage"), PermissionDefault.OWNER, "default of atlantis.trident.manage");
-        helper.assertTrue(PermissionRegistry.find("atlantis.level.manage").map(node -> node.owners().contains("atlantis")).orElse(false), "owner of atlantis.level.manage");
+        var node = PermissionRegistry.find("atlantis.level.manage");
+        helper.assertTrue(node != null && node.owners().contains("atlantis"), "owner of atlantis.level.manage");
         helper.assertTrue(Permissions.hasPermission(player, "atlantis.command"), "atlantis.command for a player");
         helper.assertFalse(Permissions.hasPermission(player, "atlantis.command.reload"), "atlantis.command.reload for a player");
         helper.succeed();

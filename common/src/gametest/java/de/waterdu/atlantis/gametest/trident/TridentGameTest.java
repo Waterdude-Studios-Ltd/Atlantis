@@ -166,7 +166,8 @@ public final class TridentGameTest {
             var keys = PageRegistry.keys();
             helper.assertTrue(keys.contains(key), "the page is not registered after the load");
             helper.assertTrue(PageRegistry.keys() == keys, "the keys were not cached");
-            helper.assertValueEqual(PageRegistry.get(key).map(Class::getName).orElse(null), "de.waterdu.tridentfixture.TridentFixturePage", "page class");
+            var page = PageRegistry.get(key);
+            helper.assertValueEqual(page == null ? null : page.getName(), "de.waterdu.tridentfixture.TridentFixturePage", "page class");
             cached.set(keys);
         });
 
@@ -178,7 +179,7 @@ public final class TridentGameTest {
 
         fixture.unload(sequence).thenExecute(() -> {
             helper.assertFalse(PageRegistry.keys().contains(key), "the page is still registered after the unload");
-            helper.assertTrue(PageRegistry.get(key).isEmpty(), "the page class is still found after the unload");
+            helper.assertTrue(PageRegistry.get(key) == null, "the page class is still found after the unload");
             fixture.deleteJar();
         }).thenSucceed();
     }

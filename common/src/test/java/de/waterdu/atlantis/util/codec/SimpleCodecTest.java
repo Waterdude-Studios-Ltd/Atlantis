@@ -161,8 +161,8 @@ class SimpleCodecTest {
         var pool = new SimpleCodecPool<Sample>();
         var codec = pool.add(SimpleCodec.of(KEY, Sample.class));
 
-        assertThat(pool.get(KEY)).containsSame(codec);
-        assertThat(pool.get(Key.of("atlantis", "other"))).isEmpty();
+        assertThat(pool.get(KEY)).isSameAs(codec);
+        assertThat(pool.get(Key.of("atlantis", "other"))).isNull();
     }
 
     /**

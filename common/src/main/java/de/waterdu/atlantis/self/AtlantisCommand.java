@@ -300,8 +300,8 @@ public class AtlantisCommand {
                                 var player = context.getSource().getPlayer();
                                 var key = new Key<Page>(ResourceLocationArgument.getId(context, "page"));
                                 var page = PageRegistry.get(key);
-                                if (page.isPresent()) {
-                                    new DecorationEditor(page.get()).open(player);
+                                if (page != null) {
+                                    new DecorationEditor(page).open(player);
                                     return 0;
                                 }
 

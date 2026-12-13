@@ -115,7 +115,7 @@ public final class AtlantisListeners {
                             .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, AtlantisListeners.COPY_LORE.compile()))
                             .withClickEvent(new ClickEvent(ClickEvent.Action.COPY_TO_CLIPBOARD, name))));
             var key = event.page().key();
-            if (key != null && PageRegistry.get(key).isPresent()) {
+            if (key != null && PageRegistry.get(key) != null) {
                 message.append(" ")
                         .append(AtlantisListeners.DECORATE.compile().withStyle(style -> style
                                 .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, AtlantisListeners.DECORATE_LORE.compile()))
