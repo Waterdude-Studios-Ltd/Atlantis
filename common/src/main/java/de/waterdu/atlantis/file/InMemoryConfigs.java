@@ -11,13 +11,15 @@ import org.jetbrains.annotations.ApiStatus;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * Registers configs whose instances stay in memory, for {@code de.waterdu.atlantis.testing.TineTesting}. A config of
  * this class has {@link Volatile} storage: it reads and writes no file, and it has the instances that a test puts.
  * Each method uses the same steps as the registration at server start: {@link AtlantisConfig#register},
- * {@link Config#remapLang()} and {@link AtlantisConfig#postRegistration(String)}. {@link #state(String)} and
- * {@link #restore(State)} give a mod back the configs that it had before a test. Each method throws while a server
+ * {@link Config#remapLang()} and {@link AtlantisConfig#postRegistration(String)}. {@link #snapshot(String)} and
+ * {@link #restore(State)} give a mod back the configs and the loads that it had before a test, and
+ * {@link #beginLoad(String, CompletableFuture)} starts a load that the test ends. Each method throws while a server
  * runs, so that no server config changes to memory only.
  */
 @ApiStatus.Internal
@@ -71,41 +73,63 @@ public final class InMemoryConfigs {
     }
 
     /**
-     * Gets the state of the configs of a mod, so that {@link #restore(State)} can give it back later.
+     * Saves the state of the configs of a mod, so that {@link #restore(State)} can give it back later: the configs, the
+     * ready state and the tracker of the loads. Then gives the mod a new tracker in which no load has started, so that
+     * the loads of the test do not change the saved tracker.
      *
      * @param mod the ID of the mod
-     * @return the configs of the mod and whether they are ready, now
+     * @return the state of the mod before the call
      * @throws IllegalStateException if a server runs
      */
-    public static State state(String mod) {
+    public static State snapshot(String mod) {
         InMemoryConfigs.checkNoServer();
         var instance = AtlantisConfig.of(mod);
-        return new State(mod, Map.copyOf(instance.configs), instance.ready());
+        var state = new State(mod, Map.copyOf(instance.configs), instance.ready(), instance.loads);
+        instance.loads = AtlantisConfig.newLoads();
+        return state;
     }
 
     /**
-     * Gives a mod back the configs and the ready state of the state: it removes each config that the state does not
-     * have, puts back each config of the state that another config replaced, and sets the ready state. A config that
-     * comes back keeps the instances that it holds. The tracker of the loads of the mod is not changed.
+     * Gives a mod back the configs, the ready state and the tracker of the loads of the state: it removes each config
+     * that the state does not have, puts back each config of the state that another config replaced, and sets the
+     * ready state and the tracker. A config that comes back keeps the instances that it holds. So
+     * {@code CONFIG.isLoading()} and {@code CONFIG.loaded()} of the mod give what they gave before
+     * {@link #snapshot(String)}.
      *
-     * @param state the state from {@link #state(String)}
+     * @param state the state from {@link #snapshot(String)}
      * @throws IllegalStateException if a server runs
      */
     public static void restore(State state) {
         InMemoryConfigs.checkNoServer();
-        var instance = AtlantisConfig.of(state.mod());
+        var instance = AtlantisConfig.of(state.mod);
         for (var config : List.copyOf(instance.configs.values())) {
-            if (state.configs().get(config.key()) != config && instance.configs.remove(config.key(), config)) {
+            if (state.configs.get(config.key()) != config && instance.configs.remove(config.key(), config)) {
                 AtlantisConfig.forget(config);
             }
         }
 
-        for (var config : state.configs().values()) {
+        for (var config : state.configs.values()) {
             instance.configs.put(config.key(), config);
             AtlantisConfig.remember(config);
         }
 
-        instance.ready.set(state.ready());
+        instance.ready.set(state.ready);
+        instance.loads = state.loads;
+    }
+
+    /**
+     * Starts a load of the configs of a mod that waits for a future of the caller, as a reload waits for its reads.
+     * Until the future completes, {@code CONFIG.isLoading()} of the mod gives {@code true}, and
+     * {@code CONFIG.loaded()} gives the future of this load. The load reads no config.
+     *
+     * @param mod the ID of the mod
+     * @param read completes the load: with {@code true} for a load without failures, with {@code false} or an
+     *     exception for a load that failed
+     * @throws IllegalStateException if a server runs
+     */
+    public static void beginLoad(String mod, CompletableFuture<Boolean> read) {
+        InMemoryConfigs.checkNoServer();
+        AtlantisConfig.of(mod).loads.begin(List.of(read), read::join);
     }
 
     /**
@@ -120,11 +144,36 @@ public final class InMemoryConfigs {
     }
 
     /**
-     * The configs of a mod at one time.
-     *
-     * @param mod the ID of the mod
-     * @param configs the configs of the mod, by key
-     * @param ready {@code true} if the configs of the mod were ready
+     * The configs of a mod at one time, with the ready state and the tracker of the loads. Only
+     * {@link #restore(State)} reads it.
      */
-    public record State(String mod, Map<String, Config<? extends Configuration>> configs, boolean ready) {}
+    public static final class State {
+
+        private final String mod;
+        private final Map<String, Config<? extends Configuration>> configs;
+        private final boolean ready;
+        private final ConfigLoads loads;
+
+        /**
+         * Creates the state.
+         *
+         * @param mod the ID of the mod
+         * @param configs the configs of the mod, by key
+         * @param ready {@code true} if the configs of the mod were ready
+         * @param loads the tracker of the loads of the mod
+         */
+        private State(String mod, Map<String, Config<? extends Configuration>> configs, boolean ready, ConfigLoads loads) {
+            this.mod = mod;
+            this.configs = configs;
+            this.ready = ready;
+            this.loads = loads;
+        }
+
+        /**
+         * @return the ID of the mod
+         */
+        public String mod() {
+            return this.mod;
+        }
+    }
 }

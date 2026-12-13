@@ -1681,7 +1681,8 @@ and `names(page, player)` gives the plain names of `TineTesting.buttons(page, pl
 | `TineTesting.configs(classes...)` | the configs of the Tine in memory, each with a new default instance, and their mods ready: `CONFIG.get(...)`, `format(...)`, `all(...)`, `loadedData(...)`, `isLoading()` work as on a server. No file is read or written. A second call of a class starts it from its defaults. |
 | `TineTesting.put(instance)` | adds data (`Data`) to its config, or replaces a config such as the settings or the lang class; the lang text follows. Returns the instance. |
 | `TineTesting.playerData(player, data)` | gives the data the UUID and the name of the test player and puts it, so `CONFIG.loadedData(Player.class, uuid)` gives it |
-| `TineTesting.clearConfigs()` | gives each mod of `configs(...)` the configs and the ready state that it had before the first call, also Atlantis; call it after each test |
+| `TineTesting.beginLoad(modId)` | a load of the configs that the test ends with `complete()` or `fail()`. Until then `CONFIG.isLoading()` gives `true` and `CONFIG.loaded()` is not complete, so a test checks what waits for the files. Call it after `configs(...)`. |
+| `TineTesting.clearConfigs()` | gives each mod of `configs(...)` and `beginLoad(...)` the configs, the ready state and the load state that it had before the first call, also Atlantis. A Tine is then loading again, as before its first load. Call it after each test. |
 | `TineTesting.placeholders(langClass)` | the names of the placeholders of each text of a lang class, by field name, such as `{viewTeamTitle=[player, facility], ...}`. A text without placeholders has an empty set. Needs no `bootstrap()`. |
 | `TineTesting.oldPlaceholders(langClass)` | the numbered (`%1`) and single-letter (`%p`) placeholders of each text that has one, by field name; empty when every text uses names. Needs no `bootstrap()`. |
 

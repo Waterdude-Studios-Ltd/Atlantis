@@ -43,6 +43,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
@@ -63,7 +64,8 @@ import java.util.regex.Pattern;
  *     the player data of Atlantis, so {@code AtlantisData.headItem(uuid)} and {@link PlayerReference#skull()} give a
  *     head with the name and the UUID of the player. Any other UUID gives a plain head.</li>
  *     <li>The configs of the Tine are not registered until the test calls {@link #configs(Class[])}. Then the
- *     accessors of the Tine give their instances from memory.</li>
+ *     accessors of the Tine give their instances from memory. {@link #beginLoad(String)} starts a load of the configs
+ *     that the test ends, and {@link #clearConfigs()} gives the mod back the configs and the loads that it had.</li>
  *     <li>{@code Mods.pokemon()} throws until the test calls {@link #pokemon()}.</li>
  * </ul>
  *
@@ -234,7 +236,7 @@ public final class TineTesting {
         var mods = new LinkedHashSet<String>();
         for (var clazz : classes) {
             var properties = TineTesting.properties(clazz);
-            STATES.computeIfAbsent(properties.mod(), InMemoryConfigs::state);
+            STATES.computeIfAbsent(properties.mod(), InMemoryConfigs::snapshot);
             TineTesting.register(properties, clazz);
             mods.add(properties.mod());
         }
@@ -301,12 +303,41 @@ public final class TineTesting {
     }
 
     /**
-     * Gives each mod of {@link #configs(Class[])} back the configs that it had before the first of these calls since
-     * the last {@code clearConfigs()}, and makes it ready or not ready as it was then. The configs of the calls go,
-     * with their instances, and a config that a call replaced comes back with its instances. So a Tine has no configs
-     * after that, and Atlantis has its configs of the tests again and is not ready, also after a test registered
-     * configs of Atlantis such as {@code de.waterdu.atlantis.Settings}. Call it after each test, so that the next test
-     * starts without them.
+     * Starts a load of the configs of a mod that the test ends, as a reload of the files that takes time. Until the test
+     * calls {@link Load#complete()} or {@link Load#fail()}, {@code CONFIG.isLoading()} of the mod gives {@code true},
+     * and {@code CONFIG.loaded()} gives a future that is not complete. So a test checks what the Tine does while its
+     * files load, and what its tasks that wait for the files do after the load. The load reads no file. Call it after
+     * {@link #configs(Class[])}, whose own load completes at once. {@link #clearConfigs()} ends the load state.
+     *
+     * <pre>{@code
+     * TineTesting.configs(Settings.class);
+     * var load = TineTesting.beginLoad(Shop.ID);
+     * var opened = Shop.CONFIG.loaded().thenApply(success -> Shop.open());
+     * assertThat(Shop.CONFIG.isLoading()).isTrue();
+     *
+     * load.complete();
+     * assertThat(opened).isCompleted();
+     * }</pre>
+     *
+     * @param mod the ID of the mod, such as the ID of the Tine
+     * @return the load, which the test completes
+     */
+    public static synchronized Load beginLoad(String mod) {
+        TineTesting.bootstrap();
+        STATES.computeIfAbsent(mod, InMemoryConfigs::snapshot);
+        var read = new CompletableFuture<Boolean>();
+        InMemoryConfigs.beginLoad(mod, read);
+        return new Load(read);
+    }
+
+    /**
+     * Gives each mod of {@link #configs(Class[])} and {@link #beginLoad(String)} back the configs that it had before
+     * the first of these calls since the last {@code clearConfigs()}, and makes it ready or not ready, and loading or
+     * loaded, as it was then. The configs of the calls go, with their instances, and a config that a call replaced
+     * comes back with its instances. So a Tine has no configs after that, and {@code CONFIG.isLoading()} gives
+     * {@code true} again, as before its first load. Atlantis has its configs of the tests again and is not ready, also
+     * after a test registered configs of Atlantis such as {@code de.waterdu.atlantis.Settings}. Call it after each
+     * test, so that the next test starts without them.
      */
     public static synchronized void clearConfigs() {
         STATES.values().forEach(InMemoryConfigs::restore);
@@ -604,6 +635,41 @@ public final class TineTesting {
          */
         boolean has(String node, PermissionDefault fallback) {
             return this.nodes.contains(node) || fallback.test(this.level);
+        }
+    }
+
+    /**
+     * A load of the configs of a mod that a test started with {@link #beginLoad(String)}, and that ends when the test
+     * completes it.
+     */
+    public static final class Load {
+
+        private final CompletableFuture<Boolean> read;
+
+        /**
+         * Creates the load.
+         *
+         * @param read the future that ends the load
+         */
+        private Load(CompletableFuture<Boolean> read) {
+            this.read = read;
+        }
+
+        /**
+         * Ends the load without failures: {@code CONFIG.loaded()} completes with {@code true}, and
+         * {@code CONFIG.isLoading()} gives {@code false} if no other load is in progress. The tasks that wait for the
+         * load run in this call. A second call does nothing.
+         */
+        public void complete() {
+            this.read.complete(true);
+        }
+
+        /**
+         * Ends the load as a load in which a file failed to read: {@code CONFIG.loaded()} completes with
+         * {@code false}. The tasks that wait for the load run in this call. A second call does nothing.
+         */
+        public void fail() {
+            this.read.complete(false);
         }
     }
 }

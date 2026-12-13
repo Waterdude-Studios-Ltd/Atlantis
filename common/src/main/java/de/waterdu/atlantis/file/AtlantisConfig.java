@@ -143,7 +143,7 @@ public final class AtlantisConfig {
 
     private volatile CompletableFuture<Void> reads = CompletableFuture.completedFuture(null);
 
-    private volatile ConfigLoads loads = new ConfigLoads(AtlantisConfig::onServerThread);
+    volatile ConfigLoads loads = AtlantisConfig.newLoads();
 
     final Map<String, Config<? extends Configuration>> configs = new ConcurrentHashMap<>();
     private File dir;
@@ -432,7 +432,7 @@ public final class AtlantisConfig {
             instance.scheduledTasks.clear();
             instance.ready.set(false);
             instance.dir = null;
-            instance.loads = new ConfigLoads(AtlantisConfig::onServerThread);
+            instance.loads = AtlantisConfig.newLoads();
         }
 
         CLASS_TO_MOD.clear();
@@ -609,6 +609,15 @@ public final class AtlantisConfig {
             failures.putAll(config.readFailures());
         }
         return failures;
+    }
+
+    /**
+     * Makes a tracker of loads in which no load has started, as a mod has before its configs register.
+     *
+     * @return the tracker, which completes each load on the server thread
+     */
+    static ConfigLoads newLoads() {
+        return new ConfigLoads(AtlantisConfig::onServerThread);
     }
 
     /**
