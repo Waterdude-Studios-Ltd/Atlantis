@@ -5,6 +5,8 @@ import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import org.jspecify.annotations.Nullable;
 
+import java.util.function.BiConsumer;
+
 /**
  * A page with one button for each setting. A Tine adds each setting in one line in {@link #addFields}, and the page
  * lays the buttons out in order, on more pages if needed. A click on a setting opens the kit page that edits it, and
@@ -44,6 +46,33 @@ public abstract class SettingsPage extends EditorPage {
      */
     protected SettingsPage(Object title, @Nullable Page parent) {
         super(title, parent);
+    }
+
+    /**
+     * Makes a settings page whose fields come from a function, for a group of settings that needs no class of its
+     * own. For more buttons in the last row, extend {@code SettingsPage} and override {@link #addControls}.
+     *
+     * <pre>{@code
+     * fields.page("Queue", () -> SettingsPage.of("Queue", this, 2, (page, queueFields) -> {
+     *     queueFields.number("Check Interval (ticks)", queue.field("checkIntervalTicks")).min(1);
+     *     queueFields.toggle("Announce Openings", queue.field("announceOpenings"));
+     * }));
+     * }</pre>
+     *
+     * @param title the title of the page
+     * @param parent the page that "Go Back" opens, or {@code null} to close
+     * @param rows the number of rows, from 2 to 6. The last row holds the page buttons and "Go Back".
+     * @param fields adds the fields at each build. It gets the page, which is the parent of the pages that the fields
+     *     open, and the fields.
+     * @return the page
+     * @throws IllegalArgumentException if the rows are not from 2 to 6
+     */
+    public static SettingsPage of(Object title, @Nullable Page parent, int rows, BiConsumer<? super SettingsPage, ? super EditorFields> fields) {
+        if (rows < 2 || rows > 6) {
+            throw new IllegalArgumentException("A settings page has 2 to 6 rows, not " + rows);
+        }
+
+        return new OfFunction(title, parent, rows, fields);
     }
 
     /**
@@ -107,5 +136,38 @@ public abstract class SettingsPage extends EditorPage {
      */
     final void keepPage(int page) {
         this.page = page;
+    }
+
+    /**
+     * A settings page whose fields come from a function. See {@link #of}.
+     */
+    private static final class OfFunction extends SettingsPage {
+
+        private final int rows;
+        private final BiConsumer<? super SettingsPage, ? super EditorFields> fields;
+
+        /**
+         * Creates the page.
+         *
+         * @param title the title of the page
+         * @param parent the page that "Go Back" opens, or {@code null} to close
+         * @param rows the number of rows, from 2 to 6
+         * @param fields adds the fields
+         */
+        private OfFunction(Object title, @Nullable Page parent, int rows, BiConsumer<? super SettingsPage, ? super EditorFields> fields) {
+            super(title, parent);
+            this.rows = rows;
+            this.fields = fields;
+        }
+
+        @Override
+        protected int rows() {
+            return this.rows;
+        }
+
+        @Override
+        protected void addFields(PlayerReference player, EditorFields fields) {
+            this.fields.accept(this, fields);
+        }
     }
 }

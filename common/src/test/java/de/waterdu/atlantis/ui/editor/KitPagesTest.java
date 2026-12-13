@@ -93,6 +93,29 @@ class KitPagesTest {
     }
 
     /**
+     * Checks that a settings page from a function has the rows that it gets, and lays out the fields of the function
+     * with the page as the parent of the pages that they open.
+     */
+    @Test
+    void aSettingsPageComesFromAFunction() {
+        var values = new Values();
+        var target = Binding.target(values, () -> {});
+        List<Page> parents = new ArrayList<>();
+        var page = SettingsPage.of("Group", null, 2, (settings, fields) -> {
+            parents.add(settings);
+            fields.number("Slot", target.field("slot"));
+            fields.text("Text", target.field("text"));
+        });
+
+        var buttons = KitPagesTest.buttons(page);
+
+        assertThat(page.options(TineTesting.operator()).rows()).isEqualTo(2);
+        assertThat(buttons).extracting(KitPagesTest::name).containsExactlyInAnyOrder("Slot", "Text", "Go Back");
+        assertThat(parents).containsExactly(page);
+        assertThatThrownBy(() -> SettingsPage.of("Group", null, 1, (settings, fields) -> {})).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    /**
      * Builds the page for an operator.
      *
      * @param page the page

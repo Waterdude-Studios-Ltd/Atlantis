@@ -625,6 +625,9 @@ Build an admin editor from the editor kit in `de.waterdu.atlantis.ui.editor`. Do
   }
   ```
 
+- **A group of settings** that needs no class of its own is `SettingsPage.of(title, parent, rows, (page, fields) -> ...)`.
+  Give `page` as the parent of the pages that its fields open. For buttons in the last row, extend `SettingsPage` and
+  override `addControls(...)`.
 - **The kit pages** each edit one value. Each has a title, a binding and a parent page, and saves each change at once:
 
   | Page | Value | `EditorFields` method |
