@@ -712,6 +712,7 @@ public final class GymsCommand extends TineCommand {
 | `reply(context, message)` | sends a message to the sender |
 | `reloadCommand(node, default)`, `aboutCommand(literal)`, `helpCommand()` | common sub-commands. Override `reload()`, `reloadedMessage(...)`, `aboutMessages()` and `helpDescription(literal)` to change them. |
 | `permissions()` | the nodes of the command with their defaults, for a `@DynamicPermissions` method if you need one |
+| `TineCommand.Group<C>`, `addGroups(root, groups...)` | a group of sub-commands in a class of its own, for a large command. A group has `literal`, `argument`, `requires`, `run`, `runAsPlayer`, `player`, `later` and `reply`, which act as those of the root, and `command()` gives the root. Call `this.addGroups(root, new LeaderCommands(this), ...)` in `build`. Do not write bridge methods in the root. |
 
 `CommandArgument` gives the arguments. Keep each in a constant, add it with `ARG.node()` and read it with
 `ARG.get(context)`:

@@ -147,6 +147,19 @@ public abstract class TineCommand {
     }
 
     /**
+     * Adds the sub-commands of each group to the root node. Call it in {@link #build(LiteralArgumentBuilder)} to build
+     * a large command from one class for each group.
+     *
+     * @param root the root node
+     * @param groups the groups, in the order of their sub-commands
+     */
+    protected final void addGroups(LiteralArgumentBuilder<CommandSourceStack> root, Group<?>... groups) {
+        for (var group : groups) {
+            group.build(root);
+        }
+    }
+
+    /**
      * Makes a requirement that checks the permission node, and declares the node with its default. Give it to
      * {@code requires} of a node. A sender without the node does not see the node or the nodes below it. Combine it
      * with other tests through {@link Predicate#or}, for example to let leaders use a node of admins.
@@ -474,6 +487,145 @@ public abstract class TineCommand {
         }
 
         server.execute(task);
+    }
+
+    /**
+     * A group of sub-commands of a root command, in a class of its own. A group has the helpers of its root command,
+     * so a large command needs no bridge methods. The helpers act as those of the root: the permission nodes go to
+     * {@link TineCommand#permissions()}, and the messages come from the overrides of the root.
+     *
+     * <pre>{@code
+     * final class LeaderCommands extends TineCommand.Group<GymsCommand> {
+     *
+     *     LeaderCommands(GymsCommand command) {
+     *         super(command);
+     *     }
+     *
+     *     protected void build(LiteralArgumentBuilder<CommandSourceStack> root) {
+     *         root.then(literal("leader")
+     *                 .requires(this.requires("aquagyms.admin.leader", PermissionDefault.GAMEMASTER))
+     *                 .executes(this.runAsPlayer((context, player) -> new LeadersUI().open(player))));
+     *     }
+     * }
+     * }</pre>
+     *
+     * In {@code GymsCommand.build}: {@code this.addGroups(root, new LeaderCommands(this), new BadgeCommands(this));}.
+     *
+     * @param <C> the type of the root command
+     */
+    public abstract static class Group<C extends TineCommand> {
+
+        private final C command;
+
+        /**
+         * Creates the group.
+         *
+         * @param command the root command
+         */
+        protected Group(C command) {
+            this.command = command;
+        }
+
+        /**
+         * Adds the sub-commands of the group to the root node. It runs for each name and for each build of the
+         * command, so it must not change state.
+         *
+         * @param root the root node, a literal of the name
+         */
+        protected abstract void build(LiteralArgumentBuilder<CommandSourceStack> root);
+
+        /**
+         * @return the root command
+         */
+        protected final C command() {
+            return this.command;
+        }
+
+        /**
+         * Makes a literal node, as {@link TineCommand#literal(String)} does.
+         *
+         * @param name the literal
+         * @return the builder of the node
+         */
+        public static LiteralArgumentBuilder<CommandSourceStack> literal(String name) {
+            return TineCommand.literal(name);
+        }
+
+        /**
+         * Makes the node of an argument, as {@link TineCommand#argument(CommandArgument)} does.
+         *
+         * @param argument the argument
+         * @return the builder of the node
+         */
+        public static RequiredArgumentBuilder<CommandSourceStack, ?> argument(CommandArgument<?> argument) {
+            return TineCommand.argument(argument);
+        }
+
+        /**
+         * Makes a requirement with {@link TineCommand#requires(String, PermissionDefault)} of the root command.
+         *
+         * @param node the permission node
+         * @param fallback the default when no permission mod sets the node
+         * @return the requirement
+         */
+        protected final Predicate<CommandSourceStack> requires(String node, PermissionDefault fallback) {
+            return this.command.requires(node, fallback);
+        }
+
+        /**
+         * Wraps a handler with {@link TineCommand#run(Handler)} of the root command.
+         *
+         * @param handler the handler
+         * @return the command
+         */
+        protected final Command<CommandSourceStack> run(Handler handler) {
+            return this.command.run(handler);
+        }
+
+        /**
+         * Wraps a handler that only players can use, with {@link TineCommand#runAsPlayer(PlayerHandler)} of the root
+         * command.
+         *
+         * @param handler the handler, which gets the player
+         * @return the command
+         */
+        protected final Command<CommandSourceStack> runAsPlayer(PlayerHandler handler) {
+            return this.command.runAsPlayer(handler);
+        }
+
+        /**
+         * Gets the player that runs the command, with {@link TineCommand#player(CommandContext)} of the root command.
+         *
+         * @param context the context of the command
+         * @return the player
+         * @throws CommandFailure with the message for sources that are not players
+         */
+        protected final ServerPlayer player(CommandContext<CommandSourceStack> context) throws CommandFailure {
+            return this.command.player(context);
+        }
+
+        /**
+         * Continues a command on the server thread, with
+         * {@link TineCommand#later(CommandContext, CompletableFuture, ResultHandler)} of the root command.
+         *
+         * @param context the context of the command
+         * @param future the future to wait for
+         * @param handler gets the value of the future
+         * @param <T> the type of the value
+         */
+        protected final <T> void later(CommandContext<CommandSourceStack> context, CompletableFuture<T> future, ResultHandler<T> handler) {
+            this.command.later(context, future, handler);
+        }
+
+        /**
+         * Sends a message to the source of the command.
+         *
+         * @param context the context of the command
+         * @param message the message: a {@code Text}, a {@code Component} or a {@code String} with formatting tags
+         */
+        protected final void reply(CommandContext<CommandSourceStack> context, Object message) {
+            this.command.reply(context, message);
+        }
     }
 
     /**

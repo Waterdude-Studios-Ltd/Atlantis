@@ -105,6 +105,29 @@ class TineCommandTest {
     }
 
     /**
+     * Checks that a group builds its sub-commands with the helpers of the root command: its node is hidden from a
+     * sender without the permission, the node is in the permissions of the root, and the message for the console is
+     * the one of the root.
+     *
+     * @throws CommandSyntaxException if the command cannot be parsed
+     */
+    @Test
+    void aGroupUsesTheHelpersOfTheRoot() throws CommandSyntaxException {
+        var command = new GroupedCommand();
+        var dispatcher = TineCommandTest.registered(command);
+        var messages = new ArrayList<String>();
+        var admin = TineCommandTest.source(2, messages);
+        var root = dispatcher.getRoot().getChild(command.name());
+
+        assertThat(root.getChild("admin").canUse(TineCommandTest.source(0, new ArrayList<>()))).isFalse();
+        assertThat(root.getChild("admin").canUse(admin)).isTrue();
+        assertThat(command.permissions()).containsEntry("atlantis_test.group.admin", PermissionDefault.GAMEMASTER);
+        assertThat(dispatcher.execute(command.name() + " admin", admin)).isEqualTo(1);
+        assertThat(dispatcher.execute(command.name() + " who", admin)).isZero();
+        assertThat(messages).containsExactly("Admin", "Players only");
+    }
+
+    /**
      * Registers the command and builds a dispatcher with it.
      *
      * @param command the command
@@ -148,6 +171,76 @@ class TineCommandTest {
             }
         };
         return new CommandSourceStack(output, Vec3.ZERO, Vec2.ZERO, null, level, "test", Component.literal("test"), null, null);
+    }
+
+    /**
+     * Is a command whose sub-commands come from a group.
+     */
+    private static final class GroupedCommand extends TineCommand {
+
+        private final String name = "atlantis_test_" + UUID.randomUUID().toString().substring(0, 8);
+
+        /**
+         * @return a random name
+         */
+        @Override
+        public String name() {
+            return this.name;
+        }
+
+        /**
+         * Adds the sub-commands of {@link AdminGroup}.
+         *
+         * @param root the root node
+         */
+        @Override
+        protected void build(LiteralArgumentBuilder<CommandSourceStack> root) {
+            this.addGroups(root, new AdminGroup(this));
+        }
+
+        /**
+         * @return a message that only this root gives
+         */
+        @Override
+        protected Object notPlayerMessage() {
+            return "<red>Players only";
+        }
+
+        /**
+         * @return the ID of a mod without configs
+         */
+        @Override
+        protected String modId() {
+            return "atlantis_test_command";
+        }
+    }
+
+    /**
+     * Is a group with {@code admin}, which needs a permission, and {@code who}, which only players can use.
+     */
+    private static final class AdminGroup extends TineCommand.Group<GroupedCommand> {
+
+        /**
+         * Creates the group.
+         *
+         * @param command the root command
+         */
+        private AdminGroup(GroupedCommand command) {
+            super(command);
+        }
+
+        /**
+         * Adds {@code admin} and {@code who}.
+         *
+         * @param root the root node
+         */
+        @Override
+        protected void build(LiteralArgumentBuilder<CommandSourceStack> root) {
+            root.then(literal("admin")
+                    .requires(this.requires("atlantis_test.group.admin", PermissionDefault.GAMEMASTER))
+                    .executes(this.run(context -> this.reply(context, "<gray>Admin"))));
+            root.then(literal("who").executes(this.runAsPlayer((context, player) -> this.reply(context, player.getScoreboardName()))));
+        }
     }
 
     /**
