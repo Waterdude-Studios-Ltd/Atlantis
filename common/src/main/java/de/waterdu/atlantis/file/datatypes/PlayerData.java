@@ -13,8 +13,11 @@ import java.util.Optional;
 public interface PlayerData extends NamedData, UniquelyNamed {
 
     /**
-     * Called when the player joins, after the data loads. For new data, called before the first save.
-     * Can run off the server thread, depending on the storage.
+     * Called when the player joins, after the data loads and is in memory. For new data, called before the first
+     * save. It always runs on the server thread, for every storage type. With a storage that reads on another thread,
+     * such as a database, it runs in a later task of the server, so for a moment after {@code LOG_IN} the data of the
+     * player can be missing from memory ({@code CONFIG.loadedData} is {@code null}). Put work that needs the data of a
+     * joining player here, not in a {@code LOG_IN} listener. It does not run if the player left before the data loaded.
      */
     void onLogin(ServerPlayer player);
 

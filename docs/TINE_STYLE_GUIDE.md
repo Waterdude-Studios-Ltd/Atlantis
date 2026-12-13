@@ -158,6 +158,9 @@ Mark each config class with `@FileBackedObject(mod = ..., path = ...)`. Get conf
 | `CONFIG.all(Gym.class)` | all data in memory |
 | `CONFIG.orElse(Settings.class, fallback)` | the configuration, or the fallback if the configs are not ready |
 
+- `PlayerData.onLogin(player)` runs on the server thread after the data of the player is in memory, for every
+  storage. With database storage this is a later task than `LOG_IN`, so put work that needs the data of a joining
+  player in `onLogin`, not in a `LOG_IN` listener.
 - Data classes override `uuid()` and `identifier()`. Player data overrides `NamedData.name()`: the default returns the
   UUID.
 - With database storage, a data class can change after its table exists. When the table opens, Atlantis adds the

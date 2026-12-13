@@ -1,0 +1,154 @@
+package de.waterdu.atlantis.file.storage;
+
+import de.waterdu.atlantis.file.ConfigFixtures.SamplePlayerData;
+import de.waterdu.atlantis.file.StorageTestConfigs;
+import de.waterdu.atlantis.test.AtlantisTestEnvironment;
+import de.waterdu.atlantis.test.MinecraftBootstrapped;
+import de.waterdu.atlantis.test.TestModLoader;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/**
+ * Tests that the login callback of player data runs on the server thread, after the data is in memory.
+ */
+@MinecraftBootstrapped
+@ExtendWith(AtlantisTestEnvironment.class)
+class PlayerJoinThreadTest {
+
+    private final List<Runnable> serverTasks = new ArrayList<>();
+
+    /**
+     * Resets the login count.
+     */
+    @BeforeEach
+    void reset() {
+        CountingData.LOGINS.set(0);
+    }
+
+    /**
+     * Checks that a join that a thread other than the server thread completes runs the login callback in a task of the
+     * server, with the data in memory.
+     *
+     * @param loader the test mod loader
+     */
+    @Test
+    void loginRunsAsAServerTaskOffTheServerThread(TestModLoader loader) {
+        loader.server(this.server(false));
+        var config = StorageTestConfigs.register(CountingData.class, "join_thread", new Volatile());
+        var uuid = UUID.randomUUID();
+        config.put(new CountingData(uuid));
+
+        config.storage().onPlayerJoin(config, player(uuid, false));
+
+        assertThat(CountingData.LOGINS).hasValue(0);
+        assertThat(this.serverTasks).hasSize(1);
+
+        this.serverTasks.getFirst().run();
+
+        assertThat(CountingData.LOGINS).hasValue(1);
+    }
+
+    /**
+     * Checks that a join on the server thread runs the login callback at once.
+     *
+     * @param loader the test mod loader
+     */
+    @Test
+    void loginRunsAtOnceOnTheServerThread(TestModLoader loader) {
+        loader.server(this.server(true));
+        var config = StorageTestConfigs.register(CountingData.class, "join_inline", new Volatile());
+        var uuid = UUID.randomUUID();
+        config.put(new CountingData(uuid));
+
+        config.storage().onPlayerJoin(config, player(uuid, false));
+
+        assertThat(CountingData.LOGINS).hasValue(1);
+        assertThat(this.serverTasks).isEmpty();
+    }
+
+    /**
+     * Checks that the login callback does not run for a player who left before the data loaded.
+     *
+     * @param loader the test mod loader
+     */
+    @Test
+    void noLoginForAPlayerWhoLeft(TestModLoader loader) {
+        loader.server(this.server(false));
+        var config = StorageTestConfigs.register(CountingData.class, "join_left", new Volatile());
+        var uuid = UUID.randomUUID();
+        config.put(new CountingData(uuid));
+
+        config.storage().onPlayerJoin(config, player(uuid, true));
+        this.serverTasks.forEach(Runnable::run);
+
+        assertThat(CountingData.LOGINS).hasValue(0);
+    }
+
+    /**
+     * Creates a server whose {@code execute} keeps the tasks for the test.
+     *
+     * @param sameThread what {@code isSameThread()} returns
+     * @return the server
+     */
+    private MinecraftServer server(boolean sameThread) {
+        var server = mock(MinecraftServer.class);
+        when(server.isSameThread()).thenReturn(sameThread);
+        doAnswer(invocation -> this.serverTasks.add(invocation.getArgument(0))).when(server).execute(any());
+        return server;
+    }
+
+    /**
+     * Creates a player with the UUID.
+     *
+     * @param uuid the UUID
+     * @param disconnected what {@code hasDisconnected()} returns
+     * @return the player
+     */
+    private static ServerPlayer player(UUID uuid, boolean disconnected) {
+        var player = mock(ServerPlayer.class);
+        when(player.getUUID()).thenReturn(uuid);
+        when(player.hasDisconnected()).thenReturn(disconnected);
+        return player;
+    }
+
+    /**
+     * Player data that counts its logins.
+     */
+    public static class CountingData extends SamplePlayerData {
+
+        static final AtomicInteger LOGINS = new AtomicInteger();
+
+        /**
+         * Creates data for Gson.
+         */
+        public CountingData() {}
+
+        /**
+         * Creates data for the player.
+         *
+         * @param uuid the UUID of the player
+         */
+        public CountingData(UUID uuid) {
+            super(uuid);
+        }
+
+        @Override
+        public void onLogin(ServerPlayer player) {
+            LOGINS.incrementAndGet();
+        }
+    }
+}
