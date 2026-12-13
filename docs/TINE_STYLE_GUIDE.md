@@ -154,7 +154,7 @@ Mark each config class with `@FileBackedObject(mod = ..., path = ...)`. Get conf
 | `CONFIG.get(Settings.class)` | the configuration |
 | `CONFIG.get(Player.class, key)` | a `CompletableFuture` of the data for a UUID, a name or a player |
 | `CONFIG.now(Player.class, key)` | the data, and blocks until it is read |
-| `CONFIG.loadedData(Player.class, uuid)` | an `Optional` of the data in memory, without a read. Use it for online players, not `get(...).getNow(null)`. |
+| `CONFIG.loadedData(Player.class, uuid)` | the data in memory, without a read, or `null`. Use it for online players, not `get(...).getNow(null)`. |
 | `CONFIG.all(Gym.class)` | all data in memory |
 | `CONFIG.orElse(Settings.class, fallback)` | the configuration, or the fallback if the configs are not ready |
 

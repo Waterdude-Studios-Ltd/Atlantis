@@ -14,12 +14,12 @@ import net.minecraft.Util;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 import org.jetbrains.annotations.ApiStatus;
+import org.jspecify.annotations.Nullable;
 
 import java.lang.annotation.Annotation;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -338,10 +338,10 @@ public final class AtlantisConfigProxy {
          * @param clazz the data class
          * @param uuid the UUID of the instance, for player data the UUID of the player
          * @param <T> the data type
-         * @return the instance, or an empty optional if it is not in memory
+         * @return the instance, or {@code null} if it is not in memory
          */
-        public <T extends Configuration> Optional<T> loadedData(Class<T> clazz, UUID uuid) {
-            return Optional.ofNullable(this.config(clazz).uuidDataMap().get(uuid));
+        public <T extends Configuration> @Nullable T loadedData(Class<T> clazz, UUID uuid) {
+            return this.config(clazz).uuidDataMap().get(uuid);
         }
 
         /**
@@ -351,9 +351,9 @@ public final class AtlantisConfigProxy {
          * @param clazz the player data class
          * @param player the player
          * @param <T> the player data type
-         * @return the instance, or an empty optional if it is not in memory
+         * @return the instance, or {@code null} if it is not in memory
          */
-        public <T extends Configuration> Optional<T> loadedData(Class<T> clazz, Player player) {
+        public <T extends Configuration> @Nullable T loadedData(Class<T> clazz, Player player) {
             return this.loadedData(clazz, player.getUUID());
         }
 
