@@ -62,8 +62,7 @@ public class FabricTridentHost implements TridentHost {
 
     /**
      * Gets the info of the Fabric mods and the loaded Tines. Built-in mods, nested mods and Fabric API modules are
-     * left out. The universal jar of Atlantis is left out too, and the Atlantis mod in it counts as a mod that is not
-     * nested.
+     * left out, so the nested jar of the universal jar of Atlantis is left out too.
      *
      * @return the info of the mods. Each Fabric mod is registered with {@link UpdateChecker}, with the URL from
      *     its {@code atlantis:updates_url} custom value.
@@ -72,8 +71,7 @@ public class FabricTridentHost implements TridentHost {
     public List<ModInfo> mods() {
         var mods = new ArrayList<ModInfo>();
         for (var mod : FabricLoader.getInstance().getAllMods()) {
-            var nested = mod.getContainingMod().filter(parent -> !FabricTridentHost.isUniversalJar(parent)).isPresent();
-            if (FabricTridentHost.isBuiltin(mod) || FabricTridentHost.isUniversalJar(mod) || nested || mod.getMetadata().containsCustomValue(FABRIC_API_MODULE)) {
+            if (FabricTridentHost.isBuiltin(mod) || mod.getContainingMod().isPresent() || mod.getMetadata().containsCustomValue(FABRIC_API_MODULE)) {
                 continue;
             }
 
@@ -206,9 +204,10 @@ public class FabricTridentHost implements TridentHost {
     }
 
     /**
-     * Finds the jar in the mods folder that holds Atlantis: the universal jar when Atlantis is nested in it, else the
-     * jar of the Atlantis mod. Fabric Loader extracts nested jars to {@code .fabric/processedMods}, so the code source
-     * of Atlantis' classes is not the jar that the server owner installed.
+     * Finds the jar in the mods folder that holds Atlantis: the outermost jar that holds the mod {@code atlantis},
+     * which is the universal jar or the Fabric jar of Atlantis. In the universal jar, the classes of Atlantis are in
+     * a nested jar, which Fabric Loader extracts to {@code .fabric/processedMods}, so their code source is not the jar
+     * that the server owner installed.
      *
      * @return the installed jar of Atlantis if its manifest names an agent class, else {@code null}
      */
@@ -269,13 +268,25 @@ public class FabricTridentHost implements TridentHost {
     }
 
     /**
-     * Checks if the mod is the universal jar of Atlantis, which only holds the loader jars of Atlantis. Its
-     * {@code fabric.mod.json} has the custom value {@value #UNIVERSAL_JAR}.
+     * Checks if the mod is Atlantis in the universal jar. Its {@code fabric.mod.json} has the custom value
+     * {@value #UNIVERSAL_JAR}. The root of the universal jar holds no classes: the classes of Atlantis are in its
+     * nested Fabric jar, which is a library entry (see {@link #isInUniversalJar(ModContainer)}).
      *
      * @param mod the mod container
-     * @return {@code true} if the mod is the universal jar
+     * @return {@code true} if the mod is Atlantis in the universal jar
      */
     static boolean isUniversalJar(ModContainer mod) {
         return mod.getMetadata().containsCustomValue(UNIVERSAL_JAR);
+    }
+
+    /**
+     * Checks if the mod is the nested Fabric jar of the universal jar, which holds the classes of Atlantis. Its
+     * {@code fabric.mod.json} is a library entry of the kind that Loom makes, so mod lists hide it.
+     *
+     * @param mod the mod container
+     * @return {@code true} if the universal jar contains the mod
+     */
+    static boolean isInUniversalJar(ModContainer mod) {
+        return mod.getContainingMod().filter(FabricTridentHost::isUniversalJar).isPresent();
     }
 }

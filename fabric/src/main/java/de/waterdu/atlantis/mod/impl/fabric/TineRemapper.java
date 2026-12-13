@@ -243,7 +243,8 @@ final class TineRemapper {
 
     /**
      * Lists the mods whose classes a Tine can extend: Minecraft and every mod that is not built in, nested mods
-     * included. The universal jar of Atlantis holds no mod classes, so it is left out.
+     * included. The root of the universal jar of Atlantis holds no classes, so Atlantis in the universal jar is left
+     * out. Its nested jar, which holds the classes of Atlantis, is a nested mod and is included.
      *
      * @return the mods, sorted by ID
      */

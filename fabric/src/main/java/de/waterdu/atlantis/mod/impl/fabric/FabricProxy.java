@@ -134,7 +134,9 @@ public class FabricProxy extends FabricTridentHost implements ModLoaderDelegate 
      * Scans the paths of each mod that is not built in, because a plain classpath scan does not see mods that Knot
      * loads. Mods on the default file system are scanned with ClassGraph. Mods nested in another jar have roots in a
      * zip file system, which ClassGraph cannot read, so {@link AnnotationScanner} reads them. Libraries that Loom
-     * wraps as nested mods are skipped. Minecraft, Mojang and Fabric packages are not scanned.
+     * wraps as nested mods are skipped, except the nested jar that holds the classes of Atlantis in the universal jar.
+     * The root of the universal jar holds no classes and is skipped. Minecraft, Mojang and Fabric packages are not
+     * scanned.
      *
      * @param annotations the annotations to find
      * @return the binary names of the annotated classes, keyed by annotation. Each annotation has an entry, which can
@@ -145,7 +147,8 @@ public class FabricProxy extends FabricTridentHost implements ModLoaderDelegate 
         var paths = new LinkedHashSet<Path>();
         var nestedRoots = new LinkedHashSet<Path>();
         for (var mod : FabricLoader.getInstance().getAllMods()) {
-            if (FabricTridentHost.isBuiltin(mod) || FabricTridentHost.isUniversalJar(mod) || mod.getMetadata().containsCustomValue(LOOM_GENERATED)) {
+            var library = mod.getMetadata().containsCustomValue(LOOM_GENERATED) && !FabricTridentHost.isInUniversalJar(mod);
+            if (FabricTridentHost.isBuiltin(mod) || FabricTridentHost.isUniversalJar(mod) || library) {
                 continue;
             }
 

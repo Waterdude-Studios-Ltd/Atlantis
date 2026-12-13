@@ -994,7 +994,8 @@ run `./gradlew runClient`. The client also needs Cobblemon, and the dev runtime 
 on a production server of each loader. One Atlantis jar serves both: build it in the Atlantis repository with
 `./gradlew universalJar` (`build/libs/atlantis-<version>+<mc>.jar`), put it in `mods/`, and put the Tine jar in
 `config/atlantis/trident/`. Fabric also needs Fabric API in `mods/`. Look for `♆ Loaded 1 Tine(s)` and the Barb's
-log line.
+log line. Fabric's mod list in the log shows Atlantis once, as `atlantis`, with its classes in the nested library
+`de_waterdu_atlantis_atlantis-fabric`.
 
 ## 15. Review checklist
 

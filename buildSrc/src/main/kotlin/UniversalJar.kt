@@ -3,7 +3,6 @@ import groovy.json.JsonSlurper
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.file.RegularFileProperty
-import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFile
@@ -16,38 +15,41 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.util.Locale
 import java.util.jar.Attributes
 import java.util.jar.JarFile
 import java.util.jar.JarOutputStream
 import java.util.jar.Manifest
 import java.util.zip.ZipEntry
-import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 
 /**
- * Builds the universal jar of Atlantis, which runs on NeoForge and on Fabric. It holds the two loader jars unchanged,
- * and each loader loads only its own:
+ * Builds the universal jar of Atlantis, which runs on NeoForge and on Fabric. It holds the two loader jars, and each
+ * loader loads only its own:
  *
- * - Fabric Loader reads the root `fabric.mod.json` (mod `<id>_universal`) and loads the nested Fabric jar from its
- *   `jars` list.
+ * - Fabric Loader reads the root `fabric.mod.json`, which is the metadata of the Fabric jar: the mod `<id>` with its
+ *   entrypoints, mixin configs, access widener and dependencies. The nested Fabric jar holds the classes and the other
+ *   resources. Its `fabric.mod.json` is a library entry of the kind that Loom makes for a nested jar that is not a mod,
+ *   so mod lists hide it. The files that Fabric Loader and Atlantis read from the mod itself move to the root.
  * - NeoForge reads `FMLModType: LIBRARY` from the manifest, takes the jar as a library without mods, and loads the
- *   nested NeoForge jar from `META-INF/jarjar/metadata.json`.
+ *   nested NeoForge jar, which is unchanged, from `META-INF/jarjar/metadata.json`.
  *
- * The classes of the Atlantis agent are in `META-INF/versions/<java>/`, and the manifest marks the jar as a
- * multi-release jar. The JVM finds them there for `-javaagent` and for a dynamic attach. NeoForge does not count classes
- * in `META-INF` as packages of the library, so no package is in two modules.
+ * The root holds no classes, because NeoForge would see them as packages of the library. The classes of the Atlantis
+ * agent are in `META-INF/versions/<java>/`, and the manifest marks the jar as a multi-release jar. The JVM finds them
+ * there for `-javaagent` and for a dynamic attach. NeoForge does not count classes in `META-INF` as packages.
  */
 abstract class UniversalJar : DefaultTask() {
 
     /**
-     * The jar that the Fabric module builds.
+     * The jar that the Fabric module builds. Its metadata becomes the root `fabric.mod.json`.
      */
     @get:InputFile
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val fabricJar: RegularFileProperty
 
     /**
-     * The jar that the NeoForge module builds. The agent classes come from it.
+     * The jar that the NeoForge module builds. The agent classes and the icon come from it.
      */
     @get:InputFile
     @get:PathSensitive(PathSensitivity.NONE)
@@ -84,36 +86,6 @@ abstract class UniversalJar : DefaultTask() {
     abstract val mavenGroup: Property<String>
 
     /**
-     * The description of Atlantis.
-     */
-    @get:Input
-    abstract val modDescription: Property<String>
-
-    /**
-     * The authors of Atlantis.
-     */
-    @get:Input
-    abstract val authors: ListProperty<String>
-
-    /**
-     * The licence of Atlantis.
-     */
-    @get:Input
-    abstract val license: Property<String>
-
-    /**
-     * The home page of Atlantis.
-     */
-    @get:Input
-    abstract val homepage: Property<String>
-
-    /**
-     * The source repository of Atlantis.
-     */
-    @get:Input
-    abstract val sources: Property<String>
-
-    /**
      * The universal jar to write.
      */
     @get:OutputFile
@@ -130,11 +102,6 @@ abstract class UniversalJar : DefaultTask() {
             version = modVersion.get(),
             minecraft = minecraft.get(),
             group = mavenGroup.get(),
-            description = modDescription.get(),
-            authors = authors.get(),
-            license = license.get(),
-            homepage = homepage.get(),
-            sources = sources.get(),
         )
         val output = archiveFile.get().asFile
         UniversalJars.write(output, fabricJar.get().asFile, neoForgeJar.get().asFile, spec)
@@ -162,17 +129,31 @@ object UniversalJars {
     val AGENT_CLASSES = listOf("AtlantisAgent.class", "Attacher.class")
 
     /**
-     * The custom value in the root `fabric.mod.json` that marks the universal jar. `FabricTridentHost` reads it.
+     * The custom value in the root `fabric.mod.json` that marks Atlantis in the universal jar, whose own root holds no
+     * classes. `FabricTridentHost` reads it.
      */
     const val UNIVERSAL_JAR_MARKER = "atlantis:universal_jar"
 
+    /**
+     * The custom value that Loom gives the library entry of a nested jar that is not a mod. Mod Menu shows such an
+     * entry as a library, and hides libraries by default.
+     */
+    const val LOOM_GENERATED = "fabric-loom:generated"
+
+    /**
+     * The permission manifest, which Atlantis reads from each mod and keys by the mod ID.
+     */
+    const val PERMISSION_MANIFEST = "META-INF/atlantis/permissions.json"
+
     private const val FABRIC_MOD_JSON = "fabric.mod.json"
+    private const val ACCESS_WIDENER = "accessWidener"
     private const val NEOFORGE_MODS_TOML = "META-INF/neoforge.mods.toml"
     private const val JAR_JAR_METADATA = "META-INF/jarjar/metadata.json"
     private const val VERSIONS = "META-INF/versions/"
     private const val ICON = "atlantis.png"
     private const val CLASS_FILE_MAGIC = 0xCAFEBABE.toInt()
     private const val JAVA_VERSION_OFFSET = 44
+    private val MOD_KEYS = listOf("entrypoints", "mixins", ACCESS_WIDENER, "depends")
 
     private val ENTRY_TIME = LocalDateTime.of(1980, 2, 1, 0, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
 
@@ -184,11 +165,6 @@ object UniversalJars {
      * @property version the version of Atlantis
      * @property minecraft the Minecraft version of the loader jars
      * @property group the Maven group of the loader jars
-     * @property description the description
-     * @property authors the authors
-     * @property license the licence
-     * @property homepage the home page
-     * @property sources the source repository
      */
     data class Spec(
         val id: String,
@@ -196,18 +172,19 @@ object UniversalJars {
         val version: String,
         val minecraft: String,
         val group: String,
-        val description: String,
-        val authors: List<String>,
-        val license: String,
-        val homepage: String,
-        val sources: String,
     ) {
 
         /**
-         * The Fabric mod ID and the module name of the universal jar. It is not [id], because the nested Fabric jar
-         * has that ID.
+         * The module name of the universal jar on NeoForge. It is not [id], because the nested NeoForge jar has that
+         * name.
          */
-        val universalId: String get() = "${id}_universal"
+        val moduleName: String get() = "${id}_universal"
+
+        /**
+         * The ID of the library entry of the nested Fabric jar, made as Loom makes it: the Maven group and artifact,
+         * with dots as underscores.
+         */
+        val fabricLibraryId: String get() = "${group}_$id-fabric".replace('.', '_').lowercase(Locale.ROOT)
 
         /**
          * The path of the nested Fabric jar.
@@ -226,26 +203,50 @@ object UniversalJars {
     }
 
     /**
-     * Makes the root `fabric.mod.json`. The mod only holds the nested Fabric jar of Atlantis, which declares the
-     * dependencies.
+     * Makes the root `fabric.mod.json` from the metadata of the Fabric jar. Only the nested jars and the marker
+     * change: the mod holds the nested Fabric jar, and the custom value [UNIVERSAL_JAR_MARKER] is `true`.
      *
+     * @param metadata the `fabric.mod.json` of the Fabric jar
      * @param spec the description of Atlantis
      * @return the JSON text
      */
-    fun fabricModJson(spec: Spec): String = JsonOutput.prettyPrint(JsonOutput.toJson(linkedMapOf(
-        "schemaVersion" to 1,
-        "id" to spec.universalId,
-        "version" to spec.version,
-        "name" to "${spec.name} (universal jar)",
-        "description" to "Holds the NeoForge and Fabric jars of ${spec.name}. Each loader loads its own jar.",
-        "authors" to spec.authors,
-        "contact" to linkedMapOf("homepage" to spec.homepage, "sources" to spec.sources),
-        "license" to spec.license,
-        "icon" to ICON,
-        "environment" to "*",
-        "jars" to listOf(linkedMapOf("file" to spec.fabricEntry)),
-        "custom" to linkedMapOf(UNIVERSAL_JAR_MARKER to true),
-    ))) + "\n"
+    fun fabricModJson(metadata: Map<*, *>, spec: Spec): String {
+        val root = LinkedHashMap<Any?, Any?>(metadata)
+        root["jars"] = listOf(linkedMapOf("file" to spec.fabricEntry))
+        root["custom"] = LinkedHashMap<Any?, Any?>(metadata["custom"] as? Map<*, *> ?: mapOf<Any?, Any?>()).apply {
+            put(UNIVERSAL_JAR_MARKER, true)
+        }
+        return json(root)
+    }
+
+    /**
+     * Makes the `fabric.mod.json` of the nested Fabric jar: a library entry as Loom makes it, with the nested jars of
+     * the Fabric jar, and Atlantis as its parent in Mod Menu.
+     *
+     * @param metadata the `fabric.mod.json` of the Fabric jar
+     * @param spec the description of Atlantis
+     * @return the JSON text
+     */
+    fun fabricLibraryJson(metadata: Map<*, *>, spec: Spec): String {
+        val library = linkedMapOf<String, Any?>(
+            "schemaVersion" to 1,
+            "id" to spec.fabricLibraryId,
+            "version" to spec.version,
+            "name" to "${spec.id}-fabric",
+        )
+        (metadata["jars"] as? List<*>)?.takeIf { it.isNotEmpty() }?.let { library["jars"] = it }
+        library["custom"] = linkedMapOf(LOOM_GENERATED to true, "modmenu" to linkedMapOf("parent" to spec.id))
+        return json(library)
+    }
+
+    /**
+     * Lists the files that must be at the root of the mod, because Fabric Loader or Atlantis reads them from the mod
+     * and not from the class path: the access widener and the permission manifest.
+     *
+     * @param metadata the `fabric.mod.json` of the Fabric jar
+     * @return the paths of the files
+     */
+    fun rootFiles(metadata: Map<*, *>): List<String> = listOfNotNull(metadata[ACCESS_WIDENER] as? String, PERMISSION_MANIFEST)
 
     /**
      * Makes `META-INF/jarjar/metadata.json` in the format of NeoForge's jar-in-jar, with the same identifier and
@@ -254,14 +255,14 @@ object UniversalJars {
      * @param spec the description of Atlantis
      * @return the JSON text
      */
-    fun jarJarMetadata(spec: Spec): String = JsonOutput.prettyPrint(JsonOutput.toJson(linkedMapOf(
+    fun jarJarMetadata(spec: Spec): String = json(linkedMapOf(
         "jars" to listOf(linkedMapOf(
             "identifier" to linkedMapOf("group" to spec.group, "artifact" to "${spec.id}-neoforge"),
             "version" to linkedMapOf("range" to "[${spec.version},)", "artifactVersion" to spec.version),
             "path" to spec.neoForgeEntry,
             "isObfuscated" to false,
         )),
-    ))) + "\n"
+    ))
 
     /**
      * Makes the manifest of the universal jar.
@@ -273,7 +274,7 @@ object UniversalJars {
         mainAttributes[Attributes.Name.MANIFEST_VERSION] = "1.0"
         mainAttributes[Attributes.Name.MULTI_RELEASE] = "true"
         mainAttributes.putValue("FMLModType", "LIBRARY")
-        mainAttributes.putValue("Automatic-Module-Name", spec.universalId)
+        mainAttributes.putValue("Automatic-Module-Name", spec.moduleName)
         mainAttributes.putValue("Implementation-Title", spec.name)
         mainAttributes.putValue("Implementation-Version", spec.version)
         mainAttributes.putValue("Premain-Class", "de.waterdu.atlantis.agent.AtlantisAgent")
@@ -286,24 +287,24 @@ object UniversalJars {
      * Writes the universal jar. The entries have a fixed time and order, so the same inputs give the same bytes.
      *
      * @param output the jar to write
-     * @param fabricJar the jar of the Fabric module
+     * @param fabricJar the jar of the Fabric module, which gives the root `fabric.mod.json` and the nested Fabric jar
      * @param neoForgeJar the jar of the NeoForge module, which gives the agent classes and the icon
      * @param spec the description of Atlantis
-     * @throws GradleException if the NeoForge jar has no agent classes
+     * @throws GradleException if the NeoForge jar has no agent classes, or the Fabric jar has no `fabric.mod.json`
      */
     fun write(output: File, fabricJar: File, neoForgeJar: File, spec: Spec) {
-        val agent = sortedMapOf<String, ByteArray>()
-        var icon: ByteArray? = null
-        ZipFile(neoForgeJar).use { zip ->
-            for (name in AGENT_CLASSES) {
-                val entry = zip.getEntry(AGENT_FOLDER + name)
-                    ?: throw GradleException("$neoForgeJar has no $AGENT_FOLDER$name")
-                agent[name] = zip.getInputStream(entry).use { it.readBytes() }
-            }
-            icon = zip.getEntry(ICON)?.let { entry -> zip.getInputStream(entry).use { it.readBytes() } }
+        val neoForge = entries(neoForgeJar.readBytes())
+        val agent = AGENT_CLASSES.associateWith { name ->
+            neoForge[AGENT_FOLDER + name] ?: throw GradleException("$neoForgeJar has no $AGENT_FOLDER$name")
         }
-
         val release = agent.values.maxOf(::javaRelease)
+
+        val fabric = entries(fabricJar.readBytes())
+        val metadata = fabric[FABRIC_MOD_JSON]?.let { JsonSlurper().parse(it) as? Map<*, *> }
+            ?: throw GradleException("$fabricJar has no $FABRIC_MOD_JSON")
+        val moved = rootFiles(metadata).filter { it in fabric }
+        val library = fabric.filterKeys { it !in moved } + (FABRIC_MOD_JSON to fabricLibraryJson(metadata, spec).toByteArray())
+
         output.parentFile.mkdirs()
         JarOutputStream(output.outputStream().buffered()).use { jar ->
             fun put(name: String, bytes: ByteArray) {
@@ -313,18 +314,19 @@ object UniversalJars {
             }
 
             put(JarFile.MANIFEST_NAME, ByteArrayOutputStream().also { manifest(spec).write(it) }.toByteArray())
-            put(FABRIC_MOD_JSON, fabricModJson(spec).toByteArray())
-            icon?.let { put(ICON, it) }
+            put(FABRIC_MOD_JSON, fabricModJson(metadata, spec).toByteArray())
+            neoForge[ICON]?.let { put(ICON, it) }
+            moved.forEach { put(it, fabric.getValue(it)) }
             put(JAR_JAR_METADATA, jarJarMetadata(spec).toByteArray())
             put(spec.neoForgeEntry, neoForgeJar.readBytes())
-            put(spec.fabricEntry, fabricJar.readBytes())
+            put(spec.fabricEntry, zip(library))
             agent.forEach { (name, bytes) -> put("$VERSIONS$release/$AGENT_FOLDER$name", bytes) }
         }
     }
 
     /**
-     * Checks the structure of a universal jar: the manifest entries, both metadata files, the nested jars and where
-     * the classes are.
+     * Checks the structure of a universal jar: the manifest entries, the metadata files, the nested jars and where the
+     * classes are.
      *
      * @param jar the universal jar
      * @param spec the description of Atlantis
@@ -332,72 +334,147 @@ object UniversalJars {
      */
     fun verify(jar: File, spec: Spec): List<String> {
         val problems = mutableListOf<String>()
-        JarFile(jar).use { zip ->
-            val attributes = zip.manifest?.mainAttributes
-            val expected = manifest(spec).mainAttributes
-            for ((key, value) in expected) {
-                if (key != Attributes.Name.MANIFEST_VERSION && attributes?.get(key) != value) {
-                    problems += "The manifest has $key: ${attributes?.get(key)}, not $value"
-                }
+        val attributes = JarFile(jar).use { it.manifest?.mainAttributes }
+        for ((key, value) in manifest(spec).mainAttributes) {
+            if (key != Attributes.Name.MANIFEST_VERSION && attributes?.get(key) != value) {
+                problems += "The manifest has $key: ${attributes?.get(key)}, not $value"
             }
+        }
 
-            val names = zip.entries().asSequence().map(ZipEntry::getName).toList()
-            if (NEOFORGE_MODS_TOML in names) {
-                problems += "$NEOFORGE_MODS_TOML is at the root, so NeoForge would read the jar as a mod"
-            }
+        val root = entries(jar.readBytes())
+        if (NEOFORGE_MODS_TOML in root) {
+            problems += "$NEOFORGE_MODS_TOML is at the root, so NeoForge would read the jar as a mod"
+        }
 
-            val fabric = zip.getEntry(FABRIC_MOD_JSON)?.let { entry -> zip.getInputStream(entry).use { JsonSlurper().parse(it) } } as? Map<*, *>
-            if (fabric == null) {
-                problems += "$FABRIC_MOD_JSON is missing"
-            } else {
-                if (fabric["id"] != spec.universalId) {
-                    problems += "$FABRIC_MOD_JSON has the ID ${fabric["id"]}, not ${spec.universalId}"
-                }
-                if ((fabric["jars"] as? List<*>)?.map { (it as? Map<*, *>)?.get("file") } != listOf(spec.fabricEntry)) {
-                    problems += "$FABRIC_MOD_JSON does not list exactly ${spec.fabricEntry}"
-                }
-                if ((fabric["custom"] as? Map<*, *>)?.get(UNIVERSAL_JAR_MARKER) != true) {
-                    problems += "$FABRIC_MOD_JSON has no $UNIVERSAL_JAR_MARKER custom value"
-                }
-            }
+        val library = root[spec.fabricEntry]?.let(::entries)
+        if (library == null) {
+            problems += "The nested jar ${spec.fabricEntry} is missing"
+        }
 
-            val jarJar = zip.getEntry(JAR_JAR_METADATA)?.let { entry -> zip.getInputStream(entry).use { JsonSlurper().parse(it) } } as? Map<*, *>
-            val jarJarPaths = (jarJar?.get("jars") as? List<*>)?.map { (it as? Map<*, *>)?.get("path") }
-            if (jarJarPaths != listOf(spec.neoForgeEntry)) {
-                problems += "$JAR_JAR_METADATA does not list exactly ${spec.neoForgeEntry}"
-            }
+        val metadata = root[FABRIC_MOD_JSON]?.let { JsonSlurper().parse(it) as? Map<*, *> }
+        if (metadata == null) {
+            problems += "$FABRIC_MOD_JSON is missing"
+        } else {
+            problems += modProblems(metadata, root, library.orEmpty(), spec)
+        }
 
-            problems += nestedProblems(zip, spec.fabricEntry, FABRIC_MOD_JSON)
-            problems += nestedProblems(zip, spec.neoForgeEntry, NEOFORGE_MODS_TOML)
+        if (library != null) {
+            problems += libraryProblems(library, spec)
+        }
 
-            val classes = names.filter { it.endsWith(".class") }
-            val agentPattern = Regex("^${Regex.escape(VERSIONS)}\\d+/${Regex.escape(AGENT_FOLDER)}[^/]+\\.class$")
-            classes.filterNot(agentPattern::matches).forEach { problems += "$it is a class outside the agent folder of $VERSIONS" }
-            for (name in AGENT_CLASSES) {
-                if (classes.none { it.endsWith("/$AGENT_FOLDER$name") }) {
-                    problems += "The agent class $name is missing"
-                }
+        val jarJar = root[JAR_JAR_METADATA]?.let { JsonSlurper().parse(it) as? Map<*, *> }
+        val jarJarPaths = (jarJar?.get("jars") as? List<*>)?.map { (it as? Map<*, *>)?.get("path") }
+        if (jarJarPaths != listOf(spec.neoForgeEntry)) {
+            problems += "$JAR_JAR_METADATA does not list exactly ${spec.neoForgeEntry}"
+        }
+
+        val neoForge = root[spec.neoForgeEntry]?.let(::entries)
+        if (neoForge == null) {
+            problems += "The nested jar ${spec.neoForgeEntry} is missing"
+        } else if (NEOFORGE_MODS_TOML !in neoForge) {
+            problems += "The nested jar ${spec.neoForgeEntry} has no $NEOFORGE_MODS_TOML"
+        }
+
+        val classes = root.keys.filter { it.endsWith(".class") }
+        val agentPattern = Regex("^${Regex.escape(VERSIONS)}\\d+/${Regex.escape(AGENT_FOLDER)}[^/]+\\.class$")
+        classes.filterNot(agentPattern::matches).forEach { problems += "$it is a class outside the agent folder of $VERSIONS" }
+        for (name in AGENT_CLASSES) {
+            if (classes.none { it.endsWith("/$AGENT_FOLDER$name") }) {
+                problems += "The agent class $name is missing"
             }
         }
         return problems
     }
 
     /**
-     * Checks that a nested jar exists and holds the metadata file of its loader.
+     * Checks the root `fabric.mod.json` and the files that must be next to it.
      *
-     * @param zip the universal jar
-     * @param entry the path of the nested jar
-     * @param metadata the metadata file that the nested jar must hold
+     * @param metadata the root `fabric.mod.json`
+     * @param root the entries of the universal jar
+     * @param library the entries of the nested Fabric jar
+     * @param spec the description of Atlantis
      * @return the problems found, or an empty list
      */
-    private fun nestedProblems(zip: ZipFile, entry: String, metadata: String): List<String> {
-        val nested = zip.getEntry(entry) ?: return listOf("The nested jar $entry is missing")
-        val bytes = zip.getInputStream(nested).use { it.readBytes() }
-        val names = ZipInputStream(bytes.inputStream()).use { input ->
-            generateSequence { input.nextEntry }.map(ZipEntry::getName).toList()
+    private fun modProblems(metadata: Map<*, *>, root: Map<String, ByteArray>, library: Map<String, ByteArray>, spec: Spec): List<String> {
+        val problems = mutableListOf<String>()
+        if (metadata["id"] != spec.id) {
+            problems += "$FABRIC_MOD_JSON has the ID ${metadata["id"]}, not ${spec.id}"
         }
-        return if (metadata in names) listOf() else listOf("The nested jar $entry has no $metadata")
+        if ((metadata["jars"] as? List<*>)?.map { (it as? Map<*, *>)?.get("file") } != listOf(spec.fabricEntry)) {
+            problems += "$FABRIC_MOD_JSON does not list exactly ${spec.fabricEntry}"
+        }
+        if ((metadata["custom"] as? Map<*, *>)?.get(UNIVERSAL_JAR_MARKER) != true) {
+            problems += "$FABRIC_MOD_JSON has no $UNIVERSAL_JAR_MARKER custom value"
+        }
+
+        val accessWidener = metadata[ACCESS_WIDENER] as? String
+        if (accessWidener != null && accessWidener !in root) {
+            problems += "The access widener $accessWidener is not at the root, where Fabric Loader reads it"
+        }
+        rootFiles(metadata).filter { it in library }.forEach { problems += "$it is in the nested Fabric jar, not at the root" }
+        return problems
     }
+
+    /**
+     * Checks the nested Fabric jar: its library entry and its own nested jars.
+     *
+     * @param library the entries of the nested Fabric jar
+     * @param spec the description of Atlantis
+     * @return the problems found, or an empty list
+     */
+    private fun libraryProblems(library: Map<String, ByteArray>, spec: Spec): List<String> {
+        val metadata = library[FABRIC_MOD_JSON]?.let { JsonSlurper().parse(it) as? Map<*, *> }
+            ?: return listOf("The nested jar ${spec.fabricEntry} has no $FABRIC_MOD_JSON")
+        val problems = mutableListOf<String>()
+        if (metadata["id"] != spec.fabricLibraryId) {
+            problems += "The nested jar ${spec.fabricEntry} has the ID ${metadata["id"]}, not ${spec.fabricLibraryId}"
+        }
+        if ((metadata["custom"] as? Map<*, *>)?.get(LOOM_GENERATED) != true) {
+            problems += "The nested jar ${spec.fabricEntry} has no $LOOM_GENERATED custom value"
+        }
+        MOD_KEYS.filter { it in metadata }.forEach { problems += "The nested jar ${spec.fabricEntry} declares $it, which only the root may declare" }
+        (metadata["jars"] as? List<*>).orEmpty()
+            .mapNotNull { (it as? Map<*, *>)?.get("file") as? String }
+            .filterNot { it in library }
+            .forEach { problems += "The nested jar ${spec.fabricEntry} lists $it, which it does not hold" }
+        return problems
+    }
+
+    /**
+     * Reads the entries of a jar in their order.
+     *
+     * @param bytes the jar
+     * @return the contents of the entries by name
+     */
+    private fun entries(bytes: ByteArray): Map<String, ByteArray> = ZipInputStream(bytes.inputStream()).use { input ->
+        val entries = linkedMapOf<String, ByteArray>()
+        generateSequence { input.nextEntry }.forEach { entries[it.name] = input.readBytes() }
+        entries
+    }
+
+    /**
+     * Writes entries to a jar, in their order and with a fixed time.
+     *
+     * @param entries the contents of the entries by name
+     * @return the jar
+     */
+    private fun zip(entries: Map<String, ByteArray>): ByteArray = ByteArrayOutputStream().also { bytes ->
+        ZipOutputStream(bytes).use { output ->
+            entries.forEach { (name, content) ->
+                output.putNextEntry(ZipEntry(name).apply { time = ENTRY_TIME })
+                output.write(content)
+                output.closeEntry()
+            }
+        }
+    }.toByteArray()
+
+    /**
+     * Writes JSON text with indents and a final line break.
+     *
+     * @param value the maps, lists and values to write
+     * @return the JSON text
+     */
+    private fun json(value: Any): String = JsonOutput.prettyPrint(JsonOutput.toJson(value)) + "\n"
 
     /**
      * Reads the Java release of a class file from its major version.

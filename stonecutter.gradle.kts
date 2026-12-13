@@ -88,11 +88,6 @@ val universalJar = tasks.register<UniversalJar>("universalJar") {
     modVersion = modProperty("version")
     minecraft = publishMinecraft
     mavenGroup = modProperty("group").map { "$it.atlantis" }
-    modDescription = modProperty("description")
-    authors = modProperty("author").map { listOf(it) }
-    license = modProperty("license")
-    homepage = modProperty("homepage")
-    sources = modProperty("github")
     archiveFile = layout.buildDirectory.file(modProperty("id").zip(modProperty("version")) { id, version -> "libs/$id-$version+$publishMinecraft.jar" })
 }
 

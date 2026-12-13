@@ -99,8 +99,8 @@ java -javaagent:mods/atlantis-<version>+<mc>.jar -jar fabric-server-launch.jar n
 
 With a loader jar, the path is `mods/atlantis-fabric-<version>+<mc>.jar` or `mods/atlantis-neoforge-<version>+<mc>.jar`.
 
-With the universal jar, Fabric lists two mods: `atlantis_universal`, which only holds the Fabric jar, and `atlantis`.
-Mods that depend on `atlantis` find it. `/atlantis mods` shows only Atlantis.
+With the universal jar, Fabric loads one mod, `atlantis`. Its classes are in a nested library jar, which Fabric's log
+lists under it as `de_waterdu_atlantis_atlantis-fabric` and which Mod Menu hides with the other libraries.
 
 **Atlantis' own dev runs:** do not use the mod jar as the agent. Fabric Loader then sees Atlantis twice and can
 pick the intermediary jar, which crashes the named dev runtime. Build the agent-only jar with

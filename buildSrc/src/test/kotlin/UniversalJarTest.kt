@@ -2,6 +2,7 @@ import groovy.json.JsonSlurper
 import org.gradle.api.GradleException
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -12,6 +13,7 @@ import java.nio.file.StandardCopyOption
 import java.util.jar.JarFile
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 /**
@@ -25,16 +27,27 @@ class UniversalJarTest {
         version = "9.4.0",
         minecraft = "1.21.1",
         group = "de.waterdu.atlantis",
-        description = "Collection of utilities.",
-        authors = listOf("Sam Plummer"),
-        license = "MIT, LGPLv3",
-        homepage = "https://waterdu.de/",
-        sources = "https://github.com/Waterdude-Studios-Ltd/Atlantis",
     )
 
+    private val fabricMetadata = """
+        {
+          "schemaVersion": 1,
+          "id": "atlantis",
+          "version": "9.4.0",
+          "name": "Atlantis",
+          "icon": "atlantis.png",
+          "entrypoints": { "preLaunch": ["de.waterdu.atlantis.AtlantisFabricPreLaunch"], "main": ["de.waterdu.atlantis.AtlantisFabric"] },
+          "accessWidener": "atlantis.accesswidener",
+          "mixins": ["atlantis.mixins.json", "atlantis.fabric.mixins.json"],
+          "depends": { "fabricloader": ">=0.16.14", "minecraft": "1.21.1" },
+          "custom": { "atlantis:updates_url": "https://waterdu.de/atlantis/updates/atlantis.json" },
+          "jars": [{ "file": "META-INF/jars/caffeine-3.2.4.jar" }]
+        }
+    """.trimIndent()
+
     /**
-     * Checks the entries, the manifest and the metadata files of the universal jar, and that the nested jars are the
-     * loader jars unchanged.
+     * Checks the entries and the manifest of the universal jar, that the NeoForge jar is nested unchanged, and that
+     * the nested Fabric jar keeps every entry except those that move to the root, with its own `fabric.mod.json`.
      */
     @Test
     fun theUniversalJarNestsBothLoaderJars(@TempDir directory: File) {
@@ -51,6 +64,8 @@ class UniversalJarTest {
                     JarFile.MANIFEST_NAME,
                     "fabric.mod.json",
                     "atlantis.png",
+                    "atlantis.accesswidener",
+                    "META-INF/atlantis/permissions.json",
                     "META-INF/jarjar/metadata.json",
                     "META-INF/jarjar/atlantis-neoforge-9.4.0+1.21.1.jar",
                     "META-INF/jars/atlantis-fabric-9.4.0+1.21.1.jar",
@@ -69,24 +84,61 @@ class UniversalJarTest {
             assertEquals("true", attributes.getValue("Can-Redefine-Classes"))
             assertEquals("true", attributes.getValue("Can-Retransform-Classes"))
 
-            assertArrayEquals(fabric.readBytes(), jar.read(spec.fabricEntry))
             assertArrayEquals(neoForge.readBytes(), jar.read(spec.neoForgeEntry))
+            assertArrayEquals("accessible class net/minecraft/world/level/Level".toByteArray(), jar.read("atlantis.accesswidener"))
+            assertArrayEquals("{}".toByteArray(), jar.read("META-INF/atlantis/permissions.json"))
+
+            val original = entries(fabric.readBytes())
+            val nested = entries(jar.read(spec.fabricEntry))
+            assertEquals(original.keys - setOf("atlantis.accesswidener", "META-INF/atlantis/permissions.json"), nested.keys)
+            for (name in nested.keys - "fabric.mod.json") {
+                assertArrayEquals(original.getValue(name), nested.getValue(name), name)
+            }
         }
     }
 
     /**
-     * Checks the root `fabric.mod.json`: its own ID, the nested Fabric jar and the marker that `FabricTridentHost`
-     * reads.
+     * Checks the root `fabric.mod.json`: the metadata of the Fabric jar, with the nested Fabric jar and the marker
+     * that `FabricTridentHost` reads.
      */
     @Test
-    fun theFabricMetadataNamesTheNestedJar() {
-        val json = JsonSlurper().parseText(UniversalJars.fabricModJson(spec)) as Map<*, *>
+    fun theRootFabricMetadataIsTheModAtlantis() {
+        val metadata = JsonSlurper().parseText(fabricMetadata) as Map<*, *>
+        val json = JsonSlurper().parseText(UniversalJars.fabricModJson(metadata, spec)) as Map<*, *>
 
-        assertEquals("atlantis_universal", json["id"])
+        assertEquals("atlantis", json["id"])
         assertEquals("9.4.0", json["version"])
+        assertEquals(metadata["entrypoints"], json["entrypoints"])
+        assertEquals(metadata["mixins"], json["mixins"])
+        assertEquals("atlantis.accesswidener", json["accessWidener"])
+        assertEquals(metadata["depends"], json["depends"])
         assertEquals(listOf(mapOf("file" to "META-INF/jars/atlantis-fabric-9.4.0+1.21.1.jar")), json["jars"])
-        assertEquals(mapOf("atlantis:universal_jar" to true), json["custom"])
-        assertEquals(null, json["depends"])
+        assertEquals(
+            mapOf("atlantis:updates_url" to "https://waterdu.de/atlantis/updates/atlantis.json", "atlantis:universal_jar" to true),
+            json["custom"],
+        )
+    }
+
+    /**
+     * Checks the `fabric.mod.json` of the nested Fabric jar: a library entry as Loom makes it, which keeps the nested
+     * jars and declares nothing that only a mod may declare.
+     */
+    @Test
+    fun theNestedFabricMetadataIsALibrary() {
+        val metadata = JsonSlurper().parseText(fabricMetadata) as Map<*, *>
+        val json = JsonSlurper().parseText(UniversalJars.fabricLibraryJson(metadata, spec)) as Map<*, *>
+
+        assertEquals(
+            mapOf(
+                "schemaVersion" to 1,
+                "id" to "de_waterdu_atlantis_atlantis-fabric",
+                "version" to "9.4.0",
+                "name" to "atlantis-fabric",
+                "jars" to listOf(mapOf("file" to "META-INF/jars/caffeine-3.2.4.jar")),
+                "custom" to mapOf("fabric-loom:generated" to true, "modmenu" to mapOf("parent" to "atlantis")),
+            ),
+            json,
+        )
     }
 
     /**
@@ -118,7 +170,8 @@ class UniversalJarTest {
     }
 
     /**
-     * Checks that the check finds a class outside the agent folder, a mod file at the root and a missing nested jar.
+     * Checks that the check finds a class at the root, a mod file at the root, a missing nested jar and a missing
+     * access widener.
      */
     @Test
     fun theCheckFindsAWrongLayout(@TempDir directory: File) {
@@ -126,30 +179,35 @@ class UniversalJarTest {
         val good = directory.resolve("good.jar")
         UniversalJars.write(good, fabric, neoForge, spec)
 
-        val bad = directory.resolve("bad.jar")
-        ZipFile(good).use { source ->
-            ZipOutputStream(bad.outputStream()).use { output ->
-                for (entry in source.entries()) {
-                    if (entry.name == spec.fabricEntry) {
-                        continue
-                    }
-
-                    output.putNextEntry(ZipEntry(entry.name))
-                    output.write(source.getInputStream(entry).readBytes())
-                    output.closeEntry()
-                }
-                output.putNextEntry(ZipEntry("de/waterdu/atlantis/Atlantis.class"))
-                output.write(classFile())
-                output.closeEntry()
-                output.putNextEntry(ZipEntry("META-INF/neoforge.mods.toml"))
-                output.closeEntry()
-            }
-        }
+        val bad = rewrite(good, directory.resolve("bad.jar"), setOf(spec.fabricEntry, "atlantis.accesswidener"), mapOf(
+            "de/waterdu/atlantis/Atlantis.class" to classFile(),
+            "META-INF/neoforge.mods.toml" to ByteArray(0),
+        ))
 
         val problems = UniversalJars.verify(bad, spec)
         assertTrue(problems.any { "de/waterdu/atlantis/Atlantis.class" in it }, problems.toString())
         assertTrue(problems.any { "META-INF/neoforge.mods.toml is at the root" in it }, problems.toString())
         assertTrue(problems.any { "The nested jar ${spec.fabricEntry} is missing" in it }, problems.toString())
+        assertTrue(problems.any { "The access widener atlantis.accesswidener is not at the root" in it }, problems.toString())
+    }
+
+    /**
+     * Checks that the check finds a nested Fabric jar that is still the mod, or that still holds a file that must be
+     * at the root.
+     */
+    @Test
+    fun theCheckFindsANestedJarThatIsStillTheMod(@TempDir directory: File) {
+        val (fabric, neoForge) = loaderJars(directory)
+        val good = directory.resolve("good.jar")
+        UniversalJars.write(good, fabric, neoForge, spec)
+
+        val bad = rewrite(good, directory.resolve("bad.jar"), setOf(spec.fabricEntry), mapOf(spec.fabricEntry to fabric.readBytes()))
+
+        val problems = UniversalJars.verify(bad, spec)
+        assertTrue(problems.any { "has the ID atlantis, not de_waterdu_atlantis_atlantis-fabric" in it }, problems.toString())
+        assertTrue(problems.any { "declares mixins, which only the root may declare" in it }, problems.toString())
+        assertTrue(problems.any { "META-INF/atlantis/permissions.json is in the nested Fabric jar" in it }, problems.toString())
+        assertFalse(problems.any { "lists META-INF/jars/caffeine-3.2.4.jar" in it }, problems.toString())
     }
 
     /**
@@ -166,7 +224,21 @@ class UniversalJarTest {
     }
 
     /**
-     * Makes a small Fabric jar and a small NeoForge jar with the agent classes.
+     * Checks that a Fabric jar without `fabric.mod.json` fails the build.
+     */
+    @Test
+    fun aFabricJarWithoutMetadataFails(@TempDir directory: File) {
+        val (_, neoForge) = loaderJars(directory)
+        val fabric = jar(directory.resolve("plain-fabric.jar"), mapOf("de/waterdu/atlantis/Atlantis.class" to classFile()))
+
+        assertThrows(GradleException::class.java) {
+            UniversalJars.write(directory.resolve("out.jar"), fabric, neoForge, spec)
+        }
+    }
+
+    /**
+     * Makes a small Fabric jar with its metadata, a nested library, an access widener and a permission manifest, and a
+     * small NeoForge jar with the agent classes.
      *
      * @param directory the directory for the jars
      * @return the Fabric jar and the NeoForge jar
@@ -176,12 +248,37 @@ class UniversalJarTest {
             "de/waterdu/atlantis/agent/AtlantisAgent.class" to classFile(),
             "de/waterdu/atlantis/agent/Attacher.class" to classFile(),
         )
-        val fabric = jar(directory.resolve("fabric.jar"), agent + mapOf("fabric.mod.json" to "{}".toByteArray()))
+        val caffeine = jar(directory.resolve("caffeine.jar"), mapOf("fabric.mod.json" to "{}".toByteArray()))
+        val fabric = jar(directory.resolve("fabric.jar"), agent + mapOf(
+            "fabric.mod.json" to fabricMetadata.toByteArray(),
+            "META-INF/atlantis/permissions.json" to "{}".toByteArray(),
+            "META-INF/jars/caffeine-3.2.4.jar" to caffeine.readBytes(),
+            "atlantis.accesswidener" to "accessible class net/minecraft/world/level/Level".toByteArray(),
+            "atlantis.mixins.json" to "{}".toByteArray(),
+            "data/atlantis/npcs/trainer.json" to "{}".toByteArray(),
+            "de/waterdu/atlantis/Atlantis.class" to classFile(),
+        ))
         val neoForge = jar(directory.resolve("neoforge.jar"), agent + mapOf(
             "META-INF/neoforge.mods.toml" to ByteArray(0),
             "atlantis.png" to byteArrayOf(1, 2, 3),
         ))
         return fabric to neoForge
+    }
+
+    /**
+     * Copies a jar without some entries and with others added.
+     *
+     * @param source the jar to copy
+     * @param target the jar to write
+     * @param removed the entries to leave out
+     * @param added the entries to add
+     * @return the target jar
+     */
+    private fun rewrite(source: File, target: File, removed: Set<String>, added: Map<String, ByteArray>): File {
+        val entries = ZipFile(source).use { zip ->
+            zip.entries().asSequence().filterNot { it.name in removed }.associate { it.name to zip.getInputStream(it).readBytes() }
+        }
+        return jar(target, entries + added)
     }
 
     /**
@@ -202,6 +299,14 @@ class UniversalJarTest {
         }
         Files.move(temporary, file.toPath(), StandardCopyOption.REPLACE_EXISTING)
         return file
+    }
+
+    /**
+     * @param bytes a jar
+     * @return the contents of its entries by name
+     */
+    private fun entries(bytes: ByteArray): Map<String, ByteArray> = ZipInputStream(bytes.inputStream()).use { input ->
+        generateSequence { input.nextEntry }.associate { it.name to input.readBytes() }
     }
 
     /**
