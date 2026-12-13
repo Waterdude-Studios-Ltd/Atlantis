@@ -887,7 +887,7 @@ Build an admin editor from the editor kit in `de.waterdu.atlantis.ui.editor`. Do
 ## 8. Permissions
 
 Each permission is a node with a default. Give the default at the check, so that servers without a permission mod
-work: `Permissions.check(source, "aquagyms.viewteams", PermissionDefault.GAMEMASTER)`. See
+work: `Permissions.check(source, "aquagyms.admin.viewteams", PermissionDefault.GAMEMASTER)`. See
 [Permissions](PERMISSIONS.md).
 
 - The Tine plugin registers each node that is a constant. List the other nodes, such as nodes from a config, in a
@@ -897,6 +897,11 @@ work: `Permissions.check(source, "aquagyms.viewteams", PermissionDefault.GAMEMAS
   In a `TineCommand`, give each sub-command its own literal and `requires(node, default)` (see [§9](#9-commands)). In an
   `ArgumentCommand`, compare the argument with the list of known subcommands, and let the `@DynamicPermissions` method
   return the same list.
+- **One node for one action.** Do not keep two nodes for the same action. A page that does the action of a command
+  checks the node of the command: the command gives its node to the page. AquaGyms' `badge give` opens
+  `BadgeManagerUI` with the node `aquagyms.admin.give`.
+- **Check again at the click.** A handler that changes something checks the permission, the role and the settings
+  again. The player can lose them while the page is open.
 - **Check nodes from a config** with `PermissionRegistry.isValid(node)`.
 - **Check offline players through a `PlayerReference`.** `Permissions.check(PlayerReference, ...)` returns `false`
   when the player is offline.
