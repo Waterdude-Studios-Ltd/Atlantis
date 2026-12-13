@@ -80,12 +80,12 @@ public final class ServerUtilsGameTest {
 
         helper.assertTrue(ServerUtils.players().contains(player), "players() is missing the player");
         helper.assertTrue(visited.contains(player), "forEachPlayer skipped the player");
-        helper.assertTrue(ServerUtils.player(player.getUUID()).orElse(null) == player, "player(uuid)");
-        helper.assertTrue(ServerUtils.player(UUID.randomUUID()).isEmpty(), "player(uuid) found an unknown uuid");
+        helper.assertTrue(ServerUtils.player(player.getUUID()) == player, "player(uuid)");
+        helper.assertTrue(ServerUtils.player(UUID.randomUUID()) == null, "player(uuid) found an unknown uuid");
         var byName = ServerUtils.player("test-mock-player");
-        helper.assertTrue(byName.isPresent(), "player(name)");
-        helper.assertValueEqual(byName.get().getGameProfile().getName(), "test-mock-player", "player(name) name");
-        helper.assertTrue(ServerUtils.player("atlantis-nobody").isEmpty(), "player(name) found an unknown name");
+        helper.assertTrue(byName != null, "player(name)");
+        helper.assertValueEqual(byName.getGameProfile().getName(), "test-mock-player", "player(name) name");
+        helper.assertTrue(ServerUtils.player("atlantis-nobody") == null, "player(name) found an unknown name");
         helper.assertTrue(ServerUtils.playerNames().contains("test-mock-player"), "playerNames()");
         helper.succeed();
     }

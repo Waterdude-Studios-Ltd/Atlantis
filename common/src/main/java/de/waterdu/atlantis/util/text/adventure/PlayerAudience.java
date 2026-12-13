@@ -100,7 +100,7 @@ public final class PlayerAudience implements Audience, Identified, Sound.Emitter
      * @return the player, or an empty optional if the player is offline
      */
     public Optional<ServerPlayer> player() {
-        return ServerUtils.player(this.uuid);
+        return Optional.ofNullable(ServerUtils.player(this.uuid));
     }
 
     /**

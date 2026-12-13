@@ -85,11 +85,11 @@ public final class PlayerReference {
 
             var server = ServerUtils.server();
             if (server == null || server.isSameThread()) {
-                return ServerUtils.player(uuid);
+                return Optional.ofNullable(ServerUtils.player(uuid));
             }
 
             var future = new CompletableFuture<Optional<ServerPlayer>>();
-            Concurrency.sync(() -> future.complete(ServerUtils.player(uuid)));
+            Concurrency.sync(() -> future.complete(Optional.ofNullable(ServerUtils.player(uuid))));
             return future.join();
         });
     }

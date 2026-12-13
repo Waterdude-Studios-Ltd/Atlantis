@@ -23,7 +23,6 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
@@ -147,28 +146,28 @@ public final class ServerUtils {
      * Gets an online player by UUID.
      *
      * @param uuid the UUID of the player
-     * @return the player, or empty if the player is offline or no server runs
+     * @return the player, or {@code null} if the player is offline or no server runs
      */
-    public static Optional<ServerPlayer> player(UUID uuid) {
+    public static @Nullable ServerPlayer player(UUID uuid) {
         var list = ServerUtils.playerList();
         if (list == null) {
-            return Optional.empty();
+            return null;
         }
-        return Optional.ofNullable(list.getPlayer(uuid));
+        return list.getPlayer(uuid);
     }
 
     /**
      * Gets an online player by name.
      *
      * @param name the name of the player
-     * @return the player, or empty if the player is offline or no server runs
+     * @return the player, or {@code null} if the player is offline or no server runs
      */
-    public static Optional<ServerPlayer> player(String name) {
+    public static @Nullable ServerPlayer player(String name) {
         var list = ServerUtils.playerList();
         if (list == null) {
-            return Optional.empty();
+            return null;
         }
-        return Optional.ofNullable(list.getPlayerByName(name));
+        return list.getPlayerByName(name);
     }
 
     /**
