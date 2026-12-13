@@ -647,16 +647,14 @@ Make each button with `Button.builder()`. Give each line of the lore its own cal
 | `blankLoreLine()` | adds an empty line | an empty line |
 
 ```java
-buttons.collect(Button.builder()
-        .name("<yellow>Display Index")
-        .loreLine("<dark_gray>Left click +1")
-        .loreLine("<dark_gray>Shift click -1")
-        .item(Blocks.YELLOW_STAINED_GLASS_PANE)
-        .index(19)
+var rules = Button.builder()
+        .name(this.difficulty.name().prepend(this.difficulty.color()))
+        .blankLoreLine()
+        .loreLines(TextHelper.START + data.ruleString())
+        .item(Config.menus().item(MenuButton.RULES))
+        .index(size - 6)
         .sync()
-        .onClick(click -> this.changeDisplayIndex(player, click))
-        .build()
-);
+        .onClick(click -> AtlantisUI.open(player, new LeadersUI(this.parent, this.gym, Config.catalogue().nextGymDifficulty(this.difficulty))));
 ```
 
 - A second `lore(...)` removes the lines before it.
@@ -671,8 +669,9 @@ buttons.collect(Button.builder()
 ### Clicks
 
 - Put the click logic on the button with `onClick(...)`. Do not override `Page.onButtonClick`: it is deprecated.
-- `onClick(...)` runs for each click on the button. Check `click.style().isShift()`, `isNormal()` and
-  `click.button().isMiddle()` in the handler.
+- `onClick(...)` runs for each click on the button. Check `click.style().isShift()` and `isNormal()` in the handler.
+- Do not give an action only to a middle click. A client in survival mode sends no middle click in a container. Use a
+  shift click, or the drop key (`Click.Style.THROW`).
 - A handler runs on the Atlantis thread pool. Put `.sync()` before `.onClick(...)` when the handler changes the game or
   the configs.
 - A click outside the screen (slot `-999`) has no button. Give its handler to
@@ -687,6 +686,38 @@ buttons.collect(Button.builder()
   the lang file: `confirmed(builder, Config.format("clickTwice"), Config.format("clickAgain"), action)` and
   `shiftConfirmed(builder, Config.format("shiftClick"), action)`. A `null` lore adds no line. `EditorButtons` has the
   same methods.
+
+### Live state
+
+A page builds its buttons when it opens and at each refresh. Between two builds, what it shows can change: a player
+leaves the queue, a leader declines, an admin deletes a gym.
+
+- **Each click checks the live state.** Before the handler acts, it finds the thing again by its identity, such as
+  the same challenge object or the same queue entry. If the thing is gone or changed, the handler does nothing, tells
+  the player, and refreshes the page. Do not act through a method that finds the thing by another key, such as "cancel
+  each challenge of this player".
+- **The button and its click use one rule.** Put the decision in one method that both the build and the handler
+  call, and give it a unit test. AquaGyms' `Join` decides if a join button lets the player join, and why not, through
+  the pure `JoinState.of(...)`:
+
+  ```java
+  var join = Join.queue(player, data, this.balance.get(player));
+  buttons.collect(join.button(player, size - 8)
+          .updateTask(LeadersUI.REFRESH_UPDATES, (button, tick, task) -> this.refreshIfChanged(player))
+          .sync()
+          .onClick(click -> this.joinQueue(player))
+  );
+  ```
+
+  `joinQueue` calls `Join.queue(...).check(player)` again, which sends the reason of a refusal.
+- **A refused click says why.** Send the reason in chat, and keep the page open. A button that does nothing on a
+  click looks broken.
+- **A page that shows changing state refreshes itself.** Give a button an update task, as above. The task compares
+  what the page shows with the live state, and calls `AtlantisUI.update(player, this)` only when it changed.
+- **Do slow work once for each page.** Build what costs a request or a parse, such as the views of Pokémon from
+  Showdown text, at the first build, and keep it in the page. A refresh uses it again.
+- **A page without its data closes.** If a build cannot find its data, such as player data that loads or a deleted
+  gym, it tells the player and closes the page. It does not throw on the pool.
 
 ### Lists on more than one page
 
@@ -713,8 +744,8 @@ write a chat listener of your own.
 
 ```java
 static final ChatPrompt NAME = ChatPrompt.builder()
-        .message(Messages.neutral("typeName"))
-        .validator(text -> text.length() > 32 ? Messages.negative("nameTooLong", TextUtils.escape(text)) : null)
+        .message(Config.neutral("typeName"))
+        .validator(text -> text.length() > 32 ? Config.negative("nameTooLong", TextUtils.escape(text)) : null)
         .build();
 
 AtlantisUI.close(player);
