@@ -151,7 +151,9 @@ public final class EditorFields {
 
     /**
      * Adds a slot of a menu. The button opens a {@link SlotPage}, and shows "None" for a value outside the menu. For a
-     * value that stands for no slot, add {@code .configure(page -> page.none(-1))}.
+     * value that stands for no slot, add {@code .configure(page -> page.none(-1))}. With
+     * {@code .configure(page -> page.bar().choice(...))}, the page also offers the navigation bar of the menu and
+     * values of the Tine, and the button shows a bar slot or the name of a choice.
      *
      * @param name the name of the setting
      * @param binding the slot index
@@ -162,10 +164,13 @@ public final class EditorFields {
     public Field<SlotPage> slot(Object name, Binding<Integer> binding, int rows) {
         binding.require(Integer.class, "slot field");
         SlotPage.checkRows(rows);
-        return this.add(new Field<>(name, () -> {
-            var slot = SlotPage.describe(binding.get(), rows);
-            return (slot.equals("None") ? "<gray>" : "<white>") + slot;
-        }, EditorFields.setting(name, Blocks.YELLOW_STAINED_GLASS_PANE), () -> new SlotPage(name, binding, rows, this.page)));
+        return this.add(new Field<>(name, () -> null, EditorFields.setting(name, Blocks.YELLOW_STAINED_GLASS_PANE), () -> new SlotPage(name, binding, rows, this.page)) {
+            @Override
+            @Nullable String kitValue() {
+                var page = this.configuredPage();
+                return page == null ? null : page.describe();
+            }
+        });
     }
 
     /**
@@ -720,6 +725,22 @@ public final class EditorFields {
         @Nullable String kitValue() {
             var value = this.value;
             return value == null ? null : value.get();
+        }
+
+        /**
+         * Makes the page that a click opens, with the options of {@link #configure(Consumer)}, without opening it.
+         *
+         * @return the page, or {@code null} for a field without a page
+         */
+        final @Nullable P configuredPage() {
+            var opener = this.opener;
+            if (opener == null) {
+                return null;
+            }
+
+            var next = opener.get();
+            this.options.forEach(option -> option.accept(next));
+            return next;
         }
 
         /**

@@ -48,6 +48,11 @@ public final class Navigation {
      * The column of the next page button on the navigation bar.
      */
     public static final int NEXT_PAGE_COLUMN = 8;
+    /**
+     * The stored slot of column 0 of the navigation bar, from {@link #barSlot(int)}. Columns 0 to 8 are stored as
+     * {@code 100} to {@code 108}, which no chest slot uses.
+     */
+    public static final int BAR_SLOTS = 100;
 
     private static final int NONE = -1;
     private static final int HOTBAR_ROW = 27;
@@ -221,6 +226,50 @@ public final class Navigation {
 
         var shared = SHARED_ACTION_COLUMNS[column];
         return shared == NONE ? NONE : this.bar(shared);
+    }
+
+    /**
+     * Gets the slot to store for a column of the navigation bar, such as the place of a button in a config. The value
+     * is the same for each number of rows, so the button keeps its column when the rows change. Turn it into an index
+     * with {@link #indexOf(int)}.
+     *
+     * @param column the column, from 0 to 8
+     * @return {@link #BAR_SLOTS} plus the column
+     * @throws IllegalArgumentException if the column is not from 0 to 8
+     */
+    public static int barSlot(int column) {
+        Navigation.checkColumn(column);
+        return BAR_SLOTS + column;
+    }
+
+    /**
+     * Checks if a stored slot is a column of the navigation bar, from {@link #barSlot(int)}.
+     *
+     * @param slot the stored slot
+     * @return {@code true} for {@code 100} to {@code 108}
+     */
+    public static boolean isBarSlot(int slot) {
+        return slot >= BAR_SLOTS && slot < BAR_SLOTS + COLUMNS;
+    }
+
+    /**
+     * Gets the index on this page of a stored slot: a chest slot is its own index, and a slot of
+     * {@link #barSlot(int)} is that column of the navigation bar.
+     *
+     * <pre>{@code
+     * var index = Navigation.of(rows).indexOf(storedSlot);
+     * }</pre>
+     *
+     * @param slot the stored slot
+     * @return the index, or {@code -1} for a slot outside the chest, such as {@code -1} for a hidden button, and for a
+     *     bar slot on a page without a navigation bar
+     */
+    public int indexOf(int slot) {
+        if (this.isInChest(slot)) {
+            return slot;
+        }
+
+        return Navigation.isBarSlot(slot) ? this.bar(slot - BAR_SLOTS) : NONE;
     }
 
     /**

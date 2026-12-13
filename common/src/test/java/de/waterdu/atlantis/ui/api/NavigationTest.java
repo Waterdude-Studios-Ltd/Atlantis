@@ -17,6 +17,33 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class NavigationTest {
 
     /**
+     * Checks that a bar slot keeps its column for each number of rows, and that a chest slot is its own index.
+     *
+     * @param rows the chest rows
+     */
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2, 3, 4, 5, 6})
+    void aBarSlotKeepsItsColumnForEachRowCount(int rows) {
+        var navigation = Navigation.of(rows);
+
+        for (var column = 0; column < Navigation.COLUMNS; column++) {
+            assertThat(Navigation.barSlot(column)).isEqualTo(100 + column);
+            assertThat(Navigation.isBarSlot(Navigation.barSlot(column))).isTrue();
+            assertThat(navigation.indexOf(Navigation.barSlot(column))).isEqualTo(navigation.bar(column));
+        }
+
+        assertThat(navigation.indexOf(0)).isZero();
+        assertThat(navigation.indexOf(rows * 9 - 1)).isEqualTo(rows * 9 - 1);
+        assertThat(navigation.indexOf(rows * 9)).isEqualTo(-1);
+        assertThat(navigation.indexOf(-1)).isEqualTo(-1);
+        assertThat(navigation.indexOf(109)).isEqualTo(-1);
+        assertThat(Navigation.isBarSlot(99)).isFalse();
+        assertThat(Navigation.isBarSlot(109)).isFalse();
+        assertThat(Navigation.withInventory(rows).indexOf(Navigation.barSlot(4))).isEqualTo(Navigation.withInventory(rows).back());
+        assertThatThrownBy(() -> Navigation.barSlot(9)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    /**
      * Checks that a page that hides the inventory has the action row in the first inventory row and the navigation bar
      * in the hotbar row, below its chest rows, and all chest slots for content.
      *

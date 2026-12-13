@@ -72,6 +72,72 @@ class KitPagesTest {
     }
 
     /**
+     * Checks that a slot page with the bar shows the navigation bar of the menu where the menu has it, stores a column as
+     * a bar slot, has the choices of the Tine in the action row with "Go Back" in its middle, and that its field shows
+     * the name of a choice or the bar slot.
+     */
+    @Test
+    void aSlotPagePicksTheBarAndTheChoicesOfTheTine() {
+        var stored = new java.util.concurrent.atomic.AtomicReference<@Nullable Integer>();
+        var binding = Binding.of(Integer.class, stored::get, stored::set, () -> {});
+        Consumer<SlotPage> options = page -> page.bar()
+                .choice("Standard Place", "The place of the kit", Items.COMPASS, null)
+                .choice("Hidden", "No button", Items.BARRIER, -1);
+        var page = new SlotPage("Back", binding, 2, null);
+        options.accept(page);
+        var navigation = Navigation.of(2);
+
+        var buttons = KitPagesTest.buttons(page);
+
+        assertThat(buttons).hasSize(18 + 9 + 2 + 1);
+        for (var column = 0; column < Navigation.COLUMNS; column++) {
+            assertThat(KitPagesTest.name(KitPagesTest.at(buttons, navigation.bar(column)))).isEqualTo("Bar Slot " + column);
+        }
+
+        assertThat(KitPagesTest.name(KitPagesTest.at(buttons, navigation.action(0)))).isEqualTo("Standard Place");
+        assertThat(KitPagesTest.at(buttons, navigation.action(0)).hasEffect()).isTrue();
+        assertThat(KitPagesTest.name(KitPagesTest.at(buttons, navigation.action(1)))).isEqualTo("Hidden");
+        assertThat(KitPagesTest.at(buttons, navigation.action(1)).hasEffect()).isFalse();
+        assertThat(KitPagesTest.name(KitPagesTest.at(buttons, navigation.action(4)))).isEqualTo("Go Back");
+        assertThat(TineTesting.navigationInChest(page, TineTesting.operator())).isEmpty();
+        assertThat(page.describe()).isEqualTo("<gray>Standard Place");
+
+        stored.set(Navigation.barSlot(4));
+        assertThat(KitPagesTest.at(KitPagesTest.buttons(page), navigation.bar(4)).hasEffect()).isTrue();
+        assertThat(page.describe()).isEqualTo("<white>Bar Slot 4");
+        stored.set(-1);
+        assertThat(page.describe()).isEqualTo("<gray>Hidden");
+        stored.set(7);
+        assertThat(page.describe()).isEqualTo("<white>Slot 7");
+
+        stored.set(Navigation.barSlot(8));
+        var settings = SettingsPage.of("Layout", null, 1, (owner, fields) -> fields.slot("Back", binding, 2).configure(options));
+        var field = KitPagesTest.at(KitPagesTest.buttons(settings), 0);
+        assertThat(field.lore().stream().map(TextUtils::asString).toList()).anySatisfy(line -> assertThat(line).contains("Bar Slot 8"));
+
+        assertThatThrownBy(() -> new SlotPage("Slot", Binding.field(new Values(), "slot", () -> {}), 2, null).choice("Default", "", Items.COMPASS, null)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    /**
+     * Checks that a slot page without the bar and choices keeps its slots, its "None" and its "Go Back" where they
+     * were, and that "None" is replaced, not added, by a second call.
+     */
+    @Test
+    void aSlotPageWithoutTheBarKeepsItsLayout() {
+        var values = new Values();
+        Binding<Integer> slot = Binding.field(values, "slot", () -> {});
+        var navigation = Navigation.of(3);
+
+        var buttons = KitPagesTest.buttons(new SlotPage("Slot", slot, 3, null).none(-2).none(-1));
+
+        assertThat(buttons).hasSize(27 + 1 + 1);
+        assertThat(KitPagesTest.name(KitPagesTest.at(buttons, navigation.action(0)))).isEqualTo("None");
+        assertThat(KitPagesTest.at(buttons, navigation.action(0)).hasEffect()).isTrue();
+        assertThat(KitPagesTest.name(KitPagesTest.at(buttons, navigation.back()))).isEqualTo("Go Back");
+        assertThat(buttons.stream().filter(button -> navigation.isOnBar(button.index()))).hasSize(1);
+    }
+
+    /**
      * Checks that a text page asks with its own prompt, which keeps white space here, and that the validator of the
      * page runs after the validator of the prompt.
      *

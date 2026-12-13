@@ -121,6 +121,39 @@ public final class EditorGameTest {
     }
 
     /**
+     * Checks that a slot page with the bar stores a click on the navigation bar of the menu as a bar slot, that a
+     * choice of the Tine sets its value, and that "Go Back" is in the middle of the action row.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void aSlotPageSetsABarSlotAndAChoice(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var stored = new java.util.concurrent.atomic.AtomicReference<@Nullable Integer>(4);
+        var binding = Binding.of(Integer.class, stored::get, stored::set, () -> {});
+        var navigation = Navigation.of(2);
+        AtlantisUI.open(player, new SlotPage("Slot", binding, 2, null).bar()
+                .choice("Standard Place", "The place of the kit", Items.COMPASS, null)
+                .choice("Hidden", "No button", Items.BARRIER, -1)
+        );
+
+        helper.startSequence()
+                .thenWaitUntil(() -> EditorGameTest.unlocked(player))
+                .thenExecute(() -> helper.assertValueEqual(EditorGameTest.name(player, navigation.back()), "Bar Slot 4", "bar slot at the place of Go Back"))
+                .thenExecute(() -> helper.assertValueEqual(EditorGameTest.name(player, navigation.action(Navigation.BACK_COLUMN)), "Go Back", "Go Back in the action row"))
+                .thenExecute(() -> EditorGameTest.click(player, navigation.nextPage()))
+                .thenWaitUntil(() -> helper.assertValueEqual(stored.get(), Navigation.barSlot(8), "slot"))
+                .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.container(player).getSlot(navigation.nextPage()).getItem().hasFoil(), "the bar slot does not glow"))
+                .thenWaitUntil(() -> EditorGameTest.unlocked(player))
+                .thenExecute(() -> EditorGameTest.click(player, navigation.action(0)))
+                .thenWaitUntil(() -> helper.assertTrue(stored.get() == null, "the standard place did not set null"))
+                .thenWaitUntil(() -> EditorGameTest.unlocked(player))
+                .thenExecute(() -> EditorGameTest.click(player, navigation.action(1)))
+                .thenWaitUntil(() -> helper.assertTrue(Objects.equals(stored.get(), -1), "Hidden did not set -1"))
+                .thenSucceed();
+    }
+
+    /**
      * Checks that a settings page puts its fields on two pages, that a toggle flips and saves, and that "Go Back" from
      * a field page opens the settings on the page of the field.
      *
