@@ -37,7 +37,7 @@ those, it should stay a normal per-loader mod.
    Gradle wrapper, `settings.gradle.kts` and `build.gradle.kts`.
 2. Set the plugin version to the Atlantis version you target, in `build.gradle.kts`:
    ```kotlin
-   plugins { id("de.waterdu.atlantis.tine") version "9.3.3" }
+   plugins { id("de.waterdu.atlantis.tine") version "9.4.0" }
    ```
 3. Delete `mods.toml`, `pack.mcmeta`, `META-INF/accesstransformer.cfg`, and any Forge-only resources.
 4. Write `src/main/resources/tine.json` (see [Project](TINE_STYLE_GUIDE.md#2-project)). Constants like `"${mod_id}"`
@@ -53,7 +53,8 @@ those, it should stay a normal per-loader mod.
 6. Replace the `@Mod` class with a `@Tine` class and a `@Tine.Barb` entrypoint (see
    [Project](TINE_STYLE_GUIDE.md#2-project)). There can be only one `@Tine` class per jar. Delete any
    `AtlantisChecker`-style "is Atlantis installed" guard.
-7. Replace log4j loggers with `TridentLogger`.
+7. Replace log4j loggers with `TridentLogger`. Remove the name of the mod from the messages: `TridentLogger` puts it in
+   front of each line (see [Project](TINE_STYLE_GUIDE.md#2-project)).
 8. If the mod's version is shown anywhere, read it at runtime instead of from a templated constant.
 
 To run the Tine with Cobblemon in the dev runtime, see
@@ -68,11 +69,29 @@ To run the Tine with Cobblemon in the dev runtime, see
 | `ServerStartingEvent` | `UEvent.SERVER_STARTING` (on NeoForge, `server()` is still `null`) |
 | `ServerStartedEvent` | `UEvent.SERVER_STARTED` (configs are loaded by now) |
 | `ServerStoppingEvent` / `ServerStoppedEvent` | `UEvent.SERVER_STOPPING` / `UEvent.SERVER_STOPPED` |
-| `RegisterCommandsEvent` | `CommandRegistry.register(dispatcher -> ...)` from the Barb, or `ArgumentCommand.register()` |
-| Config loaded callbacks | `UEvent.READ_CONFIG`, or `CONFIG.enqueue(...)` |
+| `RegisterCommandsEvent` | `new MyCommand().register()` from the Barb (see [Commands](#commands-atlantiscommand-to-a-tinecommand-tree)), or `CommandRegistry.register(dispatcher -> ...)` |
+| Config loaded callbacks | `CONFIG.loaded().thenAccept(...)`, `UEvent.READ_CONFIG` |
+| `PlayerLoggedInEvent` work that needs the data of the player | `PlayerData.onLogin(player)` |
 
 Old code often read a command name from a config while it registered the command. In a Tine, configs load after
 commands are first built (see [Lifecycle](TINE_STYLE_GUIDE.md#3-lifecycle)).
+
+### Threads, state and logs
+
+A Tine can be torn down and set up again in a running server, so Atlantis owns its threads (see
+[Teardown](TINE_STYLE_GUIDE.md#teardown)). Atlantis 9.4.0 replaces these legacy patterns:
+
+| Legacy | Atlantis 9.4.0 |
+|---|---|
+| a thread pool in a static initializer, such as `AtlantisThreadPool.createNewThreadPool(...)` | `TineContext.of(ID).executor(name, threads)` in the Barb |
+| a task on that pool to wait a moment, or a tick counter for a delay | `TineContext.of(ID).scheduler().schedule(...)` |
+| a thread of the mod | `TineContext.of(ID).thread(name, task)` |
+| no cleanup; static maps and queues that live until the server stops | a `@Tine.Unbarb` method that clears them, and `onTeardown(action)` |
+| a `try`/`catch` around a whole tick listener, so that one error does not stop the tick | nothing: Atlantis logs the error of a listener and calls the next listeners |
+| `"[AquaGyms] "` in a log message | nothing: `TridentLogger` puts `♆ [AquaGyms]` in front |
+
+Before you add the Unbarb, list each static field of the mod. AquaGyms' Unbarb ends the gym battles as a server stop
+does, refunds and stops each battle start, and clears its maps.
 
 ## 4. Old Atlantis API to Atlantis 9
 
@@ -96,6 +115,16 @@ these first, then fix what's left by hand.
 | `PlayerData.getPlayerEntity()` / `getReference()` | `entity()` / `reference()` |
 | `DatabaseSettings.getStorage(modid)` | `DatabaseSettings.storage(modid)` |
 | `de.waterdu.atlantis.playerdata.PlayerData` (Atlantis' own player record) | `AtlantisData.get(uuid)`; skulls via `AtlantisData.headItem(uuid)` |
+| `CONFIG.getFor(Player.class, uuid).getNow(null)` for an online player | `CONFIG.loadedData(Player.class, uuid)`, which gives `null` while the data loads. Handle the `null`. |
+| a loop over `CONFIG.getAll(Gym.class)` to find one by its name or ID | `CONFIG.byIdentifier(Gym.class, id)` |
+| a loading flag of the mod | `CONFIG.loaded()` and `CONFIG.isLoading()` |
+| `CONFIG.load(X.class)` for each class in a reload command, and a reply at once | `CONFIG.reload(X.class, Y.class)`: one future for the whole load |
+| a file that failed to read is renamed to `.invalid` | the file stays as it is, and `CONFIG.config(X.class).readFailures()` lists it |
+| `Concurrency.sync(...)` in `onLogin` for database storage | nothing: `onLogin` runs on the server thread for every storage |
+| a UUID or a list index as the reference to a thing that an admin defines | a `String` ID that `identifier()` returns (see [The shape of the data](TINE_STYLE_GUIDE.md#the-shape-of-the-data)) |
+
+See [Loading and reloading](TINE_STYLE_GUIDE.md#loading-and-reloading) for what a reload and a failed file mean for
+references.
 
 ### UI pages
 
@@ -112,6 +141,8 @@ these first, then fix what's left by hand.
 | `Button.of(name, lore, item, index)` | `Button.builder()` (see below) |
 | `.item(new ItemStack(Items.PAPER))` | `.item(Items.PAPER)` |
 | `container.getInnerContainer().getPage()` | `container.atlantisInventory().page()`; `AtlantisUI.currentContainer(player)` returns the container or `null` |
+| `AtlantisUI.open(player, new XUI(this))` to show a change | `AtlantisUI.update(player, page)` |
+| a destructive button that acts on one click, or a confirm flag of the page | `ConfirmedButtons.confirmed(builder, lore, armedName, action)` or `shiftConfirmed(builder, lore, action)` (Atlantis 9.4.0) |
 
 `Button` *instances* still have `setName`/`setItem`/`setIndex`; only the builder methods were renamed. Rename them
 inside `Button.builder() ... .build()` and `new Button.Builder() ... .build()` chains only.
@@ -163,10 +194,16 @@ Legacy mods have admin editors with one hand-written page for each kind of field
 | a config of page class, slot and node (`PermGates`) | `field.requires(node, fallback)`, `page.requires(node, fallback)` |
 | a static map of the last page (`LastEditorUI`) | `EditorHistory.reopen(player)` |
 | a settings page with `i++` slots over two pages | one `SettingsPage` with one `fields.x(...)` line for each setting |
+| a small page of settings that has no class of its own | `SettingsPage.of(title, parent, rows, (page, fields) -> ...)` |
+| a slot value `-1` that hides a button, which the slot picker cannot set | `fields.slot(...).configure(page -> page.none(-1))` |
+| a list page with buttons of its own, or a delete that also cleans up | `ListPage.controls(...)`, `.removable(entry -> ...)` |
+| a list entry that a wizard of chat lines makes, and that can only be deleted and typed again | `ListPage.opens(...)` to an edit page with a field for each value |
+| a chat edit of lang text that loses the spaces at its ends | `TextPage.prompt(prompt)` with a `ChatPrompt` that has `keepWhiteSpace()` |
 
 - Port the settings page first: list every setting in `addFields`, in the old order. The kit lays them out.
 - Give each binding the name of the Java field, not the key in the file. A wrong name fails when the page builds, so
-  open every page once after the port.
+  build every page once in a unit test with `TineTesting.buttons(page, TineTesting.operator())` (see
+  [Testing](TINE_STYLE_GUIDE.md#14-testing)).
 - A value in a unit other than the stored one, such as hours stored as milliseconds, becomes a `Binding.of(...)` or
   `binding.map(...)` that converts. A setting that rebuilds something, such as the command name, gets
   `.onChange(...)`.
@@ -185,7 +222,7 @@ Legacy mods have admin editors with one hand-written page for each kind of field
 | `pixelmon.util.EconomyUtils` | `Mods.economy()` (asynchronous; see [Configs and data](TINE_STYLE_GUIDE.md#4-configs-and-data)) |
 | `ForgeRegistries.ITEMS` | `BuiltInRegistries.ITEM` |
 | `Entity.getPersistentData()` | `EntityUtils.persistentData(entity)` |
-| `AtlantisCommand` | `ArgumentCommand` (see below) |
+| `AtlantisCommand` | `TineCommand` (see [Commands](#commands-atlantiscommand-to-a-tinecommand-tree)) |
 
 Give each permission check the default that keeps the old behaviour on servers without a permission mod, and list
 the nodes from configs in a `@DynamicPermissions` method (see [Permissions](TINE_STYLE_GUIDE.md#8-permissions)). Old
@@ -217,7 +254,8 @@ with a tag (see [Text](TINE_STYLE_GUIDE.md#7-text)):
 
 ### Helpers that Atlantis has
 
-Old mods have their own copies of helpers that Atlantis now has. Delete the copy and use Atlantis 9.3.3 or later:
+Old mods have their own copies of helpers that Atlantis now has. Delete the copy and use the helper of Atlantis. The
+rows above `TextHelper.counter` need Atlantis 9.3.3 or later, the others 9.4.0.
 
 | Mod helper (AquaGyms) | Atlantis |
 |---|---|
@@ -229,22 +267,64 @@ Old mods have their own copies of helpers that Atlantis now has. Delete the copy
 | `RandomHelper.nextInt(bound)` | `RandomUtils.getRandom().nextInt(bound)` |
 | `ReflectionHelper.field(type, name)` | `ReflectionUtils.declaredField(type, name)` |
 | `field.get(target)`, `field.set(target, value)` in a `@SneakyThrows` method | `ReflectionUtils.read(field, target)`, `write(field, target, value)` |
+| `TextHelper.counter(n)` | `TextUtils.ordinal(n)`, or `TextUtils.ordinalSuffix(n)` as a lang key |
+| `TimeHelper.millisecondsToHoursAndMinutes(millis)` | `TimeUtils.formatDuration(millis, (unit, value) -> ...)` |
+| `Logger`, which wrote a CSV line | `CsvLog.of(path, header...)` and `append(values...)` |
+| `CommandExecutor`, which put the name of the player in place of `@p` | `Command.of(text).prepareContext().player(name)` (`de.waterdu.atlantis.util.server.Command`) |
+| `PlayerHelper.teleport(...)` | `LocalPosition.tryTeleport(entity, level, ignoreRotation)` |
+| `getDeclaredField(name)` with `setAccessible(true)` | `ReflectionUtils.field(type, name)`, which also searches the superclasses |
+| a method that sends the command tree to a player again | `TineCommand.resend(player)` |
 
-### Commands: `ArgumentCommand`
+### Commands: `AtlantisCommand` to a `TineCommand` tree
 
-Old mods parsed `String... args` themselves through `AtlantisCommand`. `ArgumentCommand` keeps that style on
-Brigadier (see [Commands](TINE_STYLE_GUIDE.md#9-commands)), so a large command class ports with a few signature
-changes:
+Old mods parsed `String... args` themselves through `AtlantisCommand`. Rebuild the command as a Brigadier tree on
+`TineCommand` (see [Commands](TINE_STYLE_GUIDE.md#9-commands)). Brigadier then parses, suggests and checks permissions,
+and most faults of the hand-written parser go away. AquaGyms' old parser let `1.5` through a number check and then
+threw, built permission nodes from typed text, printed the lock flag where the name of a leader belonged, and threw a
+`NullPointerException` for a badge or a difficulty that did not exist.
 
-| `AtlantisCommand` | `ArgumentCommand` |
+1. List each form of the old command: the arguments, the permission check, and what it does. Include each branch of
+   `execute` and each suggestion.
+2. Design the tree. Give each action one literal and one constant node, and group the literals by action
+   (`leader add|remove`, `badge give|take`) instead of one name for each action (`addgymleader`, `removegymleader`).
+   Keep the old node names where the action does not change, so that servers keep their permissions.
+3. Write the old form, the new form and the node of each row in a table. The owner can then see that nothing is lost.
+4. Build the root with the common sub-commands, then move one group of sub-commands in each commit. Until a group
+   moves, the old command can serve it.
+5. Delete the old command.
+
+| `AtlantisCommand` | `TineCommand` |
 |---|---|
-| `getName()` | `name()` |
-| `getAliases()` | `aliases()` |
-| `execute(CommandContext, String... args) throws CommandRuntimeException` | `execute(CommandContext, String... args)` |
-| `getTabCompletions(CommandContext, SuggestionsBuilder, String[] args)` | `suggestions(CommandContext, String... args)` (filtered by what's typed for you) |
-| `getUsage`, `getRequiredPermissionLevel`, `checkPermission` | delete them; override `requirement()` with `CommandUtils.requires(node, default)` if needed |
-| `match(arg, options...)`, `send(source, message)` | unchanged |
+| `getName()`, `getAliases()` | `name()`, `aliases()`, read with `CONFIG.orElse` |
+| `execute(CommandContext, String... args)` with a branch for each `args[0]` | `build(root)` with one literal for each sub-command, and `run(...)` or `runAsPlayer(...)` on each |
+| `args[n]`, parsed by hand | a `CommandArgument` constant: `integer`, `bool`, `word`, `text`, `named`, `player`, `playerData` |
+| `getTabCompletions(...)` | the suggestions of the arguments |
+| `checkPermission`, `getRequiredPermissionLevel` | `requires(node, default)` on each literal |
+| `send(source, message)` and `return` | `throw CommandFailure.of(message)`; `reply(context, message)` |
+| `CONFIG.getFor(Player.class, name).getNow(null)` and a "not online" reply | `CommandArgument.playerData(...)`, then `later(context, future, ...)` |
+| a reload branch | `reloadCommand(node, default)`; override `reload()` and `reloadedMessage(...)` |
+| hard-coded about and help text | `aboutCommand(literal)`, `helpCommand()`; override `aboutMessages()`, `helpHeader`, `helpLine` and `helpDescription` for lang text |
+| one large class | `TineCommand.Group` classes, added with `addGroups(root, ...)` |
 | registered in `RegisterCommandsEvent` | `new MyCommand().register()` in the Barb |
+
+`ArgumentCommand` keeps the `String... args` style on Brigadier. The first AquaGyms port used it, because a large
+command class then ports with a few signature changes. Use it only as a step: it keeps the parser and its faults.
+AquaGyms' command is now `AquaGymsCommand`, a `TineCommand` with seven groups, such as `BadgeCommands` and
+`LeaderCommands`.
+
+### Chat input
+
+Legacy mods ask for text with a chat listener of their own. Replace it with `ChatPrompt` (see
+[Text from chat](TINE_STYLE_GUIDE.md#text-from-chat)):
+
+| Legacy | Atlantis 9.4.0 |
+|---|---|
+| a `ServerChatEvent` listener and a map of the players who must type a value | `ChatPrompt.builder()...build()`, then `prompt.ask(player, answer -> ..., reason -> ...)` |
+| a check in the listener that returns without a word on bad input | `validator(text -> ...)`: the player gets the error, and the prompt asks again |
+| an input that waits until the player logs out | the cancel word, `timeout(...)`, and the end when a page opens or the configs are read again (`endsOnReload()`) |
+| a command such as `/feedtext` for text longer than a chat line | `/atlantis prompt append <text>`, or `ChatPrompt.answer(uuid, text)` from a command of your own |
+| several questions in a row | `ChatPrompt.askAll(player, prompts, answers -> ..., reason -> ...)` |
+| an editor page that closes, asks and opens again | `EditorPage.ask(player, prompt, answer -> ...)` or `askThen(...)` |
 
 ### Atlantis 9.1 to 9.3
 
@@ -345,6 +425,23 @@ Forge `Event` subclasses posted on a private `IEventBus` become Atlantis payload
 - **NBT markers go.** Old code tagged players and NPCs to recognize its battles. Keep the battles in a map in memory
   (see [Battles](TINE_STYLE_GUIDE.md#battles)).
 - **Element fields** become an enum of the mod. AquaGyms reuses its `TypeHelper`.
+
+### Battle ends and experience
+
+Legacy battle end code guessed what happened from the results and from the connection of the players. Atlantis 9.4.0
+tells it (see [Battles](TINE_STYLE_GUIDE.md#battles)):
+
+| Legacy | Atlantis 9.4.0 |
+|---|---|
+| `BattleEndEvent`: the cause, the results, and a check of `player.hasDisconnected()` | `payload.reason()` (`BattleEndReason`), `cause()`, `isCause(participant)`, `result(uuid)` |
+| a `CommandEvent` listener that records who ran `/endbattle` | `reason() == BattleEndReason.COMMAND` and `cause()` |
+| a loop over `BattleRegistry` in `ServerStoppingEvent` that ends the battles of the mod | `Mods.pokemon().endBattles(filter, BattleEndReason.SERVER_STOP)` in `SERVER_STOPPING` |
+| `bc.endBattle(BattleEndCause.FORCE)` | `battle.end()`, or `battle.end(reason)` |
+| a temporary party, and an `ExperienceGainEvent` listener that blocks one side | `cloneTeams(true)`, `experience(true)` and `keepExperience(side, ...)` |
+| a timer that drops a Pixelmon team selection that does not answer | nothing: the start future completes with `null` |
+
+Map the reason and the side of the cause to an outcome in one place. AquaGyms' `gym/BattleOutcome` is that table, and
+`BattleOutcomeTest` checks each row.
 
 ### What Pixelmon removed in 9.x
 
@@ -504,6 +601,11 @@ Most legacy mods only needed mixins for things that Atlantis events now cover. I
 
 Test as [Testing](TINE_STYLE_GUIDE.md#14-testing) says. A port that compiles is not a port that works: testing the
 AquaGyms port found three Atlantis bugs that only show on a real server (see [§12](#12-worked-example-aquagyms)).
+
+Legacy mods have no unit tests. From Atlantis 9.4.0, a Tine has JUnit 5 in `src/test/java`, and `TineTesting` builds
+pages without a server. Write tests for the rules that the port changes or that a redesign makes pure. AquaGyms tests
+its outcome table, its ID rule, cooldowns, fees, the battle settings of each side, the join state of the player pages,
+the team slots and its command tree (`VanillaArguments`), and it builds its main editor pages.
 
 ## 12. Worked example: AquaGyms
 
