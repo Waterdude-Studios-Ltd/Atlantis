@@ -3,17 +3,26 @@ package de.waterdu.atlantis.ui.editor;
 import de.waterdu.atlantis.ui.api.ButtonCollector;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.util.entity.PlayerReference;
+import de.waterdu.atlantis.util.text.TextUtils;
+import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.function.BiConsumer;
 
 /**
  * A page with one button for each setting. A Tine adds each setting in one line in {@link #addFields}, and the page
- * lays the buttons out in order, on more pages if needed. A click on a setting opens the kit page that edits it, and
- * "Go Back" on that page returns to the same page of the settings.
+ * lays the buttons out in order, with {@link EditorFields#gap()}, {@link EditorFields#newRow()} and
+ * {@link EditorFields#row}. A click on a setting opens the kit page that edits it, and "Go Back" on that page returns
+ * to the same page of the settings.
  *
- * <p>Slots, with the default of 6 rows: 0 to 44 the settings, 45 previous page, 49 "Go Back", 53 next page. Put more
- * buttons in the free slots of the last row with {@link #addControls}.
+ * <p>Keep a page at about a dozen settings: put the settings in {@link EditorFields#group groups}, one for each thing
+ * that an admin wants to do, with the most used first. A page with more settings than its slots goes on more pages,
+ * which is a sign that it needs groups.
+ *
+ * <p>Slots, with the default of 6 rows: 0 to 44 the settings, 45 previous page, 49 "Go Back", 53 next page. Put
+ * actions of the page, such as "Delete", in the free slots of the last row with {@link #addControls}.
  *
  * <pre>{@code
  * public final class SettingsEditor extends SettingsPage {
@@ -23,11 +32,18 @@ import java.util.function.BiConsumer;
  *     }
  *
  *     @Override
+ *     protected int rows() {
+ *         return 2;
+ *     }
+ *
+ *     @Override
  *     protected void addFields(PlayerReference player, EditorFields fields) {
  *         var settings = Binding.config(CONFIG, Settings.class);
  *         var queue = settings.section("queue");
- *         fields.toggle("Announce Openings", settings.field("announceOpenings"));
- *         fields.number("Queue Check Interval (ticks)", queue.field("checkIntervalTicks")).steps(20, 40, 60).min(1);
+ *         fields.group("Queue", (page, group) -> {
+ *             group.toggle("Announce Openings", queue.field("announceOpenings"));
+ *             group.number("Check Interval", queue.field("checkIntervalTicks")).unit("tick", "ticks").steps(20, 40, 60).min(1);
+ *         }).icon(Items.CLOCK);
  *         fields.item("Warp Button", settings.field("warpButtonItem"));
  *         fields.page("Difficulties", () -> new DifficultiesEditor(this));
  *     }
@@ -127,6 +143,29 @@ public abstract class SettingsPage extends EditorPage {
         var pages = fields.collect(buttons, (rows - 1) * 9);
         EditorButtons.pageButtons(buttons, pages, rows * 9 - 9, rows * 9 - 1);
         this.addControls(player, buttons);
+    }
+
+    /**
+     * Counts the settings that this page and each page of its groups show to a player. Tests use it through
+     * {@code TineTesting.fieldCounts} to keep each page at about a dozen settings.
+     *
+     * @param player the player who views the page
+     * @return the number of settings, with the barriers of gated settings, for the plain title path of each page,
+     *     such as {@code Gym Data} and {@code Gym Data > Battle}. A page that the player may not see has none.
+     */
+    @ApiStatus.Internal
+    public final Map<String, Integer> fieldCounts(PlayerReference player) {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        var title = TextUtils.plain(this.title());
+        if (!this.isAllowed(player)) {
+            counts.put(title, 0);
+            return counts;
+        }
+
+        var fields = new EditorFields(this, player);
+        this.addFields(player, fields);
+        fields.count(title, counts);
+        return counts;
     }
 
     /**

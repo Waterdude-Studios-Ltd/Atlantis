@@ -19,6 +19,7 @@ import de.waterdu.atlantis.ui.editor.SettingsPage;
 import de.waterdu.atlantis.ui.editor.SlotPage;
 import de.waterdu.atlantis.ui.internal.AtlantisContainerMenuInternal;
 import de.waterdu.atlantis.util.entity.PlayerReference;
+import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.network.chat.Component;
@@ -30,6 +31,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -144,6 +146,56 @@ public final class EditorGameTest {
                 .thenExecute(() -> EditorGameTest.click(player, 22))
                 .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.page(player) == settings, "the settings did not open again"))
                 .thenWaitUntil(() -> helper.assertValueEqual(AtlantisUI.currentPage(player, 0), 1, "page after Go Back"))
+                .thenSucceed();
+    }
+
+    /**
+     * Checks that a group opens as a settings page with the path as its title and the rows that it needs, that a
+     * toggle in it flips and saves, that "Go Back" returns to the parent, and that the parent shows the new value in
+     * the summary of the group. A group with one setting shows that setting in its place.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void aGroupOpensItsPageAndShowsTheNewValue(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var reference = PlayerReference.get(player);
+        var values = new Values();
+        var saves = new AtomicInteger();
+        var target = Binding.target(values, saves::incrementAndGet);
+        var settings = SettingsPage.of("Gym Data", null, 2, (page, fields) -> {
+            fields.group("Battle", (group, battle) -> {
+                battle.toggle("Enabled", target.field("enabled"));
+                battle.number("Delay", target.field("delay")).unit("tick", "ticks");
+            });
+            fields.group("Badge", (group, badge) -> badge.number("Amount", target.field("amount")));
+        });
+        AtlantisUI.open(player, settings);
+
+        helper.startSequence()
+                .thenWaitUntil(() -> EditorGameTest.unlocked(player))
+                .thenExecute(() -> {
+                    helper.assertValueEqual(EditorGameTest.name(player, 0), "Battle", "group");
+                    helper.assertValueEqual(EditorGameTest.lore(player, 0), List.of("Enabled: No", "Delay: 20 ticks"), "summary");
+                    helper.assertValueEqual(EditorGameTest.name(player, 1), "Amount", "the one setting of a group");
+                    EditorGameTest.click(player, 0);
+                })
+                .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.page(player) instanceof SettingsPage group && group != settings, "the group did not open"))
+                .thenExecute(() -> {
+                    var group = (SettingsPage) Objects.requireNonNull(EditorGameTest.page(player));
+                    helper.assertValueEqual(TextUtils.plain(group.options(reference).title()), "Gym Data > Battle", "title");
+                    helper.assertValueEqual(group.options(reference).rows(), 2, "rows");
+                    helper.assertTrue(group.parent() == settings, "the parent is not the settings");
+                })
+                .thenWaitUntil(() -> EditorGameTest.unlocked(player))
+                .thenExecute(() -> EditorGameTest.click(player, 0))
+                .thenWaitUntil(() -> helper.assertTrue(values.enabled, "the toggle did not flip"))
+                .thenWaitUntil(() -> helper.assertValueEqual(EditorGameTest.lore(player, 0), List.of("Yes"), "toggle after the click"))
+                .thenExecute(() -> helper.assertValueEqual(saves.get(), 1, "saves"))
+                .thenWaitUntil(() -> EditorGameTest.unlocked(player))
+                .thenExecute(() -> EditorGameTest.click(player, 13))
+                .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.page(player) == settings, "Go Back did not open the settings"))
+                .thenWaitUntil(() -> helper.assertValueEqual(EditorGameTest.lore(player, 0), List.of("Enabled: Yes", "Delay: 20 ticks"), "summary after the change"))
                 .thenSucceed();
     }
 

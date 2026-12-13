@@ -8,6 +8,7 @@ import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.ui.api.Button;
 import de.waterdu.atlantis.ui.api.ButtonCollector;
 import de.waterdu.atlantis.ui.api.Page;
+import de.waterdu.atlantis.ui.editor.SettingsPage;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import net.minecraft.SharedConstants;
@@ -125,6 +126,26 @@ public final class TineTesting {
         List<Button> buttons = new ArrayList<>();
         page.addButtons(player, ButtonCollector.of(buttons::add));
         return buttons;
+    }
+
+    /**
+     * Counts the settings that a settings page and each page of its groups show to a player, so that a test can keep
+     * each page at about a dozen settings. A setting that the player may not use counts, as its barrier shows. A group
+     * that shows one setting in its place counts as that setting, and has no page.
+     *
+     * <pre>{@code
+     * var counts = TineTesting.fieldCounts(new GymDataUI(data, null), TineTesting.operator());
+     * assertThat(counts).allSatisfy((page, count) -> assertThat(count).isLessThanOrEqualTo(12));
+     * }</pre>
+     *
+     * @param page the settings page
+     * @param player the player who views the page, such as a player of {@link #operator(String...)}
+     * @return the number of settings for the plain title path of each page, in order: the page, such as
+     *     {@code Gym Data}, then each group page, such as {@code Gym Data > Battle}
+     */
+    public static Map<String, Integer> fieldCounts(SettingsPage page, PlayerReference player) {
+        TineTesting.bootstrap();
+        return page.fieldCounts(player);
     }
 
     /**

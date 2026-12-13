@@ -20,6 +20,8 @@ import org.jspecify.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -37,9 +39,14 @@ import java.util.function.Supplier;
  */
 public final class EditorFields {
 
+    private static final Object GAP = new Object();
+    private static final Object ROW = new Object();
+    private static final int SUMMARY_LINES = 4;
+    private static final int SUMMARY_WIDTH = 32;
+
     private final SettingsPage page;
     private final PlayerReference player;
-    private final List<@Nullable Field<?>> fields = new ArrayList<>();
+    private final List<Object> entries = new ArrayList<>();
 
     /**
      * Creates the fields of one build of a settings page.
@@ -227,7 +234,9 @@ public final class EditorFields {
     }
 
     /**
-     * Adds a button that opens another page, such as the editor of a list. Give a short state of the page, such as the number of entries of a list, with {@link Field#value(Object)}.
+     * Adds a button that opens another page, such as the editor of a list. For a part of the settings, use
+     * {@link #group}. Give a short state of the page, such as the number of entries of a list, with
+     * {@link Field#value(Object)}.
      *
      * @param name the name of the button
      * @param page makes the page when the button is clicked. Give it the settings page as its parent.
@@ -261,10 +270,73 @@ public final class EditorFields {
     }
 
     /**
+     * Adds a group: a set of settings that opens as a settings page of its own, with this page as its parent. Use
+     * groups to keep a page at about a dozen settings: one group for each thing that an admin wants to do, such as
+     * "Battle", "Entry" or "Badge".
+     *
+     * <pre>{@code
+     * fields.group("Battle", (page, battle) -> {
+     *     battle.number("Level Cap", options.field("levelCap")).min(1);
+     *     battle.toggle("Maximize PP", options.field("maxPp"));
+     *     battle.page("Rules", () -> new RulesEditor(data, page));
+     * }).icon(Items.IRON_SWORD);
+     * }</pre>
+     *
+     * <ul>
+     *     <li>The button of the group shows the values of its first four settings, and how many more it has. Change
+     *     it with {@link Field#value(Object)}.</li>
+     *     <li>The group page has the rows that its settings need, the same "Go Back", gates and saves as any settings
+     *     page, and the path to it as its title. Groups can be in groups.</li>
+     *     <li>{@link Field#requires} on the group covers every setting in it.</li>
+     *     <li>A group with only one setting that the player may see shows that setting in its place. A group whose
+     *     settings the player may not see shows a "No Permission" barrier. A group without settings does not show and
+     *     takes no slot.</li>
+     * </ul>
+     *
+     * @param name the name of the group, which is also the title of its page
+     * @param fields adds the settings of the group. It runs at each build of this page, to show the values, and at
+     *     each build of the group page. It gets the page that is the parent of the pages that the settings open:
+     *     give that page, not this one, to a page of your own.
+     * @return the field of the group
+     */
+    public Field<SettingsPage> group(Object name, BiConsumer<? super SettingsPage, ? super EditorFields> fields) {
+        var inner = new EditorFields(this.page, this.player);
+        fields.accept(this.page, inner);
+        return this.add(new Group(name, inner, () -> SettingsPage.of(name, this.page, EditorFields.rows(inner.layout().size()), fields)));
+    }
+
+    /**
      * Leaves the next slot empty.
      */
     public void gap() {
-        this.fields.add(null);
+        this.entries.add(GAP);
+    }
+
+    /**
+     * Starts a new row: the next setting goes to the first slot of the next row. At the start of a row, it does
+     * nothing.
+     */
+    public void newRow() {
+        this.entries.add(ROW);
+    }
+
+    /**
+     * Puts settings in a row of their own, such as the settings of one side of a battle. The row starts at the start
+     * of a row, and the setting after it starts a new row. More than nine settings take more than one row.
+     *
+     * <pre>{@code
+     * fields.row(row -> {
+     *     row.page("Start Commands", () -> ...);
+     *     row.page("Victory Commands", () -> ...);
+     * });
+     * }</pre>
+     *
+     * @param fields adds the settings of the row to the fields that it gets, which are these fields
+     */
+    public void row(Consumer<? super EditorFields> fields) {
+        this.newRow();
+        fields.accept(this);
+        this.newRow();
     }
 
     /**
@@ -284,7 +356,7 @@ public final class EditorFields {
      * @return the field
      */
     private <F extends Field<?>> F add(F field) {
-        this.fields.add(field);
+        this.entries.add(field);
         return field;
     }
 
@@ -292,18 +364,143 @@ public final class EditorFields {
      * Puts the buttons of the fields on the pages of group 0.
      *
      * @param buttons the collector that receives the buttons
-     * @param perPage the number of fields on one page
+     * @param perPage the number of slots for fields on one page, a multiple of 9
      * @return the number of pages
      */
     int collect(ButtonCollector buttons, int perPage) {
-        for (var i = 0; i < this.fields.size(); i++) {
-            var field = this.fields.get(i);
-            if (field != null) {
-                buttons.collect(field.build(this.page, this.player, i % perPage).page(i / perPage));
+        var layout = this.layout();
+        for (var placed : layout.fields()) {
+            buttons.collect(placed.field().build(this.page, this.player, placed.slot() % perPage, List.of()).page(placed.slot() / perPage));
+        }
+
+        return EditorButtons.pages(layout.size(), perPage);
+    }
+
+    /**
+     * Gives each field that shows its slot, counted over all pages: in order, with the gaps and the row starts.
+     *
+     * @return the layout
+     */
+    Layout layout() {
+        List<Placed> placed = new ArrayList<>();
+        var slot = 0;
+        for (var entry : this.entries) {
+            if (entry == GAP) {
+                slot++;
+            } else if (entry == ROW) {
+                slot = (slot + 8) / 9 * 9;
+            } else if (entry instanceof Field<?> field && field.state(this.player) != State.HIDDEN) {
+                placed.add(new Placed(field, slot));
+                slot++;
             }
         }
 
-        return EditorButtons.pages(this.fields.size(), perPage);
+        return new Layout(placed, slot);
+    }
+
+    /**
+     * Gets the fields that show and that the player may use.
+     *
+     * @return the fields, in order
+     */
+    private List<Field<?>> shown() {
+        return this.layout().fields().stream()
+                .map(Placed::field)
+                .filter(field -> field.state(this.player) == State.SHOWN)
+                .toList();
+    }
+
+    /**
+     * Makes the summary of a group from these fields: the names and values of the first fields with a value, then
+     * the number of the other fields.
+     *
+     * @return the lines of the summary, or {@code null} if no field shows
+     */
+    @Nullable String summary() {
+        var shown = this.shown();
+        if (shown.isEmpty()) {
+            return null;
+        }
+
+        List<String> lines = new ArrayList<>();
+        for (var field : shown) {
+            var name = field.name();
+            var value = field.shownValue();
+            if (lines.size() < SUMMARY_LINES && name != null && value != null) {
+                lines.add("<gray>" + TextUtils.escape(TextUtils.plain(name)) + ": " + EditorFields.shortValue(value));
+            }
+        }
+
+        if (lines.isEmpty()) {
+            return "<white>" + shown.size() + (shown.size() == 1 ? " setting" : " settings");
+        }
+
+        var more = shown.size() - lines.size();
+        if (more > 0) {
+            lines.add("<dark_gray>+" + more + " more");
+        }
+
+        return String.join("\n", lines);
+    }
+
+    /**
+     * Counts the fields of this page and of each group page under it, as the player sees them.
+     *
+     * @param title the plain title path of this page
+     * @param counts receives the number of fields for each title path
+     */
+    void count(String title, Map<String, Integer> counts) {
+        var layout = this.layout();
+        counts.merge(title, layout.fields().size(), Math::max);
+        for (var placed : layout.fields()) {
+            this.countGroup(placed.field(), title, counts);
+        }
+    }
+
+    /**
+     * Counts the fields of the page of a group, if the field is a group that opens a page.
+     *
+     * @param field the field
+     * @param title the plain title path of the page that shows the field
+     * @param counts receives the number of fields for each title path
+     */
+    private void countGroup(Field<?> field, String title, Map<String, Integer> counts) {
+        if (!(field instanceof Group group) || group.state(this.player) != State.SHOWN) {
+            return;
+        }
+
+        var shown = group.inner.shown();
+        if (shown.size() == 1) {
+            this.countGroup(shown.getFirst(), title, counts);
+        } else {
+            group.inner.count(title + " > " + TextUtils.plain(Objects.requireNonNull(group.name())), counts);
+        }
+    }
+
+    /**
+     * Shortens a value text to its first line, and to plain text if it is long.
+     *
+     * @param value the value text with its color
+     * @return the value text for one line of a summary
+     */
+    private static String shortValue(String value) {
+        var line = value.split("\n", 2)[0];
+        var plain = TextUtils.plain(line);
+        if (plain.length() <= SUMMARY_WIDTH) {
+            return line;
+        }
+
+        return "<white>" + TextUtils.escape(plain.substring(0, SUMMARY_WIDTH - 1).stripTrailing()) + "…";
+    }
+
+    /**
+     * Gets the rows of a settings page for the slots of its fields.
+     *
+     * @param slots the slots that the fields need
+     * @return one row for each nine slots, plus the last row for the buttons, from 2 to 6
+     */
+    static int rows(int slots) {
+        return Math.min(6, Math.max(2, (slots + 8) / 9 + 1));
     }
 
     /**
@@ -443,18 +640,44 @@ public final class EditorFields {
         }
 
         /**
+         * Checks the gates of the field.
+         *
+         * @param player the player
+         * @return {@code true} if the player passes each gate
+         */
+        final boolean isAllowed(PlayerReference player) {
+            for (var gate : this.gates) {
+                if (!player.permission(gate.getKey(), gate.getValue())) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        /**
+         * Gets how the field shows to a player.
+         *
+         * @param player the player
+         * @return {@link State#DENIED} if the player fails a gate, else {@link State#SHOWN}
+         */
+        State state(PlayerReference player) {
+            return this.isAllowed(player) ? State.SHOWN : State.DENIED;
+        }
+
+        /**
          * Makes the button of the field.
          *
          * @param page the settings page
          * @param player the player who views the page
          * @param index the index of the button
+         * @param inherited the gates of the groups that the field shows in place of, which the page that it opens
+         *     gets too
          * @return the button builder
          */
-        Button.Builder build(SettingsPage page, PlayerReference player, int index) {
-            for (var gate : this.gates) {
-                if (!player.permission(gate.getKey(), gate.getValue())) {
-                    return EditorButtons.noPermission(index);
-                }
+        Button.Builder build(SettingsPage page, PlayerReference player, int index, List<Map.Entry<String, PermissionDefault>> inherited) {
+            if (!this.isAllowed(player)) {
+                return EditorButtons.noPermission(index);
             }
 
             var builder = this.display.make(index, this.shownValue());
@@ -471,6 +694,7 @@ public final class EditorFields {
                 this.options.forEach(option -> option.accept(next));
                 if (next instanceof EditorPage editor) {
                     this.gates.forEach(gate -> editor.requires(gate.getKey(), gate.getValue()));
+                    inherited.forEach(gate -> editor.requires(gate.getKey(), gate.getValue()));
                 }
 
                 AtlantisUI.open(click.player(), next);
@@ -506,7 +730,130 @@ public final class EditorFields {
         final @Nullable Object name() {
             return this.name;
         }
+
+        /**
+         * Gets the gates of the field.
+         *
+         * @return the gates
+         */
+        final List<Map.Entry<String, PermissionDefault>> gates() {
+            return this.gates;
+        }
     }
+
+    /**
+     * A group of settings, which opens as a settings page of its own. See {@link #group}.
+     */
+    private static final class Group extends Field<SettingsPage> {
+
+        private final EditorFields inner;
+
+        /**
+         * Creates a group.
+         *
+         * @param name the name of the group
+         * @param inner the settings of the group, for the player who views the page that shows the group
+         * @param opener makes the page of the group
+         */
+        private Group(Object name, EditorFields inner, Supplier<SettingsPage> opener) {
+            super(name, null, EditorFields.setting(name, Blocks.CHEST), opener);
+            this.inner = inner;
+        }
+
+        /**
+         * Gets how the group shows to a player: hidden without settings, denied if the player fails a gate of the
+         * group or may use none of its settings, else shown.
+         *
+         * @param player the player
+         * @return the state
+         */
+        @Override
+        State state(PlayerReference player) {
+            var fields = this.inner.layout().fields();
+            if (fields.isEmpty()) {
+                return State.HIDDEN;
+            }
+
+            if (!this.isAllowed(player) || fields.stream().noneMatch(placed -> placed.field().state(player) == State.SHOWN)) {
+                return State.DENIED;
+            }
+
+            return State.SHOWN;
+        }
+
+        /**
+         * Gets the summary of the settings of the group.
+         *
+         * @return the summary
+         */
+        @Override
+        @Nullable String kitValue() {
+            return this.inner.summary();
+        }
+
+        /**
+         * Makes the button of the group: a "No Permission" barrier, the one setting that the player may use, or the
+         * button that opens the group.
+         *
+         * @param page the settings page
+         * @param player the player who views the page
+         * @param index the index of the button
+         * @param inherited the gates of the groups that the group shows in place of
+         * @return the button builder
+         */
+        @Override
+        Button.Builder build(SettingsPage page, PlayerReference player, int index, List<Map.Entry<String, PermissionDefault>> inherited) {
+            if (this.state(player) != State.SHOWN) {
+                return EditorButtons.noPermission(index);
+            }
+
+            var shown = this.inner.shown();
+            if (shown.size() == 1) {
+                List<Map.Entry<String, PermissionDefault>> gates = new ArrayList<>(inherited);
+                gates.addAll(this.gates());
+                return shown.getFirst().build(page, player, index, gates);
+            }
+
+            return super.build(page, player, index, inherited);
+        }
+    }
+
+    /**
+     * How a field shows to a player.
+     */
+    enum State {
+
+        /**
+         * The field shows and the player may use it.
+         */
+        SHOWN,
+
+        /**
+         * The field shows as a "No Permission" barrier.
+         */
+        DENIED,
+
+        /**
+         * The field does not show and takes no slot.
+         */
+        HIDDEN
+    }
+
+    /**
+     * A field and its slot, counted over all pages.
+     *
+     * @param field the field
+     * @param slot the slot
+     */
+    record Placed(Field<?> field, int slot) {}
+
+    /**
+     * The fields that show and their slots.
+     *
+     * @param fields the fields, in order
+     * @param size the number of slots that the fields need, with the gaps and the row starts
+     */
+    record Layout(List<Placed> fields, int size) {}
 
     /**
      * A number setting, with the options of its {@link NumberPage}.
