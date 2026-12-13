@@ -16,6 +16,8 @@ import java.util.function.Function;
  * Edits a {@link String} or a {@link Text}. The value button shows the value with its formatting, and, for a value with
  * tags or color codes, the raw text in the lore. A click on it asks for a new value in chat. Each change saves at once.
  *
+ * <p>The page has one row: the value in the middle, slot 4, and "Clear" in slot 6 when the page is clearable.
+ *
  * <pre>{@code
  * AtlantisUI.open(player, new TextPage("NPC Name", npc.field("name"), this).validator(text -> text.length() > 32 ? "<red>Too long!" : null));
  * }</pre>
@@ -95,6 +97,16 @@ public final class TextPage extends EditorPage {
     public TextPage clearable() {
         this.clearable = true;
         return this;
+    }
+
+    /**
+     * Gets the number of rows: 1.
+     *
+     * @return 1
+     */
+    @Override
+    protected int rows() {
+        return 1;
     }
 
     /**

@@ -189,6 +189,24 @@ class KitPagesTest {
     }
 
     /**
+     * Checks that a text page has one row, with the value in the middle and "Clear" two slots to its right only when
+     * the page is clearable, also with a prompt of the Tine.
+     */
+    @Test
+    void aTextPageHasItsValueAndClearInOneRow() {
+        var values = new Values();
+        values.text = "<red>Hello";
+        var plain = new TextPage("Text", Binding.field(values, "text", () -> {}), null);
+        var clearable = new TextPage("Text", Binding.field(values, "text", () -> {}), null).clearable().prompt(ChatPrompt.builder().message("custom").build());
+
+        assertThat(plain.options(TineTesting.operator()).rows()).isEqualTo(1);
+        assertThat(KitPagesTest.chest(plain)).extracting(Button::index).containsExactly(4);
+        assertThat(KitPagesTest.at(KitPagesTest.chest(plain), 4).lore()).hasSize(2);
+        assertThat(KitPagesTest.chest(clearable)).extracting(KitPagesTest::name).containsExactly("Hello", "Clear");
+        assertThat(KitPagesTest.chest(clearable)).extracting(Button::index).containsExactly(4, 6);
+    }
+
+    /**
      * Gets the buttons of a page in its chest rows, by index.
      *
      * @param page the page
