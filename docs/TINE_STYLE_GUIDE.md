@@ -1581,20 +1581,51 @@ and `names(page, player)` gives the plain names of `TineTesting.buttons(page, pl
 | Call | Gives |
 |---|---|
 | `TineTesting.bootstrap()` | the registries of Minecraft (`SharedConstants`, `Bootstrap`), and a mod loader of Atlantis without a server. Call it before anything else; a second call does nothing. |
-| `TineTesting.player(nodes...)` | a test player without an operator level: the given nodes, and the nodes whose default is `ALL` |
+| `TineTesting.player(nodes...)` | a test player without an operator level: the given nodes, and the nodes whose default is `ALL`. Each test player has a name, such as `Player1`. |
 | `TineTesting.operator(nodes...)` | a test player at operator level 4: the given nodes, and every node whose default is not `NONE` |
 | `TineTesting.buttons(page, player)` | the buttons of a page, as the page builds them for the player |
 | `TineTesting.navigationInChest(page, player)` | the navigation buttons that a page puts in its chest rows; empty for a page that keeps its navigation below the chest |
 | `TineTesting.pokemon()` | a Pokémon mod for `Mods.pokemon()`, without features: `.supports(features...)`, `.supportsAll()`, `.trainerAIs(...)`, `.bossTiers(...)`, `.battleGimmicks(...)`. Each call starts from none. Other methods throw. |
 | `TineTesting.noPokemon()` | no Pokémon mod again: `Mods.pokemon()` throws |
+| `TineTesting.configs(classes...)` | the configs of the Tine in memory, each with a new default instance, and their mods ready: `CONFIG.get(...)`, `format(...)`, `all(...)`, `loadedData(...)`, `isLoading()` work as on a server. No file is read or written. A second call of a class starts it from its defaults. |
+| `TineTesting.put(instance)` | adds data (`Data`) to its config, or replaces a config such as the settings or the lang class; the lang text follows. Returns the instance. |
+| `TineTesting.playerData(player, data)` | gives the data the UUID and the name of the test player and puts it, so `CONFIG.loadedData(Player.class, uuid)` gives it |
+| `TineTesting.clearConfigs()` | removes the configs of `configs(...)`; call it after each test |
+
+**Pages that read the configs of the Tine.** Register the configs in `@BeforeEach`, put the data of the test, and
+build the page:
+
+```java
+@BeforeEach
+void configs() {
+    TineTesting.configs(Settings.class, Catalogue.class, Menus.class, Messages.class, Gym.class, EliteFour.class, Player.class);
+}
+
+@AfterEach
+void clearConfigs() {
+    TineTesting.clearConfigs();
+}
+
+@Test
+void theBadgesPageKeepsItsNavigationBelowTheChest() {
+    var viewer = TineTesting.player();
+    TineTesting.playerData(viewer, new Player());
+
+    assertThat(TineTesting.navigationInChest(new BadgesUI(viewer), viewer)).isEmpty();
+}
+```
+
+The configs use the annotation of each class for the mod and the lang flag, and ignore its storage and storage
+provider. Set up yourself what the Tine makes in its `@Tine.Barb` or at server start, such as a queue or a battle
+watcher in a static field, and the work that runs after a read, such as filling in missing defaults.
 
 What Atlantis fakes after `bootstrap()`: `ServerUtils.server()` is `null` and the registries of the server are empty;
 `ConfigurableItemStack.stack()` gives the item and the count of an item string, without the components that need the
 registries of a server (an unknown item, such as an item of a Pokémon mod, is air); `CONFIG.orElse(...)` and the
 settings of Atlantis give their defaults; the config directory is a temporary directory; the gates of pages and fields
 (`requires(...)`, `player.permission(...)`) check the nodes of the test player. Still not there: online players,
-levels, entities, battles, the mixins of Atlantis, and the configs of the Tine (make the config objects in the test and
-bind to them with `Binding.target(object, () -> {})`).
+levels, entities, battles and the mixins of Atlantis. An editor page can also bind to a config object of the test with
+`Binding.target(object, () -> {})`, without `configs(...)`.
 
 **Fabric + Cobblemon (dev).** With Cobblemon on `modLocalRuntime` (see
 [Dev runtime with a Pokémon mod](#dev-runtime-with-a-pokémon-mod)), run `./gradlew runServer`, wait for `Done`, then
