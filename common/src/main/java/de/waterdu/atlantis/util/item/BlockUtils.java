@@ -3,7 +3,6 @@ package de.waterdu.atlantis.util.item;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
@@ -67,7 +66,7 @@ public final class BlockUtils {
      * @return the block, or empty if the location is null or not registered
      */
     public static Optional<Block> getBlock(ResourceLocation location, boolean airIsNull) {
-        var block = location == null ? null : Registries.BLOCK.registryFromRegistryKey().getOptional(location).orElse(null);
+        var block = location == null ? null : ItemUtils.blockRegistry().getOptional(location).orElse(null);
         if (block == null || (airIsNull && block == Blocks.AIR)) {
             return Optional.empty();
         }

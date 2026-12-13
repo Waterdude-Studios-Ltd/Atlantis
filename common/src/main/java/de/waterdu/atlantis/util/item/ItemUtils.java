@@ -13,7 +13,7 @@ import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.component.DataComponents;
-import net.minecraft.core.registries.Registries;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
@@ -60,17 +60,23 @@ public final class ItemUtils {
     }
 
     /**
+     * Gets the item registry. It is a built-in registry, so the server has the same registry, and it works without a
+     * server, for example in the unit tests of a Tine.
+     *
      * @return the item registry
      */
     public static Registry<Item> itemRegistry() {
-        return Registries.ITEM.registryFromRegistryKey();
+        return BuiltInRegistries.ITEM;
     }
 
     /**
+     * Gets the block registry. It is a built-in registry, so the server has the same registry, and it works without a
+     * server.
+     *
      * @return the block registry
      */
     public static Registry<Block> blockRegistry() {
-        return Registries.BLOCK.registryFromRegistryKey();
+        return BuiltInRegistries.BLOCK;
     }
 
     /**

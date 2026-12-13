@@ -167,10 +167,15 @@ public final class Permissions {
      * @param player the player to check
      * @param node the permission node
      * @param fallback the value when no permission mod sets the node
-     * @return {@code true} if the player has the node. {@code false} when the player is offline.
+     * @return {@code true} if the player has the node. {@code false} when the player is offline, except for a test
+     *     player of {@code TineTesting}.
      */
     public static boolean check(PlayerReference player, String node, PermissionDefault fallback) {
-        return player.entity().map(entity -> Permissions.check(entity, node, fallback)).orElse(false);
+        var entity = player.entityDirect();
+        if (entity == null) {
+            return Mods.modLoader().checkPermissionWithoutPlayer(player.uuid(), node, fallback);
+        }
+        return Permissions.check(entity, node, fallback);
     }
 
     /**

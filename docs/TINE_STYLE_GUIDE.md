@@ -641,6 +641,9 @@ Build an admin editor from the editor kit in `de.waterdu.atlantis.ui.editor`. Do
 - For a page of your own that looks the same, extend `EditorPage` and implement `addPageButtons(...)`. It gets the
   title, "Go Back", gates, the outside click and `refresh(player)`. A kit page belongs to the Tine that makes it, so
   Atlantis closes it at teardown.
+- **Test each page** in a unit test with `TineTesting.buttons(page, TineTesting.operator())` (see
+  [Pages in unit tests](#14-testing)). A binding finds its field when the page builds, so a wrong field name fails
+  there.
 
 ## 7. Text
 
@@ -1007,14 +1010,55 @@ Tine that compiles is not tested.
 
 **Unit tests.** Put JUnit 5 tests in `src/test/java` and run `./gradlew test`. The Tine plugin adds JUnit and gives
 the tests the classpath of the main code: Atlantis and Minecraft. Test logic that needs no server, such as rules,
-parsers and the shape of data. The tests run without mixins, so methods that Atlantis injects into Minecraft classes
-(such as `player.audience()`) do not exist there, and `Mods.pokemon()` has no Pokémon mod. Code that reads registries
-must call `SharedConstants.tryDetectVersion()` and `Bootstrap.bootStrap()` first.
+parsers, the shape of data and pages. The tests run without mixins, so methods that Atlantis injects into Minecraft
+classes (such as `player.audience()`) do not exist there. Code that reads registries, items or the configs of Atlantis
+must call `TineTesting.bootstrap()` first (see "Pages in unit tests").
 
 The requirements of a `TineCommand` (`requires(node, default)`, `Permissions.check(CommandSourceStack, ...)`) work in
 unit tests for sources that are not players. Make a `CommandSourceStack` with a permission level, or with a mock
 `MinecraftServer` as its source and level 4 for the console, and test the node with `canUse(source)` or run the
-command with a `CommandDispatcher`. A player source needs the mod loader, which unit tests do not have.
+command with a `CommandDispatcher`. A player source needs a player object, which unit tests do not have.
+
+**Pages in unit tests.** Build the pages of the Tine, editor pages too, with `de.waterdu.atlantis.testing.TineTesting`:
+
+```java
+@BeforeAll
+static void bootstrap() {
+    TineTesting.bootstrap();
+}
+
+@Test
+void theStartPageShowsEachPartToAnAdmin() {
+    var admin = TineTesting.buttons(new StartUI(), TineTesting.operator());
+    var player = TineTesting.buttons(new StartUI(), TineTesting.player());
+
+    assertEquals(5, admin.size());
+    assertEquals(2, player.size()); // "No Permission" and "Go Back"
+}
+
+@Test
+void theBattlePageOffersTheAIsOfTheMod() {
+    TineTesting.pokemon().supports(PokemonFeature.BATTLE_AI).trainerAIs("one", "two");
+    TineTesting.buttons(new BattleUI(data, null), TineTesting.operator());
+}
+```
+
+| Call | Gives |
+|---|---|
+| `TineTesting.bootstrap()` | the registries of Minecraft (`SharedConstants`, `Bootstrap`), and a mod loader of Atlantis without a server. Call it before anything else; a second call does nothing. |
+| `TineTesting.player(nodes...)` | a test player without an operator level: the given nodes, and the nodes whose default is `ALL` |
+| `TineTesting.operator(nodes...)` | a test player at operator level 4: the given nodes, and every node whose default is not `NONE` |
+| `TineTesting.buttons(page, player)` | the buttons of a page, as the page builds them for the player |
+| `TineTesting.pokemon()` | a Pokémon mod for `Mods.pokemon()`, without features: `.supports(features...)`, `.supportsAll()`, `.trainerAIs(...)`, `.bossTiers(...)`, `.battleGimmicks(...)`. Each call starts from none. Other methods throw. |
+| `TineTesting.noPokemon()` | no Pokémon mod again: `Mods.pokemon()` throws |
+
+What Atlantis fakes after `bootstrap()`: `ServerUtils.server()` is `null` and the registries of the server are empty;
+`ConfigurableItemStack.stack()` gives the item and the count of an item string, without the components that need the
+registries of a server (an unknown item, such as an item of a Pokémon mod, is air); `CONFIG.orElse(...)` and the
+settings of Atlantis give their defaults; the config directory is a temporary directory; the gates of pages and fields
+(`requires(...)`, `player.permission(...)`) check the nodes of the test player. Still not there: online players,
+levels, entities, battles, the mixins of Atlantis, and the configs of the Tine (make the config objects in the test and
+bind to them with `Binding.target(object, () -> {})`).
 
 **Fabric + Cobblemon (dev).** With Cobblemon on `modLocalRuntime` (see
 [Dev runtime with a Pokémon mod](#dev-runtime-with-a-pokémon-mod)), run `./gradlew runServer`, wait for `Done`, then

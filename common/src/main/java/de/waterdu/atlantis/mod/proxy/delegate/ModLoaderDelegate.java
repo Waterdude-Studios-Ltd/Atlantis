@@ -51,6 +51,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ForcedChunksSavedData;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.annotation.Annotation;
@@ -475,6 +476,22 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
      * @return a future that completes with {@code true} if the player has the node
      */
     CompletableFuture<Boolean> checkOfflinePermission(MinecraftServer server, UUID uuid, String node, PermissionDefault fallback);
+
+    /**
+     * Checks a permission node at once for a player who has no player object on this server, for example a player who
+     * is offline. {@link de.waterdu.atlantis.permission.Permissions#check(PlayerReference, String, PermissionDefault)}
+     * calls it. The loaders give {@code false}. The loader of {@code TineTesting} gives the permissions of its test
+     * players.
+     *
+     * @param uuid the UUID of the player
+     * @param node the permission node
+     * @param fallback the value when no permission mod sets the node
+     * @return {@code true} if the player has the node. The default is {@code false}.
+     */
+    @ApiStatus.Internal
+    default boolean checkPermissionWithoutPlayer(UUID uuid, String node, PermissionDefault fallback) {
+        return false;
+    }
 
     /**
      * Reads a resource from the jar of each loaded mod. Tines are not included.
