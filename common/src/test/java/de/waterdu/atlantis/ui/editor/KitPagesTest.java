@@ -140,6 +140,30 @@ class KitPagesTest {
     }
 
     /**
+     * Checks that a list page shows its message in slot 22 only while the list has no entries, and no message when the
+     * supplier gives {@code null}.
+     */
+    @Test
+    void aListPageShowsItsMessageWhenItIsEmpty() {
+        var values = new Values();
+        var gone = new boolean[] {false};
+        var page = new ListPage<>("Names", Binding.<List<String>>field(values, "names", () -> {}), name -> Button.builder().name(name).item(Items.PAPER), null)
+                .empty(() -> gone[0] ? null : "<gray>No names yet");
+
+        assertThat(KitPagesTest.buttons(page)).noneMatch(button -> button.index() == 22 && KitPagesTest.name(button).equals("No names yet"));
+
+        values.names = new ArrayList<>();
+        assertThat(KitPagesTest.name(KitPagesTest.at(KitPagesTest.buttons(page), 22))).isEqualTo("No names yet");
+
+        gone[0] = true;
+        assertThat(KitPagesTest.buttons(page)).noneMatch(button -> button.index() == 22);
+
+        values.names = null;
+        gone[0] = false;
+        assertThat(KitPagesTest.name(KitPagesTest.at(KitPagesTest.buttons(page), 22))).as("a list that reads null").isEqualTo("No names yet");
+    }
+
+    /**
      * Builds the page for an operator.
      *
      * @param page the page

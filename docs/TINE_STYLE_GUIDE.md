@@ -894,7 +894,7 @@ kit are. Pages and messages for players use lang text (see [§7](#7-text)).
   | `SlotPage`, `SlotListPage` | one slot, or a list of slots with a minimum; `SlotPage.none(-1)` adds "None" for a hidden button | `slot(...)`, `slots(...)` |
   | `LocationPage` | `LevelPosition` or `LocalPosition`; where you stand, block center | `location(...)` |
   | `ChoicePage` | an enum constant, or one value of a list | `choice(...)` |
-  | `ListPage` | a list: add, remove, reorder, open an entry; `.removable(entry -> ...)` for a removal that does more, `.controls((page, player, buttons) -> ...)` for buttons of your own in 46, 48, 50 to 52 | `page(name, () -> new ListPage<>(...))` |
+  | `ListPage` | a list: add, remove, reorder, open an entry; `.removable(entry -> ...)` for a removal that does more, `.controls((page, player, buttons) -> ...)` for buttons of your own in 46, 48, 50 to 52, `.empty(() -> message)` for a message in 22 while the list has no entries | `page(name, () -> new ListPage<>(...))` |
 
   Give options of the opened page with `.configure(...)`, such as `.configure(TextPage::clearable)`.
 - **Gates.** `field.requires(node, fallback)` shows a "No Permission" barrier in the slot of a setting.

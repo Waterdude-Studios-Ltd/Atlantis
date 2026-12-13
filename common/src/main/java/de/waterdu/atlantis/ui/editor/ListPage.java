@@ -27,7 +27,7 @@ import java.util.function.Supplier;
  * click does nothing.
  *
  * <p>Slots: 0 to 44 the entries, 45 previous page, 47 "Add", 49 "Go Back", 53 next page. {@link #controls} puts
- * buttons of the Tine in 46, 48 and 50 to 52.
+ * buttons of the Tine in 46, 48 and 50 to 52. {@link #empty} shows a message in 22 while the list has no entries.
  *
  * <pre>{@code
  * static final ChatPrompt ALIAS = ChatPrompt.builder().message("<gray>Type the alias, or <white>cancel<gray>:").build();
@@ -45,6 +45,7 @@ public final class ListPage<T> extends EditorPage {
 
     private static final int PER_PAGE = 45;
     private static final int ADD_INDEX = 47;
+    private static final int EMPTY_INDEX = 22;
 
     private final Binding<List<T>> binding;
     private final Function<? super T, Button.Builder> display;
@@ -52,6 +53,7 @@ public final class ListPage<T> extends EditorPage {
     private @Nullable Consumer<PlayerReference> adder;
     private @Nullable Consumer<? super T> remover;
     private @Nullable Controls<T> controls;
+    private @Nullable Supplier<?> empty;
     private boolean removable;
     private boolean reorderable;
     private volatile int page;
@@ -119,6 +121,22 @@ public final class ListPage<T> extends EditorPage {
      */
     public ListPage<T> controls(Controls<T> controls) {
         this.controls = controls;
+        return this;
+    }
+
+    /**
+     * Shows a message in the middle of the page (slot 22) when the list has no entries, for example what the list is
+     * for, or why it cannot have entries. The page reads the message at each build.
+     *
+     * <pre>{@code
+     * list.empty(() -> TeamUI.team(data, leader) == null ? "<red>This leader is gone" : "<gray>No Pokémon yet");
+     * }</pre>
+     *
+     * @param message gives the name of the message button, with its color, or {@code null} for no button
+     * @return this page
+     */
+    public ListPage<T> empty(Supplier<?> message) {
+        this.empty = message;
         return this;
     }
 
@@ -215,8 +233,19 @@ public final class ListPage<T> extends EditorPage {
      */
     @Override
     protected void addPageButtons(PlayerReference player, ButtonCollector buttons) {
-        var pages = EditorButtons.paged(buttons, this.current(), EditorButtons.slots(PER_PAGE), (entry, slot) -> this.entryButton(entry).index(slot));
+        var entries = this.current();
+        var pages = EditorButtons.paged(buttons, entries, EditorButtons.slots(PER_PAGE), (entry, slot) -> this.entryButton(entry).index(slot));
         EditorButtons.pageButtons(buttons, pages, 45, 53);
+
+        var empty = this.empty;
+        var message = empty == null || !entries.isEmpty() ? null : empty.get();
+        if (message != null) {
+            buttons.collect(Button.builder()
+                    .name(message)
+                    .item(Blocks.BARRIER)
+                    .index(EMPTY_INDEX)
+            );
+        }
 
         var adder = this.adder;
         if (adder != null) {
