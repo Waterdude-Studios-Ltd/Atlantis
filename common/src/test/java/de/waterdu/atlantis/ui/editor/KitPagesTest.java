@@ -13,6 +13,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -164,6 +165,41 @@ class KitPagesTest {
         values.names = null;
         gone[0] = false;
         assertThat(KitPagesTest.name(KitPagesTest.at(KitPagesTest.buttons(page), 22))).as("a list that reads null").isEqualTo("No names yet");
+    }
+
+    /**
+     * Checks that a number page has one row, with the value in the middle and each step down on its left and each
+     * step up on its right, for one, two and three steps.
+     */
+    @Test
+    void aNumberPageHasItsValueAndStepsInOneRow() {
+        var values = new Values();
+        values.slot = 3;
+        Binding<Integer> binding = Binding.field(values, "slot", () -> {});
+        var one = new NumberPage<>("Number", binding, null).steps(1).range(0, 3);
+        var two = new NumberPage<>("Number", binding, null).steps(1, 5);
+        var three = new NumberPage<>("Number", binding, null).unit("second", "seconds");
+
+        assertThat(one.options(TineTesting.operator()).rows()).isEqualTo(1);
+        assertThat(KitPagesTest.chest(one)).extracting(KitPagesTest::name).containsExactly("-1", "3", "+1");
+        assertThat(KitPagesTest.chest(one)).extracting(Button::index).containsExactly(3, 4, 5);
+        assertThat(KitPagesTest.chest(two)).extracting(Button::index).containsExactly(2, 3, 4, 5, 6);
+        assertThat(KitPagesTest.chest(three)).extracting(KitPagesTest::name).containsExactly("-100", "-10", "-1", "3 seconds", "+1", "+10", "+100");
+        assertThat(KitPagesTest.chest(three)).extracting(Button::index).containsExactly(1, 2, 3, 4, 5, 6, 7);
+    }
+
+    /**
+     * Gets the buttons of a page in its chest rows, by index.
+     *
+     * @param page the page
+     * @return the buttons below the first slot of the inventory section, in the order of their indexes
+     */
+    static List<Button> chest(EditorPage page) {
+        var navigation = page.navigation();
+        return KitPagesTest.buttons(page).stream()
+                .filter(button -> navigation.isInChest(button.index()))
+                .sorted(Comparator.comparingInt(Button::index))
+                .toList();
     }
 
     /**

@@ -16,6 +16,8 @@ import java.util.Arrays;
  * page has up to three steps down and up, an optional minimum and maximum, and a click on the value to type it in
  * chat. Each change saves at once.
  *
+ * <p>The page has one row: the value in the middle, slot 4, the steps down on its left and the steps up on its right.
+ *
  * <pre>{@code
  * AtlantisUI.open(player, new NumberPage<>("Turn Time", settings.field("turnTime"), this).steps(5, 10, 20).min(1));
  * }</pre>
@@ -24,7 +26,7 @@ import java.util.Arrays;
  */
 public final class NumberPage<T extends Number> extends EditorPage {
 
-    static final int VALUE_INDEX = 13;
+    static final int VALUE_INDEX = 4;
 
     private final Binding<T> binding;
     private double[] steps;
@@ -119,6 +121,16 @@ public final class NumberPage<T extends Number> extends EditorPage {
     public NumberPage<T> unit(String singular, String plural) {
         this.unit = new Unit(singular, plural);
         return this;
+    }
+
+    /**
+     * Gets the number of rows: 1. The value and its steps fill the middle of the row.
+     *
+     * @return 1
+     */
+    @Override
+    protected int rows() {
+        return 1;
     }
 
     /**

@@ -46,7 +46,7 @@ public final class EditorGameTest {
 
     private static final String BATCH = "atlantis_editor";
     private static final int TIMEOUT = 200000;
-    private static final Navigation THREE_ROWS = Navigation.of(3);
+    private static final Navigation ONE_ROW = Navigation.of(1);
     private static final Navigation SIX_ROWS = Navigation.of(6);
 
     /**
@@ -69,11 +69,12 @@ public final class EditorGameTest {
 
         helper.startSequence()
                 .thenWaitUntil(() -> EditorGameTest.unlocked(player))
-                .thenExecute(() -> EditorGameTest.click(player, 15))
+                .thenExecute(() -> EditorGameTest.click(player, 6))
                 .thenWaitUntil(() -> helper.assertValueEqual(values.amount, 7, "value after +5 up to the maximum"))
-                .thenWaitUntil(() -> helper.assertValueEqual(EditorGameTest.name(player, 13), "7", "shown value"))
+                .thenWaitUntil(() -> helper.assertValueEqual(EditorGameTest.name(player, 4), "7", "shown value"))
                 .thenExecute(() -> helper.assertValueEqual(saves.get(), 1, "saves"))
-                .thenExecute(() -> helper.assertValueEqual(EditorGameTest.name(player, 14), "+1", "step at the maximum"))
+                .thenExecute(() -> helper.assertValueEqual(EditorGameTest.name(player, 5), "+1", "step at the maximum"))
+                .thenExecute(() -> helper.assertValueEqual(EditorGameTest.name(player, 2), "-5", "step down"))
                 .thenSucceed();
     }
 
@@ -147,7 +148,7 @@ public final class EditorGameTest {
                 .thenExecute(() -> EditorGameTest.click(player, 0))
                 .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.page(player) instanceof NumberPage<?>, "the number page did not open"))
                 .thenWaitUntil(() -> EditorGameTest.unlocked(player))
-                .thenExecute(() -> EditorGameTest.click(player, THREE_ROWS.back()))
+                .thenExecute(() -> EditorGameTest.click(player, ONE_ROW.back()))
                 .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.page(player) == settings, "the settings did not open again"))
                 .thenWaitUntil(() -> helper.assertValueEqual(AtlantisUI.currentPage(player, 0), 1, "page after Go Back"))
                 .thenSucceed();
@@ -197,7 +198,7 @@ public final class EditorGameTest {
                 .thenWaitUntil(() -> helper.assertValueEqual(EditorGameTest.lore(player, 0), List.of("Yes"), "toggle after the click"))
                 .thenExecute(() -> helper.assertValueEqual(saves.get(), 1, "saves"))
                 .thenWaitUntil(() -> EditorGameTest.unlocked(player))
-                .thenExecute(() -> EditorGameTest.click(player, Navigation.of(1).back()))
+                .thenExecute(() -> EditorGameTest.click(player, ONE_ROW.back()))
                 .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.page(player) == settings, "Go Back did not open the settings"))
                 .thenWaitUntil(() -> helper.assertValueEqual(EditorGameTest.lore(player, 0), List.of("Enabled: Yes", "Delay: 20 ticks"), "summary after the change"))
                 .thenSucceed();
@@ -224,7 +225,7 @@ public final class EditorGameTest {
                 .thenExecute(() -> EditorGameTest.click(player, 1))
                 .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.page(player) instanceof NumberPage<?>, "the page of the button did not open"))
                 .thenWaitUntil(() -> EditorGameTest.unlocked(player))
-                .thenExecute(() -> EditorGameTest.click(player, THREE_ROWS.back()))
+                .thenExecute(() -> EditorGameTest.click(player, ONE_ROW.back()))
                 .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.page(player) == settings, "the settings did not open again"))
                 .thenWaitUntil(() -> helper.assertValueEqual(AtlantisUI.currentPage(player, 0), 1, "page after Go Back"))
                 .thenSucceed();
@@ -389,8 +390,8 @@ public final class EditorGameTest {
                 .thenWaitUntil(() -> EditorGameTest.unlocked(player))
                 .thenExecute(() -> {
                     helper.assertValueEqual(EditorGameTest.name(player, 4), "No Permission", "barrier of the page");
-                    helper.assertTrue(EditorGameTest.container(player).getSlot(13).getItem().isEmpty(), "the value shows without the node");
-                    helper.assertValueEqual(EditorGameTest.name(player, THREE_ROWS.back()), "Go Back", "back button");
+                    helper.assertTrue(EditorGameTest.container(player).getSlot(5).getItem().isEmpty(), "a step shows without the node");
+                    helper.assertValueEqual(EditorGameTest.name(player, ONE_ROW.back()), "Go Back", "back button");
                     AtlantisUI.open(player, settings);
                 })
                 .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.page(player) == settings, "the settings did not open"))
@@ -459,7 +460,7 @@ public final class EditorGameTest {
     /**
      * Checks on a list page and a number page that the chest rows hold only content, with entries in the last chest
      * row, that "Add" is in the action row and the page buttons and "Go Back" are on the navigation bar, and that they
-     * work there.
+     * work there. The number page has one row, with its value in the middle.
      *
      * @param helper the GameTest helper
      */
@@ -492,9 +493,10 @@ public final class EditorGameTest {
                 .thenWaitUntil(() -> EditorGameTest.unlocked(player))
                 .thenExecute(() -> {
                     EditorGameTest.assertNoNavigationInChest(helper, player);
-                    helper.assertValueEqual(EditorGameTest.name(player, THREE_ROWS.back()), "Go Back", "Go Back of the number page");
-                    helper.assertTrue(EditorGameTest.container(player).getSlot(22).getItem().isEmpty(), "the old Go Back slot is not empty");
-                    EditorGameTest.click(player, THREE_ROWS.back());
+                    helper.assertValueEqual(EditorGameTest.name(player, ONE_ROW.back()), "Go Back", "Go Back of the number page");
+                    helper.assertValueEqual(EditorGameTest.container(player).atlantisInventory().options().rows(), 1, "rows of the number page");
+                    helper.assertValueEqual(EditorGameTest.name(player, 4), "3", "value of the number page");
+                    EditorGameTest.click(player, ONE_ROW.back());
                 })
                 .thenWaitUntil(() -> helper.assertTrue(AtlantisUI.currentContainer(player) == null, "Go Back without a parent did not close"))
                 .thenSucceed();
