@@ -7,6 +7,7 @@ import de.waterdu.atlantis.ui.api.AtlantisUI;
 import de.waterdu.atlantis.ui.api.Button;
 import de.waterdu.atlantis.ui.api.ChatPrompt;
 import de.waterdu.atlantis.ui.api.ConfirmedButtons;
+import de.waterdu.atlantis.ui.api.Navigation;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.ui.api.PageOptions;
 import de.waterdu.atlantis.ui.editor.Binding;
@@ -34,6 +35,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.stream.IntStream;
 
 /**
  * The pages of the editor kit on a mock player: a step saves and shows the new value, a toggle flips and saves, a
@@ -44,6 +46,8 @@ public final class EditorGameTest {
 
     private static final String BATCH = "atlantis_editor";
     private static final int TIMEOUT = 200000;
+    private static final Navigation THREE_ROWS = Navigation.of(3);
+    private static final Navigation SIX_ROWS = Navigation.of(6);
 
     /**
      * Prevents instantiation.
@@ -87,7 +91,7 @@ public final class EditorGameTest {
 
         helper.startSequence()
                 .thenWaitUntil(() -> EditorGameTest.unlocked(player))
-                .thenExecute(() -> helper.assertValueEqual(EditorGameTest.name(player, 22), "Go Back", "button below the menu"))
+                .thenExecute(() -> helper.assertValueEqual(EditorGameTest.name(player, Navigation.of(2).back()), "Go Back", "button below the menu"))
                 .thenExecute(() -> EditorGameTest.click(player, 17))
                 .thenWaitUntil(() -> helper.assertValueEqual(values.slot, 17, "slot"))
                 .thenSucceed();
@@ -108,10 +112,10 @@ public final class EditorGameTest {
 
         helper.startSequence()
                 .thenWaitUntil(() -> EditorGameTest.unlocked(player))
-                .thenExecute(() -> helper.assertValueEqual(EditorGameTest.name(player, 20), "None", "button next to Go Back"))
-                .thenExecute(() -> EditorGameTest.click(player, 20))
+                .thenExecute(() -> helper.assertValueEqual(EditorGameTest.name(player, Navigation.of(2).action(0)), "None", "button in the action row"))
+                .thenExecute(() -> EditorGameTest.click(player, Navigation.of(2).action(0)))
                 .thenWaitUntil(() -> helper.assertValueEqual(values.slot, -1, "slot"))
-                .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.container(player).getSlot(20).getItem().hasFoil(), "None does not glow"))
+                .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.container(player).getSlot(Navigation.of(2).action(0)).getItem().hasFoil(), "None does not glow"))
                 .thenSucceed();
     }
 
@@ -131,19 +135,19 @@ public final class EditorGameTest {
 
         helper.startSequence()
                 .thenWaitUntil(() -> EditorGameTest.unlocked(player))
-                .thenExecute(() -> helper.assertValueEqual(EditorGameTest.name(player, 53), "Next Page", "next page button"))
+                .thenExecute(() -> helper.assertValueEqual(EditorGameTest.name(player, SIX_ROWS.nextPage()), "Next Page", "next page button"))
                 .thenExecute(() -> EditorGameTest.click(player, 0))
                 .thenWaitUntil(() -> helper.assertTrue(values.enabled, "the toggle did not flip"))
                 .thenExecute(() -> helper.assertValueEqual(saves.get(), 1, "saves"))
                 .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.container(player).getSlot(0).getItem().is(Items.LIME_STAINED_GLASS_PANE), "the toggle does not show Yes"))
                 .thenWaitUntil(() -> EditorGameTest.unlocked(player))
-                .thenExecute(() -> EditorGameTest.click(player, 53))
+                .thenExecute(() -> EditorGameTest.click(player, SIX_ROWS.nextPage()))
                 .thenWaitUntil(() -> helper.assertValueEqual(AtlantisUI.currentPage(player, 0), 1, "page of the settings"))
                 .thenWaitUntil(() -> EditorGameTest.unlocked(player))
-                .thenExecute(() -> EditorGameTest.click(player, 1))
+                .thenExecute(() -> EditorGameTest.click(player, 0))
                 .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.page(player) instanceof NumberPage<?>, "the number page did not open"))
                 .thenWaitUntil(() -> EditorGameTest.unlocked(player))
-                .thenExecute(() -> EditorGameTest.click(player, 22))
+                .thenExecute(() -> EditorGameTest.click(player, THREE_ROWS.back()))
                 .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.page(player) == settings, "the settings did not open again"))
                 .thenWaitUntil(() -> helper.assertValueEqual(AtlantisUI.currentPage(player, 0), 1, "page after Go Back"))
                 .thenSucceed();
@@ -184,7 +188,7 @@ public final class EditorGameTest {
                 .thenExecute(() -> {
                     var group = (SettingsPage) Objects.requireNonNull(EditorGameTest.page(player));
                     helper.assertValueEqual(TextUtils.plain(group.options(reference).title()), "Gym Data > Battle", "title");
-                    helper.assertValueEqual(group.options(reference).rows(), 2, "rows");
+                    helper.assertValueEqual(group.options(reference).rows(), 1, "rows");
                     helper.assertTrue(group.parent() == settings, "the parent is not the settings");
                 })
                 .thenWaitUntil(() -> EditorGameTest.unlocked(player))
@@ -193,7 +197,7 @@ public final class EditorGameTest {
                 .thenWaitUntil(() -> helper.assertValueEqual(EditorGameTest.lore(player, 0), List.of("Yes"), "toggle after the click"))
                 .thenExecute(() -> helper.assertValueEqual(saves.get(), 1, "saves"))
                 .thenWaitUntil(() -> EditorGameTest.unlocked(player))
-                .thenExecute(() -> EditorGameTest.click(player, 13))
+                .thenExecute(() -> EditorGameTest.click(player, Navigation.of(1).back()))
                 .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.page(player) == settings, "Go Back did not open the settings"))
                 .thenWaitUntil(() -> helper.assertValueEqual(EditorGameTest.lore(player, 0), List.of("Enabled: Yes", "Delay: 20 ticks"), "summary after the change"))
                 .thenSucceed();
@@ -214,13 +218,13 @@ public final class EditorGameTest {
 
         helper.startSequence()
                 .thenWaitUntil(() -> EditorGameTest.unlocked(player))
-                .thenExecute(() -> EditorGameTest.click(player, 53))
+                .thenExecute(() -> EditorGameTest.click(player, SIX_ROWS.nextPage()))
                 .thenWaitUntil(() -> helper.assertValueEqual(AtlantisUI.currentPage(player, 0), 1, "page of the settings"))
                 .thenWaitUntil(() -> EditorGameTest.unlocked(player))
-                .thenExecute(() -> EditorGameTest.click(player, 2))
+                .thenExecute(() -> EditorGameTest.click(player, 1))
                 .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.page(player) instanceof NumberPage<?>, "the page of the button did not open"))
                 .thenWaitUntil(() -> EditorGameTest.unlocked(player))
-                .thenExecute(() -> EditorGameTest.click(player, 22))
+                .thenExecute(() -> EditorGameTest.click(player, THREE_ROWS.back()))
                 .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.page(player) == settings, "the settings did not open again"))
                 .thenWaitUntil(() -> helper.assertValueEqual(AtlantisUI.currentPage(player, 0), 1, "page after Go Back"))
                 .thenSucceed();
@@ -317,7 +321,7 @@ public final class EditorGameTest {
                 .thenWaitUntil(() -> helper.assertValueEqual(values.names, List.of("b", "a"), "names after a shift click"))
                 .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.container(player).getSlot(2).getItem().isEmpty(), "the removed entry still shows"))
                 .thenWaitUntil(() -> EditorGameTest.unlocked(player))
-                .thenExecute(() -> EditorGameTest.click(player, 47))
+                .thenExecute(() -> EditorGameTest.click(player, SIX_ROWS.action(0)))
                 .thenWaitUntil(() -> helper.assertValueEqual(values.names, List.of("b", "a", "d"), "names after Add"))
                 .thenExecute(() -> helper.assertValueEqual(saves.get(), 3, "saves"))
                 .thenSucceed();
@@ -386,7 +390,7 @@ public final class EditorGameTest {
                 .thenExecute(() -> {
                     helper.assertValueEqual(EditorGameTest.name(player, 4), "No Permission", "barrier of the page");
                     helper.assertTrue(EditorGameTest.container(player).getSlot(13).getItem().isEmpty(), "the value shows without the node");
-                    helper.assertValueEqual(EditorGameTest.name(player, 22), "Go Back", "back button");
+                    helper.assertValueEqual(EditorGameTest.name(player, THREE_ROWS.back()), "Go Back", "back button");
                     AtlantisUI.open(player, settings);
                 })
                 .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.page(player) == settings, "the settings did not open"))
@@ -437,7 +441,7 @@ public final class EditorGameTest {
 
         helper.startSequence()
                 .thenWaitUntil(() -> EditorGameTest.unlocked(player))
-                .thenExecute(() -> EditorGameTest.click(player, 47))
+                .thenExecute(() -> EditorGameTest.click(player, SIX_ROWS.action(0)))
                 .thenWaitUntil(() -> helper.assertTrue(ChatPrompt.isWaiting(player.getUUID()), "the prompt does not wait"))
                 .thenExecute(() -> helper.assertTrue(AtlantisUI.currentContainer(player) == null, "the page did not close"))
                 .thenExecute(() -> ChatPrompt.answer(player.getUUID(), "first"))
@@ -450,6 +454,69 @@ public final class EditorGameTest {
                 .thenWaitUntil(() -> helper.assertValueEqual(answers, List.of("first", "second"), "answers after ask"))
                 .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.page(player) == page, "ask did not open the page again"))
                 .thenSucceed();
+    }
+
+    /**
+     * Checks on a list page and a number page that the chest rows hold only content, with entries in the last chest
+     * row, that "Add" is in the action row and the page buttons and "Go Back" are on the navigation bar, and that they
+     * work there.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void kitPagesHaveTheirNavigationBelowTheChest(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var values = new Values();
+        values.names = new ArrayList<>(IntStream.range(0, 60).mapToObj(Integer::toString).toList());
+        var number = new NumberPage<>("Amount", Binding.<Integer>field(values, "amount", () -> {}), null);
+        var list = new ListPage<>("Names", Binding.<List<String>>field(values, "names", () -> {}), name -> Button.builder().name(name).item(Items.PAPER), number)
+                .adds(() -> "new");
+        AtlantisUI.open(player, list);
+
+        helper.startSequence()
+                .thenWaitUntil(() -> EditorGameTest.unlocked(player))
+                .thenExecute(() -> {
+                    EditorGameTest.assertNoNavigationInChest(helper, player);
+                    helper.assertValueEqual(EditorGameTest.name(player, 53), "53", "entry in the last chest row");
+                    helper.assertValueEqual(EditorGameTest.name(player, SIX_ROWS.action(0)), "Add", "Add");
+                    helper.assertValueEqual(EditorGameTest.name(player, SIX_ROWS.back()), "Go Back", "Go Back");
+                    helper.assertValueEqual(EditorGameTest.name(player, SIX_ROWS.nextPage()), "Next Page", "next page button");
+                    helper.assertTrue(EditorGameTest.container(player).getSlot(SIX_ROWS.previousPage()).getItem().isEmpty(), "a previous page button on the first page");
+                    EditorGameTest.click(player, SIX_ROWS.nextPage());
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(EditorGameTest.name(player, SIX_ROWS.previousPage()), "Previous Page", "previous page button"))
+                .thenExecute(() -> helper.assertValueEqual(EditorGameTest.name(player, 0), "54", "first entry of the second page"))
+                .thenWaitUntil(() -> EditorGameTest.unlocked(player))
+                .thenExecute(() -> EditorGameTest.click(player, SIX_ROWS.back()))
+                .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.page(player) == number, "Go Back did not open the parent"))
+                .thenWaitUntil(() -> EditorGameTest.unlocked(player))
+                .thenExecute(() -> {
+                    EditorGameTest.assertNoNavigationInChest(helper, player);
+                    helper.assertValueEqual(EditorGameTest.name(player, THREE_ROWS.back()), "Go Back", "Go Back of the number page");
+                    helper.assertTrue(EditorGameTest.container(player).getSlot(22).getItem().isEmpty(), "the old Go Back slot is not empty");
+                    EditorGameTest.click(player, THREE_ROWS.back());
+                })
+                .thenWaitUntil(() -> helper.assertTrue(AtlantisUI.currentContainer(player) == null, "Go Back without a parent did not close"))
+                .thenSucceed();
+    }
+
+    /**
+     * Fails the test if the open page has a navigation button in its chest rows, on any page of any group.
+     *
+     * @param helper the GameTest helper
+     * @param player the player
+     */
+    private static void assertNoNavigationInChest(GameTestHelper helper, ServerPlayer player) {
+        var inventory = EditorGameTest.container(player).atlantisInventory();
+        var navigation = inventory.options().navigation();
+        List<Integer> misplaced = new ArrayList<>();
+        inventory.buttons().forEachButton(0, (counter, button, group, page) -> {
+            if (button != null && button.isNavigation() && navigation.isInChest(button.index())) {
+                misplaced.add(button.index());
+            }
+            return counter + 1;
+        });
+        helper.assertTrue(misplaced.isEmpty(), "navigation buttons in the chest rows: " + misplaced);
     }
 
     /**
@@ -547,7 +614,7 @@ public final class EditorGameTest {
     }
 
     /**
-     * A settings page with a toggle, 45 gaps, and a number that the gaps push to slot 1 of the second page.
+     * A settings page with a toggle, 53 gaps, and a number that the gaps push to slot 0 of the second page.
      */
     private static final class Settings extends SettingsPage {
 
@@ -596,7 +663,7 @@ public final class EditorGameTest {
                 toggle.requires("atlantis.test.editor.denied", PermissionDefault.NONE);
             }
 
-            for (var i = 0; i < 45; i++) {
+            for (var i = 0; i < 53; i++) {
                 fields.gap();
             }
 

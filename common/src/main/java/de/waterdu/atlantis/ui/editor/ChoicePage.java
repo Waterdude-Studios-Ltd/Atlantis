@@ -99,7 +99,8 @@ public final class ChoicePage<T> extends EditorPage {
     }
 
     /**
-     * Gets the number of rows: one for each nine values, from 2 to 6, with the last row for the buttons.
+     * Gets the number of rows: one for each nine values, from 1 to 6. The page buttons and "Go Back" are below the
+     * chest.
      *
      * @return the rows
      */
@@ -117,8 +118,8 @@ public final class ChoicePage<T> extends EditorPage {
     @Override
     protected void addPageButtons(PlayerReference player, ButtonCollector buttons) {
         var current = this.binding.get();
-        var rows = this.rows();
-        var pages = EditorButtons.paged(buttons, this.values, EditorButtons.slots((rows - 1) * 9), (value, slot) -> {
+        var navigation = this.navigation();
+        var pages = EditorButtons.paged(buttons, this.values, EditorButtons.slots(navigation.contentSlots()), (value, slot) -> {
             var selected = Objects.equals(value, current);
             var builder = Button.builder()
                     .name((selected ? "<green>" : "<white>") + TextUtils.asString(this.label.apply(value)))
@@ -131,17 +132,17 @@ public final class ChoicePage<T> extends EditorPage {
                     });
             return EditorFields.item(builder, this.icon == null ? Items.PAPER : this.icon.apply(value));
         });
-        EditorButtons.pageButtons(buttons, pages, rows * 9 - 9, rows * 9 - 1);
+        EditorButtons.pageButtons(buttons, pages, navigation);
     }
 
     /**
      * Gets the rows of a choice page for a number of values.
      *
      * @param values the number of values
-     * @return one row for each nine values plus one, from 2 to 6
+     * @return one row for each nine values, from 1 to 6
      */
     static int rowsFor(int values) {
-        return Math.min(6, Math.max(2, (values + 8) / 9 + 1));
+        return Math.clamp((values + 8) / 9, 1, 6);
     }
 
     /**

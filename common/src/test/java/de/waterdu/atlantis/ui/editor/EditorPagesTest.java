@@ -73,9 +73,9 @@ class EditorPagesTest {
      */
     @Test
     void rowsAndPagesFitTheValues() {
-        assertThat(ChoicePage.rowsFor(0)).isEqualTo(2);
-        assertThat(ChoicePage.rowsFor(9)).isEqualTo(2);
-        assertThat(ChoicePage.rowsFor(10)).isEqualTo(3);
+        assertThat(ChoicePage.rowsFor(0)).isEqualTo(1);
+        assertThat(ChoicePage.rowsFor(9)).isEqualTo(1);
+        assertThat(ChoicePage.rowsFor(10)).isEqualTo(2);
         assertThat(ChoicePage.rowsFor(200)).isEqualTo(6);
         assertThat(EditorButtons.pages(0, 45)).isEqualTo(1);
         assertThat(EditorButtons.pages(45, 45)).isEqualTo(1);

@@ -25,7 +25,7 @@ import java.util.List;
  *
  * <p>Slots: 10 the current value, 12 "Set to Where You Stand", 13 "Set to the Block Center" (the center of the block
  * the player stands in, the yaw turned to the nearest 90 degrees, and the pitch 0), 14 "Teleport There", 16 "Clear"
- * when the page is clearable, 22 "Go Back".
+ * when the page is clearable. "Go Back" is on the navigation bar below the chest.
  *
  * <pre>{@code
  * AtlantisUI.open(player, new LocationPage("Warp Position", gym.field("warpPosition"), this).clearable());

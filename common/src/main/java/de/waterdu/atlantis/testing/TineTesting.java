@@ -7,6 +7,7 @@ import de.waterdu.atlantis.mod.proxy.delegate.PokemonDelegate;
 import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.ui.api.Button;
 import de.waterdu.atlantis.ui.api.ButtonCollector;
+import de.waterdu.atlantis.ui.api.Navigation;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.ui.editor.SettingsPage;
 import de.waterdu.atlantis.util.entity.PlayerReference;
@@ -126,6 +127,28 @@ public final class TineTesting {
         List<Button> buttons = new ArrayList<>();
         page.addButtons(player, ButtonCollector.of(buttons::add));
         return buttons;
+    }
+
+    /**
+     * Finds the navigation buttons ({@link Button#isNavigation()}) that a page puts in its chest rows, which hold only
+     * content. A test of a page that hides the inventory checks that the list is empty:
+     *
+     * <pre>{@code
+     * assertThat(TineTesting.navigationInChest(new GymsUI(...), TineTesting.player())).isEmpty();
+     * }</pre>
+     *
+     * A page that shows the inventory has its navigation bar in its last chest row, so the list holds those buttons.
+     *
+     * @param page the page
+     * @param player the player who views the page
+     * @return the navigation buttons at an index below {@link Navigation#chestSlots()}, in the order that the page adds
+     *     them
+     */
+    public static List<Button> navigationInChest(Page page, PlayerReference player) {
+        var navigation = page.options(player).navigation();
+        return TineTesting.buttons(page, player).stream()
+                .filter(button -> button.isNavigation() && navigation.isInChest(button.index()))
+                .toList();
     }
 
     /**

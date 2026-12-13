@@ -5,6 +5,7 @@ import de.waterdu.atlantis.trident.TineOwnership;
 import de.waterdu.atlantis.ui.api.AtlantisUI;
 import de.waterdu.atlantis.ui.api.ButtonCollector;
 import de.waterdu.atlantis.ui.api.ChatPrompt;
+import de.waterdu.atlantis.ui.api.Navigation;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.ui.api.PageOptions;
 import de.waterdu.atlantis.util.concurrency.Concurrency;
@@ -24,7 +25,9 @@ import java.util.function.Consumer;
  * <ul>
  *     <li>The title of the menu is the path to the page, such as {@code Gyms > Fire > Battle}
  *     ({@link #menuTitle()}).</li>
- *     <li>"Go Back" opens the parent page, with any mouse button. Without a parent, it closes the page.</li>
+ *     <li>"Go Back" opens the parent page, with any mouse button. Without a parent, it closes the page. It is in the
+ *     middle of the navigation bar, below the chest, and the chest rows hold only the content of the page
+ *     ({@link #navigation()}).</li>
  *     <li>A page shows a change with {@link #refresh(PlayerReference)}, which keeps the current pages of its lists.</li>
  *     <li>The page belongs to the Tine that makes it, or else to the Tine of its parent. A teardown of that Tine
  *     closes it.</li>
@@ -102,12 +105,34 @@ public abstract class EditorPage implements Page {
     }
 
     /**
+     * Checks if the page shows the player inventory. Override it only for a page where the player must see or use the
+     * items of their inventory. Its navigation bar is then its last chest row (see {@link Navigation}).
+     *
+     * @return {@code true} to show the player inventory. The default is {@code false}: the inventory section holds the
+     *     navigation bar and the action row.
+     */
+    protected boolean showsInventory() {
+        return false;
+    }
+
+    /**
+     * Gets the standard places of the navigation of the page: "Go Back" and the page buttons on the navigation bar,
+     * and the actions of the page in the action row, both in the inventory section below the chest.
+     *
+     * @return the places for the rows of the page
+     */
+    public final Navigation navigation() {
+        var rows = Math.clamp(this.rows(), 1, 6);
+        return this.showsInventory() ? Navigation.withInventory(rows) : Navigation.of(rows);
+    }
+
+    /**
      * Gets the index of the "Go Back" button.
      *
-     * @return the index. The default is the middle of the last row.
+     * @return the index. The default is the middle of the navigation bar, below the chest.
      */
     protected int backIndex() {
-        return this.rows() * 9 - 5;
+        return this.navigation().back();
     }
 
     /**
@@ -121,7 +146,7 @@ public abstract class EditorPage implements Page {
 
     /**
      * Gets the options of the page: the title of {@link #menuTitle()}, the rows, the start page and a hidden player
-     * inventory.
+     * inventory, whose section holds the navigation. With {@link #showsInventory()}, the inventory shows.
      *
      * @param player the player who views the page
      * @return the page options
@@ -132,7 +157,7 @@ public abstract class EditorPage implements Page {
                 .title(this.menuTitle())
                 .rows(this.rows())
                 .startPage(this.startPage())
-                .inventoryHidden(true)
+                .inventoryHidden(!this.showsInventory())
                 .outsideScreenClick(click -> Concurrency.sync(() -> this.keep(click.player())))
                 .build();
     }

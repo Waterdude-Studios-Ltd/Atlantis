@@ -1,6 +1,7 @@
 package de.waterdu.atlantis.ui.editor;
 
 import de.waterdu.atlantis.ui.api.ButtonCollector;
+import de.waterdu.atlantis.ui.api.Navigation;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.text.TextUtils;
@@ -21,8 +22,9 @@ import java.util.function.BiConsumer;
  * that an admin wants to do, with the most used first. A page with more settings than its slots goes on more pages,
  * which is a sign that it needs groups.
  *
- * <p>Slots, with the default of 6 rows: 0 to 44 the settings, 45 previous page, 49 "Go Back", 53 next page. Put
- * actions of the page, such as "Delete", in the free slots of the last row with {@link #addControls}.
+ * <p>Every chest row holds settings. The previous page button, "Go Back" and the next page button are on the
+ * navigation bar below the chest, and the actions of the page, such as "Delete", in the action row
+ * ({@link #addControls}, {@link Navigation}).
  *
  * <pre>{@code
  * public final class SettingsEditor extends SettingsPage {
@@ -66,7 +68,7 @@ public abstract class SettingsPage extends EditorPage {
 
     /**
      * Makes a settings page whose fields come from a function, for a group of settings that needs no class of its
-     * own. For more buttons in the last row, extend {@code SettingsPage} and override {@link #addControls}.
+     * own. For actions of the page, extend {@code SettingsPage} and override {@link #addControls}.
      *
      * <pre>{@code
      * fields.page("Queue", () -> SettingsPage.of("Queue", this, 2, (page, queueFields) -> {
@@ -77,15 +79,15 @@ public abstract class SettingsPage extends EditorPage {
      *
      * @param title the title of the page
      * @param parent the page that "Go Back" opens, or {@code null} to close
-     * @param rows the number of rows, from 2 to 6. The last row holds the page buttons and "Go Back".
+     * @param rows the number of rows, from 1 to 6. Each row holds settings.
      * @param fields adds the fields at each build. It gets the page, which is the parent of the pages that the fields
      *     open, and the fields.
      * @return the page
-     * @throws IllegalArgumentException if the rows are not from 2 to 6
+     * @throws IllegalArgumentException if the rows are not from 1 to 6
      */
     public static SettingsPage of(Object title, @Nullable Page parent, int rows, BiConsumer<? super SettingsPage, ? super EditorFields> fields) {
-        if (rows < 2 || rows > 6) {
-            throw new IllegalArgumentException("A settings page has 2 to 6 rows, not " + rows);
+        if (rows < 1 || rows > 6) {
+            throw new IllegalArgumentException("A settings page has 1 to 6 rows, not " + rows);
         }
 
         return new OfFunction(title, parent, rows, fields);
@@ -100,8 +102,19 @@ public abstract class SettingsPage extends EditorPage {
     protected abstract void addFields(PlayerReference player, EditorFields fields);
 
     /**
-     * Adds more buttons, such as a delete button, in the free slots of the last row: with 6 rows, 46 to 48 and 50 to
-     * 52. The default adds none.
+     * Adds the actions of the page, such as a delete button, in the action row below the chest:
+     * {@code this.navigation().action(column)}, with a destructive action at column 8. The default adds none. A button
+     * at an index in the chest rows keeps that index, and the settings then end above its row.
+     *
+     * <pre>{@code
+     * @Override
+     * protected void addControls(PlayerReference player, ButtonCollector buttons) {
+     *     buttons.collect(EditorButtons.confirmed(Button.builder().name("<red>Delete Gym").item(Blocks.BARRIER).index(this.navigation().action(8)), click -> {
+     *         Gyms.delete(this.gym);
+     *         AtlantisUI.open(click.player(), this.parent());
+     *     }));
+     * }
+     * }</pre>
      *
      * @param player the player who views the page
      * @param buttons the collector that receives the buttons
@@ -109,9 +122,9 @@ public abstract class SettingsPage extends EditorPage {
     protected void addControls(PlayerReference player, ButtonCollector buttons) {}
 
     /**
-     * Gets the number of rows.
+     * Gets the number of rows. Each row holds settings: the page buttons and "Go Back" are below the chest.
      *
-     * @return the number of rows, from 2 to 6. The default is 6.
+     * @return the number of rows, from 1 to 6. The default is 6.
      */
     @Override
     protected int rows() {
@@ -139,10 +152,11 @@ public abstract class SettingsPage extends EditorPage {
         var fields = new EditorFields(this, player);
         this.addFields(player, fields);
 
-        var rows = this.rows();
-        var pages = fields.collect(buttons, (rows - 1) * 9);
-        EditorButtons.pageButtons(buttons, pages, rows * 9 - 9, rows * 9 - 1);
-        this.addControls(player, buttons);
+        var navigation = this.navigation();
+        var controls = PageControls.of(buttons, collector -> this.addControls(player, collector));
+        var pages = fields.collect(buttons, controls.contentSlots(navigation));
+        EditorButtons.pageButtons(buttons, pages, navigation);
+        controls.release();
     }
 
     /**

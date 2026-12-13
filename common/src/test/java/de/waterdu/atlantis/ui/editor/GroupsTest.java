@@ -175,8 +175,9 @@ class GroupsTest {
         }, TineTesting.operator());
 
         assertThat(buttons).extracting(Button::index).containsExactly(0, 9, 18, 19, 27);
-        assertThat(EditorFields.rows(0)).isEqualTo(2);
-        assertThat(EditorFields.rows(10)).isEqualTo(3);
+        assertThat(EditorFields.rows(0)).isEqualTo(1);
+        assertThat(EditorFields.rows(9)).isEqualTo(1);
+        assertThat(EditorFields.rows(10)).isEqualTo(2);
         assertThat(EditorFields.rows(100)).isEqualTo(6);
     }
 

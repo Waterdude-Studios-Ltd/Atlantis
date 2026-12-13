@@ -11,9 +11,9 @@ import java.util.Objects;
 
 /**
  * Picks one slot of a menu, such as the index of a button. The page has the rows of that menu, and each slot is a
- * button. "Go Back" is in the player inventory area below the menu, so that every slot of the menu can be picked. A
- * click sets the slot and saves. With {@link #none(Integer)}, a "None" button next to "Go Back" sets a value for no
- * slot, such as {@code -1} for a button that the menu hides.
+ * button. "Go Back" is on the navigation bar below the menu, as on every kit page, so every slot of the menu can be
+ * picked. A click sets the slot and saves. With {@link #none(Integer)}, a "None" button at the start of the action row
+ * sets a value for no slot, such as {@code -1} for a button that the menu hides.
  *
  * <pre>{@code
  * AtlantisUI.open(player, new SlotPage("Back Button Slot", layout.field("backSlot"), 6, this).none(-1));
@@ -42,8 +42,8 @@ public final class SlotPage extends EditorPage {
     }
 
     /**
-     * Adds a "None" button next to "Go Back", which sets the value that stands for no slot. The button glows while the
-     * value is set.
+     * Adds a "None" button at the start of the action row, which sets the value that stands for no slot. The button
+     * glows while the value is set.
      *
      * @param value the value for no slot, such as {@code -1}, or {@code null} for a value that can be {@code null}
      * @return this page
@@ -67,16 +67,6 @@ public final class SlotPage extends EditorPage {
     @Override
     protected int rows() {
         return this.rows;
-    }
-
-    /**
-     * Gets the index of "Go Back": the middle of the first row of the player inventory area.
-     *
-     * @return the index below the menu
-     */
-    @Override
-    protected int backIndex() {
-        return this.rows * 9 + 4;
     }
 
     /**
@@ -104,7 +94,7 @@ public final class SlotPage extends EditorPage {
                     .loreLine("<gray>No slot")
                     .item(Blocks.BARRIER)
                     .effect(picked)
-                    .index(this.rows * 9 + 2)
+                    .index(this.navigation().action(0))
                     .sync()
                     .onClick(click -> this.write(click.player(), none))
             );

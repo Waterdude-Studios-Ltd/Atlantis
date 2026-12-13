@@ -4,6 +4,7 @@ import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.testing.TineTesting;
 import de.waterdu.atlantis.ui.api.Button;
 import de.waterdu.atlantis.ui.api.ChatPrompt;
+import de.waterdu.atlantis.ui.api.Navigation;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.world.item.Items;
@@ -42,8 +43,8 @@ class KitPagesTest {
     }
 
     /**
-     * Checks that a slot page has a "None" button next to "Go Back" only when it allows no slot, and that the button
-     * glows while the value stands for no slot.
+     * Checks that a slot page has a "None" button at the start of the action row only when it allows no slot, and that
+     * the button glows while the value stands for no slot.
      */
     @Test
     void aSlotPageOffersNoneWhenAsked() {
@@ -55,7 +56,7 @@ class KitPagesTest {
 
         assertThat(plain).hasSize(19);
         assertThat(withNone).hasSize(20);
-        var none = KitPagesTest.at(withNone, 20);
+        var none = KitPagesTest.at(withNone, Navigation.of(2).action(0));
         assertThat(KitPagesTest.name(none)).isEqualTo("None");
         assertThat(none.hasEffect()).isTrue();
         assertThat(SlotPage.describe(-1, 2)).isEqualTo("None");
@@ -113,7 +114,9 @@ class KitPagesTest {
         assertThat(page.options(TineTesting.operator()).rows()).isEqualTo(2);
         assertThat(buttons).extracting(KitPagesTest::name).containsExactlyInAnyOrder("Slot", "Text", "Go Back");
         assertThat(parents).containsExactly(page);
-        assertThatThrownBy(() -> SettingsPage.of("Group", null, 1, (settings, fields) -> {})).isInstanceOf(IllegalArgumentException.class);
+        assertThat(SettingsPage.of("Group", null, 1, (settings, fields) -> {}).options(TineTesting.operator()).rows()).isEqualTo(1);
+        assertThatThrownBy(() -> SettingsPage.of("Group", null, 0, (settings, fields) -> {})).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> SettingsPage.of("Group", null, 7, (settings, fields) -> {})).isInstanceOf(IllegalArgumentException.class);
     }
 
     /**

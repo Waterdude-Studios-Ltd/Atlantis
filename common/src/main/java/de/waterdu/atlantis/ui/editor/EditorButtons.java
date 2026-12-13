@@ -5,6 +5,7 @@ import de.waterdu.atlantis.ui.api.Button;
 import de.waterdu.atlantis.ui.api.ButtonCollector;
 import de.waterdu.atlantis.ui.api.Click;
 import de.waterdu.atlantis.ui.api.ConfirmedButtons;
+import de.waterdu.atlantis.ui.api.Navigation;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.text.TextUtils;
@@ -30,7 +31,8 @@ public final class EditorButtons {
     }
 
     /**
-     * Makes the "Go Back" button. Any click opens the parent page, so a survival client can always use it.
+     * Makes the "Go Back" button. Any click opens the parent page, so a survival client can always use it. It is a
+     * navigation button: put it at {@link Navigation#back()}.
      *
      * @param parent the page to open, or {@code null} to close the page
      * @param index the index of the button
@@ -41,6 +43,7 @@ public final class EditorButtons {
                 .name("<blue>Go Back")
                 .item(Blocks.BLUE_STAINED_GLASS_PANE)
                 .index(index)
+                .navigation()
                 .sync()
                 .onClick(click -> AtlantisUI.open(click.player(), parent))
                 .build();
@@ -207,7 +210,7 @@ public final class EditorButtons {
     }
 
     /**
-     * Makes a button that opens the previous page of group 0.
+     * Makes a button that opens the previous page of group 0. Put it at {@link Navigation#previousPage()}.
      *
      * @param index the index of the button
      * @return the button builder
@@ -221,7 +224,7 @@ public final class EditorButtons {
     }
 
     /**
-     * Makes a button that opens the next page of group 0.
+     * Makes a button that opens the next page of group 0. Put it at {@link Navigation#nextPage()}.
      *
      * @param index the index of the button
      * @return the button builder
@@ -280,6 +283,24 @@ public final class EditorButtons {
                 buttons.collect(EditorButtons.nextPage(nextIndex).page(page));
             }
         }
+    }
+
+    /**
+     * Adds the page buttons of group 0 at their places on the navigation bar: a previous page button on each page but
+     * the first, and a next page button on each page but the last.
+     *
+     * <pre>{@code
+     * var navigation = Navigation.of(rows);
+     * var pages = EditorButtons.paged(buttons, gyms, EditorButtons.slots(navigation.contentSlots()), (gym, slot) -> ...);
+     * EditorButtons.pageButtons(buttons, pages, navigation);
+     * }</pre>
+     *
+     * @param buttons the collector that receives the buttons
+     * @param pages the number of pages
+     * @param navigation the places of the page
+     */
+    public static void pageButtons(ButtonCollector buttons, int pages, Navigation navigation) {
+        EditorButtons.pageButtons(buttons, pages, navigation.previousPage(), navigation.nextPage());
     }
 
     /**

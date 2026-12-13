@@ -3,6 +3,7 @@ package de.waterdu.atlantis.ui.editor;
 import de.waterdu.atlantis.ui.api.Button;
 import de.waterdu.atlantis.ui.api.ButtonCollector;
 import de.waterdu.atlantis.ui.api.ChatPrompt;
+import de.waterdu.atlantis.ui.api.Navigation;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.item.ConfigurableItemStack;
@@ -22,16 +23,15 @@ import java.util.Locale;
  * the item in the main hand of the player, with all its data, or search the items by ID and name. A click sets the
  * item and saves.
  *
- * <p>Slots: 0 to 44 the items, 45 previous page, 46 the current item, 47 "Use the Item in Your Hand", 49 "Go Back",
- * 51 "Search by Name", 52 "Clear the Search", 53 next page.
+ * <p>Every chest row holds items. The action row below the chest holds the current item, "Use the Item in Your Hand",
+ * "Search by Name" and "Clear the Search", from the left, and the navigation bar the page buttons and "Go Back"
+ * ({@link Navigation}).
  *
  * <pre>{@code
  * AtlantisUI.open(player, new ItemPage("Warp Button", settings.field("warpButtonItem"), this));
  * }</pre>
  */
 public final class ItemPage extends EditorPage {
-
-    private static final int PER_PAGE = 45;
 
     private final Binding<ConfigurableItemStack> binding;
     private String filter = "";
@@ -60,21 +60,22 @@ public final class ItemPage extends EditorPage {
     }
 
     /**
-     * Adds the items of the current search on pages, and the buttons of the last row.
+     * Adds the items of the current search on pages, the page buttons and the actions.
      *
      * @param player the player who views the page
      * @param buttons the collector that receives the buttons
      */
     @Override
     protected void addPageButtons(PlayerReference player, ButtonCollector buttons) {
+        var navigation = this.navigation();
         var items = this.items();
-        var pages = EditorButtons.paged(buttons, items, EditorButtons.slots(PER_PAGE), (item, slot) -> Button.builder()
+        var pages = EditorButtons.paged(buttons, items, EditorButtons.slots(navigation.contentSlots()), (item, slot) -> Button.builder()
                 .item(item)
                 .index(slot)
                 .sync()
                 .onClick(click -> this.pick(click.player(), ConfigurableItemStack.of(item)))
         );
-        EditorButtons.pageButtons(buttons, pages, 45, 53);
+        EditorButtons.pageButtons(buttons, pages, navigation);
 
         var current = this.binding.get();
         var shown = current == null || current.stack().isEmpty() ? null : current;
@@ -83,13 +84,13 @@ public final class ItemPage extends EditorPage {
                 .loreLines("<gray>" + (shown == null ? "None" : TextUtils.escape(shown.originalString())))
                 .doIf(shown == null, builder -> builder.item(Blocks.BARRIER))
                 .doIf(shown != null, builder -> builder.item(shown))
-                .index(46)
+                .index(navigation.action(0))
         );
 
         buttons.collect(Button.builder()
                 .name("<green>Use the Item in Your Hand")
                 .item(Items.ITEM_FRAME)
-                .index(47)
+                .index(navigation.action(1))
                 .sync()
                 .onClick(click -> {
                     var entity = click.player().entityDirect();
@@ -110,7 +111,7 @@ public final class ItemPage extends EditorPage {
                 .name("<yellow>Search by Name")
                 .doIf(!this.filter.isEmpty(), builder -> builder.loreLine("<gray>Search: <white>" + TextUtils.escape(this.filter)))
                 .item(Items.SPYGLASS)
-                .index(51)
+                .index(navigation.action(2))
                 .sync()
                 .onClick(click -> this.search(click.player()))
         );
@@ -119,7 +120,7 @@ public final class ItemPage extends EditorPage {
             buttons.collect(Button.builder()
                     .name("<red>Clear the Search")
                     .item(Blocks.RED_STAINED_GLASS_PANE)
-                    .index(52)
+                    .index(navigation.action(3))
                     .sync()
                     .onClick(click -> {
                         this.filter = "";

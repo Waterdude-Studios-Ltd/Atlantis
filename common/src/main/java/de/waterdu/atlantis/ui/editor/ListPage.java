@@ -5,6 +5,7 @@ import de.waterdu.atlantis.ui.api.Button;
 import de.waterdu.atlantis.ui.api.ButtonCollector;
 import de.waterdu.atlantis.ui.api.ChatPrompt;
 import de.waterdu.atlantis.ui.api.Click;
+import de.waterdu.atlantis.ui.api.Navigation;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import net.minecraft.world.level.block.Blocks;
@@ -26,8 +27,9 @@ import java.util.function.Supplier;
  * click later ({@link #reorderable}), and a shift click removes it ({@link #removable}). The second click of a double
  * click does nothing.
  *
- * <p>Slots: 0 to 44 the entries, 45 previous page, 47 "Add", 49 "Go Back", 53 next page. {@link #controls} puts
- * buttons of the Tine in 46, 48 and 50 to 52. {@link #empty} shows a message in 22 while the list has no entries.
+ * <p>Every chest row holds entries. The page buttons and "Go Back" are on the navigation bar below the chest, and
+ * "Add" is at column 0 of the action row ({@link Navigation}). {@link #controls} puts buttons of the Tine in the other
+ * columns of the action row. {@link #empty} shows a message in 22 while the list has no entries.
  *
  * <pre>{@code
  * static final ChatPrompt ALIAS = ChatPrompt.builder().message("<gray>Type the alias, or <white>cancel<gray>:").build();
@@ -43,8 +45,7 @@ import java.util.function.Supplier;
  */
 public final class ListPage<T> extends EditorPage {
 
-    private static final int PER_PAGE = 45;
-    private static final int ADD_INDEX = 47;
+    private static final int ADD_COLUMN = 0;
     private static final int EMPTY_INDEX = 22;
 
     private final Binding<List<T>> binding;
@@ -109,11 +110,12 @@ public final class ListPage<T> extends EditorPage {
     }
 
     /**
-     * Adds buttons of your own in the free slots of the last row: 46, 48, 50, 51 and 52, and 47 if the page has no
-     * "Add" button. The page calls it at each build.
+     * Adds buttons of your own in the action row below the chest: {@code page.navigation().action(column)}, columns 1
+     * to 8, and column 0 if the page has no "Add" button. Put a destructive action at column 8. The page calls it at
+     * each build. A button at an index in the chest rows keeps that index, and the entries then end above its row.
      *
      * <pre>{@code
-     * list.controls((page, player, buttons) -> buttons.collect(EditorButtons.toggle("Locked", team.field("locked"), 48, page)));
+     * list.controls((page, player, buttons) -> buttons.collect(EditorButtons.toggle("Locked", team.field("locked"), page.navigation().action(1), page)));
      * }</pre>
      *
      * @param controls adds the buttons
@@ -226,16 +228,24 @@ public final class ListPage<T> extends EditorPage {
     }
 
     /**
-     * Adds the entries on pages, the page buttons and the "Add" button.
+     * Adds the entries on pages, the page buttons, the "Add" button and the controls of the Tine.
      *
      * @param player the player who views the page
      * @param buttons the collector that receives the buttons
      */
     @Override
     protected void addPageButtons(PlayerReference player, ButtonCollector buttons) {
+        var navigation = this.navigation();
+        var tineControls = this.controls;
+        var controls = PageControls.of(buttons, collector -> {
+            if (tineControls != null) {
+                tineControls.add(this, player, collector);
+            }
+        });
+
         var entries = this.current();
-        var pages = EditorButtons.paged(buttons, entries, EditorButtons.slots(PER_PAGE), (entry, slot) -> this.entryButton(entry).index(slot));
-        EditorButtons.pageButtons(buttons, pages, 45, 53);
+        var pages = EditorButtons.paged(buttons, entries, EditorButtons.slots(controls.contentSlots(navigation)), (entry, slot) -> this.entryButton(entry).index(slot));
+        EditorButtons.pageButtons(buttons, pages, navigation);
 
         var empty = this.empty;
         var message = empty == null || !entries.isEmpty() ? null : empty.get();
@@ -252,16 +262,13 @@ public final class ListPage<T> extends EditorPage {
             buttons.collect(Button.builder()
                     .name("<green>Add")
                     .item(Blocks.LIME_STAINED_GLASS_PANE)
-                    .index(ADD_INDEX)
+                    .index(navigation.action(ADD_COLUMN))
                     .sync()
                     .onClick(click -> !click.rate().isDouble(), click -> adder.accept(click.player()))
             );
         }
 
-        var controls = this.controls;
-        if (controls != null) {
-            controls.add(this, player, buttons);
-        }
+        controls.release();
     }
 
     /**
@@ -364,7 +371,7 @@ public final class ListPage<T> extends EditorPage {
     public interface Controls<T> {
 
         /**
-         * Adds the buttons, in the free slots of the last row.
+         * Adds the buttons, in the free columns of the action row.
          *
          * @param page the list page, for example the page that a toggle shows again
          * @param player the player who views the page

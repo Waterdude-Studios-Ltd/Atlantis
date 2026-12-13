@@ -706,7 +706,7 @@ public PageOptions options(PlayerReference player) {
 public void addButtons(PlayerReference player, ButtonCollector buttons) {
     var navigation = Navigation.of(Config.menus().rows(Menu.GYMS));
     var pages = EditorButtons.paged(buttons, this.gyms, EditorButtons.slots(navigation.contentSlots()), (gym, slot) -> GymViews.button(gym, slot));
-    EditorButtons.pageButtons(buttons, pages, navigation.previousPage(), navigation.nextPage());
+    EditorButtons.pageButtons(buttons, pages, navigation);
     buttons.collect(Buttons.categories(navigation.bar(3)).navigation().sync().onClick(click -> this.openCategories(player)));
     buttons.collect(Buttons.back(navigation.back()).navigation().sync().onClick(click -> AtlantisUI.open(player, this.parent)));
 }
@@ -810,7 +810,7 @@ and let Atlantis change the page.
 - Make the page buttons with `.prevPage()` and `.nextPage()`, at `navigation.previousPage()` and
   `navigation.nextPage()` (see [Navigation](#navigation)). They loop around at the ends. For no previous page button
   on the first page and no next page button on the last page, use
-  `EditorButtons.pageButtons(buttons, pages, previousIndex, nextIndex)`.
+  `EditorButtons.pageButtons(buttons, pages, navigation)`.
 - Give the handler of a list button its entry, not its slot.
 - For a page number in the title, use `PageOptions.builder().pageTitle(page -> ...)`. Atlantis sends the new title
   when the page changes.
@@ -934,7 +934,8 @@ kit are. Pages and messages for players use lang text (see [§7](#7-text)).
 - **Structure an editor by what the admin wants to do.** Put the settings of one task in a group, such as "Battle",
   "Entry" or "Badge", not one group for each data class. Put the most used group first. Keep each page at about a
   dozen choices; a page that needs a second page of settings needs groups. Keep actions of the page, such as "Delete"
-  or "Reset the Stats", in `addControls(...)`, apart from the settings, and give a destructive one
+  or "Reset the Stats", in `addControls(...)`, apart from the settings, in the action row:
+  `this.navigation().action(column)`, "Add" or "Clone" at column 0, a destructive action at column 8 with
   `EditorButtons.confirmed(...)`.
 - **`fields.group(name, (page, group) -> ...)`** adds a group: one button that opens a settings page of its own, with
   the rows that it needs. Groups can be in groups.
@@ -953,9 +954,11 @@ kit are. Pages and messages for players use lang text (see [§7](#7-text)).
   `.unit("second", "seconds")` (or `.unit("%")`), not in the name: the button and the number page show it. For a
   page, such as a list, give its state with `.value("<white>3 Pokémon")`. Each kind of setting has its own item;
   change it with `.icon(item)`.
-- **Layout.** The settings fill the page in order. `fields.gap()` leaves a slot empty, `fields.newRow()` starts the
-  next row, and `fields.row(row -> ...)` puts related settings, such as the commands of one side of a battle, in a row
-  of their own.
+- **Layout.** The settings fill the page in order, in every chest row: "Go Back" and the page buttons are on the
+  navigation bar below the chest ([Navigation](#navigation)), so give a page only the rows its settings need.
+  `fields.gap()` leaves a slot empty, `fields.newRow()` starts the next row, and `fields.row(row -> ...)` puts related
+  settings, such as the commands of one side of a battle, in a row of their own. A control of your own at an index in
+  the chest keeps that index, and the settings then end above its row; put new controls in the action row.
 - **The title** of each editor page is the path to it, such as `Gyms > Fire > Battle`, from the titles of its editor
   parent pages. A path that is too wide loses its first parents. Give a page a title that names the thing it edits,
   such as the name of the gym, not "Gym". Override `menuTitle()` for a title of your own.
@@ -971,7 +974,7 @@ kit are. Pages and messages for players use lang text (see [§7](#7-text)).
   | `SlotPage`, `SlotListPage` | one slot, or a list of slots with a minimum; `SlotPage.none(-1)` adds "None" for a hidden button | `slot(...)`, `slots(...)` |
   | `LocationPage` | `LevelPosition` or `LocalPosition`; where you stand, block center | `location(...)` |
   | `ChoicePage` | an enum constant, or one value of a list | `choice(...)` |
-  | `ListPage` | a list: add, remove, reorder, open an entry; `.removable(entry -> ...)` for a removal that does more, `.controls((page, player, buttons) -> ...)` for buttons of your own in 46, 48, 50 to 52, `.empty(() -> message)` for a message in 22 while the list has no entries | `page(name, () -> new ListPage<>(...))` |
+  | `ListPage` | a list: add, remove, reorder, open an entry; `.removable(entry -> ...)` for a removal that does more, `.controls((page, player, buttons) -> ...)` for buttons of your own in the action row (`page.navigation().action(1)` to `action(8)`; "Add" is at `action(0)`), `.empty(() -> message)` for a message in 22 while the list has no entries | `page(name, () -> new ListPage<>(...))` |
 
   Give options of the opened page with `.configure(...)`, such as `.configure(TextPage::clearable)`.
 - **Gates.** `field.requires(node, fallback)` shows a "No Permission" barrier in the slot of a setting.
@@ -984,12 +987,16 @@ kit are. Pages and messages for players use lang text (see [§7](#7-text)).
 - **Feedback.** Each change shows on the page at once. When a kit page refuses a change, it tells the player why in
   one red line. Do the same in your own buttons: refuse with one line, not with no reaction.
 - For a page of your own that looks the same, extend `EditorPage` and implement `addPageButtons(...)`. It gets the
-  title, "Go Back", gates, the outside click and `refresh(player)`. A kit page belongs to the Tine that makes it, so
+  title, "Go Back" on the navigation bar, gates, the outside click and `refresh(player)`; `navigation()` gives the
+  places of its actions and page buttons. Override `showsInventory()` only for a page where the player uses the items
+  of their inventory: its navigation is then in its last chest row. A kit page belongs to the Tine that makes it, so
   Atlantis closes it at teardown.
 - **Test each page** in a unit test with `TineTesting.buttons(page, TineTesting.operator())` (see
   [Pages in unit tests](#14-testing)). A binding finds its field when the page builds, so a wrong field name fails
   there. `TineTesting.fieldCounts(page, TineTesting.operator())` gives the number of settings of the page and of each
   group page under it, by title path, so a test can keep each page at about a dozen.
+  `TineTesting.navigationInChest(page, player)` gives the navigation buttons that a page leaves in its chest rows;
+  assert that it is empty.
 
 ## 7. Text
 
@@ -1569,6 +1576,7 @@ and `names(page, player)` gives the plain names of `TineTesting.buttons(page, pl
 | `TineTesting.player(nodes...)` | a test player without an operator level: the given nodes, and the nodes whose default is `ALL` |
 | `TineTesting.operator(nodes...)` | a test player at operator level 4: the given nodes, and every node whose default is not `NONE` |
 | `TineTesting.buttons(page, player)` | the buttons of a page, as the page builds them for the player |
+| `TineTesting.navigationInChest(page, player)` | the navigation buttons that a page puts in its chest rows; empty for a page that keeps its navigation below the chest |
 | `TineTesting.pokemon()` | a Pokémon mod for `Mods.pokemon()`, without features: `.supports(features...)`, `.supportsAll()`, `.trainerAIs(...)`, `.bossTiers(...)`, `.battleGimmicks(...)`. Each call starts from none. Other methods throw. |
 | `TineTesting.noPokemon()` | no Pokémon mod again: `Mods.pokemon()` throws |
 
@@ -1666,7 +1674,8 @@ server only. A dev client joins at start with `--quickPlayMultiplayer 127.0.0.1:
   items of their inventory shows it, with its navigation in the last chest row ([§6](#navigation)).
 - [ ] Editors use the editor kit: bindings, `SettingsPage` and the kit pages, no page that edits one field.
 - [ ] Editor pages have about a dozen settings at most, in groups by task, with no second page of settings. Units are
-  in `.unit(...)`, not in names. Each button has at most one line of its own. Actions are in `addControls(...)`.
+  in `.unit(...)`, not in names. Each button has at most one line of its own. Actions are in `addControls(...)`, in
+  the action row.
 - [ ] Text uses MiniMessage tags. Text from players goes through `TextUtils.escape`.
 - [ ] Stored `Text` is never changed in place. Text that players see comes from the lang file, except on editor pages
   for admins.

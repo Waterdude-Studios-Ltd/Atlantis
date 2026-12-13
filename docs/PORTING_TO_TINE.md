@@ -140,7 +140,8 @@ references.
 | Old | Atlantis 9 |
 |---|---|
 | `getPageOptions(PlayerReference)` | `options(PlayerReference)` |
-| `PageOptions.builder().setTitle(...).setRows(...).setInventoryHidden(...)` | `.title(...).rows(...).inventoryHidden(...)` |
+| `PageOptions.builder().setTitle(...).setRows(...).setInventoryHidden(...)` | `.title(...).rows(...).inventoryNavigation()` |
+| "Go Back", page buttons and "Close" in the last chest row, at slot numbers from a config | the places of `Navigation` below the chest: `previousPage()`, `back()`, `nextPage()`, `bar(column)`, actions at `action(column)`; drop the slot settings of these buttons (see [Navigation](TINE_STYLE_GUIDE.md#navigation)) |
 | `options.getRows()` | `options.rows()` |
 | `addButtons(PlayerReference, Set<Button>)` | `addButtons(PlayerReference, ButtonCollector)`; `collector.collect(button)` |
 | `onButtonClick(PlayerReference, int, ClickState)` | click handlers on the buttons (see below). `onButtonClick(PlayerReference, int, Click)` is deprecated. |
@@ -217,7 +218,8 @@ Legacy mods have admin editors with one hand-written page for each kind of field
   `binding.map(...)` that converts. A setting that rebuilds something, such as the command name, gets
   `.onChange(...)`.
 - Keep pages that are specific to the Tine, such as a team picker. Extend `EditorPage` so that they get "Go Back",
-  gates and the outside click.
+  gates and the outside click. Move their own actions to `navigation().action(column)` and use the chest row that
+  "Go Back" and the controls held for content, or one row fewer.
 
 ### Items, levels, text, permissions
 

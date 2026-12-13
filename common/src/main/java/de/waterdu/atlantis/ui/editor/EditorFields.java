@@ -497,10 +497,10 @@ public final class EditorFields {
      * Gets the rows of a settings page for the slots of its fields.
      *
      * @param slots the slots that the fields need
-     * @return one row for each nine slots, plus the last row for the buttons, from 2 to 6
+     * @return one row for each nine slots, from 1 to 6. The buttons of the page are below the chest.
      */
     static int rows(int slots) {
-        return Math.min(6, Math.max(2, (slots + 8) / 9 + 1));
+        return Math.clamp((slots + 8) / 9, 1, 6);
     }
 
     /**

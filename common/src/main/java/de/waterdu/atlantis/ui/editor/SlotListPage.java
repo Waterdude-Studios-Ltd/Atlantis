@@ -13,7 +13,8 @@ import java.util.List;
 /**
  * Picks several slots of a menu, such as the slots that a list fills. The page has the rows of that menu, and a click
  * on a slot adds it to the list or removes it. The list is kept in order of the slots, and cannot have fewer slots than
- * the minimum. "Go Back" and the count are in the player inventory area below the menu. Each change saves at once.
+ * the minimum. The count is at the start of the action row and "Go Back" on the navigation bar, both below the menu.
+ * Each change saves at once.
  *
  * <pre>{@code
  * AtlantisUI.open(player, new SlotListPage("Gym Slots", layout.field("slots"), 6, 1, this));
@@ -53,16 +54,6 @@ public final class SlotListPage extends EditorPage {
     }
 
     /**
-     * Gets the index of "Go Back": the middle of the first row of the player inventory area.
-     *
-     * @return the index below the menu
-     */
-    @Override
-    protected int backIndex() {
-        return this.rows * 9 + 4;
-    }
-
-    /**
      * Adds a button for each slot of the menu, and the count.
      *
      * @param player the player who views the page
@@ -92,7 +83,7 @@ public final class SlotListPage extends EditorPage {
                 .name("<yellow>" + current.size() + (current.size() == 1 ? " Slot" : " Slots"))
                 .doIf(this.minimum > 0, builder -> builder.loreLine("<gray>At least " + this.minimum))
                 .item(Items.PAPER)
-                .index(this.rows * 9 + 2)
+                .index(this.navigation().action(0))
         );
     }
 
