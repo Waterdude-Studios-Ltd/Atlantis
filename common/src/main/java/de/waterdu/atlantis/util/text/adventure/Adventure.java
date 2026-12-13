@@ -18,7 +18,10 @@ import net.kyori.adventure.key.Key;
 import net.kyori.adventure.sound.Sound;
 import net.kyori.adventure.text.ComponentLike;
 import net.kyori.adventure.text.TextComponent;
+import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.minimessage.MiniMessage;
+import net.kyori.adventure.text.minimessage.tag.Tag;
 import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
 import net.kyori.adventure.text.minimessage.tag.standard.StandardTags;
 import net.kyori.adventure.text.serializer.gson.GsonComponentSerializer;
@@ -27,6 +30,7 @@ import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import net.kyori.adventure.translation.GlobalTranslator;
 import net.kyori.adventure.translation.Translator;
+import net.minecraft.ChatFormatting;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.chat.Component;
@@ -35,6 +39,7 @@ import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import org.jetbrains.annotations.ApiStatus;
 
 import java.lang.reflect.Type;
 import java.util.Locale;
@@ -47,6 +52,21 @@ import java.util.Locale;
  */
 public final class Adventure {
 
+    /**
+     * The name of the tag around a value that a fill puts into a text. It has no style: it only ends what the value
+     * opened, so the look of the value stays inside it.
+     */
+    @ApiStatus.Internal
+    public static final String VALUE_TAG = "atlantis_value";
+
+    /**
+     * The name of the tag around the text after a legacy code that a fill read as tags. It ends the look of the code
+     * at the next code. With the character of a legacy color code as its argument, such as
+     * {@code <atlantis_legacy:b>}, it sets that color and turns the decorations off, as the code does on a client.
+     */
+    @ApiStatus.Internal
+    public static final String LEGACY_TAG = "atlantis_legacy";
+
     private static final MiniMessage FORMATTING = MiniMessage.builder()
             .tags(TagResolver.resolver(
                     StandardTags.color(),
@@ -56,12 +76,36 @@ public final class Adventure {
                     StandardTags.transition(),
                     StandardTags.reset(),
                     StandardTags.font(),
-                    StandardTags.newline()
+                    StandardTags.newline(),
+                    TagResolver.resolver(VALUE_TAG, Tag.styling(style -> {})),
+                    TagResolver.resolver(LEGACY_TAG, (arguments, context) -> Adventure.legacyCode(arguments.hasNext() ? arguments.pop().value() : ""))
             ))
             .build();
 
     private Adventure() {
         ExceptionUtils.throwCannotInstantiateClassException();
+    }
+
+    /**
+     * Makes the tag of a legacy color code, for {@link #LEGACY_TAG}.
+     *
+     * @param code the character of the code, such as {@code b}, or an empty string
+     * @return a tag with the color of the code and every decoration off, or a tag without a style if the character is
+     *     not a color code
+     */
+    private static Tag legacyCode(String code) {
+        var formatting = code.length() == 1 ? ChatFormatting.getByCode(code.charAt(0)) : null;
+        if (formatting == null || !formatting.isColor() || formatting.getColor() == null) {
+            return Tag.styling(style -> {});
+        }
+
+        var color = NamedTextColor.namedColor(formatting.getColor());
+        return Tag.styling(style -> {
+            style.color(color);
+            for (var decoration : TextDecoration.values()) {
+                style.decoration(decoration, false);
+            }
+        });
     }
 
     /**

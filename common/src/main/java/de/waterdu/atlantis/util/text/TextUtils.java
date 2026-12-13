@@ -85,6 +85,10 @@ public final class TextUtils {
      *     later.</li>
      *     <li>A value is never read again, so a placeholder in a value stays text. The value is not escaped: color
      *     codes and tags in it apply. Pass the text of a player through {@link #escape(String)} first.</li>
+     *     <li>A value keeps its look to itself: the colors and decorations that it sets, with tags or legacy codes,
+     *     end where the value ends, and the text after it has the look of the text around it. A value without a look
+     *     of its own takes the look of the text around it. A value with a look goes into the result between
+     *     {@code <atlantis_value>} tags, and the legacy codes of the text are then read as tags.</li>
      *     <li>A value whose name the text does not have is left out, and logged at the debug level.</li>
      * </ul>
      *
@@ -113,7 +117,7 @@ public final class TextUtils {
             }
         }
 
-        return Text.of(Placeholder.fill(in, texts));
+        return Text.of(FilledText.fill(in, texts));
     }
 
     /**

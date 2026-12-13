@@ -113,6 +113,16 @@ public record Placeholder(String name) {
     }
 
     /**
+     * Finds the placeholders of a text. Group 1 of each match is the name.
+     *
+     * @param text the text
+     * @return a matcher of the placeholders of the text
+     */
+    static Matcher matcher(String text) {
+        return PLACEHOLDER.matcher(text);
+    }
+
+    /**
      * Holds the value of a placeholder for one fill. Make it with {@link Placeholder#with(Object)}.
      *
      * @param placeholder the placeholder

@@ -25,14 +25,16 @@ class TextFormatTest {
     private static final Placeholder WHEN = Placeholder.of("when");
 
     /**
-     * Checks that a {@link Text} value goes in as its raw value, so its color codes and tags apply.
+     * Checks that a {@link Text} value goes in as its raw value, so its color codes and tags apply, to the value only:
+     * the value goes in between value tags, with its legacy code read as a tag.
      */
     @Test
     void aTextValueKeepsItsCodesAndTags() {
         var formatted = TextUtils.format(Tags.GRAY + "Hello %player%" + Tags.GRAY + "!", PLAYER.with(Text.of("&bSteve")));
 
-        assertThat(formatted.get()).isEqualTo("<gray>Hello &bSteve<gray>!");
+        assertThat(formatted.get()).isEqualTo("<gray>Hello <atlantis_value><atlantis_legacy:b>Steve</atlantis_value><gray>!");
         assertThat(TextUtils.plain(formatted)).isEqualTo("Hello Steve!");
+        assertThat(ShownText.of(formatted.compile())).isEqualTo("gray\"Hello \" aqua\"Steve\" gray\"!\"");
     }
 
     /**
@@ -75,16 +77,17 @@ class TextFormatTest {
     }
 
     /**
-     * Checks that a value is not escaped: a tag in it styles the text after it.
+     * Checks that a value is not escaped: a tag in it styles the value, and only the value.
      */
     @Test
-    void aTagInAValueStylesTheText() {
+    void aTagInAValueStylesOnlyTheValue() {
         var formatted = TextUtils.format("%player% wins", PLAYER.with(Tags.RED + "Steve"));
         var shown = formatted.compile();
 
-        assertThat(formatted.get()).isEqualTo("<red>Steve wins");
+        assertThat(formatted.get()).isEqualTo("<atlantis_value><red>Steve</atlantis_value> wins");
         assertThat(shown.getString()).isEqualTo("Steve wins");
         assertThat(shown.toFlatList().getFirst().getStyle().getColor()).isEqualTo(TextColor.fromLegacyFormat(ChatFormatting.RED));
+        assertThat(ShownText.of(shown)).isEqualTo("red\"Steve\" none\" wins\"");
     }
 
     /**
@@ -103,8 +106,9 @@ class TextFormatTest {
         var rewards = TextUtils.format("&7%count% items", COUNT.with(3));
         var formatted = TextUtils.format("%gym%: %rewards%", GYM.with("Rock Gym"), REWARDS.with(rewards));
 
-        assertThat(formatted.get()).isEqualTo("Rock Gym: &73 items");
+        assertThat(formatted.get()).isEqualTo("Rock Gym: <atlantis_value><atlantis_legacy:7>3 items</atlantis_value>");
         assertThat(TextUtils.plain(formatted)).isEqualTo("Rock Gym: 3 items");
+        assertThat(ShownText.of(formatted.compile())).isEqualTo("none\"Rock Gym: \" gray\"3 items\"");
     }
 
     /**
