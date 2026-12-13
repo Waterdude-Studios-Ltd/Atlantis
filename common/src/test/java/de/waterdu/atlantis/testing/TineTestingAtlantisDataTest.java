@@ -167,7 +167,7 @@ class TineTestingAtlantisDataTest {
 
         @Override
         public void addButtons(PlayerReference player, ButtonCollector buttons) {
-            var state = this.target.entityDirect() == null ? " (offline)" : "";
+            var state = this.target.entity() == null ? " (offline)" : "";
             buttons.collect(Button.builder().name(this.target.name() + state).item(this.target.skull()).index(4));
         }
     }
