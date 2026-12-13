@@ -6,8 +6,8 @@ import de.waterdu.atlantis.file.auto.FileBackedObject;
 import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.permission.Permissions;
 import de.waterdu.atlantis.util.text.MessageUtils;
+import de.waterdu.atlantis.util.text.Tags;
 import de.waterdu.atlantis.util.text.Text;
-import net.minecraft.ChatFormatting;
 
 import org.jspecify.annotations.Nullable;
 import java.util.HashMap;
@@ -20,7 +20,7 @@ import java.util.Optional;
 @FileBackedObject(mod = Atlantis.ID, path = "levels.json")
 public final class AtlantisLevelStorage implements Configuration {
 
-    private static final Text.Immutable WARNING_MESSAGE = Text.Immutable.of(ChatFormatting.DARK_RED + "Please restart the server to enable your new Atlantis level!");
+    private static final Text.Immutable WARNING_MESSAGE = Text.Immutable.of(Tags.DARK_RED + "Please restart the server to enable your new Atlantis level!");
 
     private Map<String, AtlantisLevel> levels = new HashMap<>();
 

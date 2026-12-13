@@ -43,7 +43,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class TextPinsTest {
 
-    private static final String PREFIX = "black\"[\" #3079ff\"A\" #2d83fa\"t\" #2a8df5\"l\" #2797f0\"a\" #23a0eb\"n\" #20aae6\"t\" #1db4e1\"i\" #1abedc\"s\" black\"]\" gray\" \"";
+    private static final String BRACKETS = "black\"[\" #3079ff\"A\" #2d83fa\"t\" #2a8df5\"l\" #2797f0\"a\" #23a0eb\"n\" #20aae6\"t\" #1db4e1\"i\" #1abedc\"s\" black\"]\"";
+    private static final String PREFIX = BRACKETS + " gray\" \"";
     private static final Style LORE = Style.EMPTY.withColor(ChatFormatting.DARK_PURPLE).withItalic(true);
 
     /**
@@ -79,7 +80,7 @@ class TextPinsTest {
     @Test
     void aBoldHeaderEndsBeforeItsValue() {
         var header = AtlantisCommand.prefixed(Tags.AQUA + Tags.BOLD + "Runtime Level: " + Tags.close(Tags.BOLD) + Tags.WHITE + "minecraft:test");
-        var levelInfo = TextUtils.asComponent(AtlantisCommand.PREFIX.append(String.valueOf(ChatFormatting.AQUA) + ChatFormatting.BOLD + "Level Info"));
+        var levelInfo = AtlantisCommand.prefixed(Tags.AQUA + Tags.BOLD + "Level Info");
 
         assertThat(ShownText.of(header)).isEqualTo(PREFIX + " aqua+bold\"Runtime Level: \" white\"minecraft:test\"");
         assertThat(ShownText.of(levelInfo)).isEqualTo(PREFIX + " aqua+bold\"Level Info\"");
@@ -122,6 +123,8 @@ class TextPinsTest {
         assertThat(ShownText.of(TextPinsTest.hover(name))).isEqualTo("gray\"Name: \" white\"Example Mod\n\" gray\"ID: \" white\"example\n\n\" gray\"Version: \" red\"1.0.0\n\" gray\"Latest: \" white\"1.1.0\n\" gray\"Homepage: \" white\"https://example.com\n\n\" red+bold\"✗\" red\" Outdated\n\n\" gray\"Changes:\n\" white\"1.1.0\" gray\": Fixes a bug\n\n\" aqua\"Click to open homepage\"");
         assertThat(ShownText.of(betaName)).isEqualTo("green\"Example Mod\"");
         assertThat(betaName.getStyle().getClickEvent()).isEqualTo(new ClickEvent(ClickEvent.Action.OPEN_URL, "https://example.com/issues"));
+        assertThat(ShownText.of(AtlantisCommand.listMods(Tags.GRAY + "Mods: ", Tags.GRAY, List.of(name, betaName)))).isEqualTo(BRACKETS + " gray\" Mods: \" red\"Example Mod\" gray\", \" green\"Example Mod\"");
+        assertThat(ShownText.of(AtlantisCommand.listMods(Tags.DARK_RED + "Out of date mods: ", Tags.DARK_RED, List.of(name)))).isEqualTo(PREFIX + " dark_red\"Out of date mods: \" red\"Example Mod\"");
         assertThat(ShownText.of(TextPinsTest.hover(betaName))).isEqualTo("gray\"Name: \" white\"Example Mod\n\" gray\"ID: \" white\"example\n\n\" gray\"Version: \" green\"1.0.0\n\" gray\"Latest: \" white\"1.0.0\n\n\" light_purple+bold\"β\" light_purple\" Up to date (beta)\n\n\" aqua\"Click to open issue tracker\"");
     }
 
@@ -160,11 +163,11 @@ class TextPinsTest {
      */
     @Test
     void theChipsOfThePageLoggingKeepTheirColors() {
-        var copy = Text.of(ChatFormatting.BLACK + "[" + ChatFormatting.YELLOW + "Copy" + ChatFormatting.BLACK + "]");
-        var opened = Component.empty().append(" " + ChatFormatting.GRAY + "Just opened: " + ChatFormatting.WHITE + "a.b.Page");
+        var copy = Text.of(Tags.BLACK + "[" + Tags.YELLOW + "Copy" + Tags.BLACK + "]");
+        var opened = Component.empty().append(TextUtils.asComponent(" " + Tags.GRAY + "Just opened: " + Tags.WHITE + TextUtils.escape("a.b.Page")));
 
         assertThat(ShownText.of(copy.compile())).isEqualTo("black\"[\" yellow\"Copy\" black\"]\"");
-        assertThat(ShownText.of(Text.of(ChatFormatting.GOLD + "Click to open decoration editor").compile())).isEqualTo("gold\"Click to open decoration editor\"");
+        assertThat(ShownText.of(Text.of(Tags.GOLD + "Click to open decoration editor").compile())).isEqualTo("gold\"Click to open decoration editor\"");
         assertThat(ShownText.of(opened)).isEqualTo("none\" \" gray\"Just opened: \" white\"a.b.Page\"");
     }
 

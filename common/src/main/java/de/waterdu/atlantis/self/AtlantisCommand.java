@@ -35,9 +35,9 @@ import de.waterdu.atlantis.util.server.CommandRegistry;
 import de.waterdu.atlantis.util.server.CommandUtils;
 import de.waterdu.atlantis.util.server.ServerUtils;
 import de.waterdu.atlantis.util.text.MessageUtils;
+import de.waterdu.atlantis.util.text.Tags;
 import de.waterdu.atlantis.util.text.Text;
 import de.waterdu.atlantis.util.text.TextUtils;
-import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
@@ -47,10 +47,8 @@ import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.ClickEvent;
-import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
-import net.minecraft.network.chat.Style;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -62,6 +60,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -71,8 +70,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class AtlantisCommand {
 
     private static final AtomicBoolean READY = new AtomicBoolean(false);
-    private static final AtomicBoolean OUTDATED = new AtomicBoolean(false);
     private static final AtomicBoolean SCHEDULED = new AtomicBoolean(false);
+    private static final List<MutableComponent> MODS = new CopyOnWriteArrayList<>();
+    private static final List<MutableComponent> OUTDATED_MODS = new CopyOnWriteArrayList<>();
     private static final long VERSION_CHECK_DELAY_SECONDS = 30;
     private static final int MAX_CHANGES = 5;
     private static final int MAX_CHANGE_LENGTH = 60;
@@ -102,10 +102,6 @@ public class AtlantisCommand {
     public static final String BLUE = "&#73DCFF";
 
     /**
-     * Shared component. The version check adds each mod to it about 30 seconds after the server starts. Do not modify it.
-     */
-    public static final MutableComponent MODLIST = AtlantisCommand.PREFIX.compile().append(ChatFormatting.GRAY + "Mods: ");
-    /**
      * null until {@link #setup()} runs.
      */
     public static MutableComponent MESSAGE_A = null;
@@ -113,10 +109,6 @@ public class AtlantisCommand {
      * null until {@link #setup()} runs.
      */
     public static MutableComponent MESSAGE_B = null;
-    /**
-     * Shared component. The version check adds each outdated mod to it about 30 seconds after the server starts. Do not modify it.
-     */
-    public static final MutableComponent UPDATE = AtlantisCommand.PREFIX.compile().append(ChatFormatting.DARK_RED + "Out of date mods: ");
 
     private AtlantisCommand() {
         ExceptionUtils.throwCannotInstantiateClassException();
@@ -142,7 +134,7 @@ public class AtlantisCommand {
         root.then(Commands.literal("mods")
                 .requires(CommandUtils.requires(PERMISSION + ".mods", PermissionDefault.GAMEMASTER))
                 .executes(context -> {
-                    MessageUtils.send(AtlantisCommand.MODLIST, context);
+                    MessageUtils.send(AtlantisCommand.listMods(Tags.GRAY + "Mods: ", Tags.GRAY, AtlantisCommand.MODS), context);
                     return 0;
                 })
         );
@@ -156,12 +148,12 @@ public class AtlantisCommand {
                             Atlantis.CONFIG.config(Decorations.class).read()
                     ).whenCompleteAsync((done, error) -> {
                         if (error != null) {
-                            MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.RED + "Failed to reload the Atlantis configuration. See the log!"), source);
+                            MessageUtils.send(AtlantisCommand.prefixed(Tags.RED + "Failed to reload the Atlantis configuration. See the log!"), source);
                             return;
                         }
 
                         PermissionRegistry.runProviders();
-                        MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.GREEN + "Reloaded the Atlantis configuration, decorations and permission providers."), source);
+                        MessageUtils.send(AtlantisCommand.prefixed(Tags.GREEN + "Reloaded the Atlantis configuration, decorations and permission providers."), source);
                     }, source.getServer());
                     return 0;
                 })
@@ -182,9 +174,9 @@ public class AtlantisCommand {
                     if (context.getSource().isPlayer()) {
                         var player = context.getSource().getPlayer();
                         if (Atlantis.listeners().toggleClasspathTracking(player)) {
-                            MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.GREEN + "Now logging opened page names to chat and console."), context.getSource());
+                            MessageUtils.send(AtlantisCommand.prefixed(Tags.GREEN + "Now logging opened page names to chat and console."), context.getSource());
                         } else {
-                            MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.GRAY + "No longer logging opened page names to chat and console."), context.getSource());
+                            MessageUtils.send(AtlantisCommand.prefixed(Tags.GRAY + "No longer logging opened page names to chat and console."), context.getSource());
                         }
                         return 0;
                     }
@@ -198,24 +190,24 @@ public class AtlantisCommand {
         schematics.then(Commands.literal("undo").executes(context -> {
             var history = Schematics.pollHistory();
             if (history == null) {
-                MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.RED + "Nothing to undo!"), context.getSource());
+                MessageUtils.send(AtlantisCommand.prefixed(Tags.RED + "Nothing to undo!"), context.getSource());
                 return 0;
             }
 
-            MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.GRAY + "Reverting schematic placement."), context.getSource());
+            MessageUtils.send(AtlantisCommand.prefixed(Tags.GRAY + "Reverting schematic placement."), context.getSource());
             history.restore();
-            MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.GREEN + "Schematic reverted!"), context.getSource());
+            MessageUtils.send(AtlantisCommand.prefixed(Tags.GREEN + "Schematic reverted!"), context.getSource());
             return 1;
         }));
         schematics.then(Commands.literal("reload").executes(context -> {
             var source = context.getSource();
             Schematics.reload().whenCompleteAsync((result, error) -> {
                 if (error != null) {
-                    MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.RED + "Failed to reload schematics!"), source);
+                    MessageUtils.send(AtlantisCommand.prefixed(Tags.RED + "Failed to reload schematics!"), source);
                 } else if (result.failed() > 0) {
-                    MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.RED + "Reloaded " + ChatFormatting.WHITE + TextUtils.count(result.loaded(), "schematic", "schematics") + ChatFormatting.RED + ", but " + ChatFormatting.WHITE + result.failed() + ChatFormatting.RED + (result.failed() == 1 ? " file" : " files") + " could not be read. See the log!"), source);
+                    MessageUtils.send(AtlantisCommand.prefixed(Tags.RED + "Reloaded " + Tags.WHITE + TextUtils.count(result.loaded(), "schematic", "schematics") + Tags.RED + ", but " + Tags.WHITE + result.failed() + Tags.RED + (result.failed() == 1 ? " file" : " files") + " could not be read. See the log!"), source);
                 } else {
-                    MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.GREEN + "Reloaded " + ChatFormatting.WHITE + TextUtils.count(result.loaded(), "schematic", "schematics") + ChatFormatting.GREEN + "."), source);
+                    MessageUtils.send(AtlantisCommand.prefixed(Tags.GREEN + "Reloaded " + Tags.WHITE + TextUtils.count(result.loaded(), "schematic", "schematics") + Tags.GREEN + "."), source);
                 }
             }, source.getServer());
             return 1;
@@ -234,12 +226,12 @@ public class AtlantisCommand {
                                                     var dimension = DimensionArgument.getDimension(context, "dimension");
 
                                                     if (schematic == null) {
-                                                        MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.RED + "Invalid schematic!"), context);
+                                                        MessageUtils.send(AtlantisCommand.prefixed(Tags.RED + "Invalid schematic!"), context);
                                                         return -1;
                                                     }
 
                                                     if (!floor && !airborne) {
-                                                        MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.RED + "Invalid placement strategy!"), context);
+                                                        MessageUtils.send(AtlantisCommand.prefixed(Tags.RED + "Invalid placement strategy!"), context);
                                                         return -1;
                                                     }
 
@@ -254,14 +246,14 @@ public class AtlantisCommand {
                                                     var settings = Settings.get();
                                                     var finalPos = new BlockPos(location);
 
-                                                    MessageUtils.send(AtlantisCommand.PREFIX.compile().append(
-                                                                    ChatFormatting.GRAY + "Placing schematic " + ChatFormatting.WHITE + schematic.name() +
-                                                                            ChatFormatting.GRAY + " at x " + ChatFormatting.WHITE + finalPos.getX() +
-                                                                            ChatFormatting.GRAY + " y " + ChatFormatting.WHITE + finalPos.getY() +
-                                                                            ChatFormatting.GRAY + " z " + ChatFormatting.WHITE + finalPos.getZ() +
-                                                                            ChatFormatting.GRAY + " in level " + ChatFormatting.WHITE + dimension.dimension().location() +
-                                                                            ChatFormatting.GRAY + " with placement strategy " + ChatFormatting.WHITE + strategy +
-                                                                            ChatFormatting.GRAY + "."
+                                                    MessageUtils.send(AtlantisCommand.prefixed(
+                                                                    Tags.GRAY + "Placing schematic " + Tags.WHITE + TextUtils.escape(schematic.name()) +
+                                                                            Tags.GRAY + " at x " + Tags.WHITE + finalPos.getX() +
+                                                                            Tags.GRAY + " y " + Tags.WHITE + finalPos.getY() +
+                                                                            Tags.GRAY + " z " + Tags.WHITE + finalPos.getZ() +
+                                                                            Tags.GRAY + " in level " + Tags.WHITE + dimension.dimension().location() +
+                                                                            Tags.GRAY + " with placement strategy " + Tags.WHITE + TextUtils.escape(strategy) +
+                                                                            Tags.GRAY + "."
                                                             ),
                                                             context.getSource()
                                                     );
@@ -274,12 +266,12 @@ public class AtlantisCommand {
                                                                 settings.getSchematicBlocksPerStep(),
                                                                 settings.getSchematicTicksPerStep()
                                                         ).whenComplete((result, err) ->
-                                                                MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.GREEN + "Schematic placed!"), context.getSource())
+                                                                MessageUtils.send(AtlantisCommand.prefixed(Tags.GREEN + "Schematic placed!"), context.getSource())
                                                         );
                                                     } else {
                                                         Concurrency.sync(() -> {
                                                             schematic.place(dimension, finalPos, 1, settings.isSchematicIgnoreAir());
-                                                            MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.GREEN + "Schematic placed!"), context.getSource());
+                                                            MessageUtils.send(AtlantisCommand.prefixed(Tags.GREEN + "Schematic placed!"), context.getSource());
                                                         });
                                                     }
 
@@ -307,7 +299,7 @@ public class AtlantisCommand {
                                     return 0;
                                 }
 
-                                MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.RED + "No page is registered as " + key + "."), context.getSource());
+                                MessageUtils.send(AtlantisCommand.prefixed(Tags.RED + "No page is registered as " + key + "."), context.getSource());
                             }
                             return -1;
                         })
@@ -330,15 +322,15 @@ public class AtlantisCommand {
                 .executes(context -> {
                     if (context.getSource().getEntity() instanceof Entity entity) {
                         if (entity.level() instanceof ServerLevel level) {
-                            MessageUtils.send(AtlantisCommand.PREFIX.append(String.valueOf(ChatFormatting.AQUA) + ChatFormatting.BOLD + "Level Info"), context.getSource());
-                            MessageUtils.send(ChatFormatting.GRAY + "Dimension Key: " + ChatFormatting.WHITE + level.dimension().location(), context.getSource());
-                            MessageUtils.send(ChatFormatting.GRAY + "Chunk Generator: " + ChatFormatting.WHITE + level.getChunkSource().getGenerator().getClass().getSimpleName(), context.getSource());
-                            MessageUtils.send(ChatFormatting.GRAY + "Dimension Type: " + ChatFormatting.WHITE + ServerUtils.key(Registries.DIMENSION_TYPE, level.dimensionType()), context.getSource());
-                            MessageUtils.send(ChatFormatting.GRAY + "Level Seed: " + ChatFormatting.WHITE + level.getSeed(), context.getSource());
+                            MessageUtils.send(AtlantisCommand.prefixed(Tags.AQUA + Tags.BOLD + "Level Info"), context.getSource());
+                            MessageUtils.send(Tags.GRAY + "Dimension Key: " + Tags.WHITE + level.dimension().location(), context.getSource());
+                            MessageUtils.send(Tags.GRAY + "Chunk Generator: " + Tags.WHITE + level.getChunkSource().getGenerator().getClass().getSimpleName(), context.getSource());
+                            MessageUtils.send(Tags.GRAY + "Dimension Type: " + Tags.WHITE + ServerUtils.key(Registries.DIMENSION_TYPE, level.dimensionType()), context.getSource());
+                            MessageUtils.send(Tags.GRAY + "Level Seed: " + Tags.WHITE + level.getSeed(), context.getSource());
                             return 0;
                         }
                     } else {
-                        MessageUtils.send(AtlantisCommand.PREFIX.append(ChatFormatting.RED + "Not in a level!"), context.getSource());
+                        MessageUtils.send(AtlantisCommand.prefixed(Tags.RED + "Not in a level!"), context.getSource());
                     }
                     return -1;
                 }));
@@ -353,7 +345,7 @@ public class AtlantisCommand {
                                 var key = ResourceKey.create(Registries.DIMENSION, ResourceLocationArgument.getId(context, "dimension"));
                                 var level = context.getSource().getServer().getLevel(key);
                                 if (level == null || !RuntimeLevels.acceptsPlayers(key)) {
-                                    MessageUtils.send(AtlantisCommand.PREFIX.append(ChatFormatting.RED + "There is no level " + ChatFormatting.WHITE + key.location() + ChatFormatting.RED + " that players can enter!"), context.getSource());
+                                    MessageUtils.send(AtlantisCommand.prefixed(Tags.RED + "There is no level " + Tags.WHITE + key.location() + Tags.RED + " that players can enter!"), context.getSource());
                                     return -1;
                                 }
 
@@ -363,8 +355,8 @@ public class AtlantisCommand {
                                 double x = sameColumn ? entity.getX() : target.getX() + 0.5;
                                 double z = sameColumn ? entity.getZ() : target.getZ() + 0.5;
                                 entity.teleportTo(level, x, target.getY(), z, entity.getYRot(), entity.getXRot());
-                                var message = ChatFormatting.GRAY + "Teleported to " + ChatFormatting.WHITE + level.dimension().location() + ChatFormatting.GRAY;
-                                MessageUtils.send(AtlantisCommand.PREFIX.append(message + (safe == null ? ", but no safe position was found." : ".")), context.getSource());
+                                var message = Tags.GRAY + "Teleported to " + Tags.WHITE + level.dimension().location() + Tags.GRAY;
+                                MessageUtils.send(AtlantisCommand.prefixed(message + (safe == null ? ", but no safe position was found." : ".")), context.getSource());
                                 return 0;
                             }
                             return -1;
@@ -388,15 +380,15 @@ public class AtlantisCommand {
     private static int listPermissions(CommandSourceStack source, @Nullable String owner) {
         var nodes = Permissions.nodes().stream().filter(node -> owner == null || node.owners().contains(owner)).toList();
         if (nodes.isEmpty()) {
-            var message = owner == null ? "No permission nodes are known!" : "No permission nodes of " + ChatFormatting.WHITE + owner + ChatFormatting.RED + " are known!";
-            MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.RED + message), source);
+            var message = owner == null ? "No permission nodes are known!" : "No permission nodes of " + Tags.WHITE + TextUtils.escape(owner) + Tags.RED + " are known!";
+            MessageUtils.send(AtlantisCommand.prefixed(Tags.RED + message), source);
             return 0;
         }
 
-        var of = owner == null ? "" : " of " + ChatFormatting.WHITE + owner + ChatFormatting.GRAY;
-        MessageUtils.send(AtlantisCommand.PREFIX.compile().append(ChatFormatting.GRAY + "Known permission nodes" + of + ": " + ChatFormatting.WHITE + nodes.size() + ChatFormatting.GRAY + "."), source);
+        var of = owner == null ? "" : " of " + Tags.WHITE + TextUtils.escape(owner) + Tags.GRAY;
+        MessageUtils.send(AtlantisCommand.prefixed(Tags.GRAY + "Known permission nodes" + of + ": " + Tags.WHITE + nodes.size() + Tags.GRAY + "."), source);
         for (var node : nodes) {
-            MessageUtils.send(ChatFormatting.WHITE + node.node() + ChatFormatting.GRAY + ", default " + ChatFormatting.WHITE + node.fallback() + ChatFormatting.GRAY + ", from " + ChatFormatting.WHITE + String.join(", ", node.owners()), source);
+            MessageUtils.send(Tags.WHITE + TextUtils.escape(node.node()) + Tags.GRAY + ", default " + Tags.WHITE + node.fallback() + Tags.GRAY + ", from " + Tags.WHITE + TextUtils.escape(String.join(", ", node.owners())), source);
         }
 
         return nodes.size();
@@ -436,8 +428,8 @@ public class AtlantisCommand {
 
     /**
      * Queues the version check of the mods, which runs 30 seconds later on {@link Atlantis#THREAD_POOL}. It waits up
-     * to 30 more seconds for the checks of {@link UpdateChecker}, then fills {@link #MODLIST} and {@link #UPDATE} and
-     * marks the command as ready. Calls after the first do nothing.
+     * to 30 more seconds for the checks of {@link UpdateChecker}, then fills the mod list and the list of outdated mods
+     * and marks the command as ready. Calls after the first do nothing.
      */
     public static void scheduleVersionCheck() {
         if (!AtlantisCommand.SCHEDULED.compareAndSet(false, true)) {
@@ -449,33 +441,45 @@ public class AtlantisCommand {
     }
 
     /**
-     * Adds each mod to {@link #MODLIST}, and each outdated mod to {@link #UPDATE}, then marks the command as ready.
+     * Adds each mod to the mod list, and each outdated mod to the list of outdated mods, then marks the command as
+     * ready.
      */
     private static void buildModList() {
-        var first = true;
         for (var mod : Mods.modLoader().mods()) {
             var check = mod.versionCheck().get();
             var component = AtlantisCommand.describe(mod, check);
 
             if (AtlantisCommand.isOutdated(check.status())) {
-                if (AtlantisCommand.OUTDATED.get()) {
-                    AtlantisCommand.UPDATE.append(ChatFormatting.DARK_RED + ", ");
-                }
-
-                AtlantisCommand.UPDATE.append(component);
-                AtlantisCommand.OUTDATED.set(true);
+                AtlantisCommand.OUTDATED_MODS.add(component);
             }
 
-            if (!first) {
-                AtlantisCommand.MODLIST.append(ChatFormatting.GRAY + ", ");
-            }
-
-            AtlantisCommand.MODLIST.append(component);
-            first = false;
+            AtlantisCommand.MODS.add(component);
         }
 
         AtlantisLogger.info("Atlantis is ready.");
         AtlantisCommand.READY.set(true);
+    }
+
+    /**
+     * Builds a list of mods with the prefix in front.
+     *
+     * @param heading the text before the names, with its tags
+     * @param separator the tag of the comma between the names
+     * @param mods the names of the mods, as {@link #describe(ModInfo, VersionCheck)} makes them
+     * @return the message
+     */
+    @VisibleForTesting
+    static MutableComponent listMods(String heading, String separator, List<MutableComponent> mods) {
+        var message = AtlantisCommand.prefixed(heading);
+        for (var i = 0; i < mods.size(); i++) {
+            if (i > 0) {
+                message.append(TextUtils.asComponent(separator + ", "));
+            }
+
+            message.append(mods.get(i));
+        }
+
+        return message;
     }
 
     /**
@@ -491,50 +495,50 @@ public class AtlantisCommand {
     static MutableComponent describe(ModInfo mod, VersionCheck check) {
         var status = check.status();
         var latest = check.target() == null ? "?" : check.target();
-        var color = ChatFormatting.YELLOW;
-        var versionColor = ChatFormatting.YELLOW;
+        var color = Tags.YELLOW;
+        var versionColor = Tags.YELLOW;
         String result;
         switch (status) {
             case UP_TO_DATE, BETA -> {
-                color = ChatFormatting.GREEN;
-                versionColor = ChatFormatting.GREEN;
+                color = Tags.GREEN;
+                versionColor = Tags.GREEN;
                 latest = mod.version();
                 result = status == VersionStatus.BETA ?
-                        ChatFormatting.LIGHT_PURPLE + "" + ChatFormatting.BOLD + "β" + ChatFormatting.RESET + ChatFormatting.LIGHT_PURPLE + " Up to date (beta)" :
-                        ChatFormatting.GREEN + "" + ChatFormatting.BOLD + "✓" + ChatFormatting.RESET + ChatFormatting.GREEN + " Up to date";
+                        Tags.LIGHT_PURPLE + Tags.BOLD + "β" + Tags.close(Tags.BOLD) + " Up to date (beta)" :
+                        Tags.GREEN + Tags.BOLD + "✓" + Tags.close(Tags.BOLD) + " Up to date";
             }
             case OUTDATED, BETA_OUTDATED -> {
-                color = ChatFormatting.RED;
-                versionColor = ChatFormatting.RED;
-                result = ChatFormatting.RED + "" + ChatFormatting.BOLD + "✗" + ChatFormatting.RESET + ChatFormatting.RED + " Outdated" + (status == VersionStatus.BETA_OUTDATED ? " (beta)" : "");
+                color = Tags.RED;
+                versionColor = Tags.RED;
+                result = Tags.RED + Tags.BOLD + "✗" + Tags.close(Tags.BOLD) + " Outdated" + (status == VersionStatus.BETA_OUTDATED ? " (beta)" : "");
             }
             case AHEAD -> {
-                color = ChatFormatting.GOLD;
-                versionColor = ChatFormatting.GOLD;
-                result = ChatFormatting.GOLD + "★" + ChatFormatting.RESET + ChatFormatting.GOLD + " Ahead of latest";
+                color = Tags.GOLD;
+                versionColor = Tags.GOLD;
+                result = Tags.GOLD + "★ Ahead of latest";
             }
-            case PENDING -> result = ChatFormatting.YELLOW + "" + ChatFormatting.BOLD + "…" + ChatFormatting.RESET + ChatFormatting.YELLOW + " Checking for updates";
+            case PENDING -> result = Tags.YELLOW + Tags.BOLD + "…" + Tags.close(Tags.BOLD) + " Checking for updates";
             case UNSUPPORTED -> {
-                versionColor = ChatFormatting.WHITE;
-                result = ChatFormatting.GRAY + "Version checking is disabled";
+                versionColor = Tags.WHITE;
+                result = Tags.GRAY + "Version checking is disabled";
             }
             case NO_URL -> {
-                versionColor = ChatFormatting.WHITE;
-                result = ChatFormatting.GRAY + "This mod has no update URL";
+                versionColor = Tags.WHITE;
+                result = Tags.GRAY + "This mod has no update URL";
             }
-            default -> result = ChatFormatting.RED + "" + ChatFormatting.BOLD + "▲" + ChatFormatting.RESET + ChatFormatting.RED + " Failed to fetch info";
+            default -> result = Tags.RED + Tags.BOLD + "▲" + Tags.close(Tags.BOLD) + " Failed to fetch info";
         }
 
         var hover = new StringBuilder()
-                .append(ChatFormatting.GRAY).append("Name: ").append(ChatFormatting.WHITE).append(mod.displayName()).append('\n')
-                .append(ChatFormatting.GRAY).append("ID: ").append(ChatFormatting.WHITE).append(mod.id()).append("\n\n")
-                .append(ChatFormatting.GRAY).append("Version: ").append(versionColor).append(mod.version());
+                .append(Tags.GRAY).append("Name: ").append(Tags.WHITE).append(TextUtils.escape(mod.displayName())).append('\n')
+                .append(Tags.GRAY).append("ID: ").append(Tags.WHITE).append(TextUtils.escape(mod.id())).append("\n\n")
+                .append(Tags.GRAY).append("Version: ").append(versionColor).append(TextUtils.escape(mod.version()));
         if (status != VersionStatus.UNSUPPORTED && status != VersionStatus.NO_URL) {
-            hover.append('\n').append(ChatFormatting.GRAY).append("Latest: ").append(ChatFormatting.WHITE).append(latest);
+            hover.append('\n').append(Tags.GRAY).append("Latest: ").append(Tags.WHITE).append(TextUtils.escape(latest));
         }
 
         if (check.homepage() != null) {
-            hover.append('\n').append(ChatFormatting.GRAY).append("Homepage: ").append(ChatFormatting.WHITE).append(check.homepage());
+            hover.append('\n').append(Tags.GRAY).append("Homepage: ").append(Tags.WHITE).append(TextUtils.escape(check.homepage()));
         }
 
         hover.append("\n\n").append(result);
@@ -544,20 +548,18 @@ public class AtlantisCommand {
             AtlantisCommand.appendChanges(hover, check.changes());
         }
 
-        var style = Style.EMPTY.withColor(color);
+        var click = outdated && check.homepage() != null ? check.homepage() : mod.issueTracker();
         if (outdated && check.homepage() != null) {
-            style = style.withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_URL, check.homepage()));
-            hover.append("\n\n").append(ChatFormatting.AQUA).append("Click to open homepage");
+            hover.append("\n\n").append(Tags.AQUA).append("Click to open homepage");
         } else if (mod.issueTracker() != null) {
-            style = style.withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_URL, mod.issueTracker()));
-            hover.append("\n\n").append(ChatFormatting.AQUA).append("Click to open issue tracker");
+            hover.append("\n\n").append(Tags.AQUA).append("Click to open issue tracker");
         }
 
-        style = style.withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.literal(hover.toString())));
-
-        var component = Text.of(mod.displayName()).compile();
-        component.setStyle(style);
-        return component;
+        var shown = TextUtils.asComponent(hover.toString());
+        return TextUtils.asComponent(color + TextUtils.escape(mod.displayName())).withStyle(style -> {
+            var events = style.withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, shown));
+            return click == null ? events : events.withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_URL, click));
+        });
     }
 
     /**
@@ -567,7 +569,7 @@ public class AtlantisCommand {
      * @param changes the changelog of each version, oldest first
      */
     private static void appendChanges(StringBuilder hover, Map<String, String> changes) {
-        hover.append("\n\n").append(ChatFormatting.GRAY).append("Changes:");
+        hover.append("\n\n").append(Tags.GRAY).append("Changes:");
 
         var entries = new ArrayList<>(changes.entrySet());
         var skipped = Math.max(0, entries.size() - AtlantisCommand.MAX_CHANGES);
@@ -578,15 +580,15 @@ public class AtlantisCommand {
                 text = text.substring(0, AtlantisCommand.MAX_CHANGE_LENGTH - 1) + "…";
             }
 
-            hover.append('\n').append(ChatFormatting.WHITE).append(entry.getKey());
+            hover.append('\n').append(Tags.WHITE).append(TextUtils.escape(entry.getKey()));
 
             if (!text.isEmpty()) {
-                hover.append(ChatFormatting.GRAY).append(": ").append(text);
+                hover.append(Tags.GRAY).append(": ").append(TextUtils.escape(text));
             }
         }
 
         if (skipped > 0) {
-            hover.append('\n').append(ChatFormatting.GRAY).append("and ").append(skipped).append(" older");
+            hover.append('\n').append(Tags.GRAY).append("and ").append(skipped).append(" older");
         }
     }
 
@@ -606,7 +608,7 @@ public class AtlantisCommand {
         var atlantisMods = new ArrayList<String>();
         for (var mod : Mods.modLoader().mods()) {
             if (mod.id().equalsIgnoreCase(AtlantisCommand.PIXELMON_ID) || AtlantisCommand.isByWater(mod)) {
-                atlantisMods.add(ChatFormatting.stripFormatting(mod.displayName()));
+                atlantisMods.add(TextUtils.escape(TextUtils.plain(mod.displayName())));
                 AtlantisCommand.ATLANTIS_MODS.add(mod.id());
             }
         }
@@ -677,8 +679,8 @@ public class AtlantisCommand {
      */
     public static void login(ServerPlayer player) {
         if (AtlantisCommand.READY.get()) {
-            if (AtlantisCommand.OUTDATED.get() && Permissions.check(player, AtlantisCommand.UPDATES_PERMISSION, PermissionDefault.GAMEMASTER)) {
-                MessageUtils.send(AtlantisCommand.UPDATE, player);
+            if (!AtlantisCommand.OUTDATED_MODS.isEmpty() && Permissions.check(player, AtlantisCommand.UPDATES_PERMISSION, PermissionDefault.GAMEMASTER)) {
+                MessageUtils.send(AtlantisCommand.listMods(Tags.DARK_RED + "Out of date mods: ", Tags.DARK_RED, AtlantisCommand.OUTDATED_MODS), player);
             }
         }
 
