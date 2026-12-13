@@ -9,6 +9,7 @@ import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.text.TextUtils;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -209,7 +210,8 @@ public final class AonCommenter {
         private final Map<String, Optional<CommentHolder>> comments = new HashMap<>();
 
         /**
-         * Reads the comment of the class and the comments of its declared fields.
+         * Reads the comment of the class and the comments of its fields and of the fields of its superclasses, as Gson
+         * writes them. A field of a subclass hides a field of a superclass with the same name.
          *
          * @param root the comment on the configuration class
          * @param type the configuration class
@@ -217,10 +219,13 @@ public final class AonCommenter {
         private Info(AonComment root, Class<? extends Configuration> type) {
             this.root = new CommentHolder(root);
 
-            for (var field : type.getDeclaredFields()) {
-                var comment = field.getAnnotation(AonComment.class);
-                if (comment != null) {
-                    this.putComment(field.getName(), comment);
+            var seen = new HashSet<String>();
+            for (Class<?> current = type; current != null && current != Object.class; current = current.getSuperclass()) {
+                for (var field : current.getDeclaredFields()) {
+                    var comment = field.getAnnotation(AonComment.class);
+                    if (seen.add(field.getName()) && comment != null) {
+                        this.putComment(field.getName(), comment);
+                    }
                 }
             }
         }

@@ -92,6 +92,18 @@ class AonCommenterTest {
     }
 
     /**
+     * Checks that the comments of fields that a superclass declares are written too.
+     */
+    @Test
+    void writesTheCommentsOfSuperclassFields() {
+        var commented = AonCommenter.comment(this.aon, GSON.toJson(new Derived()), Derived.class);
+
+        assertThat(commented).contains("# The shared name\nname: \"x\"");
+        assertThat(commented).contains("# The level\nlevel: 2");
+        assertThat(AonCommenter.uncomment(this.aon, commented, Derived.class)).isEqualToIgnoringWhitespace(GSON.toJson(new Derived()));
+    }
+
+    /**
      * Checks that commenting and then uncommenting gives JSON equal to the original.
      */
     @Test
@@ -171,6 +183,23 @@ class AonCommenterTest {
         @AonComment("The display name")
         String displayName = "x";
         int maxPlayers = 10;
+    }
+
+    /**
+     * Declares a commented field for its subclasses.
+     */
+    static class Base implements Configuration {
+        @AonComment("The shared name")
+        String name = "x";
+    }
+
+    /**
+     * Adds a commented field to the fields of its superclass.
+     */
+    @AonComment("Derived")
+    static final class Derived extends Base {
+        @AonComment("The level")
+        int level = 2;
     }
 
     /**
