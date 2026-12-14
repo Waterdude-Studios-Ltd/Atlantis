@@ -1625,9 +1625,25 @@ public final class AquaGymsEvents {
   yourself, compare `SpeciesNames.key(name)`.
 - **Store your own types, not the types of the mod.** AquaGyms stores types as its `TypeHelper` enum, and converts
   from `UElementalType.name()`.
-- **Pick defaults for the installed mod.** Config defaults that name items come from the mod that is installed when
-  the default config is written. Use `PokemonItems.pick(pixelmonId, cobblemonId, vanillaId)`, or
-  `PokemonItems.shared(path, vanillaId)` for items that both mods name the same, such as `rare_candy`.
+- **Name Pokémon items with `PokemonItems`.** Never type the ID of a mod item. Each constant knows its ID in
+  Pixelmon, its ID in Cobblemon and a vanilla item that takes its place when the installed mod does not have it, and a
+  unit test of Atlantis checks the IDs against both mods. Use `configurable()` for a config default (it is written
+  with the ID of the mod that is installed then), `stack()` or `item()` for a button, `id()` for an ID in a command or
+  a file, and `isFallback()` when the code must know that the real item is not there, such as before it bans an item:
+
+  ```java
+  private ConfigurableItemStack displayItem = PokemonItems.THUNDER_STONE.configurable();
+
+  Button.builder().item(PokemonItems.EJECT_BUTTON.stack());
+
+  if (!PokemonItems.X_ATTACK.isFallback()) {
+      this.itemBans.add(new ItemBan(PokemonItems.X_ATTACK.id(), ItemBan.Scope.INVENTORY));
+  }
+  ```
+
+  Only for an item that `PokemonItems` does not list, make your own with the same type, in a constant of the Tine:
+  `PokemonItem.of("pixelmon:trade_holder_left", null, "minecraft:spectral_arrow")`. `PokemonItems.namespace()` is for
+  an ID that an owner types without a namespace, such as a held item in a rule.
 
 ### Battles
 
@@ -2140,6 +2156,8 @@ the Tine plugin does. Use `127.0.0.1`, because `localhost` can resolve to IPv6, 
   before its side effect, never with `null` data. A cancel has a default message ([§10](#events-of-the-tine)).
 - [ ] No Pokémon mod classes. Features of one mod are behind `supports(...)`, config defaults suit the installed mod,
   and data stores types of the Tine, not types of the mod ([§11](#11-pokémon-mods)).
+- [ ] No ID of a Pokémon mod item is typed: items come from `PokemonItems`, and `PokemonItem.of(...)` only for an item
+  that it does not list ([§11](#11-pokémon-mods)).
 - [ ] The Tine finds its battles in a map in memory, not by NBT markers ([§11](#battles)).
 - [ ] A battle start runs in phases with one state object: checks first, the fee last, a refund at each later failure,
   and a way out of each wait. The end of a battle has one cleanup path that always runs, and one tested table gives

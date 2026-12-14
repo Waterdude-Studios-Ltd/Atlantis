@@ -343,7 +343,8 @@ rows above `TextHelper.counter` need Atlantis 9.3.3 or later, the others 9.4.0.
 |---|---|
 | `GuiHelper.getWoolForMetadata(metadata)` | `Colors.wool(tag)` |
 | `LevelHelper.getWorldOrOverworld(level)` | `level.getOrOverworld()` on the `ConfigurableLevel` |
-| `ModItems.pick`, `shared`, `namespace`, `isPixelmon` | `PokemonItems`, with the same methods |
+| `ModItems.pick`, `shared` | a constant of `PokemonItems` (9.4.0), such as `PokemonItems.THUNDER_STONE.configurable()`; `PokemonItem.of(pixelmonId, cobblemonId, vanillaId)` only for an item that it does not list |
+| `ModItems.namespace`, `isPixelmon` | `PokemonItems.namespace()`, `isPixelmon()` |
 | `Position` | `LocalPosition`: `new LocalPosition(blockPos, xRot, yRot)`, `LocalPosition.ZERO` |
 | `RandomHelper.getRandomElementFromCollection(collection)` | `RandomUtils.element(collection)` |
 | `RandomHelper.nextInt(bound)` | `RandomUtils.getRandom().nextInt(bound)` |
@@ -506,7 +507,7 @@ Forge `Event` subclasses posted on a private `IEventBus` become Atlantis payload
 | `pokemon.getMoveset()`, `Attack.ppLevel` | `pokemon.moveset().moves()`, `move.ppUps()` / `setPPUps(int)` |
 | `pokemon.getHeldItemAsItemHeld()` | `pokemon.heldItem()` (an `ItemStack`, empty for none) |
 | `SpriteItemHelper.getPhoto(pokemon)` | `pokemon.toItem()` |
-| `PixelmonItems.poke_ball` | `Mods.pokemon().pokeBallItem("poke_ball")` |
+| `PixelmonItems.poke_ball`, and any other item of `PixelmonItems` | `PokemonItems.POKE_BALL.stack()`, the constant of the item; `Mods.pokemon().pokeBallItem(name)` for a ball that data names |
 | `BattleRegistry.getBattle(player)` | `Mods.pokemon().battle(player)` / `isInBattle(player)` |
 | `BattleRegistry.startBattle(...)` | `startPlayerBattle(...)`, `startTrainerBattle(...)`, `startWildBattle(...)` |
 | `BattleRules` + `BattleRuleRegistry.*` | `BattleSettings.builder()...build()` |
