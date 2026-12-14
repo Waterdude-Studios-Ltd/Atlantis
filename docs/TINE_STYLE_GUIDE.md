@@ -1629,21 +1629,24 @@ public final class AquaGymsEvents {
   Pixelmon, its ID in Cobblemon and a vanilla item that takes its place when the installed mod does not have it, and a
   unit test of Atlantis checks the IDs against both mods. Use `configurable()` for a config default (it is written
   with the ID of the mod that is installed then), `stack()` or `item()` for a button, `id()` for an ID in a command or
-  a file, and `isFallback()` when the code must know that the real item is not there, such as before it bans an item:
+  a file, and `isFallback()` when the code must know that the real item is not there, such as before it bans an item.
+  AquaGyms' `EliteFour` and `BattleRulesAG`:
 
   ```java
   private ConfigurableItemStack displayItem = PokemonItems.THUNDER_STONE.configurable();
 
-  Button.builder().item(PokemonItems.EJECT_BUTTON.stack());
-
-  if (!PokemonItems.X_ATTACK.isFallback()) {
-      this.itemBans.add(new ItemBan(PokemonItems.X_ATTACK.id(), ItemBan.Scope.INVENTORY));
+  private void ban(PokemonItem item, ItemBan.Scope scope) {
+      if (!item.isFallback()) {
+          this.itemBans.add(new ItemBan(item.id(), scope));
+      }
   }
   ```
 
+  For a whole group, such as every medicine for a limit on healing items, use `PokemonItems.medicine()`;
+  `pokeBalls()`, `battleItems()`, `gems()`, `zCrystals()`, `berries()` and `badges()` give the other groups.
   Only for an item that `PokemonItems` does not list, make your own with the same type, in a constant of the Tine:
-  `PokemonItem.of("pixelmon:trade_holder_left", null, "minecraft:spectral_arrow")`. `PokemonItems.namespace()` is for
-  an ID that an owner types without a namespace, such as a held item in a rule.
+  `PokemonItem.of("pixelmon:shiny_charm", null, "minecraft:paper")`. `PokemonItems.namespace()` is for an ID that an
+  owner types without a namespace, such as a held item in a rule.
 
 ### Battles
 

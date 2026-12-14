@@ -345,6 +345,7 @@ rows above `TextHelper.counter` need Atlantis 9.3.3 or later, the others 9.4.0.
 | `LevelHelper.getWorldOrOverworld(level)` | `level.getOrOverworld()` on the `ConfigurableLevel` |
 | `ModItems.pick`, `shared` | a constant of `PokemonItems` (9.4.0), such as `PokemonItems.THUNDER_STONE.configurable()`; `PokemonItem.of(pixelmonId, cobblemonId, vanillaId)` only for an item that it does not list |
 | `ModItems.namespace`, `isPixelmon` | `PokemonItems.namespace()`, `isPixelmon()` |
+| the item paths of `PotionRestriction.MEDICINE` | `PokemonItems.medicine()`, the medicine of both mods; `pokeBalls()`, `battleItems()`, `gems()`, `zCrystals()`, `berries()` and `badges()` for the other groups |
 | `Position` | `LocalPosition`: `new LocalPosition(blockPos, xRot, yRot)`, `LocalPosition.ZERO` |
 | `RandomHelper.getRandomElementFromCollection(collection)` | `RandomUtils.element(collection)` |
 | `RandomHelper.nextInt(bound)` | `RandomUtils.getRandom().nextInt(bound)` |
