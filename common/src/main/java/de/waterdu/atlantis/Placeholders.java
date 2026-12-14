@@ -40,6 +40,10 @@ public final class Placeholders {
      * The answer that cancels a chat prompt, such as {@code cancel}.
      */
     public static final Placeholder CANCEL_WORD = Placeholder.of("cancel_word");
+    /**
+     * The name or the UUID of a player, as the sender typed it.
+     */
+    public static final Placeholder PLAYER = Placeholder.of("player");
 
     private Placeholders() {
         ExceptionUtils.throwCannotInstantiateClassException();

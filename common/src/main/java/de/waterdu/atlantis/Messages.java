@@ -28,6 +28,7 @@ public final class Messages implements Configuration {
 
     public String notAPlayer = "<red>Only players can use this command!";
     public String commandFailed = "<red>The command failed. See the log!";
+    public String playerDataUnreadable = "<red>The data of %player% cannot be read. See the log!";
     public String helpHeader = "<gray>Commands of <white>%command%<gray>:";
     public String helpLine = "<white>%command% %usage%";
     public String helpLineWithDescription = "<white>%command% %usage% <gray>- %description%";

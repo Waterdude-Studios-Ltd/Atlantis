@@ -11,7 +11,10 @@ import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
+import de.waterdu.atlantis.Atlantis;
+import de.waterdu.atlantis.Placeholders;
 import de.waterdu.atlantis.file.AtlantisConfigProxy;
+import de.waterdu.atlantis.file.ReadFailureException;
 import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.playerdata.UUIDNameCache;
 import de.waterdu.atlantis.util.java.UUIDUtils;
@@ -147,10 +150,12 @@ public final class CommandArgument<T> {
 
     /**
      * Makes an argument of the player data of a player who can be offline, by name or by UUID, with or without dashes.
-     * It suggests the names
-     * of the online players. The value is a future, because the data can need a read from storage: continue with
-     * {@link TineCommand#later}, which runs on the server thread. The future fails with a {@link CommandFailure} if no
-     * player has the name, or the player has no data.
+     * It suggests the names of the online players. The value is a future, because the data can need a read from
+     * storage: continue with {@link TineCommand#later}, which runs on the server thread. The future fails with a
+     * {@link CommandFailure} if no player has the name, or the player has no data. If the stored data of the player
+     * cannot be read ({@link ReadFailureException}), the future fails with a {@link CommandFailure} with the text
+     * {@code playerDataUnreadable} of Atlantis' lang file, and the command logs nothing more, because the storage
+     * logged the failure.
      *
      * @param name the name of the argument
      * @param config the config proxy of the Tine
@@ -160,11 +165,39 @@ public final class CommandArgument<T> {
      * @return the argument
      */
     public static <D extends Configuration> CommandArgument<CompletableFuture<D>> playerData(String name, AtlantisConfigProxy.Impl config, Class<D> type, Function<String, ?> notFound) {
+        return CommandArgument.playerData(name, config, type, notFound, input -> TextUtils.format(Atlantis.messages().playerDataUnreadable, Placeholders.PLAYER.with(input)));
+    }
+
+    /**
+     * Makes an argument of the player data of a player who can be offline, as
+     * {@link #playerData(String, AtlantisConfigProxy.Impl, Class, Function)} does, with a message of the Tine for a
+     * player whose stored data cannot be read.
+     *
+     * <pre>{@code
+     * static final CommandArgument<CompletableFuture<Player>> PLAYER = CommandArgument.playerData("player", CONFIG, Player.class,
+     *         input -> Messages.negative("playerDoesntExist", Placeholders.PLAYER.with(input)),
+     *         input -> Messages.negative("playerDataUnreadable", Placeholders.PLAYER.with(input)));
+     * }</pre>
+     *
+     * @param name the name of the argument
+     * @param config the config proxy of the Tine
+     * @param type the player data class
+     * @param notFound gives the message when there is no such player or data. It gets the escaped typed text.
+     * @param unreadable gives the message when the stored data of the player cannot be read. It gets the escaped
+     *     typed text.
+     * @param <D> the player data type
+     * @return the argument
+     */
+    public static <D extends Configuration> CommandArgument<CompletableFuture<D>> playerData(String name, AtlantisConfigProxy.Impl config, Class<D> type, Function<String, ?> notFound, Function<String, ?> unreadable) {
         return new CommandArgument<>(name, StringArgumentType.word(), CommandArgument::suggestPlayers, (context, argument) -> {
             var input = StringArgumentType.getString(context, argument);
             var uuid = CommandArgument.uuid(input);
             var future = uuid == null ? CompletableFuture.<D>completedFuture(null) : config.get(type, uuid);
-            return future.thenApply(data -> {
+            return future.handle((data, error) -> {
+                if (error != null) {
+                    throw CommandArgument.readError(error, () -> unreadable.apply(TextUtils.escape(input)));
+                }
+
                 if (data == null) {
                     throw new CompletionException(CommandFailure.of(notFound.apply(TextUtils.escape(input))));
                 }
@@ -297,6 +330,27 @@ public final class CommandArgument<T> {
             }
         }
         return map;
+    }
+
+    /**
+     * Gives the error that a read of player data fails with: a {@link CommandFailure} with the message if the stored
+     * data cannot be read, else the error of the read.
+     *
+     * @param error the error of the read
+     * @param unreadable gives the message for stored data that cannot be read
+     * @return the error, as the future of the argument fails with it
+     */
+    private static CompletionException readError(Throwable error, Supplier<?> unreadable) {
+        var cause = error;
+        while (cause instanceof CompletionException && cause.getCause() != null) {
+            cause = cause.getCause();
+        }
+
+        if (cause instanceof ReadFailureException) {
+            return new CompletionException(CommandFailure.of(unreadable.get()));
+        }
+
+        return error instanceof CompletionException completion ? completion : new CompletionException(error);
     }
 
     /**
