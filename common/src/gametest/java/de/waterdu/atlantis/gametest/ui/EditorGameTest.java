@@ -558,8 +558,32 @@ public final class EditorGameTest {
                 .thenExecute(() -> EditorGameTest.click(player, AtlantisContainerMenuInternal.OUTSIDE_SCREEN_INDEX))
                 .thenWaitUntil(() -> helper.assertTrue(EditorHistory.last(player.getUUID()) == page, "the page is not kept"))
                 .thenWaitUntil(() -> helper.assertTrue(AtlantisUI.currentContainer(player) == null, "the page did not close"))
-                .thenExecute(() -> helper.assertTrue(EditorHistory.reopen(PlayerReference.get(player)), "nothing to reopen"))
+                .thenExecute(() -> helper.assertTrue(EditorHistory.reopen(PlayerReference.get(player)) == page, "nothing to reopen"))
                 .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.page(player) == page, "the kept page did not open"))
+                .thenExecute(() -> helper.assertTrue(EditorHistory.last(player.getUUID()) == null, "the page is still kept"))
+                .thenSucceed();
+    }
+
+    /**
+     * Checks that {@link EditorHistory#reopen} opens the first page above a kept page whose permission the player
+     * lost, and forgets the kept page.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void aKeptPageWithoutThePermissionOpensThePageAboveIt(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        GameTestPlayers.op(player);
+        var values = new Values();
+        var start = SettingsPage.of("Start", null, 1, (settings, fields) -> {});
+        var page = new NumberPage<>("Amount", Binding.<Integer>field(values, "amount", () -> {}), start);
+        page.requires(GATE, PermissionDefault.GAMEMASTER);
+        EditorHistory.remember(PlayerReference.get(player), page);
+        GameTestPlayers.deop(player);
+
+        helper.startSequence()
+                .thenExecute(() -> helper.assertTrue(EditorHistory.reopen(PlayerReference.get(player)) == start, "the page above did not open"))
+                .thenWaitUntil(() -> helper.assertTrue(EditorGameTest.page(player) == start, "the page above is not shown"))
                 .thenExecute(() -> helper.assertTrue(EditorHistory.last(player.getUUID()) == null, "the page is still kept"))
                 .thenSucceed();
     }

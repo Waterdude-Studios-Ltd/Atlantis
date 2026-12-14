@@ -315,12 +315,24 @@ public abstract class EditorPage implements Page {
             player.send(Atlantis.messages().noPermissionToChange);
         }
 
-        var target = this.parent;
+        AtlantisUI.open(player, EditorPage.firstAllowed(this.parent, player));
+    }
+
+    /**
+     * Finds the first page, from a page up through its parents, that a player may see: the page itself if it is not
+     * an editor page or the player passes its gates, else the first parent that is.
+     *
+     * @param page the page to start at, or {@code null}
+     * @param player the player
+     * @return the page, or {@code null} if the player may see none of them
+     */
+    static @Nullable Page firstAllowed(@Nullable Page page, PlayerReference player) {
+        var target = page;
         while (target instanceof EditorPage editor && !editor.isAllowed(player)) {
             target = editor.parent();
         }
 
-        AtlantisUI.open(player, target);
+        return target;
     }
 
     /**

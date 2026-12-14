@@ -5,6 +5,7 @@ import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.trident.TineContext;
 import de.waterdu.atlantis.ui.api.AtlantisUI;
+import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import net.minecraft.world.InteractionResult;
@@ -22,10 +23,12 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * Keeps the last editor page of each player, so that an admin can leave the editor and return to the same page. A
  * click outside the screen of an {@link EditorPage} keeps the page and closes it. The command that opens the editor
- * then opens the kept page again, and the page checks its permission gates again.
+ * then calls {@link #reopen}, which opens the kept page if the player still passes its permission gates, else the
+ * first page above it that the player may still see. If nothing opens, the command opens the first page of the
+ * editor.
  *
  * <pre>{@code
- * if (!EditorHistory.reopen(PlayerReference.get(player))) {
+ * if (EditorHistory.reopen(PlayerReference.get(player)) == null) {
  *     AtlantisUI.open(player, new StartEditor());
  * }
  * }</pre>
@@ -62,19 +65,22 @@ public final class EditorHistory {
     }
 
     /**
-     * Opens the kept page of a player and forgets it.
+     * Opens the kept page of a player again, if the player still passes its permission gates and those of the pages
+     * above it. Otherwise, it opens the first page above the kept page that the player may still see, with the same
+     * check as at each change (see {@link EditorPage#allowsChange}). The kept page is forgotten in each case. If no
+     * page is kept, or the player may see no page above it, nothing opens: then open the first page of the editor.
      *
      * @param player the player
-     * @return {@code true} if a page was kept and opens
+     * @return the page that opens, or {@code null} if nothing opens
      */
-    public static boolean reopen(PlayerReference player) {
-        var page = LAST.remove(player.uuid());
+    public static @Nullable Page reopen(PlayerReference player) {
+        var page = EditorPage.firstAllowed(LAST.remove(player.uuid()), player);
         if (page == null) {
-            return false;
+            return null;
         }
 
         AtlantisUI.open(player, page);
-        return true;
+        return page;
     }
 
     /**
