@@ -9,6 +9,7 @@ import de.waterdu.atlantis.ui.api.ButtonCollector;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.ui.api.PageOptions;
 import de.waterdu.atlantis.util.entity.PlayerReference;
+import de.waterdu.atlantis.util.item.PokemonItems;
 import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
@@ -46,6 +47,18 @@ class TineTestingPokemonTest {
     @AfterEach
     void reset() {
         Mods.resetForTesting();
+    }
+
+    /**
+     * Checks that the named Pokémon items give their fallbacks in the unit test of a Tine, where no Pokémon mod is
+     * installed.
+     */
+    @Test
+    void pokemonItemsGiveTheirFallbacks() {
+        assertThat(PokemonItems.THUNDER_STONE.isFallback()).isTrue();
+        assertThat(PokemonItems.THUNDER_STONE.id()).isEqualTo("minecraft:lightning_rod");
+        assertThat(PokemonItems.THUNDER_STONE.item()).isEqualTo(Items.LIGHTNING_ROD);
+        assertThat(PokemonItems.REVIVE.configurable().newStack().getItem()).isEqualTo(Items.TOTEM_OF_UNDYING);
     }
 
     /**
