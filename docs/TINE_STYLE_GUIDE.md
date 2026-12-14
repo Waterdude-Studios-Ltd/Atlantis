@@ -1187,8 +1187,17 @@ kit are. Pages and messages for players use lang text (see [§7](#7-text)).
   - A page without a gate is open to every player who can open it. Make such a page only when it is meant to be
     open to all.
 - **The last page.** A click outside the screen keeps an editor page in `EditorHistory` and closes it. The command
-  that opens the editor calls `EditorHistory.reopen(player)` first. Override `keptMessage()` in the first page to
-  name the command. Atlantis forgets the page at logout, at a reload of the configs of the Tine, and at teardown.
+  that opens the editor calls `EditorHistory.reopen(player)` first. It opens the kept page if the player still passes
+  its gates, else the first page above it that the player may still see, and forgets the kept page. It gives the page
+  that opens, or `null` when nothing opens: then the command opens the first page of the editor. Do not check the
+  gates yourself.
+  ```java
+  if (EditorHistory.reopen(PlayerReference.get(player)) == null) {
+      AtlantisUI.open(player, new StartUI());
+  }
+  ```
+  Override `keptMessage()` in the first page to name the command. Atlantis forgets the page at logout, at a reload of
+  the configs of the Tine, and at teardown.
   At a reload, the chat prompts of editor pages of the Tine end too, so an answer never writes to the old object.
 - **Feedback.** Each change shows on the page at once. When a kit page refuses a change, it tells the player why in
   one red line. Do the same in your own buttons: refuse with one line, not with no reaction.
@@ -1227,6 +1236,7 @@ defaults:
 | the lore and the armed name of `ConfirmedButtons.confirmed(builder, action)` and `shiftConfirmed(builder, action)` | `clickTwiceToConfirm`, `clickAgainToConfirm`, `shiftClickToConfirm` |
 | the names of `EditorButtons.previousPage`, `nextPage` and `back`, also through `pageButtons(buttons, pages, navigation)` | `previousPage`, `nextPage`, `goBack` |
 | the default replies of a `TineCommand` | `notAPlayer`, `commandFailed`, `helpHeader`, `helpLine`, `helpLineWithDescription`, `aboutVersion`, `aboutAuthors`, `unknownVersion` |
+| the reply of `CommandArgument.playerData(...)` without `unreadable`, for a player whose data cannot be read | `playerDataUnreadable` (with `%player%`) |
 | the prefix of Atlantis, its error after a failed page task, its messages about Water, and the texts of runtime levels | `prefix`, `error`, `poweredBy`, `waterJoined` and the keys after them, `waitToEnterLevel`, `levelRemoved` |
 
 Pass the text of the Tine when the text must look like the other texts of the Tine, such as its prefix and colors, or
@@ -1478,7 +1488,7 @@ in the callback (see [Loading and reloading](#loading-and-reloading)).
 |---|---|
 | `integer(name, min, max)`, `bool(name)`, `word(name)`, `text(name)` | the Brigadier types. `text` takes the rest of the input. |
 | `player(name, notFound)` | an online player, by name |
-| `playerData(name, CONFIG, Player.class, notFound)` | a future of the player data of a player who can be offline, by name or UUID (with or without dashes). Continue with `later`. |
+| `playerData(name, CONFIG, Player.class, notFound)`, `playerData(name, CONFIG, Player.class, notFound, unreadable)` | a future of the player data of a player who can be offline, by name or UUID (with or without dashes). Continue with `later`. When the stored data of the player cannot be read (`ReadFailureException`), the future fails with `unreadable`, or else with `playerDataUnreadable` of Atlantis' lang file; the storage logged the failure, so the command logs nothing more. Do not wrap the argument to catch it. |
 | `named(name, values, notFound)`, `named(name, values, nameOf, notFound)` | one of a list of named values, such as gyms or difficulties. The sender types the key as plain text, without case, with `_` for spaces. |
 
 - **Throw `CommandFailure.of(message)` to stop a handler** with a lang message. Do not nest `if` blocks for each

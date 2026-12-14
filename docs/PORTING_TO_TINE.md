@@ -204,7 +204,7 @@ Legacy mods have admin editors with one hand-written page for each kind of field
 | a delete button on a plain or a shift click | `ConfirmedButtons.confirmed(...)` or `shiftConfirmed(...)` |
 | a config of page class, slot and node (`PermGates`), checked when the page opens | `this.requires(node, fallback)` in the constructor of the first page, `field.requires(node, fallback)` for a part; the kit checks them again at each click, prompt answer and `ListPage.add` |
 | an action that ends later, after a lookup or a wait, and changes data without a check | `if (page.allowsChange(player)) { ... }` before the change |
-| a static map of the last page (`LastEditorUI`) | `EditorHistory.reopen(player)` |
+| a static map of the last page (`LastEditorUI`) | `EditorHistory.reopen(player)`: it opens the kept page while the player passes its gates, else the first page above it that the player may see, and gives `null` when nothing opens, so the command opens the first page |
 | a settings page with `i++` slots over two pages | one `SettingsPage` with one `fields.x(...)` line for each setting |
 | a small page of settings that has no class of its own | `SettingsPage.of(title, parent, rows, (page, fields) -> ...)` |
 | a slot value `-1` that hides a button, which the slot picker cannot set | `fields.slot(...).configure(page -> page.none(-1))` |
