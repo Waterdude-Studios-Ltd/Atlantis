@@ -8,6 +8,7 @@ import de.waterdu.atlantis.util.item.BlockUtils;
 import de.waterdu.atlantis.util.item.ConfigurableItemStack;
 import de.waterdu.atlantis.util.item.ItemBuilder;
 import de.waterdu.atlantis.util.item.ItemUtils;
+import de.waterdu.atlantis.util.item.PokemonItems;
 import de.waterdu.atlantis.util.java.collection.Pair;
 import de.waterdu.atlantis.util.level.ConfigurableLevel;
 import de.waterdu.atlantis.util.level.LevelPosition;
@@ -73,6 +74,26 @@ public final class ItemUtilsGameTest {
         helper.assertTrue(ItemUtils.item("minecraft:air") == null, "air is not absent by default");
         helper.assertTrue(ItemUtils.item("minecraft:air", false) == Items.AIR, "air not found with airIsNull=false");
         helper.assertValueEqual(ItemUtils.id(Items.DIAMOND), "minecraft:diamond", "item id");
+        helper.succeed();
+    }
+
+    /**
+     * Checks that every item of {@link PokemonItems} gives its fallback on a server without a Pokémon mod, as an item,
+     * a stack and a configurable stack.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void pokemonItemsGiveTheirFallbacksWithoutAPokemonMod(GameTestHelper helper) {
+        for (var item : PokemonItems.all()) {
+            var fallback = ItemUtils.item(item.fallback());
+            helper.assertTrue(fallback != null, "fallback not registered: " + item);
+            helper.assertTrue(item.isFallback(), "not the fallback: " + item);
+            helper.assertTrue(item.item() == fallback, "item is not the fallback: " + item);
+            helper.assertTrue(item.stack().is(fallback), "stack is not the fallback: " + item);
+            helper.assertTrue(item.configurable().stack().is(fallback), "configurable stack is not the fallback: " + item);
+        }
+
         helper.succeed();
     }
 

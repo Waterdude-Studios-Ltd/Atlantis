@@ -7,6 +7,7 @@ import de.waterdu.atlantis.ui.api.Navigation;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.item.ConfigurableItemStack;
+import de.waterdu.atlantis.util.item.PokemonItems;
 import de.waterdu.atlantis.util.text.Tags;
 import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -16,6 +17,7 @@ import net.minecraft.world.level.block.Blocks;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 
@@ -25,8 +27,9 @@ import java.util.Locale;
  * item and saves.
  *
  * <p>Every chest row holds items. The action row below the chest holds the current item, "Use the Item in Your Hand",
- * "Search by Name" and "Clear the Search", from the left, and the navigation bar the page buttons and "Go Back"
- * ({@link Navigation}).
+ * "Search by Name", "Clear the Search" and, with a Pokémon mod, "Show Pokémon Items", from the left, and the navigation
+ * bar the page buttons and "Go Back" ({@link Navigation}). "Show Pokémon Items" lists only the items of
+ * {@link PokemonItems} that the installed mod has.
  *
  * <pre>{@code
  * AtlantisUI.open(player, new ItemPage("Warp Button", settings.field("warpButtonItem"), this));
@@ -36,6 +39,7 @@ public final class ItemPage extends EditorPage {
 
     private final Binding<ConfigurableItemStack> binding;
     private String filter = "";
+    private boolean pokemonOnly = false;
 
     /**
      * Creates an item page.
@@ -129,6 +133,19 @@ public final class ItemPage extends EditorPage {
                     })
             );
         }
+
+        if (PokemonItems.all().stream().anyMatch(item -> !item.isFallback())) {
+            buttons.collect(Button.builder()
+                    .name(Tags.YELLOW + (this.pokemonOnly ? "Show All Items" : "Show Pokémon Items"))
+                    .item(PokemonItems.POKE_BALL.stack())
+                    .index(navigation.action(4))
+                    .sync()
+                    .onClick(click -> {
+                        this.pokemonOnly = !this.pokemonOnly;
+                        this.refresh(click.player());
+                    })
+            );
+        }
     }
 
     /**
@@ -155,13 +172,21 @@ public final class ItemPage extends EditorPage {
     }
 
     /**
-     * Gets the items of the registry that match the search, without air.
+     * Gets the items that match the search, without air: the items of the registry, or only the items of
+     * {@link PokemonItems} that an installed mod has.
      *
      * @return the items
      */
     private List<Item> items() {
+        var candidates = new LinkedHashSet<Item>();
+        if (this.pokemonOnly) {
+            PokemonItems.all().stream().filter(item -> !item.isFallback()).forEach(item -> candidates.add(item.item()));
+        } else {
+            BuiltInRegistries.ITEM.forEach(candidates::add);
+        }
+
         var items = new ArrayList<Item>();
-        for (var item : BuiltInRegistries.ITEM) {
+        for (var item : candidates) {
             if (item != Items.AIR && ItemPage.matches(BuiltInRegistries.ITEM.getKey(item).toString(), item.getDescription().getString(), this.filter)) {
                 items.add(item);
             }

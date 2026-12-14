@@ -5,8 +5,7 @@ import de.waterdu.atlantis.mod.proxy.delegate.PokemonFeature;
 import de.waterdu.atlantis.mod.wrapper.pokemon.pokemon.UPokemon;
 import de.waterdu.atlantis.mod.wrapper.pokemon.storage.UParty;
 import de.waterdu.atlantis.util.entity.PlayerReference;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
+import de.waterdu.atlantis.util.item.PokemonItems;
 
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
@@ -30,8 +29,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *     <li>A party and a PC for each player, which are empty until the test fills them with
  *     {@link #party(PlayerReference, UPokemon[])} and {@link #pc(PlayerReference, UPokemon[])}. They change as on a
  *     server: {@code give}, {@code add}, {@code set}, {@code swap}, {@code remove} and {@code find} work.</li>
- *     <li>A Poké Ball item: {@code pokeBallItem(name)} gives a snowball for each name, because the tests have no item of
- *     a Pokémon mod.</li>
+ *     <li>A Poké Ball item: {@code pokeBallItem(name)} gives a stack of {@link PokemonItems#POKE_BALL} for each name. The
+ *     tests have no item of a Pokémon mod, so it is the fallback, a snowball.</li>
  * </ul>
  *
  * The mod has no Pokémon of its own: the test gives its own {@link UPokemon} objects, such as mocks. The other methods
@@ -207,7 +206,7 @@ public final class TestPokemon {
             case "battleGimmicks" -> new ArrayList<>(this.battleGimmicks);
             case "party" -> this.partyOf(((PlayerReference) args[0]).uuid());
             case "pc" -> this.pcOf(((PlayerReference) args[0]).uuid());
-            case "pokeBallItem" -> new ItemStack(Items.SNOWBALL);
+            case "pokeBallItem" -> PokemonItems.POKE_BALL.stack();
             default -> {
                 if (method.isDefault()) {
                     yield InvocationHandler.invokeDefault(proxy, method, args);
