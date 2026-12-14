@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Modifier;
 import java.util.HashSet;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -71,6 +72,8 @@ class PokemonItemsTest {
         assertThat(PokemonItems.FEATHER_BALL.item()).isEqualTo(Items.SNOWBALL);
         assertThat(PokemonItems.Z_RING.id()).isEqualTo("minecraft:paper");
         assertThat(PokemonItems.Z_RING.isFallback()).isTrue();
+        assertThat(PokemonItems.LEEK.id()).isEqualTo("cobblemon:medicinal_leek");
+        assertThat(PokemonItems.SHALOUR_SABLE.id()).isEqualTo("minecraft:milk_bucket");
     }
 
     /**
@@ -173,6 +176,29 @@ class PokemonItemsTest {
         assertThat(PokemonItems.all()).hasSize(constants.size()).doesNotHaveDuplicates();
         assertThat(new HashSet<>(PokemonItems.all())).isEqualTo(constants);
         assertThat(PokemonItems.all().getFirst()).isEqualTo(PokemonItems.ANCIENT_AZURE_BALL);
+    }
+
+    /**
+     * Checks that each group holds its own items, in the order of {@code all()}, and no item of another group.
+     */
+    @Test
+    void eachGroupHoldsItsItemsInTheOrderOfTheSource() {
+        var groups = List.of(PokemonItems.pokeBalls(), PokemonItems.medicine(), PokemonItems.battleItems(), PokemonItems.gems(),
+                PokemonItems.zCrystals(), PokemonItems.berries(), PokemonItems.badges());
+        var seen = new HashSet<PokemonItem>();
+        for (var group : groups) {
+            var inOrder = PokemonItems.all().stream().filter(group::contains).toList();
+
+            assertThat(group).isEqualTo(inOrder);
+            assertThat(group).allMatch(seen::add);
+        }
+
+        assertThat(groups).extracting(List::size).containsExactly(50, 47, 8, 18, 35, 47, 84);
+        assertThat(PokemonItems.medicine()).contains(PokemonItems.POTION, PokemonItems.FRESH_WATER, PokemonItems.REMEDY, PokemonItems.SACRED_ASH)
+                .doesNotContain(PokemonItems.RARE_CANDY, PokemonItems.LEEK, PokemonItems.ORAN_BERRY);
+        assertThat(PokemonItems.zCrystals()).contains(PokemonItems.ULTRANECROZIUM_Z).allMatch(item -> item.cobblemon() == null);
+        assertThat(PokemonItems.pokeBalls().getFirst()).isEqualTo(PokemonItems.ANCIENT_AZURE_BALL);
+        assertThatThrownBy(() -> PokemonItems.medicine().add(PokemonItems.RARE_CANDY)).isInstanceOf(UnsupportedOperationException.class);
     }
 
     /**
