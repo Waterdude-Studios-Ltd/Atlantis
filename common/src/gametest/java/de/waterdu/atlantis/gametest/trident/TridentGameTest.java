@@ -241,6 +241,31 @@ public final class TridentGameTest {
     }
 
     /**
+     * Checks that a load of a Tine that was unloaded before is refused with a message that names the lang file when
+     * its lang file adds a text, and that the Tine stays unloaded.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest(batch = "trident_lang_load", timeoutTicks = TridentFixture.TIMEOUT_TICKS)
+    public static void langAddedTextIsRefusedOnLoadAfterUnload(GameTestHelper helper) {
+        var fixture = TridentFixture.create(helper);
+        var sequence = fixture.unloadLeftover(helper.startSequence());
+        fixture.load(sequence, "v1");
+        fixture.unload(sequence);
+        fixture.change(sequence, "load of the added text", () -> {
+            fixture.install("lang");
+            return TineReloader.load(fixture.jar());
+        }, result -> {
+            helper.assertFalse(result.success(), "the load of an added text was not refused: " + result.messages());
+            helper.assertTrue(String.join("\n", result.messages()).contains(LangFile.PATH), "the refusal does not name the lang file: " + result.messages());
+            helper.assertFalse(Trident.isLoaded(TridentFixture.ID), "the fixture Tine is loaded after the refused load");
+            helper.assertValueEqual(LangRegistry.countOwnedBy(TridentFixture.ID), 0, "texts after the refused load");
+        });
+
+        sequence.thenExecute(fixture::deleteJar).thenSucceed();
+    }
+
+    /**
      * Checks the text {@value TridentFixture#GREETING} that the registry serves for the fixture Tine.
      *
      * @param helper the helper of the running test

@@ -296,6 +296,10 @@ public final class TineReloader {
 
             var unloaded = UNLOADED.get(scanned.id());
             var container = unloaded == null ? scanned : TineReloader.rebase(scanned, unloaded.container());
+            if (unloaded != null) {
+                TineReloader.requireSameTexts("load", unloaded.container(), container);
+            }
+
             var change = unloaded == null ? null : TineReloader.prepare(unloaded.container(), container, unloaded.configs());
             return () -> {
                 var log = new Log();
