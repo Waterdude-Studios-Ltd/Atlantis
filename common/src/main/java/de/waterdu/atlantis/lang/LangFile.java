@@ -1,6 +1,7 @@
 package de.waterdu.atlantis.lang;
 
 import com.electronwill.nightconfig.core.CommentedConfig;
+import com.electronwill.nightconfig.core.IncompatibleIntermediaryLevelException;
 import com.electronwill.nightconfig.core.UnmodifiableConfig;
 import com.electronwill.nightconfig.core.io.ParsingException;
 import com.electronwill.nightconfig.core.io.ParsingMode;
@@ -82,8 +83,8 @@ public final class LangFile {
     }
 
     /**
-     * Reads a TOML lang file. A byte order mark at the start and Windows line endings are ignored. A value that is not
-     * a text is skipped and recorded as a problem.
+     * Reads a TOML lang file. A byte order mark at the start and Windows line endings are ignored, also in multi-line
+     * strings. A value that is not a text is skipped and recorded as a problem.
      *
      * @param toml the content of the file
      * @return the lang file
@@ -91,11 +92,11 @@ public final class LangFile {
      */
     public static LangFile parse(String toml) throws ParseException {
         var text = !toml.isEmpty() && toml.charAt(0) == BYTE_ORDER_MARK ? toml.substring(1) : toml;
-        var reader = new PositionReader(text);
+        var reader = new PositionReader(text.replace("\r\n", "\n"));
         var config = CommentedConfig.of(LinkedHashMap::new, TomlFormat.instance());
         try {
             new TomlParser().parse(reader, config, ParsingMode.REPLACE);
-        } catch (ParsingException e) {
+        } catch (ParsingException | IncompatibleIntermediaryLevelException e) {
             throw new ParseException(reader.line(), e);
         }
 
@@ -307,7 +308,7 @@ public final class LangFile {
          * @param line the line of the file at which the error was found, starting at 1
          * @param cause the error of the TOML parser
          */
-        private ParseException(int line, ParsingException cause) {
+        private ParseException(int line, RuntimeException cause) {
             super("Line " + line + ": " + cause.getMessage(), cause);
         }
     }

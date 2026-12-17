@@ -86,7 +86,7 @@ class LangFileTest {
 
         assertThat(file.entries().keySet()).containsExactly("b");
         assertThat(file.problems()).hasSize(2);
-        assertThat(file.problems().get(0)).contains("a");
+        assertThat(file.problems().get(0)).startsWith("Skipped a:");
         assertThat(file.problems().get(1)).contains("g.c");
     }
 
@@ -144,10 +144,13 @@ class LangFileTest {
      */
     @Test
     void byteOrderMarkAndCrlfAreIgnored() throws LangFile.ParseException {
-        var file = LangFile.parse("\uFEFFa = \"x\"\r\n[g]\r\nb = \"y\"\r\n");
+        var file = LangFile.parse("\uFEFFa = \"x\"\r\nm = \"\"\"\r\nx\r\ny\"\"\"\r\nl = '''x\r\ny'''\r\ne = \"x\\r\\ny\"\r\n[g]\r\nb = \"y\"\r\n");
 
-        assertThat(file.entries().keySet()).containsExactly("a", "g.b");
+        assertThat(file.entries().keySet()).containsExactly("a", "m", "l", "e", "g.b");
         assertThat(file.entries().get("a").text()).isEqualTo("x");
+        assertThat(file.entries().get("m").text()).isEqualTo("x\ny");
+        assertThat(file.entries().get("l").text()).isEqualTo("x\ny");
+        assertThat(file.entries().get("e").text()).isEqualTo("x\r\ny");
         assertThat(file.entries().get("g.b").text()).isEqualTo("y");
     }
 
@@ -160,6 +163,17 @@ class LangFileTest {
                 .isInstanceOf(LangFile.ParseException.class)
                 .hasMessageStartingWith("Line 2: ");
         assertThatThrownBy(() -> LangFile.parse("a = \"x\"\r\nb = \"y\"\r\n\r\nc = \"z\" d\r\n"))
+                .isInstanceOf(LangFile.ParseException.class)
+                .hasMessageStartingWith("Line 4: ");
+    }
+
+    /**
+     * Checks that a dotted key through a value that is not a table throws the checked exception, not the unchecked
+     * exception of the TOML parser.
+     */
+    @Test
+    void dottedKeyThroughTextThrowsParseException() {
+        assertThatThrownBy(() -> LangFile.parse("[gym.leader]\nname = \"x\"\n[gym]\nleader.name.first = \"y\"\n"))
                 .isInstanceOf(LangFile.ParseException.class)
                 .hasMessageStartingWith("Line 4: ");
     }
