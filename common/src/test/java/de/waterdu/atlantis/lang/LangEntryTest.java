@@ -43,7 +43,7 @@ class LangEntryTest {
     @Test
     void givesTheRegistryText() {
         var entry = LangEntry.of(MOD, "gym.doesnt_exist", Message.of("default"), PREFIXES);
-        LangRegistry.put(MOD, Map.of("gym.doesnt_exist", Message.of("x")));
+        LangRegistry.putForTesting(MOD, Map.of("gym.doesnt_exist", Message.of("x")));
 
         assertThat(entry.format().get()).isEqualTo("x");
     }
@@ -55,7 +55,7 @@ class LangEntryTest {
     @Test
     void prefixedMethodsPutThePrefixInFront() {
         var entry = LangEntry.of(MOD, "done", Message.of("%name% done."), PREFIXES);
-        LangRegistry.put(MOD, Map.of(
+        LangRegistry.putForTesting(MOD, Map.of(
                 LangFile.PREFIX, Message.of("<%name%> "),
                 LangFile.SUCCESS, Message.of("(%name%) "),
                 LangFile.WARNING, Message.of("{%name%} ")
@@ -72,7 +72,7 @@ class LangEntryTest {
     @Test
     void prefixFallsBackToItsDefault() {
         var entry = LangEntry.of(MOD, "done", Message.of("default"), PREFIXES);
-        LangRegistry.put(MOD, Map.of("done", Message.of("Done.")));
+        LangRegistry.putForTesting(MOD, Map.of("done", Message.of("Done.")));
 
         assertThat(entry.prefixed().get()).isEqualTo("[i] Done.");
         assertThat(entry.success().get()).isEqualTo("[s] Done.");
@@ -102,7 +102,7 @@ class LangEntryTest {
     @Test
     void removeDropsTheOwner() {
         var entry = LangEntry.of(MOD, "a", Message.of("default"), PREFIXES);
-        LangRegistry.put(MOD, Map.of("a", Message.of("x"), "b", Message.of("y")));
+        LangRegistry.putForTesting(MOD, Map.of("a", Message.of("x"), "b", Message.of("y")));
 
         assertThat(LangRegistry.countOwnedBy(MOD)).isEqualTo(2);
         assertThat(LangRegistry.remove(MOD)).isEqualTo(2);
@@ -118,7 +118,7 @@ class LangEntryTest {
     @Test
     void placeholdersComeFromTheDefault() {
         var entry = LangEntry.of(MOD, "a", Message.of("%name% has %count%").withArticle("%size% ").withPlural("%name%s"), PREFIXES);
-        LangRegistry.put(MOD, Map.of("a", Message.of("%other%")));
+        LangRegistry.putForTesting(MOD, Map.of("a", Message.of("%other%")));
 
         assertThat(entry.placeholders()).containsExactly("name", "count", "size");
         assertThat(entry.mod()).isEqualTo(MOD);

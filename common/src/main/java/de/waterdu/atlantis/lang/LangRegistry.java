@@ -31,12 +31,12 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>
  * A load reads the defaults from the lang file of the owner's jar, merges them with the owner file
  * {@code config/<owner>/lang.toml}, and writes the owner file and the defaults record
- * {@code config/<owner>/.lang.defaults.json} again. Loads, reloads, changes and saves run one at a time.
+ * {@code config/<owner>/.lang.defaults.json} again. Loads, reloads, changes and saves run one at a time. Each of them
+ * builds the new state of the owner completely and puts it in one write.
  */
 public final class LangRegistry {
 
-    private static final Map<String, Map<String, Message>> TEXTS = new ConcurrentHashMap<>();
-    private static final Map<String, SequencedMap<String, Message>> DEFAULTS = new ConcurrentHashMap<>();
+    private static final Map<String, Loaded> OWNERS = new ConcurrentHashMap<>();
     private static final Set<String> OLD_FILES_LOGGED = ConcurrentHashMap.newKeySet();
     private static final Type RECORD_TYPE = TypeToken.getParameterized(Map.class, String.class, Message.class).getType();
     private static final Gson GSON = new GsonBuilder()
@@ -54,7 +54,7 @@ public final class LangRegistry {
      * Loads the texts of an owner. Reads the defaults from the lang file of the jar, then reads and merges the owner
      * file, and writes the owner file and the defaults record. If the lang file is not valid TOML, logs an error and
      * does not change the owner. If the owner file is not valid TOML, keeps the texts that the owner had, or uses the
-     * defaults, and does not write a file.
+     * defaults, does not write a file, and refuses {@link #save(String)} until a {@link #reload(String)} reads the file.
      *
      * @param owner the mod or Tine ID
      * @param defaults the content of the lang file of the jar, in UTF-8
@@ -69,8 +69,7 @@ public final class LangRegistry {
         }
 
         file.problems().forEach(problem -> AtlantisLogger.warn("The lang file of {}: {}", owner, problem));
-        DEFAULTS.put(owner, file.entries());
-        apply(owner, file.entries());
+        OWNERS.put(owner, apply(owner, file.entries(), OWNERS.get(owner)));
     }
 
     /**
@@ -81,11 +80,15 @@ public final class LangRegistry {
      *     not valid TOML
      */
     public static synchronized boolean reload(String owner) {
-        var defaults = DEFAULTS.get(owner);
-        if (defaults == null) {
+        var loaded = OWNERS.get(owner);
+        if (loaded == null) {
             return false;
         }
-        return apply(owner, defaults);
+
+        var next = apply(owner, loaded.defaults(), loaded);
+        OWNERS.put(owner, next);
+
+        return !next.readFailed();
     }
 
     /**
@@ -96,8 +99,8 @@ public final class LangRegistry {
      * @return the text, or {@code null} if the owner has no loaded text at the path
      */
     public static @Nullable Message message(String owner, String path) {
-        var texts = TEXTS.get(owner);
-        return texts == null ? null : texts.get(path);
+        var loaded = OWNERS.get(owner);
+        return loaded == null ? null : loaded.texts().get(path);
     }
 
     /**
@@ -108,19 +111,8 @@ public final class LangRegistry {
      *     loaded.
      */
     public static SequencedMap<String, Message> entries(String owner) {
-        var entries = new LinkedHashMap<String, Message>();
-        var defaults = DEFAULTS.get(owner);
-        if (defaults == null) {
-            return entries;
-        }
-
-        var texts = TEXTS.get(owner);
-        for (var entry : defaults.entrySet()) {
-            var text = texts == null ? null : texts.get(entry.getKey());
-            entries.put(entry.getKey(), LangMerge.copy(text == null ? entry.getValue() : text));
-        }
-
-        return entries;
+        var loaded = OWNERS.get(owner);
+        return loaded == null ? new LinkedHashMap<>() : entries(loaded);
     }
 
     /**
@@ -132,34 +124,42 @@ public final class LangRegistry {
      * @throws IllegalArgumentException if the owner is not loaded, or its defaults have no text at the path
      */
     public static synchronized void set(String owner, String path, Message message) {
-        var defaults = DEFAULTS.get(owner);
-        if (defaults == null) {
+        var loaded = OWNERS.get(owner);
+        if (loaded == null) {
             throw new IllegalArgumentException("The texts of " + owner + " are not loaded.");
         }
 
-        if (!defaults.containsKey(path)) {
+        if (!loaded.defaults().containsKey(path)) {
             throw new IllegalArgumentException(owner + " has no text " + path + ".");
         }
 
-        var texts = new HashMap<>(TEXTS.getOrDefault(owner, Map.of()));
+        var texts = new HashMap<>(loaded.texts());
         texts.put(path, LangMerge.copy(message));
-        put(owner, texts);
+        OWNERS.put(owner, new Loaded(loaded.defaults(), Map.copyOf(texts), loaded.readFailed()));
     }
 
     /**
-     * Writes the owner file and the defaults record of an owner from its current texts.
+     * Writes the owner file and the defaults record of an owner from its current texts. Does not write if the last
+     * read of the owner file failed, so that the broken file is not lost.
      *
      * @param owner the mod or Tine ID
-     * @return {@code true} if both files were written, {@code false} if the owner is not loaded or a write failed
+     * @return {@code true} if both files were written, {@code false} if the owner is not loaded, the last read of its
+     *     owner file failed, or a write failed
      */
     public static synchronized boolean save(String owner) {
-        var defaults = DEFAULTS.get(owner);
-        if (defaults == null) {
+        var loaded = OWNERS.get(owner);
+        if (loaded == null) {
             AtlantisLogger.warn("Could not save the lang file of {}: its texts are not loaded.", owner);
             return false;
         }
 
-        var texts = entries(owner);
+        if (loaded.readFailed()) {
+            AtlantisLogger.error("Did not save {}: it could not be read. Fix the file and reload the texts of {} first.", directory(owner).resolve(LangFile.OWNER_FILE), owner);
+            return false;
+        }
+
+        var defaults = loaded.defaults();
+        var texts = entries(loaded);
         var changed = new LinkedHashSet<String>();
         texts.forEach((path, text) -> {
             if (!LangMerge.same(text, defaults.get(path))) {
@@ -171,13 +171,13 @@ public final class LangRegistry {
     }
 
     /**
-     * Sets the texts of an owner. They replace all texts that the owner had.
+     * Sets the texts of an owner without a lang file. The texts are also the defaults of the owner.
      *
      * @param owner the mod or Tine ID
      * @param texts the texts by path. The registry keeps an unmodifiable copy.
      */
-    static void put(String owner, Map<String, Message> texts) {
-        TEXTS.put(owner, Map.copyOf(texts));
+    static void putForTesting(String owner, Map<String, Message> texts) {
+        OWNERS.put(owner, new Loaded(new LinkedHashMap<>(texts), Map.copyOf(texts), false));
     }
 
     /**
@@ -187,7 +187,8 @@ public final class LangRegistry {
      * @return the unmodifiable texts by path, or {@code null} if the owner has none. Do not change the messages.
      */
     static @Nullable Map<String, Message> texts(String owner) {
-        return TEXTS.get(owner);
+        var loaded = OWNERS.get(owner);
+        return loaded == null ? null : loaded.texts();
     }
 
     /**
@@ -197,9 +198,8 @@ public final class LangRegistry {
      * @return the number of texts that were removed
      */
     public static synchronized int remove(String owner) {
-        DEFAULTS.remove(owner);
-        var texts = TEXTS.remove(owner);
-        return texts == null ? 0 : texts.size();
+        var loaded = OWNERS.remove(owner);
+        return loaded == null ? 0 : loaded.texts().size();
     }
 
     /**
@@ -209,28 +209,43 @@ public final class LangRegistry {
      * @return the number of texts, or {@code 0} if the owner has none
      */
     public static int countOwnedBy(String owner) {
-        var texts = TEXTS.get(owner);
-        return texts == null ? 0 : texts.size();
+        var loaded = OWNERS.get(owner);
+        return loaded == null ? 0 : loaded.texts().size();
     }
 
     /**
      * Removes the texts and the defaults of all owners.
      */
     public static synchronized void clearForTesting() {
-        TEXTS.clear();
-        DEFAULTS.clear();
+        OWNERS.clear();
     }
 
     /**
-     * Reads the owner file, merges it with the defaults, writes the owner file and the defaults record, and puts the
-     * merged texts. If the owner file is not valid TOML, keeps the texts that the owner had, or puts the defaults, and
-     * writes nothing.
+     * Gets every text of a state, the three prefixes included. A path that has no text gives its default.
+     *
+     * @param loaded the state of an owner
+     * @return a new map of a copy of each text by path, in the order of the defaults
+     */
+    private static SequencedMap<String, Message> entries(Loaded loaded) {
+        var entries = new LinkedHashMap<String, Message>();
+        for (var entry : loaded.defaults().entrySet()) {
+            var text = loaded.texts().get(entry.getKey());
+            entries.put(entry.getKey(), LangMerge.copy(text == null ? entry.getValue() : text));
+        }
+
+        return entries;
+    }
+
+    /**
+     * Reads the owner file, merges it with the defaults, and writes the owner file and the defaults record. If the
+     * owner file is not valid TOML, keeps the texts of the previous state, or uses the defaults, and writes nothing.
      *
      * @param owner the mod or Tine ID
      * @param defaults the default of each text, in the order of the lang file
-     * @return {@code true} if the owner file was read or did not exist, {@code false} if it could not be read
+     * @param previous the current state of the owner, or {@code null} if the owner is not loaded
+     * @return the new state of the owner
      */
-    private static boolean apply(String owner, SequencedMap<String, Message> defaults) {
+    private static Loaded apply(String owner, SequencedMap<String, Message> defaults, @Nullable Loaded previous) {
         var directory = directory(owner);
         var ownerFile = directory.resolve(LangFile.OWNER_FILE);
         SequencedMap<String, Message> ownerTexts = null;
@@ -241,8 +256,7 @@ public final class LangRegistry {
                 ownerTexts = file.entries();
             } catch (IOException | LangFile.ParseException e) {
                 AtlantisLogger.error("Could not read {}, so the texts of {} did not change: {}", ownerFile, owner, e.getMessage());
-                TEXTS.computeIfAbsent(owner, key -> Map.copyOf(defaults));
-                return false;
+                return new Loaded(defaults, previous == null ? Map.copyOf(defaults) : previous.texts(), true);
             }
         } else {
             logOldFile(owner, directory, ownerFile);
@@ -252,9 +266,8 @@ public final class LangRegistry {
         result.unknown().forEach(path -> AtlantisLogger.info("{}: Removed {}, because {} has no text with that path.", ownerFile, path, owner));
         result.extraPlaceholders().forEach((path, names) -> AtlantisLogger.warn("{}: {} has placeholders that {} does not fill: %{}%", ownerFile, path, owner, String.join("%, %", names)));
         write(owner, result.merged(), defaults, result.changed());
-        put(owner, result.merged());
 
-        return true;
+        return new Loaded(defaults, Map.copyOf(result.merged()), false);
     }
 
     /**
@@ -343,5 +356,15 @@ public final class LangRegistry {
      */
     private static Path directory(String owner) {
         return Mods.modLoader().configDir().resolve(owner);
+    }
+
+    /**
+     * Holds the state of one owner, which the registry replaces whole.
+     *
+     * @param defaults the default of each text, in the order of the lang file
+     * @param texts the current text of each path
+     * @param readFailed {@code true} if the last read of the owner file failed, so that a save must not write it
+     */
+    private record Loaded(SequencedMap<String, Message> defaults, Map<String, Message> texts, boolean readFailed) {
     }
 }

@@ -193,6 +193,53 @@ class LangRegistryTest {
     }
 
     /**
+     * Checks that a save after a failed read of the owner file logs an error and does not write, while a set still
+     * applies, and that a reload of the fixed file lets a save write again.
+     */
+    @Test
+    void saveRefusesUntilABrokenFileIsReadAgain() throws IOException {
+        var broken = "[gym\n";
+        this.write(LangFile.OWNER_FILE, broken);
+        LangRegistry.load(this.owner, bytes(DEFAULTS));
+
+        LangRegistry.set(this.owner, VENUE, Message.of("mine"));
+        try (var log = LogCapture.atlantis()) {
+            assertThat(LangRegistry.save(this.owner)).isFalse();
+            assertThat(messages(log.events(Level.ERROR))).singleElement().asString().contains(LangFile.OWNER_FILE, this.owner);
+        }
+
+        assertThat(this.text(VENUE)).isEqualTo("mine");
+        assertThat(this.read(LangFile.OWNER_FILE)).isEqualTo(broken);
+        assertThat(this.directory.resolve(LangFile.DEFAULTS_RECORD)).doesNotExist();
+
+        this.write(LangFile.OWNER_FILE, "[gym]\ndoesnt_exist = \"x\"\n");
+        assertThat(LangRegistry.reload(this.owner)).isTrue();
+        LangRegistry.set(this.owner, VENUE, Message.of("mine"));
+
+        assertThat(LangRegistry.save(this.owner)).isTrue();
+        assertThat(this.read(LangFile.OWNER_FILE)).contains("doesnt_exist = \"x\"", "no_data = \"mine\"");
+        assertThat(this.directory.resolve(LangFile.DEFAULTS_RECORD)).exists();
+    }
+
+    /**
+     * Checks that a load of new defaults with a broken owner file keeps the old texts and refuses a save, so that old
+     * texts are never written as changes against the new defaults.
+     */
+    @Test
+    void newDefaultsWithABrokenFileRefuseASave() throws IOException {
+        LangRegistry.load(this.owner, bytes(DEFAULTS));
+        var broken = "a = \"x\"\na = \"y\"\n";
+        this.write(LangFile.OWNER_FILE, broken);
+
+        LangRegistry.load(this.owner, bytes(NEW_DEFAULTS));
+
+        assertThat(this.text(GYM)).isEqualTo("%facility% Gym does not exist!");
+        assertThat(LangRegistry.save(this.owner)).isFalse();
+        assertThat(this.read(LangFile.OWNER_FILE)).isEqualTo(broken);
+        assertThat(JsonParser.parseString(this.read(LangFile.DEFAULTS_RECORD)).getAsJsonObject().get(GYM).getAsString()).isEqualTo("%facility% Gym does not exist!");
+    }
+
+    /**
      * Checks that an owner value of the wrong type is dropped with an info line and gets its default, and that the
      * rest of the file applies.
      */
