@@ -1,3 +1,5 @@
+import de.waterdu.atlantis.tine.gradle.lang.registerLangClass
+
 repositories {
     maven("https://libraries.minecraft.net")
     maven("https://plugins.gradle.org/m2/")
@@ -254,6 +256,8 @@ sourceSets.main {
     java.srcDir(generateBuildInfo)
 }
 
+val generateLangClass = registerLangClass(provider { "atlantis" }, provider { "de.waterdu.atlantis" }, provider { "Strings" })
+
 publishAtlantis("atlantis-common", sources = "remapSourcesJar", api = adventureLibraries)
 
 val gametest: SourceSet = sourceSets.create("gametest") {
@@ -310,7 +314,7 @@ artifacts {
     afterEvaluate {
         val mainSourceSet = sourceSets.main.get()
         mainSourceSet.java.sourceDirectories.files.forEach {
-            add(commonJava.name, it) { builtBy(generateBuildInfo) }
+            add(commonJava.name, it) { builtBy(generateBuildInfo, generateLangClass) }
         }
         mainSourceSet.resources.sourceDirectories.files.forEach {
             add(commonResources.name, it)

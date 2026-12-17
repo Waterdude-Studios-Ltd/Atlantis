@@ -1,0 +1,54 @@
+[prefixes]
+prefix = "<black>[<gradient:#3079ff:#1abedc>Atlantis</gradient>]<gray> "
+success = "<black>[<gradient:#3079ff:#1abedc>Atlantis</gradient>]<green> "
+warning = "<black>[<gradient:#3079ff:#1abedc>Atlantis</gradient>]<red> "
+
+[general]
+error = "An error occurred in Atlantis!"
+
+[credits]
+powered_by = "<#73dcff>Powered by Atlantis. <bold>Click for more information!"
+powered_by_with_mods = "<#73dcff>By Water, powered by Atlantis: %mods%. <bold>Click for more information!"
+powered_by_hover = "<#73dcff>Click to visit Atlantis Development!"
+water_joined = "<#73dcff>Water has joined!"
+water_joined_with_mods = "<#73dcff>Water, the developer of %mods%, has joined!"
+
+[format]
+mod_name = "<gradient:#55ffff:#00aaaa>%mod%</gradient>"
+list_separator = ", "
+list_last_separator = " and "
+unknown_version = "unknown"
+
+[command]
+not_a_player = "Only players can use this command!"
+failed = "The command failed. See the log!"
+player_data_unreadable = "The data of %player% cannot be read. See the log!"
+help_header = "<gray>Commands of <white>%command%<gray>:"
+help_line = "<white>%command% %usage%"
+help_line_with_description = "<white>%command% %usage% <gray>- %description%"
+about_version = "<white>%mod% <gray>version <white>%version%<gray>."
+about_authors = "<gray>By <white>%authors%<gray>."
+
+[prompt]
+ask = "Type your answer in chat, or <white>%cancel_word%<gray>:"
+cancelled = "Cancelled."
+reloaded = "The configs were read again, so the prompt ended."
+part_added = "Added the part. Type the next part, or the last part in chat."
+timed_out = "The time to answer ran out!"
+empty = "The answer cannot be empty!"
+not_waiting = "No prompt waits for your answer!"
+
+[button]
+click_twice_to_confirm = "<dark_gray>Click twice to confirm"
+click_again_to_confirm = "<red>Click again to confirm"
+shift_click_to_confirm = "<dark_gray>Shift click to confirm"
+previous_page = "<blue>Previous Page"
+next_page = "<blue>Next Page"
+go_back = "<blue>Go Back"
+
+[editor]
+no_permission_to_change = "You do not have permission to change this!"
+
+[level]
+wait_to_enter = "Please wait a moment before you enter this level!"
+removed = "The level you were in was removed. Join again to continue at the spawn."
