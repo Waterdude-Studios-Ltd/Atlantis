@@ -106,6 +106,33 @@ public class Message {
     }
 
     /**
+     * Gets the text of this message, with its placeholders not filled.
+     *
+     * @return the raw text
+     */
+    public String text() {
+        return this.message.get();
+    }
+
+    /**
+     * Gets the article of this message, with its placeholders not filled.
+     *
+     * @return the raw article, or an empty string if the message has no article
+     */
+    public String article() {
+        return this.article;
+    }
+
+    /**
+     * Gets the plural of this message, with its placeholders not filled.
+     *
+     * @return the raw plural, or an empty string if the message has no plural
+     */
+    public String plural() {
+        return this.plural;
+    }
+
+    /**
      * Gives the text of this message with its placeholders filled.
      *
      * @param withArticle {@code true} to put the article in front

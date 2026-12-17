@@ -102,6 +102,8 @@ dependencies {
         compileOnly("com.mysql:mysql-connector-j:${property("mysql_version")}")
         compileOnly("io.lettuce:lettuce-core:6.2.3.RELEASE")
         compileOnly("com.github.ben-manes.caffeine:caffeine:3.2.4")
+        compileOnly("com.electronwill.night-config:core:3.8.3")
+        compileOnly("com.electronwill.night-config:toml:3.8.3")
         compileOnly("io.github.classgraph:classgraph:4.8.197")
         compileOnly("org.apache.maven:maven-artifact:3.8.5")
         compileOnly("org.ow2.asm:asm-tree:9.6")
@@ -118,6 +120,8 @@ dependencies {
             "com.mysql:mysql-connector-j:${property("mysql_version")}",
             "io.lettuce:lettuce-core:6.2.3.RELEASE",
             "com.github.ben-manes.caffeine:caffeine:3.2.4",
+            "com.electronwill.night-config:core:3.8.3",
+            "com.electronwill.night-config:toml:3.8.3",
             "io.github.classgraph:classgraph:4.8.197",
             "org.apache.maven:maven-artifact:3.8.5",
         ).forEach { testImplementation(it) }

@@ -40,6 +40,8 @@ dependencies {
 
     listOf(
         "com.github.ben-manes.caffeine:caffeine:3.2.4",
+        "com.electronwill.night-config:core:3.8.3",
+        "com.electronwill.night-config:toml:3.8.3",
         "io.github.classgraph:classgraph:4.8.197",
         "com.zaxxer:HikariCP:4.0.3",
         "com.mysql:mysql-connector-j:${property("mysql_version")}",
