@@ -7,6 +7,8 @@ import de.waterdu.atlantis.file.AtlantisConfig;
 import de.waterdu.atlantis.file.AtlantisConfigFinder;
 import de.waterdu.atlantis.file.AtlantisData;
 import de.waterdu.atlantis.file.storage.Storage;
+import de.waterdu.atlantis.lang.LangFile;
+import de.waterdu.atlantis.lang.LangRegistry;
 import de.waterdu.atlantis.level.chunk.AtlantisChunkLoader;
 import de.waterdu.atlantis.level.chunk.AtlantisChunkStorage;
 import de.waterdu.atlantis.level.runtime.RuntimeDimensionTypes;
@@ -87,6 +89,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     default void init(Object event, Consumer<Runnable> enqueue) {
         this.readModResources(PermissionRegistry.MANIFEST).forEach((mod, manifest) -> PermissionRegistry.load(mod, manifest, ModLoaderDelegate.class.getClassLoader()));
         PermissionRegistry.noteRemovedGroups(this.configDir());
+        this.readModResources(LangFile.PATH).forEach(LangRegistry::load);
 
         AtlantisCommand.setup();
 

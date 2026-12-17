@@ -16,6 +16,7 @@ import de.waterdu.atlantis.file.storage.Storage;
 import de.waterdu.atlantis.file.typeadapters.InterfaceTypeAdapter;
 import de.waterdu.atlantis.file.typeadapters.NumberListTypeAdapter;
 import de.waterdu.atlantis.file.typeadapters.ResourceLocationTypeAdapter;
+import de.waterdu.atlantis.lang.LangRegistry;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.meta.ConfigEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.meta.GatherTypeAdaptersEventPayload;
@@ -563,13 +564,15 @@ public final class AtlantisConfig {
      *
      * @param mod the mod ID
      * @param classes the configuration classes to read. If empty, reads every config of the mod, except player data
-     *     that is not force loaded.
+     *     that is not force loaded, and first reads the lang file of the mod with {@link LangRegistry#reload(String)}.
+     *     The result of the lang file read does not change the future.
      * @return a future that completes on the server thread after the reads, as {@link #loaded(String)} does
      */
     public static CompletableFuture<Boolean> reload(String mod, Collection<? extends Class<? extends Configuration>> classes) {
         var instance = AtlantisConfig.of(mod);
         var selected = new ArrayList<Config<?>>();
         if (classes.isEmpty()) {
+            LangRegistry.reload(mod);
             for (var config : instance.configs.values()) {
                 if (!config.isPlayerData() || config.shouldForceLoad()) {
                     selected.add(config);

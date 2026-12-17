@@ -5,6 +5,8 @@ import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.file.FileExtensions;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapped;
+import de.waterdu.atlantis.lang.LangFile;
+import de.waterdu.atlantis.lang.LangRegistry;
 import de.waterdu.atlantis.permission.PermissionRegistry;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
 import de.waterdu.atlantis.util.bootstrap.Entrypoint;
@@ -549,7 +551,8 @@ public final class Trident {
 
     /**
      * Calls the {@link Tine.Barb} method of the main class of each loaded Tine, in load order, as that Tine for
-     * {@link TineOwnership}. It logs an error if a main class cannot be loaded.
+     * {@link TineOwnership}. Before the barb of a Tine, it loads the permission manifest and the lang file of the
+     * Tine. It logs an error if a main class cannot be loaded.
      */
     @Entrypoint
     public static void load() {
@@ -559,6 +562,11 @@ public final class Trident {
             var manifest = tine.source().read(PermissionRegistry.MANIFEST);
             if (manifest != null) {
                 PermissionRegistry.load(tine.id(), manifest, classLoader);
+            }
+
+            var lang = tine.source().snapshot().read(LangFile.PATH);
+            if (lang != null) {
+                LangRegistry.load(tine.id(), lang);
             }
 
             var mainClass = tine.mainClass();

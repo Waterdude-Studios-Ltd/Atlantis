@@ -268,11 +268,12 @@ val gametest: SourceSet = sourceSets.create("gametest") {
 
 val tineFixtureSources = rootProject.file("common/src/gametest/fixtures")
 val tineFixtureResources = layout.buildDirectory.dir("generated/tineFixtures")
-val tineFixtureJars = listOf("v1", "v2", "schema").map { variant ->
+val tineFixtureJars = listOf("v1", "v2", "schema", "lang").map { variant ->
     val taskSuffix = variant.replaceFirstChar { it.uppercase() }
+    val javaVariant = if (variant == "lang") "v1" else variant
     val compileFixture = tasks.register<JavaCompile>("compileTineFixture$taskSuffix") {
         description = "Compiles the $variant variant of the Trident GameTest fixture Tine"
-        source(tineFixtureSources.resolve("$variant/java"))
+        source(tineFixtureSources.resolve("$javaVariant/java"))
         classpath = sourceSets.main.get().compileClasspath + sourceSets.main.get().output
         destinationDirectory = layout.buildDirectory.dir("tineFixtures/classes/$variant")
         options.release = 21

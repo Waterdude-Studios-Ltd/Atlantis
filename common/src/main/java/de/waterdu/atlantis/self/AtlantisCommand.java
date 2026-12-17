@@ -19,6 +19,7 @@ import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionCheck;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionStatus;
 import de.waterdu.atlantis.permission.PermissionDefault;
+import de.waterdu.atlantis.lang.LangRegistry;
 import de.waterdu.atlantis.permission.PermissionRegistry;
 import de.waterdu.atlantis.permission.Permissions;
 import de.waterdu.atlantis.self.decoration.DecorationEditor;
@@ -134,12 +135,13 @@ public class AtlantisCommand {
                 .requires(CommandUtils.requires(PERMISSION + ".reload", PermissionDefault.GAMEMASTER))
                 .executes(context -> {
                     var source = context.getSource();
+                    var langRead = LangRegistry.reload(Atlantis.ID);
                     CompletableFuture.allOf(
                             Atlantis.CONFIG.config(Settings.class).read(),
                             Atlantis.CONFIG.config(Messages.class).read(),
                             Atlantis.CONFIG.config(Decorations.class).read()
                     ).whenCompleteAsync((done, error) -> {
-                        if (error != null) {
+                        if (error != null || !langRead) {
                             MessageUtils.send(AtlantisCommand.prefixed(Tags.RED + "Failed to reload the Atlantis configuration. See the log!"), source);
                             return;
                         }

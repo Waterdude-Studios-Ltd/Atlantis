@@ -1,6 +1,8 @@
 package de.waterdu.atlantis.gametest.trident;
 
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
+import de.waterdu.atlantis.lang.LangFile;
+import de.waterdu.atlantis.lang.LangRegistry;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.trident.TineLeakDetector;
 import de.waterdu.atlantis.trident.TineReloader;
@@ -182,5 +184,71 @@ public final class TridentGameTest {
             helper.assertTrue(PageRegistry.get(key) == null, "the page class is still found after the unload");
             fixture.deleteJar();
         }).thenSucceed();
+    }
+
+    /**
+     * Checks that a load reads the lang file of the fixture Tine, that a reload to v2 gives the new default text when
+     * the agent can redefine classes, and that an unload removes the texts. Without the agent, it checks that the
+     * reload is refused.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest(batch = "trident_lang", timeoutTicks = TridentFixture.TIMEOUT_TICKS)
+    public static void langFollowsTineChanges(GameTestHelper helper) {
+        var fixture = TridentFixture.create(helper);
+        var sequence = fixture.unloadLeftover(helper.startSequence());
+        fixture.load(sequence, "v1").thenExecute(() -> TridentGameTest.assertGreeting(helper, "Hello."));
+        fixture.change(sequence, "reload to v2", () -> {
+            fixture.install("v2");
+            return TineReloader.reload(TridentFixture.ID, false);
+        }, result -> {
+            if (TridentInstrumentation.capabilities().canRedefine()) {
+                helper.assertTrue(result.success(), "the reload failed: " + result.messages());
+                TridentGameTest.assertGreeting(helper, "Hello again.");
+            } else {
+                helper.assertFalse(result.success(), "the reload succeeded without the agent: " + result.messages());
+            }
+        });
+
+        fixture.unload(sequence).thenExecute(() -> {
+            helper.assertTrue(LangRegistry.message(TridentFixture.ID, TridentFixture.GREETING) == null, "the text is still served after the unload");
+            helper.assertValueEqual(LangRegistry.countOwnedBy(TridentFixture.ID), 0, "texts after the unload");
+            fixture.deleteJar();
+        }).thenSucceed();
+    }
+
+    /**
+     * Checks that a hotswap to a lang file that adds a text is refused with a message that names the lang file, and
+     * that the old text is still served.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest(batch = "trident_lang_added", timeoutTicks = TridentFixture.TIMEOUT_TICKS)
+    public static void langAddedTextIsRefused(GameTestHelper helper) {
+        var fixture = TridentFixture.create(helper);
+        var sequence = fixture.unloadLeftover(helper.startSequence());
+        fixture.load(sequence, "v1").thenExecute(() -> TridentGameTest.assertGreeting(helper, "Hello."));
+        fixture.change(sequence, "hotswap to the added text", () -> {
+            fixture.install("lang");
+            return TineReloader.hotswap(TridentFixture.ID);
+        }, result -> {
+            helper.assertFalse(result.success(), "the hotswap of an added text was not refused: " + result.messages());
+            helper.assertTrue(String.join("\n", result.messages()).contains(LangFile.PATH), "the refusal does not name the lang file: " + result.messages());
+            TridentGameTest.assertGreeting(helper, "Hello.");
+        });
+
+        fixture.unload(sequence).thenExecute(fixture::deleteJar).thenSucceed();
+    }
+
+    /**
+     * Checks the text {@value TridentFixture#GREETING} that the registry serves for the fixture Tine.
+     *
+     * @param helper the helper of the running test
+     * @param expected the text that the registry must serve
+     */
+    private static void assertGreeting(GameTestHelper helper, String expected) {
+        var message = LangRegistry.message(TridentFixture.ID, TridentFixture.GREETING);
+        helper.assertTrue(message != null, "the text " + TridentFixture.GREETING + " is not loaded");
+        helper.assertValueEqual(Objects.requireNonNull(message).text(), expected, "text " + TridentFixture.GREETING);
     }
 }
