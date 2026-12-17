@@ -161,6 +161,7 @@ class LangWriterTest {
                 "first\nsecond",
                 "\nstarts and ends with a line break\n",
                 "line\r\nwith CRLF",
+                "lone\rcarriage return",
                 "tab\there",
                 "bell\u0007 and delete\u007F and null\u0000",
                 "♆ Trident 😀",
@@ -187,7 +188,7 @@ class LangWriterTest {
         texts.put("group.with_article", Message.of("a\nb\"").withArticle("an \"\\\n").withPlural("s\u0001"));
         texts.put("top", Message.of("top\n\"\"\""));
 
-        var toml = LangWriter.write("mod", texts, texts, Set.of("group.text_3"));
+        var toml = LangWriter.write("mod", texts, texts, texts.keySet());
         var read = LangFile.parse(toml);
 
         assertThat(read.problems()).isEmpty();
