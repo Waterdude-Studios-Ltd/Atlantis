@@ -121,7 +121,7 @@ public final class LangMerge {
      * @param message the message to copy
      * @return a new message with the same text, article and plural
      */
-    private static Message copy(Message message) {
+    static Message copy(Message message) {
         return Message.empty().update(message);
     }
 

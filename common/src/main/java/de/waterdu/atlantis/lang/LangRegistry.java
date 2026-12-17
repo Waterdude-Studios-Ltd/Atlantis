@@ -1,26 +1,95 @@
 package de.waterdu.atlantis.lang;
 
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonParseException;
+import com.google.gson.JsonParser;
+import com.google.gson.reflect.TypeToken;
+import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.file.Message;
+import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import org.jspecify.annotations.Nullable;
 
+import java.io.IOException;
+import java.lang.reflect.Type;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.SequencedMap;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Holds the loaded texts of each owner, a mod or a Tine, by their paths. Each owner has an immutable map that a write
- * replaces whole, so that a reader on any thread sees one complete set of texts.
+ * Loads and holds the texts of each owner, a mod or a Tine, by their paths. Each owner has an immutable map that a
+ * write replaces whole, so that a reader on any thread sees one complete set of texts.
+ * <p>
+ * A load reads the defaults from the lang file of the owner's jar, merges them with the owner file
+ * {@code config/<owner>/lang.toml}, and writes the owner file and the defaults record
+ * {@code config/<owner>/.lang.defaults.json} again. Loads, reloads, changes and saves run one at a time.
  */
 public final class LangRegistry {
 
     private static final Map<String, Map<String, Message>> TEXTS = new ConcurrentHashMap<>();
+    private static final Map<String, SequencedMap<String, Message>> DEFAULTS = new ConcurrentHashMap<>();
+    private static final Set<String> OLD_FILES_LOGGED = ConcurrentHashMap.newKeySet();
+    private static final Type RECORD_TYPE = TypeToken.getParameterized(Map.class, String.class, Message.class).getType();
+    private static final Gson GSON = new GsonBuilder()
+            .registerTypeAdapter(Message.class, new Message.TypeAdapter())
+            .disableHtmlEscaping()
+            .setPrettyPrinting()
+            .create();
+    private static final String TEMPORARY_SUFFIX = ".tmp";
 
     private LangRegistry() {
         ExceptionUtils.throwCannotInstantiateClassException();
     }
 
     /**
-     * Gets the loaded text of a path.
+     * Loads the texts of an owner. Reads the defaults from the lang file of the jar, then reads and merges the owner
+     * file, and writes the owner file and the defaults record. If the lang file is not valid TOML, logs an error and
+     * does not change the owner. If the owner file is not valid TOML, keeps the texts that the owner had, or uses the
+     * defaults, and does not write a file.
+     *
+     * @param owner the mod or Tine ID
+     * @param defaults the content of the lang file of the jar, in UTF-8
+     */
+    public static synchronized void load(String owner, byte[] defaults) {
+        LangFile file;
+        try {
+            file = LangFile.parse(new String(defaults, StandardCharsets.UTF_8));
+        } catch (LangFile.ParseException e) {
+            AtlantisLogger.error("Could not read the lang file of {}: {}", owner, e.getMessage());
+            return;
+        }
+
+        file.problems().forEach(problem -> AtlantisLogger.warn("The lang file of {}: {}", owner, problem));
+        DEFAULTS.put(owner, file.entries());
+        apply(owner, file.entries());
+    }
+
+    /**
+     * Reads the owner file of an owner again, and merges it with the defaults that the owner has.
+     *
+     * @param owner the mod or Tine ID
+     * @return {@code true} if the owner file was read, {@code false} if the owner is not loaded or the owner file is
+     *     not valid TOML
+     */
+    public static synchronized boolean reload(String owner) {
+        var defaults = DEFAULTS.get(owner);
+        if (defaults == null) {
+            return false;
+        }
+        return apply(owner, defaults);
+    }
+
+    /**
+     * Gets the loaded text of a path. Do not change the message that this method gives.
      *
      * @param owner the mod or Tine ID
      * @param path the path of the text, such as {@code gym.doesnt_exist}
@@ -29,6 +98,76 @@ public final class LangRegistry {
     public static @Nullable Message message(String owner, String path) {
         var texts = TEXTS.get(owner);
         return texts == null ? null : texts.get(path);
+    }
+
+    /**
+     * Gets every text of an owner, the three prefixes included. A path that has no loaded text gives its default.
+     *
+     * @param owner the mod or Tine ID
+     * @return a new map of a copy of each text by path, in the order of the defaults. It is empty if the owner is not
+     *     loaded.
+     */
+    public static SequencedMap<String, Message> entries(String owner) {
+        var entries = new LinkedHashMap<String, Message>();
+        var defaults = DEFAULTS.get(owner);
+        if (defaults == null) {
+            return entries;
+        }
+
+        var texts = TEXTS.get(owner);
+        for (var entry : defaults.entrySet()) {
+            var text = texts == null ? null : texts.get(entry.getKey());
+            entries.put(entry.getKey(), LangMerge.copy(text == null ? entry.getValue() : text));
+        }
+
+        return entries;
+    }
+
+    /**
+     * Changes one text of an owner. The change applies at once, and {@link #save(String)} writes it to the owner file.
+     *
+     * @param owner the mod or Tine ID
+     * @param path the path of the text
+     * @param message the new text. The registry keeps a copy.
+     * @throws IllegalArgumentException if the owner is not loaded, or its defaults have no text at the path
+     */
+    public static synchronized void set(String owner, String path, Message message) {
+        var defaults = DEFAULTS.get(owner);
+        if (defaults == null) {
+            throw new IllegalArgumentException("The texts of " + owner + " are not loaded.");
+        }
+
+        if (!defaults.containsKey(path)) {
+            throw new IllegalArgumentException(owner + " has no text " + path + ".");
+        }
+
+        var texts = new HashMap<>(TEXTS.getOrDefault(owner, Map.of()));
+        texts.put(path, LangMerge.copy(message));
+        put(owner, texts);
+    }
+
+    /**
+     * Writes the owner file and the defaults record of an owner from its current texts.
+     *
+     * @param owner the mod or Tine ID
+     * @return {@code true} if both files were written, {@code false} if the owner is not loaded or a write failed
+     */
+    public static synchronized boolean save(String owner) {
+        var defaults = DEFAULTS.get(owner);
+        if (defaults == null) {
+            AtlantisLogger.warn("Could not save the lang file of {}: its texts are not loaded.", owner);
+            return false;
+        }
+
+        var texts = entries(owner);
+        var changed = new LinkedHashSet<String>();
+        texts.forEach((path, text) -> {
+            if (!LangMerge.same(text, defaults.get(path))) {
+                changed.add(path);
+            }
+        });
+
+        return write(owner, texts, defaults, changed);
     }
 
     /**
@@ -42,12 +181,23 @@ public final class LangRegistry {
     }
 
     /**
-     * Removes the texts of an owner.
+     * Gets the current texts of an owner, so that a caller can read more than one text of the same set.
+     *
+     * @param owner the mod or Tine ID
+     * @return the unmodifiable texts by path, or {@code null} if the owner has none. Do not change the messages.
+     */
+    static @Nullable Map<String, Message> texts(String owner) {
+        return TEXTS.get(owner);
+    }
+
+    /**
+     * Removes the texts and the defaults of an owner.
      *
      * @param owner the mod or Tine ID
      * @return the number of texts that were removed
      */
-    public static int remove(String owner) {
+    public static synchronized int remove(String owner) {
+        DEFAULTS.remove(owner);
         var texts = TEXTS.remove(owner);
         return texts == null ? 0 : texts.size();
     }
@@ -64,9 +214,134 @@ public final class LangRegistry {
     }
 
     /**
-     * Removes the texts of all owners.
+     * Removes the texts and the defaults of all owners.
      */
-    public static void clearForTesting() {
+    public static synchronized void clearForTesting() {
         TEXTS.clear();
+        DEFAULTS.clear();
+    }
+
+    /**
+     * Reads the owner file, merges it with the defaults, writes the owner file and the defaults record, and puts the
+     * merged texts. If the owner file is not valid TOML, keeps the texts that the owner had, or puts the defaults, and
+     * writes nothing.
+     *
+     * @param owner the mod or Tine ID
+     * @param defaults the default of each text, in the order of the lang file
+     * @return {@code true} if the owner file was read or did not exist, {@code false} if it could not be read
+     */
+    private static boolean apply(String owner, SequencedMap<String, Message> defaults) {
+        var directory = directory(owner);
+        var ownerFile = directory.resolve(LangFile.OWNER_FILE);
+        SequencedMap<String, Message> ownerTexts = null;
+        if (Files.exists(ownerFile)) {
+            try {
+                var file = LangFile.parse(Files.readString(ownerFile, StandardCharsets.UTF_8));
+                file.problems().forEach(problem -> AtlantisLogger.info("{}: {}", ownerFile, problem));
+                ownerTexts = file.entries();
+            } catch (IOException | LangFile.ParseException e) {
+                AtlantisLogger.error("Could not read {}, so the texts of {} did not change: {}", ownerFile, owner, e.getMessage());
+                TEXTS.computeIfAbsent(owner, key -> Map.copyOf(defaults));
+                return false;
+            }
+        } else {
+            logOldFile(owner, directory, ownerFile);
+        }
+
+        var result = LangMerge.merge(defaults, ownerTexts, readRecord(directory.resolve(LangFile.DEFAULTS_RECORD)));
+        result.unknown().forEach(path -> AtlantisLogger.info("{}: Removed {}, because {} has no text with that path.", ownerFile, path, owner));
+        result.extraPlaceholders().forEach((path, names) -> AtlantisLogger.warn("{}: {} has placeholders that {} does not fill: %{}%", ownerFile, path, owner, String.join("%, %", names)));
+        write(owner, result.merged(), defaults, result.changed());
+        put(owner, result.merged());
+
+        return true;
+    }
+
+    /**
+     * Logs once for each owner that the old owner file {@code lang.json} is no longer read, if it exists.
+     *
+     * @param owner the mod or Tine ID
+     * @param directory the config directory of the owner
+     * @param ownerFile the new owner file
+     */
+    private static void logOldFile(String owner, Path directory, Path ownerFile) {
+        var oldFile = directory.resolve(LangFile.OLD_OWNER_FILE);
+        if (Files.exists(oldFile) && OLD_FILES_LOGGED.add(owner)) {
+            AtlantisLogger.info("{} is no longer read. The texts of {} are now in {}.", oldFile, owner, ownerFile);
+        }
+    }
+
+    /**
+     * Reads the defaults record. A record that cannot be read is logged as a warning and not used.
+     *
+     * @param record the path of the record
+     * @return the recorded default of each path, or {@code null} if there is no record or it cannot be read
+     */
+    private static @Nullable Map<String, Message> readRecord(Path record) {
+        if (!Files.exists(record)) {
+            return null;
+        }
+
+        try {
+            var json = JsonParser.parseString(Files.readString(record, StandardCharsets.UTF_8));
+            if (!json.isJsonObject()) {
+                throw new JsonParseException("it is not a JSON object");
+            }
+
+            return GSON.fromJson(json, RECORD_TYPE);
+        } catch (IOException | RuntimeException e) {
+            AtlantisLogger.warn("Could not read {}, so only texts that are the same as their default count as not changed: {}", record, e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Writes the owner file and then the defaults record. A failure is logged as an error.
+     *
+     * @param owner the mod or Tine ID
+     * @param texts the text of each path, in the order of the defaults
+     * @param defaults the default of each path
+     * @param changed the paths whose text the owner changed
+     * @return {@code true} if both files were written
+     */
+    private static boolean write(String owner, SequencedMap<String, Message> texts, SequencedMap<String, Message> defaults, Set<String> changed) {
+        var directory = directory(owner);
+        try {
+            Files.createDirectories(directory);
+            writeAtomically(directory.resolve(LangFile.OWNER_FILE), LangWriter.write(owner, texts, defaults, changed));
+            writeAtomically(directory.resolve(LangFile.DEFAULTS_RECORD), GSON.toJson(defaults, RECORD_TYPE));
+            return true;
+        } catch (IOException e) {
+            AtlantisLogger.error("Could not write the lang files of {} to {}", owner, directory, e);
+            return false;
+        }
+    }
+
+    /**
+     * Writes a file through a temporary file next to it, so that the file is never partly written.
+     *
+     * @param target the file to write
+     * @param content the content, written in UTF-8
+     * @throws IOException if the file cannot be written
+     */
+    private static void writeAtomically(Path target, String content) throws IOException {
+        var temporary = target.resolveSibling(target.getFileName() + TEMPORARY_SUFFIX);
+        try {
+            Files.writeString(temporary, content, StandardCharsets.UTF_8);
+            Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException e) {
+            Files.deleteIfExists(temporary);
+            throw e;
+        }
+    }
+
+    /**
+     * Gets the config directory of an owner.
+     *
+     * @param owner the mod or Tine ID
+     * @return the directory, which may not exist
+     */
+    private static Path directory(String owner) {
+        return Mods.modLoader().configDir().resolve(owner);
     }
 }

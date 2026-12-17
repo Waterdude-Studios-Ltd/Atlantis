@@ -6,6 +6,7 @@ import de.waterdu.atlantis.util.text.Text;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Collections;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -156,11 +157,12 @@ public final class LangEntry {
      * @return a new mutable text
      */
     private Text format(boolean withArticle, boolean withPlural, Placeholder.Value... values) {
-        return this.current(this.path, this.defaultMessage).get(withArticle, withPlural, values);
+        return current(LangRegistry.texts(this.mod), this.path, this.defaultMessage).get(withArticle, withPlural, values);
     }
 
     /**
-     * Gives the current text with its placeholders filled, with the current prefix in front.
+     * Gives the current text with its placeholders filled, with the current prefix in front. The prefix and the text
+     * come from the same set of texts of the registry.
      *
      * @param prefixPath the path of the prefix
      * @param defaultPrefix the prefix to use when the registry has none
@@ -170,18 +172,22 @@ public final class LangEntry {
      * @return a new mutable text
      */
     private Text prefixed(String prefixPath, Message defaultPrefix, boolean withArticle, boolean withPlural, Placeholder.Value... values) {
-        return this.current(prefixPath, defaultPrefix).get(false, false).append(this.format(withArticle, withPlural, values));
+        var texts = LangRegistry.texts(this.mod);
+        var prefix = current(texts, prefixPath, defaultPrefix).get(false, false);
+
+        return prefix.append(current(texts, this.path, this.defaultMessage).get(withArticle, withPlural, values));
     }
 
     /**
-     * Gets the loaded text of a path of the mod of this entry.
+     * Gets the text of a path from a set of texts of the registry.
      *
+     * @param texts the texts of the mod of the entry, or {@code null} if the registry has none
      * @param path the path of the text
-     * @param fallback the text to use when the registry has none
+     * @param fallback the text to use when the set has none
      * @return the loaded text, or the fallback
      */
-    private Message current(String path, Message fallback) {
-        var message = LangRegistry.message(this.mod, path);
+    private static Message current(@Nullable Map<String, Message> texts, String path, Message fallback) {
+        var message = texts == null ? null : texts.get(path);
         return message == null ? fallback : message;
     }
 
