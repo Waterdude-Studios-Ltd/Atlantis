@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.tine.gradle
 
+import de.waterdu.atlantis.tine.gradle.lang.registerLangClass
 import de.waterdu.atlantis.tine.gradle.remote.GenerateUpdateJson
 import de.waterdu.atlantis.tine.gradle.remote.UpdateJson
 import de.waterdu.atlantis.tine.gradle.remote.UploadUpdateJson
@@ -60,6 +61,10 @@ import java.util.jar.JarFile
  * Mixin's own hotswap mode, because that mode does not work with Trident's reload. With `jbr = true`, the Gradle run
  * uses a JetBrains Runtime with enhanced class redefinition. `tineReload` compiles the Tine, sends
  * `atlantis trident reload <id>` to the running server over RCON and waits for the result.
+ *
+ * `generateLangClass` writes the lang class of `src/main/resources/META-INF/atlantis/lang.toml`, with the `id` of
+ * `tine.json` as its mod ID. `tine { lang { packageName, className } }` sets its package (by default the group of the
+ * project) and its name (by default `Strings`).
  */
 class TinePlugin : Plugin<Project> {
 
@@ -126,9 +131,28 @@ class TinePlugin : Plugin<Project> {
 
         TineTests.configure(this)
         TineFile.configure(this, tine.tineFile)
+        configureLang(tine.lang)
         configureArtifact(versions, updates)
         configureRuns(loom, versions, hotswap)
         configureUpdates(updates)
+    }
+
+    /**
+     * Registers `generateLangClass` with the `id` of `src/main/resources/tine.json` as the mod ID. The task reads the
+     * ID only when it runs, and fails if the ID is missing and the Tine has a lang file.
+     *
+     * @param lang the settings of the lang class
+     */
+    private fun Project.configureLang(lang: LangExtension) {
+        LangPlugin.applyConventions(this, lang)
+        val id = providers.fileContents(layout.projectDirectory.file("src/main/resources/$TINE_JSON")).asText
+            .map { text -> ((JsonSlurper().parseText(text) as? Map<*, *>)?.get("id") as? String).orEmpty() }
+        lang.modId.set(id)
+        lang.modId.disallowChanges()
+        registerLangClass(lang.modId, lang.packageName, lang.className).configure {
+            modIdSetting.set("an \"id\" in src/main/resources/$TINE_JSON")
+            packageNameSetting.set("tine { lang { packageName = ... } }")
+        }
     }
 
     /**

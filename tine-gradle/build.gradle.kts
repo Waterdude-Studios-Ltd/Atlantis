@@ -48,6 +48,12 @@ gradlePlugin {
             description = "Writes the permission manifest that Atlantis reads to register the permission nodes of a mod."
             implementationClass = "de.waterdu.atlantis.tine.gradle.PermissionsPlugin"
         }
+        create("lang") {
+            id = "de.waterdu.atlantis.lang"
+            displayName = "Atlantis Lang"
+            description = "Writes the class of typed lang entries from the lang file that Atlantis reads for a mod."
+            implementationClass = "de.waterdu.atlantis.tine.gradle.LangPlugin"
+        }
     }
 }
 

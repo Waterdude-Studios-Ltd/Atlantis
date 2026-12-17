@@ -43,6 +43,19 @@ abstract class TineExtension {
      * @param action the action that configures [hotswap]
      */
     fun hotswap(action: Action<in TineHotswapExtension>) = action.execute(hotswap)
+
+    /**
+     * The settings of the lang class. The mod ID is always the `id` of `tine.json`.
+     */
+    @get:Nested
+    abstract val lang: LangExtension
+
+    /**
+     * Configures the package and the name of the lang class.
+     *
+     * @param action the action that configures [lang]
+     */
+    fun lang(action: Action<in LangExtension>) = action.execute(lang)
 }
 
 /**
