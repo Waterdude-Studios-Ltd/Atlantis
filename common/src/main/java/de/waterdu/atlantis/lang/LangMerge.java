@@ -106,7 +106,7 @@ public final class LangMerge {
      * @param message the message
      * @return a new set of the names, in the order that they first occur
      */
-    private static Set<String> placeholders(Message message) {
+    static Set<String> placeholders(Message message) {
         var names = new LinkedHashSet<String>();
         names.addAll(Placeholder.names(message.text()));
         names.addAll(Placeholder.names(message.article()));
