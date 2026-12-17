@@ -89,7 +89,7 @@ object LangSources {
      * @return the texts, groups and prefixes of the file
      * @throws LangSourceException with every error of the file, if the file is not valid TOML or fails a check
      */
-    fun parse(toml: String, fileName: String): LangSource = Parser(fileName).parse(toml)
+    fun parse(toml: String, fileName: String): LangSource = LangSourceParser(fileName).parse(toml)
 
     /**
      * Makes the generated name of a key: each part between underscores, with its first letter in uppercase.
@@ -105,7 +105,7 @@ object LangSources {
  *
  * @param fileName the name of the file, which starts each error and warning
  */
-private class Parser(private val fileName: String) {
+private class LangSourceParser(private val fileName: String) {
 
     private val errors = mutableListOf<String>()
     private val warnings = mutableListOf<String>()
@@ -149,7 +149,7 @@ private class Parser(private val fileName: String) {
      * @throws LangSourceException if the content is not valid TOML
      */
     private fun read(toml: String): UnmodifiableConfig {
-        val reader = PositionReader(toml.removePrefix(BYTE_ORDER_MARK).replace("\r\n", "\n"))
+        val reader = LangSourcePositionReader(toml.removePrefix(BYTE_ORDER_MARK).replace("\r\n", "\n"))
         val config = CommentedConfig.of({ LinkedHashMap<String, Any>() }, TomlFormat.instance())
         try {
             TomlParser().parse(reader, config, ParsingMode.REPLACE)
@@ -169,7 +169,7 @@ private class Parser(private val fileName: String) {
      * @param cause the error of the parser
      * @return the exception to throw
      */
-    private fun syntaxError(reader: PositionReader, cause: RuntimeException): LangSourceException =
+    private fun syntaxError(reader: LangSourcePositionReader, cause: RuntimeException): LangSourceException =
         LangSourceException(listOf("$fileName: line ${reader.line()}: ${cause.message}"))
 
     /**
@@ -284,9 +284,9 @@ private class Parser(private val fileName: String) {
     }
 
     /**
-     * Checks that the generated names of the nodes of one group are unique, differ from the names of the groups that
-     * hold them and from `MOD` and `PREFIXES`. Names are compared without case, so that no two class files differ only
-     * in case.
+     * Checks that the generated names of the nodes of one group are unique, and differ from the names of the groups
+     * that hold them and from `MOD` and `PREFIXES`. Siblings are compared without case, so that no two class files
+     * differ only in case. The other names are compared with case, as Java compares them.
      *
      * @param nodes the nodes of the group
      * @param enclosing the generated names of the groups that hold the nodes, from the top
@@ -295,12 +295,12 @@ private class Parser(private val fileName: String) {
         val seen = mutableMapOf<String, LangNode>()
         for (node in nodes) {
             val name = LangSources.pascal(node.key)
-            val reserved = RESERVED_NAMES.firstOrNull { it.equals(name, ignoreCase = true) }
+            val reserved = RESERVED_NAMES.firstOrNull { it == name }
             val sibling = seen.putIfAbsent(name.lowercase(), node)
             when {
                 reserved != null -> error(node.path, "its name $name is the same as $reserved of the generated class. Change the key.")
                 sibling != null -> error(node.path, "its name $name is the same as the name of ${sibling.path}. Change one of the keys.")
-                enclosing.any { it.equals(name, ignoreCase = true) } -> error(node.path, "its name $name is the same as the name of a group that holds it. Change the key.")
+                name in enclosing -> error(node.path, "its name $name is the same as the name of a group that holds it. Change the key.")
             }
         }
     }
@@ -436,7 +436,7 @@ private class Parser(private val fileName: String) {
  *
  * @param text the text to read
  */
-private class PositionReader(private val text: String) : Reader() {
+private class LangSourcePositionReader(private val text: String) : Reader() {
 
     private var position = 0
 

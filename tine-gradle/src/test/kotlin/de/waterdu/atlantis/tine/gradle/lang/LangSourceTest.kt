@@ -187,7 +187,7 @@ class LangSourceTest {
                 x1 = "a"
                 x_1 = "b"
                 m_o_d = "c"
-                prefixes_ = "d"
+                p_r_e_f_i_x_e_s = "d"
                 [gym]
                 gym = "e"
                 """.trimIndent()
@@ -197,8 +197,61 @@ class LangSourceTest {
         assertEquals(4, errors.size, errors.toString())
         assertTrue(errors.any { it.startsWith("$FILE: x_1:") && it.contains("x1") }, errors.toString())
         assertTrue(errors.any { it.startsWith("$FILE: m_o_d:") && it.contains("MOD") }, errors.toString())
-        assertTrue(errors.any { it.startsWith("$FILE: prefixes_:") && it.contains("PREFIXES") }, errors.toString())
+        assertTrue(errors.any { it.startsWith("$FILE: p_r_e_f_i_x_e_s:") && it.contains("PREFIXES") }, errors.toString())
         assertTrue(errors.any { it.startsWith("$FILE: gym.gym:") }, errors.toString())
+    }
+
+    /**
+     * Checks that sibling groups whose names differ only in case, an entry and a group with the same name, a group
+     * inside a group of the same name deeper down, and a nested `MOD` fail.
+     */
+    @Test
+    fun nameClashFailsForGroupsAndNesting() {
+        val errors = errors(
+            withPrefixes(
+                """
+                x1 = "a"
+                [x_1]
+                b = "b"
+                [ab]
+                c = "c"
+                [a_b]
+                d = "d"
+                [a.b.a]
+                e = "e"
+                [n]
+                m_o_d = "f"
+                """.trimIndent()
+            )
+        )
+
+        assertEquals(4, errors.size, errors.toString())
+        assertTrue(errors.any { it.startsWith("$FILE: x_1:") && it.contains("x1") }, errors.toString())
+        assertTrue(errors.any { it.startsWith("$FILE: a_b:") && it.contains("ab") }, errors.toString())
+        assertTrue(errors.any { it.startsWith("$FILE: a.b.a:") }, errors.toString())
+        assertTrue(errors.any { it.startsWith("$FILE: n.m_o_d:") && it.contains("MOD") }, errors.toString())
+    }
+
+    /**
+     * Checks that names that differ only in case from `MOD`, `PREFIXES` or an enclosing group pass, as Java compares
+     * these names with case.
+     */
+    @Test
+    fun caseVariantsOfNamesPass() {
+        val source = LangSources.parse(
+            withPrefixes(
+                """
+                mod = "a"
+                [menu.prefixes]
+                b = "b"
+                [gym]
+                g_y_m = "c"
+                """.trimIndent()
+            ),
+            FILE,
+        )
+
+        assertEquals(listOf("mod", "menu", "gym"), source.root.map { it.key })
     }
 
     /**
