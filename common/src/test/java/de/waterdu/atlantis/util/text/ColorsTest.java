@@ -1,10 +1,12 @@
 package de.waterdu.atlantis.util.text;
 
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
+import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.level.block.Blocks;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
  * Tests {@link Colors}.
@@ -54,5 +56,20 @@ class ColorsTest {
         assertEquals(Blocks.MAGENTA_WOOL, Colors.wool("<light_purple>"));
         assertEquals(Blocks.LIGHT_GRAY_WOOL, Colors.wool("<gray>"));
         assertEquals(Blocks.WHITE_WOOL, Colors.wool("<#ff5555>"));
+    }
+
+    /**
+     * Checks that a named color has the dye and pane nearest to it, and that any other tag has no dye and a white
+     * pane.
+     */
+    @Test
+    void dyeAndPaneShowTheColor() {
+        assertEquals(DyeColor.MAGENTA, Colors.dye("<LIGHT_PURPLE>"));
+        assertEquals(DyeColor.ORANGE, Colors.dye("<gold>"));
+        assertNull(Colors.dye("<#ff5555>"));
+        assertEquals(Blocks.LIME_STAINED_GLASS_PANE, Colors.pane("<green>"));
+        assertEquals(Blocks.WHITE_STAINED_GLASS_PANE, Colors.pane("<#ff5555>"));
+        assertEquals(Blocks.BROWN_STAINED_GLASS_PANE, Colors.pane(DyeColor.BROWN));
+        assertEquals("Light Blue", Colors.friendlyName(DyeColor.LIGHT_BLUE));
     }
 }

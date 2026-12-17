@@ -8,9 +8,10 @@ import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 
 /**
@@ -26,6 +27,7 @@ public final class TineOwnership {
     private static final String UNOWNED = "";
     private static final Map<String, Set<String>> OWNERS = new ConcurrentHashMap<>();
     private static final ThreadLocal<@Nullable String> CURRENT = new ThreadLocal<>();
+    private static final AtomicLong GENERATION = new AtomicLong();
 
     private TineOwnership() {
         ExceptionUtils.throwCannotInstantiateClassException();
@@ -48,6 +50,8 @@ public final class TineOwnership {
                 return Set.copyOf(updated);
             });
         }
+
+        GENERATION.incrementAndGet();
     }
 
     /**
@@ -67,6 +71,26 @@ public final class TineOwnership {
                 return updated.isEmpty() ? null : Set.copyOf(updated);
             });
         }
+
+        GENERATION.incrementAndGet();
+    }
+
+    /**
+     * Counts the changes to the owners. {@link #register(String, Collection)}, {@link #unregister(String)} and
+     * {@link #clearForTesting()} increase it after they change the owners, so a value that was computed from the
+     * owners is out of date when the count changed after it was read.
+     *
+     * @return the number of changes to the owners so far
+     */
+    static long generation() {
+        return GENERATION.get();
+    }
+
+    /**
+     * @return {@code true} if a Tine owns at least one class
+     */
+    static boolean hasOwners() {
+        return !OWNERS.isEmpty();
     }
 
     /**
@@ -90,6 +114,7 @@ public final class TineOwnership {
     public static void clearForTesting() {
         OWNERS.clear();
         CURRENT.remove();
+        GENERATION.incrementAndGet();
     }
 
     /**
@@ -97,9 +122,9 @@ public final class TineOwnership {
      * outermost class.
      *
      * @param clazz the class
-     * @return the ID of the owning Tine, or an empty optional if no Tine owns the class
+     * @return the ID of the owning Tine, or {@code null} if no Tine owns the class
      */
-    public static Optional<String> ownerOf(Class<?> clazz) {
+    public static @Nullable String ownerOf(Class<?> clazz) {
         return TineOwnership.ownerOf(clazz.getName());
     }
 
@@ -108,11 +133,11 @@ public final class TineOwnership {
      * Tine of their outermost class. A name that more than one Tine has belongs to no Tine.
      *
      * @param className the binary name of the class
-     * @return the ID of the owning Tine, or an empty optional if no Tine or more than one Tine has the class
+     * @return the ID of the owning Tine, or {@code null} if no Tine or more than one Tine has the class
      */
-    public static Optional<String> ownerOf(String className) {
+    public static @Nullable String ownerOf(String className) {
         if (OWNERS.isEmpty()) {
-            return Optional.empty();
+            return null;
         }
 
         var owners = OWNERS.get(className);
@@ -127,16 +152,16 @@ public final class TineOwnership {
             owners = OWNERS.get(name);
         }
 
-        return owners != null && owners.size() == 1 ? Optional.of(owners.iterator().next()) : Optional.empty();
+        return owners != null && owners.size() == 1 ? owners.iterator().next() : null;
     }
 
     /**
      * Finds the Tine that owns the class of the object.
      *
      * @param object the object, such as a listener lambda
-     * @return the ID of the owning Tine, or an empty optional if no Tine owns the class
+     * @return the ID of the owning Tine, or {@code null} if no Tine owns the class
      */
-    public static Optional<String> ownerOfObject(Object object) {
+    public static @Nullable String ownerOfObject(Object object) {
         return TineOwnership.ownerOf(object.getClass());
     }
 
@@ -145,22 +170,24 @@ public final class TineOwnership {
      * comes first, and inside {@link #runUnowned(Supplier)} there is none. Otherwise, this is the Tine that owns the
      * first class on the stack that exactly one Tine owns.
      *
-     * @return the ID of the calling Tine, or an empty optional if no Tine is on the stack
+     * @return the ID of the calling Tine, or {@code null} if no Tine is on the stack
      */
-    public static Optional<String> callerTine() {
+    public static @Nullable String callerTine() {
         var current = CURRENT.get();
         if (current != null) {
-            return current.equals(UNOWNED) ? Optional.empty() : Optional.of(current);
+            return current.equals(UNOWNED) ? null : current;
         }
 
         if (OWNERS.isEmpty()) {
-            return Optional.empty();
+            return null;
         }
 
         return WALKER.walk(frames -> frames
                 .map(frame -> TineOwnership.ownerOf(frame.getDeclaringClass()))
-                .flatMap(Optional::stream)
-                .findFirst());
+                .filter(Objects::nonNull)
+                .findFirst()
+                .orElse(null)
+        );
     }
 
     /**

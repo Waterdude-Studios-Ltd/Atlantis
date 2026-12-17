@@ -5,8 +5,8 @@ import de.waterdu.atlantis.util.entity.PlayerReference;
 import net.kyori.adventure.audience.Audience;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.item.ItemStack;
+import org.jspecify.annotations.Nullable;
 
-import java.util.Optional;
 
 /**
  * Adds player reference, UI, container and Adventure helpers to {@link net.minecraft.world.entity.player.Player}. The
@@ -15,17 +15,10 @@ import java.util.Optional;
 public interface PlayerExt {
 
     /**
-     * @return the reference for this player. null when this is not a server player or the client player.
+     * @return the reference for this player, or {@code null} when this is not a server player or the client player
      */
-    default PlayerReference reference() {
+    default @Nullable PlayerReference reference() {
         return null;
-    }
-
-    /**
-     * @return the reference for this player, or an empty optional when {@link #reference()} is {@code null}
-     */
-    default Optional<PlayerReference> safeReference() {
-        return Optional.ofNullable(this.reference());
     }
 
     /**

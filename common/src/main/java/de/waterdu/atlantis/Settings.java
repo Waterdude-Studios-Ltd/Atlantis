@@ -51,9 +51,6 @@ public class Settings implements Configuration {
     @AonComment({"How many milliseconds a second click must be within on a page to be considered a double click.", "Default: 250"})
     private long doubleClickDelay = 250;
 
-    @AonComment({"Whether to use the error bin instead of renaming and marking files as errored.", "Default: false"})
-    private boolean useErrorBin = false;
-
     @AonComment({"Logging level at which load messages are logged to.", "Options: ERROR, WARN, INFO, DEBUG, NONE", "Default: DEBUG"})
     private AtlantisLogger.Severity logLoadMessages = AtlantisLogger.Severity.DEBUG;
 
@@ -96,7 +93,7 @@ public class Settings implements Configuration {
     @AonComment({"Whether Trident attaches the Atlantis agent with a helper process when it was not given with '-javaagent'.", "The system property 'atlantis.trident.hotswap.attach' overrides this.", "Default: false"})
     private boolean tridentHotswapAttach = false;
 
-    @AonComment({"Whether Trident watches the Tine directory and the dev Tine for changes.", "Options: AUTO, ON, OFF. AUTO watches only when a dev Tine is set with 'atlantis.trident.dev'.", "The system property 'atlantis.trident.watch' overrides this.", "Default: AUTO"})
+    @AonComment({"Whether Trident watches the Tine folders (config/atlantis/trident and mods) and the dev Tine for changes.", "Options: AUTO, ON, OFF. AUTO watches only when a dev Tine is set with 'atlantis.trident.dev'.", "The system property 'atlantis.trident.watch' overrides this.", "Default: AUTO"})
     private TridentWatch tridentWatch = TridentWatch.AUTO;
 
     @AonComment({"What Trident does when the watcher sees a changed Tine.", "Options: HOTSWAP, RELOAD, NOTIFY.", "The system property 'atlantis.trident.watch.action' overrides this.", "Default: HOTSWAP"})
@@ -435,22 +432,6 @@ public class Settings implements Configuration {
      */
     public void setDoubleClickDelay(long doubleClickDelay) {
         this.doubleClickDelay = doubleClickDelay;
-    }
-
-    /**
-     * @return {@code true} if errored files go to the error bin instead of being renamed and marked
-     */
-    public boolean isUseErrorBin() {
-        return this.useErrorBin;
-    }
-
-    /**
-     * Sets if errored files go to the error bin instead of being renamed and marked.
-     *
-     * @param useErrorBin {@code true} to use the error bin
-     */
-    public void setUseErrorBin(boolean useErrorBin) {
-        this.useErrorBin = useErrorBin;
     }
 
     /**

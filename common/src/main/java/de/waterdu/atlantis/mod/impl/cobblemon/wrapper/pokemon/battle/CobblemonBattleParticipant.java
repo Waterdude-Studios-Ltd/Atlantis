@@ -14,6 +14,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 /**
  * Wraps a Cobblemon battle actor.
@@ -68,6 +69,23 @@ public class CobblemonBattleParticipant extends UBattleParticipant<BattleActor> 
     @Override
     public @Nullable ServerPlayer player() {
         return this.dereference() instanceof PlayerBattleActor player ? player.getEntity() : null;
+    }
+
+    /**
+     * Gets the UUID of the actor: the UUID of the player for a player actor, also when the player is no longer in the
+     * player list, else the UUID of the entity, else the UUID of the actor.
+     *
+     * @return the UUID
+     */
+    @Override
+    public UUID uuid() {
+        var actor = this.dereference();
+        if (actor instanceof PlayerBattleActor) {
+            return actor.getUuid();
+        }
+
+        var entity = this.entity();
+        return entity != null ? entity.getUUID() : actor.getUuid();
     }
 
     /**

@@ -443,7 +443,12 @@ public final class OccasionGameTest {
                 .build());
 
         helper.assertValueEqual(ListenerEvent.countAllOwnedBy(tine), 0, "listeners owned by the Tine");
-        TineContext.detach(tine).ifPresent(TineContext::teardown);
+
+        var detached = TineContext.detach(tine);
+        if (detached != null) {
+            detached.teardown();
+        }
+
 
         helper.assertTrue(OccasionManager.getFor(occasion.uuid()) == null, "the occasion of the Tine still runs");
         helper.succeed();

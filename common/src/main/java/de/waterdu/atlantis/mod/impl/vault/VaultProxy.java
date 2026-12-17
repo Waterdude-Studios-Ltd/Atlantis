@@ -150,7 +150,11 @@ public class VaultProxy implements EconomyDelegate<OfflinePlayer> {
                 throw new IllegalStateException("Bridge is not initialized");
             }
 
-            var type = bridge.findClass(VAULT_ECONOMY_CLASSPATH).orElseThrow(() -> new IllegalStateException("Vault's economy API was not found"));
+            var type = bridge.findClass(VAULT_ECONOMY_CLASSPATH);
+            if (type == null) {
+                throw new IllegalStateException("Vault's economy API was not found");
+            }
+
             var registration = Bukkit.getServicesManager().getRegistration(type);
             if (registration == null) {
                 throw new IllegalStateException("No economy plugin is registered with Vault");
@@ -202,9 +206,11 @@ public class VaultProxy implements EconomyDelegate<OfflinePlayer> {
          * @throws IllegalStateException if the field cannot be read
          */
         private BigDecimal amount(Object response) {
-            var amount = this.bridge.<Double>findField(this.responseType(), "amount")
-                    .map(field -> field.get(response))
-                    .orElseThrow(() -> new IllegalStateException("Failed to read the amount of a Vault economy response"));
+            var field = this.bridge.<Double>findField(this.responseType(), "amount");
+            var amount = field == null ? null : field.get(response);
+            if (amount == null) {
+                throw new IllegalStateException("Failed to read the amount of a Vault economy response");
+            }
             return BigDecimal.valueOf(amount);
         }
 
@@ -215,7 +221,11 @@ public class VaultProxy implements EconomyDelegate<OfflinePlayer> {
          * @throws IllegalStateException if the class is not found
          */
         private Class<?> responseType() {
-            return this.bridge.findClass(VAULT_ECONOMY_RESPONSE_CLASSPATH).orElseThrow(() -> new IllegalStateException("Vault's economy response was not found"));
+            var type = this.bridge.findClass(VAULT_ECONOMY_RESPONSE_CLASSPATH);
+            if (type == null) {
+                throw new IllegalStateException("Vault's economy response was not found");
+            }
+            return type;
         }
 
         /**
@@ -231,9 +241,12 @@ public class VaultProxy implements EconomyDelegate<OfflinePlayer> {
          * @throws IllegalStateException if the method is not found, or the call fails or returns {@code null}
          */
         private <T> T invoke(Class<?> type, Object instance, String method, Class<?>[] parameters, Object... arguments) {
-            return this.bridge.<T>findMethod(type, method, parameters)
-                    .map(it -> it.invoke(instance, arguments))
-                    .orElseThrow(() -> new IllegalStateException("Failed to call Vault economy method " + method));
+            var found = this.bridge.<T>findMethod(type, method, parameters);
+            var result = found == null ? null : found.invoke(instance, arguments);
+            if (result == null) {
+                throw new IllegalStateException("Failed to call Vault economy method " + method);
+            }
+            return result;
         }
     }
 }

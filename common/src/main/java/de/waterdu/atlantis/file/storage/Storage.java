@@ -4,11 +4,13 @@ import com.google.gson.Gson;
 import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.file.ClassHolder;
 import de.waterdu.atlantis.file.Config;
+import de.waterdu.atlantis.file.ReadFailureException;
 import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.file.datatypes.PlayerData;
 import de.waterdu.atlantis.util.server.ServerUtils;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
+import org.jspecify.annotations.Nullable;
 
 import java.io.File;
 import java.io.InvalidClassException;
@@ -17,6 +19,7 @@ import java.sql.SQLException;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -170,12 +173,15 @@ public interface Storage {
      * data for the player in the meantime, it keeps that data. Then it runs the login callback of the config. With
      * {@link Config#login(Player)}, a pending eviction of the data is cancelled, and the eviction setting can first
      * remove the data from memory if it has no unsaved changes.
+     * <p>
+     * The read can complete on another thread (database and Redis storages read on a pool thread). The data is put in
+     * memory and the login callback runs on the server thread, for every storage: at once if the read completes there,
+     * else in a later task of the server. If the player disconnected before the read completed, nothing more runs.
      *
      * @param config the config of the player data
      * @param player the player that joins
      * @param <T> the configuration type
      */
-    @SuppressWarnings("unchecked")
     default <T extends Configuration> void onPlayerJoin(Config<T> config, ServerPlayer player) {
         var clazz = config.classes().<T>playerDataClass();
         if (clazz == null) {
@@ -184,25 +190,87 @@ public interface Storage {
 
         config.login(player);
 
-        config.get(player.getUUID()).whenComplete((data, err) -> {
-            if (data == null) {
-                var constructor = config.classes().playerDataConstructor();
-                if (constructor != null) {
-                    try {
-                        var created = (T) constructor.newInstance(player);
-                        var kept = (PlayerData) config.putIfAbsent(created);
-                        config.classes().invokeLoginCallback(config, kept, player);
-                        kept.save();
-                    } catch (InvocationTargetException e) {
-                        AtlantisLogger.error("The ServerPlayer constructor of data " + config.name() + " failed", e.getCause());
-                    } catch (InstantiationException | IllegalAccessException e) {
-                        AtlantisLogger.warn("No valid ServerPlayer constructor for data {}", config.name());
-                    }
-                }
-            } else {
-                config.classes().invokeLoginCallback(config, (PlayerData) data, player);
+        config.get(player.getUUID()).whenComplete((data, err) -> Storage.onServerThread(() -> {
+            if (err != null) {
+                Storage.failJoin(config, player, err);
+                return;
             }
-        });
+
+            Storage.finishJoin(config, player, data);
+        }));
+    }
+
+    /**
+     * Logs that the data of a joining player could not be read. The player gets no new data, so that no default data
+     * replaces the stored data at the next save. A {@link ReadFailureException} gets one line without a stack trace,
+     * because the storage already logged the file or row and its error.
+     *
+     * @param config the config of the player data
+     * @param player the player that joins
+     * @param error the error of the read
+     */
+    private static void failJoin(Config<?> config, ServerPlayer player, Throwable error) {
+        var cause = error instanceof CompletionException && error.getCause() != null ? error.getCause() : error;
+        var message = "Could not read the data of " + config.name() + " for the player " + player.getUUID() + ". The player has none of this data until the next login.";
+        if (cause instanceof ReadFailureException) {
+            AtlantisLogger.error(message);
+            return;
+        }
+
+        AtlantisLogger.error(message, cause);
+    }
+
+    /**
+     * Runs the task on the server thread: at once on the server thread or when no server runs, else as a task of the
+     * server.
+     *
+     * @param task the task
+     */
+    private static void onServerThread(Runnable task) {
+        var server = ServerUtils.server();
+        if (server == null || server.isSameThread()) {
+            task.run();
+        } else {
+            server.execute(task);
+        }
+    }
+
+    /**
+     * Runs the login callback for the data of the joining player, or creates, keeps and saves new data if the player
+     * has none. Does nothing if the player disconnected.
+     *
+     * @param config the config of the player data
+     * @param player the player that joins
+     * @param data the data that the read gave, or {@code null} if there is none
+     * @param <T> the configuration type
+     */
+    @SuppressWarnings("unchecked")
+    private static <T extends Configuration> void finishJoin(Config<T> config, ServerPlayer player, @Nullable T data) {
+        if (player.hasDisconnected()) {
+            AtlantisLogger.debug("The player {} left before the data of {} was read, so its login callback does not run", player.getUUID(), config.name());
+            return;
+        }
+
+        if (data != null) {
+            config.classes().invokeLoginCallback(config, (PlayerData) data, player);
+            return;
+        }
+
+        var constructor = config.classes().playerDataConstructor();
+        if (constructor == null) {
+            return;
+        }
+
+        try {
+            var created = (T) constructor.newInstance(player);
+            var kept = (PlayerData) config.putIfAbsent(created);
+            config.classes().invokeLoginCallback(config, kept, player);
+            kept.save();
+        } catch (InvocationTargetException e) {
+            AtlantisLogger.error("The ServerPlayer constructor of data " + config.name() + " failed", e.getCause());
+        } catch (InstantiationException | IllegalAccessException e) {
+            AtlantisLogger.warn("No valid ServerPlayer constructor for data {}", config.name());
+        }
     }
 
     /**
@@ -222,9 +290,10 @@ public interface Storage {
     }
 
     /**
-     * Checks if a config writes its storage after it reads it, so that the files get new fields and defaults. A
-     * storage that shares its data with other servers returns {@code false}, because the write would replace their
-     * data with this server's defaults.
+     * Checks if a config writes its storage after the read at a server start, so that the files get new fields and
+     * defaults. A storage that writes after a read writes only what changed: {@code Flatfile} does not write a file
+     * that already holds the same bytes. A storage that shares its data with other servers returns {@code false},
+     * because the write would replace their data with this server's copy.
      *
      * @return {@code true} if configs write after a read
      */

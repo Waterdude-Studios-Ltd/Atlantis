@@ -3,16 +3,20 @@ package de.waterdu.atlantis.gametest.file;
 import com.mojang.authlib.GameProfile;
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.file.AtlantisData;
+import de.waterdu.atlantis.file.ReadFailureException;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.gametest.GameTestPlayers;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.playerdata.AtlantisPlayer;
 import de.waterdu.atlantis.playerdata.UUIDNameCache;
 import net.minecraft.Util;
+import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.item.Items;
 
+import java.io.IOException;
 import java.nio.file.Files;
+import java.util.Arrays;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -154,6 +158,56 @@ public final class PlayerDataGameTest {
                 .thenWaitUntil(() -> helper.assertTrue(data.get() != null, "no player data"))
                 .thenExecute(() -> GameTestPlayers.logOut(player))
                 .thenWaitUntil(() -> helper.assertTrue(Files.exists(file), "player data not saved to " + file))
+                .thenSucceed();
+    }
+
+    /**
+     * Checks that a player whose data file does not parse logs in, plays and logs out, and that the file stays byte
+     * for byte as it was, with its name. The player gets no data, and new data that code makes is not saved over the
+     * file.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void aBrokenFileStaysThroughLoginAndLogout(GameTestHelper helper) {
+        var profile = profile();
+        var players = Mods.modLoader().configDir().resolve(Atlantis.ID).resolve("players");
+        var file = players.resolve(profile.getId() + ".json");
+        byte[] bytes;
+        try {
+            Files.createDirectories(players);
+            Files.writeString(file, "{\"uuid\": \"" + profile.getId() + "\", \"name\": [");
+            bytes = Files.readAllBytes(file);
+        } catch (IOException e) {
+            throw new GameTestAssertException("Could not write the broken file: " + e.getMessage());
+        }
+
+        var player = GameTestPlayers.mock(helper, profile);
+        var error = new AtomicReference<Throwable>();
+        AtlantisData.get(player).whenComplete((data, err) -> error.set(err));
+
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(error.get() != null, "the read of the broken file did not fail"))
+                .thenExecute(() -> {
+                    helper.assertTrue(error.get().getCause() instanceof ReadFailureException, "not a read failure: " + error.get());
+                    helper.assertTrue(Atlantis.CONFIG.loadedData(AtlantisPlayer.class, player) == null, "the player has data");
+                    helper.assertTrue(Atlantis.CONFIG.readFailures().containsKey("players/" + profile.getId() + ".json"), "the failure is not recorded");
+                    player.teleportTo(player.getX() + 1, player.getY(), player.getZ());
+                })
+                .thenIdle(10)
+                .thenExecute(() -> GameTestPlayers.logOut(player))
+                .thenExecute(() -> Atlantis.CONFIG.config(AtlantisPlayer.class).flushNow())
+                .thenIdle(20)
+                .thenExecute(() -> {
+                    try {
+                        helper.assertTrue(Arrays.equals(Files.readAllBytes(file), bytes), "the broken file changed");
+                        try (var files = Files.list(players)) {
+                            helper.assertTrue(files.noneMatch(path -> path.getFileName().toString().startsWith(profile.getId() + ".json.")), "the broken file got another name");
+                        }
+                    } catch (IOException e) {
+                        throw new GameTestAssertException("Could not read the broken file: " + e.getMessage());
+                    }
+                })
                 .thenSucceed();
     }
 

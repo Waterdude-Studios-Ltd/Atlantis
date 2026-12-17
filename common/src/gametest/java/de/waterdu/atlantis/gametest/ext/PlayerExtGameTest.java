@@ -30,20 +30,6 @@ public final class PlayerExtGameTest {
     }
 
     /**
-     * Checks that {@code safeReference()} is not {@code null} and holds the value of {@code reference()}.
-     *
-     * @param helper the helper of the running test
-     */
-    @AtlantisGameTest
-    public static void safeReferenceWrapsReference(GameTestHelper helper) {
-        var player = GameTestPlayers.mock(helper);
-
-        helper.assertTrue(player.safeReference() != null, "safeReference() returned null");
-        helper.assertTrue(player.safeReference().orElseThrow() == player.reference(), "safeReference() is not reference()");
-        helper.succeed();
-    }
-
-    /**
      * Checks that {@code getContainerCounter()} returns the value that {@code setContainerCounter} set.
      *
      * @param helper the helper of the running test

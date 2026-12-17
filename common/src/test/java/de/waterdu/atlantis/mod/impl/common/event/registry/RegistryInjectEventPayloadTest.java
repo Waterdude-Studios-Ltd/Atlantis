@@ -89,7 +89,7 @@ class RegistryInjectEventPayloadTest {
         payload.register(declared, dimensionType(256));
         assertThat(payload.contains(declared)).isTrue();
 
-        assertThat(payload.get(Registries.DIMENSION_TYPE, probed)).isPresent();
+        assertThat(payload.get(Registries.DIMENSION_TYPE, probed)).isNotNull();
         assertThat(payload.contains(probed)).isFalse();
         var withoutRegistration = new MappedRegistry<DimensionType>(Registries.DIMENSION_TYPE, Lifecycle.stable());
         withoutRegistration.createRegistrationLookup().getOrThrow(probed);

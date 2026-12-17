@@ -5,7 +5,6 @@ import de.waterdu.atlantis.util.java.interfaces.UniquelyNamed;
 import net.minecraft.server.level.ServerPlayer;
 
 import org.jspecify.annotations.Nullable;
-import java.util.Optional;
 
 /**
  * Marks data that belongs to one player. The UUID of the instance is the UUID of the player.
@@ -13,8 +12,11 @@ import java.util.Optional;
 public interface PlayerData extends NamedData, UniquelyNamed {
 
     /**
-     * Called when the player joins, after the data loads. For new data, called before the first save.
-     * Can run off the server thread, depending on the storage.
+     * Called when the player joins, after the data loads and is in memory. For new data, called before the first
+     * save. It always runs on the server thread, for every storage type. With a storage that reads on another thread,
+     * such as a database, it runs in a later task of the server, so for a moment after {@code LOG_IN} the data of the
+     * player can be missing from memory ({@code CONFIG.loadedData} is {@code null}). Put work that needs the data of a
+     * joining player here, not in a {@code LOG_IN} listener. It does not run if the player left before the data loaded.
      */
     void onLogin(ServerPlayer player);
 
@@ -27,15 +29,7 @@ public interface PlayerData extends NamedData, UniquelyNamed {
     /**
      * @return the player, or {@code null} if the player is not online
      */
-    @Nullable
-    default ServerPlayer entity() {
-        return this.safeEntity().orElse(null);
-    }
-
-    /**
-     * @return the player, or an empty optional if the player is not online
-     */
-    default Optional<ServerPlayer> safeEntity() {
+    default @Nullable ServerPlayer entity() {
         return this.reference().entity();
     }
 

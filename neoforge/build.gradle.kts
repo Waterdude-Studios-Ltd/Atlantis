@@ -20,6 +20,7 @@ java {
 }
 
 publishAtlantis("atlantis-neoforge", jar = "jar", sources = "sourcesJar", api = adventureLibraries)
+offerLoaderJar("jar")
 
 dependencies {
     compileOnly("pixelmon:Pixelmon-${commonMod.mc}-${commonMod.pixelmon}-universal:${commonMod.pixelmon}")
@@ -57,6 +58,22 @@ val gametest: SourceSet = sourceSets.create("gametest") {
     val main = sourceSets.main.get()
     compileClasspath += main.compileClasspath + main.output
     runtimeClasspath += main.runtimeClasspath + main.output
+}
+
+val locator: SourceSet = sourceSets.create("locator") {
+    compileClasspath += sourceSets.main.get().compileClasspath
+}
+
+val locatorJar = tasks.register<Jar>("locatorJar") {
+    description = "Builds the FML locators that the universal jar holds at its root. They are not part of the NeoForge jar."
+    archiveClassifier = "locator"
+    from(locator.output)
+}
+
+offerJar(LOCATOR_JAR, locatorJar.name)
+
+tasks.named("processResources") {
+    mustRunAfter(tasks.matching { it.name == "kspLocatorKotlin" })
 }
 
 neoForge {

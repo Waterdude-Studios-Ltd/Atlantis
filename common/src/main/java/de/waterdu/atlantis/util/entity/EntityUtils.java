@@ -372,7 +372,7 @@ public final class EntityUtils {
             players = new EntitySelectorParser(new StringReader(arg), true).parse().findPlayers(source);
         } else {
             players = new ArrayList<>();
-            ServerPlayer target = PlayerReference.get(arg).entityDirect();
+            ServerPlayer target = PlayerReference.get(arg).entity();
             if (target != null) {
                 players.add(target);
             }

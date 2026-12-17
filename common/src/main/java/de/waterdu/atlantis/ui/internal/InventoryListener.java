@@ -4,7 +4,6 @@ import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.server.ServerTickEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.ui.api.AtlantisUI;
-import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import net.minecraft.world.InteractionResult;
 
@@ -27,39 +26,15 @@ public class InventoryListener {
     }
 
     /**
-     * Handles the pages in {@link AtlantisUI#FUTURE_OPEN}. A closure marker closes the Atlantis menu of the player, and
-     * no other menu. Other pages open when the player has no other menu open, with the buttons or inventory that wait
-     * with them. Then it updates each open page whose refresh rate is due.
+     * Opens the pages that wait for players who have no other menu open (see {@link AtlantisUI#openWaitingPages()}).
+     * Then it updates each open page whose refresh rate is due.
      *
      * @param event the server tick event
      * @return always {@link InteractionResult#PASS}
      */
     private static InteractionResult onServerTick(ServerTickEventPayload.Pre event) {
         InventoryListener.tick++;
-
-        for (var entry : AtlantisUI.FUTURE_OPEN.entrySet()) {
-            var uuid = entry.getKey();
-            var page = entry.getValue();
-            var player = PlayerReference.get(uuid).entityDirect();
-            if (player == null || Mods.modLoader().isFakePlayer(player)) {
-                continue;
-            }
-
-            if (page.closureMarker()) {
-                AtlantisUI.FUTURE_OPEN.remove(uuid, page);
-
-                if (player.containerMenu instanceof AtlantisContainerMenuInternal menu) {
-                    menu.setCloseReason(CloseReason.FORCED);
-                    player.closeContainer();
-                }
-
-                continue;
-            }
-
-            if (player.containerMenu == player.inventoryMenu) {
-                AtlantisUI.openWaiting(player, page);
-            }
-        }
+        AtlantisUI.openWaitingPages();
 
         for (var player : event.server().getPlayerList().getPlayers()) {
             if (player.containerMenu instanceof AtlantisContainerMenuInternal container) {

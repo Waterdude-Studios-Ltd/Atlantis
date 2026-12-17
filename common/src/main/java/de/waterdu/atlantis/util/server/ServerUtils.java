@@ -8,7 +8,6 @@ import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.level.ConfigurableLevel;
 import de.waterdu.atlantis.util.level.LevelPosition;
 import de.waterdu.atlantis.util.level.LocalPosition;
-import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.selector.EntitySelectorParser;
@@ -24,7 +23,6 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
@@ -148,28 +146,28 @@ public final class ServerUtils {
      * Gets an online player by UUID.
      *
      * @param uuid the UUID of the player
-     * @return the player, or empty if the player is offline or no server runs
+     * @return the player, or {@code null} if the player is offline or no server runs
      */
-    public static Optional<ServerPlayer> player(UUID uuid) {
+    public static @Nullable ServerPlayer player(UUID uuid) {
         var list = ServerUtils.playerList();
         if (list == null) {
-            return Optional.empty();
+            return null;
         }
-        return Optional.ofNullable(list.getPlayer(uuid));
+        return list.getPlayer(uuid);
     }
 
     /**
      * Gets an online player by name.
      *
      * @param name the name of the player
-     * @return the player, or empty if the player is offline or no server runs
+     * @return the player, or {@code null} if the player is offline or no server runs
      */
-    public static Optional<ServerPlayer> player(String name) {
+    public static @Nullable ServerPlayer player(String name) {
         var list = ServerUtils.playerList();
         if (list == null) {
-            return Optional.empty();
+            return null;
         }
-        return Optional.ofNullable(list.getPlayerByName(name));
+        return list.getPlayerByName(name);
     }
 
     /**
@@ -209,15 +207,14 @@ public final class ServerUtils {
     /**
      * Runs the command as the server through {@link Commands#performCommand}, as a typed command runs, so that
      * functions, {@code /return} and the command events work. A command that fails while it runs is logged by
-     * Minecraft and gives 0.
+     * Minecraft and gives 0. The command runs as it is: to fill placeholders such as {@code %player%}, run it through
+     * {@link Command#prepareContext()}.
      *
-     * @param command the command without a leading slash. It can have the placeholders {@code %1}, {@code %2} and so
-     *     on.
-     * @param args the values for the placeholders
+     * @param command the command without a leading slash
      * @return the sum of the successful results of the command. 0 when no server runs.
      * @throws CommandSyntaxException if the command does not parse
      */
-    public static int performCommand(String command, Object... args) throws CommandSyntaxException {
+    public static int performCommand(String command) throws CommandSyntaxException {
         var server = ServerUtils.server();
         if (server == null) {
             return 0;
@@ -229,11 +226,10 @@ public final class ServerUtils {
                 result.addAndGet(value);
             }
         });
-        var text = TextUtils.format(command, args).get();
         var commands = server.getCommands();
-        var parse = commands.getDispatcher().parse(text, source);
+        var parse = commands.getDispatcher().parse(command, source);
         Commands.validateParseResults(parse);
-        commands.performCommand(parse, text);
+        commands.performCommand(parse, command);
 
         return result.get();
     }

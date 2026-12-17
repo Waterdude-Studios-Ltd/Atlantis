@@ -9,11 +9,11 @@ import de.waterdu.atlantis.ui.api.AtlantisUI;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.server.CommandRegistry;
+import org.jspecify.annotations.Nullable;
 
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.IntSupplier;
@@ -95,7 +95,8 @@ public final class TineRegistries {
         owned.put(BOOTSTRAP_ENTRIES, TineRegistries.safely(tineId, BOOTSTRAP_ENTRIES, () -> Bootstrapper.countOwnedBy(tineId)));
         owned.put(PAGES, TineRegistries.safely(tineId, PAGES, () -> AtlantisUI.countOwnedBy(tineId)));
         owned.put(PERMISSIONS, TineRegistries.safely(tineId, PERMISSIONS, () -> PermissionRegistry.countOwnedBy(tineId)));
-        owned.put(UNDO_ACTIONS, TineContext.find(tineId).map(TineContext::size).orElse(0));
+        var context = TineContext.find(tineId);
+        owned.put(UNDO_ACTIONS, context == null ? 0 : context.size());
 
         return owned;
     }
@@ -115,14 +116,14 @@ public final class TineRegistries {
 
     /**
      * @param tineId the ID of the Tine
-     * @return why the Tine needs a restart for a reload or unload, or an empty optional if it does not
+     * @return why the Tine needs a restart for a reload or unload, or {@code null} if it does not
      */
-    public static Optional<String> restartRequiredReason(String tineId) {
+    public static @Nullable String restartRequiredReason(String tineId) {
         var reasons = RESTART_REQUIRED.get(tineId);
         if (reasons == null || reasons.isEmpty()) {
-            return Optional.empty();
+            return null;
         }
-        return Optional.of(String.join(", ", new LinkedHashSet<>(reasons)));
+        return String.join(", ", new LinkedHashSet<>(reasons));
     }
 
     /**

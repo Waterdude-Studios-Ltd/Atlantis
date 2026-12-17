@@ -64,16 +64,21 @@ Audiences.permission("mymod.notify", PermissionDefault.GAMEMASTER).sendActionBar
 
 `Text` works with Adventure too:
 
-- Text understands the MiniMessage formatting tags next to color codes: `Text.of("<gold>Rank: <bold>&#FF5555Admin")`.
-  These are the color and decoration tags, `gradient`, `rainbow`, `transition`, `reset`, `font` and `newline`. A
-  color code applies up to the next tag. Other tags, such as `click` and `hover`, stay text, so text from players
-  cannot add events. Text without formatting tags compiles exactly as before.
-- A formatting tag sets only what it names, but a color code also turns bold, italic and the other decorations off.
-  So `<gray>` keeps the bold of an earlier `<bold>`, and `&7` does not.
+- MiniMessage is the one format for text (see [Text](TINE_STYLE_GUIDE.md#7-text)). Text understands the MiniMessage
+  formatting tags: `Text.of("<gold>Rank: <bold><#ff5555>Admin")`. These are the color and decoration tags,
+  `gradient`, `rainbow`, `transition`, `reset`, `font` and `newline`. Other tags, such as `click` and `hover`, stay
+  text, so text from players cannot add events.
+- Text still reads the legacy codes of an owner's file or typed text, so an old file keeps its look: a code applies up
+  to the next tag or code, and it also turns bold, italic and the other decorations off, which a tag does not. Do not
+  write legacy codes yourself.
+- A value filled into a text with `TextUtils.format` keeps its look to itself: what its tags or codes set ends where
+  the value ends.
 - Button lore lines are not italic unless a line sets italic. Minecraft shows other lore lines in italic.
 - `Colors` works with colors stored as tags such as `<light_purple>`: `named()` lists the 16 named colors, and
   `friendlyName`, `next` and `wool` give the name, the next named color and the wool that shows a color.
-- `TextUtils.escape` makes color codes and formatting tags literal. Use it for names and other text that players can
+- `Tags` holds the color and decoration tags and `<reset>` as constants for code, such as `Tags.GOLD + "Rank"`, with
+  `Tags.close(tag)` and `Tags.hex(rgb)`. See [Text](TINE_STYLE_GUIDE.md#7-text).
+- `TextUtils.escape` makes legacy codes and formatting tags literal. Use it for names and other text that players can
   change. `\<red>` is a literal `<red>`.
 - `Text.of("<click:run_command:/spawn>Spawn").miniMessage()` compiles with every MiniMessage tag and ignores color
   codes. Do not use it for text that players can change. Placeholders are replaced before the text is parsed.

@@ -28,6 +28,7 @@
     "level.MixinServerPlayerChangeDimension",
     "network.MixinConnection",
     "network.MixinServerCommonPacketListenerImpl",
+    "network.MixinServerCommonPacketListenerImplPong",
     "network.MixinServerGamePacketListenerImpl",
     "player.MixinCommands",
     "player.MixinCommandSourceStack",

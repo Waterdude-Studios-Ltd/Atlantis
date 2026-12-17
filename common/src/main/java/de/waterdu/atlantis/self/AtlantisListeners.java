@@ -14,8 +14,9 @@ import de.waterdu.atlantis.ui.api.PageRegistry;
 import de.waterdu.atlantis.util.java.ClassNameCache;
 import de.waterdu.atlantis.util.java.collection.Pair;
 import de.waterdu.atlantis.util.text.MessageUtils;
+import de.waterdu.atlantis.util.text.Tags;
 import de.waterdu.atlantis.util.text.Text;
-import net.minecraft.ChatFormatting;
+import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.world.InteractionResult;
@@ -34,10 +35,10 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class AtlantisListeners {
 
     private static final Pair<Integer, PageOptions.FormFactor> DEFAULT_FORM_FACTOR = Pair.of(6, PageOptions.FormFactor.CHEST);
-    private static final Text COPY = Text.of(ChatFormatting.BLACK + "[" + ChatFormatting.YELLOW + "Copy" + ChatFormatting.BLACK + "]");
-    private static final Text COPY_LORE = Text.of(ChatFormatting.YELLOW + "Click to copy to clipboard");
-    private static final Text DECORATE = Text.of(ChatFormatting.BLACK + "[" + ChatFormatting.GOLD + "Decorate" + ChatFormatting.BLACK + "]");
-    private static final Text DECORATE_LORE = Text.of(ChatFormatting.GOLD + "Click to open decoration editor");
+    private static final Text COPY = Text.of(Tags.BLACK + "[" + Tags.YELLOW + "Copy" + Tags.BLACK + "]");
+    private static final Text COPY_LORE = Text.of(Tags.YELLOW + "Click to copy to clipboard");
+    private static final Text DECORATE = Text.of(Tags.BLACK + "[" + Tags.GOLD + "Decorate" + Tags.BLACK + "]");
+    private static final Text DECORATE_LORE = Text.of(Tags.GOLD + "Click to open decoration editor");
 
     private static final String PACKET_LOG = "{}, {}, {}: {}";
     private static final String SOURCELESS = "sourceless";
@@ -110,19 +111,19 @@ public final class AtlantisListeners {
 
         if (this.pageClasspathTracking.contains(event.player().uuid())) {
             var name = event.page().getClass().getName();
-            var message = AtlantisCommand.PREFIX.compile()
-                    .append(AtlantisListeners.COPY.compile().withStyle(style -> style
-                            .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, AtlantisListeners.COPY_LORE.compile()))
-                            .withClickEvent(new ClickEvent(ClickEvent.Action.COPY_TO_CLIPBOARD, name))));
+            var message = AtlantisCommand.prefixed(AtlantisListeners.COPY.compile().withStyle(style -> style
+                    .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, AtlantisListeners.COPY_LORE.compile()))
+                    .withClickEvent(new ClickEvent(ClickEvent.Action.COPY_TO_CLIPBOARD, name))
+            ));
             var key = event.page().key();
-            if (key != null && PageRegistry.get(key).isPresent()) {
+            if (key != null && PageRegistry.get(key) != null) {
                 message.append(" ")
                         .append(AtlantisListeners.DECORATE.compile().withStyle(style -> style
                                 .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, AtlantisListeners.DECORATE_LORE.compile()))
                                 .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/atlantis decorate " + key))));
             }
 
-            MessageUtils.send(message.append(" " + ChatFormatting.GRAY + "Just opened: " + ChatFormatting.WHITE + name), event.player());
+            MessageUtils.send(message.append(TextUtils.asComponent(" " + Tags.GRAY + "Just opened: " + Tags.WHITE + TextUtils.escape(name))), event.player());
             AtlantisLogger.info("Just opened: " + name);
         }
 

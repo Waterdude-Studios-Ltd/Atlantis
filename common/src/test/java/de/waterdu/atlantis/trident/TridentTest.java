@@ -5,15 +5,21 @@ import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.TestModLoader;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapped;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
+import io.github.classgraph.ClassGraph;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
 
 import javax.tools.JavaFileObject;
 import java.io.File;
 import java.io.IOException;
+import java.net.URI;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -21,9 +27,12 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.jar.Attributes;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
+import java.util.jar.Manifest;
 
 import static com.google.testing.compile.CompilationSubject.assertThat;
 import static com.google.testing.compile.Compiler.javac;
@@ -263,6 +272,267 @@ public class TridentTest {
     }
 
     /**
+     * Checks that a Tine jar in the mods folder loads, next to a mod jar, and that it loads from that jar.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void loadsTinesFromTheModsFolder(TestModLoader loader) throws IOException {
+        var jar = jar(loader.modsDirectory(), "a.jar", """
+                {"id": "a", "version": "1.0.0"}
+                """, compile(Map.of("a.Main", MAIN.formatted("a"))));
+        file(loader.modsDirectory(), "some-mod.jar", Map.of("fabric.mod.json", "{}"), null);
+
+        bootstrap(loader);
+
+        assertThat(Trident.isLoaded("a")).isTrue();
+        assertThat(Trident.container("a")).isNotNull().satisfies(tine -> assertThat(tine.paths()).containsExactly(jar));
+        assertThat(CALLS).containsExactly("a");
+        assertThat(Trident.folders()).containsExactly(
+                loader.configDir().resolve(Trident.DIRECTORY).toAbsolutePath().normalize(),
+                loader.modsDirectory().toAbsolutePath().normalize()
+        );
+    }
+
+    /**
+     * Checks that jars in the mods folder that a loader loads as mods are never Tines, even with a {@code tine.json},
+     * and that a jar that cannot be read is skipped without an error.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void skipsModsAndBrokenJarsInTheModsFolder(TestModLoader loader) throws IOException {
+        var metadata = """
+                {"id": "%s", "version": "1.0.0"}
+                """;
+        var fabric = file(loader.modsDirectory(), "fabric.jar", Map.of("tine.json", metadata.formatted("fabric"), "fabric.mod.json", "{}"), null);
+        var neoForge = file(loader.modsDirectory(), "neoforge.jar", Map.of("tine.json", metadata.formatted("neoforge"), "META-INF/neoforge.mods.toml", ""), null);
+        var forge = file(loader.modsDirectory(), "forge.jar", Map.of("tine.json", metadata.formatted("forge"), "META-INF/mods.toml", ""), null);
+        var library = file(loader.modsDirectory(), "library.jar", Map.of("tine.json", metadata.formatted("library")), "LIBRARY");
+        var plain = file(loader.modsDirectory(), "plain.jar", Map.of("a.txt", "a"), null);
+        var broken = loader.modsDirectory().resolve("broken.jar");
+        Files.writeString(broken, "not a zip");
+        var tine = file(loader.modsDirectory(), "tine.jar", Map.of("tine.json", metadata.formatted("tine")), null);
+
+        bootstrap(loader);
+
+        assertThat(List.of(fabric, neoForge, forge, library, plain, broken)).noneMatch(Trident::isModsFolderTine);
+        assertThat(Trident.isModsFolderTine(tine)).isTrue();
+        assertThat(Trident.tines()).extracting(TineContainer::id).containsExactly("tine");
+    }
+
+    /**
+     * Checks that the Trident folder wins over the mods folder for the same ID, also for {@link Trident#findJar} and
+     * {@link Trident#jars()}.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void theTridentFolderWinsOverTheModsFolder(TestModLoader loader) throws IOException {
+        var trident = jar(loader, "a-1.jar", """
+                {"id": "a", "version": "1.0.0"}
+                """, Map.of());
+        var mods = jar(loader.modsDirectory(), "a-2.jar", """
+                {"id": "a", "version": "2.0.0"}
+                """, Map.of());
+
+        bootstrap(loader);
+
+        assertThat(Trident.container("a")).isNotNull().satisfies(tine -> {
+            assertThat(tine.metadata().version()).isEqualTo("1.0.0");
+            assertThat(tine.paths()).containsExactly(trident);
+        });
+        assertThat(Trident.findJar("a")).isEqualTo(trident);
+        assertThat(Trident.jars()).contains(trident).doesNotContain(mods);
+    }
+
+    /**
+     * Checks that two jars with the same ID in the mods folder are both skipped, as in the Trident folder.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void skipsDuplicateIdsInTheModsFolder(TestModLoader loader) throws IOException {
+        jar(loader.modsDirectory(), "a.jar", """
+                {"id": "dup", "version": "1.0.0"}
+                """, Map.of());
+        jar(loader.modsDirectory(), "b.jar", """
+                {"id": "dup", "version": "2.0.0"}
+                """, Map.of());
+
+        bootstrap(loader);
+
+        assertThat(Trident.tines()).isEmpty();
+        assertThat(Trident.findJar("dup")).isNull();
+    }
+
+    /**
+     * Checks that the system property {@value Trident#MODS_PROPERTY} set to {@code false} turns the mods folder off.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void theModsFolderCanBeTurnedOff(TestModLoader loader) throws IOException {
+        jar(loader.modsDirectory(), "a.jar", """
+                {"id": "a", "version": "1.0.0"}
+                """, Map.of());
+        System.setProperty(Trident.MODS_PROPERTY, "false");
+
+        try {
+            bootstrap(loader);
+
+            assertThat(Trident.tines()).isEmpty();
+            assertThat(Trident.folders()).containsExactly(loader.configDir().resolve(Trident.DIRECTORY).toAbsolutePath().normalize());
+        } finally {
+            System.clearProperty(Trident.MODS_PROPERTY);
+        }
+    }
+
+    /**
+     * Checks that only names that end with {@code .tine} or {@code .jar} are names of Tine files.
+     */
+    @Test
+    void tineFileNamesEndWithTineOrJar() {
+        assertThat(List.of("a.tine", "a.jar", "a-1.0.0+1.21.1.tine")).allMatch(Trident::isTineFileName);
+        assertThat(List.of("a.zip", "a.tine.disabled", "a.jar.txt", "tine", "a.TINE", "a.JAR")).noneMatch(Trident::isTineFileName);
+    }
+
+    /**
+     * Checks that {@code *.tine} files load from both folders. In the mods folder, a {@code *.tine} file needs no check
+     * against loader metadata, because the loaders ignore it, but it still needs a {@code tine.json}.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void loadsTineFilesFromBothFolders(TestModLoader loader) throws IOException {
+        var trident = jar(loader, "a-1.0.0.tine", """
+                {"id": "a", "version": "1.0.0"}
+                """, compile(Map.of("a.Main", MAIN.formatted("a"))));
+        var mods = file(loader.modsDirectory(), "b-1.0.0.tine", Map.of("tine.json", "{\"id\": \"b\", \"version\": \"1.0.0\"}", "fabric.mod.json", "{}"), "MOD");
+        var noMetadata = file(loader.modsDirectory(), "c.tine", Map.of("a.txt", "a"), null);
+        file(loader.modsDirectory(), "d.zip", Map.of("tine.json", "{\"id\": \"d\", \"version\": \"1.0.0\"}"), null);
+
+        bootstrap(loader);
+
+        assertThat(Trident.tines()).extracting(TineContainer::id).containsExactlyInAnyOrder("a", "b");
+        assertThat(Trident.container("a")).isNotNull().satisfies(tine -> assertThat(tine.paths()).containsExactly(trident));
+        assertThat(Trident.container("b")).isNotNull().satisfies(tine -> assertThat(tine.paths()).containsExactly(mods));
+        assertThat(CALLS).containsExactly("a");
+        assertThat(Trident.isModsFolderTine(mods)).isTrue();
+        assertThat(Trident.isModsFolderTine(noMetadata)).isFalse();
+        assertThat(Trident.isTineFile(noMetadata, true)).isTrue();
+        assertThat(Trident.jars()).containsExactly(trident, mods, noMetadata);
+    }
+
+    /**
+     * Checks the ranks of Tine files with the same ID: the Trident folder wins over the mods folder, and in one folder
+     * a {@code *.tine} file wins over a {@code *.jar} file. Discovery, {@link Trident#findJar} and
+     * {@link Trident#jars()} follow the same ranks.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void aTineFileWinsOverAJarInOneFolder(TestModLoader loader) throws IOException {
+        var metadata = """
+                {"id": "%s", "version": "%s"}
+                """;
+        var tridentJar = jar(loader, "a.jar", metadata.formatted("a", "1.0.0"), Map.of());
+        var tridentTine = jar(loader, "a.tine", metadata.formatted("a", "2.0.0"), Map.of());
+        var modsJar = jar(loader.modsDirectory(), "b.jar", metadata.formatted("b", "1.0.0"), Map.of());
+        var modsTine = jar(loader.modsDirectory(), "b.tine", metadata.formatted("b", "2.0.0"), Map.of());
+        var tridentFolderJar = jar(loader, "c.jar", metadata.formatted("c", "1.0.0"), Map.of());
+        jar(loader.modsDirectory(), "c.tine", metadata.formatted("c", "2.0.0"), Map.of());
+
+        bootstrap(loader);
+
+        assertThat(Trident.container("a")).isNotNull().satisfies(tine -> assertThat(tine.paths()).containsExactly(tridentTine));
+        assertThat(Trident.container("b")).isNotNull().satisfies(tine -> assertThat(tine.paths()).containsExactly(modsTine));
+        assertThat(Trident.container("c")).isNotNull().satisfies(tine -> assertThat(tine.paths()).containsExactly(tridentFolderJar));
+        assertThat(Trident.findJar("a")).isEqualTo(tridentTine);
+        assertThat(Trident.findJar("b")).isEqualTo(modsTine);
+        assertThat(Trident.findJar("c")).isEqualTo(tridentFolderJar);
+        assertThat(Trident.jars()).containsExactly(tridentTine, tridentFolderJar, modsTine);
+
+        var folders = Trident.folders();
+        assertThat(List.of(tridentTine, tridentJar, modsTine, modsJar)).extracting(file -> Trident.rank(folders, file)).containsExactly(0, 1, 2, 3);
+    }
+
+    /**
+     * Checks that two {@code *.tine} files with the same ID in one folder are both skipped, and that a {@code *.jar}
+     * file with that ID in the same folder does not load in their place.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void skipsDuplicateIdsInTineFiles(TestModLoader loader) throws IOException {
+        var metadata = """
+                {"id": "dup", "version": "1.0.0"}
+                """;
+        jar(loader.modsDirectory(), "a.tine", metadata, Map.of());
+        jar(loader.modsDirectory(), "b.tine", metadata, Map.of());
+        jar(loader.modsDirectory(), "c.jar", metadata, Map.of());
+
+        bootstrap(loader);
+
+        assertThat(Trident.tines()).isEmpty();
+        assertThat(Trident.findJar("dup")).isNull();
+    }
+
+    /**
+     * Checks that a {@code *.tine} file works where Java and ClassGraph take a jar: as a class path entry of a
+     * {@link URLClassLoader}, as the root of a {@code jar:} URL, as a zip file system, and as a ClassGraph class path
+     * entry. Trident itself gives only {@code *.jar} copies to class loaders, but Tine code and other mods can see the
+     * path of a Tine file.
+     *
+     * @param directory a temporary directory
+     */
+    @Test
+    void aTineFileOpensAsAJar(@TempDir Path directory) throws Exception {
+        var tine = jar(directory, "hello world.tine", """
+                {"id": "hello", "version": "1.0.0"}
+                """, compile(Map.of("x.Hello", "package x; public class Hello { public static String hello() { return \"hello\"; } }")));
+
+        try (var classLoader = new URLClassLoader(new URL[]{tine.toUri().toURL()}, null)) {
+            assertThat(classLoader.loadClass("x.Hello").getMethod("hello").invoke(null)).isEqualTo("hello");
+            var resource = classLoader.getResource(TineMetadata.FILE_NAME);
+            assertThat(resource).isNotNull();
+            assertThat(resource.toString()).startsWith("jar:file:").endsWith(".tine!/" + TineMetadata.FILE_NAME);
+        }
+
+        try (var input = URI.create("jar:" + tine.toUri() + "!/" + TineMetadata.FILE_NAME).toURL().openStream()) {
+            assertThat(new String(input.readAllBytes(), StandardCharsets.UTF_8)).contains("\"hello\"");
+        }
+
+        try (var zip = FileSystems.newFileSystem(tine)) {
+            assertThat(zip.getPath("x/Hello.class")).isRegularFile();
+        }
+
+        try (var scan = new ClassGraph().overrideClasspath(List.of(tine)).enableClassInfo().scan()) {
+            assertThat(scan.getResourcesWithPath(TineMetadata.FILE_NAME)).hasSize(1);
+            assertThat(scan.getClassInfo("x.Hello")).isNotNull();
+        }
+
+        assertThat(Trident.idOfJar(tine)).isEqualTo("hello");
+    }
+
+    /**
+     * Checks that a jar in the Trident folder that cannot be read is skipped, and that the other Tines still load.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void skipsBrokenJarsInTheTridentFolder(TestModLoader loader) throws IOException {
+        Files.writeString(jar(loader, "a.jar", null, Map.of()), "not a zip");
+        jar(loader, "b.jar", """
+                {"id": "b", "version": "1.0.0"}
+                """, Map.of());
+
+        bootstrap(loader);
+
+        assertThat(Trident.tines()).extracting(TineContainer::id).containsExactly("b");
+    }
+
+    /**
      * Checks that jars without metadata, with an invalid ID or without a version do not load.
      *
      * @param loader the test loader
@@ -350,15 +620,15 @@ public class TridentTest {
         bootstrap(loader);
         Files.delete(jar);
 
-        var tine = Trident.container("a").orElseThrow();
+        var tine = Objects.requireNonNull(Trident.container("a"));
         assertThat(tine.paths()).containsExactly(jar);
         assertThat(tine.generation()).isEqualTo(1);
         assertThat(tine.source().paths()).singleElement().satisfies(path -> assertThat(path.getParent()).isEqualTo(Trident.liveDirectory(loader.configDir(), "a")));
         assertThat(tine.source().classNames()).containsExactly("a.Main");
         assertThat(tine.classNames()).containsExactly("a.Main");
-        assertThat(tine.source().read(TineMetadata.FILE_NAME)).isPresent();
+        assertThat(tine.source().read(TineMetadata.FILE_NAME)).isNotNull();
         assertThat(TineOwnership.classesOf("a")).containsExactly("a.Main");
-        assertThat(Trident.host()).containsSame(loader);
+        assertThat(Trident.host()).isSameAs(loader);
     }
 
     /**
@@ -450,21 +720,21 @@ public class TridentTest {
         var next = jar(update, "a-1.1.0.jar", """
                 {"id": "a", "version": "1.1.0"}
                 """, classes);
-        var scanned = Trident.scanTine(List.of(next)).orElseThrow();
+        var scanned = Objects.requireNonNull(Trident.scanTine(List.of(next)));
         Files.delete(next);
 
         assertThat(scanned.metadata().version()).isEqualTo("1.1.0");
         assertThat(scanned.generation()).isEqualTo(2);
         assertThat(scanned.classNames()).containsExactlyInAnyOrder("a.Main", "a.Extra");
         assertThat(scanned.source().classNames()).containsExactly("a.Extra", "a.Main");
-        assertThat(scanned.source().previous()).hasValueSatisfying(previous -> {
+        assertThat(scanned.source().previous()).isNotNull().satisfies(previous -> {
             assertThat(previous.generation()).isEqualTo(1);
             assertThat(previous.classNames()).containsExactly("a.Main");
         });
-        assertThat(Trident.container("a").orElseThrow().generation()).isEqualTo(1);
+        assertThat(Objects.requireNonNull(Trident.container("a")).generation()).isEqualTo(1);
 
         var invalid = jar(update, "invalid.jar", null, Map.of());
-        assertThat(Trident.scanTine(List.of(invalid))).isEmpty();
+        assertThat(Trident.scanTine(List.of(invalid))).isNull();
     }
 
     /**
@@ -489,7 +759,7 @@ public class TridentTest {
                 """), List.of(), null, TineSource.empty(1), Set.of("c.Main"), Map.of());
         Trident.add(c);
         assertThat(Trident.tines()).extracting(TineContainer::id).containsExactly("a", "b", "c");
-        assertThat(TineOwnership.ownerOf("c.Main")).contains("c");
+        assertThat(TineOwnership.ownerOf("c.Main")).isEqualTo("c");
         assertThat(Trident.isLoaded("c")).isTrue();
 
         var a = new TineContainer(TineMetadata.parse("""
@@ -497,13 +767,13 @@ public class TridentTest {
                 """), List.of(), null, TineSource.empty(2), Set.of("a.Main"), Map.of());
         Trident.replace(a);
         assertThat(Trident.tines()).extracting(TineContainer::id).containsExactly("b", "c", "a");
-        assertThat(Trident.container("a").orElseThrow().generation()).isEqualTo(2);
-        assertThat(TineOwnership.ownerOf("a.Main")).contains("a");
+        assertThat(Objects.requireNonNull(Trident.container("a")).generation()).isEqualTo(2);
+        assertThat(TineOwnership.ownerOf("a.Main")).isEqualTo("a");
 
-        assertThat(Trident.remove("c")).isPresent();
-        assertThat(Trident.remove("c")).isEmpty();
+        assertThat(Trident.remove("c")).isNotNull();
+        assertThat(Trident.remove("c")).isNull();
         assertThat(Trident.isLoaded("c")).isFalse();
-        assertThat(TineOwnership.ownerOf("c.Main")).isEmpty();
+        assertThat(TineOwnership.ownerOf("c.Main")).isNull();
     }
 
     /**
@@ -592,6 +862,36 @@ public class TridentTest {
             for (var entry : classes.entrySet()) {
                 output.putNextEntry(new JarEntry(entry.getKey()));
                 output.write(entry.getValue());
+                output.closeEntry();
+            }
+        }
+
+        return jar;
+    }
+
+    /**
+     * Writes a jar with text entries and an optional {@code FMLModType} in its manifest.
+     *
+     * @param directory the directory to write the jar to. It is created if it does not exist.
+     * @param name the file name of the jar
+     * @param entries the text of each entry by path
+     * @param modType the value of {@code FMLModType} in the manifest, or {@code null} to leave it out
+     * @return the path of the jar
+     */
+    static Path file(Path directory, String name, Map<String, String> entries, @Nullable String modType) throws IOException {
+        Files.createDirectories(directory);
+        var jar = directory.resolve(name);
+        var manifest = new Manifest();
+        manifest.getMainAttributes().put(Attributes.Name.MANIFEST_VERSION, "1.0");
+
+        if (modType != null) {
+            manifest.getMainAttributes().putValue("FMLModType", modType);
+        }
+
+        try (var output = new JarOutputStream(Files.newOutputStream(jar), manifest)) {
+            for (var entry : entries.entrySet()) {
+                output.putNextEntry(new JarEntry(entry.getKey()));
+                output.write(entry.getValue().getBytes(StandardCharsets.UTF_8));
                 output.closeEntry();
             }
         }

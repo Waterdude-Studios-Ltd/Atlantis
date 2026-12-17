@@ -41,6 +41,10 @@ import java.util.jar.JarFile
  * Mixins stay in Mojang names without a refmap. NeoForge runs on Mojang names, and Atlantis itself remaps Tines for
  * Fabric production. Thus, the plugin turns off Loom's mixin annotation processor.
  *
+ * The `tineFile` task writes `build/libs/<name>-<version>.tine`, a copy of the jar for the `mods` folder of a server,
+ * where the loaders do not see it. With `tine { tineFile = true }` (or `-Ptine.tineFile`), `build` writes it too. The
+ * jar stays the artifact that other projects and the Maven publication use.
+ *
  * Versions default to the Atlantis release that this plugin was built with. You can override them with the Gradle
  * properties `tine.atlantis`, `tine.minecraft`, `tine.parchment`, `tine.fabricLoader` and `tine.fabricApi`.
  *
@@ -73,6 +77,7 @@ class TinePlugin : Plugin<Project> {
         val tine = extensions.create<TineExtension>("tine")
         val updates = tine.updates
         val hotswap = tine.hotswap
+        tine.tineFile.convention(providers.gradleProperty("tine.tineFile").map { it != "false" }.orElse(false))
         hotswap.enabled.convention(providers.gradleProperty("tine.hotswap.enabled").map { it != "false" }.orElse(true))
         hotswap.jbr.convention(providers.gradleProperty("tine.hotswap.jbr").map { it != "false" }.orElse(false))
         hotswap.watch.convention(true)
@@ -119,6 +124,8 @@ class TinePlugin : Plugin<Project> {
             add("modLocalRuntime", "${versions.group}:atlantis-fabric:${versions.atlantisArtifact}")
         }
 
+        TineTests.configure(this)
+        TineFile.configure(this, tine.tineFile)
         configureArtifact(versions, updates)
         configureRuns(loom, versions, hotswap)
         configureUpdates(updates)
@@ -217,7 +224,7 @@ class TinePlugin : Plugin<Project> {
             source(tineRun)
             runDir(CLIENT_RUN_DIR)
             ideConfigGenerated(true)
-            programArgs("--quickPlayMultiplayer", "localhost:${serverPort(serverDir.file(SERVER_PROPERTIES).asFile)}")
+            programArgs("--quickPlayMultiplayer", "${TineReload.HOST}:${serverPort(serverDir.file(SERVER_PROPERTIES).asFile)}")
         }
 
         loom.runs.named("server") {

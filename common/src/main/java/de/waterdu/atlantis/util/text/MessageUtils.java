@@ -77,7 +77,10 @@ public final class MessageUtils {
         if (message != null) {
             var component = TextUtils.asComponent(message);
             for (var recipient : recipients) {
-                recipient.safeEntity().ifPresent(player -> player.sendSystemMessage(component, force));
+                var player = recipient.entity();
+                if (player != null) {
+                    player.sendSystemMessage(component, force);
+                }
             }
         }
     }
@@ -99,7 +102,10 @@ public final class MessageUtils {
         if (message != null) {
             var component = TextUtils.asComponent(message);
             for (var recipient : recipients) {
-                recipient.entity().ifPresent(player -> player.sendSystemMessage(component, force));
+                var player = recipient.entity();
+                if (player != null) {
+                    player.sendSystemMessage(component, force);
+                }
             }
         }
     }
@@ -121,7 +127,10 @@ public final class MessageUtils {
         if (message != null) {
             var component = TextUtils.asComponent(message);
             for (var recipient : recipients) {
-                recipient.entity().ifPresent(player -> player.sendSystemMessage(component, force));
+                var player = recipient.entity();
+                if (player != null) {
+                    player.sendSystemMessage(component, force);
+                }
             }
         }
     }

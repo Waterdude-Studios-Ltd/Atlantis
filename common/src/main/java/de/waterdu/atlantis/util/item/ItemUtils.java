@@ -13,7 +13,7 @@ import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.component.DataComponents;
-import net.minecraft.core.registries.Registries;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
@@ -38,9 +38,6 @@ import org.jspecify.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
-import java.util.Map;
-import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
@@ -51,7 +48,6 @@ import java.util.function.UnaryOperator;
 public final class ItemUtils {
 
     private static final String TAG_TOOLTIP = "tooltip";
-    private static final Map<ResourceLocation, Optional<Item>> ITEMS = new ConcurrentHashMap<>();
     private static volatile @Nullable Pair<RegistryAccess, ItemEnchantments> dummyEnchantment = null;
     private static final CustomModelData NO_CUSTOM_MODEL_DATA = new CustomModelData(-1);
 
@@ -60,17 +56,23 @@ public final class ItemUtils {
     }
 
     /**
+     * Gets the item registry. It is a built-in registry, so the server has the same registry, and it works without a
+     * server, for example in the unit tests of a Tine.
+     *
      * @return the item registry
      */
     public static Registry<Item> itemRegistry() {
-        return Registries.ITEM.registryFromRegistryKey();
+        return BuiltInRegistries.ITEM;
     }
 
     /**
+     * Gets the block registry. It is a built-in registry, so the server has the same registry, and it works without a
+     * server.
+     *
      * @return the block registry
      */
     public static Registry<Block> blockRegistry() {
-        return Registries.BLOCK.registryFromRegistryKey();
+        return BuiltInRegistries.BLOCK;
     }
 
     /**
@@ -117,9 +119,9 @@ public final class ItemUtils {
      * Gets the item with the ID. Air counts as no item.
      *
      * @param item the ID of the item
-     * @return the item, or empty if the ID is not valid, not registered or air
+     * @return the item, or {@code null} if the ID is not valid, not registered or air
      */
-    public static Optional<Item> item(String item) {
+    public static @Nullable Item item(String item) {
         return ItemUtils.item(item, true);
     }
 
@@ -127,10 +129,10 @@ public final class ItemUtils {
      * Gets the item with the ID.
      *
      * @param item the ID of the item
-     * @param airIsNull {@code true} to return empty for air
-     * @return the item, or empty if the ID is not valid or not registered
+     * @param airIsNull {@code true} to return {@code null} for air
+     * @return the item, or {@code null} if the ID is not valid or not registered
      */
-    public static Optional<Item> item(String item, boolean airIsNull) {
+    public static @Nullable Item item(String item, boolean airIsNull) {
         return ItemUtils.item(ResourceLocation.tryParse(item), airIsNull);
     }
 
@@ -138,25 +140,26 @@ public final class ItemUtils {
      * Gets the item with the ID. Air counts as no item.
      *
      * @param location the ID of the item
-     * @return the item, or empty if the ID is {@code null}, not registered or air
+     * @return the item, or {@code null} if the ID is {@code null}, not registered or air
      */
-    public static Optional<Item> item(ResourceLocation location) {
+    public static @Nullable Item item(@Nullable ResourceLocation location) {
         return ItemUtils.item(location, true);
     }
 
     /**
-     * Gets the item with the ID and caches it.
+     * Gets the item with the ID.
      *
      * @param location the ID of the item, or {@code null}
-     * @param airIsNull {@code true} to return empty for air
-     * @return the item, or empty if the ID is {@code null} or not registered
+     * @param airIsNull {@code true} to return {@code null} for air
+     * @return the item, or {@code null} if the ID is {@code null} or not registered
      */
-    public static Optional<Item> item(ResourceLocation location, boolean airIsNull) {
+    public static @Nullable Item item(@Nullable ResourceLocation location, boolean airIsNull) {
         var item = location == null ? null : ItemUtils.itemRegistry().getOptional(location).orElse(null);
         if (item == null || (airIsNull && item == Items.AIR)) {
-            return Optional.empty();
+            return null;
         }
-        return ITEMS.computeIfAbsent(location, k -> Optional.of(item));
+
+        return item;
     }
 
     /**

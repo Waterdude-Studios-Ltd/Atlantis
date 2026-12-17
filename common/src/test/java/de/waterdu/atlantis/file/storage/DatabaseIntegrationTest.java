@@ -7,6 +7,7 @@ import de.waterdu.atlantis.file.storage.DatabaseFixtures.BadTypeRecord;
 import de.waterdu.atlantis.file.storage.DatabaseFixtures.KeywordRecord;
 import de.waterdu.atlantis.file.storage.DatabaseFixtures.NullableRecord;
 import de.waterdu.atlantis.file.storage.DatabaseFixtures.Record;
+import de.waterdu.atlantis.file.storage.DatabaseFixtures.ShrunkRecord;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import de.waterdu.atlantis.util.config.DatabaseSettings;
@@ -330,6 +331,37 @@ class DatabaseIntegrationTest {
         assertThat(readOld.name()).isEqualTo("Old");
         assertThat(readOld.primitive).isEqualTo(7);
         assertThat(readNew.boxed).isEqualTo(11);
+    }
+
+    /**
+     * Checks that a table that an older version of a class made fits a class that dropped fields, made a field
+     * nullable and dropped a unique key: a row with a {@code null} field saves, two rows with the same name save, and
+     * the old row still reads.
+     *
+     * @throws Exception if a storage operation fails
+     */
+    @Test
+    void aShrunkClassFitsAnExistingTable() throws Exception {
+        var table = "shrunk_" + TABLES.incrementAndGet();
+        var old = StorageTestConfigs.register(Record.class, table, explicit().storage("atlantis_test_" + table));
+        var existing = record("Same");
+        assertThat(await(old.storage().writeSpecific(old, existing))).isTrue();
+        old.storage().destruct(old);
+
+        var config = StorageTestConfigs.register(ShrunkRecord.class, table, explicit().storage("atlantis_test_" + table));
+        assertThat(config).as("config registered (see the log for the database error)").isNotNull();
+        this.configs.add(config);
+        var added = new ShrunkRecord();
+        added.setName("Same");
+
+        assertThat(await(config.storage().writeSpecific(config, added))).isTrue();
+        config.clearAll();
+        var readOld = (ShrunkRecord) await(config.storage().readFromUUID(config, existing.uuid()));
+        var readNew = (ShrunkRecord) await(config.storage().readFromUUID(config, added.uuid()));
+
+        assertThat(readOld.name()).isEqualTo("Same");
+        assertThat(readNew.name()).isEqualTo("Same");
+        assertThat(readNew.level).isNull();
     }
 
     /**

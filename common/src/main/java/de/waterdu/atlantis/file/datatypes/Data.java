@@ -23,6 +23,10 @@ public interface Data extends Configuration {
     void setUUID(UUID uuid);
 
     /**
+     * Gets the file name of this instance. It must be unique among the instances of the class in the same
+     * {@link #dir()}: an instance whose file another instance in memory already uses is not saved, and an error is
+     * logged. Find an instance by its identifier with {@code CONFIG.byIdentifier(clazz, identifier)}.
+     *
      * @return the file name of this instance, without the extension
      */
     String identifier();

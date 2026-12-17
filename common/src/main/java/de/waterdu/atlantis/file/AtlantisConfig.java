@@ -42,6 +42,7 @@ import de.waterdu.atlantis.util.level.ConfigurableLevel;
 import de.waterdu.atlantis.util.level.LevelPosition;
 import de.waterdu.atlantis.util.level.LocalPosition;
 import de.waterdu.atlantis.util.server.Command;
+import de.waterdu.atlantis.util.text.Placeholder;
 import de.waterdu.atlantis.util.text.Text;
 import de.waterdu.atlantis.util.text.adventure.Adventure;
 import net.minecraft.resources.ResourceLocation;
@@ -61,11 +62,13 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
@@ -139,6 +142,8 @@ public final class AtlantisConfig {
     AtomicBoolean ready = new AtomicBoolean(false);
 
     private volatile CompletableFuture<Void> reads = CompletableFuture.completedFuture(null);
+
+    volatile ConfigLoads loads = AtlantisConfig.newLoads();
 
     final Map<String, Config<? extends Configuration>> configs = new ConcurrentHashMap<>();
     private File dir;
@@ -224,7 +229,7 @@ public final class AtlantisConfig {
 
         for (var instance : INSTANCES.values()) {
             var before = instance.customizers.size();
-            instance.customizers.removeIf(customizer -> tineId.equals(customizer.owner()) || TineOwnership.ownerOfObject(customizer.consumer()).map(tineId::equals).orElse(false));
+            instance.customizers.removeIf(customizer -> tineId.equals(customizer.owner()) || tineId.equals(TineOwnership.ownerOfObject(customizer.consumer())));
             removed += before - instance.customizers.size();
         }
 
@@ -274,10 +279,10 @@ public final class AtlantisConfig {
      * @return {@code true} if the Tine added the adapter, or owns the adapter or its type
      */
     private static boolean isAdapterOwnedBy(String tineId, Type type, Object adapter) {
-        if (tineId.equals(TYPE_ADAPTER_OWNERS.get(type)) || TineOwnership.ownerOfObject(adapter).map(tineId::equals).orElse(false)) {
+        if (tineId.equals(TYPE_ADAPTER_OWNERS.get(type)) || tineId.equals(TineOwnership.ownerOfObject(adapter))) {
             return true;
         }
-        return type instanceof Class<?> clazz && TineOwnership.ownerOf(clazz).map(tineId::equals).orElse(false);
+        return type instanceof Class<?> clazz && tineId.equals(TineOwnership.ownerOf(clazz));
     }
 
     /**
@@ -308,6 +313,20 @@ public final class AtlantisConfig {
     }
 
     /**
+     * Adds the config to the class index and, if it holds player data, to the player data configs. It is the opposite
+     * of {@link #forget(Config)}. It does not add the config to its instance.
+     *
+     * @param config the config
+     */
+    @SuppressWarnings("unchecked")
+    static void remember(Config<? extends Configuration> config) {
+        CLASS_TO_MOD.put(config.classes().getConfigurationClass(), config.owner());
+        if (config.isPlayerData() && !PLAYER_CONFIGS.contains(config)) {
+            PLAYER_CONFIGS.add((Config<? extends PlayerData>) config);
+        }
+    }
+
+    /**
      * Changes the {@link GsonBuilder} and then rebuilds the {@link Gson}.
      *
      * @param scope changes the builder
@@ -332,7 +351,7 @@ public final class AtlantisConfig {
      * register.
      */
     public void registerTypeAdapters(Consumer<GsonBuilder> consumer) {
-        this.customizers.add(new Customizer(TineOwnership.callerTine().orElse(null), consumer));
+        this.customizers.add(new Customizer(TineOwnership.callerTine(), consumer));
         this.gsonBuilder(consumer);
     }
 
@@ -403,8 +422,8 @@ public final class AtlantisConfig {
     }
 
     /**
-     * Removes the configs, the scheduled tasks and the directory of each instance, and marks each instance as not
-     * ready. The instances stay registered.
+     * Removes the configs, the scheduled tasks, the loads and the directory of each instance, and marks each instance
+     * as not ready. The instances stay registered.
      */
     @VisibleForTesting
     public static void resetForTesting() {
@@ -413,6 +432,7 @@ public final class AtlantisConfig {
             instance.scheduledTasks.clear();
             instance.ready.set(false);
             instance.dir = null;
+            instance.loads = AtlantisConfig.newLoads();
         }
 
         CLASS_TO_MOD.clear();
@@ -460,13 +480,16 @@ public final class AtlantisConfig {
         configs.sort(Comparator.comparingInt(config -> config.order().ordinal()));
 
         var reads = new ArrayList<CompletableFuture<?>>();
+        var read = new ArrayList<Config<?>>();
         for (final var config : configs) {
             if (!config.isPlayerData() || config.shouldForceLoad()) {
+                read.add(config);
                 reads.add(config.read(true).whenComplete((r, err) -> config.runTask(config::writeAfterRead)));
             }
         }
 
         instance.reads = CompletableFuture.allOf(reads.toArray(CompletableFuture[]::new));
+        instance.loads.begin(reads, () -> read.stream().noneMatch(Config::hasReadFailures));
 
         if (instance.readyLock.tryLock()) {
             instance.ready.set(true);
@@ -507,6 +530,114 @@ public final class AtlantisConfig {
     public static CompletableFuture<Void> reads(String mod) {
         var instance = AtlantisConfig.INSTANCES.get(mod);
         return instance == null ? CompletableFuture.completedFuture(null) : instance.reads;
+    }
+
+    /**
+     * Gets the newest load of the configs of a mod. A load is the reads that start when the configs register, or a
+     * {@link #reload(String, Collection)}. The future completes on the server thread when every read of the load has
+     * finished. Before the configs register, it completes with the first load. It never completes for a mod without
+     * configs.
+     *
+     * @param mod the mod ID
+     * @return a future of {@code true} if every read of the load was successful, or of {@code false} if a read threw
+     *     or a file failed to read (see {@link Config#readFailures()})
+     */
+    public static CompletableFuture<Boolean> loaded(String mod) {
+        return AtlantisConfig.of(mod).loads.current();
+    }
+
+    /**
+     * Checks if the configs of a mod are loading. While they load, data can be missing for a moment, for example
+     * during a reload of data whose instances are read again.
+     *
+     * @param mod the mod ID
+     * @return {@code true} before the first load of the configs of the mod starts, and while a load is in progress
+     */
+    public static boolean isLoading(String mod) {
+        return AtlantisConfig.of(mod).loads.isLoading();
+    }
+
+    /**
+     * Reads configs of a mod again from storage, as one load. Unsaved changes in memory can be lost. It does not write
+     * the configs after the read.
+     *
+     * @param mod the mod ID
+     * @param classes the configuration classes to read. If empty, reads every config of the mod, except player data
+     *     that is not force loaded.
+     * @return a future that completes on the server thread after the reads, as {@link #loaded(String)} does
+     */
+    public static CompletableFuture<Boolean> reload(String mod, Collection<? extends Class<? extends Configuration>> classes) {
+        var instance = AtlantisConfig.of(mod);
+        var selected = new ArrayList<Config<?>>();
+        if (classes.isEmpty()) {
+            for (var config : instance.configs.values()) {
+                if (!config.isPlayerData() || config.shouldForceLoad()) {
+                    selected.add(config);
+                }
+            }
+        } else {
+            for (var clazz : classes) {
+                var config = instance.configs.get(clazz.getCanonicalName());
+                if (config == null) {
+                    AtlantisLogger.warn("Did not reload {}, because it is not a registered config of {}", clazz.getName(), mod);
+                    continue;
+                }
+
+                selected.add(config);
+            }
+        }
+
+        selected.sort(Comparator.comparingInt(config -> config.order().ordinal()));
+        var reads = new ArrayList<CompletableFuture<?>>();
+        for (var config : selected) {
+            reads.add(config.read(true));
+        }
+
+        return instance.loads.begin(reads, () -> selected.stream().noneMatch(Config::hasReadFailures));
+    }
+
+    /**
+     * Gets the files of all configs of a mod that failed to read in the last full read of their config.
+     *
+     * @param mod the mod ID
+     * @return the path of each file relative to the config directory of the mod, mapped to the error message
+     * @see Config#readFailures()
+     */
+    public static Map<String, String> readFailures(String mod) {
+        var failures = new TreeMap<String, String>();
+        for (var config : AtlantisConfig.of(mod).configs.values()) {
+            failures.putAll(config.readFailures());
+        }
+        return failures;
+    }
+
+    /**
+     * Makes a tracker of loads in which no load has started, as a mod has before its configs register.
+     *
+     * @return the tracker, which completes each load on the server thread
+     */
+    static ConfigLoads newLoads() {
+        return new ConfigLoads(AtlantisConfig::onServerThread);
+    }
+
+    /**
+     * Runs the task on the server thread. Runs it at once if there is no server, if this is the server thread, or if
+     * the server refuses the task.
+     *
+     * @param task the task to run
+     */
+    private static void onServerThread(Runnable task) {
+        var server = Mods.modLoader().server();
+        if (server == null) {
+            task.run();
+            return;
+        }
+
+        try {
+            server.execute(task);
+        } catch (RejectedExecutionException e) {
+            task.run();
+        }
     }
 
     /**
@@ -619,10 +750,12 @@ public final class AtlantisConfig {
      *
      * @param mod the mod ID
      * @param clazz the configuration class
-     * @param orElse the value to return if the mod is not ready or the configuration is {@code null}
+     * @param orElse the value to return if the mod is not ready, the class is not registered for the mod, or the
+     *     configuration is {@code null}
      * @param <T> the configuration type
      * @return the configuration, or {@code orElse}
      */
+    @SuppressWarnings("unchecked")
     @ApiStatus.Internal
     static <T extends Configuration> T getOrElse(String mod, Class<? extends T> clazz, T orElse) {
         var instance = AtlantisConfig.of(mod);
@@ -630,7 +763,8 @@ public final class AtlantisConfig {
             return orElse;
         }
 
-        var result = instance.<T>config(clazz.getCanonicalName()).get();
+        var config = (Config<T>) instance.configs.get(clazz.getCanonicalName());
+        var result = config == null ? null : config.get();
         return result == null ? orElse : result;
     }
 
@@ -688,15 +822,15 @@ public final class AtlantisConfig {
      * @param mod the mod ID
      * @param clazz the i18n class
      * @param key the Java field name in the i18n class
-     * @param args the values for {@code %1}, {@code %2} and so on
+     * @param values the value of each placeholder, such as {@code %player%}
      * @param <T> the i18n type
      * @return the formatted message, or empty text if the config is not an i18n config
      */
     @ApiStatus.Internal
-    static <T extends Configuration> Text format(String mod, Class<T> clazz, String key, Object... args) {
+    static <T extends Configuration> Text format(String mod, Class<T> clazz, String key, Placeholder.Value... values) {
         var config = AtlantisConfig.of(mod).<T>config(clazz.getCanonicalName());
         if (config.isLang()) {
-            return config.format(key, args);
+            return config.format(key, values);
         }
         return Text.empty();
     }

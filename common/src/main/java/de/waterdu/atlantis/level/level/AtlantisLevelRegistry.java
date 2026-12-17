@@ -166,7 +166,11 @@ public final class AtlantisLevelRegistry {
      */
     public static ResourceLocation registerChunkGenerator(String namespace, String path, ChunkGeneratorFunction chunkGenerator) {
         var key = AtlantisLevelRegistry.putChunkGenerator(namespace, path, chunkGenerator);
-        TineOwnership.callerTine().ifPresent(owner -> TineRegistries.markRestartRequired(owner, "registered the chunk generator " + key));
+        var owner = TineOwnership.callerTine();
+        if (owner != null) {
+            TineRegistries.markRestartRequired(owner, "registered the chunk generator " + key);
+        }
+
         return key;
     }
 
@@ -217,7 +221,11 @@ public final class AtlantisLevelRegistry {
      */
     public static ResourceLocation registerDimensionType(String namespace, String path, LevelElementFunction<DimensionType> dimensionType) {
         var key = AtlantisLevelRegistry.putDimensionType(namespace, path, dimensionType);
-        TineOwnership.callerTine().ifPresent(owner -> TineRegistries.markRestartRequired(owner, "registered the dimension type " + key));
+        var owner = TineOwnership.callerTine();
+        if (owner != null) {
+            TineRegistries.markRestartRequired(owner, "registered the dimension type " + key);
+        }
+
         return key;
     }
 

@@ -84,7 +84,11 @@ public final class DimensionTypeDeclarations {
             DECLARED.put(key, type);
         }
 
-        TineOwnership.callerTine().ifPresent(owner -> TineRegistries.markRestartRequired(owner, "declared the dimension type " + key));
+        var owner = TineOwnership.callerTine();
+        if (owner != null) {
+            TineRegistries.markRestartRequired(owner, "declared the dimension type " + key);
+        }
+
         return ResourceKey.create(Registries.DIMENSION_TYPE, key);
     }
 

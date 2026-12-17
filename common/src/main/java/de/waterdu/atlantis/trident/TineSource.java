@@ -25,7 +25,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -119,11 +119,11 @@ public final class TineSource {
     }
 
     /**
-     * @return the previous generation, or an empty optional if there is none. The previous generation keeps no
-     *     generation before itself.
+     * @return the previous generation, or {@code null} if there is none. The previous generation keeps no generation
+     *     before itself.
      */
-    public Optional<TineSource> previous() {
-        return Optional.ofNullable(this.previous);
+    public @Nullable TineSource previous() {
+        return this.previous;
     }
 
     /**
@@ -176,12 +176,13 @@ public final class TineSource {
      * Reads an entry.
      *
      * @param entry the name of the entry, with {@code /} as separator
-     * @return the bytes of the entry, or an empty optional if no root has it
+     * @return the bytes of the entry, or {@code null} if no root has it
      * @throws UncheckedIOException if a file in a directory cannot be read
      */
-    public Optional<byte[]> read(String entry) {
+    public byte @Nullable [] read(String entry) {
         var name = TineSource.baseName(TineSource.normalize(entry));
-        return this.root(name).map(root -> root.read(name));
+        var root = this.root(name);
+        return root == null ? null : root.read(name);
     }
 
     /**
@@ -189,11 +190,12 @@ public final class TineSource {
      * Entries in a directory get the URL of their file.
      *
      * @param entry the name of the entry, with {@code /} as separator
-     * @return the URL, or an empty optional if no root has the entry
+     * @return the URL, or {@code null} if no root has the entry
      */
-    public Optional<URL> url(String entry) {
+    public @Nullable URL url(String entry) {
         var name = TineSource.baseName(TineSource.normalize(entry));
-        return this.root(name).map(root -> root.url(name, this.generation));
+        var root = this.root(name);
+        return root == null ? null : root.url(name, this.generation);
     }
 
     /**
@@ -206,8 +208,9 @@ public final class TineSource {
         var normalized = TineSource.normalize(prefix);
         var result = new TreeMap<String, byte[]>();
         for (var name : this.entries()) {
-            if (name.startsWith(normalized)) {
-                this.read(name).ifPresent(bytes -> result.put(name, bytes));
+            var bytes = name.startsWith(normalized) ? this.read(name) : null;
+            if (bytes != null) {
+                result.put(name, bytes);
             }
         }
         return result;
@@ -234,10 +237,11 @@ public final class TineSource {
      * Finds the jar or directory that has an entry.
      *
      * @param entry the name of the entry, with {@code /} as separator
-     * @return the path of the first root that has the entry, or an empty optional if no root has it
+     * @return the path of the first root that has the entry, or {@code null} if no root has it
      */
-    public Optional<Path> origin(String entry) {
-        return this.root(TineSource.normalize(entry)).map(Root::path);
+    public @Nullable Path origin(String entry) {
+        var root = this.root(TineSource.normalize(entry));
+        return root == null ? null : root.path();
     }
 
     /**
@@ -259,7 +263,10 @@ public final class TineSource {
     public Set<String> classNames() {
         var names = new TreeSet<String>();
         for (var entry : this.entries()) {
-            TineSource.className(entry).ifPresent(names::add);
+            var name = TineSource.className(entry);
+            if (name != null) {
+                names.add(name);
+            }
         }
         return names;
     }
@@ -268,9 +275,9 @@ public final class TineSource {
      * Reads the bytes of a class.
      *
      * @param className the binary name of the class
-     * @return the bytes, or an empty optional if the source does not have the class
+     * @return the bytes, or {@code null} if the source does not have the class
      */
-    public Optional<byte[]> classBytes(String className) {
+    public byte @Nullable [] classBytes(String className) {
         return this.read(TineSource.entryName(className));
     }
 
@@ -281,7 +288,10 @@ public final class TineSource {
     public Map<String, byte[]> classBytes() {
         var classes = new LinkedHashMap<String, byte[]>();
         for (var name : this.classNames()) {
-            this.classBytes(name).ifPresent(bytes -> classes.put(name, bytes));
+            var bytes = this.classBytes(name);
+            if (bytes != null) {
+                classes.put(name, bytes);
+            }
         }
         return classes;
     }
@@ -317,7 +327,7 @@ public final class TineSource {
             }
 
             for (var name : entries) {
-                var bytes = this.read(name).orElseThrow();
+                var bytes = Objects.requireNonNull(this.read(name));
                 var file = TineSource.resolveContained(directory, name);
                 if (existing.contains(name) && Files.size(file) == bytes.length && Arrays.equals(Files.readAllBytes(file), bytes)) {
                     continue;
@@ -447,13 +457,13 @@ public final class TineSource {
      * Converts a class entry name to a binary class name.
      *
      * @param entry the name of the entry, such as {@code a/Main.class}
-     * @return the binary name, such as {@code a.Main}, or an empty optional if the entry is not a class of the Tine
+     * @return the binary name, such as {@code a.Main}, or {@code null} if the entry is not a class of the Tine
      */
-    public static Optional<String> className(String entry) {
+    public static @Nullable String className(String entry) {
         if (!entry.endsWith(CLASS_SUFFIX) || entry.startsWith(META_INF) || entry.equals(MODULE_INFO)) {
-            return Optional.empty();
+            return null;
         }
-        return Optional.of(entry.substring(0, entry.length() - CLASS_SUFFIX.length()).replace('/', '.'));
+        return entry.substring(0, entry.length() - CLASS_SUFFIX.length()).replace('/', '.');
     }
 
     /**
@@ -477,15 +487,15 @@ public final class TineSource {
      * Finds the first root that has an entry.
      *
      * @param entry the normalized name of the entry
-     * @return the root, or an empty optional if no root has the entry
+     * @return the root, or {@code null} if no root has the entry
      */
-    private Optional<Root> root(String entry) {
+    private @Nullable Root root(String entry) {
         for (var root : this.roots) {
             if (root.has(entry)) {
-                return Optional.of(root);
+                return root;
             }
         }
-        return Optional.empty();
+        return null;
     }
 
     /**

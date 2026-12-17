@@ -2,9 +2,9 @@ package de.waterdu.atlantis.trident;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.jspecify.annotations.Nullable;
 
 import java.util.List;
-import java.util.Optional;
 import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -29,12 +29,12 @@ class TineOwnershipTest {
     void nestedNamesBelongToTheOutermostClass() {
         TineOwnership.register("tine_a", List.of("com.example.Main"));
 
-        assertThat(TineOwnership.ownerOf("com.example.Main")).contains("tine_a");
-        assertThat(TineOwnership.ownerOf("com.example.Main$Inner")).contains("tine_a");
-        assertThat(TineOwnership.ownerOf("com.example.Main$1")).contains("tine_a");
-        assertThat(TineOwnership.ownerOf("com.example.Main$$Lambda/0x0000000801001000")).contains("tine_a");
-        assertThat(TineOwnership.ownerOf("com.example.Other")).isEmpty();
-        assertThat(TineOwnership.ownerOf("com.example.MainOther")).isEmpty();
+        assertThat(TineOwnership.ownerOf("com.example.Main")).isEqualTo("tine_a");
+        assertThat(TineOwnership.ownerOf("com.example.Main$Inner")).isEqualTo("tine_a");
+        assertThat(TineOwnership.ownerOf("com.example.Main$1")).isEqualTo("tine_a");
+        assertThat(TineOwnership.ownerOf("com.example.Main$$Lambda/0x0000000801001000")).isEqualTo("tine_a");
+        assertThat(TineOwnership.ownerOf("com.example.Other")).isNull();
+        assertThat(TineOwnership.ownerOf("com.example.MainOther")).isNull();
     }
 
     /**
@@ -45,12 +45,12 @@ class TineOwnershipTest {
         TineOwnership.register("tine_a", List.of("com.example.Old"));
         TineOwnership.register("tine_a", List.of("com.example.New"));
 
-        assertThat(TineOwnership.ownerOf("com.example.Old")).isEmpty();
+        assertThat(TineOwnership.ownerOf("com.example.Old")).isNull();
         assertThat(TineOwnership.classesOf("tine_a")).containsExactly("com.example.New");
 
         TineOwnership.unregister("tine_a");
 
-        assertThat(TineOwnership.ownerOf("com.example.New")).isEmpty();
+        assertThat(TineOwnership.ownerOf("com.example.New")).isNull();
         assertThat(TineOwnership.classesOf("tine_a")).isEmpty();
     }
 
@@ -60,16 +60,16 @@ class TineOwnershipTest {
      */
     @Test
     void runAsSetsTheCallerForTheTask() {
-        assertThat(TineOwnership.callerTine()).isEmpty();
+        assertThat(TineOwnership.callerTine()).isNull();
 
         var inner = TineOwnership.runAs("tine_outer", () -> {
             var nested = TineOwnership.runAs("tine_inner", TineOwnership::callerTine);
-            assertThat(TineOwnership.callerTine()).contains("tine_outer");
+            assertThat(TineOwnership.callerTine()).isEqualTo("tine_outer");
             return nested;
         });
 
-        assertThat(inner).contains("tine_inner");
-        assertThat(TineOwnership.callerTine()).isEmpty();
+        assertThat(inner).isEqualTo("tine_inner");
+        assertThat(TineOwnership.callerTine()).isNull();
     }
 
     /**
@@ -80,8 +80,8 @@ class TineOwnershipTest {
     void callerComesFromTheStack() {
         TineOwnership.register("tine_stack", List.of(Caller.class.getName()));
 
-        assertThat(Caller.call(TineOwnership::callerTine)).contains("tine_stack");
-        assertThat(TineOwnership.callerTine()).isEmpty();
+        assertThat(Caller.call(TineOwnership::callerTine)).isEqualTo("tine_stack");
+        assertThat(TineOwnership.callerTine()).isNull();
     }
 
     /**
@@ -91,8 +91,8 @@ class TineOwnershipTest {
     void lambdaOfATineClassBelongsToTheTine() {
         TineOwnership.register("tine_lambda", List.of(TineOwnershipTest.class.getName()));
 
-        assertThat(TineOwnership.ownerOfObject(Caller.lambda())).contains("tine_lambda");
-        assertThat(TineOwnership.ownerOfObject(new Object())).isEmpty();
+        assertThat(TineOwnership.ownerOfObject(Caller.lambda())).isEqualTo("tine_lambda");
+        assertThat(TineOwnership.ownerOfObject(new Object())).isNull();
     }
 
     /**
@@ -111,7 +111,7 @@ class TineOwnershipTest {
          * @param task the task
          * @return the result of the task
          */
-        private static Optional<String> call(Supplier<Optional<String>> task) {
+        private static @Nullable String call(Supplier<@Nullable String> task) {
             return task.get();
         }
 
@@ -132,12 +132,12 @@ class TineOwnershipTest {
         TineOwnership.register("first", List.of("shaded.Library", "first.Main"));
         TineOwnership.register("second", List.of("shaded.Library", "second.Main"));
 
-        assertThat(TineOwnership.ownerOf("shaded.Library")).isEmpty();
-        assertThat(TineOwnership.ownerOf("first.Main")).contains("first");
+        assertThat(TineOwnership.ownerOf("shaded.Library")).isNull();
+        assertThat(TineOwnership.ownerOf("first.Main")).isEqualTo("first");
 
         TineOwnership.unregister("second");
 
-        assertThat(TineOwnership.ownerOf("shaded.Library")).contains("first");
+        assertThat(TineOwnership.ownerOf("shaded.Library")).isEqualTo("first");
         assertThat(TineOwnership.classesOf("first")).containsExactlyInAnyOrder("shaded.Library", "first.Main");
     }
 
@@ -148,7 +148,7 @@ class TineOwnershipTest {
     void runUnownedHasNoCaller() {
         var inside = TineOwnership.runAs("first", () -> TineOwnership.runUnowned(TineOwnership::callerTine));
 
-        assertThat(inside).isEmpty();
-        assertThat(TineOwnership.runAs("first", TineOwnership::callerTine)).contains("first");
+        assertThat(inside).isNull();
+        assertThat(TineOwnership.runAs("first", TineOwnership::callerTine)).isEqualTo("first");
     }
 }

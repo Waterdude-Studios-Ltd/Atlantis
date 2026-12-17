@@ -257,7 +257,7 @@ class PermissionScanner {
         /**
          * The names of the methods whose calls are check sites.
          */
-        val CHECK_NAMES = setOf("check", "checkOffline", "hasPermission", "permission", "requires", "requiresPlayer", "sendToAllWithPerm", "declare")
+        val CHECK_NAMES = setOf("check", "checkOffline", "hasPermission", "permission", "requires", "requiresPlayer", "sendToAllWithPerm", "declare", "reloadCommand")
 
         private val SINGLE_NAMES = setOf("hasPermission", "permission")
         private val SINGLE_OWNERS = setOf(

@@ -1,10 +1,10 @@
 package de.waterdu.atlantis.util.java.version;
 
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 import java.util.regex.Pattern;
 
 /**
@@ -69,12 +69,12 @@ public record Version(int major, int minor, int patch, List<Integer> extra, List
      * Parses versions such as {@code 1}, {@code v1.2}, {@code 1.2.3-beta.1+build} or {@code 19.21.0.247}. A missing
      * minor or patch value is 0. Build metadata is ignored.
      *
-     * @return an empty {@link Optional} if the text is not a valid version
+     * @return the version, or {@code null} if the text is not a valid version
      */
-    public static Optional<Version> parse(String version) {
+    public static @Nullable Version parse(String version) {
         var matcher = PATTERN.matcher(version.trim());
         if (!matcher.matches()) {
-            return Optional.empty();
+            return null;
         }
 
         try {
@@ -84,15 +84,15 @@ public record Version(int major, int minor, int patch, List<Integer> extra, List
                     extra.add(Integer.parseInt(part));
                 }
             }
-            return Optional.of(new Version(
+            return new Version(
                     Integer.parseInt(matcher.group(1)),
                     matcher.group(2) == null ? 0 : Integer.parseInt(matcher.group(2)),
                     matcher.group(3) == null ? 0 : Integer.parseInt(matcher.group(3)),
                     extra,
                     matcher.group(5) == null ? List.of() : List.of(matcher.group(5).split("\\."))
-            ));
+            );
         } catch (NumberFormatException e) {
-            return Optional.empty();
+            return null;
         }
     }
 

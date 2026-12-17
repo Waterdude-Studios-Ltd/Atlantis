@@ -10,7 +10,9 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.loader.api.ModContainer;
 import net.fabricmc.loader.api.metadata.CustomValue;
 import net.fabricmc.loader.api.metadata.ModMetadata;
+import net.fabricmc.loader.api.metadata.ModOrigin;
 import net.fabricmc.loader.api.metadata.Person;
+import net.fabricmc.loader.impl.FabricLoaderImpl;
 import net.fabricmc.loader.impl.launch.FabricLauncherBase;
 import org.jspecify.annotations.Nullable;
 
@@ -22,6 +24,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.jar.JarFile;
 
 /**
  * Gives {@link Trident} the parts of Fabric Loader that it needs. It touches no Minecraft classes, so the
@@ -34,6 +37,9 @@ public class FabricTridentHost implements TridentHost {
     private static final String FABRIC_API_MODULE = "fabric-api:module-lifecycle";
     private static final String UPDATES_URL = "atlantis:updates_url";
     private static final String ALIASES = "aliases";
+    private static final String UNIVERSAL_JAR = "atlantis:universal_jar";
+    private static final String ATLANTIS = "atlantis";
+    private static final String AGENT_CLASS = "Agent-Class";
     private static final Set<Path> CLASS_PATH = ConcurrentHashMap.newKeySet();
 
     /**
@@ -42,6 +48,18 @@ public class FabricTridentHost implements TridentHost {
     @Override
     public Path configDir() {
         return FabricLoader.getInstance().getConfigDir();
+    }
+
+    /**
+     * Gives the mods folder of Fabric Loader, which follows the system property {@code fabric.modsFolder}. The API of
+     * Fabric Loader has no method for it, so this uses the method of its legacy class, which the loader implements.
+     *
+     * @return the mods folder that Fabric Loader searches
+     */
+    @Override
+    @SuppressWarnings("deprecation")
+    public Path modsDirectory() {
+        return FabricLoaderImpl.INSTANCE.getModsDirectory().toPath();
     }
 
     /**
@@ -57,7 +75,7 @@ public class FabricTridentHost implements TridentHost {
 
     /**
      * Gets the info of the Fabric mods and the loaded Tines. Built-in mods, nested mods and Fabric API modules are
-     * left out.
+     * left out, so the nested jar of the universal jar of Atlantis is left out too.
      *
      * @return the info of the mods. Each Fabric mod is registered with {@link UpdateChecker}, with the URL from
      *     its {@code atlantis:updates_url} custom value.
@@ -199,6 +217,51 @@ public class FabricTridentHost implements TridentHost {
     }
 
     /**
+     * Finds the jar in the mods folder that holds Atlantis: the outermost jar that holds the mod {@code atlantis},
+     * which is the universal jar or the Fabric jar of Atlantis. In the universal jar, the classes of Atlantis are in
+     * a nested jar, which Fabric Loader extracts to {@code .fabric/processedMods}, so their code source is not the jar
+     * that the server owner installed.
+     *
+     * @return the installed jar of Atlantis if its manifest names an agent class, else {@code null}
+     */
+    @Override
+    public @Nullable Path agentJar() {
+        var mod = FabricLoader.getInstance().getModContainer(ATLANTIS).orElse(null);
+        while (mod != null && mod.getContainingMod().isPresent()) {
+            mod = mod.getContainingMod().get();
+        }
+
+        if (mod == null || mod.getOrigin().getKind() != ModOrigin.Kind.PATH) {
+            return null;
+        }
+
+        for (var path : mod.getOrigin().getPaths()) {
+            if (FabricTridentHost.isAgentJar(path)) {
+                return path;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param path a path of a mod
+     * @return {@code true} if the path is a jar whose manifest names an agent class
+     */
+    private static boolean isAgentJar(Path path) {
+        if (!Files.isRegularFile(path)) {
+            return false;
+        }
+
+        try (var jar = new JarFile(path.toFile())) {
+            var manifest = jar.getManifest();
+            return manifest != null && manifest.getMainAttributes().getValue(AGENT_CLASS) != null;
+        } catch (IOException | SecurityException e) {
+            return false;
+        }
+    }
+
+    /**
      * @param metadata the metadata of the mod
      * @return the {@code atlantis:updates_url} custom value of the mod, or {@code null} if it is not a string
      */
@@ -215,5 +278,28 @@ public class FabricTridentHost implements TridentHost {
      */
     static boolean isBuiltin(ModContainer mod) {
         return BUILTIN_MOD_TYPE.equals(mod.getMetadata().getType());
+    }
+
+    /**
+     * Checks if the mod is Atlantis in the universal jar. Its {@code fabric.mod.json} has the custom value
+     * {@value #UNIVERSAL_JAR}. The root of the universal jar holds no classes: the classes of Atlantis are in its
+     * nested Fabric jar, which is a library entry (see {@link #isInUniversalJar(ModContainer)}).
+     *
+     * @param mod the mod container
+     * @return {@code true} if the mod is Atlantis in the universal jar
+     */
+    static boolean isUniversalJar(ModContainer mod) {
+        return mod.getMetadata().containsCustomValue(UNIVERSAL_JAR);
+    }
+
+    /**
+     * Checks if the mod is the nested Fabric jar of the universal jar, which holds the classes of Atlantis. Its
+     * {@code fabric.mod.json} is a library entry of the kind that Loom makes, so mod lists hide it.
+     *
+     * @param mod the mod container
+     * @return {@code true} if the universal jar contains the mod
+     */
+    static boolean isInUniversalJar(ModContainer mod) {
+        return mod.getContainingMod().filter(FabricTridentHost::isUniversalJar).isPresent();
     }
 }

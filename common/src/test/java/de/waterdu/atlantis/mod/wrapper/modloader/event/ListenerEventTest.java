@@ -2,11 +2,13 @@ package de.waterdu.atlantis.mod.wrapper.modloader.event;
 
 import de.waterdu.atlantis.mod.impl.common.event.Cancellable;
 import de.waterdu.atlantis.mod.impl.common.event.EventPayload;
+import de.waterdu.atlantis.test.LogCapture;
 import de.waterdu.atlantis.trident.TineContext;
 import de.waterdu.atlantis.trident.TineOwnership;
 import de.waterdu.atlantis.trident.TineRegistries;
 import de.waterdu.atlantis.util.config.Key;
 import net.minecraft.world.InteractionResult;
+import org.apache.logging.log4j.Level;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -130,8 +132,8 @@ class ListenerEventTest {
     void registryInjectListenerMarksRestartRequired() {
         TineOwnership.runAs("tine_r", () -> ListenerEvent.of(UEvent.REGISTRY_INJECT).listen(__ -> InteractionResult.PASS));
 
-        assertThat(TineRegistries.restartRequiredReason("tine_r")).isPresent();
-        assertThat(TineRegistries.restartRequiredReason("tine_other")).isEmpty();
+        assertThat(TineRegistries.restartRequiredReason("tine_r")).isNotNull();
+        assertThat(TineRegistries.restartRequiredReason("tine_other")).isNull();
         ListenerEvent.unlistenAll("tine_r");
     }
 
@@ -240,6 +242,96 @@ class ListenerEventTest {
         event.emit(new Plain(key));
 
         assertThat(order).containsExactly("success", "after");
+    }
+
+    /**
+     * Checks that a listener that throws does not stop the next listeners, and that it does not cancel the payload.
+     */
+    @Test
+    void throwingListenerDoesNotStopTheOthers() {
+        Key<UEvent<Cancelable>> key = freshKey();
+        var event = ListenerEvent.of(key);
+        var order = new ArrayList<String>();
+        event.listen(UEvent.Priority.HIGH, __ -> pass(order, "first"));
+        TineOwnership.runAs("tine_t", () -> event.listen(UEvent.Priority.NORMAL, __ -> {
+            order.add("thrower");
+            throw new IllegalStateException("test");
+        }));
+        event.listen(UEvent.Priority.LOW, __ -> pass(order, "after"));
+
+        var payload = event.emit(new Cancelable(key));
+        event.emit(new Cancelable(key));
+
+        assertThat(payload.cancelled()).isFalse();
+        assertThat(order).containsExactly("first", "thrower", "after", "first", "thrower", "after");
+    }
+
+    /**
+     * Checks that the exception of a listener of a Tine is logged with the prefix of the Tine, and that the message
+     * does not name the Tine a second time. A listener of Atlantis has no prefix.
+     */
+    @Test
+    void aThrowingListenerOfATineIsLoggedWithItsPrefix() {
+        Key<UEvent<Plain>> key = freshKey();
+        var event = ListenerEvent.of(key);
+        TineOwnership.runAs("tine_t", () -> event.listen(__ -> {
+            throw new IllegalStateException("tine");
+        }));
+        event.listen(__ -> {
+            throw new IllegalArgumentException("atlantis");
+        });
+
+        try (var log = LogCapture.atlantis()) {
+            event.emit(new Plain(key));
+
+            var messages = log.events(Level.ERROR).stream().map(logged -> logged.getMessage().getFormattedMessage()).toList();
+            assertThat(messages).hasSize(2);
+            assertThat(messages.get(0)).startsWith("♆ [tine_t] A listener (").doesNotContain("of Tine");
+            assertThat(messages.get(1)).startsWith("A listener (");
+        }
+    }
+
+    /**
+     * Checks that a {@link LinkageError}, such as the {@link NoClassDefFoundError} of a Tine that was torn down, does
+     * not stop the next listeners.
+     */
+    @Test
+    void linkageErrorDoesNotStopTheOthers() {
+        Key<UEvent<Plain>> key = freshKey();
+        var event = ListenerEvent.of(key);
+        var order = new ArrayList<String>();
+        event.listen(UEvent.Priority.HIGH, __ -> {
+            throw new NoClassDefFoundError("test");
+        });
+        event.listen(UEvent.Priority.LOW, __ -> pass(order, "after"));
+
+        event.emit(new Plain(key));
+
+        assertThat(order).containsExactly("after");
+    }
+
+    /**
+     * Checks that a listener that throws can still cancel through the other listeners, and that the next listener
+     * after a cancel does not run.
+     */
+    @Test
+    void cancelAfterThrowingListenerStillStops() {
+        Key<UEvent<Cancelable>> key = freshKey();
+        var event = ListenerEvent.of(key);
+        var order = new ArrayList<String>();
+        event.listen(UEvent.Priority.HIGHEST, __ -> {
+            throw new IllegalStateException("test");
+        });
+        event.listen(UEvent.Priority.NORMAL, __ -> {
+            order.add("canceller");
+            return InteractionResult.FAIL;
+        });
+        event.listen(UEvent.Priority.LOW, __ -> pass(order, "skipped"));
+
+        var payload = event.emit(new Cancelable(key));
+
+        assertThat(payload.cancelled()).isTrue();
+        assertThat(order).containsExactly("canceller");
     }
 
     /**

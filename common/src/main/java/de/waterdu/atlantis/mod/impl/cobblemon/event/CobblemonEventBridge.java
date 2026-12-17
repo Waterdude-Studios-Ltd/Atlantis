@@ -21,6 +21,9 @@ import de.waterdu.atlantis.mod.impl.cobblemon.wrapper.pokemon.battle.CobblemonBa
 import de.waterdu.atlantis.mod.impl.cobblemon.wrapper.pokemon.entity.CobblemonPokemonEntity;
 import de.waterdu.atlantis.mod.impl.cobblemon.wrapper.pokemon.pokemon.CobblemonPokemon;
 import de.waterdu.atlantis.mod.impl.cobblemon.wrapper.pokemon.pokemon.properties.CobblemonPokeBall;
+import de.waterdu.atlantis.mod.impl.common.battle.ActiveBattles;
+import de.waterdu.atlantis.mod.impl.common.battle.BattleCopies;
+import de.waterdu.atlantis.mod.impl.common.battle.BattleEnds;
 import de.waterdu.atlantis.mod.impl.common.event.EventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.pokemon.BattleEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.pokemon.CaptureEventPayload;
@@ -41,6 +44,7 @@ import de.waterdu.atlantis.mod.impl.common.event.pokemon.SpawnEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.pokemon.StarterChosenEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.pokemon.TradeEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
+import de.waterdu.atlantis.mod.wrapper.pokemon.battle.BattleEndReason;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.UBattleParticipant;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.UBattleResult;
 import de.waterdu.atlantis.util.config.Key;
@@ -52,6 +56,7 @@ import net.minecraft.world.InteractionResult;
 import org.jspecify.annotations.Nullable;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -100,10 +105,25 @@ public final class CobblemonEventBridge {
                 event.cancel();
             }
         });
-        on(CobblemonEvents.BATTLE_STARTED_POST, event -> emit(UEvent.POKEMON_BATTLE_START_POST, new BattleEventPayload.StartPost(event, new CobblemonBattle(event.getBattle()))));
+        on(CobblemonEvents.BATTLE_STARTED_POST, event -> {
+            var battle = new CobblemonBattle(event.getBattle());
+            ActiveBattles.started(battle);
+            emit(UEvent.POKEMON_BATTLE_START_POST, new BattleEventPayload.StartPost(event, battle));
+        });
         on(CobblemonEvents.BATTLE_ENDED, event -> {
             var battle = event.getBattle();
-            emit(UEvent.POKEMON_BATTLE_END, new BattleEventPayload.End(event, new CobblemonBattle(battle), results(battle, actor -> {
+            keepExperience(battle);
+            var wrapper = new CobblemonBattle(battle);
+            ActiveBattles.ended(wrapper);
+            var reason = switch (event.getResult()) {
+                case VICTORY -> BattleEndReason.NORMAL;
+                case CAPTURE -> BattleEndReason.CAPTURE;
+                case FORFEIT -> BattleEndReason.FORFEIT;
+                case FLED -> BattleEndReason.FLEE;
+                case STOPPED -> BattleEndReason.COMMAND;
+            };
+            var ending = BattleEnds.ending(wrapper, reason, cause(event.getResult(), event.getForfeitedBy(), battle));
+            emit(UEvent.POKEMON_BATTLE_END, new BattleEventPayload.End(event, wrapper, results(battle, actor -> {
                 if (battle.getWinners().contains(actor)) {
                     return CobblemonBattleResult.VICTORY_RESULT;
                 }
@@ -113,7 +133,7 @@ public final class CobblemonEventBridge {
                 }
 
                 return event.getResult() == BattleEndResult.FLED && actor.getType() == ActorType.PLAYER ? CobblemonBattleResult.FLEE_RESULT : CobblemonBattleResult.DRAW_RESULT;
-            })));
+            }), ending.reason(), ending.cause()));
         });
 
         on(CobblemonEvents.EVOLUTION_ACCEPTED, event -> {
@@ -134,6 +154,10 @@ public final class CobblemonEventBridge {
         on(CobblemonEvents.EXPERIENCE_GAINED_EVENT_PRE, event -> {
             if (event.getSource() instanceof BattleExperienceSource source && !CobblemonProxy.givesExperience(source.getBattle())) {
                 event.cancel();
+                return;
+            }
+
+            if (BattleCopies.isTransferring()) {
                 return;
             }
 
@@ -259,6 +283,63 @@ public final class CobblemonEventBridge {
      */
     private static <P extends EventPayload> P emit(Key<UEvent<P>> key, P payload) {
         return Mods.modLoader().event(key).emit(payload);
+    }
+
+    /**
+     * Gets the actor that Cobblemon makes the cause of the end, where the event tells it. Checked in Cobblemon 1.8.3:
+     * {@code PokemonBattle.end()} gives {@code forfeitedBy} only for {@code FORFEIT}. A flight is known only when one
+     * actor is a player. {@code STOPPED} names nobody: Cobblemon stops the battle when a player leaves or dies, and
+     * {@link BattleEnds} finds that player. {@code StopBattleCommand} ({@code /stopbattle <player>}) also stops it, in
+     * the call of the command, and {@link BattleEnds} names the source of the command.
+     *
+     * @param result the end result of Cobblemon
+     * @param forfeitedBy the actor that forfeited, or {@code null}
+     * @param battle the battle
+     * @return the UUID of the cause, or {@code null}
+     */
+    private static @Nullable UUID cause(BattleEndResult result, @Nullable BattleActor forfeitedBy, PokemonBattle battle) {
+        if (result == BattleEndResult.FORFEIT && forfeitedBy != null) {
+            return new CobblemonBattleParticipant(forfeitedBy).uuid();
+        }
+
+        if (result == BattleEndResult.FLED) {
+            UUID player = null;
+            for (var actor : battle.getActors()) {
+                if (actor.getType() == ActorType.PLAYER) {
+                    if (player != null) {
+                        return null;
+                    }
+
+                    player = new CobblemonBattleParticipant(actor).uuid();
+                }
+            }
+            return player;
+        }
+
+        return null;
+    }
+
+    /**
+     * Gives each real Pokémon of a side that keeps its experience the experience that its copy earned. Cobblemon gives
+     * the experience of the battle in {@code PokemonBattle.end()}, before {@code BATTLE_ENDED}, so the copy has it now.
+     *
+     * @param battle the battle that ends
+     */
+    private static void keepExperience(PokemonBattle battle) {
+        for (var actor : battle.getActors()) {
+            for (var battlePokemon : actor.getPokemonList()) {
+                var copy = BattleCopies.take(battlePokemon.getOriginalPokemon());
+                if (copy == null) {
+                    continue;
+                }
+
+                var gained = copy.gained(pokemon(battlePokemon.getOriginalPokemon()).experience());
+                if (gained > 0) {
+                    var source = new BattleExperienceSource(battle, List.of());
+                    BattleCopies.transfer(() -> CobblemonPokemon.unwrap(copy.original()).addExperience(source, gained));
+                }
+            }
+        }
     }
 
     /**

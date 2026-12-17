@@ -152,6 +152,11 @@ public class Button {
     private boolean lowPriority = false;
 
     /**
+     * Whether this button moves between pages, such as "Go Back" or a page button.
+     */
+    private boolean navigation = false;
+
+    /**
      * Button update callbacks.
      */
     private final List<ButtonUpdateTask> updateTasks = new CopyOnWriteArrayList<>();
@@ -171,30 +176,6 @@ public class Button {
      */
     protected Button(Text name, List<Text> lore, ItemStack item, int index) {
         this(name, lore, item, index, true, false);
-    }
-
-    /**
-     * Constructs a new button with legacy options.
-     *
-     * @param name {@link Button#name}
-     * @param lore {@link Button#lore}
-     * @param item {@link Button#item}
-     * @param index {@link Button#index}
-     */
-    protected Button(String name, String lore, ItemStack item, int index) {
-        this.name = Text.of(name);
-        this.lore = new ArrayList<>();
-        if (lore != null) {
-            for (String line : lore.split("\\n")) {
-                this.lore.add(Text.of(line));
-            }
-        }
-
-        this.item = item;
-        this.index = index;
-        this.stackOverride = false;
-        this.hideTooltips = true;
-        this.hasEffect = false;
     }
 
     /**
@@ -1108,6 +1089,27 @@ public class Button {
     }
 
     /**
+     * Checks if this button moves between pages, such as "Go Back" or a page button. Such a button goes on the
+     * navigation bar of {@link Navigation}, not in the chest rows.
+     *
+     * @return {@code true} for a navigation button
+     */
+    public boolean isNavigation() {
+        return this.navigation;
+    }
+
+    /**
+     * Sets whether this button moves between pages. See {@link #isNavigation()}.
+     *
+     * @param navigation {@code true} for a navigation button
+     * @return this button
+     */
+    public Button setNavigation(boolean navigation) {
+        this.navigation = navigation;
+        return this;
+    }
+
+    /**
      * @return the update tasks of this button. Changes to the list change the button.
      */
     public List<ButtonUpdateTask> updateTasks() {
@@ -1857,30 +1859,33 @@ public class Button {
         }
 
         /**
-         * Adds a left click task that opens the next page. It runs for single and double clicks, so quick clicks are not lost.
+         * Adds a left click task that opens the next page, and marks the button as {@link #navigation()}. It runs for
+         * single and double clicks, so quick clicks are not lost.
          *
          * @return this builder
          */
         public Builder nextPage() {
-            return new OnClickBuilder(this).left().normal().action(Click.NEXT_PAGE);
+            return new OnClickBuilder(this.navigation()).left().normal().action(Click.NEXT_PAGE);
         }
 
         /**
-         * Adds a left click task that opens the previous page. It runs for single and double clicks, so quick clicks are not lost.
+         * Adds a left click task that opens the previous page, and marks the button as {@link #navigation()}. It runs
+         * for single and double clicks, so quick clicks are not lost.
          *
          * @return this builder
          */
         public Builder prevPage() {
-            return new OnClickBuilder(this).left().normal().action(Click.PREVIOUS_PAGE);
+            return new OnClickBuilder(this.navigation()).left().normal().action(Click.PREVIOUS_PAGE);
         }
 
         /**
-         * Adds a left click task that closes the page. It runs for single and double clicks, so quick clicks are not lost.
+         * Adds a left click task that closes the page, and marks the button as {@link #navigation()}. It runs for
+         * single and double clicks, so quick clicks are not lost.
          *
          * @return this builder
          */
         public Builder closePage() {
-            return new OnClickBuilder(this).left().normal().action(Click.CLOSE_PAGE);
+            return new OnClickBuilder(this.navigation()).left().normal().action(Click.CLOSE_PAGE);
         }
 
         /**
@@ -1916,6 +1921,18 @@ public class Button {
          */
         public Builder standardPriority() {
             this.button.setStandardPriority();
+            return this;
+        }
+
+        /**
+         * Marks the button as navigation: it moves between pages, such as "Go Back", "Categories" or a page button.
+         * Put it on the navigation bar of {@link Navigation}. {@link #prevPage()}, {@link #nextPage()} and
+         * {@link #closePage()} mark the button themselves.
+         *
+         * @return this builder
+         */
+        public Builder navigation() {
+            this.button.setNavigation(true);
             return this;
         }
 

@@ -159,7 +159,8 @@ public final class AtlantisData {
      * @return a future of the data
      */
     public static CompletableFuture<AtlantisPlayer> get(PlayerReference player) {
-        return player.entity().map(AtlantisData::get).orElseGet(() -> AtlantisData.get(player.uuid()));
+        var entity = player.entity();
+        return entity == null ? AtlantisData.get(player.uuid()) : AtlantisData.get(entity);
     }
 
     /**

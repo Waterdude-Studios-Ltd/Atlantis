@@ -18,6 +18,7 @@ import de.waterdu.atlantis.ui.api.ButtonCollector;
 import de.waterdu.atlantis.ui.api.Click;
 import de.waterdu.atlantis.ui.api.Decorations;
 import de.waterdu.atlantis.ui.api.Layout;
+import de.waterdu.atlantis.ui.api.Navigation;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.ui.api.PageOptions;
 import de.waterdu.atlantis.ui.internal.AtlantisContainerMenuInternal;
@@ -25,6 +26,7 @@ import de.waterdu.atlantis.ui.internal.AtlantisInventoryInternal;
 import de.waterdu.atlantis.ui.test.TestPage;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.item.ConfigurableItemStack;
+import de.waterdu.atlantis.util.text.Tags;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -251,14 +253,51 @@ public final class AtlantisUIGameTest {
         AtlantisUI.open(player, page, true);
 
         helper.startSequence()
-                .thenExecute(() -> helper.assertTrue(AtlantisUI.FUTURE_OPEN.get(player.getUUID()) == page, "page not queued"))
+                .thenExecute(() -> helper.assertTrue(AtlantisUI.waitingPage(player) == page, "page not queued"))
                 .thenIdle(10)
                 .thenExecute(() -> {
                     helper.assertTrue(player.containerMenu == other, "page opened over another screen");
                     player.containerMenu = player.inventoryMenu;
                 })
                 .thenWaitUntil(() -> container(helper, player))
-                .thenExecute(() -> helper.assertFalse(AtlantisUI.FUTURE_OPEN.containsKey(player.getUUID()), "page still queued"))
+                .thenExecute(() -> helper.assertTrue(AtlantisUI.waitingPage(player) == null, "page still queued"))
+                .thenSucceed();
+    }
+
+    /**
+     * Checks that a page that waits to open is found and dropped by kind, that a dropped page does not open when the
+     * other screen closes, and that the open page is found too.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void aWaitingPageCanBeDropped(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var other = new ChestMenu(MenuType.GENERIC_9x1, 7, player.getInventory(), new SimpleContainer(9), 1);
+        player.containerMenu = other;
+        var page = AtlantisUI.createPage(PageOptions.builder().build());
+        var kept = AtlantisUI.createPage(PageOptions.builder().build());
+
+        AtlantisUI.open(player, page, true);
+
+        helper.startSequence()
+                .thenExecute(() -> {
+                    helper.assertTrue(AtlantisUI.waitingPage(player) == page, "page not waiting");
+                    helper.assertTrue(AtlantisUI.isOpenOrWaiting(player, page::equals), "the waiting page is not found");
+                    helper.assertTrue(AtlantisUI.openPage(player) == null, "a vanilla menu has a page");
+                    helper.assertFalse(AtlantisUI.dropWaiting(player, kept::equals), "a page that the filter refuses was dropped");
+                    helper.assertTrue(AtlantisUI.waitingPage(player) == page, "the page stopped waiting");
+                    helper.assertTrue(AtlantisUI.dropWaiting(player, page::equals), "the page was not dropped");
+                    helper.assertTrue(AtlantisUI.waitingPage(player) == null, "the page still waits");
+                    helper.assertFalse(AtlantisUI.isOpenOrWaiting(player, page::equals), "the dropped page is found");
+                    player.containerMenu = player.inventoryMenu;
+                })
+                .thenIdle(10)
+                .thenExecute(() -> helper.assertTrue(AtlantisUI.openPage(player) == null, "the dropped page opened"))
+                .thenExecute(() -> AtlantisUI.open(player, kept))
+                .thenWaitUntil(() -> helper.assertTrue(AtlantisUI.openPage(player) == kept, "the page did not open"))
+                .thenExecute(() -> helper.assertTrue(AtlantisUI.isOpenOrWaiting(player, kept::equals), "the open page is not found"))
+                .thenExecute(() -> helper.assertFalse(AtlantisUI.dropWaiting(player, kept::equals), "the open page was dropped"))
                 .thenSucceed();
     }
 
@@ -604,6 +643,81 @@ public final class AtlantisUIGameTest {
     }
 
     /**
+     * Checks that {@link AtlantisUI#refresh(PlayerReference, Page)} shows an open page again and keeps its current
+     * page.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void refreshShowsTheOpenPageAgain(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var page = new PagedPage();
+        var before = new AtomicReference<AbstractContainerMenu>();
+
+        AtlantisUI.open(player, page);
+
+        helper.startSequence()
+                .thenWaitUntil(() -> container(helper, player))
+                .thenExecute(() -> {
+                    helper.assertTrue(AtlantisUI.nextPage(player), "nextPage");
+                    before.set(player.containerMenu);
+                    helper.assertTrue(AtlantisUI.refresh(PlayerReference.get(player), page), "refresh of the open page");
+                })
+                .thenWaitUntil(() -> helper.assertTrue(player.containerMenu != before.get(), "the page did not show again"))
+                .thenExecute(() -> {
+                    helper.assertTrue(container(helper, player).atlantisInventory().page() == page, "the same page");
+                    helper.assertValueEqual(AtlantisUI.currentPage(player, 0), 1, "page after refresh");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Checks that {@link AtlantisUI#refresh(PlayerReference, Page)} never opens a page: not after the player closed
+     * it, not while another page shows, and not when the player closes the page or opens another while the new
+     * contents build.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void refreshOpensNoPageThatThePlayerLeft(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var first = new CountingPage();
+        var second = new CountingPage();
+
+        AtlantisUI.open(player, first);
+
+        helper.startSequence()
+                .thenWaitUntil(() -> container(helper, player))
+                .thenExecute(() -> {
+                    helper.assertTrue(AtlantisUI.refresh(player, first), "refresh of the open page");
+                    player.closeContainer();
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(first.builds.get(), 2, "builds of the first page"))
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    helper.assertTrue(player.containerMenu == player.inventoryMenu, "a page opened after the close");
+                    helper.assertFalse(AtlantisUI.refresh(player, first), "refresh of a closed page");
+                    AtlantisUI.open(player, first);
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(first.builds.get(), 3, "builds of the first page"))
+                .thenWaitUntil(() -> container(helper, player))
+                .thenExecute(() -> {
+                    helper.assertTrue(AtlantisUI.refresh(player, first), "refresh of the open page");
+                    AtlantisUI.open(player, second);
+                })
+                .thenWaitUntil(() -> helper.assertTrue(container(helper, player).atlantisInventory().page() == second, "the second page did not open"))
+                .thenWaitUntil(() -> helper.assertValueEqual(first.builds.get(), 4, "builds of the first page"))
+                .thenIdle(5)
+                .thenExecute(() -> {
+                    helper.assertTrue(container(helper, player).atlantisInventory().page() == second, "the first page came back");
+                    helper.assertFalse(AtlantisUI.refresh(player, first), "refresh of a page that another page replaced");
+                })
+                .thenIdle(5)
+                .thenExecute(() -> helper.assertValueEqual(first.builds.get(), 4, "builds of the first page"))
+                .thenSucceed();
+    }
+
+    /**
      * Checks that {@link Button#display} gives a new copy each time, does not keep the viewers as placeholder contexts,
      * and writes no Pixelmon tooltip tag when the button has no tooltip.
      *
@@ -637,7 +751,7 @@ public final class AtlantisUIGameTest {
      */
     @AtlantisGameTest(batch = BATCH)
     public static void displayShowsLoreNotItalicByDefault(GameTestHelper helper) {
-        var button = Button.builder().item(ConfigurableItemStack.of(Items.STONE), 1).name("name").loreLines("<gray>plain").loreLines("<italic>slanted").build();
+        var button = Button.builder().item(ConfigurableItemStack.of(Items.STONE), 1).name("name").loreLines(Tags.GRAY + "plain").loreLines(Tags.ITALIC + "slanted").build();
         var lore = button.display(PlayerReference.get(UUID.randomUUID())).get(DataComponents.LORE);
 
         helper.assertTrue(lore != null && lore.lines().size() == 2, "the lore has not two lines");
@@ -824,7 +938,7 @@ public final class AtlantisUIGameTest {
         helper.startSequence()
                 .thenWaitUntil(() -> unlocked(helper, player))
                 .thenExecute(player::closeContainer)
-                .thenExecute(() -> helper.assertTrue(AtlantisUI.FUTURE_OPEN.get(player.getUUID()) == page, "page was not queued to reopen"))
+                .thenExecute(() -> helper.assertTrue(AtlantisUI.waitingPage(player) == page, "page was not queued to reopen"))
                 .thenWaitUntil(() -> helper.assertTrue(container(helper, player).atlantisInventory().page() == page, "page was not reopened"))
                 .thenSucceed();
     }
@@ -1047,6 +1161,40 @@ public final class AtlantisUIGameTest {
     }
 
     /**
+     * Checks that the decoration palette keeps its page buttons and "Go Back" on the navigation bar and "Clear" in the
+     * action row, below the chest, and that "Go Back" opens the editor.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void thePaletteKeepsItsNavigationBelowTheChest(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var navigation = Navigation.of(6);
+        AtlantisUI.open(player, new DecorationPalette(new DecorationEditor(EditedPage.class)));
+
+        helper.startSequence()
+                .thenWaitUntil(() -> unlocked(helper, player))
+                .thenExecute(() -> {
+                    var menu = container(helper, player);
+                    var misplaced = new ArrayList<Integer>();
+                    menu.atlantisInventory().buttons().forEachButton(0, (counter, button, group, page) -> {
+                        if (button != null && button.isNavigation() && navigation.isInChest(button.index())) {
+                            misplaced.add(button.index());
+                        }
+                        return counter + 1;
+                    });
+                    helper.assertTrue(misplaced.isEmpty(), "navigation in the chest rows: " + misplaced);
+                    helper.assertValueEqual(menu.getSlot(navigation.nextPage()).getItem().getHoverName().getString(), "Next Page", "next page button");
+                    helper.assertValueEqual(menu.getSlot(navigation.back()).getItem().getHoverName().getString(), "Go Back", "Go Back");
+                    helper.assertValueEqual(menu.getSlot(navigation.action(0)).getItem().getHoverName().getString(), "Clear", "Clear");
+                    helper.assertFalse(menu.getSlot(53).getItem().isEmpty(), "the last chest slot has no item");
+                    menu.clicked(navigation.back(), 0, ClickType.PICKUP, player);
+                })
+                .thenWaitUntil(() -> helper.assertTrue(container(helper, player).atlantisInventory().page() instanceof DecorationEditor, "Go Back did not open the editor"))
+                .thenSucceed();
+    }
+
+    /**
      * Gets the Atlantis menu that the player has open.
      *
      * @param helper the GameTest helper
@@ -1150,6 +1298,25 @@ public final class AtlantisUIGameTest {
     /**
      * A page with two button groups. Group 0 has three pages and group 1 has two pages.
      */
+    /**
+     * A page with one row and one button that counts its builds.
+     */
+    private static final class CountingPage implements Page {
+
+        private final AtomicInteger builds = new AtomicInteger();
+
+        @Override
+        public PageOptions options(PlayerReference player) {
+            return PageOptions.builder().rows(1).build();
+        }
+
+        @Override
+        public void addButtons(PlayerReference player, ButtonCollector buttons) {
+            this.builds.incrementAndGet();
+            buttons.collect(Button.builder().item(Items.STONE).index(0));
+        }
+    }
+
     private static final class PagedPage implements Page {
 
         static final net.minecraft.world.item.Item[] ITEMS = {Items.RED_WOOL, Items.GREEN_WOOL, Items.BLUE_WOOL};

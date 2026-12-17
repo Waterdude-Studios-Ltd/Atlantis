@@ -20,7 +20,7 @@ For Tine basics, read the [`tine-example`](../../tine-example) README first.
 | --- | --- | --- |
 | **hotswap** | Redefines the changed classes in place. No Tine code runs. Objects, listeners and static fields stay as they are. | The agent and hotswap turned on ([§4](#4-settings)) |
 | **reinit** | Tears the Tine down and initializes it again on the classes that are already loaded. Does not read a new jar. | `"reloadable": true` (or `--force`) |
-| **reload** | Teardown, then redefines the classes from the new jar or dev directories, then initializes the Tine again. | The agent, hotswap turned on and `"reloadable": true` (or `--force`) |
+| **reload** | Teardown, then redefines the classes from the new Tine file or dev directories, then initializes the Tine again. | The agent, hotswap turned on and `"reloadable": true` (or `--force`) |
 
 Reinit and reload also act on every Tine that depends on the Tine, directly or not. Teardown runs in reverse dependency
 order and init runs in dependency order. All steps that change the game run on the server thread between ticks.
@@ -70,21 +70,41 @@ default of its check, but LuckPerms does not suggest it until the next start.
 
 ## 3. The agent
 
-Hotswap and reload need an instrumentation agent. Atlantis' loader jars contain one
+Hotswap and reload need an instrumentation agent. Each Atlantis jar contains one
 (`de.waterdu.atlantis.agent.AtlantisAgent`). Load it with `-javaagent`, before the `-jar` argument. The path is the
-Atlantis jar in `mods/`.
+Atlantis jar in `mods/`, the same file that the loader loads as the mod.
+
+Atlantis has three server jars. Put one of them in `mods/`, never two:
+
+| Jar | Loaders |
+|---|---|
+| `atlantis-<version>+<mc>.jar` (the universal jar) | NeoForge and Fabric |
+| `atlantis-neoforge-<version>+<mc>.jar` | NeoForge |
+| `atlantis-fabric-<version>+<mc>.jar` | Fabric |
+
+The universal jar holds the two loader jars, and each loader loads only its own. Its agent classes are in
+`META-INF/versions/`, and the JVM finds them there. On the Waterdude maven it is `de.waterdu.atlantis:atlantis`.
 
 **Fabric server:**
 
 ```sh
-java -javaagent:mods/atlantis-fabric-<version>.jar -jar fabric-server-launch.jar nogui
+java -javaagent:mods/atlantis-<version>+<mc>.jar -jar fabric-server-launch.jar nogui
 ```
 
 **NeoForge server:** add this line to `user_jvm_args.txt`, then start with `run.sh` or `run.bat` as usual:
 
 ```
--javaagent:mods/atlantis-neoforge-<version>.jar
+-javaagent:mods/atlantis-<version>+<mc>.jar
 ```
+
+With a loader jar, the path is `mods/atlantis-fabric-<version>+<mc>.jar` or `mods/atlantis-neoforge-<version>+<mc>.jar`.
+
+With the universal jar, Fabric loads one mod, `atlantis`. Its classes are in a nested library jar, which Fabric's log
+lists under it as `de_waterdu_atlantis_atlantis-fabric` and which Mod Menu hides with the other libraries.
+
+With the universal jar, NeoForge puts the jar in its service layer, because the jar holds two FML locators. The log
+shows the NeoForge jar as `atlantis-neoforge-<version>+<mc>.jar` with `[parent: atlantis-<version>+<mc>.jar, locator:
+Atlantis universal jar]`, and no line for the universal jar itself.
 
 **Atlantis' own dev runs:** do not use the mod jar as the agent. Fabric Loader then sees Atlantis twice and can
 pick the intermediary jar, which crashes the named dev runtime. Build the agent-only jar with
@@ -107,10 +127,11 @@ Set these in `config/atlantis/atlantis.aon`. A system property (`-D<name>=<value
 | --- | --- | --- | --- |
 | `tridentHotswapEnabled` | `atlantis.trident.hotswap.enabled` | `false` | Allows `hotswap`, `reload`, `load` and `unload`. Reinit is always available for reloadable Tines. |
 | `tridentHotswapAttach` | `atlantis.trident.hotswap.attach` | `false` | Attaches the Atlantis agent with a helper process when the server did not start with `-javaagent`. |
-| `tridentWatch` | `atlantis.trident.watch` | `AUTO` | Watches the Trident directory and the dev Tine paths, and acts when files change. Changes are debounced until writes stop. `AUTO` watches only when `atlantis.trident.dev` is set; `ON` and `OFF` (`true` and `false` as a property) always or never watch. |
+| `tridentWatch` | `atlantis.trident.watch` | `AUTO` | Watches the Tine folders (the Trident directory and `mods/`) and the dev Tine paths, and acts when files change. It acts on `*.tine` and `*.jar` files; in `mods/`, a `*.jar` file must be a Tine and not a mod. Changes are debounced until writes stop. `AUTO` watches only when `atlantis.trident.dev` is set; `ON` and `OFF` (`true` and `false` as a property) always or never watch. |
 | `tridentWatchAction` | `atlantis.trident.watch.action` | `HOTSWAP` | What the watcher does on a change: `HOTSWAP`, `RELOAD` or `NOTIFY` (log only). |
 | `tridentReloadReplayLogins` | `atlantis.trident.reload.replayLogins` | `true` | Replays the login event of each online player to a Tine after a reinit or reload. A Tine can turn this off with `reloadReplaysLogins`. |
 | none | `atlantis.trident.dev` | none | One extra Tine, as paths joined by the path separator, for example its classes and resources directories. |
+| none | `atlantis.trident.mods` | `true` | Finds Tines in the mods folder of the loader too. Trident reads it at discovery, before `atlantis.aon` loads, so it is a system property only. |
 
 ## 5. Commands
 
@@ -119,18 +140,22 @@ Long steps run off the server thread and send progress messages.
 
 | Command | What it does |
 | --- | --- |
-| `status` | Agent, enhanced redefinition and strategies. For each Tine: generation, `reloadable`, `restartRequired` and the last result. |
-| `list` | Lists the loaded Tines. |
+| `status` | Agent, enhanced redefinition, strategies and the Tine folders. For each Tine: generation, `reloadable`, `restartRequired` and the last result. |
+| `list` | Lists the loaded Tines and the folder and file that each loads from. |
 | `hotswap <id>` | Redefines the changed classes of the Tine. |
 | `reinit <id> [--force]` | Tears the Tine down and initializes it again. |
-| `reload <id> [--force]` | Teardown, redefinition from the new jar or dev directories, then init. |
-| `load <file>` | Loads a new Tine jar from the Trident directory. |
+| `reload <id> [--force]` | Teardown, redefinition from the new Tine file or dev directories, then init. |
+| `load <file>` | Loads a new Tine file (`*.tine` or `*.jar`) from the Trident directory, or else from `mods/`. |
 | `unload <id>` | Tears the Tine down and removes it. Refused if a loaded Tine depends on it. Its classes stay defined, and on a stock JVM its mixins stay applied to loaded targets. A later `load` of the same Tine is its next generation: Trident redefines its loaded classes and keeps the mixin configs that are still registered, so the same limits as a reload apply. |
 | `result <number>` | Shows if a change is still running, finished or failed, with its messages. |
 | `gc` | Runs the leak check now. |
 
 `--force` lets Trident reinit or reload a Tine that is not `reloadable`. Use it only when you know that the Tine can
 be torn down safely.
+
+Hotswap and reload read the Tine file that discovery would load now: of the files with the ID of the Tine, the one
+that comes first. The Trident directory comes before `mods/`, and in one folder a `*.tine` file comes before a `*.jar`
+file. Thus, a Tine moves to a file with a new name after an update, or to a `*.tine` file next to its `*.jar` file.
 
 Each change (`hotswap`, `reinit`, `reload`, `load`, `unload`) gets a number, which its first message shows. The outcome
 is sent when the change completes, on a later tick. A source that only gets the messages that a command sends while it
@@ -242,6 +267,9 @@ The Tine Gradle plugin sets up the **Tine Server** run for hotswap:
 - `-javaagent:` with the Atlantis Fabric jar of the run;
 - `-Datlantis.trident.hotswap.enabled=true` and `-Datlantis.trident.watch=true`;
 - RCON in `run/server/server.properties`, with a generated password that `prepareTineRun` keeps.
+
+The run loads the Tine from its class and resource folders (`-Datlantis.trident.dev`), not from the jar or the
+`*.tine` file of `tineFile`, so a compile is enough and no archive is built.
 
 Workflow:
 

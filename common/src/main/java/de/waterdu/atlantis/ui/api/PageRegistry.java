@@ -11,7 +11,6 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
 /**
  * Gives access to the {@link Page} classes that have a {@link PageKey}, by their keys. The Bootstrapper finds these
@@ -36,10 +35,10 @@ public final class PageRegistry {
      * Gets the page class that has the key.
      *
      * @param key the key of the page
-     * @return the page class, or an empty optional if no page class has the key
+     * @return the page class, or {@code null} if no page class has the key
      */
-    public static Optional<Class<? extends Page>> get(Key<Page> key) {
-        return Optional.ofNullable(PageRegistry.snapshot().pages().get(key));
+    public static @Nullable Class<? extends Page> get(Key<Page> key) {
+        return PageRegistry.snapshot().pages().get(key);
     }
 
     /**

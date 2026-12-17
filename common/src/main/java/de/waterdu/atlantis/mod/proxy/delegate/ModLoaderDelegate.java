@@ -12,6 +12,7 @@ import de.waterdu.atlantis.level.chunk.AtlantisChunkStorage;
 import de.waterdu.atlantis.level.runtime.RuntimeDimensionTypes;
 import de.waterdu.atlantis.level.runtime.RuntimeLevels;
 import de.waterdu.atlantis.level.schematic.Schematics;
+import de.waterdu.atlantis.mod.impl.common.battle.ActiveBattles;
 import de.waterdu.atlantis.mod.impl.common.event.EventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.entity.PlayerEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.server.ServerLifecycleEventPayload;
@@ -22,12 +23,14 @@ import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEventBus;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
+import de.waterdu.atlantis.mod.wrapper.pokemon.battle.BattleEndReason;
 import de.waterdu.atlantis.occasion.OccasionManager;
 import de.waterdu.atlantis.occasion.OccasionRecovery;
 import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.permission.PermissionRegistry;
 import de.waterdu.atlantis.playerdata.UUIDNameCache;
 import de.waterdu.atlantis.self.AtlantisCommand;
+import de.waterdu.atlantis.trident.TineContext;
 import de.waterdu.atlantis.trident.TineReloader;
 import de.waterdu.atlantis.trident.TridentHost;
 import de.waterdu.atlantis.ui.api.AtlantisUI;
@@ -48,6 +51,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ForcedChunksSavedData;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.annotation.Annotation;
@@ -166,8 +170,10 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
 
     /**
      * Runs once when the server stops, before the levels and the players are saved. It stops the runtime Tine changes
-     * of {@link TineReloader}, fires {@link UEvent#SERVER_STOPPING}, and runs {@link #onPlayerLogout(ServerPlayer)}
-     * for each player that is still online, so that the logout callbacks and writes run before the storages close.
+     * of {@link TineReloader}, fires {@link UEvent#SERVER_STOPPING}, ends each Pokémon battle that still runs with
+     * {@link BattleEndReason#SERVER_STOP} (so that the end event reaches the Tines while the data of the players is in
+     * memory), and runs {@link #onPlayerLogout(ServerPlayer)} for each player that is still online, so that the logout
+     * callbacks and writes run before the storages close.
      * Then it removes the runtime levels that are not persistent with {@link RuntimeLevels}, and writes the queued
      * data of every config. It waits for the writes, the logout writes included, up to
      * {@link Settings#getShutdownSaveTimeout()} seconds. The storages accept the writes, although the server no longer
@@ -181,6 +187,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         TineReloader.onServerStopping();
         var stoppingServer = this.server();
         this.event(UEvent.SERVER_STOPPING).emit(new ServerLifecycleEventPayload.Stopping(stoppingServer));
+        ActiveBattles.end(battle -> true, BattleEndReason.SERVER_STOP);
         Storage.SHUTTING_DOWN.set(true);
         var playerList = stoppingServer != null ? stoppingServer.getPlayerList() : null;
         if (playerList != null) {
@@ -219,6 +226,8 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
      */
     default void onServerStopped() {
         this.event(UEvent.SERVER_STOPPED).emit(new ServerLifecycleEventPayload.Stopped(this.server()));
+        ActiveBattles.clear();
+        TineContext.stopExecutors();
         RuntimeLevels.onServerStopped();
         TineReloader.onServerStopped();
         OccasionManager.onServerStopped();
@@ -246,7 +255,12 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     default void onPlayerLogin(ServerPlayer player) {
         ServerSession.login(player.getUUID());
         UUIDNameCache.add(player);
-        PlayerReference.getSafely(player).ifPresent(reference -> reference.reset(player));
+
+        var reference = PlayerReference.find(player);
+        if (reference != null) {
+            reference.reset(player);
+        }
+
         AtlantisConfig.onPlayerJoin(player);
         NetworkUtils.addAddress(player);
         AtlantisCommand.login(player);
@@ -260,7 +274,10 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
      * @param player the player entity after the respawn
      */
     default void onPlayerRespawn(ServerPlayer player) {
-        PlayerReference.getSafely(player).ifPresent(reference -> reference.reset(player));
+        var reference = PlayerReference.find(player);
+        if (reference != null) {
+            reference.reset(player);
+        }
     }
 
     /**
@@ -269,7 +286,10 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
      * @param player the player entity after the dimension change
      */
     default void onPlayerChangeDimension(ServerPlayer player) {
-        PlayerReference.getSafely(player).ifPresent(reference -> reference.reset(player));
+        var reference = PlayerReference.find(player);
+        if (reference != null) {
+            reference.reset(player);
+        }
     }
 
     /**
@@ -287,7 +307,12 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         }
 
         AtlantisConfig.onPlayerLeave(player);
-        PlayerReference.getSafely(player).ifPresent(PlayerReference::reset);
+
+        var reference = PlayerReference.find(player);
+        if (reference != null) {
+            reference.reset();
+        }
+
         RuntimeDimensionTypes.onPlayerLogout(player);
         this.event(UEvent.LOG_OUT).emit(new PlayerEventPayload.LogOut(player));
     }
@@ -368,9 +393,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
      * @param pos the position of the block
      * @return {@code true} if the player can place the block, {@code false} if a listener canceled it
      */
-    default boolean canPlaceBlock(ServerPlayer player, BlockPos pos) {
-        return !this.onBlockPlace(player, pos);
-    }
+    boolean canPlaceBlock(ServerPlayer player, BlockPos pos);
 
     /**
      * Places the block as the player. It fires {@link UEvent#BLOCK_PLACE} first, and does not place the block if a
@@ -391,17 +414,6 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         player.serverLevel().setBlock(pos, state, flags);
         return true;
     }
-
-    /**
-     * Fires {@link UEvent#BLOCK_PLACE} and the loader's block place event, if the loader has one.
-     *
-     * @param player the player that places the block
-     * @param pos the position of the block
-     * @return {@code true} if a listener canceled the placement
-     * @deprecated the result is the opposite of the other block hooks. Use {@link #canPlaceBlock}.
-     */
-    @Deprecated(forRemoval = true)
-    boolean onBlockPlace(ServerPlayer player, BlockPos pos);
 
     /**
      * Fires the loader's block break event before the block is removed.
@@ -467,6 +479,22 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
      * @return a future that completes with {@code true} if the player has the node
      */
     CompletableFuture<Boolean> checkOfflinePermission(MinecraftServer server, UUID uuid, String node, PermissionDefault fallback);
+
+    /**
+     * Checks a permission node at once for a player who has no player object on this server, for example a player who
+     * is offline. {@link de.waterdu.atlantis.permission.Permissions#check(PlayerReference, String, PermissionDefault)}
+     * calls it. The loaders give {@code false}. The loader of {@code TineTesting} gives the permissions of its test
+     * players.
+     *
+     * @param uuid the UUID of the player
+     * @param node the permission node
+     * @param fallback the value when no permission mod sets the node
+     * @return {@code true} if the player has the node. The default is {@code false}.
+     */
+    @ApiStatus.Internal
+    default boolean checkPermissionWithoutPlayer(UUID uuid, String node, PermissionDefault fallback) {
+        return false;
+    }
 
     /**
      * Reads a resource from the jar of each loaded mod. Tines are not included.

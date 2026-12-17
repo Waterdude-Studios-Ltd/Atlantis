@@ -1,0 +1,196 @@
+package de.waterdu.atlantis.file.storage;
+
+import com.google.gson.Gson;
+import de.waterdu.atlantis.file.ClassHolder;
+import de.waterdu.atlantis.file.Config;
+import de.waterdu.atlantis.file.ReadFailureException;
+import de.waterdu.atlantis.file.StorageTestConfigs;
+import de.waterdu.atlantis.file.datatypes.Configuration;
+import de.waterdu.atlantis.test.AtlantisTestEnvironment;
+import de.waterdu.atlantis.test.MinecraftBootstrapped;
+import de.waterdu.atlantis.util.java.ReflectionUtils;
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+
+import static de.waterdu.atlantis.file.StorageTestConfigs.await;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * Tests that {@link Database} storage keeps a row that does not decode, and that a failed query does not give
+ * {@code null}, so that no new data replaces the row.
+ */
+@MinecraftBootstrapped
+@ExtendWith(AtlantisTestEnvironment.class)
+class DatabaseReadFailureTest {
+
+    /**
+     * Checks that a read by UUID of a row with a column that does not decode fails with a
+     * {@link ReadFailureException}, records the row, and that a save of new data for the UUID sends no query.
+     *
+     * @throws SQLException if a stub fails
+     */
+    @Test
+    void aRowThatDoesNotDecodeIsNotReplaced() throws SQLException {
+        var uuid = UUID.randomUUID();
+        var storage = new StubDatabase(StubDatabase.row(uuid, "[broken"));
+        var config = StorageTestConfigs.register(DatabaseFixtures.Record.class, "records", storage);
+
+        var read = storage.readFromUUID(config, uuid);
+
+        assertThat(read).failsWithin(5, TimeUnit.SECONDS).withThrowableThat().havingCause().isInstanceOf(ReadFailureException.class);
+        assertThat(config.readFailures()).containsOnlyKeys(storage.table() + "/" + uuid);
+        assertThat(config.uuidDataMap()).doesNotContainKey(uuid);
+        var created = new DatabaseFixtures.Record("steve");
+        created.setUUID(uuid);
+        assertThat(await(storage.writeSpecific(config, created))).isFalse();
+        verify(storage.statement, never()).execute();
+    }
+
+    /**
+     * Checks that a full read leaves a row with a column that does not decode out of memory, completes with
+     * {@code false} and records the row.
+     *
+     * @throws SQLException if a stub fails
+     */
+    @Test
+    void aFullReadSkipsAndRecordsARowThatDoesNotDecode() throws SQLException {
+        var uuid = UUID.randomUUID();
+        var storage = new StubDatabase(StubDatabase.row(uuid, "[broken"));
+        var config = StorageTestConfigs.register(DatabaseFixtures.Record.class, "records", storage);
+
+        assertThat(await(config.read())).isFalse();
+
+        assertThat(config.all()).isEmpty();
+        assertThat(config.readFailures()).containsOnlyKeys(storage.table() + "/" + uuid);
+    }
+
+    /**
+     * Checks that a row that decodes again after a fix is read, and that its failure is no longer recorded.
+     *
+     * @throws SQLException if a stub fails
+     */
+    @Test
+    void aFixedRowReadsAgain() throws SQLException {
+        var uuid = UUID.randomUUID();
+        var storage = new StubDatabase(StubDatabase.row(uuid, "[broken"));
+        var config = StorageTestConfigs.register(DatabaseFixtures.Record.class, "records", storage);
+        assertThat(storage.readFromUUID(config, uuid)).failsWithin(5, TimeUnit.SECONDS);
+
+        storage.rows = StubDatabase.row(uuid, "[\"a\"]");
+
+        assertThat(await(storage.readFromUUID(config, uuid))).isNotNull();
+        assertThat(config.readFailures()).isEmpty();
+    }
+
+    /**
+     * Checks that a read by UUID whose query fails completes with the error, not with {@code null}, so that a login
+     * does not make new data that replaces the row.
+     */
+    @Test
+    void aFailedQueryIsNotAnEmptyResult() {
+        var storage = new StubDatabase(null);
+        var config = StorageTestConfigs.register(DatabaseFixtures.Record.class, "records", storage);
+
+        var read = storage.readFromUUID(config, UUID.randomUUID());
+
+        assertThat(read).failsWithin(5, TimeUnit.SECONDS).withThrowableThat().havingCause().isInstanceOf(SQLException.class);
+    }
+
+    /**
+     * A database storage without a database: the schema and queries come from the data class, and each query gives
+     * the stub rows. Without rows, each connection fails.
+     */
+    private static final class StubDatabase extends Database {
+
+        private final PreparedStatement statement = mock(PreparedStatement.class);
+        private @Nullable ResultSet rows;
+        private String table = "";
+
+        /**
+         * Creates the storage.
+         *
+         * @param rows the rows of each query, or {@code null} to fail each connection
+         */
+        StubDatabase(@Nullable ResultSet rows) {
+            super("jdbc:mysql://localhost:1/none", "stub", 1);
+            this.rows = rows;
+        }
+
+        /**
+         * Creates a result with one row of {@link DatabaseFixtures.Record}.
+         *
+         * @param uuid the UUID of the row
+         * @param tags the raw JSON of the {@code tags} column
+         * @return the result
+         * @throws SQLException if a stub fails
+         */
+        static ResultSet row(UUID uuid, String tags) throws SQLException {
+            var rows = mock(ResultSet.class);
+            when(rows.next()).thenReturn(true, false);
+            when(rows.getString(anyString())).thenReturn(null);
+            when(rows.getString("uuid")).thenReturn(uuid.toString());
+            when(rows.getString("name")).thenReturn("steve");
+            when(rows.getString("tags")).thenReturn(tags);
+            return rows;
+        }
+
+        /**
+         * @return the table name of the schema, with the prefix that the settings give it
+         */
+        String table() {
+            return this.table;
+        }
+
+        /**
+         * Sets the schema and the queries without a connection.
+         */
+        @Override
+        public <T extends Configuration> void init(Config<T> config, String modId, String key, String path, Gson gson, T configuration, ClassHolder<T> classes) {
+            var schema = Schema.of(modId, path.toLowerCase(), classes.getConfigurationClass());
+            this.table = schema.table();
+            try {
+                ReflectionUtils.field(Database.class, "schema").set(this, schema);
+                ReflectionUtils.field(Database.class, "queries").set(this, Queries.of(modId, schema));
+            } catch (IllegalAccessException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+
+        /**
+         * @return a connection stub
+         * @throws SQLException if the storage has no rows
+         */
+        @Override
+        public Connection connection() throws SQLException {
+            if (this.rows == null) {
+                throw new SQLException("No database");
+            }
+
+            return mock(Connection.class);
+        }
+
+        /**
+         * @return a statement whose query gives the stub rows
+         * @throws SQLException if a stub fails
+         */
+        @Override
+        public PreparedStatement prepareStatement(Connection connection, String sql, List<@Nullable String> values) throws SQLException {
+            when(this.statement.executeQuery()).thenReturn(this.rows);
+            return this.statement;
+        }
+    }
+}

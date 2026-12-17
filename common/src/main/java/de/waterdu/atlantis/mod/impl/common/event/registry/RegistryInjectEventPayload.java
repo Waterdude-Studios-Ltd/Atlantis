@@ -75,10 +75,10 @@ public class RegistryInjectEventPayload implements EventPayload {
      *
      * @param registry the key of the registry
      * @param <E> the type of the registry entries
-     * @return the registry info, or empty if the lookup does not know the registry
+     * @return the registry info, or {@code null} if the lookup does not know the registry
      */
-    public <E> Optional<RegistryOps.RegistryInfo<E>> lookup(ResourceKey<? extends Registry<E>> registry) {
-        return this.lookup.lookup(registry);
+    public <E> RegistryOps.@Nullable RegistryInfo<E> lookup(ResourceKey<? extends Registry<E>> registry) {
+        return this.lookup.lookup(registry).orElse(null);
     }
 
     /**
@@ -90,10 +90,11 @@ public class RegistryInjectEventPayload implements EventPayload {
      * @param registry the key of the registry
      * @param key the key of the entry
      * @param <E> the type of the registry entries
-     * @return the holder of the entry, or empty if the registry is not found
+     * @return the holder of the entry, or {@code null} if the registry is not found
      */
-    public <E> Optional<Holder<E>> get(ResourceKey<? extends Registry<E>> registry, ResourceKey<E> key) {
-        return this.lookup(registry).flatMap(info -> info.getter().get(key));
+    public <E> @Nullable Holder<E> get(ResourceKey<? extends Registry<E>> registry, ResourceKey<E> key) {
+        var info = this.lookup(registry);
+        return info == null ? null : info.getter().get(key).orElse(null);
     }
 
     /**

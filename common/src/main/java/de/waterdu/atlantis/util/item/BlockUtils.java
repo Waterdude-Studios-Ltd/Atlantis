@@ -3,7 +3,6 @@ package de.waterdu.atlantis.util.item;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
@@ -16,8 +15,8 @@ import net.minecraft.world.level.block.CommandBlock;
 import net.minecraft.world.level.block.JigsawBlock;
 import net.minecraft.world.level.block.StructureBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import org.jspecify.annotations.Nullable;
 
-import java.util.Optional;
 
 /**
  * Has utility methods to find, place and break blocks.
@@ -32,9 +31,9 @@ public final class BlockUtils {
      * Finds the block with the ID in the block registry. Air counts as not found.
      *
      * @param block the ID of the block
-     * @return the block, or empty if the ID is not valid, not registered or air
+     * @return the block, or {@code null} if the ID is not valid, not registered or air
      */
-    public static Optional<Block> getBlock(String block) {
+    public static @Nullable Block getBlock(String block) {
         return BlockUtils.getBlock(block, true);
     }
 
@@ -43,9 +42,9 @@ public final class BlockUtils {
      *
      * @param block the ID of the block
      * @param airIsNull if {@code true}, air counts as not found
-     * @return the block, or empty if the ID is not valid or not registered
+     * @return the block, or {@code null} if the ID is not valid or not registered
      */
-    public static Optional<Block> getBlock(String block, boolean airIsNull) {
+    public static @Nullable Block getBlock(String block, boolean airIsNull) {
         return BlockUtils.getBlock(ResourceLocation.tryParse(block), airIsNull);
     }
 
@@ -53,9 +52,9 @@ public final class BlockUtils {
      * Finds the block with the location in the block registry. Air counts as not found.
      *
      * @param location the ID of the block
-     * @return the block, or empty if the location is null, not registered or air
+     * @return the block, or {@code null} if the location is {@code null}, not registered or air
      */
-    public static Optional<Block> getBlock(ResourceLocation location) {
+    public static @Nullable Block getBlock(@Nullable ResourceLocation location) {
         return BlockUtils.getBlock(location, true);
     }
 
@@ -64,14 +63,15 @@ public final class BlockUtils {
      *
      * @param location the ID of the block
      * @param airIsNull if {@code true}, air counts as not found
-     * @return the block, or empty if the location is null or not registered
+     * @return the block, or {@code null} if the location is {@code null} or not registered
      */
-    public static Optional<Block> getBlock(ResourceLocation location, boolean airIsNull) {
-        var block = location == null ? null : Registries.BLOCK.registryFromRegistryKey().getOptional(location).orElse(null);
+    public static @Nullable Block getBlock(@Nullable ResourceLocation location, boolean airIsNull) {
+        var block = location == null ? null : ItemUtils.blockRegistry().getOptional(location).orElse(null);
         if (block == null || (airIsNull && block == Blocks.AIR)) {
-            return Optional.empty();
+            return null;
         }
-        return Optional.of(block);
+
+        return block;
     }
 
     /**

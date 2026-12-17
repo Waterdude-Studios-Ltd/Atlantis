@@ -9,13 +9,18 @@ import de.waterdu.atlantis.file.datatypes.PlayerData;
 import de.waterdu.atlantis.playerdata.UUIDNameCache;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import de.waterdu.atlantis.util.text.Placeholder;
 import de.waterdu.atlantis.util.text.Text;
+import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.Util;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.player.Player;
 import org.jetbrains.annotations.ApiStatus;
+import org.jspecify.annotations.Nullable;
 
 import java.lang.annotation.Annotation;
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -180,15 +185,11 @@ public final class AtlantisConfigProxy {
         }
 
         /**
-         * @return {@code orElse} if the configs of the mod are not ready or the configuration is {@code null}
+         * @return {@code orElse} if the configs of the mod are not ready, the class is not registered, or the
+         *     configuration is {@code null}
          */
         public <T extends Configuration> T orElse(Class<? extends T> clazz, T orElse) {
-            if (this.internal() == null || !this.internal().ready.get()) {
-                return orElse;
-            }
-
-            var result = this.config(clazz).get();
-            return result == null ? orElse : result;
+            return AtlantisConfig.getOrElse(this.modId, clazz, orElse);
         }
 
         /**
@@ -273,47 +274,59 @@ public final class AtlantisConfigProxy {
         }
 
         /**
+         * Gives a text of an i18n class with its placeholders filled:
+         *
+         * <pre>{@code
+         * // lang text: "%player% is not online!"
+         * CONFIG.format(Messages.class, "playerNotOnline", Placeholders.PLAYER.with(name));
+         * }</pre>
+         *
          * @param key the Java field name in the i18n class, not the name in the file. Case does not matter.
-         * @param args the values for {@code %1}, {@code %2} and so on
+         * @param values the value of each placeholder, such as {@code %player%}, made with
+         *     {@link Placeholder#with(Object)}
          * @return empty text if the config is not an i18n file
+         * @see TextUtils#format(Text, Placeholder.Value...)
          */
-        public <T extends Configuration> Text format(Class<T> clazz, String key, Object... args) {
+        public <T extends Configuration> Text format(Class<T> clazz, String key, Placeholder.Value... values) {
             var config = this.config(clazz);
             if (config.isLang()) {
-                return config.format(key, args);
+                return config.format(key, values);
             }
             return Text.empty();
         }
 
         /**
-         * Same as {@link #format(Class, String, Object...)}, with the {@code prefixPositive} message in front.
+         * Same as {@link #format(Class, String, Placeholder.Value...)}, with the {@code prefixPositive} message in
+         * front.
          */
-        public <T extends Configuration> Text formatPositive(Class<T> clazz, String key, Object... args) {
+        public <T extends Configuration> Text formatPositive(Class<T> clazz, String key, Placeholder.Value... values) {
             var config = this.config(clazz);
             if (config.isLang()) {
-                return config.format("prefixPositive").append(config.format(key, args));
+                return config.format("prefixPositive").append(config.format(key, values));
             }
             return Text.empty();
         }
 
         /**
-         * Same as {@link #format(Class, String, Object...)}, with the {@code prefixNeutral} message in front.
+         * Same as {@link #format(Class, String, Placeholder.Value...)}, with the {@code prefixNeutral} message in
+         * front.
          */
-        public <T extends Configuration> Text formatNeutral(Class<T> clazz, String key, Object... args) {
+        public <T extends Configuration> Text formatNeutral(Class<T> clazz, String key, Placeholder.Value... values) {
             var config = this.config(clazz);
             if (config.isLang()) {
-                return config.format("prefixNeutral").append(config.format(key, args));
+                return config.format("prefixNeutral").append(config.format(key, values));
             }
             return Text.empty();
         }
 
         /**
-         * Same as {@link #format(Class, String, Object...)}, with the {@code prefixNegative} message in front.
+         * Same as {@link #format(Class, String, Placeholder.Value...)}, with the {@code prefixNegative} message in
+         * front.
          */
-        public <T extends Configuration> Text formatNegative(Class<T> clazz, String key, Object... args) {
+        public <T extends Configuration> Text formatNegative(Class<T> clazz, String key, Placeholder.Value... values) {
             var config = this.config(clazz);
             if (config.isLang()) {
-                return config.format("prefixNegative").append(config.format(key, args));
+                return config.format("prefixNegative").append(config.format(key, values));
             }
             return Text.empty();
         }
@@ -325,6 +338,47 @@ public final class AtlantisConfigProxy {
          */
         public <T extends Configuration> CompletableFuture<T> get(Class<T> clazz, UUID uuid) {
             return this.config(clazz).get(uuid);
+        }
+
+        /**
+         * Gets the data in memory for the UUID, without a read from storage. The player data of an online player is
+         * always in memory, so use this method where the code needs the data of an online player now, in place of
+         * {@code get(clazz, uuid).getNow(null)}.
+         *
+         * @param clazz the data class
+         * @param uuid the UUID of the instance, for player data the UUID of the player
+         * @param <T> the data type
+         * @return the instance, or {@code null} if it is not in memory
+         */
+        public <T extends Configuration> @Nullable T loadedData(Class<T> clazz, UUID uuid) {
+            return this.config(clazz).uuidDataMap().get(uuid);
+        }
+
+        /**
+         * Gets the player data of the player in memory, without a read from storage. See
+         * {@link #loadedData(Class, UUID)}.
+         *
+         * @param clazz the player data class
+         * @param player the player
+         * @param <T> the player data type
+         * @return the instance, or {@code null} if it is not in memory
+         */
+        public <T extends Configuration> @Nullable T loadedData(Class<T> clazz, Player player) {
+            return this.loadedData(clazz, player.getUUID());
+        }
+
+        /**
+         * Finds the data in memory whose {@link Data#identifier()} is the identifier, without a read from storage.
+         * Use it for data that has an ID that admins choose, for example {@code byIdentifier(Gym.class, "rock")}. It
+         * also finds an instance whose identifier changed since its last save. See {@link Config#byIdentifier}.
+         *
+         * @param clazz the data class
+         * @param identifier the identifier, which is the file name without the extension
+         * @param <T> the data type
+         * @return the instance, or {@code null} if no instance in memory has the identifier
+         */
+        public <T extends Configuration> @Nullable T byIdentifier(Class<T> clazz, String identifier) {
+            return this.config(clazz).byIdentifier(identifier);
         }
 
         /**
@@ -482,6 +536,51 @@ public final class AtlantisConfigProxy {
          */
         public <T extends Configuration> T now(Class<T> clazz, ServerPlayer player) {
             return this.now(clazz, player.getUUID());
+        }
+
+        /**
+         * Gets the newest load of the configs of the mod: the reads at server start or the newest
+         * {@link #reload(Class[])}. Use it to run code once the data is in memory, in place of a loading flag of your
+         * own.
+         *
+         * @return a future that completes on the server thread when every read is done, with {@code true} if every
+         *     read was successful, or {@code false} if a read threw or a file failed to read
+         *     (see {@link Config#readFailures()})
+         * @see AtlantisConfig#loaded(String)
+         */
+        public CompletableFuture<Boolean> loaded() {
+            return AtlantisConfig.loaded(this.modId);
+        }
+
+        /**
+         * @return {@code true} before the first load of the configs of the mod starts, and while a load is in
+         *     progress. Then instances of data can be missing for a moment.
+         */
+        public boolean isLoading() {
+            return AtlantisConfig.isLoading(this.modId);
+        }
+
+        /**
+         * Reads configs of the mod again from storage, as one load. Unsaved changes in memory can be lost.
+         *
+         * @param classes the configuration classes to read. With none, reads every config of the mod except player
+         *     data that is not force loaded.
+         * @return a future that completes on the server thread after the reads, with {@code true} if every read was
+         *     successful
+         * @see AtlantisConfig#reload(String, Collection)
+         */
+        @SafeVarargs
+        public final CompletableFuture<Boolean> reload(Class<? extends Configuration>... classes) {
+            return AtlantisConfig.reload(this.modId, List.of(classes));
+        }
+
+        /**
+         * @return the files of all configs of the mod that failed to read in the last full read, relative to the config
+         *     directory of the mod, mapped to the error message
+         * @see Config#readFailures()
+         */
+        public Map<String, String> readFailures() {
+            return AtlantisConfig.readFailures(this.modId);
         }
 
         /**

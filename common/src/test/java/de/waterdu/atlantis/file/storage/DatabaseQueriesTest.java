@@ -4,11 +4,13 @@ import de.waterdu.atlantis.file.StorageTestConfigs;
 import de.waterdu.atlantis.file.storage.DatabaseFixtures.AutoIncrementRecord;
 import de.waterdu.atlantis.file.storage.DatabaseFixtures.KeywordRecord;
 import de.waterdu.atlantis.file.storage.DatabaseFixtures.Record;
+import de.waterdu.atlantis.file.storage.DatabaseFixtures.ShrunkRecord;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Set;
 
@@ -239,6 +241,56 @@ class DatabaseQueriesTest {
      */
     private static Database.Queries queries(Class<?> type) {
         return Database.Queries.of(DB, schema(type));
+    }
+
+    /**
+     * Checks which columns of a table that {@link Record} made must hold {@code NULL} for {@link ShrunkRecord}: the
+     * level, whose field allows {@code null} now, and the columns that no field uses and that have no default. The
+     * primary key, the name and a column with a default stay.
+     */
+    @Test
+    void columnsToRelaxForAShrunkClass() {
+        var schema = Database.Schema.of("mod", "records", ShrunkRecord.class);
+        var columns = List.of(
+                new Database.Column("uuid", false, "varchar(36)", true, false),
+                new Database.Column("name", false, "varchar(16)", false, false),
+                new Database.Column("level", false, "int", false, false),
+                new Database.Column("score", false, "double", false, false),
+                new Database.Column("flag", false, "tinyint(1)", false, true),
+                new Database.Column("note", true, "text", false, false)
+        );
+
+        assertThat(Database.Queries.columnsToRelax(schema, columns)).extracting(Database.Column::name).containsExactly("level", "score");
+    }
+
+    /**
+     * Checks the statement that lets a column hold {@code NULL}, with the type of the column.
+     */
+    @Test
+    void relaxColumnKeepsTheType() {
+        var schema = Database.Schema.of("mod", "records", ShrunkRecord.class);
+        var queries = Database.Queries.of(DB, schema);
+
+        assertThat(queries.relaxColumn(new Database.Column("score", false, "double", false, false)))
+                .isEqualTo("ALTER TABLE " + TABLE + " MODIFY COLUMN `score` double NULL");
+    }
+
+    /**
+     * Checks that the unique index of a field without {@code uniqueKey} and of a column that no field uses are
+     * dropped, and that the index on uuid, an index that the class declares and indexes on more columns stay.
+     */
+    @Test
+    void uniqueIndexesToDrop() {
+        var indexes = new LinkedHashMap<String, List<String>>();
+        indexes.put("name", List.of("name"));
+        indexes.put("uuid", List.of("uuid"));
+        indexes.put("payload", List.of("payload"));
+        indexes.put("pair", List.of("name", "level"));
+
+        assertThat(Database.Queries.uniqueIndexesToDrop(Database.Schema.of("mod", "records", ShrunkRecord.class), indexes)).containsExactly("name", "payload");
+        assertThat(Database.Queries.uniqueIndexesToDrop(Database.Schema.of("mod", "records", Record.class), indexes)).containsExactly("payload");
+        assertThat(Database.Queries.of(DB, Database.Schema.of("mod", "records", Record.class)).dropIndex("name"))
+                .isEqualTo("ALTER TABLE " + TABLE + " DROP INDEX `name`");
     }
 
     /**

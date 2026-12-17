@@ -91,4 +91,22 @@ class TimeUtilsTest {
 
         assertThat(TimeUtils.daysSinceEpoch()).isBetween(expected - 1, expected + 1);
     }
+
+    /**
+     * Checks that a duration shows days, hours and minutes, leaves out units that are 0, and rounds the minutes up.
+     */
+    @Test
+    void formatDurationShowsDaysHoursAndMinutes() {
+        var day = TimeUtils.DAY_IN_MILLIS;
+        var hour = TimeUtils.HOUR_IN_MILLIS;
+        var minute = TimeUtils.MINUTE_IN_MILLIS;
+
+        assertThat(TimeUtils.formatDuration(day + 2 * hour + 5 * minute)).isEqualTo("1 day 2 hours 5 minutes");
+        assertThat(TimeUtils.formatDuration(2 * day)).isEqualTo("2 days");
+        assertThat(TimeUtils.formatDuration(hour + 1)).isEqualTo("1 hour 1 minute");
+        assertThat(TimeUtils.formatDuration(1)).isEqualTo("1 minute");
+        assertThat(TimeUtils.formatDuration(0)).isEqualTo("0 minutes");
+        assertThat(TimeUtils.formatDuration(-5)).isEqualTo("0 minutes");
+        assertThat(TimeUtils.formatDuration(3 * minute, (unit, value) -> value + "_" + unit.charAt(0))).isEqualTo("3_m");
+    }
 }

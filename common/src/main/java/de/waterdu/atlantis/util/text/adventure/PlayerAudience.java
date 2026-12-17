@@ -51,6 +51,7 @@ import net.minecraft.world.item.component.WrittenBookContent;
 import org.jspecify.annotations.Nullable;
 
 import java.time.Duration;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -78,9 +79,9 @@ public final class PlayerAudience implements Audience, Identified, Sound.Emitter
         this.uuid = uuid;
         this.pointers = Pointers.builder()
                 .withStatic(Identity.UUID, uuid)
-                .withDynamic(Identity.NAME, () -> this.player().map(player -> player.getGameProfile().getName()).orElse(null))
-                .withDynamic(Identity.DISPLAY_NAME, () -> this.player().map(player -> Adventure.toAdventure(player.getDisplayName())).orElse(null))
-                .withDynamic(Identity.LOCALE, () -> this.player().map(Adventure::locale).orElse(null))
+                .withDynamic(Identity.NAME, this::onlineName)
+                .withDynamic(Identity.DISPLAY_NAME, this::onlineDisplayName)
+                .withDynamic(Identity.LOCALE, this::onlineLocale)
                 .withStatic(PermissionChecker.POINTER, this::permission)
                 .build();
     }
@@ -97,10 +98,34 @@ public final class PlayerAudience implements Audience, Identified, Sound.Emitter
     /**
      * Gets the player while the player is online.
      *
-     * @return the player, or an empty optional if the player is offline
+     * @return the player, or {@code null} if the player is offline
      */
-    public Optional<ServerPlayer> player() {
+    public @Nullable ServerPlayer player() {
         return ServerUtils.player(this.uuid);
+    }
+
+    /**
+     * @return the name of the player, or {@code null} if the player is offline
+     */
+    private @Nullable String onlineName() {
+        var player = this.player();
+        return player == null ? null : player.getGameProfile().getName();
+    }
+
+    /**
+     * @return the display name of the player, or {@code null} if the player is offline
+     */
+    private @Nullable Component onlineDisplayName() {
+        var player = this.player();
+        return player == null ? null : Adventure.toAdventure(player.getDisplayName());
+    }
+
+    /**
+     * @return the locale of the player, or {@code null} if the player is offline
+     */
+    private @Nullable Locale onlineLocale() {
+        var player = this.player();
+        return player == null ? null : Adventure.locale(player);
     }
 
     /**
@@ -425,7 +450,10 @@ public final class PlayerAudience implements Audience, Identified, Sound.Emitter
      * @param action the action
      */
     private void ifOnline(Consumer<ServerPlayer> action) {
-        this.player().ifPresent(action);
+        var player = this.player();
+        if (player != null) {
+            action.accept(player);
+        }
     }
 
     /**
@@ -435,9 +463,11 @@ public final class PlayerAudience implements Audience, Identified, Sound.Emitter
      * @return the value of the node, or {@link TriState#NOT_SET} if the player is offline
      */
     private TriState permission(String node) {
-        return this.player()
-                .map(player -> TriState.byBoolean(Permissions.check(player, node, Permissions.fallback(node))))
-                .orElse(TriState.NOT_SET);
+        var player = this.player();
+        if (player == null) {
+            return TriState.NOT_SET;
+        }
+        return TriState.byBoolean(Permissions.check(player, node, Permissions.fallback(node)));
     }
 
     /**
@@ -478,7 +508,7 @@ public final class PlayerAudience implements Audience, Identified, Sound.Emitter
         } else if (emitter instanceof EntityEmitter(Entity entity)) {
             return entity;
         } else if (emitter instanceof PlayerAudience audience) {
-            return audience.player().orElse(null);
+            return audience.player();
         } else if (emitter instanceof Entity entity) {
             return entity;
         } else {

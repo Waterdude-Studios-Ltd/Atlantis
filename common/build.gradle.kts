@@ -174,10 +174,35 @@ val agentTestJar = tasks.register<Jar>("agentTestJar") {
     }
 }
 
+val pixelmonJar: Configuration by configurations.creating {
+    description = "The Pixelmon jar whose item IDs PokemonItemsJarTest checks"
+    isCanBeConsumed = false
+    isTransitive = false
+}
+
+val cobblemonJar: Configuration by configurations.creating {
+    description = "The Cobblemon jar whose item IDs PokemonItemsJarTest checks"
+    isCanBeConsumed = false
+    isTransitive = false
+}
+
+dependencies {
+    commonMod.pixelmon.takeIf { it.isNotBlank() }?.let { pixelmonJar("pixelmon:Pixelmon-${commonMod.mc}-$it-universal:$it") }
+    commonMod.cobblemon.takeIf { it.isNotBlank() }?.let { cobblemonJar("com.cobblemon:neoforge:$it") }
+}
+
 tasks.named<Test>("test") {
     useJUnitPlatform {
         excludeTags("integration", "agent")
     }
+    val pokemonModJars = mapOf(
+        "atlantis.test.pixelmonJar" to pixelmonJar.incoming.artifactView { lenient(true) }.files,
+        "atlantis.test.cobblemonJar" to cobblemonJar.incoming.artifactView { lenient(true) }.files
+    )
+    pokemonModJars.forEach { (property, files) -> inputs.files(files).withPropertyName(property).optional() }
+    jvmArgumentProviders.add(CommandLineArgumentProvider {
+        pokemonModJars.mapNotNull { (property, files) -> files.files.firstOrNull()?.let { "-D$property=${it.absolutePath}" } }
+    })
 }
 
 tasks.register<Test>("agentTest") {

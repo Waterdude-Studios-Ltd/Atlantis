@@ -7,12 +7,13 @@ import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.trident.TineContext;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.text.TextUtils;
+import org.jspecify.annotations.Nullable;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
@@ -206,10 +207,11 @@ public final class AonCommenter {
     private static final class Info {
 
         private final CommentHolder root;
-        private final Map<String, Optional<CommentHolder>> comments = new HashMap<>();
+        private final Map<String, CommentHolder> comments = new HashMap<>();
 
         /**
-         * Reads the comment of the class and the comments of its declared fields.
+         * Reads the comment of the class and the comments of its fields and of the fields of its superclasses, as Gson
+         * writes them. A field of a subclass hides a field of a superclass with the same name.
          *
          * @param root the comment on the configuration class
          * @param type the configuration class
@@ -217,10 +219,13 @@ public final class AonCommenter {
         private Info(AonComment root, Class<? extends Configuration> type) {
             this.root = new CommentHolder(root);
 
-            for (var field : type.getDeclaredFields()) {
-                var comment = field.getAnnotation(AonComment.class);
-                if (comment != null) {
-                    this.putComment(field.getName(), comment);
+            var seen = new HashSet<String>();
+            for (Class<?> current = type; current != null && current != Object.class; current = current.getSuperclass()) {
+                for (var field : current.getDeclaredFields()) {
+                    var comment = field.getAnnotation(AonComment.class);
+                    if (seen.add(field.getName()) && comment != null) {
+                        this.putComment(field.getName(), comment);
+                    }
                 }
             }
         }
@@ -235,7 +240,7 @@ public final class AonCommenter {
         /**
          * @return the field comments, keyed by JSON field name
          */
-        public Map<String, Optional<CommentHolder>> comments() {
+        public Map<String, CommentHolder> comments() {
             return this.comments;
         }
 
@@ -246,17 +251,17 @@ public final class AonCommenter {
          * @param comment the comment on the field
          */
         public void putComment(String field, AonComment comment) {
-            this.comments.put(AonCommenter.javaToJsonField(field), Optional.of(new CommentHolder(comment)));
+            this.comments.put(AonCommenter.javaToJsonField(field), new CommentHolder(comment));
         }
 
         /**
          * Gets the comment of a field.
          *
          * @param field the JSON field name
-         * @return the comment, or an empty optional if the field has no comment
+         * @return the comment, or {@code null} if the field has no comment
          */
-        public Optional<CommentHolder> getComment(String field) {
-            return this.comments.getOrDefault(field, Optional.empty());
+        public @Nullable CommentHolder getComment(String field) {
+            return this.comments.get(field);
         }
 
         /**
@@ -291,7 +296,11 @@ public final class AonCommenter {
                             builder.append(AonCommenter.NEWLINE);
                         }
 
-                        this.getComment(field).ifPresent(comment -> comment.apply(builder));
+                        var comment = this.getComment(field);
+                        if (comment != null) {
+                            comment.apply(builder);
+                        }
+
                         builder.append(field).append(":").append(TextUtils.concat(1, ":", split));
                     }
 

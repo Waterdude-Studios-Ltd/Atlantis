@@ -129,6 +129,22 @@ public final class AtlantisLogger {
     }
 
     /**
+     * Checks if the logger writes messages at the given severity.
+     *
+     * @param severity the level
+     * @return {@code true} if the level is enabled. This is {@code false} for {@link Severity#NONE}.
+     */
+    public static boolean isEnabled(Severity severity) {
+        return switch (severity) {
+            case ERROR -> LOGGER.isErrorEnabled();
+            case WARN -> LOGGER.isWarnEnabled();
+            case INFO -> LOGGER.isInfoEnabled();
+            case DEBUG -> LOGGER.isDebugEnabled();
+            case NONE -> false;
+        };
+    }
+
+    /**
      * Returns a no-op builder when debug logging is disabled. This builder formats nothing that is passed to it.
      *
      * @return a debug-level {@link LogBuilder}

@@ -244,7 +244,7 @@ public final class LootTableGameTest {
      */
     private static void listenPre(Vec3 origin, Consumer<LootTableEventPayload.Pre> listener) {
         Mods.modLoader().event(UEvent.LOOT_TABLE_PRE).listen(payload -> {
-            if (payload.parameter(LootContextParams.ORIGIN).filter(origin::equals).isPresent()) {
+            if (origin.equals(payload.parameter(LootContextParams.ORIGIN))) {
                 listener.accept(payload);
             }
             return InteractionResult.PASS;
@@ -259,7 +259,7 @@ public final class LootTableGameTest {
      */
     private static void listenPost(Vec3 origin, Consumer<LootTableEventPayload.Post> listener) {
         Mods.modLoader().event(UEvent.LOOT_TABLE_POST).listen(payload -> {
-            if (payload.parameter(LootContextParams.ORIGIN).filter(origin::equals).isPresent()) {
+            if (origin.equals(payload.parameter(LootContextParams.ORIGIN))) {
                 listener.accept(payload);
             }
             return InteractionResult.PASS;

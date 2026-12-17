@@ -11,7 +11,6 @@ import com.google.gson.JsonSerializer;
 import de.waterdu.atlantis.util.server.Command;
 import de.waterdu.atlantis.util.text.adventure.Adventure;
 import net.kyori.adventure.text.ComponentLike;
-import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.network.chat.ClickEvent;
@@ -21,15 +20,14 @@ import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.level.ServerPlayer;
 import org.jspecify.annotations.NullMarked;
 
-import java.awt.Color;
 import java.io.Serializable;
 import java.lang.reflect.Type;
 import java.util.Collection;
-import java.util.Locale;
 import java.util.stream.IntStream;
 
 /**
- * Holds a string with color codes and Adventure formatting tags that compiles to a component. This text is mutable: methods such as
+ * Holds a string with MiniMessage formatting tags that compiles to a component. It also reads the legacy codes of an
+ * owner's file or typed text, but code writes tags. This text is mutable: methods such as
  * {@link #append(Object)} change it and return it. {@link Immutable} returns a copy instead. The text is an Adventure
  * {@link ComponentLike}, so Adventure audiences accept it.
  */
@@ -365,11 +363,14 @@ public class Text implements Serializable, Comparable<Text>, CharSequence, Compo
     }
 
     /**
-     * @return a new {@link Text} with {@code %1}, {@code %2} and so on replaced
-     * @see TextUtils#format(String, Object...)
+     * Fills the placeholders of this text, such as {@code %player%}.
+     *
+     * @param values the value of each placeholder, made with {@link Placeholder#with(Object)}
+     * @return a new mutable {@link Text}, without the raw, translatable and MiniMessage flags
+     * @see TextUtils#format(String, Placeholder.Value...)
      */
-    public Text format(Object... args) {
-        return TextUtils.format(this.value, args);
+    public Text format(Placeholder.Value... values) {
+        return TextUtils.format(this.value, values);
     }
 
     /**
@@ -817,112 +818,6 @@ public class Text implements Serializable, Comparable<Text>, CharSequence, Compo
                     return object;
                 }
             }
-        }
-    }
-
-    /**
-     * @return a builder for text with color codes
-     */
-    public static Builder builder() {
-        return new Builder();
-    }
-
-    /**
-     * Builds a {@link Text} from parts and color codes.
-     */
-    @NullMarked
-    public static class Builder {
-
-        private final StringBuilder text;
-
-        /**
-         * Creates an empty builder.
-         */
-        public Builder() {
-            this.text = new StringBuilder();
-        }
-
-        /**
-         * @param text anything {@link TextUtils#asText(Object)} accepts. Components lose their styling.
-         * @return this builder
-         */
-        public <T> Builder append(T text) {
-            this.text.append(TextUtils.asText(text).get());
-            return this;
-        }
-
-        /**
-         * Appends a vanilla color or style code for each format.
-         */
-        public Builder style(ChatFormatting... styles) {
-            for (var style : styles) {
-                this.append(TextUtils.COLOR_CHAR).append(style.toString().substring(1).toUpperCase(Locale.ROOT));
-            }
-            return this;
-        }
-
-        /**
-         * Appends a hex color code. The code applies until the next code.
-         *
-         * @param color the color
-         * @param styles styles to apply with the color
-         * @return this builder
-         */
-        public Builder color(Color color, ChatFormatting... styles) {
-            return this.append(TextUtils.COLOR_CHAR)
-                    .append(TextUtils.HEX_CHAR)
-                    .append(String.format("%06X", 0xFFFFFF & color.getRGB()))
-                    .styleSet(styles);
-        }
-
-        /**
-         * Appends a gradient code. The gradient spreads over the text until the next code.
-         *
-         * @param from the color of the first character
-         * @param to the color of the last character
-         * @param styles styles to apply with the gradient
-         * @return this builder
-         */
-        public Builder gradient(Color from, Color to, ChatFormatting... styles) {
-            return this.append(TextUtils.COLOR_CHAR)
-                    .append(TextUtils.HEX_CHAR)
-                    .append(TextUtils.GRADIENT_CHAR)
-                    .append(String.format("%06X", 0xFFFFFF & from.getRGB()))
-                    .append("-")
-                    .append(String.format("%06X", 0xFFFFFF & to.getRGB()))
-                    .styleSet(styles);
-        }
-
-        /**
-         * Appends the style codes of the formats in brackets, for example {@code [LO]}, or empty brackets if there are
-         * no formats. The brackets end the code, so text that is appended next and starts with {@code [} stays text.
-         *
-         * @param styles the formats to append
-         * @return this builder
-         */
-        private Builder styleSet(ChatFormatting... styles) {
-            this.append("[");
-
-            for (var style : styles) {
-                this.append(style.toString().substring(1).toUpperCase(Locale.ROOT));
-            }
-
-            return this.append("]");
-        }
-
-        /**
-         * @return a new mutable {@link Text}
-         */
-        public Text build() {
-            return this.build(false);
-        }
-
-        /**
-         * @param immutable whether to build an {@link Immutable}
-         * @return a new {@link Text}
-         */
-        public Text build(boolean immutable) {
-            return immutable ? new Immutable(this.text.toString()) : new Text(this.text.toString());
         }
     }
 }

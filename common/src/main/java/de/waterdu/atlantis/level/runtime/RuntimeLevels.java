@@ -25,7 +25,6 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
-import net.minecraft.network.chat.Component;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
@@ -68,7 +67,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Queue;
 import java.util.Set;
 import java.util.UUID;
@@ -126,7 +124,7 @@ public final class RuntimeLevels {
      *     {@link RuntimeLevelException}
      */
     public static CompletableFuture<RuntimeLevel> create(RuntimeLevelSpec spec) {
-        var callerTine = TineOwnership.callerTine().orElse(null);
+        var callerTine = TineOwnership.callerTine();
         var owner = spec.owner() != null ? spec.owner() : callerTine != null ? callerTine : Atlantis.ID;
         var tineOwner = spec.owner() != null ? RuntimeLevels.tineWithId(spec.owner()) : callerTine;
         var future = new CompletableFuture<RuntimeLevel>();
@@ -237,10 +235,10 @@ public final class RuntimeLevels {
      * Gets a runtime level.
      *
      * @param key the key of the level
-     * @return the runtime level, if a runtime level with this key exists and is not removed
+     * @return the runtime level, or {@code null} if no runtime level with this key exists or it is removed
      */
-    public static Optional<RuntimeLevel> get(ResourceKey<Level> key) {
-        return Optional.ofNullable(LEVELS.get(key));
+    public static @Nullable RuntimeLevel get(ResourceKey<Level> key) {
+        return LEVELS.get(key);
     }
 
     /**
@@ -297,39 +295,39 @@ public final class RuntimeLevels {
      * point in a removed runtime level is cleared.
      *
      * @param player the player who logs in, with its saved data already loaded
-     * @param saved the saved data of the player
-     * @return the saved data to use
+     * @param saved the saved data of the player, or {@code null} if the player has none
+     * @return the saved data to use, or {@code null} if the player has none
      */
-    public static Optional<CompoundTag> placeLoggingInPlayer(ServerPlayer player, Optional<CompoundTag> saved) {
+    public static @Nullable CompoundTag placeLoggingInPlayer(ServerPlayer player, @Nullable CompoundTag saved) {
         if (RuntimeLevels.isRemovedLevel(player.getRespawnDimension())) {
             player.setRespawnPosition(Level.OVERWORLD, null, 0.0F, false, false);
         }
 
         var pending = RuntimeDimensionTypes.takePending(player.getUUID());
-        if (pending != null && saved.isPresent()) {
+        if (pending != null && saved != null) {
             player.moveTo(pending.position(), pending.yRot(), pending.xRot());
-            var changed = saved.get().copy();
+            var changed = saved.copy();
             changed.putString("Dimension", pending.target().location().toString());
-            return Optional.of(changed);
+            return changed;
         }
 
-        if (saved.isEmpty() || !saved.get().contains("Dimension", Tag.TAG_STRING)) {
+        if (saved == null || !saved.contains("Dimension", Tag.TAG_STRING)) {
             return saved;
         }
 
-        var location = ResourceLocation.tryParse(saved.get().getString("Dimension"));
+        var location = ResourceLocation.tryParse(saved.getString("Dimension"));
         if (location == null || !RuntimeLevels.isRemovedLevel(ResourceKey.create(Registries.DIMENSION, location))) {
             return saved;
         }
 
         var target = LevelEvacuator.spawnTarget(player);
         player.moveTo(target.position(), target.yRot(), target.xRot());
-        var changed = saved.get().copy();
+        var changed = saved.copy();
         changed.putString("Dimension", Level.OVERWORLD.location().toString());
         changed.remove("RootVehicle");
         AtlantisLogger.info("{} logged out in the removed runtime level {} and logs in at the world spawn", player.getScoreboardName(), location);
 
-        return Optional.of(changed);
+        return changed;
     }
 
     /**
@@ -1352,8 +1350,8 @@ public final class RuntimeLevels {
             return;
         }
 
-        var usesTineClasses = tine.equals(TineOwnership.ownerOfObject(generator).orElse(null))
-                || (runtime.spec().source() instanceof LevelSource.GeneratorSupplier supplier && tine.equals(TineOwnership.ownerOfObject(supplier.factory()).orElse(null)));
+        var usesTineClasses = tine.equals(TineOwnership.ownerOfObject(generator))
+                || (runtime.spec().source() instanceof LevelSource.GeneratorSupplier supplier && tine.equals(TineOwnership.ownerOfObject(supplier.factory())));
         if (usesTineClasses) {
             TineRegistries.markRestartRequired(tine, "keeps the runtime level " + runtime.key().location() + ", which uses its classes");
         }
@@ -1421,7 +1419,7 @@ public final class RuntimeLevels {
      * @return the ID if a Tine with it is loaded, otherwise {@code null}
      */
     private static @Nullable String tineWithId(String id) {
-        return Trident.container(id).isPresent() ? id : null;
+        return Trident.container(id) != null ? id : null;
     }
 
     /**
@@ -1626,7 +1624,7 @@ public final class RuntimeLevels {
 
         for (var player : List.copyOf(level.players())) {
             AtlantisLogger.warn("{} could not be moved out of the runtime level {}, so it is disconnected", player.getScoreboardName(), runtime.key().location());
-            player.connection.disconnect(Component.literal("The level you were in was removed. Join again to continue at the spawn."));
+            player.connection.disconnect(TextUtils.asComponent(Atlantis.messages().levelRemoved));
         }
     }
 

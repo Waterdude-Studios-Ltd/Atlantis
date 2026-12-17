@@ -4,14 +4,11 @@ import de.waterdu.atlantis.file.AtlantisConfigProxy;
 import de.waterdu.atlantis.self.AtlantisListeners;
 import de.waterdu.atlantis.util.concurrency.AtlantisThreadPool;
 import de.waterdu.atlantis.util.java.interfaces.Lazy;
-import de.waterdu.atlantis.util.text.Text;
-import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 
 import java.util.Locale;
 import java.util.UUID;
-import java.util.function.Supplier;
 
 /**
  * <h1>Atlantis</h1>
@@ -92,10 +89,6 @@ public class Atlantis {
      * Logged when a task submitted to an {@link AtlantisThreadPool} throws.
      */
     public static final String ERROR_TEXT = "An error occurred in Atlantis";
-    /**
-     * Sent to players when an action fails. Builds a new {@link Component} on every call.
-     */
-    public static final Supplier<Component> ERROR_MESSAGE = () -> Text.of("&cAn error occurred in Atlantis!").compile();
 
     /**
      * Size of {@link #THREAD_POOL}, and the minimum thread count for data storage.
@@ -111,6 +104,17 @@ public class Atlantis {
     public static final AtlantisConfigProxy.Impl CONFIG = AtlantisConfigProxy.of(ID);
 
     private static final Lazy<AtlantisListeners> LISTENERS = Lazy.of(AtlantisListeners::new);
+    private static final Messages DEFAULT_MESSAGES = new Messages();
+
+    /**
+     * Gets the texts that Atlantis shows to players, from {@code config/atlantis/lang.json}. Read a text each time it
+     * is sent, so that a reload applies.
+     *
+     * @return the texts of the file, or the defaults while the file is not read, for example in a unit test
+     */
+    public static Messages messages() {
+        return Atlantis.CONFIG.orElse(Messages.class, DEFAULT_MESSAGES);
+    }
 
     /**
      * The first call creates the listeners and registers them through {@code Mods.modLoader()}.

@@ -38,14 +38,16 @@ public final class AtlantisTestEnvironment implements BeforeEachCallback, AfterE
     private static final ExtensionContext.Namespace NAMESPACE = ExtensionContext.Namespace.create(AtlantisTestEnvironment.class);
 
     /**
-     * Creates a temporary config directory and a {@link TestModLoader} for it. Then activates the loader as the mod
-     * loader extension and stores it in the test context.
+     * Resets the configs, so that no config keeps the directory of a test that ran before. Then creates a temporary
+     * config directory and a {@link TestModLoader} for it, activates the loader as the mod loader extension and stores
+     * it in the test context.
      *
      * @param context the context of the test
      * @throws IOException if the temporary directory cannot be created
      */
     @Override
     public void beforeEach(ExtensionContext context) throws IOException {
+        AtlantisConfig.resetForTesting();
         var configDir = Files.createTempDirectory("atlantis-test");
         var loader = new TestModLoader(configDir);
         var extension = ModExtension.builder()

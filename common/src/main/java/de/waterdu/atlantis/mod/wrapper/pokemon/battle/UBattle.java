@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.mod.wrapper.pokemon.battle;
 
+import de.waterdu.atlantis.mod.impl.common.battle.BattleEnds;
 import de.waterdu.atlantis.mod.object.ModObject;
 import de.waterdu.atlantis.mod.object.ModObjectKey;
 import de.waterdu.atlantis.mod.wrapper.ModWrapper;
@@ -61,12 +62,33 @@ public abstract class UBattle<T> extends ModWrapper<T> {
     public abstract boolean hasEnded();
 
     /**
-     * Ends the battle.
+     * Ends the battle with no winner: every participant gets a draw. {@code POKEMON_BATTLE_END} fires at once with
+     * {@link BattleEndReason#COMMAND}.
      */
     public abstract void end();
 
     /**
-     * Ends the battle with the given participant's side losing.
+     * Ends the battle with no winner, for the given reason: every participant gets a draw, and
+     * {@code POKEMON_BATTLE_END} fires at once with the reason. Use {@link BattleEndReason#SERVER_STOP} to end a battle
+     * from a {@code SERVER_STOPPING} listener. The end event still reaches the listeners of the Tine then.
+     *
+     * @param reason the reason that the end event gives
+     */
+    public void end(BattleEndReason reason) {
+        var id = this.id();
+        BattleEnds.expect(id, reason, null);
+        try {
+            this.end();
+        } finally {
+            BattleEnds.forget(id);
+        }
+    }
+
+    /**
+     * Ends the battle with the given participant's side losing. The end event gives {@link BattleEndReason#FORFEIT}
+     * with the participant as the cause.
+     *
+     * @param loser a participant of the side that loses
      */
     public abstract void forfeit(UBattleParticipant<?> loser);
 

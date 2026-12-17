@@ -1,10 +1,10 @@
 package de.waterdu.atlantis.util.codec;
 
 import de.waterdu.atlantis.util.config.Key;
+import org.jspecify.annotations.Nullable;
 
 import java.util.HashMap;
 import java.util.Map;
-import java.util.Optional;
 
 /**
  * Holds {@link SimpleCodec}s by their ID.
@@ -30,9 +30,9 @@ public class SimpleCodecPool<T> {
      * Gets the codec with the ID.
      *
      * @param id the ID of the codec
-     * @return the codec, or an empty optional if the pool has no codec with the ID
+     * @return the codec, or {@code null} if the pool has no codec with the ID
      */
-    public Optional<SimpleCodec<T>> get(Key<? extends T> id) {
-        return Optional.ofNullable(this.codecs.get(id));
+    public @Nullable SimpleCodec<T> get(Key<? extends T> id) {
+        return this.codecs.get(id);
     }
 }

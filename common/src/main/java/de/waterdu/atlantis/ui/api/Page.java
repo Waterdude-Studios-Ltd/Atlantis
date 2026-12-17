@@ -5,10 +5,7 @@ import de.waterdu.atlantis.ui.internal.Buttons;
 import de.waterdu.atlantis.util.config.Key;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import net.minecraft.world.entity.player.Player;
-import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
-
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Interface for creating {@link AtlantisUI} pages.
@@ -18,19 +15,6 @@ import java.util.concurrent.ConcurrentHashMap;
  * @since 02/03/2019
  */
 public interface Page {
-
-    /**
-     * Marker in {@link AtlantisUI#FUTURE_OPEN} that closes the current Atlantis page on the next tick. Do not open it.
-     *
-     * @deprecated Use {@link AtlantisUI#close(Player)}, which closes the page that is open when it runs.
-     */
-    @Deprecated
-    Page CLOSURE_PAGE = new Page() {
-        @Override
-        public boolean closureMarker() {
-            return true;
-        }
-    };
 
     /**
      * Gets the key that identifies the page in the {@link PageRegistry}. Set it with {@link PageKey} on the class.
@@ -63,15 +47,30 @@ public interface Page {
     default void addButtons(PlayerReference player, final ButtonCollector collector) {}
 
     /**
-     * Called when the user presses a button on the page.
+     * Called for a click in any slot of the page, also a slot without a button, on the server thread. For a click on a
+     * button, put a handler on the button with {@link Button.Builder#onClick}. Use this method only for slots without
+     * a button, such as the canvas of the decoration editor.
      *
      * @param player the user that sees this page
-     * @param index the index of the pressed button
+     * @param index the index of the clicked slot
      * @param click the {@link Click} representing the user's action
-     * @deprecated Use functional click handlers instead. See the {@link Button.Builder} methods.
      */
-    @Deprecated
     default void onButtonClick(PlayerReference player, int index, Click click) {}
+
+    /**
+     * Checks if a click may reach the page and its button. Atlantis asks it on the server thread for each click on a
+     * button, at the moment of the click and before {@link #onButtonClick} and the click handlers of the button run.
+     * The editor pages ({@code EditorPage}) check their permission gates here, so a player who lost a permission
+     * after the page opened cannot change anything. A page that refuses the click tells the player and can close or
+     * change the page.
+     *
+     * @param player the user who clicked
+     * @param button the clicked button
+     * @return {@code true} to let the click through. The default is {@code true}.
+     */
+    default boolean acceptsClick(PlayerReference player, Button button) {
+        return true;
+    }
 
     /**
      * Called each tick.
@@ -128,17 +127,5 @@ public interface Page {
      */
     default void open(Player player) {
         AtlantisUI.open(player, this);
-    }
-
-    /**
-     * Marker for whether to use this page for page closure, because of how {@link ConcurrentHashMap} is
-     * implemented.
-     * If you do not know what this is for, it is best not to change it.
-     *
-     * @return whether this page is a closure marker
-     */
-    @ApiStatus.Internal
-    default boolean closureMarker() {
-        return false;
     }
 }

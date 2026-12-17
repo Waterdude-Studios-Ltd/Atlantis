@@ -12,6 +12,13 @@ import org.gradle.api.tasks.Nested
 abstract class TineExtension {
 
     /**
+     * Whether `assemble`, and so `build`, also writes the Tine file `build/libs/<name>-<version>.tine`, a copy of the
+     * jar for the `mods` folder of a server, where the loaders do not see it. The `tineFile` task writes it in any case.
+     * Defaults to the Gradle property `tine.tineFile`, or `false`.
+     */
+    abstract val tineFile: Property<Boolean>
+
+    /**
      * The settings of the Tine's update JSON.
      */
     @get:Nested
@@ -82,7 +89,7 @@ abstract class TineHotswapExtension {
 abstract class TineUpdatesExtension {
 
     /**
-     * The public URL of the update JSON. It replaces `${updates_url}` in `tine.json`, and `generateUpdateJson` reads
+     * The public URL of the update JSON. It replaces `${updatesUrl}` in `tine.json`, and `generateUpdateJson` reads
      * the current file from it.
      */
     abstract val url: Property<String>

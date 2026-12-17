@@ -76,7 +76,7 @@ public record TineMetadata(
             throw new IllegalArgumentException("Invalid Tine ID '" + id + "', IDs may only contain [a-z0-9_.-]");
         }
 
-        if (version == null || Version.parse(version).isEmpty()) {
+        if (version == null || Version.parse(version) == null) {
             throw new IllegalArgumentException("Invalid version '" + version + "' for Tine " + id);
         }
 

@@ -8,6 +8,7 @@ import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.Settings;
 import de.waterdu.atlantis.file.AtlantisConfig;
 import de.waterdu.atlantis.file.ConfigFixtures;
+import de.waterdu.atlantis.file.ReadFailureException;
 import de.waterdu.atlantis.file.StorageTestConfigs;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
@@ -207,37 +208,79 @@ class FlatfileTest {
         }
 
         /**
-         * Checks that a corrupt file is renamed to {@code .invalid} and that the default values stay.
+         * Checks that a corrupt file stays as it is, that the default values stay, and that the config records the
+         * failure.
          *
          * @throws IOException if the file cannot be written
          */
         @Test
-        void corruptFileIsMarkedInvalidAndDefaultsAreKept() throws IOException {
+        void corruptFileIsKeptAndRecordedAndDefaultsAreKept() throws IOException {
             var config = StorageTestConfigs.single(new Flatfile());
             Files.writeString(file(), "{\"number\": \"not a number\"}");
 
             assertThat(await(config.read())).isFalse();
 
             assertThat(StorageTestConfigs.number(config.get())).isEqualTo(1);
-            assertThat(file()).doesNotExist();
-            assertThat(read(file().resolveSibling("sampleconfiguration.json.invalid"))).contains("not a number");
+            assertThat(read(file())).contains("not a number");
+            assertThat(config.hasReadFailures()).isTrue();
+            assertThat(config.readFailures()).containsOnlyKeys("sampleconfiguration.json");
         }
 
         /**
-         * Checks that a second corrupt file gets a numbered {@code .invalid} copy and does not replace the first.
+         * Checks that a write after a failed read, such as the write of the defaults after the first read, does not
+         * replace the corrupt file.
          *
          * @throws IOException if the file cannot be written
          */
         @Test
-        void aRepeatedlyCorruptFileGetsNumberedInvalidCopies() throws IOException {
+        void aWriteDoesNotReplaceACorruptFile() throws IOException {
             var config = StorageTestConfigs.single(new Flatfile());
-            for (var i = 0; i < 2; i++) {
-                Files.writeString(file(), "{\"number\": \"broken " + i + "\"}");
-                await(config.read());
-            }
+            Files.writeString(file(), "{\"number\": \"not a number\"}");
+            await(config.read());
 
-            assertThat(read(file().resolveSibling("sampleconfiguration.json.invalid"))).contains("broken 0");
-            assertThat(read(file().resolveSibling("sampleconfiguration.json (1).invalid"))).contains("broken 1");
+            assertThat(await(config.write())).isFalse();
+
+            assertThat(read(file())).contains("not a number");
+        }
+
+        /**
+         * Checks that a reload through {@link AtlantisConfig#reload} reports a file that failed to read, and that the
+         * mod is not loading after the reload.
+         *
+         * @throws IOException if the file cannot be written
+         */
+        @Test
+        void aReloadReportsAFileThatFailedToRead() throws IOException {
+            StorageTestConfigs.single(new Flatfile());
+            var classes = java.util.List.of(ConfigFixtures.SampleConfiguration.class);
+            Files.writeString(file(), "{\"number\": \"not a number\"}");
+
+            assertThat(await(AtlantisConfig.reload(StorageTestConfigs.MOD, classes))).isFalse();
+
+            Files.writeString(file(), "{\"number\": 3}");
+
+            assertThat(await(AtlantisConfig.reload(StorageTestConfigs.MOD, classes))).isTrue();
+            assertThat(AtlantisConfig.isLoading(StorageTestConfigs.MOD)).isFalse();
+            assertThat(await(AtlantisConfig.loaded(StorageTestConfigs.MOD))).isTrue();
+        }
+
+        /**
+         * Checks that a read of a fixed file clears the failure, and that writes work again.
+         *
+         * @throws IOException if the file cannot be written
+         */
+        @Test
+        void aFixedFileReadsAndClearsTheFailure() throws IOException {
+            var config = StorageTestConfigs.single(new Flatfile());
+            Files.writeString(file(), "{\"number\": \"not a number\"}");
+            await(config.read());
+            Files.writeString(file(), "{\"number\": 5, \"text\": \"fixed\"}");
+
+            assertThat(await(config.read())).isTrue();
+
+            assertThat(config.readFailures()).isEmpty();
+            assertThat(StorageTestConfigs.number(config.get())).isEqualTo(5);
+            assertThat(await(config.write())).isTrue();
         }
 
         /**
@@ -560,20 +603,94 @@ class FlatfileTest {
         }
 
         /**
-         * Checks that a read by UUID of a corrupt file gives {@code null} and renames the file to {@code .invalid}.
+         * Checks that a read by UUID of a corrupt file fails with a {@link ReadFailureException}, records the file,
+         * keeps its bytes, and that a save of new data for the UUID does not replace it.
+         *
+         * @throws Exception if the file cannot be written or read
+         */
+        @Test
+        void aCorruptFileReadFromUuidStaysAsItIs() throws Exception {
+            var config = StorageTestConfigs.data(new Flatfile());
+            var data = StorageTestConfigs.newData(3);
+            var corrupt = file(data.uuid().toString());
+            Files.writeString(corrupt, "{\"value\": \"oops\"}");
+            var bytes = Files.readAllBytes(corrupt);
+
+            var read = config.storage().readFromUUID(config, data.uuid());
+
+            assertThat(read).failsWithin(5, TimeUnit.SECONDS).withThrowableThat().havingCause().isInstanceOf(ReadFailureException.class);
+            assertThat(config.readFailures()).containsOnlyKeys(modDir().relativize(corrupt).toString());
+            assertThat(config.uuidDataMap()).doesNotContainKey(data.uuid());
+            assertThat(await(config.storage().writeSpecific(config, data))).isFalse();
+            awaitScheduledTasks();
+            assertThat(Files.readAllBytes(corrupt)).isEqualTo(bytes);
+            try (var files = Files.list(dir())) {
+                assertThat(files.map(path -> path.getFileName().toString())).containsExactly(data.uuid() + ".json");
+            }
+        }
+
+        /**
+         * Checks that a corrupt file that a person fixed reads again, and that its failure is no longer recorded.
          *
          * @throws IOException if the file cannot be written
          */
         @Test
-        void corruptFileReadFromUuidIsMarkedInvalid() throws IOException {
+        void aFixedFileReadsAgain() throws IOException {
             var config = StorageTestConfigs.data(new Flatfile());
             var data = StorageTestConfigs.newData(3);
-            Files.writeString(file(data.uuid().toString()), "{\"value\": \"oops\"}");
+            var file = file(data.uuid().toString());
+            Files.writeString(file, "{\"value\": \"oops\"}");
+            assertThat(config.storage().readFromUUID(config, data.uuid())).failsWithin(5, TimeUnit.SECONDS);
 
-            assertThat(await(config.storage().readFromUUID(config, data.uuid()))).isNull();
+            Files.writeString(file, "{\"uuid\": \"" + data.uuid() + "\", \"value\": 4}");
 
-            assertThat(file(data.uuid().toString())).doesNotExist();
-            assertThat(dir().resolve(data.uuid() + ".json.invalid")).exists();
+            assertThat(StorageTestConfigs.value(await(config.storage().readFromUUID(config, data.uuid())))).isEqualTo(4);
+            assertThat(config.readFailures()).isEmpty();
+        }
+
+        /**
+         * Checks that a corrupt file that a person removed no longer stops a save of the instance.
+         *
+         * @throws Exception if the file cannot be written or removed
+         */
+        @Test
+        void aRemovedCorruptFileNoLongerStopsASave() throws Exception {
+            var config = StorageTestConfigs.data(new Flatfile());
+            var data = StorageTestConfigs.newData(3);
+            var file = file(data.uuid().toString());
+            Files.writeString(file, "{\"value\": \"oops\"}");
+            assertThat(config.storage().readFromUUID(config, data.uuid())).failsWithin(5, TimeUnit.SECONDS);
+
+            Files.delete(file);
+
+            assertThat(await(config.storage().writeSpecific(config, data))).isTrue();
+            assertThat(read(file)).contains("\"value\": 3");
+            assertThat(config.readFailures()).isEmpty();
+        }
+
+        /**
+         * Checks that player data whose file fails to read is not replaced by new data: the read of the instance
+         * fails, the blocking read gives {@code null}, and new data that code makes for the player is not saved over
+         * the file.
+         *
+         * @throws Exception if the file cannot be written or read
+         */
+        @Test
+        void playerDataWithACorruptFileIsNotReplaced() throws Exception {
+            var config = StorageTestConfigs.register(ConfigFixtures.SamplePlayerData.class, "players", new Flatfile());
+            var uuid = UUID.randomUUID();
+            var file = modDir().resolve("players/" + uuid + ".json");
+            Files.writeString(file, "{\"uuid\": \"" + uuid + "\", \"value\": [");
+            var bytes = Files.readAllBytes(file);
+
+            assertThat(config.get(uuid)).failsWithin(5, TimeUnit.SECONDS);
+            assertThat(config.now(uuid)).isNull();
+            var created = new ConfigFixtures.SamplePlayerData(uuid);
+            config.put(created);
+
+            assertThat(await(config.write(created, true))).isFalse();
+            awaitScheduledTasks();
+            assertThat(Files.readAllBytes(file)).isEqualTo(bytes);
         }
 
         /**
@@ -776,42 +893,85 @@ class FlatfileTest {
         }
 
         /**
-         * Checks that a read by name of a corrupt file gives {@code null} and renames the file to {@code .invalid}.
+         * Checks that a read by name of a corrupt file fails with a {@link ReadFailureException}, records the file and
+         * keeps its bytes.
          *
-         * @throws IOException if the file cannot be written
+         * @throws IOException if the file cannot be written or read
          */
         @Test
-        void corruptFileReadFromNameIsMarkedInvalid() throws IOException {
+        void aCorruptFileReadFromNameStaysAsItIs() throws IOException {
             var config = StorageTestConfigs.register(ConfigFixtures.SampleNamedData.class, "named", new Flatfile());
             var corrupt = modDir().resolve("named/bob.json");
             Files.writeString(corrupt, "{\"value\": \"oops\"}");
+            var bytes = Files.readAllBytes(corrupt);
 
-            assertThat(await(config.storage().readFromName(config, "bob"))).isNull();
+            var read = config.storage().readFromName(config, "bob");
 
-            assertThat(corrupt).doesNotExist();
-            assertThat(modDir().resolve("named/bob.json.invalid")).exists();
+            assertThat(read).failsWithin(5, TimeUnit.SECONDS).withThrowableThat().havingCause().isInstanceOf(ReadFailureException.class);
+            assertThat(config.readFailures()).containsOnlyKeys(modDir().relativize(corrupt).toString());
+            assertThat(Files.readAllBytes(corrupt)).isEqualTo(bytes);
+            assertThat(modDir().resolve("named/bob.json.invalid")).doesNotExist();
         }
 
         /**
-         * Checks that a full read skips a corrupt file, and that the cleanup after the read renames it to
-         * {@code .invalid}.
+         * Checks that a full read does not read a file without the data file extension, even if it holds data, and
+         * keeps it.
          *
          * @throws IOException if the file cannot be written
-         * @throws InterruptedException if the wait for the write is interrupted
          */
         @Test
-        void corruptFileIsSkippedWhenReadingTheDirectory() throws IOException, InterruptedException {
+        void aFileWithAnotherExtensionIsNotRead() throws IOException {
+            var config = StorageTestConfigs.data(new Flatfile());
+            var data = StorageTestConfigs.newData(3);
+            Files.createDirectories(dir());
+            var other = dir().resolve(data.uuid() + ".json.old");
+            Files.writeString(other, "{\"uuid\": \"" + data.uuid() + "\", \"value\": 3}");
+
+            assertThat(await(config.read())).isTrue();
+
+            assertThat(config.all()).isEmpty();
+            assertThat(other).exists();
+        }
+
+        /**
+         * Checks that a full read skips a corrupt file, completes with {@code false}, records the file, and that the
+         * cleanup after the read keeps the file.
+         *
+         * @throws Exception if a file cannot be written or a wait fails
+         */
+        @Test
+        void corruptFileIsSkippedAndKeptWhenReadingTheDirectory() throws Exception {
             var config = StorageTestConfigs.data(new Flatfile());
             var good = StorageTestConfigs.newData(1);
             await(config.storage().writeSpecific(config, good));
             var corrupt = file("corrupt");
             Files.writeString(corrupt, "{\"value\": \"oops\"}");
 
-            assertThat(await(config.read())).isTrue();
+            assertThat(await(config.read())).isFalse();
 
             assertThat(config.all()).containsExactly(good);
-            awaitUntil("the corrupt file is marked invalid", () -> Files.exists(dir().resolve("corrupt.json.invalid")));
-            assertThat(corrupt).doesNotExist();
+            assertThat(config.readFailures()).containsOnlyKeys(modDir().relativize(corrupt).toString());
+            awaitScheduledTasks();
+            assertThat(read(corrupt)).contains("oops");
+            assertThat(dir().resolve("corrupt.json.invalid")).doesNotExist();
+        }
+
+        /**
+         * Checks that a new instance whose file is a corrupt file that failed to read does not replace that file.
+         *
+         * @throws Exception if a file cannot be written or a wait fails
+         */
+        @Test
+        void aWriteDoesNotReplaceACorruptDataFile() throws Exception {
+            var config = StorageTestConfigs.data(new Flatfile());
+            var data = StorageTestConfigs.newData(1);
+            var corrupt = file(data.uuid().toString());
+            Files.writeString(corrupt, "{\"value\": \"oops\"}");
+            await(config.read());
+
+            assertThat(await(config.storage().writeSpecific(config, data))).isFalse();
+
+            assertThat(read(corrupt)).contains("oops");
         }
 
         /**
@@ -923,23 +1083,23 @@ class FlatfileTest {
     class CleanFolder {
 
         /**
-         * Checks that a file whose name does not match the identifier of its instance is marked invalid, and that
-         * the instance stays in memory.
+         * Checks that a file whose name does not match the identifier of its instance is moved to the {@code bin}
+         * directory of Atlantis, and that the instance stays in memory.
          *
          * @throws IOException if the file cannot be written
          * @throws InterruptedException if the wait for the write is interrupted
          */
         @Test
-        void misnamedFileIsMarkedInvalidAndItsInstanceStaysLoaded() throws IOException, InterruptedException {
+        void aMisnamedFileGoesToTheErrorBinAndItsInstanceStaysLoaded() throws IOException, InterruptedException {
             var config = StorageTestConfigs.data(new Flatfile());
             var data = StorageTestConfigs.newData(5);
             await(config.storage().writeSpecific(config, data));
-            Files.move(dir().resolve(data.uuid() + ".json"), dir().resolve("stale.json"));
+            Files.move(dir().resolve(data.uuid() + ".json"), dir().resolve("misnamed.json"));
 
             assertThat(await(config.read())).isTrue();
 
-            awaitUntil("the misnamed file is marked invalid", () -> Files.exists(dir().resolve("stale.json.invalid")));
-            assertThat(dir().resolve("stale.json")).doesNotExist();
+            awaitUntil("the misnamed file is moved to the error bin", () -> Files.exists(backup(config, "misnamed.json")));
+            assertThat(dir().resolve("misnamed.json")).doesNotExist();
             assertThat(StorageTestConfigs.value(config.now(data.uuid()))).isEqualTo(5);
         }
 
@@ -957,12 +1117,12 @@ class FlatfileTest {
             await(config.storage().writeSpecific(config, second));
             Files.writeString(dir().resolve("corrupt.json"), "{\"value\": \"oops\"}");
 
-            assertThat(await(config.read())).isTrue();
+            assertThat(await(config.read())).isFalse();
 
-            awaitUntil("the cleanup has run", () -> Files.exists(dir().resolve("corrupt.json.invalid")));
             awaitScheduledTasks();
             assertThat(dir().resolve(first.uuid() + ".json")).exists();
             assertThat(dir().resolve(second.uuid() + ".json")).exists();
+            assertThat(dir().resolve("corrupt.json")).exists();
         }
 
         /**
@@ -977,11 +1137,9 @@ class FlatfileTest {
             var outside = StorageTestConfigs.newData(7);
             await(config.storage().writeSpecific(config, outside));
             config.addPutListener(data -> data.uuid().equals(outside.uuid()));
-            Files.writeString(dir().resolve("corrupt.json"), "{\"value\": \"oops\"}");
 
             assertThat(await(config.read())).isTrue();
 
-            awaitUntil("the cleanup has run", () -> Files.exists(dir().resolve("corrupt.json.invalid")));
             awaitScheduledTasks();
             assertThat(config.uuidDataMap()).doesNotContainKey(outside.uuid());
             assertThat(dir().resolve(outside.uuid() + ".json")).exists();
@@ -1002,11 +1160,9 @@ class FlatfileTest {
             Files.writeString(hidden, "hidden");
             Files.writeString(temp, "partial");
             Files.writeString(foreign, "notes");
-            Files.writeString(dir().resolve("corrupt.json"), "{\"value\": \"oops\"}");
 
             assertThat(await(config.read())).isTrue();
 
-            awaitUntil("the cleanup has run", () -> Files.exists(dir().resolve("corrupt.json.invalid")));
             awaitScheduledTasks();
             assertThat(hidden).exists();
             assertThat(temp).exists();
@@ -1017,17 +1173,38 @@ class FlatfileTest {
          * Checks that the cleanup also goes through subdirectories.
          *
          * @throws IOException if the file cannot be written
+         * @throws InterruptedException if the wait for the write is interrupted
          */
         @Test
-        void orphanedFilesInSubdirectoriesAreMarkedInvalid() throws IOException {
+        void staleFilesInSubdirectoriesGoToTheErrorBin() throws IOException, InterruptedException {
+            var config = StorageTestConfigs.data(new Flatfile());
+            var data = StorageTestConfigs.newData(5);
+            await(config.storage().writeSpecific(config, data));
+            var sub = Files.createDirectories(dir().resolve("sub"));
+            Files.copy(dir().resolve(data.uuid() + ".json"), sub.resolve("substale.json"));
+
+            assertThat(await(config.read())).isTrue();
+
+            awaitUntil("the file in the subdirectory is moved to the error bin", () -> Files.exists(backup(config, "substale.json")));
+            assertThat(sub.resolve("substale.json")).doesNotExist();
+        }
+
+        /**
+         * Checks that the cleanup keeps a corrupt file in a subdirectory.
+         *
+         * @throws Exception if a file cannot be written or a wait fails
+         */
+        @Test
+        void corruptFilesInSubdirectoriesAreKept() throws Exception {
             var config = StorageTestConfigs.data(new Flatfile());
             var sub = Files.createDirectories(dir().resolve("sub"));
             Files.writeString(sub.resolve("corrupt.json"), "{\"value\": \"oops\"}");
 
-            assertThat(await(config.read())).isTrue();
+            assertThat(await(config.read())).isFalse();
 
-            awaitUntil("the file in the subdirectory is marked invalid", () -> Files.exists(sub.resolve("corrupt.json.invalid")));
-            assertThat(sub.resolve("corrupt.json")).doesNotExist();
+            awaitScheduledTasks();
+            assertThat(sub.resolve("corrupt.json")).exists();
+            assertThat(config.readFailures()).containsOnlyKeys(modDir().relativize(sub.resolve("corrupt.json")).toString());
         }
 
         /**
@@ -1042,41 +1219,47 @@ class FlatfileTest {
             await(config.storage().writeSpecific(config, data));
             var file = dir().resolve(data.uuid() + ".aon");
             assertThat(file).exists();
-            Files.writeString(dir().resolve("corrupt.aon"), "{\"value\": \"oops\"}");
 
             assertThat(await(config.read())).isTrue();
 
-            awaitUntil("the cleanup has run", () -> Files.exists(dir().resolve("corrupt.aon.invalid")));
             awaitScheduledTasks();
             assertThat(file).exists();
             assertThat(StorageTestConfigs.value(config.now(data.uuid()))).isEqualTo(3);
         }
 
         /**
-         * Checks that an orphaned file is moved to the {@code bin} directory of Atlantis when the error bin is
-         * enabled.
+         * Checks that the cleanup keeps a corrupt file byte for byte, and that no file goes to the error bin or gets
+         * another name.
          *
-         * @throws IOException if the file cannot be written
+         * @throws Exception if a file cannot be written or a wait fails
          */
         @Test
-        void orphanedFileIsMovedToTheErrorBinWhenEnabled() throws IOException {
-            var settings = Settings.get();
-            var useBin = settings.isUseErrorBin();
-            settings.setUseErrorBin(true);
-            try {
-                var config = StorageTestConfigs.data(new Flatfile());
-                var corrupt = dir().resolve("corrupt.json");
-                Files.writeString(corrupt, "{\"value\": \"oops\"}");
+        void aCorruptFileKeepsItsBytesAndItsName() throws Exception {
+            var config = StorageTestConfigs.data(new Flatfile());
+            var corrupt = Files.createDirectories(dir()).resolve("corrupt.json");
+            Files.writeString(corrupt, "{\"value\": \"oops\"}");
+            var bytes = Files.readAllBytes(corrupt);
 
-                assertThat(await(config.read())).isTrue();
+            assertThat(await(config.read())).isFalse();
+            assertThat(await(config.read())).isFalse();
 
-                var bin = AtlantisConfig.dirOf(Atlantis.ID).toPath().resolve("bin");
-                var backup = bin.resolve("corrupt.json_" + StorageTestConfigs.MOD + "_" + config.key() + ".backup");
-                awaitUntil("the file is moved to the error bin", () -> Files.exists(backup));
-                assertThat(corrupt).doesNotExist();
-            } finally {
-                settings.setUseErrorBin(useBin);
+            awaitScheduledTasks();
+            assertThat(Files.readAllBytes(corrupt)).isEqualTo(bytes);
+            assertThat(backup(config, "corrupt.json")).doesNotExist();
+            try (var files = Files.list(dir())) {
+                assertThat(files.map(path -> path.getFileName().toString())).containsExactly("corrupt.json");
             }
+        }
+
+        /**
+         * Gets the path that a file of the config gets in the {@code bin} directory of Atlantis.
+         *
+         * @param config the config of the file
+         * @param name the name of the file
+         * @return the path in the error bin
+         */
+        private static Path backup(de.waterdu.atlantis.file.Config<?> config, String name) {
+            return AtlantisConfig.dirOf(Atlantis.ID).toPath().resolve("bin").resolve(name + "_" + StorageTestConfigs.MOD + "_" + config.key() + ".backup");
         }
 
         /**
@@ -1084,6 +1267,145 @@ class FlatfileTest {
          */
         private static Path dir() {
             return modDir().resolve("sampledata");
+        }
+    }
+
+    /**
+     * Tests the write after the read at a server start, which {@code AtlantisConfig.postRegistration} runs for each
+     * config: a file is written only if its bytes change.
+     */
+    @Nested
+    @MinecraftBootstrapped
+    @ExtendWith(AtlantisTestEnvironment.class)
+    class StartWrites {
+
+        private static final FileTime OLD = FileTime.fromMillis(1_000_000L);
+
+        /**
+         * Checks that a start does not write a configuration file that is up to date: its bytes and its modification
+         * time stay.
+         *
+         * @throws Exception if the file cannot be changed or a wait fails
+         */
+        @Test
+        void anUpToDateFileIsNotWritten() throws Exception {
+            var config = StorageTestConfigs.single(new Flatfile());
+            var file = modDir().resolve("sampleconfiguration.json");
+            assertThat(await(config.write())).isTrue();
+            var bytes = Files.readAllBytes(file);
+            Files.setLastModifiedTime(file, OLD);
+
+            start(config);
+
+            assertThat(Files.getLastModifiedTime(file)).isEqualTo(OLD);
+            assertThat(Files.readAllBytes(file)).isEqualTo(bytes);
+        }
+
+        /**
+         * Checks that a start writes a file that lacks a new field once, with the field, and that the next start
+         * writes nothing.
+         *
+         * @throws Exception if the file cannot be changed or a wait fails
+         */
+        @Test
+        void aFileWithoutANewFieldIsWrittenOnce() throws Exception {
+            var config = StorageTestConfigs.single(new Flatfile());
+            var file = modDir().resolve("sampleconfiguration.json");
+            Files.writeString(file, "{\"number\": 7}");
+            Files.setLastModifiedTime(file, OLD);
+
+            start(config);
+
+            assertThat(Files.getLastModifiedTime(file)).isNotEqualTo(OLD);
+            assertThat(read(file)).contains("\"number\": 7", "\"text\": \"default\"");
+            var bytes = Files.readAllBytes(file);
+            Files.setLastModifiedTime(file, OLD);
+
+            start(config);
+
+            assertThat(Files.getLastModifiedTime(file)).isEqualTo(OLD);
+            assertThat(Files.readAllBytes(file)).isEqualTo(bytes);
+        }
+
+        /**
+         * Checks that a start does not write an AON file that is up to date, with its comments.
+         *
+         * @throws Exception if the file cannot be changed or a wait fails
+         */
+        @Test
+        void anUpToDateAonFileIsNotWritten() throws Exception {
+            var config = StorageTestConfigs.aon(new Flatfile());
+            var file = modDir().resolve("commented.aon");
+            assertThat(await(config.write())).isTrue();
+            var bytes = Files.readAllBytes(file);
+            Files.setLastModifiedTime(file, OLD);
+
+            start(config);
+
+            assertThat(Files.getLastModifiedTime(file)).isEqualTo(OLD);
+            assertThat(Files.readAllBytes(file)).isEqualTo(bytes);
+        }
+
+        /**
+         * Checks that a start does not write data files that are up to date, writes a data file that lacks a field
+         * once, and that the next start writes no data file.
+         *
+         * @throws Exception if a file cannot be changed or a wait fails
+         */
+        @Test
+        void dataFilesAreWrittenOnlyWhenTheyChange() throws Exception {
+            var config = StorageTestConfigs.data(new Flatfile());
+            var current = StorageTestConfigs.newData(2);
+            await(config.storage().writeSpecific(config, current));
+            var currentFile = modDir().resolve("sampledata/" + current.uuid() + ".json");
+            var missing = UUID.randomUUID();
+            var missingFile = modDir().resolve("sampledata/" + missing + ".json");
+            Files.writeString(missingFile, "{\"uuid\": \"" + missing + "\"}");
+            Files.setLastModifiedTime(currentFile, OLD);
+            Files.setLastModifiedTime(missingFile, OLD);
+
+            start(config);
+
+            assertThat(Files.getLastModifiedTime(currentFile)).isEqualTo(OLD);
+            assertThat(Files.getLastModifiedTime(missingFile)).isNotEqualTo(OLD);
+            assertThat(read(missingFile)).contains("\"value\": 0");
+            Files.setLastModifiedTime(missingFile, OLD);
+
+            start(config);
+
+            assertThat(Files.getLastModifiedTime(currentFile)).isEqualTo(OLD);
+            assertThat(Files.getLastModifiedTime(missingFile)).isEqualTo(OLD);
+        }
+
+        /**
+         * Checks that a start does not write a configuration file that failed to read.
+         *
+         * @throws Exception if the file cannot be changed or a wait fails
+         */
+        @Test
+        void aFileThatFailedToReadIsNotWritten() throws Exception {
+            var config = StorageTestConfigs.single(new Flatfile());
+            var file = modDir().resolve("sampleconfiguration.json");
+            Files.writeString(file, "{\"number\": ");
+            var bytes = Files.readAllBytes(file);
+            Files.setLastModifiedTime(file, OLD);
+
+            start(config);
+
+            assertThat(Files.getLastModifiedTime(file)).isEqualTo(OLD);
+            assertThat(Files.readAllBytes(file)).isEqualTo(bytes);
+        }
+
+        /**
+         * Runs the read and the write after it, as a server start does, and waits for the writes.
+         *
+         * @param config the config to start
+         * @throws Exception if a wait fails
+         */
+        private static void start(de.waterdu.atlantis.file.Config<?> config) throws Exception {
+            await(config.read(true));
+            await(config.writeAfterRead());
+            awaitScheduledTasks();
         }
     }
 

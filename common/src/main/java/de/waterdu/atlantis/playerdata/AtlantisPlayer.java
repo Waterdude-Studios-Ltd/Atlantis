@@ -16,6 +16,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.ResolvableProfile;
 import net.minecraft.world.level.block.Blocks;
+import org.jspecify.annotations.Nullable;
 
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -163,8 +164,8 @@ public class AtlantisPlayer implements PlayerData {
      * @return the player, or {@code null} if the player is not online
      */
     @Override
-    public ServerPlayer entity() {
-        return ServerUtils.player(this.uuid).orElse(null);
+    public @Nullable ServerPlayer entity() {
+        return ServerUtils.player(this.uuid);
     }
 
     /**

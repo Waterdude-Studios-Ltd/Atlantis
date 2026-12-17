@@ -96,7 +96,7 @@ class AtlantisConfigFinderTest {
         var dir = loader.configDir().resolve(ConfigFixtures.MOD);
         assertThat(modDir()).isEqualTo(dir);
         assertThat(awaitContent(dir.resolve("sampleconfiguration.json"), "\"text\"")).contains("\"number\": 1", "\"text\": \"default\"");
-        assertThat(awaitContent(dir.resolve("lang.json"), "\"greeting\"")).contains("Hello %1");
+        assertThat(awaitContent(dir.resolve("lang.json"), "\"greeting\"")).contains("Hello %name%");
         assertThat(awaitContent(dir.resolve("commented.aon"), "count")).contains("# Sample AON file", "# How many things");
         assertThat(dir.resolve("sampledata")).isDirectory();
     }

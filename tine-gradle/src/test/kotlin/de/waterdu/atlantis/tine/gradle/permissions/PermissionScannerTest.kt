@@ -101,6 +101,35 @@ class PermissionScannerTest {
     }
 
     /**
+     * Checks that the node of the ready-made reload sub-command of a Tine command is recorded with its default, as the
+     * nodes of `requires` are.
+     */
+    @Test
+    fun recordsTheNodeOfTheReloadCommand() {
+        val result = scan(
+            """
+            public class Sites {
+                Object reloadCommand(String node, PermissionDefault fallback) {
+                    return null;
+                }
+
+                Object requires(String node, PermissionDefault fallback) {
+                    return null;
+                }
+
+                void build() {
+                    this.reloadCommand("mod.admin.reload", PermissionDefault.GAMEMASTER);
+                    this.requires("mod.admin.editor", PermissionDefault.ADMIN);
+                }
+            }
+            """
+        )
+
+        assertEquals(emptyList<String>(), result.errors)
+        assertEquals(mapOf("mod.admin.reload" to "GAMEMASTER", "mod.admin.editor" to "ADMIN"), result.nodes.associate { it.node to it.fallback })
+    }
+
+    /**
      * Checks that a constructor and a method with another name are not check sites, even with a `String` and a
      * `PermissionDefault` parameter.
      */

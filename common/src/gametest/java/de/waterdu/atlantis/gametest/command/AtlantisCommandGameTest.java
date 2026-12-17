@@ -1,15 +1,26 @@
 package de.waterdu.atlantis.gametest.command;
 
+import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.gametest.GameTestPlayers;
+import de.waterdu.atlantis.mod.impl.common.battle.BattleEnds;
+import de.waterdu.atlantis.trident.TineContext;
+import de.waterdu.atlantis.trident.TineOwnership;
 import de.waterdu.atlantis.ui.api.PageRegistry;
+import de.waterdu.atlantis.util.server.CommandRegistration;
+import de.waterdu.atlantis.util.server.CommandRegistry;
 import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 /**
  * Tests the {@code /atlantis} command and its subcommands.
@@ -17,6 +28,8 @@ import java.util.List;
 public final class AtlantisCommandGameTest {
 
     private static final List<String> SUBCOMMANDS = List.of("mods", "reload", "logpages", "schematics", "decorate", "testpage", "levelinfo", "goto");
+    private static final String SOURCE_COMMAND = "atlantis_test_command_source";
+    private static final List<String> SEEN_SOURCES = new ArrayList<>();
 
     /**
      * Prevents instantiation.
@@ -134,6 +147,85 @@ public final class AtlantisCommandGameTest {
             helper.assertTrue(player.level().dimension() == Level.NETHER, "player was not teleported");
         } finally {
             deop(helper, player);
+        }
+
+        helper.succeed();
+    }
+
+    /**
+     * Checks that a command that the server performs knows its source while it runs, as a battle that the end battle
+     * command of a Pokémon mod ends needs it: the UUID of a player, nothing for the console, and the source from before
+     * after the command.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void aRunningCommandKnowsItsSource(GameTestHelper helper) {
+        var server = helper.getLevel().getServer();
+        var dispatcher = server.getCommands().getDispatcher();
+        if (dispatcher.getRoot().getChild(SOURCE_COMMAND) == null) {
+            dispatcher.register(Commands.literal(SOURCE_COMMAND).executes(context -> {
+                SEEN_SOURCES.add(String.valueOf(BattleEnds.commandSource()));
+                return 1;
+            }));
+        }
+
+        var before = BattleEnds.commandSource();
+        var player = GameTestPlayers.mock(helper);
+        SEEN_SOURCES.clear();
+        server.getCommands().performPrefixedCommand(player.createCommandSourceStack().withPermission(4), SOURCE_COMMAND);
+        server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), SOURCE_COMMAND);
+
+        helper.assertValueEqual(List.copyOf(SEEN_SOURCES), List.of(player.getUUID().toString(), "null"), "sources while the command ran");
+        helper.assertTrue(Objects.equals(BattleEnds.commandSource(), before), "the source after the command is " + BattleEnds.commandSource() + ", not " + before);
+        helper.succeed();
+    }
+
+    /**
+     * Checks that a command of a Tine is built again on the live dispatcher after another command was added: its name is
+     * free for the new build (so no "does not use the name" warning is logged), the old node is gone and the new one
+     * answers. Then checks that the teardown of the Tine removes the node, also after one more command was added.
+     *
+     * @param helper the helper of the running test
+     * @throws CommandSyntaxException if the command cannot run
+     */
+    @AtlantisGameTest
+    public static void aTineCommandIsBuiltAgainAfterOtherCommands(GameTestHelper helper) throws CommandSyntaxException {
+        var server = helper.getLevel().getServer();
+        var dispatcher = server.getCommands().getDispatcher();
+        var tine = "atlantis_test_rebuild_tine";
+        var name = "atlantis_test_rebuilt_command";
+        var others = List.of("atlantis_test_other_command", "atlantis_test_another_command");
+        var generation = new AtomicInteger(1);
+        var taken = new ArrayList<String>();
+        Consumer<CommandDispatcher<CommandSourceStack>> registrant = target -> {
+            var free = CommandRegistration.free(target, List.of(name), tine);
+            if (!free.contains(name)) {
+                taken.add(name);
+            }
+
+            var value = generation.get();
+            free.forEach(command -> target.register(Commands.literal(command).executes(context -> value)));
+        };
+
+        try {
+            TineOwnership.runAs(tine, () -> CommandRegistry.register(registrant));
+            var first = dispatcher.getRoot().getChild(name);
+            dispatcher.register(Commands.literal(others.getFirst()).executes(context -> 0));
+            generation.set(2);
+            CommandRegistry.refresh(registrant);
+
+            helper.assertTrue(taken.isEmpty(), "the build found the name /" + name + " taken by its own old node");
+            helper.assertTrue(first != null && dispatcher.getRoot().getChild(name) != first, "the old node of /" + name + " is still there");
+            helper.assertValueEqual(dispatcher.execute(name, server.createCommandSourceStack()), 2, "result of /" + name);
+
+            dispatcher.register(Commands.literal(others.getLast()).executes(context -> 0));
+            TineContext.of(tine).teardown();
+
+            helper.assertTrue(dispatcher.getRoot().getChild(name) == null, "/" + name + " is still there after the teardown");
+        } finally {
+            TineContext.of(tine).teardown();
+            CommandRegistry.removeNodes(dispatcher, others);
         }
 
         helper.succeed();

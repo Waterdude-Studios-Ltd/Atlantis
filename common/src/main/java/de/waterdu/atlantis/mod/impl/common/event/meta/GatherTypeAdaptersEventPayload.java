@@ -34,7 +34,13 @@ public class GatherTypeAdaptersEventPayload implements EventPayload {
      */
     public void addTypeAdapter(Type adapterType, Object adapter) {
         this.typeAdapters.put(adapterType, adapter);
-        TineOwnership.callerTine().ifPresentOrElse(owner -> this.owners.put(adapterType, owner), () -> this.owners.remove(adapterType));
+
+        var owner = TineOwnership.callerTine();
+        if (owner == null) {
+            this.owners.remove(adapterType);
+        } else {
+            this.owners.put(adapterType, owner);
+        }
     }
 
     /**

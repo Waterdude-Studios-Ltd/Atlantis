@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -42,14 +43,14 @@ public class TineSourceTest {
         assertThat(source.paths()).containsExactly(jar);
         assertThat(source.entries()).containsExactly("META-INF/versions/9/a/Main.class", "a/Main.class", TineMetadata.FILE_NAME);
         assertThat(source.classNames()).containsExactly("a.Main");
-        assertThat(source.classBytes("a.Main")).hasValue(MAIN);
-        assertThat(source.read("/a/Main.class")).hasValue(MAIN);
-        assertThat(source.read("missing")).isEmpty();
-        assertThat(source.origin("a/Main.class")).contains(jar);
+        assertThat(source.classBytes("a.Main")).isEqualTo(MAIN);
+        assertThat(source.read("/a/Main.class")).isEqualTo(MAIN);
+        assertThat(source.read("missing")).isNull();
+        assertThat(source.origin("a/Main.class")).isEqualTo(jar);
         assertThat(source.classHashes()).containsExactly(Map.entry("a.Main", TineDiff.hash(MAIN)));
         assertThat(source.snapshot()).isSameAs(source);
 
-        var url = source.url(TineMetadata.FILE_NAME).orElseThrow();
+        var url = Objects.requireNonNull(source.url(TineMetadata.FILE_NAME));
         assertThat(url.getProtocol()).isEqualTo(TineSource.SCHEME);
 
         try (InputStream input = url.openStream()) {
@@ -57,7 +58,7 @@ public class TineSourceTest {
         }
 
         assertThat(source.urls("a/Main.class")).hasSize(1);
-        assertThat(source.url("missing")).isEmpty();
+        assertThat(source.url("missing")).isNull();
     }
 
     /**
@@ -80,12 +81,12 @@ public class TineSourceTest {
 
         assertThat(source.isLive()).isTrue();
         assertThat(source.classNames()).containsExactly("a.Extra", "a.Main");
-        assertThat(source.classBytes("a.Main")).hasValue(MAIN_V2);
-        assertThat(source.origin(TineMetadata.FILE_NAME)).contains(resources);
-        assertThat(source.url("a/Main.class")).contains(classes.resolve("a/Main.class").toUri().toURL());
+        assertThat(source.classBytes("a.Main")).isEqualTo(MAIN_V2);
+        assertThat(source.origin(TineMetadata.FILE_NAME)).isEqualTo(resources);
+        assertThat(source.url("a/Main.class")).isEqualTo(classes.resolve("a/Main.class").toUri().toURL());
         assertThat(snapshot.isLive()).isFalse();
         assertThat(snapshot.classNames()).containsExactly("a.Main");
-        assertThat(snapshot.classBytes("a.Main")).hasValue(MAIN);
+        assertThat(snapshot.classBytes("a.Main")).isEqualTo(MAIN);
     }
 
     /**
@@ -104,15 +105,15 @@ public class TineSourceTest {
         var third = TineSource.ofEntries(directory, Map.of("Main.class", MAIN), 1).withGeneration(3, second);
 
         assertThat(second.generation()).isEqualTo(2);
-        assertThat(second.previous()).hasValueSatisfying(previous -> {
+        assertThat(second.previous()).isNotNull().satisfies(previous -> {
             assertThat(previous.generation()).isEqualTo(1);
-            assertThat(previous.classBytes("Main")).hasValue(MAIN);
+            assertThat(previous.classBytes("Main")).isEqualTo(MAIN);
         });
-        assertThat(third.previous()).hasValueSatisfying(previous -> {
+        assertThat(third.previous()).isNotNull().satisfies(previous -> {
             assertThat(previous.generation()).isEqualTo(2);
             assertThat(previous.isLive()).isFalse();
-            assertThat(previous.classBytes("Main")).hasValue(MAIN);
-            assertThat(previous.previous()).isEmpty();
+            assertThat(previous.classBytes("Main")).isEqualTo(MAIN);
+            assertThat(previous.previous()).isNull();
         });
     }
 

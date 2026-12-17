@@ -9,10 +9,12 @@ import de.waterdu.atlantis.playerdata.AtlantisPlayer;
 import de.waterdu.atlantis.util.concurrency.Concurrency;
 import de.waterdu.atlantis.util.concurrency.Task;
 import de.waterdu.atlantis.util.entity.PlayerReference;
+import de.waterdu.atlantis.util.level.LevelPosition;
 import de.waterdu.atlantis.util.network.NetworkUtils;
 import de.waterdu.atlantis.util.server.Command;
 import de.waterdu.atlantis.util.server.ServerUtils;
 import de.waterdu.atlantis.util.text.MessageUtils;
+import de.waterdu.atlantis.util.text.Placeholder;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
@@ -22,10 +24,8 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 
-import java.net.SocketAddress;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -78,12 +78,12 @@ public final class ServerUtilsGameTest {
 
         helper.assertTrue(ServerUtils.players().contains(player), "players() is missing the player");
         helper.assertTrue(visited.contains(player), "forEachPlayer skipped the player");
-        helper.assertTrue(ServerUtils.player(player.getUUID()).orElse(null) == player, "player(uuid)");
-        helper.assertTrue(ServerUtils.player(UUID.randomUUID()).isEmpty(), "player(uuid) found an unknown uuid");
+        helper.assertTrue(ServerUtils.player(player.getUUID()) == player, "player(uuid)");
+        helper.assertTrue(ServerUtils.player(UUID.randomUUID()) == null, "player(uuid) found an unknown uuid");
         var byName = ServerUtils.player("test-mock-player");
-        helper.assertTrue(byName.isPresent(), "player(name)");
-        helper.assertValueEqual(byName.get().getGameProfile().getName(), "test-mock-player", "player(name) name");
-        helper.assertTrue(ServerUtils.player("atlantis-nobody").isEmpty(), "player(name) found an unknown name");
+        helper.assertTrue(byName != null, "player(name)");
+        helper.assertValueEqual(byName.getGameProfile().getName(), "test-mock-player", "player(name) name");
+        helper.assertTrue(ServerUtils.player("atlantis-nobody") == null, "player(name) found an unknown name");
         helper.assertTrue(ServerUtils.playerNames().contains("test-mock-player"), "playerNames()");
         helper.succeed();
     }
@@ -99,7 +99,6 @@ public final class ServerUtilsGameTest {
         var gameTime = (int) (helper.getLevel().getServer().overworld().getGameTime() % Integer.MAX_VALUE);
 
         helper.assertValueEqual(ServerUtils.performCommand("time query gametime"), gameTime, "command result");
-        helper.assertValueEqual(ServerUtils.performCommand("time query %1", "gametime"), gameTime, "formatted command result");
 
         try {
             ServerUtils.performCommand("atlantis_test_no_such_command");
@@ -337,8 +336,8 @@ public final class ServerUtilsGameTest {
         helper.assertTrue(PlayerReference.get(player.getUUID()) == reference, "get(uuid) returned a different reference");
         helper.assertValueEqual(reference.uuid(), player.getUUID(), "uuid");
         helper.assertTrue(reference.is(player), "is(player)");
-        helper.assertTrue(reference.entityDirect() == player, "entityDirect()");
-        helper.assertTrue(PlayerReference.getSafely(null).isEmpty(), "getSafely(null)");
+        helper.assertTrue(reference.entity() == player, "entity()");
+        helper.assertTrue(PlayerReference.find(null) == null, "find(null)");
         helper.succeed();
     }
 
@@ -355,9 +354,9 @@ public final class ServerUtilsGameTest {
         reference.reset();
         var resolved = new AtomicReference<ServerPlayer>();
 
-        Concurrency.async(() -> resolved.set(reference.entityDirect()));
+        Concurrency.async(() -> resolved.set(reference.entity()));
 
-        helper.succeedWhen(() -> helper.assertTrue(resolved.get() == player, "entityDirect() off-thread"));
+        helper.succeedWhen(() -> helper.assertTrue(resolved.get() == player, "entity() off-thread"));
     }
 
     /**
@@ -424,14 +423,14 @@ public final class ServerUtilsGameTest {
     public static void playerReferenceForgetsTheEntityAfterLogout(GameTestHelper helper) {
         var player = GameTestPlayers.mock(helper);
         var reference = PlayerReference.get(player);
-        helper.assertTrue(reference.entityDirect() == player, "entityDirect() before logout");
+        helper.assertTrue(reference.entity() == player, "entity() before logout");
 
         player.connection.disconnect(Component.literal("GameTest"));
 
         helper.assertTrue(helper.getLevel().getServer().getPlayerList().getPlayer(player.getUUID()) == null, "player is still listed");
         helper.assertTrue(PlayerReference.get(player.getUUID()) == reference, "reference was not kept");
-        helper.assertTrue(reference.entityDirect() == null, "entityDirect() returned the logged out player");
-        helper.assertTrue(reference.entity().isEmpty(), "entity() is present after logout");
+        helper.assertTrue(reference.entity() == null, "entity() returned the logged out player");
+        helper.assertTrue(reference.entity() == null, "entity() is present after logout");
         helper.assertFalse(reference.permission(USER_NODE, PermissionDefault.ALL), "permission after logout");
         reference.send("after logout");
         helper.succeed();
@@ -533,14 +532,14 @@ public final class ServerUtilsGameTest {
         var player = GameTestPlayers.mock(helper);
         var reference = PlayerReference.get(player);
 
-        Optional<SocketAddress> address = reference.address();
+        var address = reference.address();
         var ip = reference.ip();
 
-        helper.assertTrue(address.isPresent(), "address was not recorded");
-        helper.assertTrue(ip.isPresent(), "ip was not recorded");
-        helper.assertTrue(java.util.Objects.equals(ip.get(), NetworkUtils.addressToIP(address.get())), "ip was " + ip.get());
-        helper.assertTrue(NetworkUtils.player(address.get()).contains(reference), "player(address)");
-        helper.assertTrue(NetworkUtils.player(ip.get()).contains(reference), "player(ip)");
+        helper.assertTrue(address != null, "address was not recorded");
+        helper.assertTrue(ip != null, "ip was not recorded");
+        helper.assertTrue(java.util.Objects.equals(ip, NetworkUtils.addressToIP(address)), "ip was " + ip);
+        helper.assertTrue(NetworkUtils.player(address).contains(reference), "player(address)");
+        helper.assertTrue(NetworkUtils.player(ip).contains(reference), "player(ip)");
 
         NetworkUtils.addAddress(player);
         helper.assertValueEqual(reference.ip(), ip, "ip after adding again");
@@ -572,12 +571,39 @@ public final class ServerUtilsGameTest {
         var name = player.getName().getString();
 
         var self = Command.of("say @s").prepareContext().source(player).defer();
-        var injected = Command.of("say %target%").prepareContext().source(player).placeholder("target", "@a").defer();
+        var injected = Command.of("say %target%").prepareContext().source(player).placeholders(Placeholder.of("target").with("@a")).defer();
         var failed = Command.of("say @s[type=minecraft:pig,type=minecraft:cow]").prepareContext().source(player).defer();
 
         helper.assertValueEqual(self.commands(), List.of("say " + name), "commands of @s");
         helper.assertValueEqual(injected.commands(), List.of("say @a"), "commands of a placeholder value");
         helper.assertTrue(failed.commands().isEmpty(), "a failed selector still made " + failed.commands());
+        helper.succeed();
+    }
+
+    /**
+     * Checks that a {@link Command} fills its placeholders by their names in one pass, that the short names
+     * {@code %p%} and {@code %dim%} of 9.3 and the numbered {@code %1} stay text, and that a value that holds a
+     * placeholder stays as it is.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void commandPlaceholdersFillTheirNames(GameTestHelper helper) {
+        var position = LevelPosition.of("minecraft:the_nether", 1.7, 64.2, -3.5);
+        var gym = Placeholder.of("gym_name");
+        var leader = Placeholder.of("leader");
+        var player = GameTestPlayers.mock(helper);
+        var named = Command.of("say %player% %x% %y% %z% %dimension% %gym_name% %leader%").prepareContext()
+                .player("Steve")
+                .position(position)
+                .placeholders(gym.with("Rock%player%"))
+                .extraPlayer(leader, player)
+                .defer();
+        var shortNames = Command.of("say %p% %dim% %1").prepareContext().player("Steve").position(position).defer();
+
+        helper.assertValueEqual(named.commands(), List.of("say Steve 1 64 -3 minecraft:the_nether Rock%player% " + player.getName().getString()), "commands with the names");
+        helper.assertValueEqual(shortNames.commands(), List.of("say %p% %dim% %1"), "commands with the short names");
+        helper.assertValueEqual(Command.PLAYER.toString(), "%player%", "the player placeholder");
         helper.succeed();
     }
 

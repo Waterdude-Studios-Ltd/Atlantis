@@ -573,7 +573,11 @@ public final class RuntimeLevelGameTest {
     private static void teardownBetweenTicks(GameTestHelper helper, String tineId, ResourceKey<Level> key, AtomicReference<Boolean> goneAfterTeardown) {
         var server = helper.getLevel().getServer();
         server.tell(new TickTask(server.getTickCount(), () -> {
-            TineContext.detach(tineId).ifPresent(TineContext::teardown);
+            var detached = TineContext.detach(tineId);
+            if (detached != null) {
+                detached.teardown();
+            }
+
             goneAfterTeardown.set(server.getLevel(key) == null && !RuntimeLevels.isRuntime(key));
         }));
     }
@@ -635,7 +639,12 @@ public final class RuntimeLevelGameTest {
                 .thenWaitUntil(() -> helper.assertTrue(removed.get() != null && removed.get().isDone(), "not removed"))
                 .thenExecute(() -> {
                     result(helper, removed.get());
-                    TineContext.detach(tineId).ifPresent(TineContext::teardown);
+
+                    var detached = TineContext.detach(tineId);
+                    if (detached != null) {
+                        detached.teardown();
+                    }
+
                     GameTestPlayers.logOut(player);
                 })
                 .thenSucceed();
@@ -661,7 +670,7 @@ public final class RuntimeLevelGameTest {
                 .thenWaitUntil(() -> helper.assertTrue(created.isDone(), "not created"))
                 .thenExecute(() -> {
                     result(helper, created);
-                    helper.assertTrue(TineRegistries.restartRequiredReason(tineId).isPresent(), "Tine not marked to need a restart");
+                    helper.assertTrue(TineRegistries.restartRequiredReason(tineId) != null, "Tine not marked to need a restart");
                     teardownBetweenTicks(helper, tineId, spec.key(), gone);
                 })
                 .thenWaitUntil(() -> helper.assertTrue(gone.get() != null, "teardown did not run"))
@@ -722,7 +731,12 @@ public final class RuntimeLevelGameTest {
                 .thenExecute(() -> {
                     result(helper, removed.get());
                     helper.assertFalse(definitions(helper).has(id), "stored spec not removed by the requested removal");
-                    TineContext.detach(tineId).ifPresent(TineContext::teardown);
+
+                    var detached = TineContext.detach(tineId);
+                    if (detached != null) {
+                        detached.teardown();
+                    }
+
                     delete(directory.get());
                 })
                 .thenSucceed();
@@ -906,7 +920,12 @@ public final class RuntimeLevelGameTest {
                     .thenWaitUntil(() -> helper.assertTrue(removed.get() != null && removed.get().isDone(), "not removed"))
                     .thenExecute(() -> {
                         result(helper, removed.get());
-                        TineContext.detach(tineId).ifPresent(TineContext::teardown);
+
+                        var detached = TineContext.detach(tineId);
+                        if (detached != null) {
+                            detached.teardown();
+                        }
+
                         delete(directory.get());
                     })
                     .thenSucceed();
@@ -1103,7 +1122,8 @@ public final class RuntimeLevelGameTest {
                     helper.assertValueEqual(result(helper, evacuated.get()), 1, "moved players");
                     helper.assertTrue(player.level() == server.overworld(), "player not moved out");
                     helper.assertTrue(player.getRespawnDimension() == spec.key(), "respawn point was cleared");
-                    helper.assertTrue(RuntimeLevels.get(spec.key()).map(runtime -> runtime.state() == RuntimeLevelState.LIVE).orElse(false), "level is not live");
+                    var runtime = RuntimeLevels.get(spec.key());
+                    helper.assertTrue(runtime != null && runtime.state() == RuntimeLevelState.LIVE, "level is not live");
                     removed.set(RuntimeLevels.remove(spec.key()));
                 })
                 .thenWaitUntil(() -> helper.assertTrue(removed.get() != null && removed.get().isDone(), "not removed"))

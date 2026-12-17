@@ -180,6 +180,14 @@ public class NeoForgeProxy implements ModLoaderDelegate {
     }
 
     /**
+     * @return the mods folder from {@link FMLPaths#MODSDIR}
+     */
+    @Override
+    public Path modsDirectory() {
+        return FMLPaths.MODSDIR.get();
+    }
+
+    /**
      * Checks if the distribution is a dedicated server.
      *
      * @return {@code true} on a dedicated server, {@code false} on a client
@@ -327,7 +335,10 @@ public class NeoForgeProxy implements ModLoaderDelegate {
      */
     @Override
     public void updateClassSource(TineContainer container) {
-        TridentClassLoader.instance().ifPresent(loader -> loader.update(container));
+        var loader = TridentClassLoader.instance();
+        if (loader != null) {
+            loader.update(container);
+        }
     }
 
     /**
@@ -338,7 +349,10 @@ public class NeoForgeProxy implements ModLoaderDelegate {
      */
     @Override
     public void removeClassSource(String tineId) {
-        TridentClassLoader.instance().ifPresent(loader -> loader.remove(tineId));
+        var loader = TridentClassLoader.instance();
+        if (loader != null) {
+            loader.remove(tineId);
+        }
     }
 
     /**
@@ -387,17 +401,16 @@ public class NeoForgeProxy implements ModLoaderDelegate {
      *
      * @param player the player that places the block
      * @param pos the position of the block
-     * @return {@code true} if a listener canceled the placement
+     * @return {@code true} if the player can place the block, {@code false} if a listener canceled it
      */
     @Override
-    @SuppressWarnings("removal")
-    public boolean onBlockPlace(ServerPlayer player, BlockPos pos) {
+    public boolean canPlaceBlock(ServerPlayer player, BlockPos pos) {
         if (Mods.events().emitBlockPlace(player, pos).cancelled()) {
-            return true;
+            return false;
         }
 
         var level = player.serverLevel();
-        return EventHooks.onBlockPlace(player, BlockSnapshot.create(level.dimension(), level, pos), Direction.UP);
+        return !EventHooks.onBlockPlace(player, BlockSnapshot.create(level.dimension(), level, pos), Direction.UP);
     }
 
     /**

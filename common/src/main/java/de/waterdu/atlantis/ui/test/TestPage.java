@@ -8,6 +8,7 @@ import de.waterdu.atlantis.ui.api.PageKey;
 import de.waterdu.atlantis.ui.api.PageOptions;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.item.ConfigurableItemStack;
+import de.waterdu.atlantis.util.text.Tags;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.item.Item;
@@ -62,12 +63,12 @@ public class TestPage implements Page {
         var tag = new CompoundTag();
         tag.putInt("test", 1);
         item.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
-        buttons.collect(Button.builder().item(item).name("&eSprite Test").index(9));
+        buttons.collect(Button.builder().item(item).name(Tags.YELLOW + "Sprite Test").index(9));
 
         for (var page = 0; page < 10; page++) {
             for (var i = 0; i < 9; i++) {
                 buttons.collect(Button.builder()
-                        .name("&r&fGroup " + (i + 1) + ", page " + (page + 1))
+                        .name(Tags.WHITE + "Group " + (i + 1) + ", page " + (page + 1))
                         .item(ConfigurableItemStack.of(ITEMS[page]))
                         .hideTooltips()
                         .index(i)

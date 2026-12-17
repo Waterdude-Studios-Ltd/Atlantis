@@ -2,18 +2,21 @@ package de.waterdu.atlantis.util.server;
 
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.tree.CommandNode;
+import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.proxy.delegate.ModLoaderDelegate;
 import de.waterdu.atlantis.trident.TineContext;
 import de.waterdu.atlantis.trident.TineOwnership;
 import de.waterdu.atlantis.trident.TridentLogger;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import de.waterdu.atlantis.util.server.command.VanillaArguments;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.server.MinecraftServer;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -23,7 +26,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.WeakHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 
@@ -35,6 +37,7 @@ public final class CommandRegistry {
 
     private static final List<Registrant> REGISTRANTS = new CopyOnWriteArrayList<>();
     private static final String[] NODE_MAPS = {"children", "literals", "arguments"};
+    private static final Set<String> WARNED_ARGUMENTS = ConcurrentHashMap.newKeySet();
     private static @Nullable List<MethodHandle> nodeMapGetters;
 
     private CommandRegistry() {
@@ -48,8 +51,8 @@ public final class CommandRegistry {
      * @param registrant the registrant that adds commands to a dispatcher
      */
     public static void register(Consumer<CommandDispatcher<CommandSourceStack>> registrant) {
-        var owner = TineOwnership.callerTine().orElse(null);
-        var entry = new Registrant(owner, registrant, ConcurrentHashMap.newKeySet(), Collections.synchronizedMap(new WeakHashMap<>()));
+        var owner = TineOwnership.callerTine();
+        var entry = new Registrant(owner, registrant, ConcurrentHashMap.newKeySet(), new ArrayList<>());
         REGISTRANTS.add(entry);
 
         if (owner == null) {
@@ -248,21 +251,23 @@ public final class CommandRegistry {
      * @param registrant the registrant
      */
     private static void removeEdges(CommandDispatcher<CommandSourceStack> dispatcher, Registrant registrant) {
-        var edges = registrant.edges().remove(dispatcher.getRoot());
+        var root = dispatcher.getRoot();
+        var edges = registrant.removeEdgesOf(root);
         if (edges == null) {
             return;
         }
 
         try {
             for (var edge : edges) {
+                var parent = edge.parent() == null ? root : edge.parent();
                 var name = edge.child().getName();
-                if (edge.parent().getChild(name) != edge.child()) {
+                if (parent.getChild(name) != edge.child()) {
                     continue;
                 }
 
                 for (var getter : CommandRegistry.nodeMapGetters()) {
                     @SuppressWarnings("unchecked")
-                    var map = (Map<String, ?>) getter.invoke(edge.parent());
+                    var map = (Map<String, ?>) getter.invoke(parent);
                     if (map.get(name) == edge.child()) {
                         map.remove(name);
                     }
@@ -286,10 +291,42 @@ public final class CommandRegistry {
         registrant.registrant().accept(dispatcher);
         var added = new ArrayList<NodeEdge>();
         CommandRegistry.findAdded(dispatcher.getRoot(), "", before, added);
-        registrant.edges().computeIfAbsent(dispatcher.getRoot(), root -> new CopyOnWriteArrayList<>()).addAll(added);
+        registrant.edgesOf(dispatcher.getRoot()).addAll(added);
 
         for (var edge : added) {
             registrant.nodes().add(edge.path());
+        }
+
+        CommandRegistry.warnAboutArgumentTypes(registrant, added);
+    }
+
+    /**
+     * Logs a warning for each added argument node whose type some clients cannot read (see
+     * {@link VanillaArguments}). It warns once for each owner and node. A failed check is ignored, so that it never
+     * stops the registration.
+     *
+     * @param registrant the registrant that added the nodes
+     * @param added the added nodes, with their parents
+     */
+    private static void warnAboutArgumentTypes(Registrant registrant, List<NodeEdge> added) {
+        try {
+            for (var edge : added) {
+                var parent = edge.path().substring(0, edge.path().length() - edge.child().getName().length()).trim();
+                for (var node : VanillaArguments.nonVanilla(edge.child())) {
+                    var path = parent.isEmpty() ? node : parent + " " + node;
+                    if (!WARNED_ARGUMENTS.add(registrant.owner() + " " + path)) {
+                        continue;
+                    }
+
+                    if (registrant.owner() == null) {
+                        AtlantisLogger.warn("The command node /{} has an argument type that only clients with its mod can read. Vanilla clients and clients of another loader cannot join a Fabric server, and do not get the command from a NeoForge server.", path);
+                    } else {
+                        TridentLogger.warn("Tine {} adds the command node /{}, whose argument type only clients with its mod can read. Vanilla clients and clients of another loader cannot join a Fabric server, and do not get the command from a NeoForge server. Use a CommandArgument factory or an argument type of Minecraft.", registrant.owner(), path);
+                    }
+                }
+            }
+        } catch (RuntimeException e) {
+            AtlantisLogger.debug("Cannot check the argument types of commands: {}", e.getMessage());
         }
     }
 
@@ -320,7 +357,7 @@ public final class CommandRegistry {
         for (var child : node.getChildren()) {
             var childPath = path.isEmpty() ? child.getName() : path + " " + child.getName();
             if (!before.contains(child)) {
-                added.add(new NodeEdge(node, child, childPath));
+                added.add(new NodeEdge(path.isEmpty() ? null : node, child, childPath));
             } else {
                 CommandRegistry.findAdded(child, childPath, before, added);
             }
@@ -360,14 +397,57 @@ public final class CommandRegistry {
      * @param owner the ID of the Tine that registered it, or {@code null} if no Tine registered it
      * @param registrant the registrant
      * @param nodes the paths of the nodes that the registrant added to a dispatcher
-     * @param edges the nodes that the registrant added, with their parents, for each dispatcher by its root node
+     * @param edges the nodes that the registrant added, with their parents, for each dispatcher. Use
+     *     {@link #edgesOf(CommandNode)} and {@link #removeEdgesOf(CommandNode)}.
      */
     private record Registrant(
             @Nullable String owner,
             Consumer<CommandDispatcher<CommandSourceStack>> registrant,
             Set<String> nodes,
-            Map<CommandNode<CommandSourceStack>, List<NodeEdge>> edges
+            List<DispatcherEdges> edges
     ) {
+
+        /**
+         * Gets the edges of a dispatcher, and adds an empty list for it if it has none. A dispatcher is found by the
+         * identity of its root node, because Brigadier gives a node a hash code and an equality from its children,
+         * which change when a command is added. Removes the entries of the dispatchers that are gone.
+         *
+         * @param root the root node of the dispatcher
+         * @return the list of the edges of the dispatcher, which the caller can add to
+         */
+        List<NodeEdge> edgesOf(CommandNode<CommandSourceStack> root) {
+            synchronized (this.edges) {
+                this.edges.removeIf(entry -> entry.root().get() == null);
+                for (var entry : this.edges) {
+                    if (entry.root().get() == root) {
+                        return entry.edges();
+                    }
+                }
+
+                var entry = new DispatcherEdges(new WeakReference<>(root), new CopyOnWriteArrayList<>());
+                this.edges.add(entry);
+                return entry.edges();
+            }
+        }
+
+        /**
+         * Removes the edges of a dispatcher, found by the identity of its root node.
+         *
+         * @param root the root node of the dispatcher
+         * @return the edges, or {@code null} if the registrant added no nodes to the dispatcher
+         */
+        @Nullable List<NodeEdge> removeEdgesOf(CommandNode<CommandSourceStack> root) {
+            synchronized (this.edges) {
+                for (var iterator = this.edges.iterator(); iterator.hasNext(); ) {
+                    var entry = iterator.next();
+                    if (entry.root().get() == root) {
+                        iterator.remove();
+                        return entry.edges();
+                    }
+                }
+                return null;
+            }
+        }
 
         /**
          * @param other the other object
@@ -388,11 +468,21 @@ public final class CommandRegistry {
     }
 
     /**
+     * Holds the nodes that a registrant added to one dispatcher. The root node is a weak reference, so that a
+     * dispatcher that the server no longer uses can go.
+     *
+     * @param root the root node of the dispatcher
+     * @param edges the added nodes, with their parents
+     */
+    private record DispatcherEdges(WeakReference<CommandNode<CommandSourceStack>> root, List<NodeEdge> edges) {}
+
+    /**
      * Holds a command node that a registrant added and the node it was added to.
      *
-     * @param parent the node that holds the added node
+     * @param parent the node that holds the added node, or {@code null} for the root node of the dispatcher, so that
+     *     the edge does not keep the root node in memory
      * @param child the added node
      * @param path the names of the nodes from the root to the added node, separated by spaces
      */
-    private record NodeEdge(CommandNode<CommandSourceStack> parent, CommandNode<CommandSourceStack> child, String path) {}
+    private record NodeEdge(@Nullable CommandNode<CommandSourceStack> parent, CommandNode<CommandSourceStack> child, String path) {}
 }

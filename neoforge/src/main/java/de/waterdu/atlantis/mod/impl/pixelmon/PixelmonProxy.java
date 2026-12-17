@@ -50,6 +50,7 @@ import com.pixelmonmod.pixelmon.items.UIElementItem;
 import com.pixelmonmod.pixelmon.items.helpers.ItemHelper;
 import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.file.FileExtensions;
+import de.waterdu.atlantis.mod.impl.common.battle.BattleCopies;
 import de.waterdu.atlantis.mod.impl.neoforge.modloader.event.NeoForgeEventBus;
 import de.waterdu.atlantis.mod.impl.pixelmon.event.PixelmonEventBridge;
 import de.waterdu.atlantis.mod.impl.pixelmon.wrapper.pokemon.battle.PixelmonBattle;
@@ -76,6 +77,7 @@ import de.waterdu.atlantis.mod.proxy.delegate.EconomyDelegate;
 import de.waterdu.atlantis.mod.proxy.delegate.PokemonDelegate;
 import de.waterdu.atlantis.mod.proxy.delegate.PokemonFeature;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEventBus;
+import de.waterdu.atlantis.mod.wrapper.pokemon.SpeciesNames;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.BattleSettings;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.TrainerSettings;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.UBattle;
@@ -107,6 +109,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
@@ -118,11 +121,13 @@ import java.util.function.Consumer;
 public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccount> {
 
     /**
-     * Registers the Pixelmon event handlers on the Pixelmon event bus with {@link PixelmonEventBridge#register}.
+     * Registers the Pixelmon event handlers on the Pixelmon event bus with {@link PixelmonEventBridge#register}, and
+     * the listeners of {@link PixelmonTeamSelections}.
      */
     @Override
     public void setup() {
         PixelmonEventBridge.register(Pixelmon.EVENT_BUS);
+        PixelmonTeamSelections.register();
     }
 
     /**
@@ -344,16 +349,40 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
     }
 
     /**
-     * Gets a Pixelmon species by name.
+     * Gets a Pixelmon species by name. A name that Pixelmon does not know is compared with each species by
+     * {@link SpeciesNames#key(String)}, so names such as {@code Mr. Mime}, {@code Ho-Oh} and {@code Nidoran♀} work.
      *
      * @param name the name of the species
      * @return the species, or MissingNo. if no species has the name
      */
     @Override
     public de.waterdu.atlantis.mod.impl.pixelmon.wrapper.pokemon.pokemon.properties.PixelmonSpecies species(String name) {
+        var species = this.findSpecies(name);
         return new de.waterdu.atlantis.mod.impl.pixelmon.wrapper.pokemon.pokemon.properties.PixelmonSpecies(
-                PixelmonSpecies.fromName(name).orElse(PixelmonSpecies.MISSINGNO.getValueUnsafe())
+                species == null ? PixelmonSpecies.MISSINGNO.getValueUnsafe() : species
         );
+    }
+
+    /**
+     * Finds a species by name: first as Pixelmon finds it, then by the key of its name, its name without symbols and
+     * its translated name.
+     *
+     * @param name the name of the species
+     * @return the species, or {@code null} if no species has the name
+     */
+    private @Nullable Species findSpecies(String name) {
+        var found = PixelmonSpecies.fromName(name).getValue().orElse(null);
+        if (found != null) {
+            return found;
+        }
+
+        for (var species : PixelmonSpecies.getAll()) {
+            if (SpeciesNames.matches(name, species.getName(), species.getStrippedName(), species.getNameTranslation().getString())) {
+                return species;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -412,7 +441,7 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
      */
     @Override
     public boolean hasSpecies(String name) {
-        return PixelmonSpecies.has(name);
+        return this.findSpecies(name) != null;
     }
 
     /**
@@ -721,7 +750,9 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
 
     /**
      * Starts a battle between two players. If the settings have a team select time and neither team is given, the
-     * players select their teams first, and they cannot close the selection.
+     * players select their teams first, and they cannot close the selection. Then the future completes when the battle
+     * starts, or with {@code null} when the selection stops: Pixelmon cancels it, a player of it logs out, a listener
+     * refuses the start, or the server stops (see {@link PixelmonTeamSelections}).
      *
      * @param player1 the first player
      * @param team1 the team of the first player, or {@code null} for their party
@@ -733,12 +764,15 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
     @Override
     public CompletableFuture<@Nullable UBattle<?>> startPlayerBattle(ServerPlayer player1, @Nullable List<? extends UPokemon<?>> team1, ServerPlayer player2, @Nullable List<? extends UPokemon<?>> team2, BattleSettings settings) {
         var builder = this.battleBuilder(settings)
-                .teamOne(new PlayerParticipant(player1, this.battleTeam(player1, team1, settings)))
-                .teamTwo(new PlayerParticipant(player2, this.battleTeam(player2, team2, settings)));
-        if (settings.teamSelectTime() > 0 && team1 == null && team2 == null) {
-            builder.teamSelection(true).teamSelectionBuilder(TeamSelectionRegistry.builder().notCloseable());
+                .teamOne(new PlayerParticipant(player1, this.battleTeam(player1, team1, settings, 0)))
+                .teamTwo(new PlayerParticipant(player2, this.battleTeam(player2, team2, settings, 1)));
+        if (settings.teamSelectTime() <= 0 || team1 != null || team2 != null) {
+            return this.start(builder);
         }
-        return this.start(builder);
+
+        var pending = PixelmonTeamSelections.pending(Set.of(player1.getUUID(), player2.getUUID()));
+        builder.teamSelection(true).teamSelectionBuilder(TeamSelectionRegistry.builder().notCloseable().cancelConsumer(selection -> pending.cancel()));
+        return pending.follow(this.start(builder));
     }
 
     /**
@@ -784,7 +818,7 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
                 .canDynamax(gimmick == EnumOldGenMode.Dynamax || gimmick == EnumOldGenMode.Both)
                 .build();
         return this.start(this.battleBuilder(settings)
-                .teamOne(new PlayerParticipant(player, this.battleTeam(player, team, settings)))
+                .teamOne(new PlayerParticipant(player, this.battleTeam(player, team, settings, 0)))
                 .teamTwo(participant));
     }
 
@@ -956,20 +990,33 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
     }
 
     /**
-     * Gets the Pokémon that a player battles with, trimmed to the team size. If the settings clone the teams, the
-     * Pokémon are copies.
+     * Gets the Pokémon that a player battles with, trimmed to the team size. If the settings clone the team of the
+     * side, the Pokémon are copies. If the side also keeps its experience, {@link BattleCopies} remembers each copy,
+     * so that {@code PixelmonEventBridge} gives the experience of the copy to the real Pokémon when the battle ends.
      *
      * @param player the player
      * @param team the team of the player, or {@code null} for the team of their party
      * @param settings the battle settings
+     * @param side the side of the player, {@code 0} or {@code 1}
      * @return the Pokémon of the team
      */
-    private List<Pokemon> battleTeam(ServerPlayer player, @Nullable List<? extends UPokemon<?>> team, BattleSettings settings) {
+    private List<Pokemon> battleTeam(ServerPlayer player, @Nullable List<? extends UPokemon<?>> team, BattleSettings settings, int side) {
         var members = team == null ? StorageProxy.getPartyNow(player).getTeam() : team.stream().map(PixelmonPokemon::unwrap).toList();
+        var clone = settings.cloneTeam(side);
+        var keep = clone && settings.experience() && settings.keepsExperience(side);
         var result = new ArrayList<Pokemon>();
         for (var pokemon : members) {
             if (result.size() < settings.teamSize()) {
-                result.add(settings.cloneTeams() ? PokemonFactory.copy(pokemon) : pokemon);
+                if (!clone) {
+                    result.add(pokemon);
+                    continue;
+                }
+
+                var copy = PokemonFactory.copy(pokemon);
+                if (keep) {
+                    BattleCopies.track(copy, new PixelmonPokemon(pokemon), new PixelmonPokemon(copy).experience());
+                }
+                result.add(copy);
             }
         }
 
@@ -977,8 +1024,13 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
     }
 
     /**
-     * Creates a battle builder that starts in sync and applies the settings. These are the full heal, team preview,
-     * format, level cap, turn time, gimmick, experience and battle clauses.
+     * Creates a battle builder that applies the settings. These are the full heal, team preview, format, level cap,
+     * turn time, gimmick, experience and battle clauses.
+     *
+     * <p>On the server thread, the battle starts in the call of {@code start()}, as on Cobblemon. Pixelmon's
+     * {@code startSync()} goes through {@code MinecraftServer.execute}, which runs at once on the server thread, but
+     * queues the start for a later task when the caller is itself a queued task, such as a click handler. So the
+     * builder uses {@code startSync()} only on other threads.
      *
      * @param settings the battle settings
      * @return the battle builder, without participants
@@ -986,7 +1038,6 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
     private BattleBuilder battleBuilder(BattleSettings settings) {
         var builder = BattleBuilder.builder()
                 .registryAccess(ServerUtils.registryAccess())
-                .startSync()
                 .set(ContextKeys.FULL_HEAL, settings.fullHeal())
                 .set(ContextKeys.TEAM_PREVIEW, settings.teamPreview())
                 .setBattleType(switch (settings.format()) {
@@ -994,6 +1045,11 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
                     case DOUBLES -> BattleType.DOUBLE;
                     case TRIPLES -> BattleType.TRIPLE;
                 });
+
+        var server = ServerUtils.server();
+        if (server == null || !server.isSameThread()) {
+            builder.startSync();
+        }
 
         if (settings.hasLevelCap()) {
             builder.set(ContextKeys.LEVEL_CAP, settings.levelCap()).set(ContextKeys.RAISE_TO_CAP, settings.raiseToCap());

@@ -14,6 +14,7 @@ public final class FileExtensions {
     public static final String _7Z = ".7z";
     public static final String TAR = ".tar";
     public static final String JAR = ".jar";
+    public static final String TINE = ".tine";
     public static final String PNG = ".png";
     public static final String OGG = ".ogg";
     public static final String BIN = ".bin";

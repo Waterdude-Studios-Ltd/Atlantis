@@ -134,7 +134,9 @@ public class FabricProxy extends FabricTridentHost implements ModLoaderDelegate 
      * Scans the paths of each mod that is not built in, because a plain classpath scan does not see mods that Knot
      * loads. Mods on the default file system are scanned with ClassGraph. Mods nested in another jar have roots in a
      * zip file system, which ClassGraph cannot read, so {@link AnnotationScanner} reads them. Libraries that Loom
-     * wraps as nested mods are skipped. Minecraft, Mojang and Fabric packages are not scanned.
+     * wraps as nested mods are skipped, except the nested jar that holds the classes of Atlantis in the universal jar.
+     * The root of the universal jar holds no classes and is skipped. Minecraft, Mojang and Fabric packages are not
+     * scanned.
      *
      * @param annotations the annotations to find
      * @return the binary names of the annotated classes, keyed by annotation. Each annotation has an entry, which can
@@ -145,7 +147,8 @@ public class FabricProxy extends FabricTridentHost implements ModLoaderDelegate 
         var paths = new LinkedHashSet<Path>();
         var nestedRoots = new LinkedHashSet<Path>();
         for (var mod : FabricLoader.getInstance().getAllMods()) {
-            if (FabricTridentHost.isBuiltin(mod) || mod.getMetadata().containsCustomValue(LOOM_GENERATED)) {
+            var library = mod.getMetadata().containsCustomValue(LOOM_GENERATED) && !FabricTridentHost.isInUniversalJar(mod);
+            if (FabricTridentHost.isBuiltin(mod) || FabricTridentHost.isUniversalJar(mod) || library) {
                 continue;
             }
 
@@ -195,12 +198,11 @@ public class FabricProxy extends FabricTridentHost implements ModLoaderDelegate 
      *
      * @param player the player that places the block
      * @param pos the position of the block
-     * @return {@code true} if a listener canceled the placement
+     * @return {@code true} if the player can place the block, {@code false} if a listener canceled it
      */
     @Override
-    @SuppressWarnings("removal")
-    public boolean onBlockPlace(ServerPlayer player, BlockPos pos) {
-        return Mods.events().emitBlockPlace(player, pos).cancelled();
+    public boolean canPlaceBlock(ServerPlayer player, BlockPos pos) {
+        return !Mods.events().emitBlockPlace(player, pos).cancelled();
     }
 
     /**

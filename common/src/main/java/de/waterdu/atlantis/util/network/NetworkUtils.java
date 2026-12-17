@@ -4,12 +4,12 @@ import de.waterdu.atlantis.mixin.network.MixinServerCommonPacketListenerImpl;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import net.minecraft.server.level.ServerPlayer;
+import org.jspecify.annotations.Nullable;
 
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.util.Collections;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -18,8 +18,8 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class NetworkUtils {
 
-    private static final Map<PlayerReference, Optional<SocketAddress>> ADDRESS_MAP = new ConcurrentHashMap<>();
-    private static final Map<PlayerReference, Optional<String>> IP_MAP = new ConcurrentHashMap<>();
+    private static final Map<PlayerReference, SocketAddress> ADDRESS_MAP = new ConcurrentHashMap<>();
+    private static final Map<PlayerReference, String> IP_MAP = new ConcurrentHashMap<>();
 
     private static final Map<SocketAddress, Set<PlayerReference>> INVERSE_ADDRESS_MAP = new ConcurrentHashMap<>();
     private static final Map<String, Set<PlayerReference>> INVERSE_IP_MAP = new ConcurrentHashMap<>();
@@ -47,9 +47,9 @@ public final class NetworkUtils {
     static void record(PlayerReference reference, SocketAddress address) {
         var host = NetworkUtils.withoutPort(address);
         var ip = NetworkUtils.addressToIP(address);
-        NetworkUtils.ADDRESS_MAP.put(reference, Optional.of(address));
+        NetworkUtils.ADDRESS_MAP.put(reference, address);
         NetworkUtils.INVERSE_ADDRESS_MAP.computeIfAbsent(host, k -> ConcurrentHashMap.newKeySet()).add(reference);
-        NetworkUtils.IP_MAP.put(reference, Optional.of(ip));
+        NetworkUtils.IP_MAP.put(reference, ip);
         NetworkUtils.INVERSE_IP_MAP.computeIfAbsent(ip, k -> ConcurrentHashMap.newKeySet()).add(reference);
     }
 
@@ -71,21 +71,21 @@ public final class NetworkUtils {
      *
      * @param reference the player
      * @param <T> the type of the address
-     * @return the address, or an empty {@link Optional} if the player did not log in since the server started
+     * @return the address, or {@code null} if the player did not log in since the server started
      */
     @SuppressWarnings("unchecked")
-    public static <T extends SocketAddress> Optional<T> address(PlayerReference reference) {
-        return (Optional<T>) NetworkUtils.ADDRESS_MAP.getOrDefault(reference, Optional.empty());
+    public static <T extends SocketAddress> @Nullable T address(PlayerReference reference) {
+        return (T) NetworkUtils.ADDRESS_MAP.get(reference);
     }
 
     /**
      * Gets the last IP that the player logged in from.
      *
      * @param reference the player
-     * @return the IP, or an empty {@link Optional} if the player did not log in since the server started
+     * @return the IP, or {@code null} if the player did not log in since the server started
      */
-    public static Optional<String> ip(PlayerReference reference) {
-        return NetworkUtils.IP_MAP.getOrDefault(reference, Optional.empty());
+    public static @Nullable String ip(PlayerReference reference) {
+        return NetworkUtils.IP_MAP.get(reference);
     }
 
     /**

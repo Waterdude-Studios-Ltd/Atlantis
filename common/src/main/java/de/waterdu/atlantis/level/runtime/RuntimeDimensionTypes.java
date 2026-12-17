@@ -1,6 +1,7 @@
 package de.waterdu.atlantis.level.runtime;
 
 import com.mojang.serialization.Lifecycle;
+import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.Settings;
 import de.waterdu.atlantis.level.level.DimensionTypeDeclarations;
@@ -11,12 +12,10 @@ import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.self.AtlantisCommand;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.server.ServerUtils;
-import net.minecraft.ChatFormatting;
 import net.minecraft.core.Holder;
 import net.minecraft.core.MappedRegistry;
 import net.minecraft.core.RegistrationInfo;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.ChatFormatting;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
@@ -226,7 +225,7 @@ public final class RuntimeDimensionTypes {
         var cooldown = Settings.get().getRuntimeDimensionTypesCooldownSeconds() * 1000L;
         var last = LAST_RECONFIGURATION.get(uuid);
         if (last != null && System.currentTimeMillis() - last < cooldown) {
-            player.sendSystemMessage(AtlantisCommand.PREFIX.compile().append(ChatFormatting.RED + "Please wait a moment before you enter this level!"));
+            player.sendSystemMessage(AtlantisCommand.prefixed(Atlantis.messages().waitToEnterLevel));
             return;
         }
 

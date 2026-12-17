@@ -8,6 +8,7 @@ import de.waterdu.atlantis.util.item.BlockUtils;
 import de.waterdu.atlantis.util.item.ConfigurableItemStack;
 import de.waterdu.atlantis.util.item.ItemBuilder;
 import de.waterdu.atlantis.util.item.ItemUtils;
+import de.waterdu.atlantis.util.item.PokemonItems;
 import de.waterdu.atlantis.util.java.collection.Pair;
 import de.waterdu.atlantis.util.level.ConfigurableLevel;
 import de.waterdu.atlantis.util.level.LevelPosition;
@@ -68,11 +69,31 @@ public final class ItemUtilsGameTest {
      */
     @AtlantisGameTest(batch = BATCH)
     public static void itemLookupResolvesIdsAndTreatsAirAsAbsent(GameTestHelper helper) {
-        helper.assertTrue(ItemUtils.item("minecraft:diamond").orElse(null) == Items.DIAMOND, "diamond not found");
-        helper.assertTrue(ItemUtils.item(ResourceLocation.withDefaultNamespace("stone")).orElse(null) == Items.STONE, "stone not found");
-        helper.assertTrue(ItemUtils.item("minecraft:air").isEmpty(), "air is not absent by default");
-        helper.assertTrue(ItemUtils.item("minecraft:air", false).orElse(null) == Items.AIR, "air not found with airIsNull=false");
+        helper.assertTrue(ItemUtils.item("minecraft:diamond") == Items.DIAMOND, "diamond not found");
+        helper.assertTrue(ItemUtils.item(ResourceLocation.withDefaultNamespace("stone")) == Items.STONE, "stone not found");
+        helper.assertTrue(ItemUtils.item("minecraft:air") == null, "air is not absent by default");
+        helper.assertTrue(ItemUtils.item("minecraft:air", false) == Items.AIR, "air not found with airIsNull=false");
         helper.assertValueEqual(ItemUtils.id(Items.DIAMOND), "minecraft:diamond", "item id");
+        helper.succeed();
+    }
+
+    /**
+     * Checks that every item of {@link PokemonItems} gives its fallback on a server without a Pokémon mod, as an item,
+     * a stack and a configurable stack.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void pokemonItemsGiveTheirFallbacksWithoutAPokemonMod(GameTestHelper helper) {
+        for (var item : PokemonItems.all()) {
+            var fallback = ItemUtils.item(item.fallback());
+            helper.assertTrue(fallback != null, "fallback not registered: " + item);
+            helper.assertTrue(item.isFallback(), "not the fallback: " + item);
+            helper.assertTrue(item.item() == fallback, "item is not the fallback: " + item);
+            helper.assertTrue(item.stack().is(fallback), "stack is not the fallback: " + item);
+            helper.assertTrue(item.configurable().stack().is(fallback), "configurable stack is not the fallback: " + item);
+        }
+
         helper.succeed();
     }
 
@@ -84,9 +105,9 @@ public final class ItemUtilsGameTest {
      */
     @AtlantisGameTest(batch = BATCH)
     public static void blockLookupResolvesIdsAndTreatsAirAsAbsent(GameTestHelper helper) {
-        helper.assertTrue(BlockUtils.getBlock("minecraft:gold_block").orElse(null) == Blocks.GOLD_BLOCK, "BlockUtils: gold block not found");
-        helper.assertTrue(BlockUtils.getBlock("minecraft:air").isEmpty(), "BlockUtils: air is not absent by default");
-        helper.assertTrue(BlockUtils.getBlock("minecraft:air", false).orElse(null) == Blocks.AIR, "BlockUtils: air not found with airIsNull=false");
+        helper.assertTrue(BlockUtils.getBlock("minecraft:gold_block") == Blocks.GOLD_BLOCK, "BlockUtils: gold block not found");
+        helper.assertTrue(BlockUtils.getBlock("minecraft:air") == null, "BlockUtils: air is not absent by default");
+        helper.assertTrue(BlockUtils.getBlock("minecraft:air", false) == Blocks.AIR, "BlockUtils: air not found with airIsNull=false");
         helper.assertValueEqual(ItemUtils.id(Blocks.STONE), "minecraft:stone", "block id");
         helper.succeed();
     }
@@ -100,9 +121,9 @@ public final class ItemUtilsGameTest {
     @AtlantisGameTest(batch = BATCH)
     public static void unknownIdsAreAbsentEvenWhenAirIsAllowed(GameTestHelper helper) {
         var missing = "atlantis_test:missing";
-        helper.assertTrue(ItemUtils.item(missing).isEmpty(), "unknown item found");
-        helper.assertTrue(ItemUtils.item(missing, false).isEmpty(), "unknown item found with airIsNull=false");
-        helper.assertTrue(BlockUtils.getBlock(missing, false).isEmpty(), "BlockUtils: unknown block found with airIsNull=false");
+        helper.assertTrue(ItemUtils.item(missing) == null, "unknown item found");
+        helper.assertTrue(ItemUtils.item(missing, false) == null, "unknown item found with airIsNull=false");
+        helper.assertTrue(BlockUtils.getBlock(missing, false) == null, "BlockUtils: unknown block found with airIsNull=false");
         helper.succeed();
     }
 

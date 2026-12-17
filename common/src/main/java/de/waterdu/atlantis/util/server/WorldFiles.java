@@ -2,7 +2,6 @@ package de.waterdu.atlantis.util.server;
 
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.AtlantisLogger;
-import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.storage.LevelResource;
@@ -17,13 +16,11 @@ import java.util.function.Supplier;
 
 /**
  * Reads and writes JSON files of Atlantis that belong to one world, in {@code world/atlantis/}, with the Gson of the
- * Atlantis configs. Files that older versions kept in the config folder, which every world shared, are moved to the
- * first world that starts.
+ * Atlantis configs.
  */
 public final class WorldFiles {
 
     private static final String FOLDER = "atlantis";
-    private static final String MIGRATED_SUFFIX = ".migrated";
 
     private WorldFiles() {
         ExceptionUtils.throwCannotInstantiateClassException();
@@ -40,11 +37,10 @@ public final class WorldFiles {
     }
 
     /**
-     * Reads a file of the world. If the world has no such file but the config folder has one from an older version,
-     * the old file is read, written to the world, and renamed with the suffix {@code .migrated}.
+     * Reads a file of the world.
      *
      * @param server the server
-     * @param name the name of the file, which is also its name in the config folder of older versions
+     * @param name the name of the file
      * @param type the class of the content
      * @param fallback gives the content when there is no file or it cannot be read
      * @param <T> the type of the content
@@ -53,22 +49,6 @@ public final class WorldFiles {
     public static <T> T read(MinecraftServer server, String name, Class<T> type, Supplier<T> fallback) {
         var file = WorldFiles.folder(server).resolve(name);
         if (!Files.exists(file)) {
-            var legacy = Mods.modLoader().configDir().resolve(Atlantis.ID).resolve(name);
-            if (Files.isRegularFile(legacy)) {
-                var migrated = WorldFiles.parse(legacy, type);
-                if (migrated != null) {
-                    WorldFiles.write(server, name, migrated);
-
-                    try {
-                        Files.move(legacy, legacy.resolveSibling(name + MIGRATED_SUFFIX), StandardCopyOption.REPLACE_EXISTING);
-                        AtlantisLogger.info("Moved {} from the config folder to {}", name, file);
-                    } catch (IOException e) {
-                        AtlantisLogger.error("Failed to rename the old " + legacy, e);
-                    }
-
-                    return migrated;
-                }
-            }
             return fallback.get();
         }
 

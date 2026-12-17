@@ -77,6 +77,17 @@ public final class GameTestPlayers {
     }
 
     /**
+     * Takes the operator level from the player, as {@code /deop} does.
+     *
+     * @param player the player who is no longer an operator
+     */
+    public static void deop(ServerPlayer player) {
+        var list = player.server.getPlayerList();
+        list.getOps().remove(player.getGameProfile());
+        list.sendPlayerPermissionLevel(player);
+    }
+
+    /**
      * Disconnects the player as the server does for a closed channel. Thus, both loaders fire their logout hooks.
      */
     public static void logOut(ServerPlayer player) {

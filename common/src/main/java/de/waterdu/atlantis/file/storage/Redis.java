@@ -10,7 +10,6 @@ import de.waterdu.atlantis.file.ClassHolder;
 import de.waterdu.atlantis.file.Config;
 import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.file.datatypes.Data;
-import de.waterdu.atlantis.file.datatypes.NamedData;
 import de.waterdu.atlantis.util.java.UUIDUtils;
 import de.waterdu.atlantis.util.java.interfaces.QuadConsumer;
 import de.waterdu.atlantis.util.server.ServerUtils;
@@ -18,12 +17,12 @@ import io.lettuce.core.RedisClient;
 import io.lettuce.core.RedisURI;
 import io.lettuce.core.pubsub.RedisPubSubAdapter;
 import io.lettuce.core.pubsub.StatefulRedisPubSubConnection;
+import org.jspecify.annotations.Nullable;
 
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -557,7 +556,10 @@ public class Redis implements Storage {
     private void receive(String message) {
         Runnable task = () -> {
             try {
-                Message.process(this, message).ifPresent(msg -> AtlantisLogger.debug("Received Redis message of type {} on channel {}", msg.toString(), this.channel));
+                var processed = Message.process(this, message);
+                if (processed != null) {
+                    AtlantisLogger.debug("Received Redis message of type {} on channel {}", processed.toString(), this.channel);
+                }
             } catch (Exception e) {
                 AtlantisLogger.error("Failed to process a Redis message on channel {}: {}", this.channel, e.toString());
             }
@@ -811,47 +813,47 @@ public class Redis implements Storage {
          *
          * @param redis the storage that received the message
          * @param string the raw message
-         * @return the type of the message, or an empty optional if the message is not valid
+         * @return the type of the message, or {@code null} if the message is not valid
          */
-        private static Optional<Message> process(Redis redis, String string) {
+        private static @Nullable Message process(Redis redis, String string) {
             if (!string.startsWith(PROTOCOL + " ")) {
                 if (!string.isEmpty() && redis.warnedAboutProtocol.compareAndSet(false, true)) {
                     AtlantisLogger.warn("Ignoring Redis messages from a different Atlantis version on channel {}", redis.channel);
                 }
-                return Optional.empty();
+                return null;
             }
 
             string = string.substring(PROTOCOL.length() + 1);
             if (string.startsWith(Message.JSON.name() + " ")) {
                 var parts = string.split(" ", 4);
                 if (parts.length < 4) {
-                    return Optional.empty();
+                    return null;
                 }
 
                 if (!UUID.fromString(parts[1]).equals(redis.uuid)) {
                     redis.put(Long.parseLong(parts[2]), parts[3]);
                 }
 
-                return Optional.of(Message.JSON);
+                return Message.JSON;
             }
 
             var args = string.split(" ");
             if (args.length < 2) {
-                return Optional.empty();
+                return null;
             }
 
             var message = Message.MESSAGES.getOrDefault(args[0].toLowerCase(Locale.ROOT), null);
             if (message == null) {
-                return Optional.empty();
+                return null;
             }
 
             try {
                 message.consumer.accept(redis, UUID.fromString(args[1]), args.length > 2 ? UUID.fromString(args[2]) : UUIDUtils.ZEROED_UUID, string);
             } catch (IllegalArgumentException e) {
-                return Optional.empty();
+                return null;
             }
 
-            return Optional.of(message);
+            return message;
         }
 
         /**

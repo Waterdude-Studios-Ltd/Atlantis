@@ -56,6 +56,19 @@ class AtlantisConfigProxyTest {
     }
 
     /**
+     * Checks that {@code loadedData} gives the instance in memory, and {@code null} for a UUID without one.
+     */
+    @Test
+    void loadedDataGivesOnlyTheInstanceInMemory() {
+        var config = register(SampleData.class, new Volatile());
+        var data = new SampleData(UUID.randomUUID(), 3);
+        config.put(data);
+
+        assertThat(proxy().loadedData(SampleData.class, data.uuid())).isSameAs(data);
+        assertThat(proxy().loadedData(SampleData.class, UUID.randomUUID())).isNull();
+    }
+
+    /**
      * Checks that the same mod ID always gives the same proxy, and that the proxy wraps the mod's
      * {@link AtlantisConfig}.
      */
@@ -242,8 +255,8 @@ class AtlantisConfigProxyTest {
         register(SampleLang.class, new Volatile(), true, false).remapLang();
         register(SampleConfiguration.class, new Volatile());
 
-        assertThat(proxy().format(SampleLang.class, "greeting", "World").get()).isEqualTo("Hello World");
-        assertThat(proxy().formatPositive(SampleLang.class, "greeting", "World").get()).isEqualTo("[+] Hello World");
+        assertThat(proxy().format(SampleLang.class, "greeting", ConfigFixtures.NAME.with("World")).get()).isEqualTo("Hello World");
+        assertThat(proxy().formatPositive(SampleLang.class, "greeting", ConfigFixtures.NAME.with("World")).get()).isEqualTo("[+] Hello World");
         assertThat(proxy().message(SampleLang.class, "item").get(true, false).get()).isEqualTo("a sword");
         assertThat(proxy().format(SampleConfiguration.class, "text").get()).isEmpty();
         assertThat(proxy().message(SampleConfiguration.class, "text").get(false, false).get()).isEmpty();

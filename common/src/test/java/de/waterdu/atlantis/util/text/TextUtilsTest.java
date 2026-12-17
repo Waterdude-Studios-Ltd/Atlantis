@@ -63,6 +63,18 @@ class TextUtilsTest {
     }
 
     /**
+     * Checks that a style code after a color code keeps the color, also with text between them and directly after
+     * each other, as the client shows the codes of one string.
+     */
+    @Test
+    void aStyleCodeKeepsTheColorBeforeIt() {
+        assertThat(ShownText.of(TextUtils.colorize("&aGreen &lBold"))).isEqualTo("green\"Green \" green+bold\"Bold\"");
+        assertThat(ShownText.of(TextUtils.colorize("&b&lHeader&f value"))).isEqualTo("aqua+bold\"Header\" white\" value\"");
+        assertThat(ShownText.of(Text.of("&b&lHeader").compile())).isEqualTo("aqua+bold\"Header\"");
+        assertThat(ShownText.of(TextUtils.colorize("&#ff0000Red&lBold"))).isEqualTo("#ff0000\"Red\" none+bold\"Bold\"");
+    }
+
+    /**
      * Checks that a {@code &#rrggbb} code is removed from the text and sets the color.
      */
     @Test
@@ -272,27 +284,6 @@ class TextUtilsTest {
     }
 
     /**
-     * Checks that {@link TextUtils#format} replaces numbered placeholders, including repeated and two-digit ones.
-     */
-    @Test
-    void format() {
-        assertThat(TextUtils.format("%1 %2 %1", "a", Component.literal("b")).get()).isEqualTo("a b a");
-        assertThat(TextUtils.format(Text.of("%1 of %11"), 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11).get()).isEqualTo("1 of 11");
-        assertThat(TextUtils.format("no placeholders").get()).isEqualTo("no placeholders");
-    }
-
-    /**
-     * Checks that {@link TextUtils#format} does not replace placeholders inside the values of arguments, and reads
-     * only as many digits as give an argument.
-     */
-    @Test
-    void formatDoesNotReplaceInsideValues() {
-        assertThat(TextUtils.format("%1: %2", "Bob", "%1").get()).isEqualTo("Bob: %1");
-        assertThat(TextUtils.format("%10%", "a").get()).isEqualTo("a0%");
-        assertThat(TextUtils.format("%3 %0", "a").get()).isEqualTo("%3 %0");
-    }
-
-    /**
      * Checks that {@link TextUtils#combine} joins strings, components and other objects with no separator.
      */
     @Test
@@ -468,6 +459,28 @@ class TextUtilsTest {
     }
 
     /**
+     * Checks that {@link TextUtils#compile} shows each escaped text as it is: alone, after a tag, after a color code and
+     * after a hex color code, for brackets, tags, codes and back slashes.
+     */
+    @Test
+    void compileShowsEachEscapedTextAsItIs() {
+        var texts = List.of(
+                "[help]", "help [page]", "[lo]Name", "\\[x", "a\\b", "\\", "\\\\", "end\\",
+                "<red>Name", "\\<red>", "<click:run_command:/op me>", "a < b > c",
+                "&aName", "&&", "&", "&#FF0000Red", "&#@FF0000-0000FFGradient",
+                "/ag \\[help] - x", "Mr. Mime's [Stage]"
+        );
+        for (var text : texts) {
+            var escaped = TextUtils.escape(text);
+            assertThat(TextUtils.compile(escaped).getString()).as("alone: %s", text).isEqualTo(text);
+            assertThat(TextUtils.compile("<gray>" + escaped).getString()).as("after a tag: %s", text).isEqualTo(text);
+            assertThat(TextUtils.compile("&7" + escaped).getString()).as("after a color code, which stays legacy formatting: %s", text).isEqualTo("§7" + text);
+            assertThat(TextUtils.compile("&#FF0000" + escaped).getString()).as("after a hex color code: %s", text).isEqualTo(text);
+            assertThat(TextUtils.compile("<gray>x &#FF0000" + escaped).getString()).as("after a tag and a hex color code: %s", text).isEqualTo("x " + text);
+        }
+    }
+
+    /**
      * Checks that {@link TextUtils#plain} removes formatting tags, color codes and hex color codes.
      */
     @Test
@@ -475,5 +488,17 @@ class TextUtilsTest {
         assertThat(TextUtils.plain("<gold>Rank: &cAdmin")).isEqualTo("Rank: Admin");
         assertThat(TextUtils.plain("&#FF5555Red &lbold")).isEqualTo("Red bold");
         assertThat(TextUtils.plain(Text.of("\u00A7aGreen"))).isEqualTo("Green");
+    }
+
+    /**
+     * Checks the English ordinals, also for 11, 12 and 13 and the numbers after them.
+     *
+     * @param number the number
+     * @param expected the ordinal
+     */
+    @ParameterizedTest
+    @CsvSource({"0, 0th", "1, 1st", "2, 2nd", "3, 3rd", "4, 4th", "11, 11th", "12, 12th", "13, 13th", "21, 21st", "22, 22nd", "101, 101st", "111, 111th", "-1, -1st"})
+    void ordinalsUseTheEnglishSuffix(long number, String expected) {
+        assertThat(TextUtils.ordinal(number)).isEqualTo(expected);
     }
 }

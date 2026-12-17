@@ -22,7 +22,6 @@ import de.waterdu.atlantis.ui.api.AtlantisUI;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.ui.internal.Buttons;
 import de.waterdu.atlantis.util.concurrency.Concurrency;
-import de.waterdu.atlantis.util.java.interfaces.Lazy;
 import de.waterdu.atlantis.util.java.interfaces.ResettableLazy;
 import de.waterdu.atlantis.util.level.LevelPosition;
 import de.waterdu.atlantis.util.level.LevelUtils;
@@ -44,9 +43,8 @@ import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 import java.lang.reflect.Type;
 import java.net.SocketAddress;
-import java.util.HashMap;
 import java.util.Map;
-import java.util.Optional;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -58,13 +56,11 @@ public final class PlayerReference {
 
     private static final PlayerReference NULL = new PlayerReference(Util.NIL_UUID);
 
-    private static final Map<UUID, Optional<PlayerReference>> REFERENCES = new ConcurrentHashMap<>();
+    private static final Map<UUID, PlayerReference> REFERENCES = new ConcurrentHashMap<>();
 
-    @SuppressWarnings("OptionalUsedAsFieldOrParameterType")
-    private final Optional<PlayerReference> optional;
-    private final Lazy<Optional<UUID>> uuid;
-    private final ResettableLazy<Optional<String>> name;
-    private final ResettableLazy<Optional<ServerPlayer>> entity;
+    private final UUID uuid;
+    private final ResettableLazy<String> name;
+    private final ResettableLazy<Lookup> entity;
     private volatile @Nullable ServerPlayer known;
 
     /**
@@ -74,22 +70,21 @@ public final class PlayerReference {
      * @param uuid the UUID of the player
      */
     private PlayerReference(UUID uuid) {
-        this.optional = Optional.of(this);
-        this.uuid = Lazy.of(() -> Optional.of(uuid));
-        this.name = ResettableLazy.of(() -> Optional.of(UUIDNameCache.get(uuid)).filter(name -> !name.isEmpty()));
+        this.uuid = uuid;
+        this.name = ResettableLazy.of(() -> UUIDNameCache.get(uuid));
         this.entity = ResettableLazy.of(() -> {
             var known = this.known;
             if (known != null && !known.isRemoved()) {
-                return Optional.of(known);
+                return new Lookup(known);
             }
 
             var server = ServerUtils.server();
             if (server == null || server.isSameThread()) {
-                return ServerUtils.player(uuid);
+                return new Lookup(ServerUtils.player(uuid));
             }
 
-            var future = new CompletableFuture<Optional<ServerPlayer>>();
-            Concurrency.sync(() -> future.complete(ServerUtils.player(uuid)));
+            var future = new CompletableFuture<Lookup>();
+            Concurrency.sync(() -> future.complete(new Lookup(ServerUtils.player(uuid))));
             return future.join();
         });
     }
@@ -99,55 +94,43 @@ public final class PlayerReference {
      *
      * @param player a {@link UUID}, a name from the name cache, a {@link Player}, a {@link PlayerReference} or a
      *     {@link PlayerData}. Names are case-sensitive.
-     * @return empty for other objects, null, unknown names and the nil UUID
+     * @return the reference, or {@code null} for other objects, {@code null}, unknown names and the nil UUID
      */
-    public static <T> Optional<PlayerReference> getSafely(@Nullable T player) {
+    public static <T> @Nullable PlayerReference find(@Nullable T player) {
         UUID uuid;
         switch (player) {
             case UUID asUUID -> uuid = asUUID;
             case String asName -> uuid = UUIDNameCache.get(asName);
             case Player asPlayer -> uuid = asPlayer.getUUID();
             case PlayerReference playerReference -> {
-                return playerReference.optional();
+                return playerReference;
             }
             case PlayerData asPlayerData -> uuid = asPlayerData.uuid();
             case null, default -> {
-                return Optional.empty();
+                return null;
             }
         }
 
         if (Util.NIL_UUID.equals(uuid)) {
-            return Optional.empty();
+            return null;
         }
 
-        return PlayerReference.REFERENCES.computeIfAbsent(uuid, key -> new PlayerReference(key).optional());
+        return PlayerReference.REFERENCES.computeIfAbsent(uuid, PlayerReference::new);
     }
 
     /**
-     * {@link #getSafely(Object)}, but gives a shared reference with the nil UUID instead of an empty optional.
+     * {@link #find(Object)}, but gives a shared reference with the nil UUID instead of {@code null}.
      */
     @NonNull
     public static <T> PlayerReference get(@Nullable T player) {
-        return PlayerReference.getSafely(player).orElse(NULL);
+        return Objects.requireNonNullElse(PlayerReference.find(player), NULL);
     }
 
     /**
-     * @return an optional of this reference. It is the same instance on each call.
-     */
-    @NonNull
-    public Optional<PlayerReference> optional() {
-        return this.optional;
-    }
-
-    /**
-     * @param playerLike an object that {@link #getSafely(Object)} accepts, or an {@link Optional} of one. A string is
-     *     compared with the cached name, case-sensitive.
+     * @param playerLike an object that {@link #find(Object)} accepts. A string is compared with the cached name,
+     *     case-sensitive.
      */
     public <T> boolean is(@Nullable T playerLike) {
-        if (playerLike instanceof Optional<?> optional) {
-            return optional.map(this::is).orElse(false);
-        }
-
         if (playerLike instanceof PlayerReference) {
             return this.equals(playerLike);
         }
@@ -175,7 +158,7 @@ public final class PlayerReference {
      * @return the UUID of the player
      */
     public UUID uuid() {
-        return this.uuid.get().orElse(Util.NIL_UUID);
+        return this.uuid;
     }
 
     /**
@@ -183,7 +166,8 @@ public final class PlayerReference {
      *     until {@link #reset()}.
      */
     public String name() {
-        return this.name.get().orElse("?");
+        var name = this.name.get();
+        return name.isEmpty() ? "?" : name;
     }
 
     /**
@@ -198,25 +182,17 @@ public final class PlayerReference {
     /**
      * Off the server thread, this blocks until the server thread finds the player.
      *
-     * @return the online player. Empty when the player is offline or no server runs.
-     */
-    public Optional<ServerPlayer> entity() {
-        var entity = this.entity.get();
-        if (entity.isPresent() && entity.get().isRemoved()) {
-            this.entity.reset();
-            entity = this.entity.get().filter(player -> !player.isRemoved());
-        }
-        return entity;
-    }
-
-    /**
-     * {@link #entity()}, but gives {@code null} instead of an empty optional.
-     *
      * @return the online player, or {@code null} when the player is offline or no server runs
      */
-    @Nullable
-    public ServerPlayer entityDirect() {
-        return this.entity().orElse(null);
+    public @Nullable ServerPlayer entity() {
+        var entity = this.entity.get().player();
+        if (entity == null || !entity.isRemoved()) {
+            return entity;
+        }
+
+        this.entity.reset();
+        entity = this.entity.get().player();
+        return entity == null || entity.isRemoved() ? null : entity;
     }
 
     /**
@@ -226,7 +202,8 @@ public final class PlayerReference {
      */
     @Nullable
     public LevelPosition position() {
-        return this.entity().map(LevelPosition::of).orElse(null);
+        var entity = this.entity();
+        return entity == null ? null : LevelPosition.of(entity);
     }
 
     /**
@@ -296,18 +273,18 @@ public final class PlayerReference {
     /**
      * Gets the network address of the player from {@link NetworkUtils}.
      *
-     * @return the address, or empty if it is not known
+     * @return the address, or {@code null} if it is not known
      */
-    public Optional<SocketAddress> address() {
+    public @Nullable SocketAddress address() {
         return NetworkUtils.address(this);
     }
 
     /**
      * Gets the IP address of the player from {@link NetworkUtils}.
      *
-     * @return the IP address, or empty if it is not known
+     * @return the IP address, or {@code null} if it is not known
      */
-    public Optional<String> ip() {
+    public @Nullable String ip() {
         return NetworkUtils.ip(this);
     }
 
@@ -352,7 +329,10 @@ public final class PlayerReference {
      * @param pitch the pitch of the sound
      */
     public void sound(SoundEvent sound, SoundSource source, float volume, float pitch) {
-        this.entity().ifPresent(entity -> EntityUtils.playSound(entity, sound, source, volume, pitch));
+        var entity = this.entity();
+        if (entity != null) {
+            EntityUtils.playSound(entity, sound, source, volume, pitch);
+        }
     }
 
     /**
@@ -438,14 +418,16 @@ public final class PlayerReference {
      * @return the level of the player, or the overworld when the player is offline
      */
     public ServerLevel level() {
-        return this.entity().map(ServerPlayer::serverLevel).orElse(LevelUtils.overworld());
+        var entity = this.entity();
+        return entity == null ? LevelUtils.overworld() : entity.serverLevel();
     }
 
     /**
-     * @return null when the player is offline
+     * @return the inventory, or {@code null} when the player is offline
      */
-    public Inventory inventory() {
-        return this.entity().map(Player::getInventory).orElse(null);
+    public @Nullable Inventory inventory() {
+        var entity = this.entity();
+        return entity == null ? null : entity.getInventory();
     }
 
     /**
@@ -503,6 +485,13 @@ public final class PlayerReference {
     /**
      * Serializes a reference to a JSON string of its UUID and deserializes it from one.
      */
+    /**
+     * The result of a lookup of the online player, kept until {@link #reset()}.
+     *
+     * @param player the online player, or {@code null} if the player was offline
+     */
+    private record Lookup(@Nullable ServerPlayer player) {}
+
     public static class TypeAdapter implements JsonSerializer<PlayerReference>, JsonDeserializer<PlayerReference> {
 
         /**

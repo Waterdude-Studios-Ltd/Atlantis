@@ -3,7 +3,6 @@ package de.waterdu.atlantis.mod.plugin.reflection;
 import org.junit.jupiter.api.Test;
 
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -23,32 +22,11 @@ class PluginReflectionTest {
     }
 
     /**
-     * Checks that {@link PluginClass#of} looks up a class one time and then gives the cached instance for its name.
-     */
-    @Test
-    void classIsCachedByName() {
-        var name = unique("Target");
-        var lookups = new AtomicInteger();
-
-        var first = PluginClass.of(name, () -> {
-            lookups.incrementAndGet();
-            return Target.class;
-        });
-        var second = PluginClass.<Target>of(name, () -> {
-            throw new AssertionError("should be cached");
-        });
-
-        assertThat(second).isSameAs(first);
-        assertThat(first.clazz()).isEqualTo(Target.class);
-        assertThat(lookups).hasValue(1);
-    }
-
-    /**
      * Checks that plugin fields read private static and instance fields, and that a field is cached by name.
      */
     @Test
     void readsPrivateStaticAndInstanceFields() {
-        var target = PluginClass.of(unique("Target"), () -> Target.class);
+        var target = PluginClass.wrap(unique("Target"), Target.class);
         PluginField<String> staticField = target.field("STATIC", () -> field("STATIC"));
         PluginField<Integer> instanceField = target.field("value", () -> field("value"));
 
@@ -64,7 +42,7 @@ class PluginReflectionTest {
      */
     @Test
     void invokesPrivateStaticAndInstanceMethods() {
-        var target = PluginClass.of(unique("Target"), () -> Target.class);
+        var target = PluginClass.wrap(unique("Target"), Target.class);
         PluginMethod<String> greet = target.method("greet", () -> method("greet", String.class));
         PluginMethod<Integer> doubled = target.method("doubled", () -> method("doubled"));
 
@@ -77,9 +55,9 @@ class PluginReflectionTest {
      */
     @Test
     void failuresReturnNull() {
-        PluginField<Integer> instanceField = PluginField.of(unique("Target#value"), () -> field("value"));
-        PluginMethod<Integer> doubled = PluginMethod.of(unique("Target#doubled"), () -> method("doubled"));
-        PluginMethod<String> greet = PluginMethod.of(unique("Target#greet"), () -> method("greet", String.class));
+        PluginField<Integer> instanceField = PluginField.wrap(unique("Target#value"), field("value"));
+        PluginMethod<Integer> doubled = PluginMethod.wrap(unique("Target#doubled"), method("doubled"));
+        PluginMethod<String> greet = PluginMethod.wrap(unique("Target#greet"), method("greet", String.class));
 
         assertThat(instanceField.getStatic()).isNull();
         assertThat(doubled.invokeStatic()).isNull();
@@ -99,7 +77,7 @@ class PluginReflectionTest {
         assertThat(object.clazz().clazz()).isEqualTo(Target.class);
         assertThat(new PluginObject<Target>(null).clazz()).isNull();
 
-        var explicit = PluginClass.of(unique("Target"), () -> Target.class);
+        var explicit = PluginClass.wrap(unique("Target"), Target.class);
         assertThat(new PluginObject<>(explicit, instance).clazz()).isSameAs(explicit);
     }
 

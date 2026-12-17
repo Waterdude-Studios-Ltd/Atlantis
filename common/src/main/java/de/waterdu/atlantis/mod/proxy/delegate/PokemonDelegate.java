@@ -2,11 +2,13 @@ package de.waterdu.atlantis.mod.proxy.delegate;
 
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
+import de.waterdu.atlantis.mod.impl.common.battle.ActiveBattles;
 import de.waterdu.atlantis.mod.impl.util.ConfigurablePokemon;
 import de.waterdu.atlantis.mod.impl.util.PokemonTypeAdapter;
 import de.waterdu.atlantis.mod.impl.util.ShowdownFormat;
 import de.waterdu.atlantis.mod.impl.util.StoredPokemon;
 import de.waterdu.atlantis.mod.proxy.ModProxy;
+import de.waterdu.atlantis.mod.wrapper.pokemon.battle.BattleEndReason;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.BattleSettings;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.TrainerSettings;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.UBattle;
@@ -47,6 +49,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Predicate;
 
 /**
  * Gives common code access to the active Pokémon mod, such as Pixelmon or Cobblemon. Get it with
@@ -365,6 +368,29 @@ public interface PokemonDelegate extends ModProxy {
     }
 
     /**
+     * Gets the battles that run now: each battle that fired {@code POKEMON_BATTLE_START_POST} and did not end yet.
+     *
+     * @return a new list of the battles
+     */
+    default List<UBattle<?>> battles() {
+        return ActiveBattles.all();
+    }
+
+    /**
+     * Ends each battle that runs now and matches the filter, with no winner. For each battle,
+     * {@code POKEMON_BATTLE_END} fires with the reason before this method returns, also from a
+     * {@code SERVER_STOPPING} listener. Run it on the server thread. After {@code SERVER_STOPPING}, Atlantis ends the
+     * battles that still run with {@link BattleEndReason#SERVER_STOP}.
+     *
+     * @param filter the test for the battles to end, for example {@code battle -> myBattles.containsKey(battle.id())}
+     * @param reason the reason that the end events give, such as {@link BattleEndReason#SERVER_STOP}
+     * @return the number of battles that ended
+     */
+    default int endBattles(Predicate<? super UBattle<?>> filter, BattleEndReason reason) {
+        return ActiveBattles.end(filter, reason);
+    }
+
+    /**
      * Starts a battle between the player's party and a wild Pokémon. If the battle cannot start, the future completes
      * with {@code null}. For example, the battle cannot start when either side is already in a battle.
      */
@@ -380,8 +406,19 @@ public interface PokemonDelegate extends ModProxy {
 
     /**
      * Starts a battle between two players. A {@code null} team means the player's party. The battle uses an explicit
-     * team as given. Thus, pass {@link BattleSettings#cloneTeams()} when the team contains Pokémon that are not in the
-     * party. If the battle cannot start, the future completes with {@code null}.
+     * team as given. Thus, clone the team of a side ({@link BattleSettings#cloneTeam(int)}) when it contains Pokémon
+     * that are not in the party. {@code player1} is side {@code 0}, {@code player2} is side {@code 1}. If the battle
+     * cannot start, the future completes with {@code null}.
+     *
+     * <p>Call the start methods on the server thread. Then, on both mods, the battle has started, or failed to start,
+     * before the method returns, so the future is already complete. The exception is Pixelmon's team selection
+     * ({@link BattleSettings#teamSelectTime()} above 0 with both teams {@code null}): the future completes when both
+     * players have chosen. If the selection stops first, the future completes with {@code null} on the server thread:
+     * when Pixelmon cancels the selection, when either player logs out (in {@code LOG_OUT}, so the player is still in
+     * the player list), when a listener cancels the start after the selection ({@code POKEMON_BATTLE_START_PRE}), and
+     * when the server stops (in {@code SERVER_STOPPING}). The selection screens that are still open close. The future never stays incomplete. A battle that Pixelmon starts after the future completed with
+     * {@code null} ends at once with {@link BattleEndReason#OTHER}. Do not rely on more than the future: check
+     * {@code hasDisconnected()} in the callback.
      */
     CompletableFuture<@Nullable UBattle<?>> startPlayerBattle(ServerPlayer player1, @Nullable List<? extends UPokemon<?>> team1, ServerPlayer player2, @Nullable List<? extends UPokemon<?>> team2, BattleSettings settings);
 

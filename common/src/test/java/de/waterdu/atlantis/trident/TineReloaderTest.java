@@ -95,7 +95,7 @@ public class TineReloaderTest {
         assertThat(CALLS).containsExactly("a.barb", "a.unbarb", "a.barb", "a.restore:a.state");
         assertThat(ListenerEvent.countAllOwnedBy("a")).isEqualTo(1);
         assertThat(TineReloader.state("a")).isEqualTo(TineReloader.State.LOADED);
-        assertThat(TineReloader.lastResult("a")).contains(result);
+        assertThat(TineReloader.lastResult("a")).isEqualTo(result);
     }
 
     /**
@@ -195,7 +195,7 @@ public class TineReloaderTest {
             var loaded = TineReloader.load(jar).get(30, TimeUnit.SECONDS);
             assertThat(loaded.success()).as(String.join("\n", loaded.messages())).isTrue();
             assertThat(CALLS).containsExactly("b.unbarb", "b.barb");
-            assertThat(Trident.container("b")).hasValueSatisfying(container -> assertThat(container.generation()).isEqualTo(2));
+            assertThat(Trident.container("b")).isNotNull().satisfies(container -> assertThat(container.generation()).isEqualTo(2));
             assertThat(ListenerEvent.countAllOwnedBy("b")).isEqualTo(1);
         } finally {
             System.clearProperty("atlantis.trident.hotswap.enabled");
@@ -258,6 +258,35 @@ public class TineReloaderTest {
             var result = TineReloader.hotswap("a").get(30, TimeUnit.SECONDS);
 
             assertThat(result.success()).as(String.join("\n", result.messages())).isTrue();
+        } finally {
+            System.clearProperty("atlantis.trident.hotswap.enabled");
+        }
+    }
+
+    /**
+     * Checks that a hotswap moves a Tine to a {@code *.tine} file that comes first, here next to its {@code *.jar} file
+     * in the same folder, as discovery would.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void aHotswapMovesToATineFileThatComesFirst(TestModLoader loader) throws Exception {
+        var classes = TridentTest.compile(Map.of("a.Main", MAIN.formatted("a")));
+        var json = """
+                {"id": "a", "version": "1.0.0", "reloadable": true}
+                """;
+        var jar = TridentTest.jar(loader, "a.jar", json, classes);
+        TridentTest.bootstrap(loader);
+        var tine = TridentTest.jar(loader, "a.tine", json, classes);
+
+        System.setProperty("atlantis.trident.hotswap.enabled", "true");
+        try {
+            assertThat(Trident.container("a")).isNotNull().satisfies(container -> assertThat(container.paths()).containsExactly(jar));
+
+            var result = TineReloader.hotswap("a").get(30, TimeUnit.SECONDS);
+
+            assertThat(result.success()).as(String.join("\n", result.messages())).isTrue();
+            assertThat(Trident.container("a")).isNotNull().satisfies(container -> assertThat(container.paths()).containsExactly(tine));
         } finally {
             System.clearProperty("atlantis.trident.hotswap.enabled");
         }

@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonParser;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
+import de.waterdu.atlantis.util.text.Placeholder;
 import de.waterdu.atlantis.util.text.Text;
 import org.junit.jupiter.api.Test;
 
@@ -15,16 +16,20 @@ import static org.assertj.core.api.Assertions.assertThat;
 @MinecraftBootstrapped
 class MessageTest {
 
-    private final Gson gson = new GsonBuilder().registerTypeAdapter(Message.class, new Message.TypeAdapter()).create();
+    private static final Placeholder PLAYER = Placeholder.of("player");
+    private static final Placeholder COUNT = Placeholder.of("count");
+
+    private final Gson gson =new GsonBuilder().registerTypeAdapter(Message.class, new Message.TypeAdapter()).create();
 
     /**
-     * Checks that {@code get} fills in the numbered arguments.
+     * Checks that {@code get} fills in the placeholders, also in the article and the plural.
      */
     @Test
-    void formatsArguments() {
-        var message = Message.of("%1 has %2 apples");
+    void fillsPlaceholders() {
+        var message = Message.of("%player% has %count% apple").withArticle("%player%: ").withPlural("s");
 
-        assertThat(message.get(false, false, "Sam", 3).get()).isEqualTo("Sam has 3 apples");
+        assertThat(message.get(false, false, PLAYER.with("Sam"), COUNT.with(3)).get()).isEqualTo("Sam has 3 apple");
+        assertThat(message.get(true, true, PLAYER.with("Sam"), COUNT.with(3)).get()).isEqualTo("Sam: Sam has 3 apples");
     }
 
     /**

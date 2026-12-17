@@ -8,6 +8,7 @@ import com.google.gson.JsonParseException;
 import com.google.gson.JsonPrimitive;
 import com.google.gson.JsonSerializationContext;
 import com.google.gson.JsonSerializer;
+import de.waterdu.atlantis.util.text.Placeholder;
 import de.waterdu.atlantis.util.text.Text;
 import de.waterdu.atlantis.util.text.TextUtils;
 
@@ -105,9 +106,15 @@ public class Message {
     }
 
     /**
-     * @param args the values for {@code %1}, {@code %2} and so on
+     * Gives the text of this message with its placeholders filled.
+     *
+     * @param withArticle {@code true} to put the article in front
+     * @param withPlural {@code true} to put the plural after the text
+     * @param values the value of each placeholder, such as {@code %player%}, made with {@link Placeholder#with(Object)}
+     * @return a new mutable {@link Text}
+     * @see TextUtils#format(Text, Placeholder.Value...)
      */
-    public Text get(boolean withArticle, boolean withPlural, Object... args) {
+    public Text get(boolean withArticle, boolean withPlural, Placeholder.Value... values) {
         Text result = this.message;
         if (withArticle && !this.article.isEmpty()) {
             result = this.message.prepend("").prepend(this.article);
@@ -117,7 +124,7 @@ public class Message {
             result = result.append(this.plural);
         }
 
-        return TextUtils.format(result, args);
+        return TextUtils.format(result, values);
     }
 
     /**

@@ -63,6 +63,7 @@ final class TineMixins {
             return;
         }
 
+        TineMixinReloader.registered(owners.keySet());
         owners.keySet().forEach(Mixins::addConfiguration);
         TineMixins.decorate(owners);
 

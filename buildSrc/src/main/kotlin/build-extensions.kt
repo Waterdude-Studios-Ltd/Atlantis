@@ -135,6 +135,39 @@ fun Project.publishAtlantis(
 
 const val MAVEN_STAGING = "maven-staging"
 
+/**
+ * The configuration through which each loader module gives its jar to the universal jar of the root project.
+ */
+const val LOADER_JAR = "loaderJar"
+
+/**
+ * Gives the jar that [jar] builds to the universal jar of the root project, through the [LOADER_JAR] configuration.
+ * The root project resolves it, so Gradle builds the jar first.
+ */
+fun Project.offerLoaderJar(jar: String) {
+    offerJar(LOADER_JAR, jar)
+}
+
+/**
+ * The configuration through which the NeoForge module gives the jar of its FML locators to the universal jar of the
+ * root project.
+ */
+const val LOCATOR_JAR = "locatorJar"
+
+/**
+ * Gives the jar that [jar] builds to the root project, through a consumable configuration.
+ *
+ * @param configurationName the name of the configuration to create
+ * @param jar the name of the task that builds the jar
+ */
+fun Project.offerJar(configurationName: String, jar: String) {
+    val configuration = configurations.create(configurationName) {
+        isCanBeConsumed = true
+        isCanBeResolved = false
+    }
+    artifacts.add(configuration.name, tasks.named(jar))
+}
+
 @JvmInline
 value class ModData(private val project: Project) {
     val id: String get() = modProp("id")

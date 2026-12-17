@@ -15,6 +15,7 @@ import de.waterdu.atlantis.file.datatypes.NamedData;
 import de.waterdu.atlantis.file.datatypes.PlayerData;
 import de.waterdu.atlantis.file.storage.Storage;
 import de.waterdu.atlantis.file.storage.Volatile;
+import de.waterdu.atlantis.util.text.Placeholder;
 import net.minecraft.server.level.ServerPlayer;
 
 import java.io.IOException;
@@ -26,6 +27,10 @@ import java.util.UUID;
 public final class ConfigFixtures {
 
     public static final String MOD = "atlantis_config_test";
+    /**
+     * The name that {@link SampleLang#greeting} greets.
+     */
+    public static final Placeholder NAME = Placeholder.of("name");
 
     /**
      * Prevents instances of this class.
@@ -164,6 +169,38 @@ public final class ConfigFixtures {
         @Override
         public String dir() {
             return this.folder;
+        }
+    }
+
+    /**
+     * Has an identifier that is not its UUID, like data with an ID that admins choose.
+     */
+    public static class IdentifiedData extends SampleData {
+
+        public String id = "";
+
+        /**
+         * Creates identified data with a random UUID, a value of {@code 0} and an empty ID.
+         */
+        public IdentifiedData() {}
+
+        /**
+         * Creates identified data with a random UUID.
+         *
+         * @param id the ID of the data
+         * @param value the value of the data
+         */
+        public IdentifiedData(String id, int value) {
+            super(UUID.randomUUID(), value);
+            this.id = id;
+        }
+
+        /**
+         * @return the ID of this data
+         */
+        @Override
+        public String identifier() {
+            return this.id;
         }
     }
 
@@ -321,7 +358,11 @@ public final class ConfigFixtures {
     @I18nFile(mod = MOD)
     public static class SampleLang implements Configuration {
 
-        public String greeting = "Hello %1";
+        public static final String GREETING_KEY = "greeting";
+
+        public transient String draft = "A transient field";
+
+        public String greeting = "Hello %name%";
         public String prefixPositive = "[+] ";
         public Message item = Message.of("sword").withArticle("a ").withPlural("s");
     }

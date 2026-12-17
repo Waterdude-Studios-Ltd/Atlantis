@@ -14,7 +14,11 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.BaseCommandBlock;
 import org.jspecify.annotations.Nullable;
 
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.util.Arrays;
 import java.util.Collection;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
@@ -28,6 +32,9 @@ import java.util.concurrent.CompletableFuture;
 public final class Permissions {
 
     private static final int CONSOLE_LEVEL = 4;
+
+    private static volatile boolean directSource = true;
+    private static volatile @Nullable Field sourceField;
 
     private Permissions() {
         ExceptionUtils.throwCannotInstantiateClassException();
@@ -78,11 +85,60 @@ public final class Permissions {
             return Permissions.check(player, node, fallback);
         }
 
-        if (source.source instanceof MinecraftServer && source.hasPermission(CONSOLE_LEVEL)) {
+        if (Permissions.sourceOf(source) instanceof MinecraftServer && source.hasPermission(CONSOLE_LEVEL)) {
             return true;
         }
 
         return fallback.test(source);
+    }
+
+    /**
+     * Reads the {@link CommandSource} of a command source stack. The access widener and the access transformer of
+     * Atlantis make the field public, so a server reads it directly. The unit tests of a Tine run Minecraft without
+     * them, and the direct read throws {@link IllegalAccessError}. From then on the field is read by reflection.
+     *
+     * @param stack the command source stack
+     * @return the source, or {@code null} if the field cannot be read
+     */
+    static @Nullable CommandSource sourceOf(CommandSourceStack stack) {
+        if (directSource) {
+            try {
+                return stack.source;
+            } catch (IllegalAccessError e) {
+                directSource = false;
+            }
+        }
+
+        return Permissions.sourceByReflection(stack);
+    }
+
+    /**
+     * Reads the {@link CommandSource} of a command source stack by reflection. It finds the field by its type, because
+     * its name differs between the mappings of the runtimes.
+     *
+     * @param stack the command source stack
+     * @return the source, or {@code null} if the field cannot be found or read
+     */
+    static @Nullable CommandSource sourceByReflection(CommandSourceStack stack) {
+        try {
+            var field = sourceField;
+            if (field == null) {
+                field = Arrays.stream(CommandSourceStack.class.getDeclaredFields())
+                        .filter(candidate -> candidate.getType() == CommandSource.class && !Modifier.isStatic(candidate.getModifiers()))
+                        .findFirst()
+                        .orElse(null);
+                if (field == null) {
+                    return null;
+                }
+
+                field.setAccessible(true);
+                sourceField = field;
+            }
+
+            return (CommandSource) field.get(stack);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return null;
+        }
     }
 
     /**
@@ -112,10 +168,15 @@ public final class Permissions {
      * @param player the player to check
      * @param node the permission node
      * @param fallback the value when no permission mod sets the node
-     * @return {@code true} if the player has the node. {@code false} when the player is offline.
+     * @return {@code true} if the player has the node. {@code false} when the player is offline, except for a test
+     *     player of {@code TineTesting}.
      */
     public static boolean check(PlayerReference player, String node, PermissionDefault fallback) {
-        return player.entity().map(entity -> Permissions.check(entity, node, fallback)).orElse(false);
+        var entity = player.entity();
+        if (entity == null) {
+            return Mods.modLoader().checkPermissionWithoutPlayer(player.uuid(), node, fallback);
+        }
+        return Permissions.check(entity, node, fallback);
     }
 
     /**
@@ -194,7 +255,8 @@ public final class Permissions {
      * @return the known default, or {@link PermissionDefault#GAMEMASTER} if the node has none
      */
     public static PermissionDefault fallback(String node) {
-        return PermissionRegistry.find(node).map(PermissionRegistry.Node::fallback).orElse(PermissionDefault.GAMEMASTER);
+        var known = PermissionRegistry.find(node);
+        return known == null ? PermissionDefault.GAMEMASTER : known.fallback();
     }
 
     /**
@@ -207,7 +269,7 @@ public final class Permissions {
      * @return {@code true} if the node was added. {@code false} if it is not valid.
      */
     public static boolean declare(String node, PermissionDefault fallback) {
-        return PermissionRegistry.declare(TineOwnership.callerTine().orElse(PermissionRegistry.DECLARED), node, fallback);
+        return PermissionRegistry.declare(Objects.requireNonNullElse(TineOwnership.callerTine(), PermissionRegistry.DECLARED), node, fallback);
     }
 
     /**

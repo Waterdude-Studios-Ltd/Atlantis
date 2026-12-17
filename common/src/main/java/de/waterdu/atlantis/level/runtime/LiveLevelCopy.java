@@ -142,18 +142,23 @@ final class LiveLevelCopy {
 
                 for (var index = 0; index < 1024; index++) {
                     var chunk = LiveLevelCopy.await(reads.get(index), key.toString());
-                    if (chunk.isEmpty()) {
+                    if (chunk == null) {
                         continue;
                     }
 
                     var pos = new ChunkPos(regionX * 32 + (index & 31), regionZ * 32 + (index >> 5));
-                    chunkWriter.write(pos, chunk.get());
+                    chunkWriter.write(pos, chunk);
 
-                    if (source.entities() != null) {
-                        LiveLevelCopy.await(source.entities().read(pos), key.toString()).ifPresent(tag -> entityWriter.write(pos, tag));
+                    var entities = source.entities() == null ? null : LiveLevelCopy.await(source.entities().read(pos), key.toString());
+                    if (entities != null) {
+                        entityWriter.write(pos, entities);
                     }
 
-                    LiveLevelCopy.await(source.poi().read(pos), key.toString()).ifPresent(tag -> poiWriter.write(pos, tag));
+                    var poi = LiveLevelCopy.await(source.poi().read(pos), key.toString());
+                    if (poi != null) {
+                        poiWriter.write(pos, poi);
+                    }
+
                     copied++;
                 }
             }
@@ -180,12 +185,12 @@ final class LiveLevelCopy {
      *
      * @param read the read
      * @param level the level id, for messages
-     * @return the result of the read
+     * @return the result of the read, or {@code null} if there is no data
      * @throws RuntimeLevelException if the read failed or timed out
      */
-    private static Optional<CompoundTag> await(CompletableFuture<Optional<CompoundTag>> read, String level) throws RuntimeLevelException {
+    private static @Nullable CompoundTag await(CompletableFuture<Optional<CompoundTag>> read, String level) throws RuntimeLevelException {
         try {
-            return read.get(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            return read.get(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS).orElse(null);
         } catch (TimeoutException e) {
             throw new RuntimeLevelException(RuntimeLevelException.Reason.SOURCE_INVALID, "Reading the level " + level + " timed out. It may have been closed during the copy.", e);
         } catch (ExecutionException e) {

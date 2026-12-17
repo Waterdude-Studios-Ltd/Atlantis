@@ -25,7 +25,6 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayDeque;
@@ -38,7 +37,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -113,8 +111,10 @@ public final class TineReloader {
         phase = Phase.STARTED;
         var settings = Settings.get();
         if (settings.isTridentHotswapEnabled()) {
-            if (TridentInstrumentation.get().isEmpty() && settings.isTridentHotswapAttach()) {
-                var result = TridentInstrumentation.attach(ATTACH_TIMEOUT);
+            if (TridentInstrumentation.get() == null && settings.isTridentHotswapAttach()) {
+                var host = Trident.host();
+                var jar = host == null ? null : host.agentJar();
+                var result = jar != null ? TridentInstrumentation.attach(jar, ATTACH_TIMEOUT) : TridentInstrumentation.attach(ATTACH_TIMEOUT);
                 if (result.success()) {
                     TridentLogger.info(result.message());
                 } else {
@@ -162,10 +162,10 @@ public final class TineReloader {
 
     /**
      * @param id the ID of the Tine
-     * @return the result of the last runtime change of the Tine, or an empty optional if there was none
+     * @return the result of the last runtime change of the Tine, or {@code null} if there was none
      */
-    public static Optional<Result> lastResult(String id) {
-        return Optional.ofNullable(LAST_RESULTS.get(id));
+    public static @Nullable Result lastResult(String id) {
+        return LAST_RESULTS.get(id);
     }
 
     /**
@@ -280,7 +280,11 @@ public final class TineReloader {
     public static CompletableFuture<Result> load(Path jar) {
         return TineReloader.enqueue(jar.getFileName().toString(), () -> {
             TineReloader.requireHotswapEnabled();
-            var scanned = Trident.scanTine(List.of(jar)).orElseThrow(() -> new Refused(jar.getFileName() + " is not a valid Tine, see the log"));
+            var scanned = Trident.scanTine(List.of(jar));
+            if (scanned == null) {
+                throw new Refused(jar.getFileName() + " is not a valid Tine, see the log");
+            }
+
             var problems = Trident.validateAddition(scanned.metadata());
             if (!problems.isEmpty()) {
                 throw new Refused("Cannot load Tine " + scanned.id() + ": " + String.join("; ", problems));
@@ -304,7 +308,10 @@ public final class TineReloader {
                 } catch (RuntimeException e) {
                     transaction.rollback(log);
                     Trident.remove(container.id());
-                    Trident.host().ifPresent(host -> host.removeClassSource(container.id()));
+                    var host = Trident.host();
+                    if (host != null) {
+                        host.removeClassSource(container.id());
+                    }
 
                     if (unloaded == null) {
                         CONFIG_NAMES.remove(container.id());
@@ -348,7 +355,10 @@ public final class TineReloader {
                 Trident.remove(id);
 
                 if (configs.isEmpty()) {
-                    Trident.host().ifPresent(host -> host.removeClassSource(id));
+                    var host = Trident.host();
+                    if (host != null) {
+                        host.removeClassSource(id);
+                    }
                 } else {
                     log.add("The classes of Tine " + id + " stay loadable for its mixins that stay applied");
                 }
@@ -448,7 +458,11 @@ public final class TineReloader {
      * @throws Refused if the Tine is not loaded
      */
     private static TineContainer requireLoaded(String id) {
-        return Trident.container(id).orElseThrow(() -> new Refused("Tine " + id + " is not loaded"));
+        var container = Trident.container(id);
+        if (container == null) {
+            throw new Refused("Tine " + id + " is not loaded");
+        }
+        return container;
     }
 
     /**
@@ -465,9 +479,10 @@ public final class TineReloader {
      * @throws Refused if the Tine made a registration that cannot be undone
      */
     private static void requireNoRestart(String id) {
-        TineRegistries.restartRequiredReason(id).ifPresent(reason -> {
+        var reason = TineRegistries.restartRequiredReason(id);
+        if (reason != null) {
             throw new Refused("Tine " + id + " needs a restart to change: " + reason);
-        });
+        }
     }
 
     /**
@@ -494,9 +509,10 @@ public final class TineReloader {
     }
 
     /**
-     * Reads the next generation of the Tine from its paths. If the jar of the Tine is gone, it reads the one jar in
-     * the Tine folder whose {@code tine.json} has the ID of the Tine, for example after an update with a new file
-     * name.
+     * Reads the next generation of the Tine. A Tine from a file reads the file that {@link Trident#findJar(String)}
+     * finds in the Tine folders for the ID of the Tine, which is the file that discovery would load now: a file with a
+     * new name after an update, or a file that comes first, such as a {@code *.tine} file next to the {@code *.jar} file
+     * of the Tine. If it finds none, it reads the paths of the current generation, as a dev Tine always does.
      *
      * @param current the current generation
      * @return the next generation
@@ -504,11 +520,16 @@ public final class TineReloader {
      */
     private static TineContainer scanNext(TineContainer current) {
         var paths = current.paths();
-        if (!current.source().isLive() && !paths.stream().allMatch(Files::isRegularFile)) {
-            paths = Trident.findJar(current.id()).map(List::of).orElse(paths);
+        var jar = current.source().isLive() ? null : Trident.findJar(current.id());
+        if (jar != null) {
+            paths = List.of(jar);
         }
 
-        var next = Trident.scanTine(paths).orElseThrow(() -> new Refused("Tine " + current.id() + " could not be read, see the log"));
+        var next = Trident.scanTine(paths);
+        if (next == null) {
+            throw new Refused("Tine " + current.id() + " could not be read, see the log");
+        }
+
         if (!next.id().equals(current.id())) {
             throw new Refused("The jar of Tine " + current.id() + " now declares the ID " + next.id());
         }
@@ -590,14 +611,17 @@ public final class TineReloader {
             }
 
             if (change.kind() == TineDiff.MixinChange.Kind.BODY_ONLY && oldConfigs.contains(config)) {
-                next.source().snapshot().classBytes(change.name()).ifPresent(bytes -> bodies.put(change.name(), bytes));
+                var bytes = next.source().snapshot().classBytes(change.name());
+                if (bytes != null) {
+                    bodies.put(change.name(), bytes);
+                }
             } else {
                 replaced.add(config);
             }
         }
 
         for (var config : newConfigs) {
-            if (oldConfigs.contains(config) && !Arrays.equals(current.source().snapshot().read(config).orElse(null), next.source().snapshot().read(config).orElse(null))) {
+            if (oldConfigs.contains(config) && !Arrays.equals(current.source().snapshot().read(config), next.source().snapshot().read(config))) {
                 replaced.add(config);
             }
         }
@@ -624,12 +648,12 @@ public final class TineReloader {
     private static @Nullable String configOfMixin(TineContainer container, String mixin) {
         for (var config : container.metadata().mixins()) {
             var bytes = container.source().snapshot().read(config);
-            if (bytes.isEmpty()) {
+            if (bytes == null) {
                 continue;
             }
 
             try {
-                var json = JsonParser.parseString(new String(bytes.get(), StandardCharsets.UTF_8)).getAsJsonObject();
+                var json = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject();
                 var pkg = json.has("package") ? json.get("package").getAsString() : "";
                 for (var key : List.of("mixins", "server", "client")) {
                     if (!json.has(key)) {
@@ -663,7 +687,11 @@ public final class TineReloader {
      * @param transaction collects the undo steps
      */
     private static void applyCode(TineContainer current, TineContainer next, CodeChange change, Log log, Transaction transaction) {
-        var host = Trident.host().orElseThrow(() -> new IllegalStateException("Trident has not discovered Tines"));
+        var host = Trident.host();
+        if (host == null) {
+            throw new IllegalStateException("Trident has not discovered Tines");
+        }
+
         Function<String, byte[]> retransform = host::retransformTarget;
         var names = CONFIG_NAMES.computeIfAbsent(next.id(), __ -> new ConcurrentHashMap<>());
         var savedNames = Map.copyOf(names);
@@ -686,7 +714,7 @@ public final class TineReloader {
                     mixinTargets.put(name, clazz);
                     definitions.put(clazz, retransform.apply(name));
                 } else {
-                    definitions.put(clazz, next.source().snapshot().classBytes(name).orElseThrow());
+                    definitions.put(clazz, Objects.requireNonNull(next.source().snapshot().classBytes(name)));
                     var old = change.oldBytes().get(name);
                     if (old != null) {
                         undo.put(clazz, old);
@@ -799,7 +827,7 @@ public final class TineReloader {
             }
         }
 
-        stale.keySet().removeIf(name -> next.source().snapshot().classBytes(name).isPresent());
+        stale.keySet().removeIf(name -> next.source().snapshot().classBytes(name) != null);
     }
 
     /**
@@ -832,7 +860,11 @@ public final class TineReloader {
      * @param name the generation name of the config
      */
     private static void publishConfig(TridentHost host, TineContainer container, String config, String name) {
-        var bytes = container.source().snapshot().read(config).orElseThrow(() -> new IllegalStateException("Tine " + container.id() + " has no mixin config " + config));
+        var bytes = container.source().snapshot().read(config);
+        if (bytes == null) {
+            throw new IllegalStateException("Tine " + container.id() + " has no mixin config " + config);
+        }
+
         host.publishResource(container.id(), name, bytes);
     }
 
@@ -845,8 +877,9 @@ public final class TineReloader {
      */
     private static void replace(TineContainer current, TineContainer next) {
         Trident.replace(next);
-        if (TineReloader.state(next.id()) == State.LOADED) {
-            next.source().read(PermissionRegistry.MANIFEST).ifPresent(manifest -> PermissionRegistry.load(next.id(), manifest, Trident.classLoader()));
+        var manifest = TineReloader.state(next.id()) == State.LOADED ? next.source().read(PermissionRegistry.MANIFEST) : null;
+        if (manifest != null) {
+            PermissionRegistry.load(next.id(), manifest, Trident.classLoader());
         }
 
         if (current.generation() != next.generation()) {
@@ -867,7 +900,7 @@ public final class TineReloader {
             return;
         }
 
-        var host = Trident.host().orElseThrow();
+        var host = Trident.requireHost();
         Function<String, byte[]> retransform = host::retransformTarget;
         var names = CONFIG_NAMES.computeIfAbsent(container.id(), __ -> new ConcurrentHashMap<>());
         for (var config : container.metadata().mixins()) {
@@ -893,7 +926,7 @@ public final class TineReloader {
      * @return the configs that stay registered with Mixin
      */
     private static List<String> removeMixinConfigs(TineContainer container, Log log) {
-        var host = Trident.host().orElseThrow();
+        var host = Trident.requireHost();
         var names = CONFIG_NAMES.computeIfAbsent(container.id(), __ -> new ConcurrentHashMap<>());
         var kept = new ArrayList<String>();
         for (var config : container.metadata().mixins()) {
@@ -990,10 +1023,13 @@ public final class TineReloader {
         }
 
         var context = TineContext.detach(id);
-        var recorded = context.map(TineContext::size).orElse(0);
-        var failedUndo = context.map(TineContext::teardown).orElse(0);
+        var recorded = context == null ? 0 : context.size();
+        var failedUndo = context == null ? 0 : context.teardown();
         var removed = TineRegistries.teardownRegistries(id);
-        context.ifPresent(it -> TineLeakDetector.watch(id, it, List.of()));
+        if (context != null) {
+            TineLeakDetector.watch(id, context, List.of());
+        }
+
         STATES.put(id, State.TORN_DOWN);
 
         var total = recorded - failedUndo + removed.values().stream().mapToInt(Integer::intValue).sum();
@@ -1019,7 +1055,7 @@ public final class TineReloader {
         var id = container.id();
         var state = persisted != null ? persisted : KEPT_STATES.remove(id);
         var blocked = container.metadata().depends().keySet().stream()
-                .filter(dependency -> Trident.container(dependency).isPresent() && TineReloader.state(dependency) != State.LOADED)
+                .filter(dependency -> Trident.container(dependency) != null && TineReloader.state(dependency) != State.LOADED)
                 .toList();
         if (!blocked.isEmpty()) {
             if (state != null) {
@@ -1036,7 +1072,11 @@ public final class TineReloader {
         var barbRan = new boolean[1];
         try {
             TineOwnership.runAs(id, () -> {
-                container.source().read(PermissionRegistry.MANIFEST).ifPresent(manifest -> PermissionRegistry.load(id, manifest, Trident.classLoader()));
+                var manifest = container.source().read(PermissionRegistry.MANIFEST);
+                if (manifest != null) {
+                    PermissionRegistry.load(id, manifest, Trident.classLoader());
+                }
+
                 if (main != null) {
                     barbRan[0] = true;
                     Bootstrapper.invokeStatic(main, Tine.Barb.class, failures);
@@ -1085,7 +1125,11 @@ public final class TineReloader {
             unbarbFailures.forEach(failure -> log.add("@Tine.Unbarb of " + id + " failed: " + failure));
         }
 
-        TineContext.detach(id).ifPresent(TineContext::teardown);
+        var context = TineContext.detach(id);
+        if (context != null) {
+            context.teardown();
+        }
+
         TineRegistries.teardownRegistries(id);
 
         if (state != null) {
@@ -1190,13 +1234,16 @@ public final class TineReloader {
      *     tell
      */
     private static @Nullable Set<String> loadedClassNames() {
-        return TridentInstrumentation.get().map(instrumentation -> {
-            var names = new HashSet<String>();
-            for (var clazz : instrumentation.getAllLoadedClasses()) {
-                names.add(clazz.getName());
-            }
-            return (Set<String>) names;
-        }).orElse(null);
+        var instrumentation = TridentInstrumentation.get();
+        if (instrumentation == null) {
+            return null;
+        }
+
+        var names = new HashSet<String>();
+        for (var clazz : instrumentation.getAllLoadedClasses()) {
+            names.add(clazz.getName());
+        }
+        return names;
     }
 
     /**
@@ -1210,7 +1257,11 @@ public final class TineReloader {
             return Map.of();
         }
 
-        var instrumentation = TridentInstrumentation.get().orElseThrow(() -> new IllegalStateException("The Atlantis agent is not loaded"));
+        var instrumentation = TridentInstrumentation.get();
+        if (instrumentation == null) {
+            throw new IllegalStateException("The Atlantis agent is not loaded");
+        }
+
         var found = new LinkedHashMap<String, Class<?>>();
         for (var clazz : instrumentation.getAllLoadedClasses()) {
             if (names.contains(clazz.getName()) && TineReloader.isTineLoader(clazz.getClassLoader())) {

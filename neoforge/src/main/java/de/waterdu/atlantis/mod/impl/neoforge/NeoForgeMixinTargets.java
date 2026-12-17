@@ -17,7 +17,6 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -39,7 +38,8 @@ public final class NeoForgeMixinTargets {
     private static final String CLASS_LOADER_PACKAGE = "cpw.mods.cl";
     private static final String TRANSFORM_METHOD = "getMaybeTransformedClassBytes";
 
-    private static volatile @Nullable Optional<MethodHandle> transformedBytes;
+    private static volatile boolean transformedBytesLookedUp;
+    private static volatile @Nullable MethodHandle transformedBytes;
 
     private NeoForgeMixinTargets() {
         ExceptionUtils.throwCannotInstantiateClassException();
@@ -66,8 +66,8 @@ public final class NeoForgeMixinTargets {
             }
 
             var handle = NeoForgeMixinTargets.transformedBytes();
-            if (handle.isPresent()) {
-                return (byte[]) handle.get().invoke(loader, name, ITransformerActivity.CLASSLOADING_REASON);
+            if (handle != null) {
+                return (byte[]) handle.invoke(loader, name, ITransformerActivity.CLASSLOADING_REASON);
             }
 
             return NeoForgeMixinTargets.retransformWithMixin(loader, name);
@@ -108,49 +108,45 @@ public final class NeoForgeMixinTargets {
      * Finds the protected {@code getMaybeTransformedClassBytes} method of {@link ModuleClassLoader} on the first call.
      * It needs the Atlantis agent, to open {@code cpw.mods.cl} to the module of Atlantis.
      *
-     * @return the handle of the method, or an empty optional if the agent is not loaded or the method cannot be
-     *     accessed
+     * @return the handle of the method, or {@code null} if the agent is not loaded or the method cannot be accessed
      */
-    private static Optional<MethodHandle> transformedBytes() {
-        var current = transformedBytes;
-        if (current == null) {
+    private static @Nullable MethodHandle transformedBytes() {
+        if (!transformedBytesLookedUp) {
             synchronized (NeoForgeMixinTargets.class) {
-                current = transformedBytes;
-                if (current == null) {
-                    current = NeoForgeMixinTargets.findTransformedBytes();
-                    transformedBytes = current;
+                if (!transformedBytesLookedUp) {
+                    transformedBytes = NeoForgeMixinTargets.findTransformedBytes();
+                    transformedBytesLookedUp = true;
                 }
             }
         }
 
-        return current;
+        return transformedBytes;
     }
 
     /**
      * Opens {@code cpw.mods.cl} to the module of Atlantis with the agent, and finds the protected
      * {@code getMaybeTransformedClassBytes} method of {@link ModuleClassLoader}.
      *
-     * @return the handle of the method, or an empty optional if the agent is not loaded or the method cannot be
-     *     accessed
+     * @return the handle of the method, or {@code null} if the agent is not loaded or the method cannot be accessed
      */
-    private static Optional<MethodHandle> findTransformedBytes() {
+    private static @Nullable MethodHandle findTransformedBytes() {
         var instrumentation = TridentInstrumentation.get();
-        if (instrumentation.isEmpty()) {
-            return Optional.empty();
+        if (instrumentation == null) {
+            return null;
         }
 
         try {
             var module = ModuleClassLoader.class.getModule();
             var atlantis = NeoForgeMixinTargets.class.getModule();
             if (module.isNamed() && !module.isOpen(CLASS_LOADER_PACKAGE, atlantis)) {
-                instrumentation.get().redefineModule(module, Set.of(), Map.of(), Map.of(CLASS_LOADER_PACKAGE, Set.of(atlantis)), Set.of(), Map.of());
+                instrumentation.redefineModule(module, Set.of(), Map.of(), Map.of(CLASS_LOADER_PACKAGE, Set.of(atlantis)), Set.of(), Map.of());
             }
 
             var lookup = MethodHandles.privateLookupIn(ModuleClassLoader.class, MethodHandles.lookup());
-            return Optional.of(lookup.findVirtual(ModuleClassLoader.class, TRANSFORM_METHOD, MethodType.methodType(byte[].class, String.class, String.class)));
+            return lookup.findVirtual(ModuleClassLoader.class, TRANSFORM_METHOD, MethodType.methodType(byte[].class, String.class, String.class));
         } catch (ReflectiveOperationException | RuntimeException e) {
             TridentLogger.warn("Failed to access ModuleClassLoader.{}, mixin targets are built through Mixin's bytecode provider instead: {}", TRANSFORM_METHOD, e.toString());
-            return Optional.empty();
+            return null;
         }
     }
 

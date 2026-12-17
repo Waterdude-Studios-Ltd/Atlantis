@@ -11,7 +11,8 @@ import java.time.format.DateTimeFormatter
 /**
  * Generates the `index.html` of a Maven repository from the contents of the server. The page lists every artifact
  * with its version history and dependency snippets that the user can copy. The page shows Gradle plugin markers as
- * plugins, in place of the artifact that they point to. The page does not show the artifacts in [HIDDEN].
+ * plugins, in place of the artifact that they point to. The page does not show the versions below the floor that
+ * [SHOWN_FROM] gives an artifact, and does not list an artifact that has no version to show.
  */
 object MavenIndex {
 
@@ -20,7 +21,12 @@ object MavenIndex {
     private const val TEMPLATE = "maven-index.html"
     private const val DATA_PLACEHOLDER = "__MAVEN_INDEX_DATA__"
     private const val PLUGIN_MARKER = ".gradle.plugin"
-    private val HIDDEN = setOf("de.waterdu.atlantis:atlantis")
+
+    /**
+     * The lowest version that the page shows, by artifact. `de.waterdu.atlantis:atlantis` holds the legacy versions
+     * 5.5.12 to 5.6.0, and the universal jar from 9.4.0.
+     */
+    private val SHOWN_FROM = mapOf("de.waterdu.atlantis:atlantis" to "9")
     private val CHECKSUM = Regex("\\.(md5|sha1|sha256|sha512|asc)$")
     private val DATE = DateTimeFormatter.ISO_LOCAL_DATE.withZone(ZoneOffset.UTC)
 
@@ -44,7 +50,7 @@ object MavenIndex {
             val implementation = byCoordinate[artifact["implementation"]] ?: return@map artifact
             artifact + mapOf("name" to implementation["name"], "description" to (implementation["description"] ?: artifact["description"]))
         }
-        val hidden = artifacts.mapNotNull { it["implementation"] as String? }.toSet() + HIDDEN
+        val hidden = artifacts.mapNotNull { it["implementation"] as String? }.toSet()
         val listed = artifacts
             .filter { "${it["group"]}:${it["artifact"]}" !in hidden && (it["versions"] as List<*>).isNotEmpty() }
             .sortedWith(
@@ -80,8 +86,10 @@ object MavenIndex {
         val artifact = metadata.text("artifactId")!!
         val listed = metadata.versions()
         val folders = view.list(directory).filter { it.directory }.map { it.name }
+        val floor = SHOWN_FROM["$group:$artifact"]
 
-        val versions = (listed + folders.filterNot { it in listed }).mapNotNull { version ->
+        val shown = (listed + folders.filterNot { it in listed }).filter { floor == null || VersionOrder.compare(it, floor) >= 0 }
+        val versions = shown.mapNotNull { version ->
             val files = view.list("$directory/$version").filter { !it.directory && !CHECKSUM.containsMatchIn(it.name) }
             val pom = files.firstOrNull { it.name.endsWith(".pom") } ?: return@mapNotNull null
             mapOf(

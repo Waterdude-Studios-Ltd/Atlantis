@@ -2,6 +2,7 @@ package de.waterdu.atlantis.util.text;
 
 import com.google.common.base.CharMatcher;
 import com.google.common.collect.Sets;
+import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.placeholder.AtlantisPlaceholderProxy;
 import de.waterdu.atlantis.util.text.adventure.Adventure;
@@ -18,6 +19,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
@@ -28,10 +30,6 @@ import java.util.regex.Pattern;
  */
 public final class TextUtils {
 
-    /**
-     * Prefix of the numbered placeholders that {@link #format(String, Object...)} replaces, for example {@code %1}.
-     */
-    public static final String PLACEHOLDER_CHAR = "%";
     /**
      * Color code prefix that {@link #colorize(String)} accepts and converts to {@link #TRUE_COLOR_CHAR}.
      */
@@ -68,89 +66,73 @@ public final class TextUtils {
     }
 
     /**
-     * Replaces {@code %1}, {@code %2} and so on with the matching argument.
+     * Fills the placeholders of a text, as {@link #format(String, Placeholder.Value...)} does.
      *
-     * @param in the text that contains the placeholders
-     * @param args the values for each placeholder, starting at {@code %1}. Components lose their styling.
-     * @return a new {@link Text}
+     * @param in the text that holds the placeholders, such as {@code %player%}. Only its raw value is read.
+     * @param values the value of each placeholder, made with {@link Placeholder#with(Object)}
+     * @return a new mutable {@link Text}, without the raw, translatable and MiniMessage flags
      */
-    public static Text format(Text in, Object... args) {
-        return TextUtils.format(in.get(), args);
+    public static Text format(Text in, Placeholder.Value... values) {
+        return TextUtils.format(in.get(), values);
     }
 
     /**
-     * Replaces {@code %1}, {@code %2} and so on with the matching argument, in one pass from left to right. A value
-     * that holds a placeholder is not changed again, so player text cannot pull in other arguments. A placeholder
-     * number is read with as many digits as give an argument, so {@code %10} is argument 10 if there are 10 arguments,
-     * and argument 1 followed by {@code 0} if not. Color codes in the values still apply; pass player text through
-     * {@link #escape(String)} first.
+     * Fills the placeholders of a text, such as {@code %player%}, in one pass from left to right.
+     * <ul>
+     *     <li>A placeholder whose name has a value is replaced by the text of the value. See
+     *     {@link Placeholder#with(Object)}. If two values have the same name, the last one counts.</li>
+     *     <li>A placeholder without a value stays as it is, so a placeholder of a placeholder mod can be filled
+     *     later.</li>
+     *     <li>A value is never read again, so a placeholder in a value stays text. The value is not escaped: color
+     *     codes and tags in it apply. Pass the text of a player through {@link #escape(String)} first.</li>
+     *     <li>A value keeps its look to itself: the colors and decorations that it sets, with tags or legacy codes,
+     *     end where the value ends, and the text after it has the look of the text around it. A value without a look
+     *     of its own takes the look of the text around it. A value with a look goes into the result between
+     *     {@code <atlantis_value>} tags, and the legacy codes of the text are then read as tags.</li>
+     *     <li>A value whose name the text does not have is left out, and logged at the debug level.</li>
+     * </ul>
      *
-     * @param in the text that contains the placeholders
-     * @param args the values for each placeholder, starting at {@code %1}. Components lose their styling.
-     * @return a new {@link Text}
+     * <pre>{@code
+     * TextUtils.format("%player% has %points% points", PLAYER.with("Steve"), POINTS.with(5)); // Steve has 5 points
+     * }</pre>
+     *
+     * @param in the text that holds the placeholders
+     * @param values the value of each placeholder, made with {@link Placeholder#with(Object)}
+     * @return a new mutable {@link Text}, without the raw, translatable and MiniMessage flags
      */
-    public static Text format(String in, Object... args) {
-        if (args.length == 0) {
+    public static Text format(String in, Placeholder.Value... values) {
+        if (values.length == 0) {
             return Text.of(in);
         }
 
-        var out = new StringBuilder(in.length());
-        var i = 0;
-        while (i < in.length()) {
-            var c = in.charAt(i);
-            if (c == '%') {
-                var digits = i + 1;
-                while (digits < in.length() && Character.isDigit(in.charAt(digits))) {
-                    digits++;
-                }
-
-                var used = TextUtils.argumentEnd(in, i + 1, digits, args.length);
-                if (used > i + 1) {
-                    var arg = args[Integer.parseInt(in.substring(i + 1, used)) - 1];
-                    out.append(arg instanceof Component component ? component.getString() : String.valueOf(arg));
-                    i = used;
-                    continue;
-                }
-            }
-
-            out.append(c);
-            i++;
+        var texts = new HashMap<String, String>();
+        for (var value : values) {
+            texts.put(value.placeholder().name(), value.text());
         }
 
-        return Text.of(out.toString());
+        var names = Placeholder.names(in);
+        for (var name : texts.keySet()) {
+            if (!names.contains(name)) {
+                AtlantisLogger.debug("The text '{}' has no placeholder {}", in, Placeholder.of(name));
+            }
+        }
+
+        return Text.of(FilledText.fill(in, texts));
     }
 
     /**
-     * Finds the longest run of digits from {@code start} that is the number of an argument.
-     *
-     * @param in the text
-     * @param start the index of the first digit
-     * @param end the index after the last digit
-     * @param count the number of arguments
-     * @return the index after the digits of the argument number, or {@code start} if no run is a valid number
-     */
-    private static int argumentEnd(String in, int start, int end, int count) {
-        for (var stop = Math.min(end, start + 9); stop > start; stop--) {
-            var number = Integer.parseInt(in.substring(start, stop));
-            if (number >= 1 && number <= count) {
-                return stop;
-            }
-        }
-        return start;
-    }
-
-    /**
-     * Escapes text so that {@link #compile(String)} shows it as it is: each {@code &} becomes {@code &&}, each
-     * formatting tag such as {@code <red>} becomes {@code \<red>}, and a {@code [} at the start becomes {@code \[}, so
-     * that the text cannot start a style group after a color code. Use it for text that players can change, such as
-     * names, before it is put into a message.
+     * Escapes text so that {@link #compile(String)} shows it as it is, alone and after tags and color codes: each
+     * {@code \} becomes {@code \\}, each {@code &} becomes {@code &&}, each formatting tag such as {@code <red>} becomes
+     * {@code \<red>}, and each {@code [} becomes {@code \[}, so that the text cannot start a style group after a color
+     * code. Use it for text that players can change, such as names, before it is put into a message. A {@code §} stays
+     * formatting, because a client reads it as formatting in any text.
      *
      * @param in the text to escape
      * @return the escaped text
      */
     public static String escape(String in) {
-        var escaped = Adventure.formatting().escapeTags(in.replace(TextUtils.COLOR_CHAR, TextUtils.COLOR_CHAR + TextUtils.COLOR_CHAR));
-        return escaped.startsWith("[") ? "\\" + escaped : escaped;
+        var escaped = Adventure.formatting().escapeTags(in.replace("\\", "\\\\").replace(TextUtils.COLOR_CHAR, TextUtils.COLOR_CHAR + TextUtils.COLOR_CHAR));
+        return escaped.replace("[", "\\[");
     }
 
     /**
@@ -199,7 +181,9 @@ public final class TextUtils {
     private static MutableComponent colorizeText(Component component) {
         MutableComponent result;
         if (component.getContents() instanceof PlainTextContents plain && TextUtils.hasColorCodes(plain.text())) {
-            result = Component.empty().withStyle(component.getStyle()).append(TextUtils.colorize(plain.text()));
+            var scanner = new ColorScanner(plain.text(), false);
+            scanner.scan();
+            result = Component.empty().withStyle(component.getStyle()).append(scanner.root);
         } else {
             result = MutableComponent.create(component.getContents()).withStyle(component.getStyle());
         }
@@ -212,13 +196,13 @@ public final class TextUtils {
     }
 
     /**
-     * Checks whether a string can hold a color code.
+     * Checks whether a string can hold a color code, or an escaped bracket that {@link #colorize(String)} reads.
      *
      * @param in the string to check
-     * @return {@code true} if the string holds {@code &} or {@code §}
+     * @return {@code true} if the string holds {@code &}, {@code §} or {@code \[}
      */
     private static boolean hasColorCodes(String in) {
-        return in.contains(TextUtils.COLOR_CHAR) || in.contains(TextUtils.TRUE_COLOR_CHAR);
+        return in.contains(TextUtils.COLOR_CHAR) || in.contains(TextUtils.TRUE_COLOR_CHAR) || in.contains("\\[");
     }
 
     /**
@@ -235,15 +219,19 @@ public final class TextUtils {
      *     <li>Directly after a hex or gradient code, brackets that hold only style codes ({@code k}, {@code l},
      *     {@code m}, {@code n}, {@code o} and {@code r}, in any case), for example {@code &#FF0000[lo]}, set the styles
      *     of the colored text. See {@link #getStyleArray(String)}. Empty brackets set no styles. Other brackets are
-     *     text, and {@code \[} there is a literal {@code [}.</li>
+     *     text.</li>
+     *     <li>{@code \[} is a literal {@code [}, and {@code \\} a literal {@code \}, as in MiniMessage. In the text
+     *     between the tags of {@link #compile(String)}, MiniMessage has read {@code \\} already.</li>
      * </ul>
-     * The result is an empty component with one child for each part, so {@code §r} resets to an empty style.
+     * The result is an empty component with one child for each part, so {@code §r} resets to an empty style. Text
+     * with legacy codes stays in one part up to the next hex or gradient code, because the client applies the codes of
+     * one part only: {@code &aGreen &lBold} shows a green, bold "Bold".
      *
      * @param in the string to colorize
      * @return the colorized component, which is empty if there is no text
      */
     public static MutableComponent colorize(String in) {
-        var scanner = new ColorScanner(in);
+        var scanner = new ColorScanner(in, true);
         scanner.scan();
         return scanner.root;
     }
@@ -313,6 +301,7 @@ public final class TextUtils {
         private static final Pattern STYLE_GROUP = Pattern.compile("[klmnorKLMNOR]*");
 
         private final String in;
+        private final boolean backslashes;
         private final MutableComponent root = Component.empty();
         private final StringBuilder text = new StringBuilder();
         private int @Nullable [] colors;
@@ -323,9 +312,12 @@ public final class TextUtils {
          * Creates a scanner for the string.
          *
          * @param in the string with color codes
+         * @param backslashes {@code true} to read {@code \\} as one back slash, as MiniMessage does. Literal text that
+         *     MiniMessage already read has its back slashes as they are.
          */
-        private ColorScanner(String in) {
+        private ColorScanner(String in, boolean backslashes) {
             this.in = in;
+            this.backslashes = backslashes;
         }
 
         /**
@@ -345,9 +337,22 @@ public final class TextUtils {
                     if (next == '#' && this.readColorCode()) {
                         continue;
                     }
+                }
+
+                if (c == '\\' && this.index + 1 < this.in.length() && (this.in.charAt(this.index + 1) == '[' || this.backslashes && this.in.charAt(this.index + 1) == '\\')) {
+                    this.text.append(this.in.charAt(this.index + 1));
+                    this.index += 2;
+                    continue;
+                }
+
+                if ((c == '&' || c == '§') && this.index + 1 < this.in.length()) {
+                    var next = this.in.charAt(this.index + 1);
 
                     if (LEGACY_CODES.indexOf(next) >= 0) {
-                        this.flush();
+                        if (this.colors != null) {
+                            this.flush();
+                        }
+
                         this.colors = null;
                         this.styles = null;
                         this.text.append('§').append(next);
@@ -470,6 +475,37 @@ public final class TextUtils {
             }
         }
         return combined;
+    }
+
+    /**
+     * Gives the English ordinal suffix of a number: {@code st}, {@code nd}, {@code rd} or {@code th}. Numbers that end
+     * in 11, 12 or 13 take {@code th}. Use it as a lang key to translate the suffix.
+     *
+     * @param number the number
+     * @return the suffix
+     */
+    public static String ordinalSuffix(long number) {
+        var lastTwo = Math.abs(number % 100);
+        if (lastTwo >= 11 && lastTwo <= 13) {
+            return "th";
+        }
+
+        return switch ((int) (lastTwo % 10)) {
+            case 1 -> "st";
+            case 2 -> "nd";
+            case 3 -> "rd";
+            default -> "th";
+        };
+    }
+
+    /**
+     * Writes a number as an English ordinal, for example {@code 1st}, {@code 2nd}, {@code 11th} or {@code 23rd}.
+     *
+     * @param number the number
+     * @return the number and its suffix
+     */
+    public static String ordinal(long number) {
+        return number + TextUtils.ordinalSuffix(number);
     }
 
     /**

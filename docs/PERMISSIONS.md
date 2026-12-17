@@ -38,6 +38,7 @@ permission mod sets a node, the default of the node decides.
 | `atlantis.notify.updates` | `GAMEMASTER` | the list of outdated mods at login |
 | `atlantis.trident.manage` | `OWNER` | `/atlantis trident` |
 | `atlantis.level.manage` | `OWNER` | `/atlantis level` |
+| `atlantis.command.prompt` | `ALL` | `/atlantis prompt`, which answers a chat prompt of a mod |
 
 ## 2. For mod and Tine authors
 
@@ -73,10 +74,13 @@ plugins {
 - The plugin's `generatePermissionManifest` task reads the compiled classes and writes
   `META-INF/atlantis/permissions.json` into the jar. Atlantis reads it at startup.
 - It finds every constant node passed to a check method (`check`, `checkOffline`, `hasPermission`, `permission`,
-  `requires`, `requiresPlayer`, `sendToAllWithPerm` or `declare`), with the default of the check. Java constants and
+  `requires`, `requiresPlayer`, `sendToAllWithPerm`, `declare` or `reloadCommand`), with the default of the check.
+  Java constants and
   Kotlin `const val` count as constants.
 - The build fails if a node is not valid, or if two checks give one node different defaults.
 - A check whose node comes from a parameter of its method is a wrapper and is skipped.
+- `TineCommand.requires(node, default)` is a check method too, and it also declares its node when the command is
+  built, so a node that is not a constant needs no `@DynamicPermissions` method.
 - A check whose node is built at runtime is listed at the end of the task. Run with `--info` to see each one.
 
 ### Nodes that are not known at compile time

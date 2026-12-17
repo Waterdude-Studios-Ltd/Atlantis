@@ -3,6 +3,7 @@ package de.waterdu.atlantis.mod.impl.fabric;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import de.waterdu.atlantis.Atlantis;
+import de.waterdu.atlantis.file.FileExtensions;
 import de.waterdu.atlantis.trident.TineMetadata;
 import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.trident.TridentLogger;
@@ -31,6 +32,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystemNotFoundException;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -160,7 +162,7 @@ final class TineRemapper {
                 continue;
             }
 
-            var tineDependencies = TineRemapper.dependencyJars(path, configDir);
+            var tineDependencies = TineRemapper.dependencyJars(path);
             var output = cache.resolve("tines").resolve(TineRemapper.sha256(path, minecraft, modSet, tineDependencies) + ".jar");
             outputs.put(path, output);
 
@@ -242,13 +244,18 @@ final class TineRemapper {
 
     /**
      * Lists the mods whose classes a Tine can extend: Minecraft and every mod that is not built in, nested mods
-     * included.
+     * included. The root of the universal jar of Atlantis holds no classes, so Atlantis in the universal jar is left
+     * out. Its nested jar, which holds the classes of Atlantis, is a nested mod and is included.
      *
      * @return the mods, sorted by ID
      */
     private static List<ModContainer> hierarchyMods() {
         var mods = new ArrayList<ModContainer>();
         for (var container : FabricLoader.getInstance().getAllMods()) {
+            if (FabricTridentHost.isUniversalJar(container)) {
+                continue;
+            }
+
             if (container.getMetadata().getId().equals("minecraft") || !FabricTridentHost.isBuiltin(container)) {
                 mods.add(container);
             }
@@ -273,14 +280,13 @@ final class TineRemapper {
     }
 
     /**
-     * Finds the jars of the Tines that the Tine depends on, in the Tine folder. Their classes are in Mojang names, so
-     * they go on the class path as they are.
+     * Finds the files of the Tines that the Tine depends on, in the folders of {@link Trident#jars()}, {@code *.tine}
+     * and {@code *.jar}. Their classes are in Mojang names, so they go on the class path as they are.
      *
      * @param jar the jar of the Tine
-     * @param configDir the config directory of the loader
-     * @return the jars of the Tine dependencies that are in the Tine folder
+     * @return the jars of the Tine dependencies that are in the Tine folders
      */
-    private static List<Path> dependencyJars(Path jar, Path configDir) {
+    private static List<Path> dependencyJars(Path jar) {
         Set<String> depends;
         try (var zip = new ZipFile(jar.toFile())) {
             var entry = zip.getEntry(TineMetadata.FILE_NAME);
@@ -300,16 +306,12 @@ final class TineRemapper {
         }
 
         var result = new ArrayList<Path>();
-        try (var files = Files.list(configDir.resolve(Trident.DIRECTORY))) {
-            for (var other : files.filter(path -> path.getFileName().toString().endsWith(".jar")).sorted().toList()) {
-                if (Trident.idOfJar(other).filter(depends::contains).isPresent()) {
-                    result.add(other);
-                }
+        for (var other : Trident.jars()) {
+            var id = Trident.idOfJar(other);
+            if (id != null && depends.contains(id)) {
+                result.add(other);
             }
-        } catch (IOException e) {
-            TridentLogger.debug("Failed to list the Tine folder: {}", e.toString());
         }
-
         return result;
     }
 
@@ -337,7 +339,7 @@ final class TineRemapper {
         for (var container : mods) {
             var roots = container.getRootPaths();
             for (var i = 0; i < roots.size(); i++) {
-                outputs.put(roots.get(i), directory.resolve(container.getMetadata().getId() + (i == 0 ? "" : "-" + i) + ".jar"));
+                outputs.put(TineRemapper.sourceOf(roots.get(i)), directory.resolve(container.getMetadata().getId() + (i == 0 ? "" : "-" + i) + ".jar"));
             }
 
             if (container.getOrigin().getKind() == ModOrigin.Kind.PATH) {
@@ -372,6 +374,40 @@ final class TineRemapper {
     }
 
     /**
+     * Gets the path that tiny-remapper reads for a root path of a mod. Fabric Loader gives the root of a jar as the
+     * root of a zip file system. tiny-remapper walks such a root like a folder and fails on each jar in it, such as
+     * the nested jars in {@code META-INF/jars}, because it cannot open a jar inside a zip file system. The jar file
+     * itself has none of these problems: tiny-remapper reads only its class files.
+     *
+     * @param root a root path of a mod
+     * @return the jar file of the zip file system if the root is the root of a jar on the default file system, else
+     *     the root unchanged
+     */
+    static Path sourceOf(Path root) {
+        if (root.getFileSystem() == FileSystems.getDefault() || !root.equals(root.getRoot())) {
+            return root;
+        }
+
+        var uri = root.toUri();
+        if (!"jar".equals(uri.getScheme())) {
+            return root;
+        }
+
+        var location = uri.getRawSchemeSpecificPart();
+        var separator = location.indexOf("!/");
+        if (separator >= 0) {
+            location = location.substring(0, separator);
+        }
+
+        try {
+            var jar = Path.of(URI.create(location));
+            return jar.getFileSystem() == FileSystems.getDefault() && Files.isRegularFile(jar) ? jar : root;
+        } catch (IllegalArgumentException | FileSystemNotFoundException | SecurityException e) {
+            return root;
+        }
+    }
+
+    /**
      * Deletes a file or a folder and everything in it. Failures are logged at debug level.
      *
      * @param path the file or folder
@@ -388,6 +424,7 @@ final class TineRemapper {
 
     /**
      * Remaps the jars with tiny-remapper. Each output is written to a temporary file first and then moved into place.
+     * Each input and class path file goes through {@link #readable(Path, List)} first.
      *
      * @param mappings the mappings to use
      * @param from the source namespace
@@ -397,7 +434,7 @@ final class TineRemapper {
      * @param mixins {@code true} to also remap mixin annotations with {@link MixinExtension}
      * @throws IOException if a file operation fails
      */
-    private static void run(MemoryMappingTree mappings, String from, String to, Map<Path, Path> jars, List<Path> classpath, boolean mixins) throws IOException {
+    static void run(MemoryMappingTree mappings, String from, String to, Map<Path, Path> jars, List<Path> classpath, boolean mixins) throws IOException {
         var builder = TinyRemapper.newRemapper()
                 .withMappings(TinyUtils.createMappingProvider(mappings, from, to))
                 .renameInvalidLocals(true)
@@ -406,15 +443,24 @@ final class TineRemapper {
             builder.extension(new MixinExtension());
         }
 
+        var copies = new ArrayList<Path>();
         var remapper = builder.build();
         try {
-            remapper.readClassPath(classpath.toArray(Path[]::new));
+            var readableClasspath = new ArrayList<Path>();
+            for (var path : classpath) {
+                readableClasspath.add(TineRemapper.readable(path, copies));
+            }
 
+            remapper.readClassPath(readableClasspath.toArray(Path[]::new));
+
+            var inputs = new LinkedHashMap<Path, Path>();
             var tags = new LinkedHashMap<Path, InputTag>();
             for (var jar : jars.keySet()) {
+                var input = TineRemapper.readable(jar, copies);
                 var tag = remapper.createInputTag();
+                inputs.put(jar, input);
                 tags.put(jar, tag);
-                remapper.readInputs(tag, jar);
+                remapper.readInputs(tag, input);
             }
 
             for (var entry : jars.entrySet()) {
@@ -425,7 +471,7 @@ final class TineRemapper {
                 Files.delete(temporary);
 
                 try (var consumer = new OutputConsumerPath.Builder(temporary).assumeArchive(true).build()) {
-                    consumer.addNonClassFiles(entry.getKey(), NonClassCopyMode.FIX_META_INF, remapper);
+                    consumer.addNonClassFiles(inputs.get(entry.getKey()), NonClassCopyMode.FIX_META_INF, remapper);
                     remapper.apply(consumer, tags.get(entry.getKey()));
                 }
 
@@ -433,7 +479,33 @@ final class TineRemapper {
             }
         } finally {
             remapper.finish();
+
+            for (var copy : copies) {
+                Files.deleteIfExists(copy);
+            }
         }
+    }
+
+    /**
+     * Gives a path that tiny-remapper reads. tiny-remapper reads a file only if its name ends with {@code .jar},
+     * {@code .zip} or {@code .class}, and skips any other file without a message. Thus, a Tine file such as
+     * {@code example.tine}, for example a Tine dependency on the class path, is copied to a temporary {@code *.jar}.
+     *
+     * @param path a file or folder
+     * @param copies the list that gets the copy, so that the caller can delete it
+     * @return the path itself if tiny-remapper reads it, else the copy
+     * @throws IOException if the copy fails
+     */
+    static Path readable(Path path, List<Path> copies) throws IOException {
+        var name = path.getFileName() == null ? "" : path.getFileName().toString();
+        if (!Files.isRegularFile(path) || name.endsWith(FileExtensions.JAR) || name.endsWith(FileExtensions.ZIP) || name.endsWith(FileExtensions.CLASS)) {
+            return path;
+        }
+
+        var copy = Files.createTempFile("atlantis-tine-", FileExtensions.JAR);
+        copies.add(copy);
+        Files.copy(path, copy, StandardCopyOption.REPLACE_EXISTING);
+        return copy;
     }
 
     /**

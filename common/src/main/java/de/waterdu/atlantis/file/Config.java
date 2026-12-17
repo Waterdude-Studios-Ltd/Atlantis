@@ -16,12 +16,17 @@ import de.waterdu.atlantis.mod.impl.common.event.meta.ConfigEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.playerdata.UUIDNameCache;
 import de.waterdu.atlantis.util.server.ServerUtils;
+import de.waterdu.atlantis.util.text.Placeholder;
 import de.waterdu.atlantis.util.text.Text;
+import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.Util;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
+import org.jetbrains.annotations.ApiStatus;
+import org.jspecify.annotations.Nullable;
 
 import java.io.InvalidClassException;
+import java.lang.reflect.Modifier;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -32,6 +37,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
@@ -63,6 +69,8 @@ public class Config<T extends Configuration> {
     private final Map<UUID, T> uuidDataMap = new ConcurrentHashMap<>();
     private final Map<String, T> nameDataMap = new ConcurrentHashMap<>();
     private final Map<String, T> filenameDataMap = new ConcurrentHashMap<>();
+    private final Map<UUID, FileName> fileNames = new ConcurrentHashMap<>();
+    private final Map<String, T> fileUsers = new ConcurrentHashMap<>();
 
     private final boolean forceLoad;
     private final boolean lang;
@@ -80,6 +88,8 @@ public class Config<T extends Configuration> {
 
     private final List<Predicate<T>> putListeners = new ArrayList<>();
     private final List<Runnable> afterLoadTasks = new ArrayList<>();
+
+    private final Map<String, String> readFailures = new ConcurrentHashMap<>();
 
     /**
      * Creates a config and sets its configuration.
@@ -149,6 +159,10 @@ public class Config<T extends Configuration> {
     }
 
     /**
+     * Gets the instances in memory by file name. A save of an instance, {@link #updateIdentifier} and
+     * {@link #byIdentifier} move an instance to its new file name after its identifier changed. If two instances have
+     * the same file name, the map holds the instance that used the file first.
+     *
      * @return the live map of the instances in memory, by file name
      */
     public Map<String, T> filenameDataMap() {
@@ -307,6 +321,8 @@ public class Config<T extends Configuration> {
         this.uuidDataMap.clear();
         this.nameDataMap.clear();
         this.filenameDataMap.clear();
+        this.fileNames.clear();
+        this.fileUsers.clear();
     }
 
     /**
@@ -327,7 +343,10 @@ public class Config<T extends Configuration> {
      * Loads player data from storage if it is not in memory.
      *
      * @param uuid can be null
-     * @return a future of the instance, or of {@code null} if there is none
+     * @return a future of the instance, or of {@code null} if there is none. If the read fails, the future completes
+     *     with an error: a {@link ReadFailureException} if the stored instance cannot be read, or the error of the
+     *     storage, such as an {@link java.sql.SQLException}. Do not make new data for the player then, because the
+     *     storage refuses to save it over a stored instance that cannot be read.
      */
     public CompletableFuture<T> get(UUID uuid) {
         if (uuid == null) {
@@ -346,7 +365,8 @@ public class Config<T extends Configuration> {
      * Loads player data from storage if it is not in memory, and blocks until storage returns it.
      *
      * @param uuid can be null
-     * @return the instance, or {@code null} if there is none
+     * @return the instance, or {@code null} if there is none or the read failed. The storage logs a failed read and
+     *     refuses to save new data over a stored instance that cannot be read.
      */
     public T now(UUID uuid) {
         if (uuid == null) {
@@ -354,11 +374,15 @@ public class Config<T extends Configuration> {
         }
 
         var data = this.uuidDataMap.get(uuid);
-        if (data == null && this.cc.isPlayerData()) {
-            return this.readPlayerData(uuid).join();
+        if (data != null || !this.cc.isPlayerData()) {
+            return data;
         }
 
-        return data;
+        try {
+            return this.readPlayerData(uuid).join();
+        } catch (CompletionException e) {
+            return null;
+        }
     }
 
     /**
@@ -408,7 +432,7 @@ public class Config<T extends Configuration> {
 
                 this.dataSet.add(data);
                 this.uuidDataMap.put(uuid, data);
-                this.filenameDataMap.put(this.filename(cast), data);
+                this.mapFile(data);
 
                 if (data instanceof NamedData namedData) {
                     this.nameDataMap.put(namedData.name(), data);
@@ -481,6 +505,12 @@ public class Config<T extends Configuration> {
         Config.removeIfSame(this.uuidDataMap, uuid, data);
         Config.removeIfSame(this.filenameDataMap, this.filename((Data) data), data);
 
+        var name = this.fileNames.remove(uuid);
+        if (name != null) {
+            Config.removeIfSame(this.filenameDataMap, name.filename(), data);
+            Config.removeIfSame(this.fileUsers, name.path(), data);
+        }
+
         if (data instanceof NamedData namedData) {
             Config.removeIfSame(this.nameDataMap, namedData.name(), data);
         }
@@ -533,12 +563,187 @@ public class Config<T extends Configuration> {
             if (data instanceof NamedData namedData) {
                 this.nameDataMap.remove(oldName);
                 this.nameDataMap.put(namedData.name(), data);
-                this.filenameDataMap.remove(oldFilename);
-                this.filenameDataMap.put(this.filename(namedData), data);
+                Config.removeIfSame(this.filenameDataMap, oldFilename, data);
+                if (this.uuidDataMap.get(namedData.uuid()) == data) {
+                    this.mapFile(data);
+                } else {
+                    this.filenameDataMap.put(this.filename(namedData), data);
+                }
             }
         } finally {
             this.lock.unlock();
         }
+    }
+
+    /**
+     * Finds the instance in memory whose {@link Data#identifier()} is the identifier. It does not read from storage.
+     * It also finds an instance whose identifier changed after it was put or saved. If two instances in different
+     * directories have the same identifier, it gives the instance that used the file name first.
+     *
+     * @param identifier the identifier, which is the file name without the extension
+     * @return the instance, or {@code null} if no instance in memory has the identifier or the config is not data
+     */
+    public @Nullable T byIdentifier(String identifier) {
+        var filename = identifier + this.dataFileExtension();
+        var mapped = this.filenameDataMap.get(filename);
+        if (mapped != null && this.isCurrent(mapped, identifier)) {
+            return mapped;
+        }
+
+        this.lock.lock();
+        try {
+            if (mapped != null && this.uuidDataMap.get(((Data) mapped).uuid()) == mapped) {
+                this.mapFile(mapped);
+            }
+
+            T found = null;
+            for (var data : this.dataSet) {
+                if (identifier.equals(((Data) data).identifier())) {
+                    this.mapFile(data);
+                    found = found == null ? data : found;
+                }
+            }
+
+            var holder = this.filenameDataMap.get(filename);
+            return holder != null && this.isCurrent(holder, identifier) ? holder : found;
+        } finally {
+            this.lock.unlock();
+        }
+    }
+
+    /**
+     * Moves the instance to its current file name in memory, after its {@link Data#identifier()} or
+     * {@link Data#dir()} changed. Each save of the instance calls this, so call it only where the code must find the
+     * instance by its new identifier before the save.
+     * Two instances with different UUIDs cannot use one file. The instance that used the file first keeps it, and the
+     * storage refuses to save the other instance and logs an error until it has a free identifier.
+     *
+     * @param data the instance
+     * @return the other instance that uses the same file, or {@code null} if this instance can use its file
+     */
+    public @Nullable T updateIdentifier(T data) {
+        this.lock.lock();
+        try {
+            var cast = (Data) data;
+            var uuid = AtlantisConfig.copyUUID(cast.uuid());
+            if (this.uuidDataMap.get(uuid) == data) {
+                this.mapFile(data);
+            }
+
+            var path = Config.path(cast, this.filename(cast));
+            var user = this.fileUsers.get(path);
+            if (user != null && user != data && !this.isFileUser(user, path)) {
+                if (this.uuidDataMap.get(((Data) user).uuid()) == user) {
+                    this.mapFile(user);
+                } else {
+                    Config.removeIfSame(this.fileUsers, path, user);
+                }
+
+                user = this.fileUsers.get(path);
+            }
+
+            if (user == null || user == data || ((Data) user).uuid().equals(uuid)) {
+                if (this.uuidDataMap.get(uuid) == data) {
+                    this.claimFile(data, this.fileNames.get(uuid));
+                }
+
+                return null;
+            }
+
+            return user;
+        } finally {
+            this.lock.unlock();
+        }
+    }
+
+    /**
+     * Records the current file of the instance, and moves it away from its old file. The caller must hold the lock,
+     * and the instance must be the instance in memory for its UUID.
+     *
+     * @param data the instance
+     */
+    private void mapFile(T data) {
+        var cast = (Data) data;
+        var uuid = AtlantisConfig.copyUUID(cast.uuid());
+        var filename = this.filename(cast);
+        var current = new FileName(filename, Config.path(cast, filename));
+        var previous = this.fileNames.put(uuid, current);
+        if (previous != null && !previous.equals(current)) {
+            Config.removeIfSame(this.filenameDataMap, previous.filename(), data);
+            Config.removeIfSame(this.fileUsers, previous.path(), data);
+        }
+
+        if (!this.claimFile(data, current) && !current.equals(previous)) {
+            var user = (Data) this.fileUsers.get(current.path());
+            AtlantisLogger.error(
+                    "The instance of {} with UUID {} has the identifier '{}', which the instance with UUID {} already has. Only the instance with UUID {} is saved to file {}. Give each instance its own identifier!",
+                    this.name(), cast.uuid(), cast.identifier(), user.uuid(), user.uuid(), current.path()
+            );
+        }
+    }
+
+    /**
+     * Makes the instance the user of its file and the holder of its file name, unless another instance in memory
+     * with another UUID already uses the file. The caller must hold the lock.
+     *
+     * @param data the instance
+     * @param name the current file of the instance, or {@code null} if it is not recorded
+     * @return {@code true} if the instance uses its file
+     */
+    private boolean claimFile(T data, @Nullable FileName name) {
+        if (name == null) {
+            return false;
+        }
+
+        var user = this.fileUsers.get(name.path());
+        if (user != null && user != data && this.isFileUser(user, name.path()) && !((Data) user).uuid().equals(((Data) data).uuid())) {
+            return false;
+        }
+
+        this.fileUsers.put(name.path(), data);
+
+        var holder = this.filenameDataMap.get(name.filename());
+        if (holder == null || holder == data || !this.isCurrent(holder, ((Data) holder).identifier()) || !this.filename((Data) holder).equals(name.filename())) {
+            this.filenameDataMap.put(name.filename(), data);
+        }
+
+        return true;
+    }
+
+    /**
+     * Checks that the instance is in memory and still has the identifier.
+     *
+     * @param data the instance
+     * @param identifier the identifier
+     * @return {@code true} if the instance is the instance in memory for its UUID and has the identifier
+     */
+    private boolean isCurrent(T data, String identifier) {
+        var cast = (Data) data;
+        return identifier.equals(cast.identifier()) && this.uuidDataMap.get(cast.uuid()) == data;
+    }
+
+    /**
+     * Checks that the instance is in memory and that its current file is the path.
+     *
+     * @param data the instance
+     * @param path the path from {@link #path(Data, String)}
+     * @return {@code true} if the instance still uses the file
+     */
+    private boolean isFileUser(T data, String path) {
+        var cast = (Data) data;
+        return this.uuidDataMap.get(cast.uuid()) == data && path.equals(Config.path(cast, this.filename(cast)));
+    }
+
+    /**
+     * Gets the path of the file of an instance, relative to the data directory.
+     *
+     * @param data the instance
+     * @param filename the file name of the instance
+     * @return the file name, after the directory of the instance and {@code /} if it has one
+     */
+    private static String path(Data data, String filename) {
+        var dir = data.dir();
+        return dir.isEmpty() ? filename : dir + "/" + filename;
     }
 
     /**
@@ -639,7 +844,8 @@ public class Config<T extends Configuration> {
      * Unsaved changes in memory can be lost.
      *
      * @param skipNulls keeps the current configuration if the stored value is {@code null}
-     * @return a future of {@code false} if the storage did not read a value
+     * @return a future of {@code false} if the storage did not read a value, or if a file failed to read (see
+     *     {@link #readFailures()})
      */
     public CompletableFuture<Boolean> read(boolean skipNulls) {
         return this.storage.read(this, skipNulls).whenComplete((data, err) -> {
@@ -647,6 +853,60 @@ public class Config<T extends Configuration> {
             Mods.modLoader().event(UEvent.READ_CONFIG).emit(new ConfigEventPayload.Read(this, this.cc.get()));
             ConfigurationHolder.invalidateOf(this.classes.getConfigurationClass());
         });
+    }
+
+    /**
+     * Gets the stored instances of this config that failed to read, for example because a person edited a file by
+     * hand and made a syntax error. It holds the failures of the last full read and of each later read of one
+     * instance, such as the read of player data at login. The storage keeps such an instance as it is, and does not
+     * write over it until a read of it is successful or a person removes it. A full read that had a failure completes
+     * with {@code false}, and a read of one instance completes with a {@link ReadFailureException}. {@code Flatfile}
+     * and {@code Database} storages record failures.
+     *
+     * @return where each instance is stored, mapped to the error message: a file path relative to the config
+     *     directory of the owner, or {@code <table>/<uuid>} for a database row. The map is a copy, and it is empty if
+     *     every instance was read.
+     */
+    public Map<String, String> readFailures() {
+        return Map.copyOf(this.readFailures);
+    }
+
+    /**
+     * @return {@code true} if a stored instance of this config failed to read
+     * @see #readFailures()
+     */
+    public boolean hasReadFailures() {
+        return !this.readFailures.isEmpty();
+    }
+
+    /**
+     * Records a stored instance that failed to read. Only storages call this method.
+     *
+     * @param path where the instance is stored, as {@link #readFailures()} names it
+     * @param message the error message
+     */
+    @ApiStatus.Internal
+    public void recordReadFailure(String path, String message) {
+        this.readFailures.put(path, message == null ? "unknown error" : message);
+    }
+
+    /**
+     * Removes the recorded failure of one stored instance, after it reads again or a person removed it. Only storages
+     * call this method.
+     *
+     * @param path where the instance is stored, as {@link #readFailures()} names it
+     */
+    @ApiStatus.Internal
+    public void clearReadFailure(String path) {
+        this.readFailures.remove(path);
+    }
+
+    /**
+     * Removes the recorded read failures. Storages call this method at the start of a full read.
+     */
+    @ApiStatus.Internal
+    public void clearReadFailures() {
+        this.readFailures.clear();
     }
 
     /**
@@ -681,7 +941,8 @@ public class Config<T extends Configuration> {
 
     /**
      * Writes the whole config after a read, so that the storage gets new fields and defaults. Does nothing for a
-     * storage whose {@link Storage#writeAfterRead()} is {@code false}.
+     * storage whose {@link Storage#writeAfterRead()} is {@code false}. A file whose bytes would not change is not
+     * written, and a file that failed to read is never written.
      *
      * @return a future of the result of the write, or of {@code true} if nothing was written
      */
@@ -717,6 +978,10 @@ public class Config<T extends Configuration> {
         if (specific == null) {
             return this.storage.write(this).whenComplete((b, err) -> Mods.modLoader().event(UEvent.WRITE_CONFIG).emit(new ConfigEventPayload.Write(this, this.cc.get())));
         } else if (specific.getClass().equals(this.classes.getConfigurationClass())) {
+            if (this.isData()) {
+                this.updateIdentifier(specific);
+            }
+
             if (this.isPlayerData()) {
                 if (!immediate) {
                     this.queue(specific);
@@ -893,12 +1158,17 @@ public class Config<T extends Configuration> {
     }
 
     /**
-     * Updates the shared messages from the {@link String} and {@link Message} fields of the configuration. Does
+     * Updates the shared messages from the {@link String} and {@link Message} fields of the configuration. Only the
+     * fields that the file holds are messages: static and transient fields, which Gson does not write, are not. Does
      * nothing if the config is not an i18n file. Logs an error for each field that fails.
      */
     public void remapLang() {
         if (this.lang) {
             for (var field : this.cc.get().getClass().getDeclaredFields()) {
+                if (Modifier.isStatic(field.getModifiers()) || Modifier.isTransient(field.getModifiers())) {
+                    continue;
+                }
+
                 try {
                     if (field.getType() == String.class) {
                         var value = Text.of((String) field.get(this.cc.get()));
@@ -934,10 +1204,12 @@ public class Config<T extends Configuration> {
 
     /**
      * @param key the Java field name in the i18n class, not the name in the file. Case does not matter.
-     * @param args the values for {@code %1}, {@code %2} and so on
+     * @param values the value of each placeholder, such as {@code %player%}, made with {@link Placeholder#with(Object)}
+     * @return the text of the message with its placeholders filled. Empty text if the key is not known.
+     * @see TextUtils#format(Text, Placeholder.Value...)
      */
-    public Text format(String key, Object... args) {
-        return this.message(key).get(false, false, args);
+    public Text format(String key, Placeholder.Value... values) {
+        return this.message(key).get(false, false, values);
     }
 
     /**
@@ -1037,5 +1309,14 @@ public class Config<T extends Configuration> {
 
         return CompletableFuture.allOf(writes.toArray(CompletableFuture[]::new))
                 .thenApply(done -> writes.stream().allMatch(write -> write.join()));
+    }
+
+    /**
+     * The file of an instance, as {@link #mapFile} recorded it.
+     *
+     * @param filename the file name, from {@link #filename(Data)}
+     * @param path the file name after the directory of the instance
+     */
+    private record FileName(String filename, String path) {
     }
 }

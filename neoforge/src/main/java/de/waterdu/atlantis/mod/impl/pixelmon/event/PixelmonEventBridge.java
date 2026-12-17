@@ -1,6 +1,9 @@
 package de.waterdu.atlantis.mod.impl.pixelmon.event;
 
+import com.pixelmonmod.pixelmon.Pixelmon;
+import com.pixelmonmod.pixelmon.api.battles.BattleEndCause;
 import com.pixelmonmod.pixelmon.api.enums.DeleteType;
+import com.pixelmonmod.pixelmon.api.enums.ExperienceGainType;
 import com.pixelmonmod.pixelmon.api.events.CaptureEvent;
 import com.pixelmonmod.pixelmon.api.events.EggHatchEvent;
 import com.pixelmonmod.pixelmon.api.events.EvolveEvent;
@@ -20,8 +23,12 @@ import com.pixelmonmod.pixelmon.api.events.pokemon.FriendshipChangedEvent;
 import com.pixelmonmod.pixelmon.api.events.pokemon.SetNicknameEvent;
 import com.pixelmonmod.pixelmon.api.events.spawning.SpawnEvent;
 import com.pixelmonmod.pixelmon.api.pokemon.Pokemon;
+import com.pixelmonmod.pixelmon.battles.controller.BattleController;
 import com.pixelmonmod.pixelmon.entities.pixelmon.PixelmonEntity;
 import de.waterdu.atlantis.mod.Mods;
+import de.waterdu.atlantis.mod.impl.common.battle.ActiveBattles;
+import de.waterdu.atlantis.mod.impl.common.battle.BattleCopies;
+import de.waterdu.atlantis.mod.impl.common.battle.BattleEnds;
 import de.waterdu.atlantis.mod.impl.common.event.EventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.pokemon.BattleEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.pokemon.CaptureEventPayload;
@@ -48,6 +55,7 @@ import de.waterdu.atlantis.mod.impl.pixelmon.wrapper.pokemon.entity.PixelmonPoke
 import de.waterdu.atlantis.mod.impl.pixelmon.wrapper.pokemon.pokemon.PixelmonPokemon;
 import de.waterdu.atlantis.mod.impl.pixelmon.wrapper.pokemon.pokemon.properties.PixelmonPokeBall;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
+import de.waterdu.atlantis.mod.wrapper.pokemon.battle.BattleEndReason;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.UBattleParticipant;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.UBattleResult;
 import de.waterdu.atlantis.util.config.Key;
@@ -57,6 +65,8 @@ import net.neoforged.bus.api.IEventBus;
 import org.jspecify.annotations.Nullable;
 
 import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.UUID;
 
 /**
  * Forwards Pixelmon events to the loader-neutral Pokémon events in {@link UEvent}.
@@ -95,11 +105,20 @@ public final class PixelmonEventBridge {
                 event.setCanceled(true);
             }
         });
-        bus.addListener(BattleStartedEvent.Post.class, event -> emit(UEvent.POKEMON_BATTLE_START_POST, new BattleEventPayload.StartPost(event, new PixelmonBattle(event.getBattleController()))));
+        bus.addListener(BattleStartedEvent.Post.class, event -> {
+            var battle = new PixelmonBattle(event.getBattleController());
+            ActiveBattles.started(battle);
+            emit(UEvent.POKEMON_BATTLE_START_POST, new BattleEventPayload.StartPost(event, battle));
+        });
         bus.addListener(BattleEndEvent.class, event -> {
+            keepExperience(event.getBattleController());
             var results = new LinkedHashMap<UBattleParticipant<?>, UBattleResult<?>>();
             event.getResults().forEach((participant, result) -> results.put(new PixelmonBattleParticipant(participant), new PixelmonBattleResult(result)));
-            emit(UEvent.POKEMON_BATTLE_END, new BattleEventPayload.End(event, new PixelmonBattle(event.getBattleController()), results));
+            var battle = new PixelmonBattle(event.getBattleController());
+            ActiveBattles.ended(battle);
+            var reason = reason(event.getCause());
+            var ending = BattleEnds.ending(battle, reason, cause(reason, results));
+            emit(UEvent.POKEMON_BATTLE_END, new BattleEventPayload.End(event, battle, results, ending.reason(), ending.cause()));
         });
 
         bus.addListener(EvolveEvent.Pre.class, event -> {
@@ -123,6 +142,10 @@ public final class PixelmonEventBridge {
             }
         });
         bus.addListener(ExperienceGainEvent.class, event -> {
+            if (BattleCopies.isTransferring()) {
+                return;
+            }
+
             var payload = emit(UEvent.POKEMON_EXPERIENCE_GAIN, new ExperienceGainEventPayload(
                     event, event.pokemon.getOwnerPlayer(), pokemon(event.pokemon), event.getExperience(), event.isFromBattle()
             ));
@@ -215,6 +238,103 @@ public final class PixelmonEventBridge {
      */
     private static <P extends EventPayload> P emit(Key<UEvent<P>> key, P payload) {
         return Mods.modLoader().event(key).emit(payload);
+    }
+
+    /**
+     * Gets the reason for a Pixelmon end cause. Checked in the bytecode of Pixelmon 9.4.2:
+     * <ul>
+     *     <li>{@code PixelmonPlayerTracker} ends the battle of a player with {@code player_quit} at logout and
+     *     {@code entity_death} at death.</li>
+     *     <li>{@code StandardBattleController} uses {@code normal}, {@code flee}, {@code forfeit},
+     *     {@code entity_death} and {@code battle_error}.</li>
+     *     <li>{@code EndBattleCommand} ({@code /endbattle [player]}) ends with {@code command}, and
+     *     {@code BattleController.endBattleWithoutXP()} with {@code force}. Both are {@link BattleEndReason#COMMAND}.
+     *     The command source is the cause (see {@link BattleEnds#commandSource()}).</li>
+     *     <li>The other abnormal causes ({@code entity_despawn}, {@code player_login}, {@code player_editing_party},
+     *     {@code too_far_from_battle}) and the abnormal causes of other mods are {@link BattleEndReason#OTHER}. A
+     *     cause that Pixelmon does not know and that is not abnormal is {@link BattleEndReason#NORMAL}.</li>
+     * </ul>
+     *
+     * @param cause the end cause of Pixelmon
+     * @return the reason
+     */
+    private static BattleEndReason reason(BattleEndCause cause) {
+        if (!cause.id().getNamespace().equals(Pixelmon.MODID)) {
+            return cause.abnormal() ? BattleEndReason.OTHER : BattleEndReason.NORMAL;
+        }
+
+        return switch (cause.id().getPath()) {
+            case "normal" -> BattleEndReason.NORMAL;
+            case "poke_ball_capture" -> BattleEndReason.CAPTURE;
+            case "forfeit" -> BattleEndReason.FORFEIT;
+            case "flee" -> BattleEndReason.FLEE;
+            case "entity_death" -> BattleEndReason.DEATH;
+            case "player_quit" -> BattleEndReason.DISCONNECT;
+            case "battle_error" -> BattleEndReason.ERROR;
+            case "command", "force" -> BattleEndReason.COMMAND;
+            case "entity_despawn", "player_login", "player_editing_party", "too_far_from_battle" -> BattleEndReason.OTHER;
+            default -> cause.abnormal() ? BattleEndReason.OTHER : BattleEndReason.NORMAL;
+        };
+    }
+
+    /**
+     * Gets the participant that Pixelmon makes the cause of the end, where the event tells it. A forfeit gives a
+     * defeat to the side that forfeits, so the cause is a player of that side, or else its first participant. A
+     * flight gives a flight to every participant, so the cause is known only when one participant is a player.
+     *
+     * @param reason the reason that Pixelmon tells
+     * @param results the result of each participant
+     * @return the UUID of the cause, or {@code null}
+     */
+    private static @Nullable UUID cause(BattleEndReason reason, Map<UBattleParticipant<?>, UBattleResult<?>> results) {
+        if (reason == BattleEndReason.FORFEIT) {
+            UUID loser = null;
+            for (var entry : results.entrySet()) {
+                if (entry.getValue().isDefeat()) {
+                    if (entry.getKey().isPlayer()) {
+                        return entry.getKey().uuid();
+                    }
+
+                    loser = loser == null ? entry.getKey().uuid() : loser;
+                }
+            }
+            return loser;
+        }
+
+        if (reason == BattleEndReason.FLEE) {
+            var players = results.keySet().stream().filter(UBattleParticipant::isPlayer).toList();
+            return players.size() == 1 ? players.getFirst().uuid() : null;
+        }
+
+        return null;
+    }
+
+    /**
+     * Gives each real Pokémon of a side that keeps its experience the experience that its copy earned. Pixelmon writes
+     * the level and the experience of a battle Pokémon back to the copy only after {@link BattleEndEvent}, so the copy
+     * still has its experience from the start, and the battle Pokémon has the experience now. A battle Pokémon with a
+     * temporary level (a level cap) earned no experience that Pixelmon keeps, so it gives none.
+     *
+     * @param battle the battle that ends
+     */
+    private static void keepExperience(BattleController battle) {
+        for (var participant : battle.participants()) {
+            if (participant.allPokemon == null) {
+                continue;
+            }
+
+            for (var wrapper : participant.allPokemon) {
+                var copy = BattleCopies.take(wrapper.getOriginalPokemon());
+                if (copy == null || wrapper.hasTempLevel()) {
+                    continue;
+                }
+
+                var gained = copy.gained(new PixelmonPokemon(wrapper).experience());
+                if (gained > 0) {
+                    BattleCopies.transfer(() -> PixelmonPokemon.unwrap(copy.original()).getPokemonLevelContainer().awardEXP(gained, ExperienceGainType.BATTLE));
+                }
+            }
+        }
     }
 
     /**

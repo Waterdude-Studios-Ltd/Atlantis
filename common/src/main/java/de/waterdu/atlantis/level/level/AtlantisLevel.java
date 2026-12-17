@@ -22,6 +22,8 @@ import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.dimension.LevelStem;
 import org.jspecify.annotations.Nullable;
 
+import java.util.Objects;
+
 /**
  * Describes a custom level that Atlantis registers. It holds the level key and the keys and arguments of its chunk
  * generator and dimension type.
@@ -92,7 +94,7 @@ public final class AtlantisLevel {
                 var location = this.level.key().location();
                 var key = ResourceKey.create(Registries.LEVEL_STEM, location);
 
-                var chunkGenerator = this.makeChunkGenerator(event.lookup(Registries.BIOME).orElseThrow());
+                var chunkGenerator = this.makeChunkGenerator(Objects.requireNonNull(event.lookup(Registries.BIOME)));
 
                 if (chunkGenerator == null) {
                     throw new RuntimeException(new InvalidAtlantisLevelException(this, "ChunkGenerator", this.chunkGenerator.toString()));

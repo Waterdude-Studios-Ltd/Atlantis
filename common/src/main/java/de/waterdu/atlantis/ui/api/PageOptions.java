@@ -125,6 +125,16 @@ public class PageOptions {
     }
 
     /**
+     * Gets the standard places of the navigation of a page with these options: in the inventory section if the
+     * options hide the player inventory, else in the last chest row.
+     *
+     * @return the places
+     */
+    public Navigation navigation() {
+        return Navigation.of(this);
+    }
+
+    /**
      * Runs the handler for a click outside the screen.
      *
      * @param click the click outside the screen
@@ -341,7 +351,19 @@ public class PageOptions {
         }
 
         /**
-         * Shows the player inventory.
+         * Hides the player inventory, so that its section below the chest holds the navigation bar and the action row
+         * of {@link Navigation}, as on the pages of the editor kit. A draggable page always shows the player
+         * inventory, and keeps its navigation in the last chest row.
+         *
+         * @return this builder
+         */
+        public Builder inventoryNavigation() {
+            return this.hideInventory();
+        }
+
+        /**
+         * Shows the player inventory. The navigation of {@link Navigation} is then in the last chest row. Use it only
+         * for a page where the player must see or use the items of their inventory.
          *
          * @return this builder
          */
