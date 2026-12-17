@@ -89,6 +89,7 @@ class LangClassWriterTest {
             """
             top = "Top %player%"
             path = 'C:\users\unknown'
+            empty = ""
             lines = ""${'"'}
             one
             two${"\t"}tab""${'"'}

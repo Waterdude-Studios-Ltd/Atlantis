@@ -110,13 +110,15 @@ object LangClassWriter {
     }
 
     /**
-     * Makes the Javadoc lines of a text: its default, and its placeholders if it has any.
+     * Makes the Javadoc lines of a text: its default, and its placeholders if it has any. An empty default is written
+     * as words, as Javadoc warns about an empty `code` tag.
      *
      * @param text the text
      * @return the lines, without the comment marks
      */
     private fun entryJavadoc(text: LangText): List<String> {
-        val lines = mutableListOf("Default: <code>${javadocText(text.message)}</code>")
+        val default = if (text.message.isEmpty()) "Default: an empty text." else "Default: <code>${javadocText(text.message)}</code>"
+        val lines = mutableListOf(default)
         val placeholders = listOfNotNull(text.message, text.article, text.plural)
             .flatMap { part -> PLACEHOLDER.findAll(part).map { it.groupValues[1] } }
             .distinct()
