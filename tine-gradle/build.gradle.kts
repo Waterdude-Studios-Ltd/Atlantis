@@ -27,6 +27,7 @@ dependencies {
     implementation("com.github.mwiede:jsch:0.2.16")
     implementation("org.ow2.asm:asm-tree:9.8")
     implementation("org.ow2.asm:asm-analysis:9.8")
+    implementation("com.electronwill.night-config:toml:3.8.3")
 
     testImplementation(platform("org.junit:junit-bom:5.11.4"))
     testImplementation("org.junit.jupiter:junit-jupiter")
