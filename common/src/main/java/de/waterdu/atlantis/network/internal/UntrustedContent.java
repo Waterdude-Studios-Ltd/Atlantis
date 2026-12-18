@@ -73,7 +73,9 @@ import java.util.stream.Stream;
  * size counts that text and the arguments that it inserts ({@link Translations}). All texts of the decode, also those
  * in item stacks, share one budget of sizes. A text that is larger than the budget left makes the decode fail.
  * <p>
- * A text that nests translatable texts deeper than {@link #MAX_TRANSLATION_DEPTH} levels makes the decode fail too.
+ * A text that nests translatable texts deeper than {@link #MAX_TRANSLATION_DEPTH} levels makes the decode fail too. A
+ * text that nests deeper than the stack of the decoding thread allows makes the decode fail with a
+ * {@link DecoderException}, and not with a {@link StackOverflowError}.
  * <p>
  * The text rule applies to each text that vanilla data components of an item stack hold: the custom name, the item
  * name, the lore, the pages of a written book, and the descriptions of an inline trim material or trim pattern. It
@@ -142,18 +144,22 @@ final class UntrustedContent {
      *
      * @param buffer the buffer to read from
      * @return the safe text
-     * @throws DecoderException if the bytes do not hold a valid text, the text is larger than the budget left or nests
-     *     translatable texts deeper than {@link #MAX_TRANSLATION_DEPTH} levels
+     * @throws DecoderException if the bytes do not hold a valid text, the text is larger than the budget left, nests
+     *     translatable texts deeper than {@link #MAX_TRANSLATION_DEPTH} levels or nests deeper than the stack allows
      */
     Component readText(RegistryFriendlyByteBuf buffer) {
-        var tag = TAGS.decode(buffer);
-        var patterns = new ArrayList<String>();
-        prepare(tag, patterns);
+        try {
+            var tag = TAGS.decode(buffer);
+            var patterns = new ArrayList<String>();
+            prepare(tag, patterns);
 
-        var ops = buffer.registryAccess().createSerializationContext(NbtOps.INSTANCE);
-        var component = ComponentSerialization.CODEC.parse(ops, tag)
-            .getOrThrow(message -> new DecoderException("Failed to decode a text: " + message));
-        return this.spend(sanitize(component, patterns));
+            var ops = buffer.registryAccess().createSerializationContext(NbtOps.INSTANCE);
+            var component = ComponentSerialization.CODEC.parse(ops, tag)
+                .getOrThrow(message -> new DecoderException("Failed to decode a text: " + message));
+            return this.spend(sanitize(component, patterns));
+        } catch (StackOverflowError e) {
+            throw new DecoderException("A text nests deeper than the stack of the decode allows.");
+        }
     }
 
     /**

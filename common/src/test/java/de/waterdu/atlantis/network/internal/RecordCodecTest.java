@@ -52,6 +52,7 @@ import net.minecraft.world.item.component.ItemLore;
 import net.minecraft.world.item.component.WrittenBookContent;
 import net.minecraft.world.item.enchantment.Enchantments;
 import org.apache.logging.log4j.Level;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -67,6 +68,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -79,6 +81,8 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 @MinecraftBootstrapped
 @ExtendWith(AtlantisTestEnvironment.class)
 class RecordCodecTest {
+
+    private static final int SMALL_STACK = 256 * 1024;
 
     private static final String FOUR_USES = "%1$s%1$s%1$s%1$s";
 
@@ -310,6 +314,48 @@ class RecordCodecTest {
         assertThatThrownBy(() -> decodeTexts(Component.literal("a").append(chain(limit + 1)), PacketFlow.SERVERBOUND))
             .isInstanceOf(DecoderException.class);
         assertThat(decodeTexts(chain(limit).append(chain(limit)), PacketFlow.SERVERBOUND).title().get()).isEqualTo("xx");
+    }
+
+    /**
+     * Checks that a serverbound text that nests deeper than the stack of the decoding thread allows fails as a
+     * {@link DecoderException} and not as a {@link StackOverflowError}.
+     *
+     * @throws InterruptedException if the test is interrupted
+     */
+    @Test
+    void serverboundTextDeeperThanTheStackIsADecoderException() throws InterruptedException {
+        MutableComponent text = Component.literal("x");
+        for (var i = 0; i < 250; i++) {
+            text = Component.literal("x").append(text);
+        }
+
+        var buffer = buffer();
+        ComponentSerialization.STREAM_CODEC.encode(buffer, text);
+        ComponentSerialization.STREAM_CODEC.encode(buffer, Component.literal("plain"));
+
+        assertThat(decodeOnASmallStack(Texts.class, buffer)).isInstanceOf(DecoderException.class);
+    }
+
+    /**
+     * Checks that a serverbound item stack of containers nested deeper than the stack of the decoding thread allows
+     * fails as a {@link DecoderException} and not as a {@link StackOverflowError}.
+     *
+     * @throws InterruptedException if the test is interrupted
+     */
+    @Test
+    void serverboundStackDeeperThanTheStackIsADecoderException() throws InterruptedException {
+        var stack = new ItemStack(Items.SHULKER_BOX);
+        for (var i = 0; i < 400; i++) {
+            var box = new ItemStack(Items.SHULKER_BOX);
+            box.set(DataComponents.CONTAINER, ItemContainerContents.fromItems(List.of(stack)));
+            stack = box;
+        }
+
+        var buffer = buffer();
+        VarInt.write(buffer, 1);
+        ItemStack.OPTIONAL_STREAM_CODEC.encode(buffer, stack);
+
+        assertThat(decodeOnASmallStack(StackList.class, buffer)).isInstanceOf(DecoderException.class);
     }
 
     /**
@@ -797,6 +843,29 @@ class RecordCodecTest {
         }
 
         return bomb;
+    }
+
+    /**
+     * Decodes a serverbound value on a thread whose stack is {@link #SMALL_STACK} bytes.
+     *
+     * @param type the record class
+     * @param buffer the buffer to read from
+     * @param <T> the record type
+     * @return what the decode threw, or {@code null} if it threw nothing
+     * @throws InterruptedException if the test is interrupted
+     */
+    private static <T extends Record> @Nullable Throwable decodeOnASmallStack(Class<T> type, RegistryFriendlyByteBuf buffer) throws InterruptedException {
+        var thrown = new AtomicReference<@Nullable Throwable>();
+        var thread = new Thread(null, () -> {
+            try {
+                RecordCodec.of(type).decode(buffer, PacketFlow.SERVERBOUND);
+            } catch (Throwable e) {
+                thrown.set(e);
+            }
+        }, "small-stack-decode", SMALL_STACK);
+        thread.start();
+        thread.join();
+        return thrown.get();
     }
 
     /**

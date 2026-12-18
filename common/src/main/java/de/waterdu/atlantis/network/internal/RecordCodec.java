@@ -67,8 +67,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * map entries, and at most {@link #MAX_ZERO_SIZE_ELEMENTS} more than the bytes it reads. The texts of one serverbound
  * decode, also those in item stacks, expand to a total size of at most {@link #MIN_TEXT_SIZE} plus
  * {@link #TEXT_SIZE_PER_BYTE} for each byte it reads, where the size is the parts that a visit of the texts gives
- * plus their characters. The codec of each record class is cached until the teardown of the Tine that owns the
- * class.
+ * plus their characters. A value that nests deeper than the stack of the decoding thread allows fails as a bad
+ * value. The codec of each record class is cached until the teardown of the Tine that owns the class.
  *
  * @param <T> the type of the value
  */
@@ -229,7 +229,8 @@ public final class RecordCodec<T> {
      * @param buffer the buffer to read from
      * @param flow the direction of the frame that holds the value
      * @return the value
-     * @throws DecoderException if the bytes do not hold a valid value
+     * @throws DecoderException if the bytes do not hold a valid value, also if the value nests deeper than the stack
+     *     of the thread allows
      */
     @SuppressWarnings("unchecked")
     public T decode(RegistryFriendlyByteBuf buffer, PacketFlow flow) {
@@ -242,6 +243,8 @@ public final class RecordCodec<T> {
             throw e;
         } catch (RuntimeException e) {
             throw new DecoderException("Cannot decode " + this.type.getTypeName() + ": " + e.getMessage(), e);
+        } catch (StackOverflowError e) {
+            throw new DecoderException("Cannot decode " + this.type.getTypeName() + ": the value nests deeper than the stack allows.");
         }
     }
 
