@@ -1020,7 +1020,8 @@ and let Atlantis change the page.
   on the first page and no next page button on the last page, use
   `EditorButtons.pageButtons(buttons, pages, navigation, previous, next)`, where `previous` and `next` make a button
   with the name of the lang file and an item. Atlantis sets the index, the page and the click. The form without
-  `previous` and `next` gives arrows with the names `button.previous_page` and `button.next_page` of the lang file of Atlantis.
+  `previous` and `next` gives arrows with the names `button.previous_page` and `button.next_page` of the lang file of
+  Atlantis.
 - Give the handler of a list button its entry, not its slot.
 - For a page number in the title, use `PageOptions.builder().pageTitle(page -> ...)`. Atlantis sends the new title
   when the page changes.
@@ -1238,9 +1239,9 @@ kit are. Pages and messages for players use lang text (see [§7](#7-text)).
   - The kit checks the gates at each build and again at each change: each click on a button of an editor page (the
     settings, the kit pages, lists, confirmed buttons and the controls and buttons of the Tine), each answer to a
     prompt of `ask(...)`, and `ListPage.add(player, entry)`. A player who lost the node while the page was open
-    changes nothing: they get one message (`editor.no_permission_to_change` in Atlantis' lang file), and the page goes back to
-    the first page above it that they may still see, or closes. Code of the Tine that changes something later, after
-    a lookup or a wait, calls `page.allowsChange(player)` first.
+    changes nothing: they get one message (`editor.no_permission_to_change` in Atlantis' lang file), and the page goes
+    back to the first page above it that they may still see, or closes. Code of the Tine that changes something
+    later, after a lookup or a wait, calls `page.allowsChange(player)` first.
   - A page without a gate is open to every player who can open it. Make such a page only when it is meant to be
     open to all.
 - **The last page.** A click outside the screen keeps an editor page in `EditorHistory` and closes it. The command
@@ -2054,9 +2055,32 @@ the buttons with `TineTesting.buttons(page, player)` and asserts that `TineTesti
 is empty, that no two buttons share a slot, that each navigation button is at `previousPage()`, `back()` or
 `nextPage()`, that each action is at its column of the action row, and that each other button is in the chest rows.
 
-The configs use the annotation of each class for the mod and the lang flag, and ignore its storage and storage
-provider. Set up yourself what the Tine makes in its `@Tine.Barb` or at server start, such as a queue or a battle
-watcher in a static field, and the work that runs after a read, such as filling in missing defaults.
+**Lang texts in a test.** Each entry gives its default in a unit test. To change a text, load the lang file of the
+Tine into `LangRegistry` after `TineTesting.bootstrap()`, set the text, and remove the texts after the test. The load
+writes the owner files to the temporary config folder of the test. It needs night-config at runtime, which a Tine gets
+from `atlantis-fabric`. tine-example's `PlayersPageTest`:
+
+```java
+@AfterEach
+void tearDown() {
+    LangRegistry.remove(Strings.MOD);
+}
+
+@Test
+void thePageButtonsShowOnlyWhereAPageIsAndTakeTheirNamesFromTheLangFile() throws IOException {
+    ...
+    try (var lang = PlayersPageTest.class.getResourceAsStream("/" + LangFile.PATH)) {
+        LangRegistry.load(Strings.MOD, lang.readAllBytes());
+    }
+
+    LangRegistry.set(Strings.MOD, Strings.Page.Previous.path(), Message.of("<blue>Back a Page"));
+    ...
+}
+```
+
+The configs use the annotation of each class for the mod, and ignore its storage and storage provider. Set up
+yourself what the Tine makes in its `@Tine.Barb` or at server start, such as a queue or a battle watcher in a static
+field, and the work that runs after a read, such as filling in missing defaults.
 
 What Atlantis fakes after `bootstrap()`: `ServerUtils.server()` is `null` and the registries of the server are empty;
 `ConfigurableItemStack.stack()` gives the item and the count of an item string, without the components that need the

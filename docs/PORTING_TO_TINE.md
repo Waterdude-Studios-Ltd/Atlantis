@@ -342,6 +342,9 @@ build generates a class of typed entries from it (see [Lang files](TINE_STYLE_GU
 their string keys are removed. Convert the lang classes of each mod in these steps. In Claude Code, the
 `convert-lang-class` skill follows them.
 
+0. **Move to Atlantis 10:** set the Tine plugin to `10.0.0`, or for another mod `atlantis-common` and the
+   `de.waterdu.atlantis.lang` plugin. `generateLangClass` exists only from 10. After a new local publish of the same
+   version, build once with `--refresh-dependencies`.
 1. **Find the lang classes:** each class with `@I18nFile` or `@FileBackedObject(i18n = true)`, and the wrapper that
    calls `CONFIG.format`, `formatPositive`, `formatNeutral` and `formatNegative`, such as AquaGyms' `helper/Config`. A
    mod with more than one lang class gets one lang file for all of them.
@@ -352,12 +355,16 @@ their string keys are removed. Convert the lang classes of each mod in these ste
    `permanentNPCs` is `permanent_npcs`.
 4. **Map the prefixes:** `prefixNeutral` to `prefixes.prefix`, `prefixPositive` to `prefixes.success` and
    `prefixNegative` to `prefixes.warning`. A missing one is the neutral prefix with `<green>` or `<red>` in place of
-   its last color.
-5. **Group the keys:** keys that share their first word go into a table of that word when it gets at least two
-   entries: `gym_doesnt_exist` becomes `doesnt_exist` in `[gym]`. Other keys stay at the top level. A key that is only
-   that word, such as `forfeit` next to `forfeit_e4_lore`, cannot be next to a table of the same name, so these keys
-   stay at the top level. Check the names against the rules of [Lang files](TINE_STYLE_GUIDE.md#lang-files). Have the
-   table of each field and its path, the prefixes included, reviewed before you write the file.
+   its last color. If the class has no prefix, write a neutral prefix in the shape of Atlantis' own, the name of the
+   mod in brackets and then the information color, such as `<black>[<aqua>Example<black>]<gray> `, and make the other
+   two from it by the same rule.
+5. **Group the keys:** by default, keys that share their first word go into a table of that word when it gets at
+   least two entries: `gym_doesnt_exist` becomes `doesnt_exist` in `[gym]`. Other keys stay at the top level. A key
+   that is only that word, such as `forfeit` next to `forfeit_e4_lore`, cannot be next to a table of the same name, so
+   these keys stay at the top level. Check the names against the rules of [Lang files](TINE_STYLE_GUIDE.md#lang-files).
+   Have the table of each field and its path, the prefixes included, reviewed before you write the file. The reviewer
+   can group the texts by the page, command or feature that uses them in place of the first word, and drop the words
+   that the group names from the keys: `previous_page` of the players page becomes `previous` in `[page]`.
 6. **Write `src/main/resources/META-INF/atlantis/lang.toml`** with the `[prefixes]` table and every text exactly as it
    was, and run `./gradlew generateLangClass`. Fix what the generator reports.
    - A Java string literal is a valid TOML basic string when it uses only the escapes `\"`, `\\`, `\n`, `\t` and
@@ -368,26 +375,36 @@ their string keys are removed. Convert the lang classes of each mod in these ste
 7. **Check the texts:** remove the lang annotation from the old class, so that it compiles as a plain class, and move
    its public `static` fields to another class. Add the temporary test below, with `PATHS` filled from the table of
    step 5 and `OldMessages` replaced by the old class. It compares the default of each old field with the entry at
-   its path in the lang file. The main code does not compile on Atlantis 10 until the old calls are gone: do step 8,
-   then run the test. Keep the old class until the test passes, then delete the test and the old class.
+   its path in the lang file. On Atlantis 10 the main code and the tests do not compile until the old calls and the
+   old test helpers are gone: do steps 8 and 9, then run the test. Keep the old class until the test passes, then
+   delete the test and the old class.
 8. **Change the call sites:** `format("key", values)` to `Strings.Group.Key.format(values)`; `neutral`, `positive`
    and `negative` to `prefixed`, `success` and `warning`; a direct field read to `.format()`; a `Message` used with
    its article or plural to `article()` or `plural(count)`. A key that the code picks at runtime becomes a
    `LangEntry` that it picks. Delete the wrapper. A search for the old calls finds nothing.
 9. **Tests:** replace `TineTesting.placeholders` and `oldPlaceholders` with assertions on `LangEntry.placeholders()`,
-   or delete them. Remove the lang classes from `TineTesting.configs(...)` and `legacyCodes(...)`.
-10. **Changelog:** tell owners that `lang.json` is no longer read, and that they apply their edits again in
-    `lang.toml`.
+   or delete them. Remove the lang classes from `TineTesting.configs(...)` and `legacyCodes(...)`. A test that changed
+   a text with `TineTesting.put(langInstance)` loads the lang file and sets the text in `LangRegistry` (see
+   [Testing](TINE_STYLE_GUIDE.md#14-testing)).
+10. **Prefixes and colors:** after the test passed, choose `format`, `prefixed`, `success` or `warning` for each text
+    by the rule of [Lang files](TINE_STYLE_GUIDE.md#lang-files), and remove the color at the start of a text that its
+    prefix now gives, such as the `<red>` of an error. This changes defaults, so it comes after the test.
+11. **Docs and changelog:** update the docs and READMEs that name the lang class, its keys, `lang.json` or the removed
+    `TineTesting` methods. In the changelog, tell owners that `lang.json` is no longer read, and that they apply their
+    edits again in `lang.toml`.
 
-The test needs JUnit 5, which the Tine plugin adds, AssertJ and night-config. Add the last two for the time of the
-test, unless the project has them:
+The test needs JUnit 5, which the Tine plugin adds, and AssertJ. Add AssertJ for the time of the test, unless the
+project has it:
 
 ```kotlin
 dependencies {
     testImplementation("org.assertj:assertj-core:3.27.3")
-    testImplementation("com.electronwill.night-config:toml:3.8.3")
 }
 ```
+
+`LangFile` also needs night-config at runtime. The test runtime of a Tine gets it from `atlantis-fabric`. Another mod
+adds `testRuntimeOnly("com.electronwill.night-config:toml:3.8.3")` if the test fails with a `NoClassDefFoundError` of
+`com.electronwill.nightconfig`.
 
 ```java
 class LangConversionTest {
