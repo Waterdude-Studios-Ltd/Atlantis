@@ -181,6 +181,27 @@ public class TridentTest {
     }
 
     /**
+     * Checks that a failed early discovery is final: the bootstrap at mod construction does not discover again, so no
+     * Tine loads and no barb runs.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void aFailedEarlyDiscoveryTurnsTinesOff(TestModLoader loader) throws IOException {
+        jar(loader, "a.jar", """
+                {"id": "a", "version": "1.0.0"}
+                """, compile(Map.of("a.Main", MAIN.formatted("a"))));
+
+        Bootstrapper.discoveryFailed(loader, new IllegalStateException("early discovery failed"));
+        bootstrap(loader);
+
+        assertThat(CALLS).isEmpty();
+        assertThat(Trident.isLoaded("a")).isFalse();
+        assertThat(Trident.tines()).isEmpty();
+        assertThat(Trident.host()).isSameAs(loader);
+    }
+
+    /**
      * Checks that Tines with a missing or out-of-range dependency do not load, and neither do the Tines that depend
      * on them.
      *

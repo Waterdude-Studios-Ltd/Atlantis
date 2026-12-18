@@ -27,7 +27,8 @@ import java.util.Set;
  * selects its configs and before any Minecraft class loads. Discovery installs the class loader of Trident, so that
  * Mixin finds the mixin classes of the Tines. Each gate then gives every call to the plugin of its Tine. For a config
  * of a Tine that Trident did not load, it removes the mixins of the config before Mixin reads them, so nothing of the
- * Tine is read and the launch continues. If discovery fails, every gate refuses its mixins in the same way.
+ * Tine is read and the launch continues. If discovery fails, every gate refuses its mixins in the same way, and
+ * Tines are off for this launch.
  */
 public final class TineMixinGate implements IMixinConfigPlugin {
 
@@ -165,7 +166,8 @@ public final class TineMixinGate implements IMixinConfigPlugin {
 
     /**
      * Runs Trident's discovery with a new {@link NeoForgeTridentHost} the first time a gate asks. Later calls, and a
-     * call while discovery runs on this thread, do not run it again. If discovery throws, it logs the error once.
+     * call while discovery runs on this thread, do not run it again. If discovery throws, it logs the error once and
+     * turns Tines off for this launch.
      *
      * @return {@code true} if discovery completed
      */
@@ -191,15 +193,34 @@ public final class TineMixinGate implements IMixinConfigPlugin {
                 return true;
             } catch (RuntimeException | LinkageError e) {
                 discovery = Discovery.FAILED;
-                TridentLogger.error("Tine discovery failed while Mixin selected the Tine mixin configs, so no Tine mixin applies", e);
+                TineMixinGate.failed(e);
                 return false;
             }
         }
     }
 
     /**
+     * Makes the failed discovery final for this launch: Trident gives no Tines, and does not discover again at mod
+     * construction. If even that fails, it logs the first error.
+     *
+     * @param error the error of the discovery
+     */
+    private static void failed(Throwable error) {
+        try {
+            Bootstrapper.discoveryFailed(new NeoForgeTridentHost(), error);
+        } catch (RuntimeException | LinkageError e) {
+            e.addSuppressed(error);
+            TridentLogger.error("Tines are off for this launch, because the early Tine discovery failed", e);
+        }
+    }
+
+    /**
      * Finds the config of this gate: the registered config whose plugin is this gate. Mixin creates one gate for each
      * config, and sets it as the plugin of the config before it calls {@link #onLoad(String)}.
+     * <p>
+     * Checked against sponge-mixin 0.16.4 (Mixin 0.8.7): {@code MixinConfig.onSelect} sets the plugin handle before
+     * it calls {@code onLoad}, and the configs come from {@link TineMixins#registeredConfigs()}, which reads a private
+     * map of Mixin.
      *
      * @return the config, or {@code null} if no registered config has this gate as its plugin
      */
@@ -220,7 +241,7 @@ public final class TineMixinGate implements IMixinConfigPlugin {
      * Refuses the mixins of the config: it empties the lists of mixin classes that the config declares, so that Mixin
      * reads no class of the Tine, and gives {@code false} to each {@link #shouldApplyMixin(String, String)}.
      * <p>
-     * Pinned to Mixin 0.8.7 (Fabric's sponge-mixin 0.16.4): it reads the private lists {@code mixinClasses},
+     * Checked against sponge-mixin 0.16.4 (Mixin 0.8.7): it reads the private lists {@code mixinClasses},
      * {@code mixinClassesClient} and {@code mixinClassesServer} of {@code MixinConfig}, which Mixin reads when it
      * prepares the config, after every {@code onLoad}.
      *

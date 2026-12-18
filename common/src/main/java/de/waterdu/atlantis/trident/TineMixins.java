@@ -110,6 +110,13 @@ final class TineMixins {
     }
 
     /**
+     * Drops the configs that {@link #register(Collection)} kept, so that {@link #registerDeferred()} adds nothing.
+     */
+    static synchronized void clearDeferred() {
+        DEFERRED.clear();
+    }
+
+    /**
      * Keeps configs until {@link #registerDeferred()} adds them.
      *
      * @param owners the IDs of the owning Tines, by config name
@@ -169,8 +176,8 @@ final class TineMixins {
      * Lists every config that Mixin registered, also the configs that it has selected already. A config whose
      * creation failed, such as one with a parent that cannot be read, is not registered.
      * <p>
-     * Pinned to Mixin 0.8.7 (Fabric's sponge-mixin 0.16.4): it reads the private map {@code allConfigs} of
-     * {@code Config}, which holds each config that Mixin created, by name.
+     * Checked against sponge-mixin 0.16.4 (NeoForge) and 0.16.3 (Fabric), both Mixin 0.8.7: it reads the private map
+     * {@code allConfigs} of {@code Config}, which holds each config that Mixin created, by name.
      *
      * @return the registered configs by name, or an empty map if the configs of Mixin cannot be read
      */
@@ -231,6 +238,9 @@ final class TineMixins {
 
     /**
      * Gets the config of a Mixin config handle.
+     * <p>
+     * Checked against sponge-mixin 0.16.4 (NeoForge) and 0.16.3 (Fabric), both Mixin 0.8.7: it calls {@code getConfig} of
+     * {@code Config}, which is in a package that Mixin does not export.
      *
      * @param handle the handle from {@link Mixins#getConfigs()}
      * @return the config
@@ -285,6 +295,9 @@ final class TineMixins {
     /**
      * Calls the private {@code select} method of the processor of the active Mixin transformer, so that it selects
      * the new configs. It does nothing if there is no active transformer.
+     * <p>
+     * Checked against sponge-mixin 0.16.4 (NeoForge) and 0.16.3 (Fabric), both Mixin 0.8.7: it calls the private
+     * {@code MixinProcessor.select(MixinEnvironment)}.
      */
     private static void select() {
         Object processor;
@@ -307,6 +320,9 @@ final class TineMixins {
     /**
      * Calls the private {@code select} method of the processor, so that it selects the new configs. It holds the
      * monitor of the processor and the re-entrance lock of Mixin while it selects.
+     * <p>
+     * Checked against sponge-mixin 0.16.4 (NeoForge) and 0.16.3 (Fabric), both Mixin 0.8.7: it calls the private
+     * {@code MixinProcessor.select(MixinEnvironment)}.
      *
      * @param processor the processor of the active Mixin transformer
      * @throws IllegalStateException if the select method cannot be found or fails
@@ -324,6 +340,9 @@ final class TineMixins {
 
     /**
      * Finds the private {@code select} method of the processor.
+     * <p>
+     * Checked against sponge-mixin 0.16.4 (NeoForge) and 0.16.3 (Fabric), both Mixin 0.8.7: it looks up the private
+     * {@code MixinProcessor.select(MixinEnvironment)}.
      *
      * @param processor the processor of the active Mixin transformer
      * @return the handle of the select method
@@ -360,6 +379,9 @@ final class TineMixins {
 
     /**
      * Reads the processor of the active Mixin transformer.
+     * <p>
+     * Checked against sponge-mixin 0.16.4 (NeoForge) and 0.16.3 (Fabric), both Mixin 0.8.7: it reads the private field
+     * {@code processor} of {@code MixinTransformer}.
      *
      * @return the processor, or {@code null} if there is no active transformer
      * @throws Throwable if the processor field cannot be read

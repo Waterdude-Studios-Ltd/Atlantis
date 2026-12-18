@@ -271,6 +271,18 @@ public final class Bootstrapper {
     }
 
     /**
+     * Makes a failed early discovery final for this launch: later calls of {@link #discoverTines(TridentHost)} return
+     * no Tines and do not discover again. NeoForge calls this when the discovery that Mixin's first config select
+     * starts throws.
+     *
+     * @param host the host of the failed discovery
+     * @param error the error of the discovery
+     */
+    public static void discoveryFailed(TridentHost host, Throwable error) {
+        Trident.discoveryFailed(host, ANNOTATIONS, error);
+    }
+
+    /**
      * Gives {@link Mods} the first place and {@link Trident}, which runs the barbs of the Tines, the second, so that
      * every other entrypoint can use the mod loader and the Tines. All other classes share the third place.
      *

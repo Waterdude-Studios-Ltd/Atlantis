@@ -272,6 +272,28 @@ public final class Trident {
     }
 
     /**
+     * Records that the first discovery failed, so that Tines are off for this launch. Later calls of
+     * {@link #discover(TridentHost, Collection)} return no Tines and do not discover again. It drops the Tines that the
+     * failed discovery recorded and the mixin configs that it kept for later, and logs one error.
+     *
+     * @param host the host of the failed discovery
+     * @param annotations the annotations to look for on the Tine classes
+     * @param error the error of the discovery
+     */
+    public static synchronized void discoveryFailed(TridentHost host, Collection<Class<? extends Annotation>> annotations, Throwable error) {
+        synchronized (LOCK) {
+            tines.keySet().forEach(TineOwnership::unregister);
+            tines = Map.of();
+        }
+
+        Trident.host = host;
+        Trident.annotations = List.copyOf(annotations);
+        discovery = new Discovery(classLoader, Map.of());
+        TineMixins.clearDeferred();
+        TridentLogger.error("Tines are off for this launch, because the early Tine discovery failed", error);
+    }
+
+    /**
      * Reads and scans one Tine jar or dev Tine directory, but does not load it. A jar is copied to the live directory
      * of its Tine and prepared with {@link TridentHost#prepare} first. If a Tine with the same ID is loaded, the result
      * is its next generation, and it keeps the current generation as its previous one.
