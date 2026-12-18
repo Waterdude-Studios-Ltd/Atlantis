@@ -1,13 +1,16 @@
 package de.waterdu.atlantis.network.internal;
 
+import com.sun.management.ThreadMXBean;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import io.netty.buffer.Unpooled;
+import io.netty.handler.codec.EncoderException;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.protocol.PacketFlow;
 import org.junit.jupiter.api.Test;
 
+import java.lang.management.ManagementFactory;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -227,12 +230,39 @@ class FramesTest {
         assertThat(new AtlantisFrame(data).type()).isSameAs(AtlantisFrame.TYPE);
         assertThat(decoded.data()).isEqualTo(data);
         assertThat(buffer.isReadable()).isFalse();
+        assertThatThrownBy(() -> AtlantisFrame.STREAM_CODEC.encode(new FriendlyByteBuf(Unpooled.buffer()), new AtlantisFrame(new byte[1_048_577])))
+            .isInstanceOf(EncoderException.class);
+    }
 
-        var tooLarge = new FriendlyByteBuf(Unpooled.buffer());
-        tooLarge.writeVarInt(1_048_577);
-        tooLarge.writeBytes(new byte[1_048_577]);
+    /**
+     * Checks that the payload codec reads a length that is negative, above the cap, above the bytes left or malformed
+     * as an empty frame, without an exception and without an allocation of the declared length, and skips the rest of
+     * the buffer. An empty frame is a bad frame.
+     */
+    @Test
+    void payloadWithABadLengthIsEmpty() {
+        var negative = new FriendlyByteBuf(Unpooled.buffer());
+        negative.writeVarInt(-5);
+        negative.writeBytes(new byte[10]);
+        var aboveTheCap = new FriendlyByteBuf(Unpooled.buffer());
+        aboveTheCap.writeVarInt(1_048_577);
+        aboveTheCap.writeBytes(new byte[1_048_577]);
+        var aboveTheBytesLeft = new FriendlyByteBuf(Unpooled.buffer());
+        aboveTheBytesLeft.writeVarInt(1_000_000);
+        aboveTheBytesLeft.writeBytes(new byte[3]);
+        var malformed = new FriendlyByteBuf(Unpooled.wrappedBuffer(new byte[] {(byte) 0x80, (byte) 0x80}));
+        var threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+        for (var buffer : List.of(negative, aboveTheCap, aboveTheBytesLeft, malformed)) {
+            var before = threads.getCurrentThreadAllocatedBytes();
+            var frame = AtlantisFrame.STREAM_CODEC.decode(buffer);
+            var allocated = threads.getCurrentThreadAllocatedBytes() - before;
 
-        assertThatThrownBy(() -> AtlantisFrame.STREAM_CODEC.decode(tooLarge)).isInstanceOf(RuntimeException.class);
+            assertThat(allocated).isLessThan(65_536);
+            assertThat(frame.data()).isEmpty();
+            assertThat(buffer.isReadable()).isFalse();
+            assertThatThrownBy(() -> FrameReader.read(frame.data(), ACCESS, new PartAssembler(PacketFlow.SERVERBOUND)))
+                .isInstanceOf(BadFrameException.class);
+        }
     }
 
     /**

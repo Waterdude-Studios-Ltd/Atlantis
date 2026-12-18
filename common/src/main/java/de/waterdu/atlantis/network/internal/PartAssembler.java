@@ -9,9 +9,10 @@ import java.util.function.LongSupplier;
 
 /**
  * Joins the {@link FrameKind#PART} frames that one side of a connection gets in one direction. It holds one partial
- * message per sequence ID, at most {@link #MAX_PENDING} at once, so a peer that starts many messages and never ends
- * them holds at most {@link #MAX_PENDING} times the message cap. It drops a message whose parts do not all come within
- * {@link #TIMEOUT_MILLIS}. Parts that pass a cap or do not agree with each other are bad; the message they belong to is
+ * message per sequence ID, at most {@link #MAX_PENDING} at once. All the part bytes that it holds together are at most
+ * the message cap of the direction, so a peer that starts messages and never ends them holds at most one message cap.
+ * A message whose parts do not all come within {@link #TIMEOUT_MILLIS} is dropped when the next part comes or when
+ * {@link #expire()} runs. Parts that pass a cap or do not agree with each other are bad; the message they belong to is
  * dropped.
  */
 public final class PartAssembler {
@@ -29,6 +30,7 @@ public final class PartAssembler {
     private final PacketFlow flow;
     private final LongSupplier clock;
     private final Map<Integer, Pending> pending = new LinkedHashMap<>();
+    private long held;
 
     /**
      * Creates an assembler that uses the system clock.
@@ -73,8 +75,9 @@ public final class PartAssembler {
      *
      * @param part the part
      * @return the whole body of the message when this part completes it, or {@code null} while parts are missing
-     * @throws BadFrameException if the part passes a cap, does not agree with the earlier parts of its message, or
-     *     starts a message when {@link #MAX_PENDING} messages wait
+     * @throws BadFrameException if the part passes a cap, does not agree with the earlier parts of its message,
+     *     starts a message when {@link #MAX_PENDING} messages wait, or makes the bytes that the assembler holds pass the
+     *     message cap
      */
     synchronized byte @Nullable [] accept(Part part) {
         dropStale();
@@ -90,19 +93,35 @@ public final class PartAssembler {
             this.pending.put(part.sequence(), message);
         }
 
+        var budget = AtlantisFrame.maxMessageSize(this.flow);
+        if (this.held + part.chunk().length > budget) {
+            throw bad(part, "makes the held part bytes pass the budget of " + budget);
+        }
+
         byte @Nullable [] body;
         try {
             body = message.add(part);
         } catch (BadFrameException e) {
-            this.pending.remove(part.sequence());
+            drop(part.sequence());
             throw e;
         }
 
+        this.held += part.chunk().length;
         if (body != null) {
-            this.pending.remove(part.sequence());
+            drop(part.sequence());
         }
 
         return body;
+    }
+
+    /**
+     * Drops the messages that waited longer than {@link #TIMEOUT_MILLIS}. Call it from time to time, for example from
+     * a tick, so that a peer that stops sending parts does not keep them.
+     *
+     * @return the number of messages that it dropped
+     */
+    public synchronized int expire() {
+        return dropStale();
     }
 
     /**
@@ -110,6 +129,13 @@ public final class PartAssembler {
      */
     synchronized int pending() {
         return this.pending.size();
+    }
+
+    /**
+     * @return the number of part bytes that the assembler holds
+     */
+    synchronized long held() {
+        return this.held;
     }
 
     /**
@@ -140,10 +166,35 @@ public final class PartAssembler {
 
     /**
      * Drops the messages that waited longer than {@link #TIMEOUT_MILLIS}.
+     *
+     * @return the number of messages that it dropped
      */
-    private void dropStale() {
+    private int dropStale() {
         var now = this.clock.getAsLong();
-        this.pending.values().removeIf(message -> now - message.started >= TIMEOUT_MILLIS);
+        var dropped = 0;
+        var iterator = this.pending.values().iterator();
+        while (iterator.hasNext()) {
+            var message = iterator.next();
+            if (now - message.started >= TIMEOUT_MILLIS) {
+                this.held -= message.size;
+                iterator.remove();
+                dropped++;
+            }
+        }
+
+        return dropped;
+    }
+
+    /**
+     * Drops a message and its bytes.
+     *
+     * @param sequence the sequence ID of the message
+     */
+    private void drop(int sequence) {
+        var message = this.pending.remove(sequence);
+        if (message != null) {
+            this.held -= message.size;
+        }
     }
 
     /**
@@ -154,7 +205,7 @@ public final class PartAssembler {
      * @return the exception
      */
     private BadFrameException bad(Part part, String problem) {
-        this.pending.remove(part.sequence());
+        drop(part.sequence());
         return new BadFrameException("Message " + part.sequence() + " " + problem);
     }
 
@@ -204,6 +255,7 @@ public final class PartAssembler {
          * @param part the part, whose header is checked against the caps
          * @return the whole body when this part completes it, or {@code null} while parts are missing
          * @throws BadFrameException if the part does not agree with the earlier parts, or the body passes its length
+         *     or does not fill it; the message is then not changed
          */
         byte @Nullable [] add(Part part) {
             if (part.kind() != this.kind || part.count() != this.chunks.length || part.length() != this.length) {
@@ -218,18 +270,15 @@ public final class PartAssembler {
                 throw new BadFrameException("Message " + part.sequence() + " has more than its length of " + this.length + " bytes");
             }
 
+            var size = this.size + part.chunk().length;
+            if (this.received + 1 == this.chunks.length && size != this.length) {
+                throw new BadFrameException("Message " + part.sequence() + " has " + size + " of its " + this.length + " bytes");
+            }
+
             this.chunks[part.index()] = part.chunk();
-            this.size += part.chunk().length;
+            this.size = size;
             this.received++;
-            if (this.received < this.chunks.length) {
-                return null;
-            }
-
-            if (this.size != this.length) {
-                throw new BadFrameException("Message " + part.sequence() + " has " + this.size + " of its " + this.length + " bytes");
-            }
-
-            return join();
+            return this.received < this.chunks.length ? null : join();
         }
 
         /**

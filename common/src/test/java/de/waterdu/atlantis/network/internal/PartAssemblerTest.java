@@ -142,6 +142,68 @@ class PartAssemblerTest {
     }
 
     /**
+     * Checks that nearly complete messages cannot hold more part bytes than the serverbound message cap together:
+     * the part that would pass it is bad and drops its message, and finished or dropped messages free their bytes.
+     */
+    @Test
+    void heldBytesStayInTheBudget() {
+        var parts = new PartAssembler(PacketFlow.SERVERBOUND);
+        var chunk = AtlantisFrame.MAX_SERVERBOUND_FRAME_SIZE - FrameWriter.MAX_PART_HEADER_SIZE;
+        var count = PartAssembler.maxParts(PacketFlow.SERVERBOUND);
+        for (var index = 0; index < count - 1; index++) {
+            assertThat(FrameReader.read(part(0, FrameKind.MESSAGE, index, count, 1_048_576, chunk), ACCESS, parts)).isNull();
+        }
+
+        var budget = AtlantisFrame.MAX_SERVERBOUND_MESSAGE_SIZE;
+        var left = budget - (count - 1) * chunk;
+
+        assertThat(parts.held()).isEqualTo((long) (count - 1) * chunk);
+        assertThatThrownBy(() -> FrameReader.read(part(1, FrameKind.MESSAGE, 0, count, 1_048_576, chunk), ACCESS, parts))
+            .isInstanceOf(BadFrameException.class);
+        assertThat(parts.pending()).isEqualTo(1);
+        assertThat(FrameReader.read(part(2, FrameKind.MESSAGE, 0, 2, 2 * left, left), ACCESS, parts)).isNull();
+        assertThat(parts.held()).isEqualTo(budget);
+        assertThatThrownBy(() -> FrameReader.read(part(3, FrameKind.MESSAGE, 0, 2, 20, 1), ACCESS, parts))
+            .isInstanceOf(BadFrameException.class);
+        assertThatThrownBy(() -> FrameReader.read(part(2, FrameKind.MESSAGE, 1, 2, 2 * left, left), ACCESS, parts))
+            .isInstanceOf(BadFrameException.class);
+        assertThat(parts.pending()).isEqualTo(1);
+        assertThat(parts.held()).isEqualTo((long) (count - 1) * chunk);
+        assertThat(FrameReader.read(part(0, FrameKind.MESSAGE, count - 1, count, 1_048_576, left), ACCESS, parts)).isNotNull();
+        assertThat(parts.pending()).isZero();
+        assertThat(parts.held()).isZero();
+    }
+
+    /**
+     * Checks that {@link PartAssembler#expire()} drops a stale message and frees its bytes without a new part, and
+     * keeps a message that is not stale.
+     */
+    @Test
+    void expireDropsStaleMessages() {
+        var clock = new AtomicLong();
+        var parts = new PartAssembler(PacketFlow.SERVERBOUND, clock::get);
+
+        assertThat(FrameReader.read(part(1, FrameKind.MESSAGE, 0, 2, 20, 10), ACCESS, parts)).isNull();
+        clock.addAndGet(10_000);
+        assertThat(FrameReader.read(part(2, FrameKind.MESSAGE, 0, 2, 20, 10), ACCESS, parts)).isNull();
+        clock.addAndGet(19_999);
+
+        assertThat(parts.expire()).isZero();
+
+        clock.addAndGet(1);
+
+        assertThat(parts.expire()).isEqualTo(1);
+        assertThat(parts.pending()).isEqualTo(1);
+        assertThat(parts.held()).isEqualTo(10);
+
+        clock.addAndGet(10_000);
+
+        assertThat(parts.expire()).isEqualTo(1);
+        assertThat(parts.pending()).isZero();
+        assertThat(parts.held()).isZero();
+    }
+
+    /**
      * Checks that each split message gets its own sequence ID.
      */
     @Test
@@ -167,6 +229,7 @@ class PartAssemblerTest {
 
         assertThatThrownBy(() -> FrameReader.read(frames[frames.length - 1], ACCESS, parts)).isInstanceOf(BadFrameException.class);
         assertThat(parts.pending()).isZero();
+        assertThat(parts.held()).isZero();
     }
 
     /**

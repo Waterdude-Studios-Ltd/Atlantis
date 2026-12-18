@@ -1,8 +1,9 @@
 package de.waterdu.atlantis.network.internal;
 
 import de.waterdu.atlantis.Atlantis;
+import io.netty.handler.codec.EncoderException;
 import net.minecraft.network.FriendlyByteBuf;
-import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.network.VarInt;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -48,12 +49,15 @@ public record AtlantisFrame(byte[] data) implements CustomPacketPayload {
     public static final Type<AtlantisFrame> TYPE = new Type<>(ID);
 
     /**
-     * The codec of the payload. It refuses a frame larger than {@link #MAX_CLIENTBOUND_FRAME_SIZE}; {@link FrameReader}
-     * applies the smaller serverbound cap.
+     * The codec of the payload: a VarInt length, then the bytes, as {@code ByteBufCodecs.byteArray} writes them. The
+     * decode never throws and never allocates more than the buffer holds: a length that is not valid, that is larger
+     * than {@link #MAX_CLIENTBOUND_FRAME_SIZE} or that is larger than the bytes left skips the rest of the buffer and
+     * gives an empty frame, which {@link FrameReader} counts as a bad frame. Thus the loader does not disconnect the
+     * peer for it. {@link FrameReader} applies the smaller serverbound cap.
      */
-    public static final StreamCodec<FriendlyByteBuf, AtlantisFrame> STREAM_CODEC = ByteBufCodecs.byteArray(MAX_CLIENTBOUND_FRAME_SIZE)
-        .map(AtlantisFrame::new, AtlantisFrame::data)
-        .cast();
+    public static final StreamCodec<FriendlyByteBuf, AtlantisFrame> STREAM_CODEC = StreamCodec.of(AtlantisFrame::write, AtlantisFrame::read);
+
+    private static final byte[] EMPTY = new byte[0];
 
     /**
      * @return {@link #TYPE}
@@ -61,6 +65,52 @@ public record AtlantisFrame(byte[] data) implements CustomPacketPayload {
     @Override
     public Type<AtlantisFrame> type() {
         return TYPE;
+    }
+
+    /**
+     * Writes a frame.
+     *
+     * @param buffer the buffer to write to
+     * @param frame the frame
+     * @throws EncoderException if the frame is larger than {@link #MAX_CLIENTBOUND_FRAME_SIZE}
+     */
+    private static void write(FriendlyByteBuf buffer, AtlantisFrame frame) {
+        if (frame.data.length > MAX_CLIENTBOUND_FRAME_SIZE) {
+            throw new EncoderException("A frame of " + frame.data.length + " bytes is larger than " + MAX_CLIENTBOUND_FRAME_SIZE);
+        }
+
+        VarInt.write(buffer, frame.data.length);
+        buffer.writeBytes(frame.data);
+    }
+
+    /**
+     * Reads a frame. It checks the length against the cap and the bytes left before it allocates.
+     *
+     * @param buffer the buffer to read from
+     * @return the frame, or an empty frame if the length is not valid
+     */
+    private static AtlantisFrame read(FriendlyByteBuf buffer) {
+        var length = readLength(buffer);
+        if (length < 0 || length > MAX_CLIENTBOUND_FRAME_SIZE || length > buffer.readableBytes()) {
+            buffer.skipBytes(buffer.readableBytes());
+            return new AtlantisFrame(EMPTY);
+        }
+
+        var data = new byte[length];
+        buffer.readBytes(data);
+        return new AtlantisFrame(data);
+    }
+
+    /**
+     * @param buffer the buffer to read from
+     * @return the length of the frame, or {@code -1} if the VarInt is malformed or ends early
+     */
+    private static int readLength(FriendlyByteBuf buffer) {
+        try {
+            return VarInt.read(buffer);
+        } catch (RuntimeException e) {
+            return -1;
+        }
     }
 
     /**

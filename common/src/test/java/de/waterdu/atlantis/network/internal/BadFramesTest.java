@@ -2,7 +2,8 @@ package de.waterdu.atlantis.network.internal;
 
 import org.junit.jupiter.api.Test;
 
-import java.util.UUID;
+import java.lang.reflect.Modifier;
+import java.util.Arrays;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -27,16 +28,15 @@ class BadFramesTest {
     @Test
     void badFramesLimit() {
         var badFrames = new BadFrames();
-        var player = UUID.randomUUID();
         for (var i = 0; i < 15; i++) {
-            assertThat(badFrames.record(player, 1_000 + i * 1_000L)).as("bad frame %d", i + 1).isFalse();
+            assertThat(badFrames.record(1_000 + i * 1_000L)).as("bad frame %d", i + 1).isFalse();
         }
 
-        assertThat(badFrames.record(player, 16_000)).isTrue();
+        assertThat(badFrames.record(16_000)).isTrue();
 
-        var spread = UUID.randomUUID();
+        var spread = new BadFrames();
         for (var i = 0; i < 16; i++) {
-            assertThat(badFrames.record(spread, i * 61_000L / 15)).as("bad frame %d", i + 1).isFalse();
+            assertThat(spread.record(i * 61_000L / 15)).as("bad frame %d", i + 1).isFalse();
         }
     }
 
@@ -46,63 +46,72 @@ class BadFramesTest {
     @Test
     void windowEndsAtSixtySeconds() {
         var badFrames = new BadFrames();
-        var player = UUID.randomUUID();
-        badFrames.record(player, 0);
+        badFrames.record(0);
         for (var i = 0; i < 14; i++) {
-            badFrames.record(player, 30_000);
+            badFrames.record(30_000);
         }
 
-        assertThat(badFrames.record(player, 60_000)).isFalse();
-        assertThat(badFrames.record(player, 60_000)).isTrue();
+        assertThat(badFrames.record(60_000)).isFalse();
+        assertThat(badFrames.record(60_000)).isTrue();
     }
 
     /**
-     * Checks that each player has a count of their own.
+     * Checks that the times out of the window are dropped at the next record, so an old burst holds nothing.
      */
     @Test
-    void playersAreSeparate() {
+    void expiredTimesAreDropped() {
         var badFrames = new BadFrames();
-        var first = UUID.randomUUID();
-        var second = UUID.randomUUID();
         for (var i = 0; i < 15; i++) {
-            badFrames.record(first, i);
-            badFrames.record(second, i);
+            badFrames.record(i);
         }
 
-        assertThat(badFrames.record(first, 20)).isTrue();
-        assertThat(badFrames.tracked()).isEqualTo(2);
+        assertThat(badFrames.record(100_000)).isFalse();
+        assertThat(badFrames.count()).isEqualTo(1);
     }
 
     /**
-     * Checks that a player who is forgotten starts again from zero, and is not kept.
+     * Checks that each counter counts on its own.
      */
     @Test
-    void forgetDropsThePlayer() {
-        var badFrames = new BadFrames();
-        var player = UUID.randomUUID();
+    void countersAreSeparate() {
+        var first = new BadFrames();
+        var second = new BadFrames();
         for (var i = 0; i < 15; i++) {
-            badFrames.record(player, i);
+            first.record(i);
         }
 
-        badFrames.forget(player);
-
-        assertThat(badFrames.tracked()).isZero();
-        assertThat(badFrames.record(player, 20)).isFalse();
+        assertThat(second.record(20)).isFalse();
+        assertThat(first.record(20)).isTrue();
     }
 
     /**
-     * Checks that the count stays at the limit while bad frames keep coming, so that no player holds more than
+     * Checks that the counter keeps no state outside its instance, so nothing keeps a player after their connection
+     * goes: the only static fields are the constants.
+     */
+    @Test
+    void keepsNoGlobalState() {
+        var statics = Arrays.stream(BadFrames.class.getDeclaredFields())
+            .filter(field -> Modifier.isStatic(field.getModifiers()))
+            .toList();
+
+        assertThat(statics).allSatisfy(field -> {
+            assertThat(Modifier.isFinal(field.getModifiers())).isTrue();
+            assertThat(field.getType().isPrimitive()).isTrue();
+        });
+    }
+
+    /**
+     * Checks that the count stays at the limit while bad frames keep coming, so that a counter holds at most
      * {@link BadFrames#LIMIT} times.
      */
     @Test
     void countStaysAtTheLimit() {
         var badFrames = new BadFrames();
-        var player = UUID.randomUUID();
         for (var i = 0; i < 1_000; i++) {
-            badFrames.record(player, i);
+            badFrames.record(i);
         }
 
-        assertThat(badFrames.record(player, 1_000)).isTrue();
-        assertThat(badFrames.count(player)).isEqualTo(BadFrames.LIMIT);
+        assertThat(badFrames.record(1_000)).isTrue();
+        assertThat(badFrames.count()).isEqualTo(BadFrames.LIMIT);
     }
 }
