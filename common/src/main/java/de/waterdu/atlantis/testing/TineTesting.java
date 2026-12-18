@@ -326,7 +326,7 @@ public final class TineTesting {
     /**
      * Registers config classes of a Tine in memory, each with a new instance from its public constructor without
      * parameters, and makes the configs of their mods ready. Then the accessors of the Tine work as on a server:
-     * {@code CONFIG.get(Settings.class)} gives the instance, {@code CONFIG.format(Messages.class, key)} gives the
+     * {@code CONFIG.get(Settings.class)} gives the instance, {@code CONFIG.format(Lang.class, key)} gives the
      * text of the i18n class (Atlantis maps its fields to messages, as at server start), and
      * {@code CONFIG.all(Gym.class)}, {@code CONFIG.loadedData(Player.class, uuid)} give the instances that the test
      * puts with {@link #put(Configuration)} and {@link #playerData(PlayerReference, PlayerData)}. No file is read or
@@ -336,7 +336,7 @@ public final class TineTesting {
      * <pre>{@code
      * @BeforeEach
      * void configs() {
-     *     TineTesting.configs(Settings.class, Menus.class, Messages.class, Gym.class, Player.class);
+     *     TineTesting.configs(Settings.class, Menus.class, Lang.class, Gym.class, Player.class);
      * }
      *
      * @AfterEach
@@ -372,7 +372,7 @@ public final class TineTesting {
      *
      * <pre>{@code
      * var gym = TineTesting.put(new Gym());
-     * TineTesting.put(new Messages()).gymsTitle = "<blue>Gyms";
+     * TineTesting.put(new Lang()).gymsTitle = "<blue>Gyms";
      * }</pre>
      *
      * Change the fields of an i18n instance before the put, or put it again after a change.
@@ -470,7 +470,7 @@ public final class TineTesting {
      * article and its plural. A test can check that each text has the names that its calls fill:
      *
      * <pre>{@code
-     * assertThat(TineTesting.placeholders(Messages.class).get("viewTeamTitle")).containsExactly("player", "venue");
+     * assertThat(TineTesting.placeholders(Lang.class).get("viewTeamTitle")).containsExactly("player", "venue");
      * }</pre>
      *
      * @param langClass the i18n class, with a public constructor without parameters
@@ -491,7 +491,7 @@ public final class TineTesting {
      * as {@code %x%}, is not old. A Tine test checks that there are none:
      *
      * <pre>{@code
-     * assertThat(TineTesting.oldPlaceholders(Messages.class)).isEmpty();
+     * assertThat(TineTesting.oldPlaceholders(Lang.class)).isEmpty();
      * }</pre>
      *
      * @param langClass the i18n class, with a public constructor without parameters
@@ -523,7 +523,7 @@ public final class TineTesting {
      * checks that there are none:
      *
      * <pre>{@code
-     * assertThat(TineTesting.legacyCodes(Messages.class)).isEmpty();
+     * assertThat(TineTesting.legacyCodes(Lang.class)).isEmpty();
      * }</pre>
      *
      * @param clazz the lang or config class, with a public constructor without parameters. Its {@link String} and

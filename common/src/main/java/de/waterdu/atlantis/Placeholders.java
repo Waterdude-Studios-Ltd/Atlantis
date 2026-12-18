@@ -4,7 +4,7 @@ import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.text.Placeholder;
 
 /**
- * The placeholders of the texts of {@link Messages}. Each name is declared once here.
+ * The placeholders of the texts of {@link Strings}. Each name is declared once here.
  */
 public final class Placeholders {
 

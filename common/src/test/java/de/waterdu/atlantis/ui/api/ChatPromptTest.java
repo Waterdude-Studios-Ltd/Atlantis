@@ -1,9 +1,10 @@
 package de.waterdu.atlantis.ui.api;
 
-import de.waterdu.atlantis.Messages;
+import de.waterdu.atlantis.Atlantis;
+import de.waterdu.atlantis.file.Message;
 import de.waterdu.atlantis.file.datatypes.PlayerData;
-import de.waterdu.atlantis.mod.Mods;
-import de.waterdu.atlantis.testing.TineTesting;
+import de.waterdu.atlantis.lang.AtlantisLangTesting;
+import de.waterdu.atlantis.lang.LangRegistry;
 import de.waterdu.atlantis.util.text.Tags;
 import de.waterdu.atlantis.util.text.TextUtils;
 import org.junit.jupiter.api.AfterEach;
@@ -21,6 +22,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class ChatPromptTest {
 
+    private static final String PREFIX = "<black>[<gradient:#3079ff:#1abedc>Atlantis</gradient>]<gray> ";
+    private static final String WARNING = "<black>[<gradient:#3079ff:#1abedc>Atlantis</gradient>]<red> ";
     private static final ChatPrompt NUMBER = ChatPrompt.builder()
             .message("ask")
             .validator(text -> text.chars().allMatch(Character::isDigit) ? null : "not a number")
@@ -65,7 +68,7 @@ class ChatPromptTest {
         assertThat(ChatPrompt.answer(this.player, "abc")).isTrue();
         assertThat(ChatPrompt.answer(this.player, "")).isTrue();
 
-        assertThat(this.messages).containsExactly("ask", "not a number", "ask", "<red>The answer cannot be empty!", "ask");
+        assertThat(this.messages).extracting(String::valueOf).containsExactly("ask", "not a number", "ask", WARNING + "The answer cannot be empty!", "ask");
         assertThat(this.answers).isEmpty();
         assertThat(ChatPrompt.isWaiting(this.player)).isTrue();
     }
@@ -80,7 +83,7 @@ class ChatPromptTest {
         assertThat(ChatPrompt.answer(this.player, "CANCEL")).isTrue();
 
         assertThat(this.ends).containsExactly(ChatPrompt.EndReason.CANCELLED);
-        assertThat(this.messages).containsExactly("ask", "<gray>Cancelled.");
+        assertThat(this.messages).extracting(String::valueOf).containsExactly("ask", PREFIX + "Cancelled.");
         assertThat(this.answers).isEmpty();
     }
 
@@ -90,11 +93,9 @@ class ChatPromptTest {
      */
     @Test
     void theDefaultMessagesComeFromTheLangFileOfAtlantis() {
-        TineTesting.configs(Messages.class);
-        var lang = new Messages();
-        lang.promptAsk = "<gray>Antworte, oder %cancel_word%:";
-        lang.promptCancelled = "<gray>Abgebrochen.";
-        TineTesting.put(lang);
+        AtlantisLangTesting.load();
+        LangRegistry.set(Atlantis.ID, "prompt.ask", Message.of("Antworte, oder %cancel_word%:"));
+        LangRegistry.set(Atlantis.ID, "prompt.cancelled", Message.of("Abgebrochen."));
 
         try {
             var prompt = ChatPrompt.builder().cancelWord("stopp").build();
@@ -104,11 +105,10 @@ class ChatPromptTest {
             this.ask(silent);
             ChatPrompt.answer(this.player, "cancel");
 
-            assertThat(this.messages).extracting(TextUtils::plain).containsExactly("Antworte, oder stopp:", "Abgebrochen.", "ask");
+            assertThat(this.messages).extracting(TextUtils::plain).containsExactly("[Atlantis] Antworte, oder stopp:", "[Atlantis] Abgebrochen.", "ask");
             assertThat(this.ends).containsExactly(ChatPrompt.EndReason.CANCELLED, ChatPrompt.EndReason.CANCELLED);
         } finally {
-            TineTesting.clearConfigs();
-            Mods.resetForTesting();
+            LangRegistry.remove(Atlantis.ID);
         }
     }
 
@@ -141,7 +141,7 @@ class ChatPromptTest {
 
         ChatPrompt.expire(System.nanoTime() + Duration.ofSeconds(11).toNanos());
         assertThat(this.ends).containsExactly(ChatPrompt.EndReason.TIMED_OUT);
-        assertThat(this.messages).containsExactly("ask", "<red>The time to answer ran out!");
+        assertThat(this.messages).extracting(String::valueOf).containsExactly("ask", WARNING + "The time to answer ran out!");
     }
 
     /**
@@ -197,7 +197,7 @@ class ChatPromptTest {
 
         assertThat(this.answers).containsExactly("Hello ", " both ends ", " ");
         assertThat(this.ends).containsExactly(ChatPrompt.EndReason.CANCELLED);
-        assertThat(this.messages).filteredOn("<red>The answer cannot be empty!"::equals).hasSize(2);
+        assertThat(this.messages).extracting(String::valueOf).filteredOn((WARNING + "The answer cannot be empty!")::equals).hasSize(2);
         assertThat(ChatPrompt.answerOf("\"Hello \"", false)).as("the default strips and keeps the quotes").isEqualTo("\"Hello \"");
         assertThat(ChatPrompt.answerOf(" a ", false)).isEqualTo("a");
     }
@@ -240,7 +240,7 @@ class ChatPromptTest {
         assertThat(ChatPrompt.isWaiting(other)).isFalse();
         assertThat(ChatPrompt.isWaiting(third)).as("a prompt of another Tine").isTrue();
         assertThat(this.ends).containsExactly(ChatPrompt.EndReason.RELOADED, ChatPrompt.EndReason.RELOADED);
-        assertThat(this.messages).containsExactly("editor", "plain", "editor", "<gray>The configs were read again, so the prompt ended.", "gone");
+        assertThat(this.messages).extracting(String::valueOf).containsExactly("editor", "plain", "editor", PREFIX + "The configs were read again, so the prompt ended.", "gone");
 
         editor.toBuilder().message("copy").build().ask(this.player, this.messages::add, "example", this.answers::add, this.ends::add);
         assertThat(ChatPrompt.endOwnedBy("example", true)).as("a copy ends on a reload too").isEqualTo(1);

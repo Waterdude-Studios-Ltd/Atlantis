@@ -3,6 +3,7 @@ package de.waterdu.atlantis.level.runtime;
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.Settings;
+import de.waterdu.atlantis.Strings;
 import de.waterdu.atlantis.level.chunk.AtlantisChunkLoader;
 import de.waterdu.atlantis.level.level.AtlantisLevel;
 import de.waterdu.atlantis.level.level.AtlantisLevelRegistry;
@@ -1624,7 +1625,7 @@ public final class RuntimeLevels {
 
         for (var player : List.copyOf(level.players())) {
             AtlantisLogger.warn("{} could not be moved out of the runtime level {}, so it is disconnected", player.getScoreboardName(), runtime.key().location());
-            player.connection.disconnect(TextUtils.asComponent(Atlantis.messages().levelRemoved));
+            player.connection.disconnect(TextUtils.asComponent(Strings.Level.Removed.format()));
         }
     }
 

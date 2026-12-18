@@ -1,6 +1,6 @@
 package de.waterdu.atlantis.ui.editor;
 
-import de.waterdu.atlantis.Atlantis;
+import de.waterdu.atlantis.Strings;
 import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.trident.TineOwnership;
 import de.waterdu.atlantis.ui.api.AtlantisUI;
@@ -255,7 +255,7 @@ public abstract class EditorPage implements Page {
 
         var gates = this.buttonGates.get(button);
         if (gates != null && !Gate.passes(player, gates)) {
-            player.send(Atlantis.messages().noPermissionToChange);
+            player.send(Strings.Editor.NoPermissionToChange.warning());
             this.refresh(player);
             return false;
         }
@@ -312,7 +312,7 @@ public abstract class EditorPage implements Page {
      */
     private void refuse(PlayerReference player, boolean tell) {
         if (tell) {
-            player.send(Atlantis.messages().noPermissionToChange);
+            player.send(Strings.Editor.NoPermissionToChange.warning());
         }
 
         AtlantisUI.open(player, EditorPage.firstAllowed(this.parent, player));

@@ -15,7 +15,7 @@ import net.minecraft.network.chat.Component;
  * <pre>{@code
  * var gym = GYM.get(context);
  * if (!gym.isOpen()) {
- *     throw CommandFailure.of(Messages.negative("gymClosed", gym.name()));
+ *     throw CommandFailure.of(Strings.Gym.Closed.warning(Placeholders.GYM.with(gym.name())));
  * }
  * }</pre>
  */

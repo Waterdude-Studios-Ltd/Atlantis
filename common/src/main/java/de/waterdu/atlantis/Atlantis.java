@@ -104,17 +104,6 @@ public class Atlantis {
     public static final AtlantisConfigProxy.Impl CONFIG = AtlantisConfigProxy.of(ID);
 
     private static final Lazy<AtlantisListeners> LISTENERS = Lazy.of(AtlantisListeners::new);
-    private static final Messages DEFAULT_MESSAGES = new Messages();
-
-    /**
-     * Gets the texts that Atlantis shows to players, from {@code config/atlantis/lang.json}. Read a text each time it
-     * is sent, so that a reload applies.
-     *
-     * @return the texts of the file, or the defaults while the file is not read, for example in a unit test
-     */
-    public static Messages messages() {
-        return Atlantis.CONFIG.orElse(Messages.class, DEFAULT_MESSAGES);
-    }
 
     /**
      * The first call creates the listeners and registers them through {@code Mods.modLoader()}.

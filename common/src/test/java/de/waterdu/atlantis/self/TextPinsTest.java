@@ -2,7 +2,11 @@ package de.waterdu.atlantis.self;
 
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import de.waterdu.atlantis.Atlantis;
-import de.waterdu.atlantis.Messages;
+import de.waterdu.atlantis.Strings;
+import de.waterdu.atlantis.file.Message;
+import de.waterdu.atlantis.lang.AtlantisLangTesting;
+import de.waterdu.atlantis.lang.LangFile;
+import de.waterdu.atlantis.lang.LangRegistry;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionCheck;
@@ -46,22 +50,25 @@ class TextPinsTest {
 
     private static final String BRACKETS = "black\"[\" #3079ff\"A\" #2d83fa\"t\" #2a8df5\"l\" #2797f0\"a\" #23a0eb\"n\" #20aae6\"t\" #1db4e1\"i\" #1abedc\"s\" black\"]\"";
     private static final String PREFIX = BRACKETS + " gray\" \"";
+    private static final String WARNING = BRACKETS + " red\" ";
     private static final Style LORE = Style.EMPTY.withColor(ChatFormatting.DARK_PURPLE).withItalic(true);
 
     /**
-     * Starts each test with the mod loader of the test kit.
+     * Starts each test with the mod loader of the test kit and the texts of Atlantis.
      */
     @BeforeEach
     void bootstrap() {
         Mods.resetForTesting();
         TineTesting.bootstrap();
+        AtlantisLangTesting.load();
     }
 
     /**
-     * Removes the mod loader of the test kit.
+     * Removes the texts of Atlantis and the mod loader of the test kit.
      */
     @AfterEach
     void reset() {
+        LangRegistry.remove(Atlantis.ID);
         Mods.resetForTesting();
     }
 
@@ -73,6 +80,20 @@ class TextPinsTest {
         var reply = AtlantisCommand.prefixed(Tags.RED + "There is no runtime level " + Tags.WHITE + "minecraft:test" + Tags.RED + "!");
 
         assertThat(ShownText.of(reply)).isEqualTo(PREFIX + " red\"There is no runtime level \" white\"minecraft:test\" red\"!\"");
+    }
+
+    /**
+     * Checks that a reply of an admin command takes the prefix from the lang file of Atlantis, and has no prefix while
+     * the lang file is not loaded.
+     */
+    @Test
+    void anAdminReplyTakesThePrefixFromTheLangFile() {
+        LangRegistry.set(Atlantis.ID, LangFile.PREFIX, Message.of("<gold>[A] "));
+        var changed = AtlantisCommand.prefixed(Tags.RED + "Fehler!");
+        LangRegistry.remove(Atlantis.ID);
+
+        assertThat(ShownText.of(changed)).isEqualTo("gold\"[A] \" red\"Fehler!\"");
+        assertThat(ShownText.of(AtlantisCommand.prefixed(Tags.RED + "Fehler!"))).isEqualTo("red\"Fehler!\"");
     }
 
     /**
@@ -153,31 +174,23 @@ class TextPinsTest {
      */
     @Test
     void theBrandingMessagesTakeTheirTextsFromTheLangFile() {
-        TineTesting.configs(Messages.class);
-        var messages = new Messages();
-        messages.waterJoinedWithMods = "<aqua>Water ist da: %mods%";
-        messages.poweredBy = "<aqua>Mit Atlantis.";
-        messages.modName = "<green>%mod%";
-        messages.listLastSeparator = " und ";
-        TineTesting.put(messages);
+        LangRegistry.set(Atlantis.ID, "credits.water_joined_with_mods", Message.of("<aqua>Water ist da: %mods%"));
+        LangRegistry.set(Atlantis.ID, "credits.powered_by", Message.of("<aqua>Mit Atlantis."));
+        LangRegistry.set(Atlantis.ID, "format.mod_name", Message.of("<green>%mod%"));
+        LangRegistry.set(Atlantis.ID, "format.list_last_separator", Message.of(" und "));
 
-        try {
-            assertThat(TextUtils.plain(AtlantisCommand.waterJoinedMessage(List.of("Pixelmon", "AquaGyms")))).isEqualTo("[Atlantis] Water ist da: Pixelmon und AquaGyms");
-            assertThat(ShownText.of(AtlantisCommand.aboutMessage(List.of()))).isEqualTo(PREFIX + " aqua\"Mit Atlantis.\"");
-        } finally {
-            TineTesting.clearConfigs();
-        }
+        assertThat(TextUtils.plain(AtlantisCommand.waterJoinedMessage(List.of("Pixelmon", "AquaGyms")))).isEqualTo("[Atlantis] Water ist da: Pixelmon und AquaGyms");
+        assertThat(ShownText.of(AtlantisCommand.aboutMessage(List.of()))).isEqualTo(PREFIX + " aqua\"Mit Atlantis.\"");
     }
 
     /**
-     * Pins the texts that players see in chat: the error after a failed page task and the wait before a level.
+     * Pins the texts that players see in chat: the error after a failed page task and the wait before a level. Both
+     * have the warning prefix.
      */
     @Test
     void theChatTextsOfPlayersKeepTheirColors() {
-        var wait = AtlantisCommand.prefixed(Atlantis.messages().waitToEnterLevel);
-
-        assertThat(ShownText.of(TextUtils.asComponent(Atlantis.messages().error))).isEqualTo("red\"An error occurred in Atlantis!\"");
-        assertThat(ShownText.of(wait)).isEqualTo(PREFIX + " red\"Please wait a moment before you enter this level!\"");
+        assertThat(ShownText.of(TextUtils.asComponent(Strings.General.Error.warning()))).isEqualTo(WARNING + "An error occurred in Atlantis!\"");
+        assertThat(ShownText.of(TextUtils.asComponent(Strings.Level.WaitToEnter.warning()))).isEqualTo(WARNING + "Please wait a moment before you enter this level!\"");
     }
 
     /**
@@ -217,7 +230,7 @@ class TextPinsTest {
         assertThat(TextPinsTest.name(group.display(player))).isEqualTo("white\"Group 1, page 1\"");
         assertThat(TextPinsTest.name(sprite.display(player))).isEqualTo("yellow\"Sprite Test\"");
         assertThat(TextPinsTest.lore(confirmed.display(player))).containsExactly("dark_gray\"Click twice to confirm\"");
-        assertThat(ShownText.of(TextUtils.asComponent(Atlantis.messages().clickAgainToConfirm))).isEqualTo("red\"Click again to confirm\"");
+        assertThat(ShownText.of(TextUtils.asComponent(Strings.Button.ClickAgainToConfirm.format()))).isEqualTo("red\"Click again to confirm\"");
         assertThat(TextPinsTest.lore(shift.display(player))).containsExactly("dark_gray\"Shift click to confirm\"");
         assertThat(TextPinsTest.name(EditorButtons.previousPage(0).build().display(player))).isEqualTo("blue\"Previous Page\"");
         assertThat(TextPinsTest.name(EditorButtons.nextPage(0).build().display(player))).isEqualTo("blue\"Next Page\"");
@@ -225,19 +238,20 @@ class TextPinsTest {
     }
 
     /**
-     * Pins the default replies of a {@link TineCommand} and of a chat prompt.
+     * Pins the default replies of a {@link TineCommand} and of a chat prompt. The errors have the warning prefix, and
+     * the question of the prompt has the prefix.
      */
     @Test
     void theDefaultRepliesKeepTheirColors() {
         var command = new PinnedCommand();
 
-        assertThat(ShownText.of(TextUtils.asComponent(command.notPlayerMessage()))).isEqualTo("red\"Only players can use this command!\"");
-        assertThat(ShownText.of(TextUtils.asComponent(command.failedMessage()))).isEqualTo("red\"The command failed. See the log!\"");
+        assertThat(ShownText.of(TextUtils.asComponent(command.notPlayerMessage()))).isEqualTo(WARNING + "Only players can use this command!\"");
+        assertThat(ShownText.of(TextUtils.asComponent(command.failedMessage()))).isEqualTo(WARNING + "The command failed. See the log!\"");
         assertThat(ShownText.of(TextUtils.asComponent(command.helpHeader("example")))).isEqualTo("gray\"Commands of \" white\"/example\" gray\":\"");
         assertThat(ShownText.of(TextUtils.asComponent(command.helpLine("example", "reload", null)))).isEqualTo("white\"/example reload\"");
         assertThat(ShownText.of(TextUtils.asComponent(command.helpLine("example", "reload", "Read the files again")))).isEqualTo("white\"/example reload \" gray\"- Read the files again\"");
         assertThat(command.aboutMessages()).extracting(message -> ShownText.of(TextUtils.asComponent(message))).containsExactly("white\"atlantis_pins \" gray\"version \" white\"unknown\" gray\".\"");
-        assertThat(ShownText.of(TextUtils.asComponent(ChatPrompt.builder().build().message()))).isEqualTo("gray\"Type your answer in chat, or \" white\"cancel\" gray\":\"");
+        assertThat(ShownText.of(TextUtils.asComponent(ChatPrompt.builder().build().message()))).isEqualTo(BRACKETS + " gray\" Type your answer in chat, or \" white\"cancel\" gray\":\"");
     }
 
     /**
@@ -246,42 +260,35 @@ class TextPinsTest {
      */
     @Test
     void theDefaultTextsComeFromTheLangFile() {
-        TineTesting.configs(Messages.class);
-        var lang = new Messages();
-        lang.clickTwiceToConfirm = "<gray>Zweimal klicken";
-        lang.shiftClickToConfirm = "<gray>Mit Umschalt klicken";
-        lang.previousPage = "<blue>Zurück";
-        lang.nextPage = "<blue>Weiter";
-        lang.goBack = "<blue>Zurückgehen";
-        lang.notAPlayer = "<red>Nur Spieler!";
-        lang.commandFailed = "<red>Fehler!";
-        lang.helpHeader = "<gray>Befehle von %command%:";
-        lang.helpLineWithDescription = "%command% %usage%: %description%";
-        lang.aboutVersion = "%mod% %version%";
-        lang.unknownVersion = "?";
-        TineTesting.put(lang);
+        LangRegistry.set(Atlantis.ID, "button.click_twice_to_confirm", Message.of("<gray>Zweimal klicken"));
+        LangRegistry.set(Atlantis.ID, "button.shift_click_to_confirm", Message.of("<gray>Mit Umschalt klicken"));
+        LangRegistry.set(Atlantis.ID, "button.previous_page", Message.of("<blue>Zurück"));
+        LangRegistry.set(Atlantis.ID, "button.next_page", Message.of("<blue>Weiter"));
+        LangRegistry.set(Atlantis.ID, "button.go_back", Message.of("<blue>Zurückgehen"));
+        LangRegistry.set(Atlantis.ID, "command.not_a_player", Message.of("Nur Spieler!"));
+        LangRegistry.set(Atlantis.ID, "command.failed", Message.of("Fehler!"));
+        LangRegistry.set(Atlantis.ID, "command.help_header", Message.of("<gray>Befehle von %command%:"));
+        LangRegistry.set(Atlantis.ID, "command.help_line_with_description", Message.of("%command% %usage%: %description%"));
+        LangRegistry.set(Atlantis.ID, "command.about_version", Message.of("%mod% %version%"));
+        LangRegistry.set(Atlantis.ID, "format.unknown_version", Message.of("?"));
 
-        try {
-            var player = TineTesting.player();
-            var command = new PinnedCommand();
-            var confirmed = ConfirmedButtons.confirmed(Button.builder().item(Items.BARRIER).name("Delete"), click -> {}).build();
-            var shift = ConfirmedButtons.shiftConfirmed(Button.builder().item(Items.BARRIER).name("Delete"), click -> {}).build();
-            var own = ConfirmedButtons.confirmed(Button.builder().item(Items.BARRIER).name("Delete"), "<gray>Own", "Again", click -> {}).build();
+        var player = TineTesting.player();
+        var command = new PinnedCommand();
+        var confirmed = ConfirmedButtons.confirmed(Button.builder().item(Items.BARRIER).name("Delete"), click -> {}).build();
+        var shift = ConfirmedButtons.shiftConfirmed(Button.builder().item(Items.BARRIER).name("Delete"), click -> {}).build();
+        var own = ConfirmedButtons.confirmed(Button.builder().item(Items.BARRIER).name("Delete"), "<gray>Own", "Again", click -> {}).build();
 
-            assertThat(TextPinsTest.lore(confirmed.display(player))).containsExactly("gray\"Zweimal klicken\"");
-            assertThat(TextPinsTest.lore(shift.display(player))).containsExactly("gray\"Mit Umschalt klicken\"");
-            assertThat(TextPinsTest.lore(own.display(player))).containsExactly("gray\"Own\"");
-            assertThat(EditorButtons.previousPage(0).build().name().get()).isEqualTo("<blue>Zurück");
-            assertThat(EditorButtons.nextPage(0).build().name().get()).isEqualTo("<blue>Weiter");
-            assertThat(EditorButtons.back(null, 0).name().get()).isEqualTo("<blue>Zurückgehen");
-            assertThat(TextUtils.plain(command.notPlayerMessage())).isEqualTo("Nur Spieler!");
-            assertThat(TextUtils.plain(command.failedMessage())).isEqualTo("Fehler!");
-            assertThat(TextUtils.plain(command.helpHeader("example"))).isEqualTo("Befehle von /example:");
-            assertThat(TextUtils.plain(command.helpLine("example", "reload", "Read again"))).isEqualTo("/example reload: Read again");
-            assertThat(command.aboutMessages()).extracting(TextUtils::plain).containsExactly("atlantis_pins ?");
-        } finally {
-            TineTesting.clearConfigs();
-        }
+        assertThat(TextPinsTest.lore(confirmed.display(player))).containsExactly("gray\"Zweimal klicken\"");
+        assertThat(TextPinsTest.lore(shift.display(player))).containsExactly("gray\"Mit Umschalt klicken\"");
+        assertThat(TextPinsTest.lore(own.display(player))).containsExactly("gray\"Own\"");
+        assertThat(EditorButtons.previousPage(0).build().name().get()).isEqualTo("<blue>Zurück");
+        assertThat(EditorButtons.nextPage(0).build().name().get()).isEqualTo("<blue>Weiter");
+        assertThat(EditorButtons.back(null, 0).name().get()).isEqualTo("<blue>Zurückgehen");
+        assertThat(TextUtils.plain(command.notPlayerMessage())).isEqualTo("[Atlantis] Nur Spieler!");
+        assertThat(TextUtils.plain(command.failedMessage())).isEqualTo("[Atlantis] Fehler!");
+        assertThat(TextUtils.plain(command.helpHeader("example"))).isEqualTo("Befehle von /example:");
+        assertThat(TextUtils.plain(command.helpLine("example", "reload", "Read again"))).isEqualTo("/example reload: Read again");
+        assertThat(command.aboutMessages()).extracting(TextUtils::plain).containsExactly("atlantis_pins ?");
     }
 
     /**
@@ -289,7 +296,7 @@ class TextPinsTest {
      */
     @Test
     void theKickOfARemovedLevelIsPlain() {
-        var kick = TextUtils.asComponent(Atlantis.messages().levelRemoved);
+        var kick = TextUtils.asComponent(Strings.Level.Removed.format());
 
         assertThat(ShownText.of(kick)).isEqualTo("none\"The level you were in was removed. Join again to continue at the spawn.\"");
     }

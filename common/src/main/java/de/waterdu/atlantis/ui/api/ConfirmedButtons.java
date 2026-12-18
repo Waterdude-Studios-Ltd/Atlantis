@@ -1,6 +1,6 @@
 package de.waterdu.atlantis.ui.api;
 
-import de.waterdu.atlantis.Atlantis;
+import de.waterdu.atlantis.Strings;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import org.jspecify.annotations.Nullable;
 
@@ -18,8 +18,8 @@ public final class ConfirmedButtons {
     }
 
     /**
-     * Makes a button that runs its action only on a second click, with the texts {@code clickTwiceToConfirm} and
-     * {@code clickAgainToConfirm} of the lang file of Atlantis. See
+     * Makes a button that runs its action only on a second click, with the texts {@code button.click_twice_to_confirm}
+     * and {@code button.click_again_to_confirm} of the lang file of Atlantis. See
      * {@link #confirmed(Button.Builder, Object, Object, Consumer)}.
      *
      * @param builder the button, with its name, item and index
@@ -27,8 +27,7 @@ public final class ConfirmedButtons {
      * @return the button builder
      */
     public static Button.Builder confirmed(Button.Builder builder, Consumer<Click> action) {
-        var messages = Atlantis.messages();
-        return ConfirmedButtons.confirmed(builder, messages.clickTwiceToConfirm, messages.clickAgainToConfirm, action);
+        return ConfirmedButtons.confirmed(builder, Strings.Button.ClickTwiceToConfirm.format(), Strings.Button.ClickAgainToConfirm.format(), action);
     }
 
     /**
@@ -80,15 +79,16 @@ public final class ConfirmedButtons {
     }
 
     /**
-     * Makes a button that runs its action only on a shift click, with the lore line {@code shiftClickToConfirm} of the
-     * lang file of Atlantis. See {@link #shiftConfirmed(Button.Builder, Object, Consumer)}.
+     * Makes a button that runs its action only on a shift click, with the lore line
+     * {@code button.shift_click_to_confirm} of the lang file of Atlantis. See
+     * {@link #shiftConfirmed(Button.Builder, Object, Consumer)}.
      *
      * @param builder the button, with its name, item and index
      * @param action runs on the server thread after a shift click
      * @return the button builder
      */
     public static Button.Builder shiftConfirmed(Button.Builder builder, Consumer<Click> action) {
-        return ConfirmedButtons.shiftConfirmed(builder, Atlantis.messages().shiftClickToConfirm, action);
+        return ConfirmedButtons.shiftConfirmed(builder, Strings.Button.ShiftClickToConfirm.format(), action);
     }
 
     /**

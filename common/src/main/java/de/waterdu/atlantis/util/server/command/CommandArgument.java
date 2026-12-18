@@ -11,8 +11,8 @@ import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
-import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.Placeholders;
+import de.waterdu.atlantis.Strings;
 import de.waterdu.atlantis.file.AtlantisConfigProxy;
 import de.waterdu.atlantis.file.ReadFailureException;
 import de.waterdu.atlantis.file.datatypes.Configuration;
@@ -48,7 +48,7 @@ import java.util.regex.Pattern;
  *
  * <pre>{@code
  * static final CommandArgument<Gym> GYM = CommandArgument.named("gym", Gyms::all, Gym::name,
- *         input -> Messages.negative("gymDoesntExist", input));
+ *         input -> Strings.Gym.DoesntExist.warning(Placeholders.GYM.with(input)));
  *
  * root.then(TineCommand.literal("open").then(GYM.node().executes(this.run(context -> GYM.get(context).open()))));
  * }</pre>
@@ -154,8 +154,8 @@ public final class CommandArgument<T> {
      * storage: continue with {@link TineCommand#later}, which runs on the server thread. The future fails with a
      * {@link CommandFailure} if no player has the name, or the player has no data. If the stored data of the player
      * cannot be read ({@link ReadFailureException}), the future fails with a {@link CommandFailure} with the text
-     * {@code playerDataUnreadable} of Atlantis' lang file, and the command logs nothing more, because the storage
-     * logged the failure.
+     * {@code command.player_data_unreadable} of Atlantis' lang file, and the command logs nothing more, because the
+     * storage logged the failure.
      *
      * @param name the name of the argument
      * @param config the config proxy of the Tine
@@ -165,7 +165,7 @@ public final class CommandArgument<T> {
      * @return the argument
      */
     public static <D extends Configuration> CommandArgument<CompletableFuture<D>> playerData(String name, AtlantisConfigProxy.Impl config, Class<D> type, Function<String, ?> notFound) {
-        return CommandArgument.playerData(name, config, type, notFound, input -> TextUtils.format(Atlantis.messages().playerDataUnreadable, Placeholders.PLAYER.with(input)));
+        return CommandArgument.playerData(name, config, type, notFound, input -> Strings.Command.PlayerDataUnreadable.warning(Placeholders.PLAYER.with(input)));
     }
 
     /**
@@ -175,8 +175,8 @@ public final class CommandArgument<T> {
      *
      * <pre>{@code
      * static final CommandArgument<CompletableFuture<Player>> PLAYER = CommandArgument.playerData("player", CONFIG, Player.class,
-     *         input -> Messages.negative("playerDoesntExist", Placeholders.PLAYER.with(input)),
-     *         input -> Messages.negative("playerDataUnreadable", Placeholders.PLAYER.with(input)));
+     *         input -> Strings.Command.PlayerDoesntExist.warning(Placeholders.PLAYER.with(input)),
+     *         input -> Strings.Command.PlayerDataUnreadable.warning(Placeholders.PLAYER.with(input)));
      * }</pre>
      *
      * @param name the name of the argument

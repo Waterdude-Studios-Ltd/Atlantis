@@ -278,7 +278,7 @@ public final class AtlantisConfigProxy {
          *
          * <pre>{@code
          * // lang text: "%player% is not online!"
-         * CONFIG.format(Messages.class, "playerNotOnline", Placeholders.PLAYER.with(name));
+         * CONFIG.format(Lang.class, "playerNotOnline", Placeholders.PLAYER.with(name));
          * }</pre>
          *
          * @param key the Java field name in the i18n class, not the name in the file. Case does not matter.
