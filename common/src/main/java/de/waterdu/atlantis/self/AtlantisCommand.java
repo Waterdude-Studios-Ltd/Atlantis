@@ -61,8 +61,10 @@ import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
@@ -137,17 +139,23 @@ public class AtlantisCommand {
                 .executes(context -> {
                     var source = context.getSource();
                     var langFailed = !LangRegistry.reload(Atlantis.ID) && LangRegistry.isLoaded(Atlantis.ID);
-                    CompletableFuture.allOf(
-                            Atlantis.CONFIG.config(Settings.class).read(),
-                            Atlantis.CONFIG.config(Decorations.class).read()
-                    ).whenCompleteAsync((done, error) -> {
+                    var settings = Atlantis.CONFIG.config(Settings.class);
+                    var decorations = Atlantis.CONFIG.config(Decorations.class);
+                    CompletableFuture.allOf(settings.read(), decorations.read()).whenCompleteAsync((done, error) -> {
                         if (error != null) {
                             MessageUtils.send(AtlantisCommand.prefixed(Tags.RED + "Failed to reload the Atlantis configuration. See the log!"), source);
                             return;
                         }
 
                         PermissionRegistry.runProviders();
-                        MessageUtils.send(AtlantisCommand.prefixed(AtlantisCommand.reloadedMessage(langFailed)), source);
+
+                        var failed = new TreeSet<String>(settings.readFailures().keySet());
+                        failed.addAll(decorations.readFailures().keySet());
+                        if (langFailed) {
+                            failed.add(LangFile.OWNER_FILE);
+                        }
+
+                        MessageUtils.send(AtlantisCommand.prefixed(AtlantisCommand.reloadedMessage(failed)), source);
                     }, source.getServer());
                     return 0;
                 })
@@ -404,15 +412,17 @@ public class AtlantisCommand {
     /**
      * Gives the reply of {@code /atlantis reload} after the configs were read.
      *
-     * @param langFailed {@code true} if the lang file of Atlantis failed to read
+     * @param failed the files that failed to read, relative to the config directory of Atlantis
      * @return the message, without the prefix
      */
-    private static String reloadedMessage(boolean langFailed) {
-        if (langFailed) {
-            return Tags.RED + "Reloaded the Atlantis configuration, decorations and permission providers, but could not read "
-                    + Tags.WHITE + "config/" + Atlantis.ID + "/" + LangFile.OWNER_FILE + Tags.RED + ". See the log!";
+    private static String reloadedMessage(Collection<String> failed) {
+        if (failed.isEmpty()) {
+            return Tags.GREEN + "Reloaded the Atlantis configuration, lang file, decorations and permission providers.";
         }
-        return Tags.GREEN + "Reloaded the Atlantis configuration, lang file, decorations and permission providers.";
+
+        var files = failed.stream().map(file -> "config/" + Atlantis.ID + "/" + file).toList();
+        return Tags.RED + "Reloaded the permission providers and the other files, but " + Tags.WHITE + TextUtils.count(files.size(), "file", "files")
+                + Tags.RED + " could not be read: " + Tags.WHITE + TextUtils.escape(String.join(", ", files)) + Tags.RED + ". See the log!";
     }
 
     /**
