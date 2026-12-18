@@ -387,7 +387,7 @@ their string keys are removed. Convert the lang classes of each mod in these ste
    not: also call `LangRegistry.reload(Strings.MOD)`, and if it gives `false`, report a failure.
 9. **Tests:** replace `TineTesting.placeholders` and `oldPlaceholders` with assertions on `LangEntry.placeholders()`,
    or delete them. Remove the lang classes from `TineTesting.configs(...)` and `legacyCodes(...)`. A test that changed
-   a text with `TineTesting.put(langInstance)` loads the lang file and sets the text in `LangRegistry` (see
+   a text with `TineTesting.put(langInstance)` now calls `TineTesting.text(Strings.Group.Key, "text")` (see
    [Testing](TINE_STYLE_GUIDE.md#14-testing)).
 10. **Prefixes and colors:** after the test passed, choose `format`, `prefixed`, `success` or `warning` for each text
     by the rule of [Lang files](TINE_STYLE_GUIDE.md#lang-files), and remove the color at the start of a text that its

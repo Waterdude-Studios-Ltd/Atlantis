@@ -9,6 +9,7 @@ import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.file.Message;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
@@ -39,6 +40,7 @@ public final class LangRegistry {
 
     private static final Map<String, Loaded> OWNERS = new ConcurrentHashMap<>();
     private static final Set<String> OLD_FILES_LOGGED = ConcurrentHashMap.newKeySet();
+    private static final Map<String, @Nullable Loaded> BEFORE_TESTING = new HashMap<>();
     private static final Type RECORD_TYPE = TypeToken.getParameterized(Map.class, String.class, Message.class).getType();
     private static final Gson GSON = new GsonBuilder()
             .registerTypeAdapter(Message.class, new Message.TypeAdapter())
@@ -203,6 +205,49 @@ public final class LangRegistry {
     }
 
     /**
+     * Replaces one text of an owner for a unit test. The first replacement for an owner keeps its state from before,
+     * which {@link #restoreForTesting(String)} puts back. If the owner is not loaded, it gets only this text, and its
+     * other entries give their defaults.
+     *
+     * @param owner the mod or Tine ID
+     * @param path the path of the text
+     * @param message the text to use. The registry keeps a copy.
+     */
+    @ApiStatus.Internal
+    public static synchronized void setForTesting(String owner, String path, Message message) {
+        var loaded = OWNERS.get(owner);
+        if (!BEFORE_TESTING.containsKey(owner)) {
+            BEFORE_TESTING.put(owner, loaded);
+        }
+
+        var texts = new HashMap<String, Message>(loaded == null ? Map.of() : loaded.texts());
+        texts.put(path, LangMerge.copy(message));
+        var defaults = loaded == null ? new LinkedHashMap<String, Message>() : loaded.defaults();
+        OWNERS.put(owner, new Loaded(defaults, Map.copyOf(texts), loaded == null ? null : loaded.readError()));
+    }
+
+    /**
+     * Puts back the state of an owner from before its first {@link #setForTesting(String, String, Message)}. It does
+     * nothing if no text of the owner was replaced.
+     *
+     * @param owner the mod or Tine ID
+     */
+    @ApiStatus.Internal
+    public static synchronized void restoreForTesting(String owner) {
+        if (!BEFORE_TESTING.containsKey(owner)) {
+            return;
+        }
+
+        var before = BEFORE_TESTING.remove(owner);
+        if (before == null) {
+            OWNERS.remove(owner);
+            return;
+        }
+
+        OWNERS.put(owner, before);
+    }
+
+    /**
      * Gets the current texts of an owner, so that a caller can read more than one text of the same set.
      *
      * @param owner the mod or Tine ID
@@ -240,6 +285,7 @@ public final class LangRegistry {
      */
     public static synchronized void clearForTesting() {
         OWNERS.clear();
+        BEFORE_TESTING.clear();
     }
 
     /**
