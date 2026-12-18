@@ -7,9 +7,13 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.VarInt;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.ComponentSerialization;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import org.jspecify.annotations.NullMarked;
@@ -36,7 +40,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * Encodes a record from its components, or a single value of a supported type. The supported types are
  * {@code boolean}, {@code byte}, {@code short}, {@code int}, {@code long}, {@code float}, {@code double} and their
  * boxes, {@link String}, enums, {@link UUID}, {@link Text}, {@link ItemStack}, {@link ResourceLocation},
- * {@link BlockPos}, records, and {@link Optional}, {@link List}, {@link Set} and {@link Map} of these.
+ * {@link BlockPos}, records, and {@link Optional}, {@link List}, {@link Set} and {@link Map} of these. Set elements
+ * and map keys can only be {@code boolean}, the number types and their boxes, {@link String}, {@link UUID}, enums and
+ * {@link ResourceLocation}, because a client can make many values of the other types with the same hash.
  * <p>
  * The wire form of each type:
  * <ul>
@@ -47,14 +53,17 @@ import java.util.concurrent.ConcurrentHashMap;
  *     <li>An enum: the ordinal as a VarInt.</li>
  *     <li>{@link UUID}, {@link ResourceLocation} and {@link BlockPos}: their vanilla stream codecs.</li>
  *     <li>{@link Text}: the compiled component, with {@link ComponentSerialization#STREAM_CODEC}. It decodes to a
- *     {@link Text.Compiled}.</li>
- *     <li>{@link ItemStack}: {@link ItemStack#OPTIONAL_STREAM_CODEC}, so the empty stack is allowed.</li>
+ *     {@link Text.Compiled}. A serverbound text loses its click events, hover events and insertions.</li>
+ *     <li>{@link ItemStack}: {@link ItemStack#OPTIONAL_STREAM_CODEC}, so the empty stack is allowed. A serverbound
+ *     stack is validated with {@link ItemStack#validatedStreamCodec}, its count must not be more than its maximum
+ *     stack size, and its components must be valid.</li>
  *     <li>A record: its components in declaration order.</li>
  *     <li>{@link Optional}: a boolean, then the value if it is present.</li>
  *     <li>{@link List}, {@link Set} and {@link Map}: a VarInt length, then the elements, or each key followed by its
  *     value, in encounter order. They decode to unmodifiable collections that keep that order.</li>
  * </ul>
- * A {@code null} value is refused at encode. The codec of each record class is cached until the teardown of the
+ * A {@code null} value is refused at encode. One decode reads at most {@link #MAX_ELEMENTS} collection elements and
+ * map entries, and at most {@link #MAX_ZERO_SIZE_ELEMENTS} more than the bytes it reads. The codec of each record class is cached until the teardown of the
  * Tine that owns the class.
  *
  * @param <T> the type of the value
@@ -73,10 +82,19 @@ public final class RecordCodec<T> {
     public static final int MAX_DEPTH = 256;
 
     /**
-     * The most elements that a collection can have when its elements can take no bytes, such as records without
-     * components.
+     * The most collection elements and map entries that one decode can read. It is more than the elements of a
+     * clientbound message of 8 MiB with one-byte elements.
      */
-    private static final int MAX_EMPTY_ELEMENTS = 1_048_576;
+    public static final int MAX_ELEMENTS = 16_777_216;
+
+    /**
+     * The elements that one decode can read beyond one element for each readable byte, for elements that take no
+     * bytes, such as records without components.
+     */
+    public static final int MAX_ZERO_SIZE_ELEMENTS = 65_536;
+
+    private static final String KEY_TYPES = "Set elements and map keys can only be boolean, a number type or its box, "
+        + "String, UUID, an enum or ResourceLocation.";
 
     private static final String SUPPORTED = "A message can hold boolean, the number types and their boxes, String, "
         + "enums, UUID, Text, ItemStack, ResourceLocation, BlockPos, records, and Optional, List, Set and Map of these.";
@@ -185,16 +203,20 @@ public final class RecordCodec<T> {
     }
 
     /**
-     * Reads a value from the buffer.
+     * Reads a value from the buffer. A serverbound value came from a client, so it is not trusted: each {@link Text}
+     * loses its click events, hover events and insertions, and each {@link ItemStack} is validated. A clientbound
+     * value came from the server and is read as it was sent.
      *
      * @param buffer the buffer to read from
+     * @param flow the direction of the frame that holds the value
      * @return the value
      * @throws DecoderException if the bytes do not hold a valid value
      */
     @SuppressWarnings("unchecked")
-    public T decode(RegistryFriendlyByteBuf buffer) {
+    public T decode(RegistryFriendlyByteBuf buffer, PacketFlow flow) {
+        var decoding = new Decoding(flow == PacketFlow.SERVERBOUND, elementBudget(buffer.readableBytes()));
         try {
-            return (T) this.codec.decode(buffer, 0);
+            return (T) this.codec.decode(buffer, decoding, 0);
         } catch (DecoderException e) {
             throw e;
         } catch (RuntimeException e) {
@@ -258,7 +280,13 @@ public final class RecordCodec<T> {
 
         if (type instanceof ParameterizedType parameterized && parameterized.getRawType() instanceof Class<?> raw) {
             if (raw == Optional.class || raw == List.class || raw == Set.class || raw == Map.class) {
-                for (var argument : parameterized.getActualTypeArguments()) {
+                var arguments = parameterized.getActualTypeArguments();
+                if ((raw == Set.class || raw == Map.class) && !isKeyType(arguments[0])) {
+                    throw new IllegalArgumentException(where + " has the type " + whole.getTypeName() + ", which holds the set "
+                        + "element or map key type " + arguments[0].getTypeName() + ". " + KEY_TYPES);
+                }
+
+                for (var argument : arguments) {
                     check(argument, whole, where, checked);
                 }
 
@@ -268,6 +296,19 @@ public final class RecordCodec<T> {
 
         var in = type.equals(whole) ? "" : " in " + whole.getTypeName();
         throw new IllegalArgumentException(where + " has the unsupported type " + type.getTypeName() + in + ". " + SUPPORTED);
+    }
+
+    /**
+     * @param type a type
+     * @return whether the type can be a set element or a map key
+     */
+    private static boolean isKeyType(Type type) {
+        if (!(type instanceof Class<?> clazz)) {
+            return false;
+        }
+
+        var leaf = LEAVES.get(clazz);
+        return clazz.isEnum() || (leaf != null && leaf.key());
     }
 
     /**
@@ -327,21 +368,62 @@ public final class RecordCodec<T> {
     }
 
     /**
-     * Reads the length of a collection and checks that the bytes left can hold it.
+     * Reads the length of a collection, checks that the bytes left can hold it, and takes it from the element budget
+     * of the decode.
      *
      * @param buffer the buffer to read from
-     * @param minimumElementSize the fewest bytes that an element takes
+     * @param minimumElementSize the fewest bytes that an element takes, or {@code 0} if it is not known
+     * @param decoding the state of the decode
      * @param where the elements, for the message
      * @return the length
-     * @throws DecoderException if the length is negative or too high
+     * @throws DecoderException if the length is negative, more than the bytes left can hold, or more than the budget
+     *     left
      */
-    private static int readLength(RegistryFriendlyByteBuf buffer, int minimumElementSize, String where) {
+    private static int readLength(RegistryFriendlyByteBuf buffer, int minimumElementSize, Decoding decoding, String where) {
         var length = VarInt.read(buffer);
-        var limit = minimumElementSize > 0 ? buffer.readableBytes() / minimumElementSize : MAX_EMPTY_ELEMENTS;
-        if (length < 0 || length > limit) {
+        if (length < 0 || (minimumElementSize > 0 && length > buffer.readableBytes() / minimumElementSize)) {
             throw new DecoderException("The length " + length + " of " + where + " is not possible.");
         }
+
+        decoding.take(length, where);
         return length;
+    }
+
+    /**
+     * @param readableBytes the bytes that the decode can read
+     * @return the most collection elements and map entries that the decode can read
+     */
+    private static int elementBudget(int readableBytes) {
+        return (int) Math.min(MAX_ELEMENTS, (long) readableBytes + MAX_ZERO_SIZE_ELEMENTS);
+    }
+
+    /**
+     * Copies a component without click events, hover events and insertions, also in its siblings and in the
+     * component arguments of translatable contents. The other style stays.
+     *
+     * @param component the component to copy
+     * @return a new component
+     */
+    static MutableComponent withoutEvents(Component component) {
+        var contents = component.getContents();
+        if (contents instanceof TranslatableContents translatable) {
+            var arguments = translatable.getArgs().clone();
+            for (var i = 0; i < arguments.length; i++) {
+                if (arguments[i] instanceof Component argument) {
+                    arguments[i] = withoutEvents(argument);
+                }
+            }
+
+            contents = new TranslatableContents(translatable.getKey(), translatable.getFallback(), arguments);
+        }
+
+        var style = component.getStyle().withClickEvent(null).withHoverEvent(null).withInsertion(null);
+        var copy = MutableComponent.create(contents).setStyle(style);
+        for (var sibling : component.getSiblings()) {
+            copy.append(withoutEvents(sibling));
+        }
+
+        return copy;
     }
 
     /**
@@ -397,20 +479,55 @@ public final class RecordCodec<T> {
      */
     private static Map<Class<?>, Leaf> leaves() {
         var map = new LinkedHashMap<Class<?>, Leaf>();
-        putBoth(map, boolean.class, Boolean.class, new Leaf("boolean", ByteBufCodecs.BOOL, 1));
-        putBoth(map, byte.class, Byte.class, new Leaf("byte", ByteBufCodecs.BYTE, 1));
-        putBoth(map, short.class, Short.class, new Leaf("short", ByteBufCodecs.SHORT, 2));
-        putBoth(map, int.class, Integer.class, new Leaf("int", ByteBufCodecs.VAR_INT, 1));
-        putBoth(map, long.class, Long.class, new Leaf("long", ByteBufCodecs.VAR_LONG, 1));
-        putBoth(map, float.class, Float.class, new Leaf("float", ByteBufCodecs.FLOAT, 4));
-        putBoth(map, double.class, Double.class, new Leaf("double", ByteBufCodecs.DOUBLE, 8));
-        map.put(String.class, new Leaf("String", ByteBufCodecs.stringUtf8(MAX_STRING_LENGTH), 1));
-        map.put(UUID.class, new Leaf("UUID", UUIDUtil.STREAM_CODEC, 16));
-        map.put(Text.class, new Leaf("Text", ComponentSerialization.STREAM_CODEC.<Text>map(Text.Compiled::of, text -> text.compile(false)), 1));
-        map.put(ItemStack.class, new Leaf("ItemStack", ItemStack.OPTIONAL_STREAM_CODEC, 1));
-        map.put(ResourceLocation.class, new Leaf("ResourceLocation", ResourceLocation.STREAM_CODEC, 1));
-        map.put(BlockPos.class, new Leaf("BlockPos", BlockPos.STREAM_CODEC, 8));
+        putBoth(map, boolean.class, Boolean.class, Leaf.key("boolean", ByteBufCodecs.BOOL, 1));
+        putBoth(map, byte.class, Byte.class, Leaf.key("byte", ByteBufCodecs.BYTE, 1));
+        putBoth(map, short.class, Short.class, Leaf.key("short", ByteBufCodecs.SHORT, 2));
+        putBoth(map, int.class, Integer.class, Leaf.key("int", ByteBufCodecs.VAR_INT, 1));
+        putBoth(map, long.class, Long.class, Leaf.key("long", ByteBufCodecs.VAR_LONG, 1));
+        putBoth(map, float.class, Float.class, Leaf.key("float", ByteBufCodecs.FLOAT, 4));
+        putBoth(map, double.class, Double.class, Leaf.key("double", ByteBufCodecs.DOUBLE, 8));
+        map.put(String.class, Leaf.key("String", ByteBufCodecs.stringUtf8(MAX_STRING_LENGTH), 1));
+        map.put(UUID.class, Leaf.key("UUID", UUIDUtil.STREAM_CODEC, 16));
+        map.put(ResourceLocation.class, Leaf.key("ResourceLocation", ResourceLocation.STREAM_CODEC, 1));
+        map.put(Text.class, new Leaf("Text", ComponentSerialization.STREAM_CODEC.<Text>map(Text.Compiled::of, text -> text.compile(false)),
+            ComponentSerialization.STREAM_CODEC.<Text>map(component -> Text.Compiled.of(withoutEvents(component)), text -> text.compile(false)),
+            1, false));
+        map.put(ItemStack.class, new Leaf("ItemStack", ItemStack.OPTIONAL_STREAM_CODEC, serverboundStacks(), 1, false));
+        map.put(BlockPos.class, new Leaf("BlockPos", BlockPos.STREAM_CODEC, BlockPos.STREAM_CODEC, 8, false));
         return Collections.unmodifiableMap(map);
+    }
+
+    /**
+     * Gives the codec of a serverbound item stack: {@link ItemStack#validatedStreamCodec}, which checks that the
+     * stack encodes with {@link ItemStack#CODEC}, and then the checks of a strict stack, which are that the count is
+     * not more than the maximum stack size and that the components are valid.
+     *
+     * @return the codec
+     */
+    private static StreamCodec<RegistryFriendlyByteBuf, ItemStack> serverboundStacks() {
+        var validated = ItemStack.validatedStreamCodec(ItemStack.OPTIONAL_STREAM_CODEC);
+        return StreamCodec.of(validated::encode, buffer -> validateStack(validated.decode(buffer)));
+    }
+
+    /**
+     * Checks a stack that a client sent.
+     *
+     * @param stack the stack
+     * @return the stack
+     * @throws DecoderException if the count is more than the maximum stack size, or a component is not valid
+     */
+    private static ItemStack validateStack(ItemStack stack) {
+        if (stack.isEmpty()) {
+            return stack;
+        }
+
+        if (stack.getCount() > stack.getMaxStackSize()) {
+            throw new DecoderException("The stack size " + stack.getCount() + " is more than the maximum of "
+                + stack.getMaxStackSize() + ".");
+        }
+
+        ItemStack.validateComponents(stack.getComponents()).getOrThrow(DecoderException::new);
+        return stack;
     }
 
     /**
@@ -444,10 +561,11 @@ public final class RecordCodec<T> {
          * Reads a value.
          *
          * @param buffer the buffer to read from
+         * @param decoding the state of the decode
          * @param depth the nesting depth of the value
          * @return the value
          */
-        Object decode(RegistryFriendlyByteBuf buffer, int depth);
+        Object decode(RegistryFriendlyByteBuf buffer, Decoding decoding, int depth);
 
         /**
          * @return the fewest bytes that a value takes, or {@code 0} if it is not known
@@ -459,10 +577,68 @@ public final class RecordCodec<T> {
      * A type with a vanilla stream codec.
      *
      * @param name the name of the type in a schema
-     * @param codec the stream codec
+     * @param codec the stream codec of a clientbound value
+     * @param serverbound the stream codec of a serverbound value, which does not trust the client
      * @param minimumSize the fewest bytes that a value takes
+     * @param key whether the type can be a set element or a map key, because a client cannot make many values with
+     *     the same hash that slow down a hash map
      */
-    private record Leaf(String name, StreamCodec<? super RegistryFriendlyByteBuf, ?> codec, int minimumSize) {
+    private record Leaf(String name, StreamCodec<? super RegistryFriendlyByteBuf, ?> codec,
+                        StreamCodec<? super RegistryFriendlyByteBuf, ?> serverbound, int minimumSize, boolean key) {
+
+        /**
+         * Creates a leaf that can be a set element or a map key, with one codec for both directions.
+         *
+         * @param name the name of the type in a schema
+         * @param codec the stream codec
+         * @param minimumSize the fewest bytes that a value takes
+         * @return the leaf
+         */
+        static Leaf key(String name, StreamCodec<? super RegistryFriendlyByteBuf, ?> codec, int minimumSize) {
+            return new Leaf(name, codec, codec, minimumSize, true);
+        }
+    }
+
+    /**
+     * The state of one decode.
+     */
+    private static final class Decoding {
+
+        private final boolean serverbound;
+        private int budget;
+
+        /**
+         * Creates the state of a decode.
+         *
+         * @param serverbound whether the value came from a client
+         * @param budget the most collection elements and map entries that the decode can read
+         */
+        Decoding(boolean serverbound, int budget) {
+            this.serverbound = serverbound;
+            this.budget = budget;
+        }
+
+        /**
+         * @return whether the value came from a client
+         */
+        boolean serverbound() {
+            return this.serverbound;
+        }
+
+        /**
+         * Takes elements from the budget.
+         *
+         * @param count the number of elements
+         * @param where the elements, for the message
+         * @throws DecoderException if the budget has fewer elements left
+         */
+        void take(int count, String where) {
+            if (count > this.budget) {
+                throw new DecoderException("The length " + count + " of " + where + " is more than the element budget "
+                    + "that the decode has left (" + this.budget + ").");
+            }
+            this.budget -= count;
+        }
     }
 
     /**
@@ -489,13 +665,15 @@ public final class RecordCodec<T> {
          * Reads the value with the stream codec.
          *
          * @param buffer the buffer to read from
+         * @param decoding the state of the decode
          * @param depth the nesting depth of the value
          * @return the value
          */
         @Override
         @SuppressWarnings("unchecked")
-        public Object decode(RegistryFriendlyByteBuf buffer, int depth) {
-            return ((StreamCodec<RegistryFriendlyByteBuf, Object>) this.leaf.codec()).decode(buffer);
+        public Object decode(RegistryFriendlyByteBuf buffer, Decoding decoding, int depth) {
+            var codec = decoding.serverbound() ? this.leaf.serverbound() : this.leaf.codec();
+            return ((StreamCodec<RegistryFriendlyByteBuf, Object>) codec).decode(buffer);
         }
 
         /**
@@ -530,12 +708,13 @@ public final class RecordCodec<T> {
          * Reads an ordinal and gives its constant.
          *
          * @param buffer the buffer to read from
+         * @param decoding the state of the decode
          * @param depth the nesting depth of the value
          * @return the enum constant
          * @throws DecoderException if the enum has no constant with the ordinal
          */
         @Override
-        public Object decode(RegistryFriendlyByteBuf buffer, int depth) {
+        public Object decode(RegistryFriendlyByteBuf buffer, Decoding decoding, int depth) {
             var constants = this.type.getEnumConstants();
             var ordinal = VarInt.read(buffer);
             if (ordinal < 0 || ordinal >= constants.length) {
@@ -576,12 +755,13 @@ public final class RecordCodec<T> {
          * Reads the record.
          *
          * @param buffer the buffer to read from
+         * @param decoding the state of the decode
          * @param depth the nesting depth of the value
          * @return the record
          */
         @Override
-        public Object decode(RegistryFriendlyByteBuf buffer, int depth) {
-            return cached(this.type).codec.decode(buffer, deeperForDecode(depth));
+        public Object decode(RegistryFriendlyByteBuf buffer, Decoding decoding, int depth) {
+            return cached(this.type).codec.decode(buffer, decoding, deeperForDecode(depth));
         }
 
         /**
@@ -621,15 +801,16 @@ public final class RecordCodec<T> {
          * Reads whether the value is present, then the value.
          *
          * @param buffer the buffer to read from
+         * @param decoding the state of the decode
          * @param depth the nesting depth of the value
          * @return the optional
          */
         @Override
-        public Object decode(RegistryFriendlyByteBuf buffer, int depth) {
+        public Object decode(RegistryFriendlyByteBuf buffer, Decoding decoding, int depth) {
             if (!buffer.readBoolean()) {
                 return Optional.empty();
             }
-            return Optional.of(this.value.decode(buffer, deeperForDecode(depth)));
+            return Optional.of(this.value.decode(buffer, decoding, deeperForDecode(depth)));
         }
 
         /**
@@ -670,16 +851,17 @@ public final class RecordCodec<T> {
          * Reads the length and each element.
          *
          * @param buffer the buffer to read from
+         * @param decoding the state of the decode
          * @param depth the nesting depth of the value
          * @return an unmodifiable list
          */
         @Override
-        public Object decode(RegistryFriendlyByteBuf buffer, int depth) {
+        public Object decode(RegistryFriendlyByteBuf buffer, Decoding decoding, int depth) {
             var next = deeperForDecode(depth);
-            var length = readLength(buffer, this.element.minimumSize(), this.where);
+            var length = readLength(buffer, this.element.minimumSize(), decoding, this.where);
             var list = new ArrayList<>(Math.min(length, 256));
             for (var i = 0; i < length; i++) {
-                list.add(this.element.decode(buffer, next));
+                list.add(this.element.decode(buffer, decoding, next));
             }
 
             return Collections.unmodifiableList(list);
@@ -723,16 +905,17 @@ public final class RecordCodec<T> {
          * Reads the length and each element.
          *
          * @param buffer the buffer to read from
+         * @param decoding the state of the decode
          * @param depth the nesting depth of the value
          * @return an unmodifiable set that keeps the order of the elements
          */
         @Override
-        public Object decode(RegistryFriendlyByteBuf buffer, int depth) {
+        public Object decode(RegistryFriendlyByteBuf buffer, Decoding decoding, int depth) {
             var next = deeperForDecode(depth);
-            var length = readLength(buffer, this.element.minimumSize(), this.where);
+            var length = readLength(buffer, this.element.minimumSize(), decoding, this.where);
             var set = new LinkedHashSet<>(Math.min(length, 256));
             for (var i = 0; i < length; i++) {
-                set.add(this.element.decode(buffer, next));
+                set.add(this.element.decode(buffer, decoding, next));
             }
 
             return Collections.unmodifiableSet(set);
@@ -778,17 +961,18 @@ public final class RecordCodec<T> {
          * Reads the length and each entry.
          *
          * @param buffer the buffer to read from
+         * @param decoding the state of the decode
          * @param depth the nesting depth of the value
          * @return an unmodifiable map that keeps the order of the entries
          */
         @Override
-        public Object decode(RegistryFriendlyByteBuf buffer, int depth) {
+        public Object decode(RegistryFriendlyByteBuf buffer, Decoding decoding, int depth) {
             var next = deeperForDecode(depth);
-            var length = readLength(buffer, this.key.minimumSize() + this.value.minimumSize(), "the entries of " + this.where);
+            var length = readLength(buffer, this.key.minimumSize() + this.value.minimumSize(), decoding, "the entries of " + this.where);
             var map = new LinkedHashMap<>(Math.min(length, 256));
             for (var i = 0; i < length; i++) {
-                var key = this.key.decode(buffer, next);
-                map.put(key, this.value.decode(buffer, next));
+                var key = this.key.decode(buffer, decoding, next);
+                map.put(key, this.value.decode(buffer, decoding, next));
             }
 
             return Collections.unmodifiableMap(map);
@@ -873,15 +1057,16 @@ public final class RecordCodec<T> {
          * Reads each component and constructs the record.
          *
          * @param buffer the buffer to read from
+         * @param decoding the state of the decode
          * @param depth the nesting depth of the value
          * @return the record
          * @throws DecoderException if the canonical constructor refuses the values
          */
         @Override
-        public Object decode(RegistryFriendlyByteBuf buffer, int depth) {
+        public Object decode(RegistryFriendlyByteBuf buffer, Decoding decoding, int depth) {
             var values = new Object[this.parts.size()];
             for (var i = 0; i < values.length; i++) {
-                values[i] = this.parts.get(i).codec().decode(buffer, depth);
+                values[i] = this.parts.get(i).codec().decode(buffer, decoding, depth);
             }
 
             try {

@@ -20,7 +20,12 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.data.registries.VanillaRegistries;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.VarInt;
+import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.HoverEvent;
+import net.minecraft.network.chat.TextColor;
+import net.minecraft.network.chat.contents.TranslatableContents;
+import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -36,9 +41,11 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -92,6 +99,7 @@ class RecordCodecTest {
 
         for (var value : values) {
             assertThat(roundTrip(value)).isEqualTo(value);
+            assertThat(roundTrip(value, PacketFlow.SERVERBOUND)).isEqualTo(value);
         }
     }
 
@@ -118,6 +126,7 @@ class RecordCodecTest {
         assertThat(new ArrayList<>(decoded.map().keySet())).containsExactly("z", "a");
         assertThat(new ArrayList<>(decoded.reasons().keySet())).containsExactly(Reason.HIGH, Reason.LOW);
         assertThat(roundTrip(tree)).isEqualTo(tree);
+        assertThat(roundTrip(outer, PacketFlow.SERVERBOUND)).isEqualTo(outer);
     }
 
     /**
@@ -153,6 +162,99 @@ class RecordCodecTest {
         assertThat(decoded.title().get()).isEqualTo(colored.compile().getString());
         assertThat(decoded.subtitle().compile()).isEqualTo(translatable.compile());
         assertThat(roundTrip(decoded).title().compile()).isEqualTo(colored.compile());
+    }
+
+    /**
+     * Checks that a serverbound text loses its click events, hover events and insertions, also in siblings and in the
+     * arguments of a translatable text, and keeps its other style. A clientbound text keeps all of them.
+     */
+    @Test
+    void serverboundTextLosesItsEvents() {
+        var click = new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/op someone");
+        var hover = new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.literal("hover"));
+        var argument = Component.literal("argument").withStyle(style -> style.withClickEvent(click).withColor(ChatFormatting.BLUE));
+        var component = Component.literal("Hello")
+            .withStyle(style -> style.withColor(ChatFormatting.RED).withBold(true).withClickEvent(click).withHoverEvent(hover).withInsertion("insert"))
+            .append(Component.literal(" sibling").withStyle(style -> style.withClickEvent(click).withItalic(true)))
+            .append(Component.translatable("chat.type.text", argument));
+        var value = new Texts(Text.Compiled.of(component), Text.Compiled.of(Component.literal("plain")));
+
+        var serverbound = roundTrip(value, PacketFlow.SERVERBOUND).title().compile();
+        var clientbound = roundTrip(value, PacketFlow.CLIENTBOUND).title().compile();
+
+        assertThat(clientbound).isEqualTo(component);
+        assertThat(serverbound.getString()).isEqualTo(component.getString());
+        assertThat(serverbound.getStyle().getColor()).isEqualTo(TextColor.fromLegacyFormat(ChatFormatting.RED));
+        assertThat(serverbound.getStyle().isBold()).isTrue();
+        assertThat(serverbound.getSiblings().getFirst().getStyle().isItalic()).isTrue();
+        var arguments = ((TranslatableContents) serverbound.getSiblings().get(1).getContents()).getArgs();
+        assertThat(((Component) arguments[0]).getStyle().getColor()).isEqualTo(TextColor.fromLegacyFormat(ChatFormatting.BLUE));
+        assertThat(eventsOf(serverbound)).isEmpty();
+        assertThat(eventsOf(clientbound)).isNotEmpty();
+    }
+
+    /**
+     * Checks that a serverbound item stack is validated, so that a count above the maximum stack size is refused, and
+     * that a clientbound stack is not.
+     */
+    @Test
+    void serverboundItemStackIsValidated() {
+        var value = new Stacks(new ItemStack(Items.DIAMOND_SWORD, 5), Optional.empty());
+
+        assertThat(roundTrip(value, PacketFlow.CLIENTBOUND).stack().getCount()).isEqualTo(5);
+        assertThatThrownBy(() -> roundTrip(value, PacketFlow.SERVERBOUND)).isInstanceOf(DecoderException.class);
+        assertThat(roundTrip(new Stacks(new ItemStack(Items.DIAMOND_SWORD), Optional.empty()), PacketFlow.SERVERBOUND)
+            .stack().getCount()).isEqualTo(1);
+    }
+
+    /**
+     * Checks that a set element or map key of a type without a safe hash is refused, with a message that names the
+     * record, the component and the allowed types.
+     */
+    @Test
+    void refusesUnsafeSetElementsAndMapKeys() {
+        for (var type : List.of(PositionSet.class, RecordKeys.class, StackSet.class, TextKeys.class)) {
+            assertThatThrownBy(() -> RecordCodec.requireSupported(type))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(type.getName())
+                .hasMessageContaining("keys")
+                .hasMessageContaining("ResourceLocation");
+        }
+
+        var safe = new SafeKeys(Set.of(ResourceLocation.withDefaultNamespace("stone")), Map.of(new UUID(1, 1), 1),
+            Set.of(Reason.LOW), Map.of(5L, true), Set.of(false), Map.of(1.5, "x"));
+        assertThat(roundTrip(safe, PacketFlow.SERVERBOUND)).isEqualTo(safe);
+    }
+
+    /**
+     * Checks that one budget of elements covers the whole decode, so that nested collections of records without
+     * components cannot make millions of objects from a small frame.
+     */
+    @Test
+    void nestedEmptyCollectionsHitTheElementBudget() {
+        var buffer = buffer();
+        VarInt.write(buffer, 10_000);
+        for (var i = 0; i < 10_000; i++) {
+            VarInt.write(buffer, 65_536);
+        }
+
+        assertThatThrownBy(() -> RecordCodec.of(NestedEmpties.class).decode(buffer, PacketFlow.SERVERBOUND))
+            .isInstanceOf(DecoderException.class)
+            .hasMessageContaining("budget");
+    }
+
+    /**
+     * Checks that the element budget lets a large message of one-byte elements through.
+     */
+    @Test
+    void elementBudgetAllowsLargeMessages() {
+        var flags = new ArrayList<Boolean>();
+        for (var i = 0; i < 2_000_000; i++) {
+            flags.add(i % 3 == 0);
+        }
+
+        var value = new Flags(flags);
+        assertThat(roundTrip(value)).isEqualTo(value);
     }
 
     /**
@@ -234,7 +336,7 @@ class RecordCodecTest {
         for (var length = 0; length < bytes.length; length++) {
             var truncated = new RegistryFriendlyByteBuf(Unpooled.wrappedBuffer(bytes, 0, length), registries);
 
-            assertThatThrownBy(() -> codec.decode(truncated)).isInstanceOf(DecoderException.class);
+            assertThatThrownBy(() -> codec.decode(truncated, PacketFlow.SERVERBOUND)).isInstanceOf(DecoderException.class);
         }
     }
 
@@ -247,7 +349,7 @@ class RecordCodecTest {
         VarInt.write(buffer, 0);
         VarInt.write(buffer, 2);
 
-        assertThatThrownBy(() -> RecordCodec.of(Enums.class).decode(buffer)).isInstanceOf(DecoderException.class);
+        assertThatThrownBy(() -> RecordCodec.of(Enums.class).decode(buffer, PacketFlow.CLIENTBOUND)).isInstanceOf(DecoderException.class);
     }
 
     /**
@@ -263,9 +365,9 @@ class RecordCodecTest {
         var empties = buffer();
         VarInt.write(empties, Integer.MAX_VALUE);
 
-        assertThatThrownBy(() -> RecordCodec.of(Node.class).decode(withInt(huge))).isInstanceOf(DecoderException.class);
-        assertThatThrownBy(() -> RecordCodec.of(Node.class).decode(withInt(negative))).isInstanceOf(DecoderException.class);
-        assertThatThrownBy(() -> RecordCodec.of(ManyEmpties.class).decode(empties)).isInstanceOf(DecoderException.class);
+        assertThatThrownBy(() -> RecordCodec.of(Node.class).decode(withInt(huge), PacketFlow.SERVERBOUND)).isInstanceOf(DecoderException.class);
+        assertThatThrownBy(() -> RecordCodec.of(Node.class).decode(withInt(negative), PacketFlow.SERVERBOUND)).isInstanceOf(DecoderException.class);
+        assertThatThrownBy(() -> RecordCodec.of(ManyEmpties.class).decode(empties, PacketFlow.SERVERBOUND)).isInstanceOf(DecoderException.class);
     }
 
     /**
@@ -276,14 +378,14 @@ class RecordCodecTest {
         var integer = RecordCodec.ofValue(Integer.class);
         var buffer = buffer();
         integer.encode(buffer, 42);
-        assertThat(integer.decode(buffer)).isEqualTo(42);
+        assertThat(integer.decode(buffer, PacketFlow.CLIENTBOUND)).isEqualTo(42);
 
         var listType = Outer.class.getRecordComponents()[3].getGenericType();
         @SuppressWarnings("unchecked")
         var list = (RecordCodec<Object>) RecordCodec.ofValue(listType);
         var other = buffer();
         list.encode(other, List.of(new Inner(5, "five")));
-        assertThat(list.decode(other)).isEqualTo(List.of(new Inner(5, "five")));
+        assertThat(list.decode(other, PacketFlow.CLIENTBOUND)).isEqualTo(List.of(new Inner(5, "five")));
     }
 
     /**
@@ -304,21 +406,59 @@ class RecordCodecTest {
     }
 
     /**
-     * Encodes the record and decodes it again.
+     * Encodes the record and decodes it again as a clientbound frame.
      *
      * @param value the record to encode
      * @param <T> the record type
      * @return the decoded record
      */
-    @SuppressWarnings("unchecked")
     private static <T extends Record> T roundTrip(T value) {
+        return roundTrip(value, PacketFlow.CLIENTBOUND);
+    }
+
+    /**
+     * Encodes the record and decodes it again as a frame of the direction.
+     *
+     * @param value the record to encode
+     * @param flow the direction of the frame
+     * @param <T> the record type
+     * @return the decoded record
+     */
+    @SuppressWarnings("unchecked")
+    private static <T extends Record> T roundTrip(T value, PacketFlow flow) {
         var codec = RecordCodec.of((Class<T>) value.getClass());
         var buffer = buffer();
         codec.encode(buffer, value);
-        var decoded = codec.decode(buffer);
+        var decoded = codec.decode(buffer, flow);
 
         assertThat(buffer.readableBytes()).isZero();
         return decoded;
+    }
+
+    /**
+     * Collects the click events, hover events and insertions of a component, its siblings and the component
+     * arguments of its translatable contents.
+     *
+     * @param component the component to search
+     * @return the events and insertions that were found
+     */
+    private static List<Object> eventsOf(Component component) {
+        var found = new ArrayList<Object>();
+        var style = component.getStyle();
+        Stream.of(style.getClickEvent(), style.getHoverEvent(), style.getInsertion()).filter(Objects::nonNull).forEach(found::add);
+        if (component.getContents() instanceof TranslatableContents translatable) {
+            for (var argument : translatable.getArgs()) {
+                if (argument instanceof Component nested) {
+                    found.addAll(eventsOf(nested));
+                }
+            }
+        }
+
+        for (var sibling : component.getSiblings()) {
+            found.addAll(eventsOf(sibling));
+        }
+
+        return found;
     }
 
     /**
@@ -527,6 +667,68 @@ class RecordCodecTest {
      * @param empties the records
      */
     record ManyEmpties(List<Empty> empties) {
+    }
+
+    /**
+     * Holds lists of records without components.
+     *
+     * @param lists the lists
+     */
+    record NestedEmpties(List<List<Empty>> lists) {
+    }
+
+    /**
+     * Holds many booleans.
+     *
+     * @param flags the booleans
+     */
+    record Flags(List<Boolean> flags) {
+    }
+
+    /**
+     * Holds a set of block positions, which have no safe hash.
+     *
+     * @param positions the positions
+     */
+    record PositionSet(Set<BlockPos> positions) {
+    }
+
+    /**
+     * Holds a map with record keys, which have no safe hash.
+     *
+     * @param names the map
+     */
+    record RecordKeys(Map<Inner, String> names) {
+    }
+
+    /**
+     * Holds a set of item stacks, which have identity equality.
+     *
+     * @param stacks the stacks
+     */
+    record StackSet(Optional<Set<ItemStack>> stacks) {
+    }
+
+    /**
+     * Holds a map with text keys, which have no safe hash.
+     *
+     * @param texts the map
+     */
+    record TextKeys(List<Map<Text, Integer>> texts) {
+    }
+
+    /**
+     * Holds sets and maps of each allowed key type.
+     *
+     * @param locations resource locations
+     * @param uuids UUIDs
+     * @param reasons enum constants
+     * @param longs boxed numbers
+     * @param booleans booleans
+     * @param doubles doubles
+     */
+    record SafeKeys(Set<ResourceLocation> locations, Map<UUID, Integer> uuids, Set<Reason> reasons,
+                    Map<Long, Boolean> longs, Set<Boolean> booleans, Map<Double, String> doubles) {
     }
 
     /**

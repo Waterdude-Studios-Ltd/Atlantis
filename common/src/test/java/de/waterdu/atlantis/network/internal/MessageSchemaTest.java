@@ -2,10 +2,15 @@ package de.waterdu.atlantis.network.internal;
 
 import de.waterdu.atlantis.network.MessageId;
 import de.waterdu.atlantis.network.TineMessage;
+import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
+import de.waterdu.atlantis.trident.TineOwnership;
 import de.waterdu.atlantis.util.text.Text;
+import net.minecraft.core.Direction;
 import net.minecraft.world.item.ItemStack;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.util.List;
 import java.util.Map;
@@ -19,7 +24,17 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * Tests {@link MessageSchema}.
  */
 @MinecraftBootstrapped
+@ExtendWith(AtlantisTestEnvironment.class)
 class MessageSchemaTest {
+
+    /**
+     * Makes the Tine {@code skills} the owner of this class and its nested types, so that their descriptions keep
+     * their names.
+     */
+    @BeforeEach
+    void ownTheTestTypes() {
+        TineOwnership.register("skills", List.of(MessageSchemaTest.class.getName()));
+    }
 
     /**
      * Checks that the ID of a message is the Tine ID and the record name in snake case.
@@ -57,6 +72,29 @@ class MessageSchemaTest {
     }
 
     /**
+     * Checks that a type that no Tine owns is described by its structure only, so that its description is the same
+     * under every mapping: an enum as its constant names, and a record as its component types.
+     */
+    @Test
+    void describeOfATypeThatNoTineOwnsHasNoNames() {
+        var first = MessageSchema.describe(UnownedTypes.First.class);
+
+        assertThat(first).isEqualTo("(int, {DOWN, UP, NORTH, SOUTH, WEST, EAST}, (String), List<^1>)");
+        assertThat(MessageSchema.describe(UnownedTypes.Second.class)).isEqualTo(first);
+        assertThat(MessageSchema.describe(Direction.class)).isEqualTo("{DOWN, UP, NORTH, SOUTH, WEST, EAST}");
+    }
+
+    /**
+     * Checks that a Tine-owned record keeps its name and the names of its components, also when it holds a type
+     * that no Tine owns.
+     */
+    @Test
+    void describeOfATineOwnedRecordHasItsNames() {
+        assertThat(MessageSchema.describe(Facing.class))
+            .isEqualTo("Facing(direction: {DOWN, UP, NORTH, SOUTH, WEST, EAST}, label: (String))");
+    }
+
+    /**
      * Checks that the hash does not depend on the order of the descriptions.
      */
     @Test
@@ -86,6 +124,15 @@ class MessageSchemaTest {
     @Test
     void hashIsTheStartOfTheSha256Digest() {
         assertThat(MessageSchema.hash(List.of("b", "a"))).isEqualTo(0x7e18f737311b2dc3L);
+    }
+
+    /**
+     * A Tine-owned message that holds types that no Tine owns.
+     *
+     * @param direction a Minecraft enum
+     * @param label a record that no Tine owns
+     */
+    record Facing(Direction direction, UnownedTypes.Label label) implements TineMessage {
     }
 
     /**
@@ -226,5 +273,47 @@ class MessageSchemaTest {
          */
         record Change(int amount, Reason reason) implements TineMessage {
         }
+    }
+}
+
+/**
+ * Holds records that no Tine owns.
+ */
+final class UnownedTypes {
+
+    /**
+     * Prevents instantiation.
+     */
+    private UnownedTypes() {
+    }
+
+    /**
+     * A record that no Tine owns.
+     *
+     * @param text the text
+     */
+    record Label(String text) {
+    }
+
+    /**
+     * A record that no Tine owns.
+     *
+     * @param number a number
+     * @param direction a direction
+     * @param label a nested record
+     * @param others records of the same type
+     */
+    record First(int number, Direction direction, Label label, List<First> others) {
+    }
+
+    /**
+     * A record with the structure of {@link First}, but other names.
+     *
+     * @param count a number
+     * @param facing a direction
+     * @param name a nested record
+     * @param children records of the same type
+     */
+    record Second(int count, Direction facing, Label name, List<Second> children) {
     }
 }

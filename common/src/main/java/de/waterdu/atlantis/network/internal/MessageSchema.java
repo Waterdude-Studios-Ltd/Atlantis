@@ -2,6 +2,7 @@ package de.waterdu.atlantis.network.internal;
 
 import de.waterdu.atlantis.network.MessageId;
 import de.waterdu.atlantis.network.TineMessage;
+import de.waterdu.atlantis.trident.TineOwnership;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import net.minecraft.resources.ResourceLocation;
 import org.jspecify.annotations.NullMarked;
@@ -57,10 +58,13 @@ public final class MessageSchema {
     }
 
     /**
-     * Gives the canonical text of a supported type. A record gives its simple name and each component by name and
-     * type, with nested records expanded. A record that is already being expanded gives only its simple name. An enum
-     * gives its simple name and its constants. Boxes give the name of their primitive, because they encode the same
-     * way.
+     * Gives the canonical text of a supported type. A record of a Tine gives its simple name and each component by
+     * name and type, with nested records expanded, and an enum of a Tine gives its simple name and its constants. A
+     * type that no Tine owns, such as a type of Minecraft, gives its structure only, because its names depend on the
+     * mappings of the game: an enum gives its constants, which keep their names, and a record gives the types of its
+     * components. A record that is already being expanded gives only its simple name, or {@code ^n} if no Tine owns
+     * it, where {@code n} counts the records up to it on the path. Boxes give the name of their primitive, because
+     * they encode the same way.
      *
      * @param type the type to describe
      * @return the canonical text
@@ -123,19 +127,25 @@ public final class MessageSchema {
             return;
         }
 
-        builder.append(clazz.getSimpleName());
+        var named = TineOwnership.ownerOf(clazz) != null;
         if (clazz.isEnum()) {
             var names = new ArrayList<String>();
             for (var constant : clazz.getEnumConstants()) {
                 names.add(((Enum<?>) constant).name());
             }
 
-            builder.append('{').append(String.join(", ", names)).append('}');
+            builder.append(named ? clazz.getSimpleName() : "").append('{').append(String.join(", ", names)).append('}');
             return;
         }
 
-        if (path.contains(clazz)) {
+        var level = levelOf(path, clazz);
+        if (level > 0) {
+            builder.append(named ? clazz.getSimpleName() : "^" + level);
             return;
+        }
+
+        if (named) {
+            builder.append(clazz.getSimpleName());
         }
 
         path.push(clazz);
@@ -146,12 +156,34 @@ public final class MessageSchema {
                 builder.append(", ");
             }
 
-            builder.append(components[i].getName()).append(": ");
+            if (named) {
+                builder.append(components[i].getName()).append(": ");
+            }
+
             describe(components[i].getGenericType(), path, builder);
         }
 
         builder.append(')');
         path.pop();
+    }
+
+    /**
+     * @param path the records that are being expanded, the innermost first
+     * @param clazz a record class
+     * @return the position of the record on the path, from {@code 1} for the innermost, or {@code 0} if it is not on
+     *     the path
+     */
+    private static int levelOf(Deque<Class<?>> path, Class<?> clazz) {
+        var level = 1;
+        for (var expanded : path) {
+            if (expanded == clazz) {
+                return level;
+            }
+
+            level++;
+        }
+
+        return 0;
     }
 
     /**
