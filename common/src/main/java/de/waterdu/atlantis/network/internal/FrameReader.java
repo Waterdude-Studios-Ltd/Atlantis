@@ -9,6 +9,8 @@ import net.minecraft.network.VarInt;
 import net.minecraft.network.protocol.PacketFlow;
 import org.jspecify.annotations.Nullable;
 
+import java.util.function.Function;
+
 /**
  * Reads {@link AtlantisFrame} data that {@link FrameWriter} wrote, and joins parts with a {@link PartAssembler}.
  */
@@ -111,6 +113,26 @@ public final class FrameReader {
      * @param body the body, which the caller decodes, for example with {@link RecordCodec#decode}
      */
     public record Frame(FrameKind kind, PacketFlow flow, RegistryFriendlyByteBuf body) {
+
+        /**
+         * Reads a value from the body, such as a field of a header. A read that fails, for example because the body
+         * ends early, a VarInt is too long or a value is not valid, makes the frame bad. Handlers that read fields of
+         * the body themselves, and not with {@link RecordCodec#decode}, must read them with this method.
+         *
+         * @param reader reads the value from the body
+         * @param <T> the type of the value
+         * @return the value
+         * @throws BadFrameException if the read fails
+         */
+        public <T> T read(Function<? super RegistryFriendlyByteBuf, ? extends T> reader) {
+            try {
+                return reader.apply(this.body);
+            } catch (BadFrameException e) {
+                throw e;
+            } catch (RuntimeException e) {
+                throw new BadFrameException("Cannot read the body of a " + this.kind + " frame: " + e, e);
+            }
+        }
 
         /**
          * Checks that the decode read the whole body.

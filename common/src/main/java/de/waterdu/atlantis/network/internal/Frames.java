@@ -54,9 +54,13 @@ import java.util.concurrent.Executor;
  * A bad frame is dropped and logged at the debug level. On the server it counts toward the {@link BadFrames} of the
  * connection; at the limit the player is disconnected with {@code network.too_many_bad_messages}. A client only logs.
  * A frame is bad when it cannot be read, when its kind has no handler, or when its handler throws
- * {@link BadFrameException} or {@link DecoderException}, or the decode overflows the stack. Any other exception of a
- * handler is a fault of the handler: it is logged at the warn level with its stack, and does not count against the
- * peer. No exception of a frame reaches the loader, and no error of a decode stops the main thread.
+ * {@link BadFrameException}, {@link DecoderException} or {@link IndexOutOfBoundsException}, or the decode overflows
+ * the stack. Netty throws {@link IndexOutOfBoundsException} for a read past the end of the body, so a handler that
+ * reads a truncated body without {@link FrameReader.Frame#read} still makes the frame bad. Thus a handler must not
+ * throw {@link IndexOutOfBoundsException} for a fault of its own. Any other exception of a handler is a fault of the
+ * handler: it does not count against the peer, and it is logged at the warn level with its stack, at most once each
+ * {@link HandlerFaults#LOG_INTERVAL_MILLIS} per connection. No exception of a frame reaches the loader, no error of a
+ * decode stops the main thread, and no peer can flood the log.
  *
  * <h2>Sends</h2>
  * Each send asks the loader first if the peer has the channel, and sends nothing if not. All frames of one
@@ -261,7 +265,7 @@ public final class Frames {
                 if (Frames.isBadFrame(e)) {
                     Frames.badOnClient(state, e);
                 } else {
-                    AtlantisLogger.warn("The client handler of " + frame.kind() + " frames failed", e);
+                    Frames.handlerFailed(state, "The client handler of " + frame.kind() + " frames failed", e);
                 }
             }
         });
@@ -319,9 +323,9 @@ public final class Frames {
     }
 
     /**
-     * Runs the handler of a frame on the server thread. A frame or decode error of the handler makes the frame bad.
-     * Any other exception of the handler is a fault of the handler, not of the client: it is logged with its stack and
-     * does not count toward the bad frames of the player.
+     * Runs the handler of a frame on the server thread. A frame, read or decode error of the handler makes the frame
+     * bad. Any other exception of the handler is a fault of the handler, not of the client: it does not count toward
+     * the bad frames of the player, and is logged as {@link #handlerFailed} says.
      *
      * @param listener the server listener of the connection
      * @param server the server
@@ -340,20 +344,39 @@ public final class Frames {
             if (Frames.isBadFrame(e)) {
                 Frames.badOnServer(listener, server, state, e);
             } else {
-                AtlantisLogger.warn("The server handler of " + frame.kind() + " frames failed for " + listener.getOwner().getName(), e);
+                Frames.handlerFailed(state, "The server handler of " + frame.kind() + " frames failed for " + listener.getOwner().getName(), e);
             }
         }
     }
 
     /**
-     * Checks if an error of a handler is a fault of the peer: a bad frame, a decode that failed, or a decode that
-     * nests deeper than the stack allows.
+     * Checks if an error of a handler is a fault of the peer: a bad frame, a decode that failed, a read past the end of
+     * the body, or a decode that nests deeper than the stack allows.
      *
      * @param error the error of the handler
      * @return {@code true} if the error makes the frame bad
      */
     private static boolean isBadFrame(Throwable error) {
-        return error instanceof BadFrameException || error instanceof DecoderException || error instanceof StackOverflowError;
+        return error instanceof BadFrameException || error instanceof DecoderException || error instanceof IndexOutOfBoundsException
+            || error instanceof StackOverflowError;
+    }
+
+    /**
+     * Logs a fault of a handler at the warn level with its stack, if the {@link HandlerFaults} of the connection allow
+     * it. The line tells how many faults of the connection were not logged since the last logged one.
+     *
+     * @param state the frame state of the connection
+     * @param message what failed
+     * @param error the error of the handler
+     */
+    private static void handlerFailed(ConnectionFrames state, String message, Throwable error) {
+        var skipped = state.handlerFaults().record(Frames.nowMillis());
+        if (skipped < 0) {
+            return;
+        }
+
+        var line = skipped == 0 ? message : message + ". " + skipped + " faults of handlers on this connection since the last logged one were not logged";
+        AtlantisLogger.warn(line, error);
     }
 
     /**

@@ -34,6 +34,8 @@ public final class FramesGameTest {
 
     private static final int LARGE_BODY = 40_000;
 
+    private static final int HANDLER_FAULTS = 100;
+
     /**
      * Prevents instantiation.
      */
@@ -132,8 +134,9 @@ public final class FramesGameTest {
     }
 
     /**
-     * Checks that an exception of a handler that is not a frame or decode error is a fault of the handler: it does not
-     * count toward the bad frames of the player, so the limit does not disconnect the player.
+     * Checks that an exception of a handler that is not a frame, read or decode error is a fault of the handler: it
+     * does not count toward the bad frames of the player, so the limit does not disconnect the player. Of
+     * {@link #HANDLER_FAULTS} faults in a row, only the first is logged.
      *
      * @param helper the helper of the running test
      */
@@ -145,7 +148,7 @@ public final class FramesGameTest {
         });
 
         try {
-            for (var i = 0; i < BadFrames.LIMIT; i++) {
+            for (var i = 0; i < HANDLER_FAULTS; i++) {
                 Frames.receiveOnServer(player.connection, new byte[] {(byte) FrameKind.MESSAGE.id()});
             }
         } finally {
@@ -154,7 +157,33 @@ public final class FramesGameTest {
 
         helper.assertTrue(FramesGameTest.connection(player).isConnected(), "faults of the handler disconnected the player");
         helper.assertTrue(FramesGameTest.connection(player).getDisconnectionDetails() == null, "faults of the handler are to disconnect the player");
+        helper.assertValueEqual(FramesGameTest.frames(player).handlerFaults().logged(), 1, "logged faults");
         helper.succeed();
+    }
+
+    /**
+     * Checks that a handler that reads a truncated body itself, past its end, makes a bad frame of the player: Netty
+     * throws {@link IndexOutOfBoundsException}. At the limit the player is disconnected, and no fault is logged.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void aTruncatedBodyReadRawIsABadFrame(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var connection = FramesGameTest.connection(player);
+        var state = FramesGameTest.frames(player);
+        var previous = Frames.handleOnServer(FrameKind.MESSAGE, (listener, frames, frame) -> frame.body().readLong());
+
+        try {
+            for (var i = 0; i < BadFrames.LIMIT; i++) {
+                Frames.receiveOnServer(player.connection, new byte[] {(byte) FrameKind.MESSAGE.id(), 1, 2});
+            }
+        } finally {
+            Frames.handleOnServer(FrameKind.MESSAGE, previous);
+        }
+
+        helper.assertValueEqual(state.handlerFaults().logged(), 0, "logged faults");
+        helper.succeedWhen(() -> helper.assertTrue(connection.getDisconnectionDetails() != null, "truncated bodies did not disconnect the player"));
     }
 
     /**

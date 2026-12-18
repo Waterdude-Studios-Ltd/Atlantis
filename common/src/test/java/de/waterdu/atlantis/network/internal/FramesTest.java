@@ -204,6 +204,26 @@ class FramesTest {
     }
 
     /**
+     * Checks that a read of the body through the frame gives the value, and that a read past the end of the body or of
+     * a VarInt that is too long makes the frame bad.
+     */
+    @Test
+    void readOfABadBodyIsABadFrame() {
+        var frames = FrameWriter.write(FrameKind.REQUEST, buffer -> buffer.writeVarInt(7), ACCESS, PacketFlow.SERVERBOUND);
+        var frame = FrameReader.read(frames.getFirst(), ACCESS, new PartAssembler(PacketFlow.SERVERBOUND));
+
+        assertThat(frame).isNotNull();
+        assertThat(frame.read(FriendlyByteBuf::readVarInt)).isEqualTo(7);
+        assertThatThrownBy(() -> frame.read(FriendlyByteBuf::readVarInt)).isInstanceOf(BadFrameException.class);
+
+        var tooLong = new byte[] {(byte) FrameKind.REQUEST.id(), (byte) 0x80, (byte) 0x80, (byte) 0x80, (byte) 0x80, (byte) 0x80, 1};
+        var badVarInt = FrameReader.read(tooLong, ACCESS, new PartAssembler(PacketFlow.SERVERBOUND));
+
+        assertThat(badVarInt).isNotNull();
+        assertThatThrownBy(() -> badVarInt.read(FriendlyByteBuf::readVarInt)).isInstanceOf(BadFrameException.class);
+    }
+
+    /**
      * Checks that the frame body is a registry buffer over the registries that the reader got.
      */
     @Test

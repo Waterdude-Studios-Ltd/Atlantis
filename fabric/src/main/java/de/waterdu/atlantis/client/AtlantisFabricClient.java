@@ -23,13 +23,19 @@ public final class AtlantisFabricClient implements ClientModInitializer {
     /**
      * Installs the Fabric {@link ClientChannel}, registers the client receivers of the channel for the configuration
      * phase and the game, and runs {@link ClientNetwork#tick()} at the end of each client tick. The receivers are also
-     * what tells the server that this client can get the channel.
+     * what tells the server that this client can get the channel. Fabric runs the game receiver on the client main
+     * thread, maybe after the client dropped its player: then the frame is dropped.
      */
     @Override
     public void onInitializeClient() {
         ClientNetwork.install(new Channel());
         ClientConfigurationNetworking.registerGlobalReceiver(AtlantisFrame.TYPE, (payload, context) -> Frames.receiveOnClient(context.networkHandler(), payload.data()));
-        ClientPlayNetworking.registerGlobalReceiver(AtlantisFrame.TYPE, (payload, context) -> Frames.receiveOnClient(context.player().connection, payload.data()));
+        ClientPlayNetworking.registerGlobalReceiver(AtlantisFrame.TYPE, (payload, context) -> {
+            var player = context.client().player;
+            if (player != null) {
+                Frames.receiveOnClient(player.connection, payload.data());
+            }
+        });
         ClientTickEvents.END_CLIENT_TICK.register(__ -> ClientNetwork.tick());
     }
 

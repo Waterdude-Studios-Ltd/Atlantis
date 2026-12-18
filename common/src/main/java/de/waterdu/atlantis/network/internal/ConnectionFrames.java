@@ -16,7 +16,8 @@ import java.util.function.Supplier;
  * {@link FrameConnection}: it is made when the connection gets or sends its first frame, and dropped when the
  * connection handles its disconnection, in each phase. Thus no global state keeps a player after they leave.
  * <p>
- * It holds the {@link PartAssembler} of the direction that this side gets, the {@link BadFrames} of the peer, the lock
+ * It holds the {@link PartAssembler} of the direction that this side gets, the {@link BadFrames} of the peer, the
+ * {@link HandlerFaults} that limit the warn lines of failed handlers, the lock
  * that keeps the frames of one message together on the wire, and the attachments of the tasks that use the channel,
  * such as the state of the handshake or the requests that wait for a reply. When the connection drops it, each
  * attachment that is {@link AutoCloseable} is closed.
@@ -25,6 +26,7 @@ public final class ConnectionFrames {
 
     private final PartAssembler parts;
     private final BadFrames badFrames = new BadFrames();
+    private final HandlerFaults handlerFaults = new HandlerFaults();
     private final Object sendLock = new Object();
     private final Object attachmentLock = new Object();
     private final Map<Class<?>, Object> attachments = new HashMap<>();
@@ -62,6 +64,13 @@ public final class ConnectionFrames {
     }
 
     /**
+     * @return the limiter of the warn lines for the handler faults of this connection
+     */
+    public HandlerFaults handlerFaults() {
+        return this.handlerFaults;
+    }
+
+    /**
      * @return {@code true} after the connection dropped this state
      */
     public boolean closed() {
@@ -94,7 +103,9 @@ public final class ConnectionFrames {
      * once, because the connection is gone.
      *
      * @param type the type of the attachment, which is its key
-     * @param create makes the attachment. It runs while the state is locked, so it must not use this state.
+     * @param create makes the attachment. It runs while the state is locked, so it must not use this state, and it must
+     *     not block or wait for another thread: {@code close()} takes the same lock, on the server thread while it
+     *     holds the lock of the connection list.
      * @param <T> the type of the attachment
      * @return the attachment
      */
