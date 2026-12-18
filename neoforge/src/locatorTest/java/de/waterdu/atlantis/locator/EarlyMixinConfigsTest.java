@@ -26,6 +26,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -57,7 +59,7 @@ class EarlyMixinConfigsTest {
             }
             """;
 
-    private static final RunningMixin MIXIN = new RunningMixin("0.8.7", Set.of("UNSAFE_INJECTION"), CompatibilityLevel.JAVA_17);
+    private static final RunningMixin MIXIN = new RunningMixin("0.8.7", Set.of("UNSAFE_INJECTION"), CompatibilityLevel.JAVA_17, EnumSet.range(CompatibilityLevel.JAVA_6, CompatibilityLevel.JAVA_21));
 
     @TempDir
     Path config;
@@ -443,6 +445,95 @@ class EarlyMixinConfigsTest {
     }
 
     /**
+     * Checks that a config with a compatibility level that the Java or the ASM of the process does not support is not
+     * registered, that a child of such a config follows it, and that a supported level still registers.
+     */
+    @Test
+    void aConfigWithALevelThatTheProcessDoesNotSupportIsLeftToTrident() throws IOException {
+        jar(this.tridentFolder(), "a.jar", Map.of(
+                "tine.json", tine("a", "later.mixins.json", "child.mixins.json", "fine.mixins.json"),
+                "later.mixins.json", "{\"compatibilityLevel\": \"JAVA_22\", \"package\": \"p\"}",
+                "child.mixins.json", "{\"parent\": \"later.mixins.json\", \"package\": \"q\"}",
+                "fine.mixins.json", "{\"compatibilityLevel\": \"java_21\", \"package\": \"p\"}"
+        ));
+        var calls = new Calls();
+
+        try (var log = LogCapture.open()) {
+            assertThat(calls.register(this.config, this.mods)).containsExactly("fine.mixins.json");
+            assertThat(log.messages(Level.INFO)).contains(
+                    "Leaving mixin config later.mixins.json of Tine a to Trident, its compatibility level JAVA_22 needs a later Java or ASM",
+                    "Leaving mixin config child.mixins.json of Tine a to Trident, its parent later.mixins.json is left to Trident"
+            );
+        }
+    }
+
+    /**
+     * Checks that the supported compatibility levels follow the Java version and the ASM version as Mixin 0.8.7
+     * checks them, and that a level that the table does not know is not supported.
+     */
+    @Test
+    void supportedLevelsFollowJavaAndAsm() {
+        assertThat(RunningMixin.isSupported("JAVA_6", 1.6, asm(5, 0, 0))).isTrue();
+        assertThat(RunningMixin.isSupported("JAVA_8", 1.8, asm(5, 0, 0))).isTrue();
+        assertThat(RunningMixin.isSupported("JAVA_9", 9, asm(5, 2, 0))).isFalse();
+        assertThat(RunningMixin.isSupported("JAVA_21", 21, asm(9, 5, 0))).isTrue();
+        assertThat(RunningMixin.isSupported("JAVA_21", 21, asm(9, 4, 0))).isFalse();
+        assertThat(RunningMixin.isSupported("JAVA_22", 21, asm(9, 8, 0))).isFalse();
+        assertThat(RunningMixin.isSupported("JAVA_24", 25, asm(9, 7, 0))).isFalse();
+        assertThat(RunningMixin.isSupported("JAVA_24", 25, asm(9, 7, 1))).isTrue();
+        assertThat(RunningMixin.isSupported("JAVA_25", 25, asm(10, 0, 0))).isTrue();
+        assertThat(RunningMixin.isSupported("JAVA_26", 26, asm(10, 0, 0))).isFalse();
+    }
+
+    /**
+     * Checks that a config with the key {@code logger}, which Gson reads into a field of Mixin, is not registered,
+     * also with a {@code null} value.
+     */
+    @Test
+    void aConfigWithALoggerIsLeftToTrident() throws IOException {
+        jar(this.tridentFolder(), "a.jar", Map.of(
+                "tine.json", tine("a", "object.mixins.json", "null.mixins.json", "fine.mixins.json"),
+                "object.mixins.json", "{\"package\": \"p\", \"logger\": {}}",
+                "null.mixins.json", "{\"package\": \"p\", \"logger\": null}",
+                "fine.mixins.json", CONFIG
+        ));
+        var calls = new Calls();
+
+        try (var log = LogCapture.open()) {
+            assertThat(calls.register(this.config, this.mods)).containsExactly("fine.mixins.json");
+            assertThat(log.messages(Level.WARN)).containsExactlyInAnyOrder(
+                    "Leaving mixin config object.mixins.json of Tine a to Trident, it is not valid: Mixin cannot read the key logger",
+                    "Leaving mixin config null.mixins.json of Tine a to Trident, it is not valid: Mixin cannot read the key logger"
+            );
+        }
+    }
+
+    /**
+     * Checks that a config whose check fails, such as a {@code minVersion} with a part that Mixin cannot parse, is left
+     * to Trident alone, and that the other configs and Tines still register.
+     */
+    @Test
+    void aConfigWhoseCheckFailsIsLeftToTrident() throws IOException {
+        jar(this.tridentFolder(), "a.jar", Map.of(
+                "tine.json", tine("a", "version.mixins.json", "a.mixins.json"),
+                "version.mixins.json", "{\"minVersion\": \"0.40000\", \"package\": \"p\"}",
+                "a.mixins.json", CONFIG
+        ));
+        jar(this.tridentFolder(), "b.jar", Map.of(
+                "tine.json", tine("b", "b.mixins.json"),
+                "b.mixins.json", CONFIG
+        ));
+        var calls = new Calls();
+
+        try (var log = LogCapture.open()) {
+            assertThat(calls.register(this.config, this.mods)).containsExactlyInAnyOrder("a.mixins.json", "b.mixins.json");
+            assertThat(log.messages(Level.WARN)).contains(
+                    "Leaving mixin config version.mixins.json of Tine a to Trident, it is not valid: Version parts cannot exceed 32767, found 40000"
+            );
+        }
+    }
+
+    /**
      * Checks that a config name that a mod declares is skipped with the error text of Trident and is not copied, and
      * that the other configs of the Tine still register.
      */
@@ -589,6 +680,18 @@ class EarlyMixinConfigsTest {
         }
 
         return "{\"id\": \"" + id + "\", \"version\": \"1.0.0\", \"mixins\": [" + String.join(", ", names) + "]}";
+    }
+
+    /**
+     * Makes an ASM check for a version of ASM.
+     *
+     * @param major the major version of ASM
+     * @param minor the minor version of ASM
+     * @param patch the patch version of ASM
+     * @return a check that is {@code true} for each version that is not above the given version
+     */
+    private static RunningMixin.AsmCheck asm(int major, int minor, int patch) {
+        return (needMajor, needMinor, needPatch) -> Arrays.compare(new int[]{major, minor, patch}, new int[]{needMajor, needMinor, needPatch}) >= 0;
     }
 
     /**

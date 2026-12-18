@@ -118,6 +118,7 @@ final class EarlyMixinConfigs {
     private static final String MIN_VERSION = "minVersion";
     private static final String REQUIRED_FEATURES = "requiredFeatures";
     private static final String COMPATIBILITY_LEVEL = "compatibilityLevel";
+    private static final String LOGGER_FIELD = "logger";
     private static final Map<String, String> MOVED_LISTS = Map.of(MIXINS, MIXINS_KEY, "client", CLIENT_KEY, "server", SERVER_KEY);
     private static final Map<String, ValueType> CONFIG_TYPES = Map.ofEntries(
             Map.entry(PARENT, ValueType.STRING),
@@ -269,8 +270,8 @@ final class EarlyMixinConfigs {
      * @param config the JSON of the config
      * @param tineId the ID of the Tine
      * @return the JSON of the copy, in UTF-8, with {@code \n} line endings
-     * @throws IllegalArgumentException if the config is not a JSON object, or has a value of a type that Mixin cannot
-     *     read
+     * @throws IllegalArgumentException if the config is not a JSON object, has the key {@code logger}, or has a value
+     *     of a type that Mixin cannot read
      */
     static byte[] rewrite(byte[] config, String tineId) {
         return EarlyMixinConfigs.rewrite(EarlyMixinConfigs.parse(config), tineId);
@@ -282,9 +283,14 @@ final class EarlyMixinConfigs {
      * @param config the config
      * @param tineId the ID of the Tine
      * @return the JSON of the copy, in UTF-8, with {@code \n} line endings
-     * @throws IllegalArgumentException if the config has a value of a type that Mixin cannot read
+     * @throws IllegalArgumentException if the config has the key {@code logger}, or a value of a type that Mixin
+     *     cannot read
      */
     private static byte[] rewrite(JsonObject config, String tineId) {
+        if (config.has(LOGGER_FIELD)) {
+            throw new IllegalArgumentException("Mixin cannot read the key " + LOGGER_FIELD);
+        }
+
         EarlyMixinConfigs.checkTypes(config, CONFIG_TYPES, "");
 
         var result = new JsonObject();
@@ -346,7 +352,9 @@ final class EarlyMixinConfigs {
      * fields of {@code MixinConfig}, {@code MixinConfig.InjectorOptions} and {@code MixinConfig.OverwriteOptions}.
      * {@code MixinConfig.create} reads them with a plain {@code Gson}, and {@code Config.create} turns each error into
      * a {@code MixinInitialisationError}. The locator does not read the config with {@code MixinConfig} itself: the
-     * class is private to Mixin, and each instance changes the global state of Mixin.
+     * class is private to Mixin, and each instance changes the global state of Mixin. The field
+     * {@code MixinConfig.logger} is not transient and has no {@code @SerializedName}, so Gson also reads the key
+     * {@code logger}, and fails for each value: {@link #rewrite(JsonObject, String)} refuses that key.
      *
      * @param json the JSON object
      * @param types the type of each known key
@@ -572,7 +580,9 @@ final class EarlyMixinConfigs {
      * skipped with the error text of {@code TineMixins.register}. The other configs are claimed, but these are not
      * copied, so that Trident adds them later:
      * <ul>
-     * <li>a config that is not a JSON object, or has a value of a type that Mixin cannot read</li>
+     * <li>a config that is not a JSON object, has the key {@code logger}, has a value of a type that Mixin cannot
+     *     read, or has a value that the checks fail to read, such as a {@code minVersion} with a part above
+     *     32767</li>
      * <li>a config that Mixin could fail to create, see {@link #reasonToLeave(JsonObject, RunningMixin)}</li>
      * <li>a config whose {@code parent} is not a copied config of the same Tine, or whose parents form a loop. Mixin
      *     could not read such a parent from the early folder, or would throw an error.</li>
@@ -603,15 +613,16 @@ final class EarlyMixinConfigs {
 
             JsonObject config;
             byte[] copy;
+            String reason;
             try {
                 config = EarlyMixinConfigs.parse(entry.getValue());
                 copy = EarlyMixinConfigs.rewrite(config, tine.id());
+                reason = EarlyMixinConfigs.reasonToLeave(config, mixin);
             } catch (RuntimeException e) {
                 LOGGER.warn("Leaving mixin config {} of Tine {} to Trident, it is not valid: {}", name, tine.id(), e.getMessage());
                 continue;
             }
 
-            var reason = EarlyMixinConfigs.reasonToLeave(config, mixin);
             if (reason != null) {
                 LOGGER.info("Leaving mixin config {} of Tine {} to Trident, {}", name, tine.id(), reason);
                 continue;
@@ -647,8 +658,9 @@ final class EarlyMixinConfigs {
      * <li>{@code checkVersion} throws for a required config whose {@code minVersion} is above the running Mixin</li>
      * <li>{@code checkFeatures} throws for a required config with a {@code requiredFeatures} entry that is not
      *     active</li>
-     * <li>{@code initCompatibilityLevel} throws for a {@code compatibilityLevel} that is not a level of Mixin, or that
-     *     Mixin cannot change to from its current level</li>
+     * <li>{@code initCompatibilityLevel} throws for a {@code compatibilityLevel} that is not a level of Mixin, that
+     *     Mixin cannot change to from its current level, or that the Java or the ASM of the process does not support
+     *     ({@link RunningMixin#isSupported(String, double, RunningMixin.AsmCheck)})</li>
      * </ul>
      * A config that is not required is left to Trident for the version and the features too: Mixin does not apply it
      * there either.
@@ -656,6 +668,8 @@ final class EarlyMixinConfigs {
      * @param config the config, with values of the types that Mixin reads
      * @param mixin the running Mixin
      * @return the reason for the log, or {@code null} if Mixin can create the config
+     * @throws IllegalArgumentException if {@code minVersion} has a part above 32767, which
+     *     {@code VersionNumber.parse} refuses
      */
     private static @Nullable String reasonToLeave(JsonObject config, RunningMixin mixin) {
         var injectors = config.get(INJECTORS);
@@ -684,18 +698,20 @@ final class EarlyMixinConfigs {
         }
 
         var compatibility = EarlyMixinConfigs.text(config.get(COMPATIBILITY_LEVEL));
-        return compatibility == null ? null : EarlyMixinConfigs.reasonToLeaveLevel(compatibility, mixin.compatibility());
+        return compatibility == null ? null : EarlyMixinConfigs.reasonToLeaveLevel(compatibility, mixin);
     }
 
     /**
      * Finds why Mixin could refuse the compatibility level of a config, as {@code MixinConfig.initCompatibilityLevel}
-     * of sponge-mixin 0.16.4 (Mixin 0.8.7) does.
+     * of sponge-mixin 0.16.4 (Mixin 0.8.7) does. A level that the process does not support is always refused. Mixin
+     * checks the support only for a level above its current level, but each level below a supported level is
+     * supported too.
      *
      * @param name the compatibility level of the config
-     * @param current the compatibility level of Mixin
+     * @param mixin the running Mixin
      * @return the reason for the log, or {@code null} if Mixin accepts the level
      */
-    private static @Nullable String reasonToLeaveLevel(String name, CompatibilityLevel current) {
+    private static @Nullable String reasonToLeaveLevel(String name, RunningMixin mixin) {
         CompatibilityLevel level;
         try {
             level = CompatibilityLevel.valueOf(name.trim().toUpperCase(Locale.ROOT));
@@ -703,8 +719,13 @@ final class EarlyMixinConfigs {
             return "its compatibility level " + name + " is not a level of Mixin";
         }
 
+        var current = mixin.compatibility();
         if (level == current) {
             return null;
+        }
+
+        if (!mixin.supported().contains(level)) {
+            return "its compatibility level " + level + " needs a later Java or ASM";
         }
 
         var tooOld = current.isAtLeast(level) && !current.canSupport(level);
