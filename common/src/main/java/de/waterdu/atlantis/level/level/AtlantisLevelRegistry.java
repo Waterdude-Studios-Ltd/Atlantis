@@ -2,8 +2,8 @@ package de.waterdu.atlantis.level.level;
 
 import com.google.common.collect.Lists;
 import de.waterdu.atlantis.Atlantis;
-import de.waterdu.atlantis.level.level.implementation.AtlantisChunkGenerator;
-import de.waterdu.atlantis.level.level.implementation.VoidStructureGridChunkGenerator;
+import de.waterdu.atlantis.level.level.impl.AtlantisChunkGenerator;
+import de.waterdu.atlantis.level.level.impl.VoidStructureGridChunkGenerator;
 import de.waterdu.atlantis.trident.TineOwnership;
 import de.waterdu.atlantis.trident.TineRegistries;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapped;

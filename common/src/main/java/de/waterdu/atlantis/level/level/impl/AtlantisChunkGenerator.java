@@ -1,4 +1,4 @@
-package de.waterdu.atlantis.level.level.implementation;
+package de.waterdu.atlantis.level.level.impl;
 
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.world.level.StructureManager;

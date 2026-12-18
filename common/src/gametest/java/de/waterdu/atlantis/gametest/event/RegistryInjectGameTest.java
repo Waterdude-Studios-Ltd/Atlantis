@@ -2,7 +2,7 @@ package de.waterdu.atlantis.gametest.event;
 
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.gametest.GameTestLevels;
-import de.waterdu.atlantis.level.level.implementation.AtlantisChunkGenerator;
+import de.waterdu.atlantis.level.level.impl.AtlantisChunkGenerator;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.ResourceKey;

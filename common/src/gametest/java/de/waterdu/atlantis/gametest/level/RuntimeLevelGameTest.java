@@ -10,7 +10,7 @@ import de.waterdu.atlantis.gametest.GameTestPlayers;
 import de.waterdu.atlantis.Settings;
 import de.waterdu.atlantis.level.level.AtlantisLevelRegistry;
 import de.waterdu.atlantis.level.level.DimensionTypeDeclarations;
-import de.waterdu.atlantis.level.level.implementation.AtlantisChunkGenerator;
+import de.waterdu.atlantis.level.level.impl.AtlantisChunkGenerator;
 import de.waterdu.atlantis.level.runtime.CopyOptions;
 import de.waterdu.atlantis.level.runtime.MemoryLevels;
 import de.waterdu.atlantis.level.runtime.RemoveOptions;
