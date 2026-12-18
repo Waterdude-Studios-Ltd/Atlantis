@@ -41,6 +41,11 @@ import java.util.Set;
  * still get them. It must come first in the service file, because javac stops calling processors in a round when the
  * processors before them claim all of its annotations. It uses no class of Minecraft, because the processor path of a
  * Tine build has none.
+ * <p>
+ * Gradle knows it as an isolating processor, not an aggregating one: javac gives a {@code *} processor every
+ * annotation, also ones with source retention such as {@link Override}, and Gradle then recompiles all sources for an
+ * aggregating processor. Thus, an incremental build checks only the sources that it compiles, and finds two messages
+ * with one name only if it compiles both. A full build checks all messages.
  */
 @NullMarked
 @SupportedAnnotationTypes("*")
