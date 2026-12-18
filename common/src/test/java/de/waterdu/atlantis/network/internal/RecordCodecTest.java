@@ -271,17 +271,23 @@ class RecordCodecTest {
 
     /**
      * Checks that a serverbound text of nested translatables that each use their argument twice is refused at once,
-     * because it expands to 2<sup>40</sup> parts, and that a clientbound one is not checked.
+     * because it expands to 2<sup>40</sup> visits, also when the innermost text gives no parts.
      */
     @Test
     void serverboundTranslatableBombIsRefused() {
-        var bomb = bomb(40);
+        for (var leaf : bombLeaves()) {
+            var bomb = bomb(40, leaf);
 
-        assertTimeoutPreemptively(Duration.ofSeconds(1), () -> assertThatThrownBy(() -> decodeTexts(bomb, PacketFlow.SERVERBOUND))
-            .isInstanceOf(DecoderException.class)
-            .hasMessageContaining("expand"));
+            assertTimeoutPreemptively(Duration.ofSeconds(1), () -> assertThatThrownBy(() -> decodeTexts(bomb, PacketFlow.SERVERBOUND))
+                .as("bomb of %s", leaf)
+                .isInstanceOf(DecoderException.class)
+                .hasMessageContaining("expand")
+            );
+        }
+
         assertTimeoutPreemptively(Duration.ofSeconds(1), () -> assertThatThrownBy(() -> decodeTexts(bomb(20), PacketFlow.SERVERBOUND))
-            .isInstanceOf(DecoderException.class));
+            .isInstanceOf(DecoderException.class)
+        );
     }
 
     /**
@@ -379,19 +385,47 @@ class RecordCodecTest {
     }
 
     /**
-     * Checks that a serverbound item stack whose name is a translatable bomb is refused at once.
+     * Checks that a serverbound item stack whose name is a translatable bomb is refused at once, also when the
+     * innermost text gives no parts.
      */
     @Test
     void serverboundStackWithABombIsRefused() {
-        var stack = new ItemStack(Items.DIAMOND_SWORD);
-        stack.set(DataComponents.CUSTOM_NAME, bomb(40));
-        var buffer = buffer();
-        VarInt.write(buffer, 1);
-        ItemStack.OPTIONAL_STREAM_CODEC.encode(buffer, stack);
+        for (var leaf : bombLeaves()) {
+            var stack = new ItemStack(Items.DIAMOND_SWORD);
+            stack.set(DataComponents.CUSTOM_NAME, bomb(40, leaf));
+            var buffer = buffer();
+            VarInt.write(buffer, 1);
+            ItemStack.OPTIONAL_STREAM_CODEC.encode(buffer, stack);
 
-        assertTimeoutPreemptively(Duration.ofSeconds(1), () -> assertThatThrownBy(() -> RecordCodec.of(StackList.class).decode(buffer, PacketFlow.SERVERBOUND))
-            .isInstanceOf(DecoderException.class)
-            .hasMessageContaining("expand"));
+            assertTimeoutPreemptively(Duration.ofSeconds(1), () -> assertThatThrownBy(() -> RecordCodec.of(StackList.class).decode(buffer, PacketFlow.SERVERBOUND))
+                .as("bomb of %s", leaf)
+                .isInstanceOf(DecoderException.class)
+                .hasMessageContaining("expand")
+            );
+        }
+    }
+
+    /**
+     * Checks that a serverbound text with an item in its hover event decodes without a log line and without the
+     * hover event, also when the name and the lore of the item hold selectors that are not valid.
+     */
+    @Test
+    void serverboundHoverItemDecodesWithoutALogLine() {
+        var stack = new ItemStack(Items.DIAMOND_SWORD);
+        stack.set(DataComponents.CUSTOM_NAME, Component.selector("@q[", Optional.empty()));
+        stack.set(DataComponents.ITEM_NAME, Component.selector("@w[", Optional.empty()));
+        stack.set(DataComponents.LORE, new ItemLore(List.of(Component.selector("@e[", Optional.empty()))));
+        var hover = new HoverEvent(HoverEvent.Action.SHOW_ITEM, new HoverEvent.ItemStackInfo(stack));
+        var title = Component.literal("Hover").withStyle(style -> style.withHoverEvent(hover).withColor(ChatFormatting.RED));
+
+        try (var log = LogCapture.of(SelectorContents.class)) {
+            var decoded = decodeTexts(title, PacketFlow.SERVERBOUND).title().compile(false);
+
+            assertThat(log.events(Level.WARN)).isEmpty();
+            assertThat(eventsOf(decoded)).isEmpty();
+            assertThat(decoded.getString()).isEqualTo("Hover");
+            assertThat(decoded.getStyle().getColor()).isEqualTo(TextColor.fromLegacyFormat(ChatFormatting.RED));
+        }
     }
 
     /**
@@ -703,19 +737,41 @@ class RecordCodecTest {
     }
 
     /**
-     * Makes nested translatable texts whose fallback uses the argument twice, so that the text expands to
-     * 2<sup>depth</sup> copies of the innermost text.
+     * Makes nested translatable texts whose fallback uses the argument twice, with a red {@code x} as the innermost
+     * text.
      *
      * @param depth the number of nested translatable texts
      * @return the outermost text
      */
     private static Component bomb(int depth) {
-        Component bomb = Component.literal("x").withStyle(ChatFormatting.RED);
+        return bomb(depth, Component.literal("x").withStyle(ChatFormatting.RED));
+    }
+
+    /**
+     * Makes nested translatable texts whose fallback uses the argument twice, so that the text expands to
+     * 2<sup>depth</sup> copies of the innermost text.
+     *
+     * @param depth the number of nested translatable texts
+     * @param leaf the innermost text
+     * @return the outermost text
+     */
+    private static Component bomb(int depth, Component leaf) {
+        var bomb = leaf;
         for (var i = 0; i < depth; i++) {
             bomb = Component.translatableWithFallback("atlantis.test.bomb", "%1$s%1$s", bomb);
         }
 
         return bomb;
+    }
+
+    /**
+     * @return innermost texts for a bomb: a literal text, and texts that give no parts, which are a translatable text
+     *     with an empty key, one with an empty fallback, and one with an empty key and siblings like it
+     */
+    private static List<Component> bombLeaves() {
+        var siblings = Component.translatable("").append(Component.translatable("")).append(Component.translatable(""));
+        return List.of(Component.literal("x").withStyle(ChatFormatting.RED), Component.translatable(""),
+            Component.translatableWithFallback("atlantis.test.empty", ""), siblings);
     }
 
     /**

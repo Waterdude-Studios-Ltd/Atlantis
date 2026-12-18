@@ -54,10 +54,11 @@ import java.util.stream.Stream;
  * cannot resolve a text into events or NBT.
  * <p>
  * The size of a text is the work that server code does when it visits the text, for example with
- * {@link Component#getString()}: each part that a visit gives counts one, plus one for each of its characters. A
- * translatable text gives the parts of its format, as {@link TranslatableContents} splits it in the current
- * {@link Language}, and each argument once for each time that the format uses it. Thus, nested translatable texts
- * that use their argument twice double the size at each level. All texts of the decode, also those in item stacks,
+ * {@link Component#getString()}. Each visit of a component counts one, also when its contents give nothing. Each part
+ * that the contents give counts one, plus one for each of its characters. A translatable text gives the parts of its
+ * format, as {@link TranslatableContents} splits it in the current {@link Language}, and visits each component
+ * argument once for each time that the format uses it. Thus, each use of an argument counts at least one, and nested
+ * translatable texts that use their argument twice double the size at each level. All texts of the decode, also those in item stacks,
  * share one budget of sizes. A text that is larger than the budget left makes the decode fail.
  * <p>
  * The text rule applies to each text that vanilla data components of an item stack hold: the custom name, the item
@@ -85,6 +86,8 @@ final class UntrustedContent {
 
     private static final String SELECTOR = "selector";
 
+    private static final List<String> EVENT_KEYS = List.of("clickEvent", "hoverEvent", "insertion");
+
     private long budget;
 
     /**
@@ -97,9 +100,10 @@ final class UntrustedContent {
     }
 
     /**
-     * Reads a text as {@link ComponentSerialization#STREAM_CODEC} does, and applies the text rule. The pattern of
-     * each selector is replaced before the decode, so that the decode does not parse and log a pattern of the
-     * client.
+     * Reads a text as {@link ComponentSerialization#STREAM_CODEC} does, and applies the text rule. Before the decode,
+     * the click events, hover events and insertions are removed from the tag, so that the decode does not read the
+     * item stacks and entity data of a hover event, and the pattern of each selector is replaced, so that the decode
+     * does not parse and log a pattern of the client.
      *
      * @param buffer the buffer to read from
      * @return the safe text
@@ -108,7 +112,7 @@ final class UntrustedContent {
     Component readText(RegistryFriendlyByteBuf buffer) {
         var tag = TAGS.decode(buffer);
         var patterns = new ArrayList<String>();
-        replaceSelectors(tag, patterns);
+        prepare(tag, patterns);
 
         var ops = buffer.registryAccess().createSerializationContext(NbtOps.INSTANCE);
         var component = ComponentSerialization.CODEC.parse(ops, tag)
@@ -132,7 +136,7 @@ final class UntrustedContent {
      * Copies a component with the text rule.
      *
      * @param component the component to copy
-     * @param patterns the selector patterns of the client, by the index that {@link #replaceSelectors(Tag, List)}
+     * @param patterns the selector patterns of the client, by the index that {@link #prepare(Tag, List)}
      *     put in their place, or an empty list if the patterns were not replaced
      * @return a new component
      */
@@ -170,15 +174,15 @@ final class UntrustedContent {
     }
 
     /**
-     * Gives the size of a component that has only literal, translatable and keybind contents: the parts that a visit
-     * gives, plus their characters. It visits each part of the component once, so it takes time in proportion to the
-     * component, not to its size.
+     * Gives the size of a component that has only literal, translatable and keybind contents: one for the visit of
+     * the component, plus the parts that its contents give and their characters, plus the size of each sibling. It
+     * looks at each part of the component once, so it takes time in proportion to the component, not to its size.
      *
      * @param component the component
      * @return the size, or {@code Long.MAX_VALUE / 4} if it is larger
      */
     static long size(Component component) {
-        var size = sizeOf(component.getContents());
+        var size = add(1L, sizeOf(component.getContents()));
         for (var sibling : component.getSiblings()) {
             size = add(size, size(sibling));
         }
@@ -328,21 +332,27 @@ final class UntrustedContent {
     }
 
     /**
-     * Replaces the pattern of each selector in a text tag with its index in the list, which is a valid selector
-     * that the decode parses without a log line.
+     * Prepares the tag of a text for the decode. It removes the click events, hover events and insertions, which the
+     * text rule removes anyway. Then each compound that is left is a text component, and the pattern of each selector
+     * in it is replaced with its index in the list, which is a valid selector that the decode parses without a log
+     * line.
      *
      * @param tag the tag to change
      * @param patterns the list to add the patterns to
      */
-    private static void replaceSelectors(Tag tag, List<String> patterns) {
+    private static void prepare(Tag tag, List<String> patterns) {
         if (tag instanceof CompoundTag compound) {
+            for (var key : EVENT_KEYS) {
+                compound.remove(key);
+            }
+
             if (compound.get(SELECTOR) instanceof StringTag selector) {
                 compound.putString(SELECTOR, Integer.toString(patterns.size()));
                 patterns.add(selector.getAsString());
             }
 
             for (var key : compound.getAllKeys()) {
-                replaceSelectors(compound.get(key), patterns);
+                prepare(compound.get(key), patterns);
             }
 
             return;
@@ -350,7 +360,7 @@ final class UntrustedContent {
 
         if (tag instanceof ListTag list) {
             for (var element : list) {
-                replaceSelectors(element, patterns);
+                prepare(element, patterns);
             }
         }
     }
