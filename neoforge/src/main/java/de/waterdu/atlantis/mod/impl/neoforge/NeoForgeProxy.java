@@ -18,6 +18,9 @@ import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.util.server.CommandRegistry;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.locale.Language;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.ComponentContents;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -38,6 +41,7 @@ import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.common.util.BlockSnapshot;
 import net.neoforged.neoforge.common.util.FakePlayer;
+import net.neoforged.neoforge.common.util.InsertingContents;
 import net.neoforged.neoforge.common.world.chunk.ForcedChunkManager;
 import net.neoforged.neoforge.event.EventHooks;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
@@ -173,6 +177,29 @@ public class NeoForgeProxy extends NeoForgeTridentHost implements ModLoaderDeleg
     @Override
     public boolean canReceiveFrames(ServerCommonPacketListenerImpl listener) {
         return listener.hasChannel(AtlantisFrame.TYPE);
+    }
+
+    /**
+     * Gives the translation of a key as a text, which NeoForge keeps for a lang file entry that is an array.
+     *
+     * @param key the translation key
+     * @return the text of {@code Language.getComponent}, or {@code null} if the translation is a string or there is
+     *     none
+     */
+    @Override
+    public @Nullable Component componentTranslation(String key) {
+        return Language.getInstance().getComponent(key);
+    }
+
+    /**
+     * Gives the index of the argument that {@link InsertingContents} insert.
+     *
+     * @param contents the contents of a part of a translation text
+     * @return the index of the argument, or {@code -1} if the contents are not {@link InsertingContents}
+     */
+    @Override
+    public int insertedArgument(ComponentContents contents) {
+        return contents instanceof InsertingContents inserting ? inserting.index() : -1;
     }
 
     /**

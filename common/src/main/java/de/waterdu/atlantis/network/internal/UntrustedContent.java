@@ -1,5 +1,7 @@
 package de.waterdu.atlantis.network.internal;
 
+import de.waterdu.atlantis.mod.Mods;
+import de.waterdu.atlantis.mod.proxy.delegate.ModLoaderDelegate;
 import io.netty.buffer.ByteBuf;
 import io.netty.handler.codec.DecoderException;
 import net.minecraft.core.Holder;
@@ -19,7 +21,9 @@ import net.minecraft.network.chat.ComponentContents;
 import net.minecraft.network.chat.ComponentSerialization;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.contents.KeybindContents;
+import net.minecraft.network.chat.contents.NbtContents;
 import net.minecraft.network.chat.contents.PlainTextContents;
+import net.minecraft.network.chat.contents.ScoreContents;
 import net.minecraft.network.chat.contents.SelectorContents;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.network.codec.ByteBufCodecs;
@@ -35,11 +39,16 @@ import net.minecraft.world.item.component.ItemContainerContents;
 import net.minecraft.world.item.component.ItemLore;
 import net.minecraft.world.item.component.WrittenBookContent;
 import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.function.ToIntFunction;
 import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -58,8 +67,11 @@ import java.util.stream.Stream;
  * that the contents give counts one, plus one for each of its characters. A translatable text gives the parts of its
  * format, as {@link TranslatableContents} splits it in the current {@link Language}, and visits each component
  * argument once for each time that the format uses it. Thus, each use of an argument counts at least one, and nested
- * translatable texts that use their argument twice double the size at each level. All texts of the decode, also those in item stacks,
- * share one budget of sizes. A text that is larger than the budget left makes the decode fail.
+ * translatable texts that use their argument twice double the size at each level. A format that vanilla refuses
+ * counts each argument once for each {@code %} in it. On a loader that keeps a translation as a text, such as
+ * NeoForge for a lang file entry that is an array, the translatable text shows that text and not the format, so the
+ * size counts that text and the arguments that it inserts ({@link Translations}). All texts of the decode, also those
+ * in item stacks, share one budget of sizes. A text that is larger than the budget left makes the decode fail.
  * <p>
  * The text rule applies to each text that vanilla data components of an item stack hold: the custom name, the item
  * name, the lore, the pages of a written book, and the descriptions of an inline trim material or trim pattern. It
@@ -80,7 +92,7 @@ final class UntrustedContent {
 
     private static final long CAP = Long.MAX_VALUE / 4;
 
-    private static final long[] NO_ARGUMENTS = new long[0];
+    private static final Object[] NO_ARGUMENTS = new Object[0];
 
     private static final StreamCodec<ByteBuf, Tag> TAGS = ByteBufCodecs.tagCodec(() -> NbtAccounter.create(2_097_152L));
 
@@ -88,15 +100,28 @@ final class UntrustedContent {
 
     private static final List<String> EVENT_KEYS = List.of("clickEvent", "hoverEvent", "insertion");
 
+    private final Translations translations;
+
     private long budget;
+
+    /**
+     * Creates the state of one decode with the translation hooks of the active loader.
+     *
+     * @param budget the largest total size that the texts of the decode can have
+     */
+    UntrustedContent(long budget) {
+        this(budget, Translations.ofLoader());
+    }
 
     /**
      * Creates the state of one decode.
      *
      * @param budget the largest total size that the texts of the decode can have
+     * @param translations the translation hooks of the loader
      */
-    UntrustedContent(long budget) {
+    UntrustedContent(long budget, Translations translations) {
         this.budget = budget;
+        this.translations = translations;
     }
 
     /**
@@ -174,20 +199,15 @@ final class UntrustedContent {
     }
 
     /**
-     * Gives the size of a component that has only literal, translatable and keybind contents: one for the visit of
-     * the component, plus the parts that its contents give and their characters, plus the size of each sibling. It
-     * looks at each part of the component once, so it takes time in proportion to the component, not to its size.
+     * Gives the size of a text, which is one for the visit of the text, plus the parts that its contents give and
+     * their characters, plus the size of each sibling. It looks at each part of the text and of the translations that
+     * it shows once, so it takes time in proportion to them, not to the size.
      *
-     * @param component the component
+     * @param component the text, which has only literal, translatable and keybind contents
      * @return the size, or {@code Long.MAX_VALUE / 4} if it is larger
      */
-    static long size(Component component) {
-        var size = add(1L, sizeOf(component.getContents()));
-        for (var sibling : component.getSiblings()) {
-            size = add(size, size(sibling));
-        }
-
-        return size;
+    long size(Component component) {
+        return this.size(component, new ArrayDeque<>());
     }
 
     /**
@@ -321,7 +341,7 @@ final class UntrustedContent {
      * @throws DecoderException if the text is larger than the budget left
      */
     private MutableComponent spend(MutableComponent component) {
-        var size = size(component);
+        var size = this.size(component);
         if (size > this.budget) {
             throw new DecoderException("The texts of the value expand to more than the budget of the decode allows. "
                 + "A text has the size " + (size >= CAP ? "more than " + CAP : size) + ", and " + this.budget + " is left.");
@@ -384,41 +404,147 @@ final class UntrustedContent {
     }
 
     /**
-     * @param contents literal, translatable or keybind contents
-     * @return the size of the contents
+     * Gives the size of a text while the translatable texts of the stack are visited.
+     *
+     * @param component the text
+     * @param stack the translatable texts that enclose the text, the innermost first
+     * @return the size
      */
-    private static long sizeOf(ComponentContents contents) {
+    private long size(Component component, Deque<Frame> stack) {
+        var size = add(1L, this.sizeOf(component.getContents(), stack));
+        for (var sibling : component.getSiblings()) {
+            size = add(size, this.size(sibling, stack));
+        }
+
+        return size;
+    }
+
+    /**
+     * Gives the size of the parts that contents give. Contents that insert an argument give the argument of the
+     * innermost translatable text. Contents of a translation text whose parts cannot be counted, because they are of
+     * a type that neither vanilla nor the hooks know, give the largest size, so the text is refused.
+     *
+     * @param contents the contents
+     * @param stack the translatable texts that enclose the contents, the innermost first
+     * @return the size
+     */
+    private long sizeOf(ComponentContents contents, Deque<Frame> stack) {
+        if (contents instanceof PlainTextContents plain) {
+            return 1L + plain.text().length();
+        }
+
         if (contents instanceof TranslatableContents translatable) {
-            var arguments = translatable.getArgs();
-            var sizes = new long[arguments.length];
+            return this.translationSize(translatable, stack);
+        }
+
+        if (contents instanceof KeybindContents keybind) {
+            var name = keybind.getName();
+            return Math.max(1L + name.length(), this.translationSize(new TranslatableContents(name, null, NO_ARGUMENTS), stack));
+        }
+
+        var index = this.translations.insertedArgument().applyAsInt(contents);
+        if (index >= 0) {
+            return insertedSize(index, stack);
+        }
+
+        if (contents instanceof SelectorContents || contents instanceof ScoreContents || contents instanceof NbtContents) {
+            return visitedSize(contents);
+        }
+
+        return CAP;
+    }
+
+    /**
+     * Gives the size of the parts of translatable contents. The parts are the translation as a text if the hooks
+     * give one, and else the parts of the format. As on NeoForge, translatable contents that a translatable text of
+     * the stack already visits give nothing.
+     *
+     * @param translatable the translatable contents
+     * @param stack the translatable texts that enclose the contents, the innermost first
+     * @return the size
+     */
+    private long translationSize(TranslatableContents translatable, Deque<Frame> stack) {
+        for (var frame : stack) {
+            if (frame.contents() == translatable) {
+                return 0L;
+            }
+        }
+
+        var arguments = translatable.getArgs();
+        var sizes = new long[arguments.length];
+        stack.push(new Frame(translatable, null));
+        try {
             for (var i = 0; i < arguments.length; i++) {
-                sizes[i] = arguments[i] instanceof Component argument ? size(argument) : 1L + String.valueOf(arguments[i]).length();
+                sizes[i] = arguments[i] instanceof Component argument ? this.size(argument, stack) : 1L + String.valueOf(arguments[i]).length();
+            }
+        } finally {
+            stack.pop();
+        }
+
+        stack.push(new Frame(translatable, sizes));
+        try {
+            var component = this.translations.components().apply(translatable.getKey());
+            if (component != null) {
+                return this.size(component, stack);
             }
 
             var language = Language.getInstance();
             var fallback = translatable.getFallback();
             var format = fallback == null ? language.getOrDefault(translatable.getKey()) : language.getOrDefault(translatable.getKey(), fallback);
             return formatSize(format, sizes);
+        } finally {
+            stack.pop();
         }
-
-        if (contents instanceof KeybindContents keybind) {
-            var name = keybind.getName();
-            return Math.max(1L + name.length(), formatSize(Language.getInstance().getOrDefault(name), NO_ARGUMENTS));
-        }
-
-        return contents instanceof PlainTextContents plain ? 1L + plain.text().length() : 1L;
     }
 
     /**
-     * Gives the size of a translatable format with the rules of {@code TranslatableContents.decomposeTemplate}: a
-     * format that it refuses is one literal part.
+     * Gives the size of contents that insert an argument of the innermost translatable text, as NeoForge's
+     * {@code neoforge:inserting} contents do. With no such argument, they give the text {@code %N$s}. An argument
+     * that inserts an argument of its own translatable text gives the largest size, so the text is refused.
+     *
+     * @param index the index of the argument
+     * @param stack the translatable texts that enclose the contents, the innermost first
+     * @return the size
+     */
+    private static long insertedSize(int index, Deque<Frame> stack) {
+        var top = stack.peek();
+        if (top == null || index >= top.contents().getArgs().length) {
+            return 1L + ("%" + (index + 1) + "$s").length();
+        }
+
+        var arguments = top.arguments();
+        return arguments == null ? CAP : arguments[index];
+    }
+
+    /**
+     * Gives the size of the parts that vanilla contents give without being resolved. These contents do not show
+     * arguments.
+     *
+     * @param contents selector, score or NBT contents
+     * @return the size
+     */
+    private static long visitedSize(ComponentContents contents) {
+        var size = new long[1];
+        contents.visit(part -> {
+            size[0] = add(size[0], 1L + part.length());
+            return Optional.empty();
+        });
+        return size[0];
+    }
+
+    /**
+     * Gives the size of a translatable format with the rules of {@code TranslatableContents.decomposeTemplate}. A
+     * format that it refuses is one literal part, and each argument counts once for each {@code %} in the format.
+     * Vanilla shows no argument for such a format. But a loader that keeps a translation as a text, and whose hooks
+     * this decode does not have, can show the arguments, and its string form has a {@code %} for each argument that
+     * the text shows. Thus, the count is not lower than the work of such a text.
      *
      * @param format the format
      * @param arguments the size of each argument
      * @return the size of the parts that the format gives
      */
     private static long formatSize(String format, long[] arguments) {
-        var refused = 1L + format.length();
+        var refused = refusedSize(format, arguments);
         var matcher = FORMAT.matcher(format);
         var size = 0L;
         var next = 0;
@@ -465,6 +591,22 @@ final class UntrustedContent {
     }
 
     /**
+     * @param format a format that {@code TranslatableContents.decomposeTemplate} refuses
+     * @param arguments the size of each argument
+     * @return the size of the format as one literal part, plus the size of each argument once for each {@code %} in
+     *     the format
+     */
+    private static long refusedSize(String format, long[] arguments) {
+        var uses = format.chars().filter(character -> character == '%').count();
+        var size = 1L + format.length();
+        for (var argument : arguments) {
+            size = add(size, uses > 0 && argument > CAP / uses ? CAP : argument * uses);
+        }
+
+        return size;
+    }
+
+    /**
      * @param position the digits of an argument position, which start at {@code 1}
      * @return the index of the argument, or {@code -1} if the number is too large
      */
@@ -483,5 +625,44 @@ final class UntrustedContent {
      */
     private static long add(long first, long second) {
         return Math.min(first + second, CAP);
+    }
+
+    /**
+     * A translatable text that a visit is in.
+     *
+     * @param contents the contents of the translatable text
+     * @param arguments the size of each argument, or {@code null} while the sizes of the arguments are counted
+     */
+    private record Frame(TranslatableContents contents, long @Nullable [] arguments) {
+    }
+
+    /**
+     * The translation hooks of a loader that keeps some translations as texts, as NeoForge does.
+     *
+     * @param components gives the translation of a key in the current language as a text, or {@code null} if the
+     *     translation is a string or there is none
+     * @param insertedArgument gives the index of the argument that contents of a translation text insert, or
+     *     {@code -1} if the contents insert no argument
+     */
+    record Translations(Function<String, @Nullable Component> components, ToIntFunction<ComponentContents> insertedArgument) {
+
+        /**
+         * The hooks of a loader that keeps every translation as a string.
+         */
+        static final Translations NONE = new Translations(key -> null, contents -> -1);
+
+        /**
+         * Gives the hooks of the active loader, or {@link #NONE} if no loader is active.
+         *
+         * @return the hooks
+         */
+        static Translations ofLoader() {
+            if (!Mods.isDelegatePresent(ModLoaderDelegate.class)) {
+                return NONE;
+            }
+
+            ModLoaderDelegate loader = Mods.modLoader();
+            return new Translations(loader::componentTranslation, loader::insertedArgument);
+        }
     }
 }

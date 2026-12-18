@@ -46,6 +46,8 @@ import de.waterdu.atlantis.util.network.NetworkUtils;
 import de.waterdu.atlantis.util.server.ServerUtils;
 import de.waterdu.atlantis.util.text.adventure.Audiences;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.ComponentContents;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -557,6 +559,33 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
      */
     default boolean canReceiveFrames(ServerCommonPacketListenerImpl listener) {
         return false;
+    }
+
+    /**
+     * Gives the translation of a key in the current language as a text, for a loader that keeps translations as texts.
+     * NeoForge keeps a translation as a text when its lang file gives it as an array, and a translatable text then
+     * shows that text and not the string form. The text rule of serverbound texts reads it to count how often a
+     * translation uses its arguments.
+     *
+     * @param key the translation key
+     * @return the text, or {@code null} if the translation is a string or there is none. The default is
+     *     {@code null}.
+     */
+    @ApiStatus.Internal
+    default @Nullable Component componentTranslation(String key) {
+        return null;
+    }
+
+    /**
+     * Gives the index of the argument that the contents of a translation text insert. NeoForge gives the index of its
+     * {@code neoforge:inserting} contents, which show an argument of the translatable text that is visited.
+     *
+     * @param contents the contents of a part of a translation text
+     * @return the index of the argument, or {@code -1} if the contents insert no argument. The default is {@code -1}.
+     */
+    @ApiStatus.Internal
+    default int insertedArgument(ComponentContents contents) {
+        return -1;
     }
 
     /**
