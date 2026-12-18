@@ -7,12 +7,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.VarInt;
-import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.ComponentSerialization;
-import net.minecraft.network.chat.MutableComponent;
-import net.minecraft.network.chat.contents.KeybindContents;
-import net.minecraft.network.chat.contents.PlainTextContents;
-import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.PacketFlow;
@@ -55,18 +50,24 @@ import java.util.concurrent.ConcurrentHashMap;
  *     <li>An enum: the ordinal as a VarInt.</li>
  *     <li>{@link UUID}, {@link ResourceLocation} and {@link BlockPos}: their vanilla stream codecs.</li>
  *     <li>{@link Text}: the compiled component, with {@link ComponentSerialization#STREAM_CODEC}. It decodes to a
- *     {@link Text.Compiled}. A serverbound text loses its click events, hover events and insertions.</li>
+ *     {@link Text.Compiled}. A serverbound text gets the text rule of {@link UntrustedContent}: it loses its click
+ *     events, hover events and insertions, its selector, score and NBT contents become literal text, and the decode
+ *     fails if the text expands to more than the text budget.</li>
  *     <li>{@link ItemStack}: {@link ItemStack#OPTIONAL_STREAM_CODEC}, so the empty stack is allowed. A serverbound
  *     stack is validated with {@link ItemStack#validatedStreamCodec}, its count must not be more than its maximum
- *     stack size, and its components must be valid.</li>
+ *     stack size, and its components must be valid. Its names, lore, book pages and inline trim descriptions, also
+ *     in the stacks that it holds, get the text rule.</li>
  *     <li>A record: its components in declaration order.</li>
  *     <li>{@link Optional}: a boolean, then the value if it is present.</li>
  *     <li>{@link List}, {@link Set} and {@link Map}: a VarInt length, then the elements, or each key followed by its
  *     value, in encounter order. They decode to unmodifiable collections that keep that order.</li>
  * </ul>
  * A {@code null} value is refused at encode. One decode reads at most {@link #MAX_ELEMENTS} collection elements and
- * map entries, and at most {@link #MAX_ZERO_SIZE_ELEMENTS} more than the bytes it reads. The codec of each record class is cached until the teardown of the
- * Tine that owns the class.
+ * map entries, and at most {@link #MAX_ZERO_SIZE_ELEMENTS} more than the bytes it reads. The texts of one serverbound
+ * decode, also those in item stacks, expand to a total size of at most {@link #MIN_TEXT_SIZE} plus
+ * {@link #TEXT_SIZE_PER_BYTE} for each byte it reads, where the size is the parts that a visit of the texts gives
+ * plus their characters. The codec of each record class is cached until the teardown of the Tine that owns the
+ * class.
  *
  * @param <T> the type of the value
  */
@@ -94,6 +95,19 @@ public final class RecordCodec<T> {
      * bytes, such as records without components.
      */
     public static final int MAX_ZERO_SIZE_ELEMENTS = 65_536;
+
+    /**
+     * The text size that each serverbound decode can use, whatever its length. It is more than a chat message of
+     * translatable texts needs.
+     */
+    public static final int MIN_TEXT_SIZE = 65_536;
+
+    /**
+     * The text size that a serverbound decode can use for each byte that it reads, on top of {@link #MIN_TEXT_SIZE}.
+     * A literal text takes about one byte for each character and has a size of one for each character, so a text
+     * that the client sends at full length always fits.
+     */
+    public static final int TEXT_SIZE_PER_BYTE = 4;
 
     private static final String KEY_TYPES = "Set elements and map keys can only be boolean, a number type or its box, "
         + "String, UUID, an enum or ResourceLocation.";
@@ -205,9 +219,10 @@ public final class RecordCodec<T> {
     }
 
     /**
-     * Reads a value from the buffer. A serverbound value came from a client, so it is not trusted: each {@link Text}
-     * loses its click events, hover events and insertions, and each {@link ItemStack} is validated. A clientbound
-     * value came from the server and is read as it was sent.
+     * Reads a value from the buffer. A serverbound value came from a client, so it is not trusted: each {@link Text},
+     * and each text in an {@link ItemStack}, gets the text rule of {@link UntrustedContent}, which removes events,
+     * makes selector, score and NBT contents literal text and refuses a text that expands past the text budget. Each
+     * {@link ItemStack} is validated. A clientbound value came from the server and is read as it was sent.
      *
      * @param buffer the buffer to read from
      * @param flow the direction of the frame that holds the value
@@ -216,7 +231,9 @@ public final class RecordCodec<T> {
      */
     @SuppressWarnings("unchecked")
     public T decode(RegistryFriendlyByteBuf buffer, PacketFlow flow) {
-        var decoding = new Decoding(flow == PacketFlow.SERVERBOUND, elementBudget(buffer.readableBytes()));
+        var readable = buffer.readableBytes();
+        var untrusted = flow == PacketFlow.SERVERBOUND ? new UntrustedContent(MIN_TEXT_SIZE + (long) TEXT_SIZE_PER_BYTE * readable) : null;
+        var decoding = new Decoding(untrusted, elementBudget(readable));
         try {
             return (T) this.codec.decode(buffer, decoding, 0);
         } catch (DecoderException e) {
@@ -400,47 +417,6 @@ public final class RecordCodec<T> {
     }
 
     /**
-     * Copies a component without click events, hover events and insertions, also in its siblings and in the
-     * component arguments of translatable contents. The other style stays. Contents other than literal, translatable
-     * and keybind contents, such as selector, score and NBT contents, become literal text: the text that a client
-     * shows for them without resolving them, which is the pattern of a selector and nothing for a score or NBT path.
-     * Their separators go. Thus, server code cannot resolve the copy into events or NBT.
-     *
-     * @param component the component to copy
-     * @return a new component
-     */
-    static MutableComponent withoutEvents(Component component) {
-        var contents = component.getContents();
-        if (!(contents instanceof PlainTextContents || contents instanceof TranslatableContents || contents instanceof KeybindContents)) {
-            var text = new StringBuilder();
-            contents.visit(part -> {
-                text.append(part);
-                return Optional.empty();
-            });
-            contents = PlainTextContents.create(text.toString());
-        }
-
-        if (contents instanceof TranslatableContents translatable) {
-            var arguments = translatable.getArgs().clone();
-            for (var i = 0; i < arguments.length; i++) {
-                if (arguments[i] instanceof Component argument) {
-                    arguments[i] = withoutEvents(argument);
-                }
-            }
-
-            contents = new TranslatableContents(translatable.getKey(), translatable.getFallback(), arguments);
-        }
-
-        var style = component.getStyle().withClickEvent(null).withHoverEvent(null).withInsertion(null);
-        var copy = MutableComponent.create(contents).setStyle(style);
-        for (var sibling : component.getSiblings()) {
-            copy.append(withoutEvents(sibling));
-        }
-
-        return copy;
-    }
-
-    /**
      * @param depth the nesting depth to check
      * @return the depth of the next level
      * @throws IllegalArgumentException if the depth is more than {@link #MAX_DEPTH}
@@ -504,23 +480,23 @@ public final class RecordCodec<T> {
         map.put(UUID.class, Leaf.key("UUID", UUIDUtil.STREAM_CODEC, 16));
         map.put(ResourceLocation.class, Leaf.key("ResourceLocation", ResourceLocation.STREAM_CODEC, 1));
         map.put(Text.class, new Leaf("Text", ComponentSerialization.STREAM_CODEC.<Text>map(Text.Compiled::of, text -> text.compile(false)),
-            ComponentSerialization.STREAM_CODEC.<Text>map(component -> Text.Compiled.of(withoutEvents(component)), text -> text.compile(false)),
-            1, false));
+            (buffer, untrusted) -> Text.Compiled.of(untrusted.readText(buffer)), 1, false));
         map.put(ItemStack.class, new Leaf("ItemStack", ItemStack.OPTIONAL_STREAM_CODEC, serverboundStacks(), 1, false));
-        map.put(BlockPos.class, new Leaf("BlockPos", BlockPos.STREAM_CODEC, BlockPos.STREAM_CODEC, 8, false));
+        map.put(BlockPos.class, Leaf.trusted("BlockPos", BlockPos.STREAM_CODEC, 8, false));
         return Collections.unmodifiableMap(map);
     }
 
     /**
-     * Gives the codec of a serverbound item stack: {@link ItemStack#validatedStreamCodec}, which checks that the
-     * stack encodes with {@link ItemStack#CODEC}, and then the checks of a strict stack, which are that the count is
-     * not more than the maximum stack size and that the components are valid.
+     * Gives the reader of a serverbound item stack: {@link ItemStack#validatedStreamCodec}, which checks that the
+     * stack encodes with {@link ItemStack#CODEC}, then the checks of a strict stack, which are that the count is not
+     * more than the maximum stack size and that the components are valid, and then the text rule of
+     * {@link UntrustedContent}.
      *
-     * @return the codec
+     * @return the reader
      */
-    private static StreamCodec<RegistryFriendlyByteBuf, ItemStack> serverboundStacks() {
+    private static ServerboundReader serverboundStacks() {
         var validated = ItemStack.validatedStreamCodec(ItemStack.OPTIONAL_STREAM_CODEC);
-        return StreamCodec.of(validated::encode, buffer -> validateStack(validated.decode(buffer)));
+        return (buffer, untrusted) -> untrusted.stack(validateStack(validated.decode(buffer)));
     }
 
     /**
@@ -588,17 +564,33 @@ public final class RecordCodec<T> {
     }
 
     /**
+     * Reads a serverbound value of a leaf type.
+     */
+    @FunctionalInterface
+    private interface ServerboundReader {
+
+        /**
+         * Reads a value that a client sent.
+         *
+         * @param buffer the buffer to read from
+         * @param untrusted the state of the decode for texts and item stacks
+         * @return the value
+         */
+        Object read(RegistryFriendlyByteBuf buffer, UntrustedContent untrusted);
+    }
+
+    /**
      * A type with a vanilla stream codec.
      *
      * @param name the name of the type in a schema
-     * @param codec the stream codec of a clientbound value
-     * @param serverbound the stream codec of a serverbound value, which does not trust the client
+     * @param codec the stream codec, which writes each value and reads a clientbound value
+     * @param serverbound the reader of a serverbound value, which does not trust the client
      * @param minimumSize the fewest bytes that a value takes
      * @param key whether the type can be a set element or a map key, because a client cannot make many values with
      *     the same hash that slow down a hash map
      */
-    private record Leaf(String name, StreamCodec<? super RegistryFriendlyByteBuf, ?> codec,
-                        StreamCodec<? super RegistryFriendlyByteBuf, ?> serverbound, int minimumSize, boolean key) {
+    private record Leaf(String name, StreamCodec<? super RegistryFriendlyByteBuf, ?> codec, ServerboundReader serverbound,
+                        int minimumSize, boolean key) {
 
         /**
          * Creates a leaf that can be a set element or a map key, with one codec for both directions.
@@ -609,7 +601,20 @@ public final class RecordCodec<T> {
          * @return the leaf
          */
         static Leaf key(String name, StreamCodec<? super RegistryFriendlyByteBuf, ?> codec, int minimumSize) {
-            return new Leaf(name, codec, codec, minimumSize, true);
+            return trusted(name, codec, minimumSize, true);
+        }
+
+        /**
+         * Creates a leaf with one codec for both directions, for a type whose values a client cannot make harmful.
+         *
+         * @param name the name of the type in a schema
+         * @param codec the stream codec
+         * @param minimumSize the fewest bytes that a value takes
+         * @param key whether the type can be a set element or a map key
+         * @return the leaf
+         */
+        static Leaf trusted(String name, StreamCodec<? super RegistryFriendlyByteBuf, ?> codec, int minimumSize, boolean key) {
+            return new Leaf(name, codec, (buffer, untrusted) -> codec.decode(buffer), minimumSize, key);
         }
     }
 
@@ -618,25 +623,27 @@ public final class RecordCodec<T> {
      */
     private static final class Decoding {
 
-        private final boolean serverbound;
+        private final @Nullable UntrustedContent untrusted;
         private int budget;
 
         /**
          * Creates the state of a decode.
          *
-         * @param serverbound whether the value came from a client
+         * @param untrusted the state for texts and item stacks if the value came from a client, or {@code null} if
+         *     it came from the server
          * @param budget the most collection elements and map entries that the decode can read
          */
-        Decoding(boolean serverbound, int budget) {
-            this.serverbound = serverbound;
+        Decoding(@Nullable UntrustedContent untrusted, int budget) {
+            this.untrusted = untrusted;
             this.budget = budget;
         }
 
         /**
-         * @return whether the value came from a client
+         * @return the state for texts and item stacks if the value came from a client, or {@code null} if it came
+         *     from the server
          */
-        boolean serverbound() {
-            return this.serverbound;
+        @Nullable UntrustedContent untrusted() {
+            return this.untrusted;
         }
 
         /**
@@ -676,7 +683,7 @@ public final class RecordCodec<T> {
         }
 
         /**
-         * Reads the value with the stream codec.
+         * Reads the value with the stream codec, or with the serverbound reader if a client sent it.
          *
          * @param buffer the buffer to read from
          * @param decoding the state of the decode
@@ -686,8 +693,11 @@ public final class RecordCodec<T> {
         @Override
         @SuppressWarnings("unchecked")
         public Object decode(RegistryFriendlyByteBuf buffer, Decoding decoding, int depth) {
-            var codec = decoding.serverbound() ? this.leaf.serverbound() : this.leaf.codec();
-            return ((StreamCodec<RegistryFriendlyByteBuf, Object>) codec).decode(buffer);
+            var untrusted = decoding.untrusted();
+            if (untrusted == null) {
+                return ((StreamCodec<RegistryFriendlyByteBuf, Object>) this.leaf.codec()).decode(buffer);
+            }
+            return this.leaf.serverbound().read(buffer, untrusted);
         }
 
         /**

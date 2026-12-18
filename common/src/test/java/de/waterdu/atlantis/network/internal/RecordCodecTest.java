@@ -2,6 +2,7 @@ package de.waterdu.atlantis.network.internal;
 
 import com.mojang.serialization.Lifecycle;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
+import de.waterdu.atlantis.test.LogCapture;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import de.waterdu.atlantis.trident.TineContext;
 import de.waterdu.atlantis.trident.TineOwnership;
@@ -10,10 +11,12 @@ import io.netty.buffer.Unpooled;
 import io.netty.handler.codec.DecoderException;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
 import net.minecraft.core.MappedRegistry;
 import net.minecraft.core.RegistrationInfo;
 import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -22,6 +25,7 @@ import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.VarInt;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.ComponentSerialization;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.TextColor;
 import net.minecraft.network.chat.contents.NbtContents;
@@ -31,14 +35,27 @@ import net.minecraft.network.chat.contents.StorageDataSource;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.network.Filterable;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.world.item.EitherHolder;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.JukeboxPlayable;
+import net.minecraft.world.item.JukeboxSong;
+import net.minecraft.world.item.JukeboxSongs;
+import net.minecraft.world.item.armortrim.ArmorTrim;
+import net.minecraft.world.item.armortrim.TrimMaterial;
+import net.minecraft.world.item.armortrim.TrimPattern;
+import net.minecraft.world.item.component.ItemContainerContents;
 import net.minecraft.world.item.component.ItemLore;
+import net.minecraft.world.item.component.WrittenBookContent;
 import net.minecraft.world.item.enchantment.Enchantments;
+import org.apache.logging.log4j.Level;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -53,6 +70,7 @@ import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 /**
  * Tests {@link RecordCodec}.
@@ -134,7 +152,8 @@ class RecordCodecTest {
     }
 
     /**
-     * Checks that an item stack with a name, lore and an enchantment comes back with the same components.
+     * Checks that an item stack with a name, lore and an enchantment comes back with the same components, also when
+     * a client sent it.
      */
     @Test
     void roundTripsAnItemStackWithComponents() {
@@ -149,6 +168,8 @@ class RecordCodecTest {
         assertThat(decoded.maybe()).hasValueSatisfying(other -> assertThat(ItemStack.matches(other, stack)).isTrue());
         assertThat(decoded.stack().getEnchantments().getLevel(registries.registryOrThrow(Registries.ENCHANTMENT)
             .getHolderOrThrow(Enchantments.SHARPNESS))).isEqualTo(5);
+        var single = stack.copyWithCount(1);
+        assertThat(ItemStack.matches(roundTrip(new Stacks(single, Optional.empty()), PacketFlow.SERVERBOUND).stack(), single)).isTrue();
     }
 
     /**
@@ -246,6 +267,177 @@ class RecordCodecTest {
         assertThatThrownBy(() -> roundTrip(value, PacketFlow.SERVERBOUND)).isInstanceOf(DecoderException.class);
         assertThat(roundTrip(new Stacks(new ItemStack(Items.DIAMOND_SWORD), Optional.empty()), PacketFlow.SERVERBOUND)
             .stack().getCount()).isEqualTo(1);
+    }
+
+    /**
+     * Checks that a serverbound text of nested translatables that each use their argument twice is refused at once,
+     * because it expands to 2<sup>40</sup> parts, and that a clientbound one is not checked.
+     */
+    @Test
+    void serverboundTranslatableBombIsRefused() {
+        var bomb = bomb(40);
+
+        assertTimeoutPreemptively(Duration.ofSeconds(1), () -> assertThatThrownBy(() -> decodeTexts(bomb, PacketFlow.SERVERBOUND))
+            .isInstanceOf(DecoderException.class)
+            .hasMessageContaining("expand"));
+        assertTimeoutPreemptively(Duration.ofSeconds(1), () -> assertThatThrownBy(() -> decodeTexts(bomb(20), PacketFlow.SERVERBOUND))
+            .isInstanceOf(DecoderException.class));
+    }
+
+    /**
+     * Checks that serverbound text that does not expand much comes back unchanged: a translatable text with
+     * arguments, a small bomb and a long literal text.
+     */
+    @Test
+    void serverboundTextWithinTheBudgetPasses() {
+        var translatable = Component.translatable("chat.type.text", Component.literal("Steve").withStyle(ChatFormatting.RED), "hello")
+            .withStyle(ChatFormatting.GRAY);
+        var small = bomb(8);
+        var value = new Texts(Text.Compiled.of(translatable), Text.Compiled.of(small));
+
+        var decoded = roundTrip(value, PacketFlow.SERVERBOUND);
+
+        assertThat(decoded.title().compile(false)).isEqualTo(translatable);
+        assertThat(decoded.subtitle().compile(false)).isEqualTo(small);
+        assertThat(decoded.subtitle().get()).hasSize(256);
+        var lines = Component.literal("x".repeat(50_000));
+        for (var i = 0; i < 3; i++) {
+            lines.append("x".repeat(50_000));
+        }
+
+        var literal = Text.Compiled.of(lines);
+        assertThat(roundTrip(new Texts(literal, literal), PacketFlow.SERVERBOUND).title().get()).hasSize(200_000);
+    }
+
+    /**
+     * Checks that a serverbound selector content becomes its pattern without a log line, also when its pattern is
+     * not valid and when it is the argument of a translatable text.
+     */
+    @Test
+    void serverboundSelectorDecodesWithoutALogLine() {
+        var selector = Component.selector("@q[", Optional.empty());
+        var argument = Component.translatable("chat.type.text", Component.literal("Steve"), Component.selector("@e[", Optional.empty()));
+        var value = new Texts(Text.Compiled.of(selector), Text.Compiled.of(argument));
+
+        try (var log = LogCapture.of(SelectorContents.class)) {
+            var decoded = roundTrip(value, PacketFlow.SERVERBOUND);
+
+            assertThat(log.events(Level.WARN)).isEmpty();
+            assertThat(decoded.title().compile(false).getContents()).isEqualTo(new PlainTextContents.LiteralContents("@q["));
+            var arguments = ((TranslatableContents) decoded.subtitle().compile(false).getContents()).getArgs();
+            assertThat(((Component) arguments[1]).getContents()).isEqualTo(new PlainTextContents.LiteralContents("@e["));
+        }
+    }
+
+    /**
+     * Checks that a serverbound item stack gets the text rule in its name, item name, lore, book pages and trim
+     * descriptions, also in the stacks that it holds, and that a clientbound stack keeps its text.
+     */
+    @Test
+    void serverboundStackTextLosesEventsAndResolvableContents() {
+        var click = new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/op someone");
+        var clickable = Component.literal("Blade").withStyle(style -> style.withClickEvent(click).withColor(ChatFormatting.RED));
+        var sword = new ItemStack(Items.DIAMOND_SWORD);
+        sword.set(DataComponents.CUSTOM_NAME, clickable);
+        sword.set(DataComponents.ITEM_NAME, clickable);
+        sword.set(DataComponents.LORE, new ItemLore(List.of(Component.selector("@a", Optional.empty()), Component.literal("Sharp"))));
+        var book = new ItemStack(Items.WRITTEN_BOOK);
+        var page = Component.nbt("text", true, Optional.empty(), new StorageDataSource(ResourceLocation.fromNamespaceAndPath("skills", "data")));
+        book.set(DataComponents.WRITTEN_BOOK_CONTENT, new WrittenBookContent(Filterable.passThrough("Title"), "Author", 0,
+            List.of(Filterable.passThrough(page), new Filterable<>(clickable, Optional.of(Component.score("@s", "kills")))), false));
+        var box = new ItemStack(Items.SHULKER_BOX);
+        box.set(DataComponents.CONTAINER, ItemContainerContents.fromItems(List.of(ItemStack.EMPTY, sword.copy())));
+        var armor = new ItemStack(Items.DIAMOND_CHESTPLATE);
+        var material = new TrimMaterial("gold", BuiltInRegistries.ITEM.wrapAsHolder(Items.GOLD_INGOT), 0.6F, Map.of(), clickable);
+        var pattern = new TrimPattern(ResourceLocation.withDefaultNamespace("coast"), BuiltInRegistries.ITEM.wrapAsHolder(Items.COAST_ARMOR_TRIM_SMITHING_TEMPLATE),
+            clickable, false);
+        armor.set(DataComponents.TRIM, new ArmorTrim(Holder.direct(material), Holder.direct(pattern), false));
+        var value = new StackList(List.of(sword, book, box, armor));
+
+        var serverbound = roundTrip(value, PacketFlow.SERVERBOUND).stacks();
+        var clientbound = roundTrip(value, PacketFlow.CLIENTBOUND).stacks();
+
+        for (var i = 0; i < value.stacks().size(); i++) {
+            assertThat(ItemStack.matches(clientbound.get(i), value.stacks().get(i))).isTrue();
+        }
+
+        assertCleanSword(serverbound.getFirst());
+        var content = Objects.requireNonNull(serverbound.get(1).get(DataComponents.WRITTEN_BOOK_CONTENT));
+        assertThat(content.resolved()).isFalse();
+        assertThat(content.pages().getFirst().raw().getContents()).isEqualTo(PlainTextContents.EMPTY);
+        assertThat(eventsOf(content.pages().get(1).raw())).isEmpty();
+        assertThat(content.pages().get(1).filtered()).hasValueSatisfying(filtered ->
+            assertThat(filtered.getContents()).isEqualTo(PlainTextContents.EMPTY));
+        var held = Objects.requireNonNull(serverbound.get(2).get(DataComponents.CONTAINER)).nonEmptyStream().toList();
+        assertThat(held).hasSize(1);
+        assertCleanSword(held.getFirst());
+        var trim = Objects.requireNonNull(serverbound.get(3).get(DataComponents.TRIM));
+        assertThat(eventsOf(trim.material().value().description())).isEmpty();
+        assertThat(eventsOf(trim.pattern().value().description())).isEmpty();
+        assertThat(trim.material().value().description().getString()).isEqualTo("Blade");
+        assertThat(trim).isEqualTo(new ArmorTrim(trim.material(), trim.pattern(), false));
+    }
+
+    /**
+     * Checks that a serverbound item stack whose name is a translatable bomb is refused at once.
+     */
+    @Test
+    void serverboundStackWithABombIsRefused() {
+        var stack = new ItemStack(Items.DIAMOND_SWORD);
+        stack.set(DataComponents.CUSTOM_NAME, bomb(40));
+        var buffer = buffer();
+        VarInt.write(buffer, 1);
+        ItemStack.OPTIONAL_STREAM_CODEC.encode(buffer, stack);
+
+        assertTimeoutPreemptively(Duration.ofSeconds(1), () -> assertThatThrownBy(() -> RecordCodec.of(StackList.class).decode(buffer, PacketFlow.SERVERBOUND))
+            .isInstanceOf(DecoderException.class)
+            .hasMessageContaining("expand"));
+    }
+
+    /**
+     * Checks that a serverbound stack with an inline jukebox song cannot decode, because the song of
+     * {@link DataComponents#JUKEBOX_PLAYABLE} must have a registry key. Thus its description needs no text rule.
+     */
+    @Test
+    void serverboundStackWithAnInlineSongIsRefused() {
+        var song = new JukeboxSong(SoundEvents.NOTE_BLOCK_HARP, Component.literal("Song"), 10.0F, 1);
+        var stack = new ItemStack(Items.MUSIC_DISC_CAT);
+        stack.set(DataComponents.JUKEBOX_PLAYABLE, new JukeboxPlayable(new EitherHolder<>(Optional.of(Holder.direct(song)), JukeboxSongs.CAT), true));
+        var buffer = buffer();
+        VarInt.write(buffer, 1);
+        ItemStack.OPTIONAL_STREAM_CODEC.encode(buffer, stack);
+
+        assertThatThrownBy(() -> RecordCodec.of(StackList.class).decode(buffer, PacketFlow.SERVERBOUND)).isInstanceOf(DecoderException.class);
+    }
+
+    /**
+     * Checks that each data component type of the game either gets the text rule or holds no text, so that a new
+     * type with text in a new version of the game fails this test.
+     */
+    @Test
+    void everyDataComponentTypeIsSanitizedOrHoldsNoText() {
+        var withoutText = Set.<DataComponentType<?>>of(DataComponents.CUSTOM_DATA, DataComponents.MAX_STACK_SIZE,
+            DataComponents.MAX_DAMAGE, DataComponents.DAMAGE, DataComponents.UNBREAKABLE, DataComponents.RARITY,
+            DataComponents.ENCHANTMENTS, DataComponents.CAN_PLACE_ON, DataComponents.CAN_BREAK,
+            DataComponents.ATTRIBUTE_MODIFIERS, DataComponents.CUSTOM_MODEL_DATA, DataComponents.HIDE_ADDITIONAL_TOOLTIP,
+            DataComponents.HIDE_TOOLTIP, DataComponents.REPAIR_COST, DataComponents.CREATIVE_SLOT_LOCK,
+            DataComponents.ENCHANTMENT_GLINT_OVERRIDE, DataComponents.INTANGIBLE_PROJECTILE, DataComponents.FIRE_RESISTANT,
+            DataComponents.TOOL, DataComponents.STORED_ENCHANTMENTS, DataComponents.DYED_COLOR, DataComponents.MAP_COLOR,
+            DataComponents.MAP_ID, DataComponents.MAP_DECORATIONS, DataComponents.MAP_POST_PROCESSING,
+            DataComponents.POTION_CONTENTS, DataComponents.SUSPICIOUS_STEW_EFFECTS, DataComponents.WRITABLE_BOOK_CONTENT,
+            DataComponents.DEBUG_STICK_STATE, DataComponents.ENTITY_DATA, DataComponents.BUCKET_ENTITY_DATA,
+            DataComponents.BLOCK_ENTITY_DATA, DataComponents.INSTRUMENT, DataComponents.OMINOUS_BOTTLE_AMPLIFIER,
+            DataComponents.JUKEBOX_PLAYABLE, DataComponents.RECIPES, DataComponents.LODESTONE_TRACKER,
+            DataComponents.FIREWORK_EXPLOSION, DataComponents.FIREWORKS, DataComponents.PROFILE,
+            DataComponents.NOTE_BLOCK_SOUND, DataComponents.BANNER_PATTERNS, DataComponents.BASE_COLOR,
+            DataComponents.POT_DECORATIONS, DataComponents.BLOCK_STATE, DataComponents.BEES, DataComponents.LOCK,
+            DataComponents.CONTAINER_LOOT);
+
+        for (var type : BuiltInRegistries.DATA_COMPONENT_TYPE) {
+            assertThat(UntrustedContent.TEXT_TYPES.contains(type) || withoutText.contains(type))
+                .as("data component type %s", BuiltInRegistries.DATA_COMPONENT_TYPE.getKey(type))
+                .isTrue();
+        }
     }
 
     /**
@@ -508,6 +700,55 @@ class RecordCodecTest {
         }
 
         return found;
+    }
+
+    /**
+     * Makes nested translatable texts whose fallback uses the argument twice, so that the text expands to
+     * 2<sup>depth</sup> copies of the innermost text.
+     *
+     * @param depth the number of nested translatable texts
+     * @return the outermost text
+     */
+    private static Component bomb(int depth) {
+        Component bomb = Component.literal("x").withStyle(ChatFormatting.RED);
+        for (var i = 0; i < depth; i++) {
+            bomb = Component.translatableWithFallback("atlantis.test.bomb", "%1$s%1$s", bomb);
+        }
+
+        return bomb;
+    }
+
+    /**
+     * Writes a component as the title of {@link Texts}, without making a {@link Text} of it, and decodes the
+     * record.
+     *
+     * @param title the component of the title
+     * @param flow the direction of the frame
+     * @return the decoded record
+     */
+    private static Texts decodeTexts(Component title, PacketFlow flow) {
+        var buffer = buffer();
+        ComponentSerialization.STREAM_CODEC.encode(buffer, title);
+        ComponentSerialization.STREAM_CODEC.encode(buffer, Component.literal("plain"));
+        return RecordCodec.of(Texts.class).decode(buffer, flow);
+    }
+
+    /**
+     * Checks that the name, item name and lore of the sword of
+     * {@link #serverboundStackTextLosesEventsAndResolvableContents()} have no events and no resolvable contents.
+     *
+     * @param sword the decoded sword
+     */
+    private static void assertCleanSword(ItemStack sword) {
+        var name = Objects.requireNonNull(sword.get(DataComponents.CUSTOM_NAME));
+        assertThat(name.getString()).isEqualTo("Blade");
+        assertThat(name.getStyle().getColor()).isEqualTo(TextColor.fromLegacyFormat(ChatFormatting.RED));
+        assertThat(eventsOf(name)).isEmpty();
+        assertThat(eventsOf(Objects.requireNonNull(sword.get(DataComponents.ITEM_NAME)))).isEmpty();
+        var lore = Objects.requireNonNull(sword.get(DataComponents.LORE));
+        assertThat(lore.lines().getFirst().getContents()).isEqualTo(new PlainTextContents.LiteralContents("@a"));
+        assertThat(lore.styledLines().getFirst().getString()).isEqualTo("@a");
+        assertThat(lore.lines().get(1).getString()).isEqualTo("Sharp");
     }
 
     /**
@@ -787,6 +1028,14 @@ class RecordCodecTest {
      * @param maybe an optional stack
      */
     record Stacks(ItemStack stack, Optional<ItemStack> maybe) {
+    }
+
+    /**
+     * Holds a list of item stacks.
+     *
+     * @param stacks the stacks
+     */
+    record StackList(List<ItemStack> stacks) {
     }
 
     /**

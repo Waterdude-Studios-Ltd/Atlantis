@@ -12,11 +12,14 @@ package de.waterdu.atlantis.network;
  * for a value that can be absent.
  * <p>
  * The server does not trust a message from a client. Each {@link de.waterdu.atlantis.util.text.Text} in it loses its
- * click events, hover events and insertions, and keeps its other style, such as color. Selector, score and NBT
- * contents in it become literal text, the text that a client shows for them without resolving them, and lose their
- * separators, so server code cannot resolve them. Each
- * {@link net.minecraft.world.item.ItemStack} in it is validated, so a stack that the client could not have, such as
- * one with too many items, makes the message fail. A message from the server reaches the client as it was sent.
+ * click events, hover events and insertions, and keeps its other style, such as color. A selector in it becomes
+ * literal text with its pattern, and a score or NBT content becomes empty literal text, which is what a client shows
+ * for them without resolving them. They lose their separators, so server code cannot resolve them. A text that
+ * expands to much more text than the message holds, such as nested translatable texts that each use their argument
+ * twice, makes the message fail. Each {@link net.minecraft.world.item.ItemStack} in it is validated, so a stack that
+ * the client could not have, such as one with too many items, makes the message fail. The same text rules apply to the
+ * name, item name, lore, written book pages and inline trim descriptions of the stack, and of the stacks that it holds.
+ * A message from the server reaches the client as it was sent.
  * <p>
  * The ID of the message is {@code <tine id>:<record name in snake case>}, or the value of {@link MessageId}.
  */
