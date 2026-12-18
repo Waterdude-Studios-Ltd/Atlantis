@@ -1,0 +1,590 @@
+package de.waterdu.atlantis.network.internal;
+
+import com.mojang.serialization.Lifecycle;
+import de.waterdu.atlantis.test.AtlantisTestEnvironment;
+import de.waterdu.atlantis.test.MinecraftBootstrapped;
+import de.waterdu.atlantis.trident.TineContext;
+import de.waterdu.atlantis.trident.TineOwnership;
+import de.waterdu.atlantis.util.text.Text;
+import io.netty.buffer.Unpooled;
+import io.netty.handler.codec.DecoderException;
+import net.minecraft.ChatFormatting;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.MappedRegistry;
+import net.minecraft.core.RegistrationInfo;
+import net.minecraft.core.Registry;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.data.registries.VanillaRegistries;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.VarInt;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.ItemLore;
+import net.minecraft.world.item.enchantment.Enchantments;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * Tests {@link RecordCodec}.
+ */
+@MinecraftBootstrapped
+@ExtendWith(AtlantisTestEnvironment.class)
+class RecordCodecTest {
+
+    private static RegistryAccess registries;
+
+    /**
+     * Builds the registries of the buffers: the built-in registries, and the vanilla enchantments, which are not
+     * built in.
+     */
+    @BeforeAll
+    static void buildRegistries() {
+        var lookup = VanillaRegistries.createLookup();
+        var enchantments = new MappedRegistry<>(Registries.ENCHANTMENT, Lifecycle.stable());
+        lookup.lookupOrThrow(Registries.ENCHANTMENT).listElements()
+            .forEach(holder -> enchantments.register(holder.key(), holder.value(), RegistrationInfo.BUILT_IN));
+        enchantments.freeze();
+
+        var all = new ArrayList<Registry<?>>();
+        RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY).registries().forEach(entry -> all.add(entry.value()));
+        all.add(enchantments);
+        registries = new RegistryAccess.ImmutableRegistryAccess(all).freeze();
+    }
+
+    /**
+     * Checks that a record of each supported type comes back equal, with the values at their limits.
+     */
+    @Test
+    void roundTripsEveryType() {
+        var values = List.<Record>of(
+            new Booleans(false, true, Boolean.TRUE),
+            new Bytes(Byte.MIN_VALUE, Byte.MAX_VALUE, (byte) -1),
+            new Shorts(Short.MIN_VALUE, Short.MAX_VALUE, (short) -1),
+            new Ints(Integer.MIN_VALUE, Integer.MAX_VALUE, 0, -1),
+            new Longs(Long.MIN_VALUE, Long.MAX_VALUE, -1L),
+            new Floats(-Float.MAX_VALUE, Float.MAX_VALUE, -0.0F, Float.NaN, Float.MIN_VALUE),
+            new Doubles(-Double.MAX_VALUE, Double.MAX_VALUE, -0.0, Double.NaN, Double.NEGATIVE_INFINITY),
+            new Strings("", "Grüße, 世界 🌊", "x".repeat(100_000)),
+            new Enums(Reason.LOW, Reason.HIGH),
+            new Uuids(new UUID(Long.MIN_VALUE, Long.MIN_VALUE), new UUID(Long.MAX_VALUE, -1L)),
+            new Locations(ResourceLocation.withDefaultNamespace("stone"), ResourceLocation.fromNamespaceAndPath("skills", "a/b.c-d_e")),
+            new Positions(new BlockPos(-33_554_432, -2048, -33_554_432), new BlockPos(33_554_431, 2047, 33_554_431))
+        );
+
+        for (var value : values) {
+            assertThat(roundTrip(value)).isEqualTo(value);
+        }
+    }
+
+    /**
+     * Checks that nested records, optionals and collections come back equal, and that sets and maps keep their order.
+     */
+    @Test
+    void roundTripsNestedRecordsAndCollections() {
+        var set = new LinkedHashSet<>(List.of("c", "a", "b"));
+        var map = new LinkedHashMap<String, List<Integer>>();
+        map.put("z", List.of(3, 2, 1));
+        map.put("a", List.of());
+        var reasons = new LinkedHashMap<Reason, Optional<UUID>>();
+        reasons.put(Reason.HIGH, Optional.of(new UUID(1, 2)));
+        reasons.put(Reason.LOW, Optional.empty());
+        var outer = new Outer(new Inner(1, "one"), Optional.of(new Inner(2, "two")), Optional.empty(),
+            List.of(new Inner(3, "three"), new Inner(4, "four")), set, map, List.of(List.of("a"), List.of()), reasons);
+        var tree = new Node(1, List.of(new Node(2, List.of()), new Node(3, List.of(new Node(4, List.of())))));
+
+        var decoded = roundTrip(outer);
+
+        assertThat(decoded).isEqualTo(outer);
+        assertThat(new ArrayList<>(decoded.set())).containsExactly("c", "a", "b");
+        assertThat(new ArrayList<>(decoded.map().keySet())).containsExactly("z", "a");
+        assertThat(new ArrayList<>(decoded.reasons().keySet())).containsExactly(Reason.HIGH, Reason.LOW);
+        assertThat(roundTrip(tree)).isEqualTo(tree);
+    }
+
+    /**
+     * Checks that an item stack with a name, lore and an enchantment comes back with the same components.
+     */
+    @Test
+    void roundTripsAnItemStackWithComponents() {
+        var stack = new ItemStack(Items.DIAMOND_SWORD, 3);
+        stack.set(DataComponents.CUSTOM_NAME, Component.literal("Blade").withStyle(ChatFormatting.RED));
+        stack.set(DataComponents.LORE, new ItemLore(List.of(Component.literal("Sharp"))));
+        stack.enchant(registries.registryOrThrow(Registries.ENCHANTMENT).getHolderOrThrow(Enchantments.SHARPNESS), 5);
+
+        var decoded = roundTrip(new Stacks(stack, Optional.of(stack.copy())));
+
+        assertThat(ItemStack.matches(decoded.stack(), stack)).isTrue();
+        assertThat(decoded.maybe()).hasValueSatisfying(other -> assertThat(ItemStack.matches(other, stack)).isTrue());
+        assertThat(decoded.stack().getEnchantments().getLevel(registries.registryOrThrow(Registries.ENCHANTMENT)
+            .getHolderOrThrow(Enchantments.SHARPNESS))).isEqualTo(5);
+    }
+
+    /**
+     * Checks that a text travels as its compiled component, and that the decoded text compiles to an equal component.
+     */
+    @Test
+    void roundTripsText() {
+        var colored = Text.of("<red>Hello <bold>world</bold></red> &aagain");
+        var translatable = Text.of("item.minecraft.diamond").translatable();
+
+        var decoded = roundTrip(new Texts(colored, translatable));
+
+        assertThat(decoded.title().compile()).isEqualTo(colored.compile());
+        assertThat(decoded.title().compile(false)).isEqualTo(colored.compile(false));
+        assertThat(decoded.title().get()).isEqualTo(colored.compile().getString());
+        assertThat(decoded.subtitle().compile()).isEqualTo(translatable.compile());
+        assertThat(roundTrip(decoded).title().compile()).isEqualTo(colored.compile());
+    }
+
+    /**
+     * Checks that an empty optional and an empty stack come back empty.
+     */
+    @Test
+    void emptyOptionalAndEmptyStack() {
+        var decoded = roundTrip(new Stacks(ItemStack.EMPTY, Optional.empty()));
+
+        assertThat(decoded.stack().isEmpty()).isTrue();
+        assertThat(decoded.maybe()).isEmpty();
+    }
+
+    /**
+     * Checks that a {@code null} component, element or map value is refused with a message that names
+     * {@link Optional}.
+     */
+    @Test
+    void refusesNull() {
+        assertThatThrownBy(() -> encode(new Ints(0, 0, 0, null)))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Optional")
+            .hasMessageContaining("boxed")
+            .hasMessageContaining(Ints.class.getName());
+        assertThatThrownBy(() -> encode(new Strings(null, "", "")))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Optional");
+
+        var names = new ArrayList<String>();
+        names.add(null);
+        assertThatThrownBy(() -> encode(new Outer(new Inner(1, "one"), Optional.empty(), Optional.empty(), List.of(),
+            Set.of(), Map.of(), List.of(names), Map.of())))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Optional")
+            .hasMessageContaining("nested");
+    }
+
+    /**
+     * Checks that a record with an unsupported component type is refused with a message that names the record, the
+     * component and the type.
+     */
+    @Test
+    void refusesAnUnsupportedType() {
+        assertThatThrownBy(() -> RecordCodec.of(WithObject.class))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining(WithObject.class.getName())
+            .hasMessageContaining("value")
+            .hasMessageContaining("java.lang.Object");
+        assertThatThrownBy(() -> RecordCodec.of(WithInstant.class))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining(WithInstant.class.getName())
+            .hasMessageContaining("when")
+            .hasMessageContaining("java.time.Instant");
+        assertThatThrownBy(() -> RecordCodec.of(WithNestedInstant.class))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining(WithInstant.class.getName())
+            .hasMessageContaining("when");
+        assertThatThrownBy(() -> RecordCodec.requireSupported(WithRawList.class))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("names");
+        assertThatThrownBy(() -> RecordCodec.ofValue(Object.class))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("java.lang.Object");
+    }
+
+    /**
+     * Checks that each prefix of an encoded record fails to decode.
+     */
+    @Test
+    void decodeOfTruncatedBytesThrows() {
+        var codec = RecordCodec.of(Outer.class);
+        var buffer = buffer();
+        codec.encode(buffer, new Outer(new Inner(1, "one"), Optional.of(new Inner(2, "two")), Optional.empty(),
+            List.of(new Inner(3, "three")), Set.of("a"), Map.of("k", List.of(1)), List.of(List.of("x")),
+            Map.of(Reason.LOW, Optional.of(new UUID(3, 4)))));
+        var bytes = new byte[buffer.readableBytes()];
+        buffer.readBytes(bytes);
+
+        for (var length = 0; length < bytes.length; length++) {
+            var truncated = new RegistryFriendlyByteBuf(Unpooled.wrappedBuffer(bytes, 0, length), registries);
+
+            assertThatThrownBy(() -> codec.decode(truncated)).isInstanceOf(DecoderException.class);
+        }
+    }
+
+    /**
+     * Checks that an enum ordinal out of range is refused.
+     */
+    @Test
+    void refusesAnUnknownEnumOrdinal() {
+        var buffer = buffer();
+        VarInt.write(buffer, 0);
+        VarInt.write(buffer, 2);
+
+        assertThatThrownBy(() -> RecordCodec.of(Enums.class).decode(buffer)).isInstanceOf(DecoderException.class);
+    }
+
+    /**
+     * Checks that a collection length that the bytes cannot hold, or a negative one, is refused before anything is
+     * read.
+     */
+    @Test
+    void refusesAnImpossibleCollectionLength() {
+        var huge = buffer();
+        VarInt.write(huge, Integer.MAX_VALUE);
+        var negative = buffer();
+        VarInt.write(negative, -1);
+        var empties = buffer();
+        VarInt.write(empties, Integer.MAX_VALUE);
+
+        assertThatThrownBy(() -> RecordCodec.of(Node.class).decode(withInt(huge))).isInstanceOf(DecoderException.class);
+        assertThatThrownBy(() -> RecordCodec.of(Node.class).decode(withInt(negative))).isInstanceOf(DecoderException.class);
+        assertThatThrownBy(() -> RecordCodec.of(ManyEmpties.class).decode(empties)).isInstanceOf(DecoderException.class);
+    }
+
+    /**
+     * Checks that {@link RecordCodec#ofValue(java.lang.reflect.Type)} encodes a single value, such as a reply.
+     */
+    @Test
+    void ofValueRoundTripsASingleValue() {
+        var integer = RecordCodec.ofValue(Integer.class);
+        var buffer = buffer();
+        integer.encode(buffer, 42);
+        assertThat(integer.decode(buffer)).isEqualTo(42);
+
+        var listType = Outer.class.getRecordComponents()[3].getGenericType();
+        @SuppressWarnings("unchecked")
+        var list = (RecordCodec<Object>) RecordCodec.ofValue(listType);
+        var other = buffer();
+        list.encode(other, List.of(new Inner(5, "five")));
+        assertThat(list.decode(other)).isEqualTo(List.of(new Inner(5, "five")));
+    }
+
+    /**
+     * Checks that the codec of a record class is built once, and that the teardown of the Tine that owns the class
+     * drops it from the cache.
+     */
+    @Test
+    void codecIsCachedUntilTheOwnerTearsDown() {
+        assertThat(RecordCodec.of(Inner.class)).isSameAs(RecordCodec.of(Inner.class));
+
+        TineOwnership.register("codec_tine", List.of(Owned.class.getName()));
+        var owned = RecordCodec.of(Owned.class);
+        assertThat(RecordCodec.of(Owned.class)).isSameAs(owned);
+
+        TineContext.of("codec_tine").teardown();
+
+        assertThat(RecordCodec.of(Owned.class)).isNotSameAs(owned);
+    }
+
+    /**
+     * Encodes the record and decodes it again.
+     *
+     * @param value the record to encode
+     * @param <T> the record type
+     * @return the decoded record
+     */
+    @SuppressWarnings("unchecked")
+    private static <T extends Record> T roundTrip(T value) {
+        var codec = RecordCodec.of((Class<T>) value.getClass());
+        var buffer = buffer();
+        codec.encode(buffer, value);
+        var decoded = codec.decode(buffer);
+
+        assertThat(buffer.readableBytes()).isZero();
+        return decoded;
+    }
+
+    /**
+     * Encodes the record into a new buffer.
+     *
+     * @param value the record to encode
+     * @param <T> the record type
+     */
+    @SuppressWarnings("unchecked")
+    private static <T extends Record> void encode(T value) {
+        RecordCodec.of((Class<T>) value.getClass()).encode(buffer(), value);
+    }
+
+    /**
+     * Puts an int before the bytes of the buffer, as the first component of {@link Node}.
+     *
+     * @param rest the bytes that follow
+     * @return a new buffer
+     */
+    private static RegistryFriendlyByteBuf withInt(RegistryFriendlyByteBuf rest) {
+        var buffer = buffer();
+        VarInt.write(buffer, 7);
+        buffer.writeBytes(rest);
+        return buffer;
+    }
+
+    /**
+     * @return a new, empty buffer with the test registries
+     */
+    private static RegistryFriendlyByteBuf buffer() {
+        return new RegistryFriendlyByteBuf(Unpooled.buffer(), registries);
+    }
+
+    /**
+     * The reasons for a change.
+     */
+    enum Reason {
+        LOW,
+        HIGH
+    }
+
+    /**
+     * Holds booleans.
+     *
+     * @param no a false value
+     * @param yes a true value
+     * @param boxed a boxed value
+     */
+    private record Booleans(boolean no, boolean yes, Boolean boxed) {
+    }
+
+    /**
+     * Holds bytes.
+     *
+     * @param min the lowest value
+     * @param max the highest value
+     * @param boxed a boxed value
+     */
+    private record Bytes(byte min, byte max, Byte boxed) {
+    }
+
+    /**
+     * Holds shorts.
+     *
+     * @param min the lowest value
+     * @param max the highest value
+     * @param boxed a boxed value
+     */
+    private record Shorts(short min, short max, Short boxed) {
+    }
+
+    /**
+     * Holds ints.
+     *
+     * @param min the lowest value
+     * @param max the highest value
+     * @param zero zero
+     * @param boxed a boxed value
+     */
+    private record Ints(int min, int max, int zero, Integer boxed) {
+    }
+
+    /**
+     * Holds longs.
+     *
+     * @param min the lowest value
+     * @param max the highest value
+     * @param boxed a boxed value
+     */
+    private record Longs(long min, long max, Long boxed) {
+    }
+
+    /**
+     * Holds floats.
+     *
+     * @param min the lowest value
+     * @param max the highest value
+     * @param negativeZero negative zero
+     * @param nan not a number
+     * @param boxed a boxed value
+     */
+    private record Floats(float min, float max, float negativeZero, float nan, Float boxed) {
+    }
+
+    /**
+     * Holds doubles.
+     *
+     * @param min the lowest value
+     * @param max the highest value
+     * @param negativeZero negative zero
+     * @param nan not a number
+     * @param boxed a boxed value
+     */
+    private record Doubles(double min, double max, double negativeZero, double nan, Double boxed) {
+    }
+
+    /**
+     * Holds strings.
+     *
+     * @param empty an empty string
+     * @param unicode a string with characters outside ASCII
+     * @param longest a string longer than the vanilla limit of 32,767 characters
+     */
+    private record Strings(String empty, String unicode, String longest) {
+    }
+
+    /**
+     * Holds enum constants.
+     *
+     * @param first the first constant
+     * @param last the last constant
+     */
+    private record Enums(Reason first, Reason last) {
+    }
+
+    /**
+     * Holds UUIDs.
+     *
+     * @param min a UUID with the lowest bits
+     * @param max a UUID with the highest bits
+     */
+    private record Uuids(UUID min, UUID max) {
+    }
+
+    /**
+     * Holds resource locations.
+     *
+     * @param vanilla a location in the Minecraft namespace
+     * @param custom a location in another namespace
+     */
+    private record Locations(ResourceLocation vanilla, ResourceLocation custom) {
+    }
+
+    /**
+     * Holds block positions.
+     *
+     * @param min the lowest position
+     * @param max the highest position
+     */
+    private record Positions(BlockPos min, BlockPos max) {
+    }
+
+    /**
+     * A nested record.
+     *
+     * @param number a number
+     * @param name a name
+     */
+    record Inner(int number, String name) {
+    }
+
+    /**
+     * Holds nested records, optionals and collections.
+     *
+     * @param inner a nested record
+     * @param some an optional with a value
+     * @param none an empty optional
+     * @param list a list of records
+     * @param set a set
+     * @param map a map of lists
+     * @param nested a list of lists
+     * @param reasons a map with enum keys and optional values
+     */
+    record Outer(Inner inner, Optional<Inner> some, Optional<Inner> none, List<Inner> list, Set<String> set,
+                 Map<String, List<Integer>> map, List<List<String>> nested, Map<Reason, Optional<UUID>> reasons) {
+    }
+
+    /**
+     * A record that holds itself.
+     *
+     * @param value the value
+     * @param children the child nodes
+     */
+    record Node(int value, List<Node> children) {
+    }
+
+    /**
+     * A record without components.
+     */
+    record Empty() {
+    }
+
+    /**
+     * Holds a list of records without components.
+     *
+     * @param empties the records
+     */
+    record ManyEmpties(List<Empty> empties) {
+    }
+
+    /**
+     * Holds item stacks.
+     *
+     * @param stack a stack
+     * @param maybe an optional stack
+     */
+    record Stacks(ItemStack stack, Optional<ItemStack> maybe) {
+    }
+
+    /**
+     * Holds texts.
+     *
+     * @param title a text with colors
+     * @param subtitle a translatable text
+     */
+    record Texts(Text title, Text subtitle) {
+    }
+
+    /**
+     * Holds a component of an unsupported type.
+     *
+     * @param value the value
+     */
+    record WithObject(Object value) {
+    }
+
+    /**
+     * Holds a component of an unsupported type.
+     *
+     * @param when the time
+     */
+    record WithInstant(Instant when) {
+    }
+
+    /**
+     * Holds a record with a component of an unsupported type.
+     *
+     * @param inner the record
+     */
+    record WithNestedInstant(List<WithInstant> inner) {
+    }
+
+    /**
+     * Holds a list without a type argument.
+     *
+     * @param names the list
+     */
+    @SuppressWarnings("rawtypes")
+    record WithRawList(List names) {
+    }
+
+    /**
+     * A record that a Tine owns in {@link #codecIsCachedUntilTheOwnerTearsDown()}.
+     *
+     * @param number a number
+     */
+    record Owned(int number) {
+    }
+}
