@@ -73,6 +73,8 @@ import java.util.stream.Stream;
  * size counts that text and the arguments that it inserts ({@link Translations}). All texts of the decode, also those
  * in item stacks, share one budget of sizes. A text that is larger than the budget left makes the decode fail.
  * <p>
+ * A text that nests translatable texts deeper than {@link #MAX_TRANSLATION_DEPTH} levels makes the decode fail too.
+ * <p>
  * The text rule applies to each text that vanilla data components of an item stack hold: the custom name, the item
  * name, the lore, the pages of a written book, and the descriptions of an inline trim material or trim pattern. It
  * applies to the stacks inside a container, a bundle, charged projectiles and the food conversion too. Only the
@@ -87,6 +89,14 @@ final class UntrustedContent {
     static final Set<DataComponentType<?>> TEXT_TYPES = Set.of(DataComponents.CUSTOM_NAME, DataComponents.ITEM_NAME,
         DataComponents.LORE, DataComponents.WRITTEN_BOOK_CONTENT, DataComponents.TRIM, DataComponents.CONTAINER,
         DataComponents.BUNDLE_CONTENTS, DataComponents.CHARGED_PROJECTILES, DataComponents.FOOD);
+
+    /**
+     * The most translatable texts that a serverbound text can nest, one in an argument of the other, counted with the
+     * translatable texts of the translations that they show. A visit on NeoForge looks at each translatable text that
+     * encloses the visited one, so its work grows with this depth. Texts that people write nest a few levels, for
+     * example a chat message with a player name and an item name.
+     */
+    static final int MAX_TRANSLATION_DEPTH = 16;
 
     private static final Pattern FORMAT = Pattern.compile("%(?:(\\d+)\\$)?([A-Za-z%]|$)");
 
@@ -132,7 +142,8 @@ final class UntrustedContent {
      *
      * @param buffer the buffer to read from
      * @return the safe text
-     * @throws DecoderException if the bytes do not hold a valid text, or the text is larger than the budget left
+     * @throws DecoderException if the bytes do not hold a valid text, the text is larger than the budget left or nests
+     *     translatable texts deeper than {@link #MAX_TRANSLATION_DEPTH} levels
      */
     Component readText(RegistryFriendlyByteBuf buffer) {
         var tag = TAGS.decode(buffer);
@@ -205,6 +216,8 @@ final class UntrustedContent {
      *
      * @param component the text, which has only literal, translatable and keybind contents
      * @return the size, or {@code Long.MAX_VALUE / 4} if it is larger
+     * @throws DecoderException if the text nests translatable texts deeper than {@link #MAX_TRANSLATION_DEPTH}
+     *     levels
      */
     long size(Component component) {
         return this.size(component, new ArrayDeque<>());
@@ -462,12 +475,17 @@ final class UntrustedContent {
      * @param translatable the translatable contents
      * @param stack the translatable texts that enclose the contents, the innermost first
      * @return the size
+     * @throws DecoderException if the stack already holds {@link #MAX_TRANSLATION_DEPTH} translatable texts
      */
     private long translationSize(TranslatableContents translatable, Deque<Frame> stack) {
         for (var frame : stack) {
             if (frame.contents() == translatable) {
                 return 0L;
             }
+        }
+
+        if (stack.size() >= MAX_TRANSLATION_DEPTH) {
+            throw new DecoderException("A text nests translatable texts deeper than " + MAX_TRANSLATION_DEPTH + " levels.");
         }
 
         var arguments = translatable.getArgs();

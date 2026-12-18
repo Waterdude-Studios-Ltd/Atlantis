@@ -16,9 +16,10 @@ package de.waterdu.atlantis.network;
  * literal text with its pattern, and a score or NBT content becomes empty literal text, which is what a client shows
  * for them without resolving them. They lose their separators, so server code cannot resolve them. A text that
  * expands to much more text than the message holds, such as nested translatable texts that each use their argument
- * twice, makes the message fail. Each {@link net.minecraft.world.item.ItemStack} in it is validated, so a stack that
- * the client could not have, such as one with too many items, makes the message fail. The same text rules apply to the
- * name, item name, lore, written book pages and inline trim descriptions of the stack, and of the stacks that it holds.
+ * twice, makes the message fail. So does a text that nests translatable texts more than 16 levels deep. Each
+ * {@link net.minecraft.world.item.ItemStack} in it is validated, so a stack that the client could not have, such as
+ * one with too many items, makes the message fail. The same text rules apply to the name, item name, lore, written
+ * book pages and inline trim descriptions of the stack, and of the stacks that it holds.
  * A message from the server reaches the client as it was sent.
  * <p>
  * The ID of the message is {@code <tine id>:<record name in snake case>}, or the value of {@link MessageId}.

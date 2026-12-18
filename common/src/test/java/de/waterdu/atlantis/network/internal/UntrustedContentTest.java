@@ -42,7 +42,7 @@ class UntrustedContentTest {
 
     private static final long BUDGET = 10_000L;
 
-    private static final int BOMB_DEPTH = 40;
+    private static final int BOMB_DEPTH = UntrustedContent.MAX_TRANSLATION_DEPTH - 1;
 
     private static final Map<String, String> STRINGS = Map.of(
         PERCENT_AFTER, "Speed +%1$s%",

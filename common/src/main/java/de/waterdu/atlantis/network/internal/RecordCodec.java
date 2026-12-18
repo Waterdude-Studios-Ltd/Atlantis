@@ -52,7 +52,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *     <li>{@link Text}: the compiled component, with {@link ComponentSerialization#STREAM_CODEC}. It decodes to a
  *     {@link Text.Compiled}. A serverbound text gets the text rule of {@link UntrustedContent}: it loses its click
  *     events, hover events and insertions, its selector, score and NBT contents become literal text, and the decode
- *     fails if the text expands to more than the text budget.</li>
+ *     fails if the text expands to more than the text budget or nests translatable texts deeper than
+ *     {@link UntrustedContent#MAX_TRANSLATION_DEPTH} levels.</li>
  *     <li>{@link ItemStack}: {@link ItemStack#OPTIONAL_STREAM_CODEC}, so the empty stack is allowed. A serverbound
  *     stack is validated with {@link ItemStack#validatedStreamCodec}, its count must not be more than its maximum
  *     stack size, and its components must be valid. Its names, lore, book pages and inline trim descriptions, also
@@ -221,7 +222,8 @@ public final class RecordCodec<T> {
     /**
      * Reads a value from the buffer. A serverbound value came from a client, so it is not trusted: each {@link Text},
      * and each text in an {@link ItemStack}, gets the text rule of {@link UntrustedContent}, which removes events,
-     * makes selector, score and NBT contents literal text and refuses a text that expands past the text budget. Each
+     * makes selector, score and NBT contents literal text and refuses a text that expands past the text budget or
+     * nests translatable texts too deep. Each
      * {@link ItemStack} is validated. A clientbound value came from the server and is read as it was sent.
      *
      * @param buffer the buffer to read from

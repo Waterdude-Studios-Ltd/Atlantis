@@ -27,6 +27,7 @@ import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.ComponentSerialization;
 import net.minecraft.network.chat.HoverEvent;
+import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.TextColor;
 import net.minecraft.network.chat.contents.NbtContents;
 import net.minecraft.network.chat.contents.PlainTextContents;
@@ -78,6 +79,8 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 @MinecraftBootstrapped
 @ExtendWith(AtlantisTestEnvironment.class)
 class RecordCodecTest {
+
+    private static final String FOUR_USES = "%1$s%1$s%1$s%1$s";
 
     private static RegistryAccess registries;
 
@@ -270,13 +273,14 @@ class RecordCodecTest {
     }
 
     /**
-     * Checks that a serverbound text of nested translatables that each use their argument twice is refused at once,
-     * because it expands to 2<sup>40</sup> visits, also when the innermost text gives no parts.
+     * Checks that a serverbound text of nested translatables that each use their argument four times is refused at
+     * once, because it expands to 4<sup>15</sup> visits, also when the innermost text gives no parts, and that a
+     * deeper bomb is refused too.
      */
     @Test
     void serverboundTranslatableBombIsRefused() {
         for (var leaf : bombLeaves()) {
-            var bomb = bomb(40, leaf);
+            var bomb = bomb(UntrustedContent.MAX_TRANSLATION_DEPTH - 1, leaf, FOUR_USES);
 
             assertTimeoutPreemptively(Duration.ofSeconds(1), () -> assertThatThrownBy(() -> decodeTexts(bomb, PacketFlow.SERVERBOUND))
                 .as("bomb of %s", leaf)
@@ -288,6 +292,24 @@ class RecordCodecTest {
         assertTimeoutPreemptively(Duration.ofSeconds(1), () -> assertThatThrownBy(() -> decodeTexts(bomb(20), PacketFlow.SERVERBOUND))
             .isInstanceOf(DecoderException.class)
         );
+    }
+
+    /**
+     * Checks that a serverbound text of translatable texts nested deeper than
+     * {@link UntrustedContent#MAX_TRANSLATION_DEPTH} levels is refused, also when each level uses its argument once,
+     * and that a text at the limit passes.
+     */
+    @Test
+    void serverboundTranslatablesNestedPastTheLimitAreRefused() {
+        var limit = UntrustedContent.MAX_TRANSLATION_DEPTH;
+
+        assertThat(decodeTexts(chain(limit), PacketFlow.SERVERBOUND).title().get()).isEqualTo("x");
+        assertThatThrownBy(() -> decodeTexts(chain(limit + 1), PacketFlow.SERVERBOUND))
+            .isInstanceOf(DecoderException.class)
+            .hasMessageContaining("deeper than " + limit);
+        assertThatThrownBy(() -> decodeTexts(Component.literal("a").append(chain(limit + 1)), PacketFlow.SERVERBOUND))
+            .isInstanceOf(DecoderException.class);
+        assertThat(decodeTexts(chain(limit).append(chain(limit)), PacketFlow.SERVERBOUND).title().get()).isEqualTo("xx");
     }
 
     /**
@@ -385,14 +407,14 @@ class RecordCodecTest {
     }
 
     /**
-     * Checks that a serverbound item stack whose name is a translatable bomb is refused at once, also when the
-     * innermost text gives no parts.
+     * Checks that a serverbound item stack whose name is a translatable bomb that uses each argument four times is
+     * refused at once, also when the innermost text gives no parts.
      */
     @Test
     void serverboundStackWithABombIsRefused() {
         for (var leaf : bombLeaves()) {
             var stack = new ItemStack(Items.DIAMOND_SWORD);
-            stack.set(DataComponents.CUSTOM_NAME, bomb(40, leaf));
+            stack.set(DataComponents.CUSTOM_NAME, bomb(UntrustedContent.MAX_TRANSLATION_DEPTH - 1, leaf, FOUR_USES));
             var buffer = buffer();
             VarInt.write(buffer, 1);
             ItemStack.OPTIONAL_STREAM_CODEC.encode(buffer, stack);
@@ -756,12 +778,40 @@ class RecordCodecTest {
      * @return the outermost text
      */
     private static Component bomb(int depth, Component leaf) {
+        return bomb(depth, leaf, "%1$s%1$s");
+    }
+
+    /**
+     * Makes nested translatable texts whose fallback is the format, so that the text expands to
+     * <i>n</i><sup>depth</sup> copies of the innermost text when the format uses the argument <i>n</i> times.
+     *
+     * @param depth the number of nested translatable texts
+     * @param leaf the innermost text
+     * @param format the fallback of each translatable text
+     * @return the outermost text
+     */
+    private static Component bomb(int depth, Component leaf, String format) {
         var bomb = leaf;
         for (var i = 0; i < depth; i++) {
-            bomb = Component.translatableWithFallback("atlantis.test.bomb", "%1$s%1$s", bomb);
+            bomb = Component.translatableWithFallback("atlantis.test.bomb", format, bomb);
         }
 
         return bomb;
+    }
+
+    /**
+     * Makes nested translatable texts that each use their argument once, with {@code x} as the innermost text.
+     *
+     * @param depth the number of nested translatable texts
+     * @return the outermost text
+     */
+    private static MutableComponent chain(int depth) {
+        MutableComponent chain = Component.literal("x");
+        for (var i = 0; i < depth; i++) {
+            chain = Component.translatableWithFallback("atlantis.test.chain", "%s", chain);
+        }
+
+        return chain;
     }
 
     /**
