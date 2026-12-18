@@ -7,13 +7,11 @@ import de.waterdu.atlantis.file.ConfigFixtures.NotAConfiguration;
 import de.waterdu.atlantis.file.ConfigFixtures.SampleAon;
 import de.waterdu.atlantis.file.ConfigFixtures.SampleConfiguration;
 import de.waterdu.atlantis.file.ConfigFixtures.SampleData;
-import de.waterdu.atlantis.file.ConfigFixtures.SampleLang;
 import de.waterdu.atlantis.file.ConfigFixtures.SamplePlayerData;
 import de.waterdu.atlantis.file.ConfigFixtures.VolatileConfiguration;
 import de.waterdu.atlantis.file.auto.BasicConfiguration;
 import de.waterdu.atlantis.file.auto.BasicData;
 import de.waterdu.atlantis.file.auto.FileBackedObject;
-import de.waterdu.atlantis.file.auto.I18nFile;
 import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.file.storage.Flatfile;
 import de.waterdu.atlantis.file.storage.Volatile;
@@ -61,7 +59,6 @@ class AtlantisConfigFinderTest {
     void registersOneConfigPerAnnotation(TestModLoader loader) {
         loader.annotated(BasicConfiguration.class, SampleConfiguration.class)
                 .annotated(BasicData.class, SampleData.class)
-                .annotated(I18nFile.class, SampleLang.class)
                 .annotated(FileBackedObject.class, SampleAon.class);
 
         findAndInit(loader);
@@ -70,11 +67,9 @@ class AtlantisConfigFinderTest {
         assertThat(instance.configs.keySet()).containsExactlyInAnyOrder(
                 SampleConfiguration.class.getCanonicalName(),
                 SampleData.class.getCanonicalName(),
-                SampleLang.class.getCanonicalName(),
                 SampleAon.class.getCanonicalName()
         );
         assertThat(instance.ready()).isTrue();
-        assertThat(instance.config(SampleLang.class.getCanonicalName()).isLang()).isTrue();
         assertThat(instance.config(SampleAon.class.getCanonicalName()).isAON()).isTrue();
         assertThat(instance.config(SampleData.class.getCanonicalName()).shouldForceLoad()).isTrue();
     }
@@ -88,7 +83,6 @@ class AtlantisConfigFinderTest {
     void filesAreCreatedInTheOwningModsDirectory(TestModLoader loader) {
         loader.annotated(BasicConfiguration.class, SampleConfiguration.class)
                 .annotated(BasicData.class, SampleData.class)
-                .annotated(I18nFile.class, SampleLang.class)
                 .annotated(FileBackedObject.class, SampleAon.class);
 
         findAndInit(loader);
@@ -96,7 +90,6 @@ class AtlantisConfigFinderTest {
         var dir = loader.configDir().resolve(ConfigFixtures.MOD);
         assertThat(modDir()).isEqualTo(dir);
         assertThat(awaitContent(dir.resolve("sampleconfiguration.json"), "\"text\"")).contains("\"number\": 1", "\"text\": \"default\"");
-        assertThat(awaitContent(dir.resolve("lang.json"), "\"greeting\"")).contains("Hello %name%");
         assertThat(awaitContent(dir.resolve("commented.aon"), "count")).contains("# Sample AON file", "# How many things");
         assertThat(dir.resolve("sampledata")).isDirectory();
     }

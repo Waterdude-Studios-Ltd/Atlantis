@@ -7,7 +7,6 @@ import de.waterdu.atlantis.file.auto.BasicConfiguration;
 import de.waterdu.atlantis.file.auto.BasicData;
 import de.waterdu.atlantis.file.auto.FileBackedObject;
 import de.waterdu.atlantis.file.auto.FileProperties;
-import de.waterdu.atlantis.file.auto.I18nFile;
 import de.waterdu.atlantis.file.auto.LoadOrder;
 import de.waterdu.atlantis.file.auto.NoConfiguration;
 import de.waterdu.atlantis.file.datatypes.Configuration;
@@ -44,8 +43,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 
 /**
- * Finds the classes with {@link BasicConfiguration}, {@link BasicData}, {@link I18nFile} or {@link FileBackedObject}
- * in the bootstrap scan, and registers their configs with {@link AtlantisConfig}.
+ * Finds the classes with {@link BasicConfiguration}, {@link BasicData} or {@link FileBackedObject} in the bootstrap
+ * scan, and registers their configs with {@link AtlantisConfig}.
  */
 @Bootstrapped
 public final class AtlantisConfigFinder {
@@ -53,7 +52,6 @@ public final class AtlantisConfigFinder {
     private static final List<Class<? extends Annotation>> ANNOTATIONS = List.of(
             BasicConfiguration.class,
             BasicData.class,
-            I18nFile.class,
             FileBackedObject.class
     );
 
@@ -135,8 +133,6 @@ public final class AtlantisConfigFinder {
             AtlantisConfigFinder.register(configuration, clazz);
         } else if (annotation instanceof BasicData data) {
             AtlantisConfigFinder.register(data, clazz);
-        } else if (annotation instanceof I18nFile i18n) {
-            AtlantisConfigFinder.register(i18n, clazz);
         } else if (annotation instanceof FileBackedObject fbo) {
             AtlantisConfigFinder.register(fbo, clazz);
         }
@@ -160,16 +156,6 @@ public final class AtlantisConfigFinder {
      */
     private static void register(BasicData data, Class<? extends Configuration> clazz) {
         AtlantisConfigFinder.register(new FileProperties(data, clazz), clazz);
-    }
-
-    /**
-     * Adds an i18n class with {@link I18nFile} to the found classes.
-     *
-     * @param i18n the annotation on the class
-     * @param clazz the i18n class
-     */
-    private static void register(I18nFile i18n, Class<? extends Configuration> clazz) {
-        AtlantisConfigFinder.register(new FileProperties(i18n), clazz);
     }
 
     /**
@@ -214,7 +200,7 @@ public final class AtlantisConfigFinder {
 
         try {
             found.add(
-                    new ConfigurationInstance<>(properties.order(), properties.path(), clazz, storageSupplier, properties.force(), properties.i18n(), properties.aon())
+                    new ConfigurationInstance<>(properties.order(), properties.path(), clazz, storageSupplier, properties.force(), properties.aon())
             );
         } catch (InstantiationException | IllegalAccessException | InvocationTargetException | NoSuchMethodException e) {
             AtlantisLogger.error("Failed to instantiate new {}:{} with zero-args constructor", properties.mod(), properties.path());
@@ -357,7 +343,7 @@ public final class AtlantisConfigFinder {
         instances.sort(Comparator.comparingInt(instance -> instance.order.ordinal()));
 
         for (var instance : instances) {
-            AtlantisConfig.register(modId, instance.path, instance.clazz, instance.instance, instance.storage.get(), instance.force, instance.i18n, instance.aon, instance.order);
+            AtlantisConfig.register(modId, instance.path, instance.clazz, instance.instance, instance.storage.get(), instance.force, instance.aon, instance.order);
         }
 
         AtlantisConfig.postRegistration(modId);
@@ -446,7 +432,7 @@ public final class AtlantisConfigFinder {
             owned.sort(Comparator.comparingInt(instance -> instance.order.ordinal()));
             var parent = AtlantisConfig.of(mod);
             for (var instance : owned) {
-                AtlantisConfig.register(mod, instance.path, instance.clazz, instance.instance, instance.storage.get(), instance.force, instance.i18n, instance.aon, instance.order);
+                AtlantisConfig.register(mod, instance.path, instance.clazz, instance.instance, instance.storage.get(), instance.force, instance.aon, instance.order);
                 var config = parent.configs.get(instance.clazz.getCanonicalName());
                 if (config != null && (!config.isPlayerData() || config.shouldForceLoad())) {
                     config.read(true).whenComplete((result, error) -> config.runTask(config::writeAfterRead));
@@ -626,7 +612,6 @@ public final class AtlantisConfigFinder {
         return switch (annotation) {
             case BasicConfiguration configuration -> configuration.mod();
             case BasicData data -> data.mod();
-            case I18nFile i18n -> i18n.mod();
             case FileBackedObject fbo -> fbo.mod();
             default -> Atlantis.ID;
         };
@@ -648,7 +633,6 @@ public final class AtlantisConfigFinder {
      * @param instance the default configuration instance
      * @param storage supplies the storage of the config
      * @param force reads player data from storage when the configs of the mod load
-     * @param i18n maps the fields of the configuration to messages
      * @param aon writes the files in the AON format instead of JSON
      * @param <T> the configuration type
      */
@@ -659,7 +643,6 @@ public final class AtlantisConfigFinder {
             T instance,
             Supplier<Storage> storage,
             boolean force,
-            boolean i18n,
             boolean aon
     ) {
 
@@ -671,8 +654,7 @@ public final class AtlantisConfigFinder {
          * @param clazz the configuration class
          * @param storage supplies the storage of the config
          * @param force reads player data from storage when the configs of the mod load
-         * @param i18n maps the fields of the configuration to messages
-         * @param aon writes the files in the AON format instead of JSON
+             * @param aon writes the files in the AON format instead of JSON
          * @throws InstantiationException if the class is abstract
          * @throws IllegalAccessException if the constructor is not accessible
          * @throws NoSuchMethodException if the class has no public zero-argument constructor
@@ -684,10 +666,9 @@ public final class AtlantisConfigFinder {
                 Class<T> clazz,
                 Supplier<Storage> storage,
                 boolean force,
-                boolean i18n,
                 boolean aon
         ) throws InstantiationException, IllegalAccessException, NoSuchMethodException, InvocationTargetException {
-            this(order, path, clazz, clazz.getConstructor().newInstance(), storage, force, i18n, aon);
+            this(order, path, clazz, clazz.getConstructor().newInstance(), storage, force, aon);
         }
     }
 }

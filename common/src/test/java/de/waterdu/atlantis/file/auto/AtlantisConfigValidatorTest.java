@@ -46,7 +46,6 @@ class AtlantisConfigValidatorTest {
     @ParameterizedTest
     @ValueSource(strings = {
             "@BasicConfiguration(mod = \"m\")",
-            "@I18nFile(mod = \"m\")",
             "@FileBackedObject(mod = \"m\", path = \"sample.json\")",
     })
     void acceptsConfigurations(String annotation) {
@@ -62,7 +61,6 @@ class AtlantisConfigValidatorTest {
     @ValueSource(strings = {
             "@BasicConfiguration(mod = \"m\")",
             "@BasicData(mod = \"m\")",
-            "@I18nFile(mod = \"m\")",
             "@FileBackedObject(mod = \"m\", path = \"sample.json\")",
     })
     void rejectsClassesThatAreNotConfigurations(String annotation) {

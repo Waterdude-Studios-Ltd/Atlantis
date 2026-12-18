@@ -250,8 +250,8 @@ public final class EditorButtons {
      *
      * <pre>{@code
      * EditorButtons.pageButtons(buttons, pages, navigation,
-     *         () -> Button.builder().name(Config.format("previousPage")).item(Items.ARROW),
-     *         () -> Button.builder().name(Config.format("nextPage")).item(Items.ARROW)
+     *         () -> Button.builder().name(Strings.Page.Previous.format()).item(Items.ARROW),
+     *         () -> Button.builder().name(Strings.Page.Next.format()).item(Items.ARROW)
      * );
      * }</pre>
      *

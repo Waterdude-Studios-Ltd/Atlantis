@@ -1,8 +1,8 @@
 package de.waterdu.atlantis.file;
 
+import de.waterdu.atlantis.file.ConfigFixtures.SampleAon;
 import de.waterdu.atlantis.file.ConfigFixtures.SampleConfiguration;
 import de.waterdu.atlantis.file.ConfigFixtures.SampleData;
-import de.waterdu.atlantis.file.ConfigFixtures.SampleLang;
 import de.waterdu.atlantis.file.ConfigFixtures.SampleNamedData;
 import de.waterdu.atlantis.file.ConfigFixtures.SamplePlayerData;
 import de.waterdu.atlantis.file.datatypes.Configuration;
@@ -108,7 +108,7 @@ class ConfigTest {
      */
     @Test
     void aonConfigsUseTheAonExtension() {
-        var config = register(SampleConfiguration.class, "sample.aon", new Volatile(), false, true);
+        var config = register(SampleConfiguration.class, "sample.aon", new Volatile(), true);
 
         assertThat(config.isAON()).isTrue();
         assertThat(config.dataFileExtension()).isEqualTo(FileExtensions.AON);
@@ -145,7 +145,7 @@ class ConfigTest {
          */
         @Test
         void aonDataUsesTheAonFileName() {
-            Config<SampleData> config = register(SampleData.class, new Volatile(), false, true);
+            Config<SampleData> config = register(SampleData.class, new Volatile(), true);
             var data = new SampleData(UUID.randomUUID(), 5);
 
             config.put(data);
@@ -548,7 +548,7 @@ class ConfigTest {
             var config = register(SampleConfiguration.class, new Volatile());
             var written = recordObjects(UEvent.WRITE_CONFIG);
 
-            assertThat(await(((Config<Configuration>) (Config<?>) config).write(new SampleLang()))).isFalse();
+            assertThat(await(((Config<Configuration>) (Config<?>) config).write(new SampleAon()))).isFalse();
 
             assertThat(written).isEmpty();
         }
@@ -567,95 +567,6 @@ class ConfigTest {
             register(SampleConfiguration.class, new Volatile());
 
             assertThat(paths).containsExactly(ConfigFixtures.MOD + "/sampleconfiguration.json");
-        }
-    }
-
-    /**
-     * Tests lang configs that hold {@link SampleLang}.
-     */
-    @Nested
-    @MinecraftBootstrapped
-    @ExtendWith(AtlantisTestEnvironment.class)
-    class Lang {
-
-        /**
-         * Checks that {@code format} fills in the arguments of a mapped string, and that keys ignore case.
-         */
-        @Test
-        void formatsMappedStrings() {
-            var config = register(SampleLang.class, new Volatile(), true, false);
-
-            config.remapLang();
-
-            assertThat(config.format("greeting", ConfigFixtures.NAME.with("World")).get()).isEqualTo("Hello World");
-            assertThat(config.format("GREETING", ConfigFixtures.NAME.with("World")).get()).as("keys are case-insensitive").isEqualTo("Hello World");
-        }
-
-        /**
-         * Checks that a mapped {@link Message} adds its article and plural only when asked.
-         */
-        @Test
-        void mapsMessagesWithArticleAndPlural() {
-            var config = register(SampleLang.class, new Volatile(), true, false);
-
-            config.remapLang();
-
-            assertThat(config.message("item").get(true, true).get()).isEqualTo("a swords");
-            assertThat(config.message("item").get(false, false).get()).isEqualTo("sword");
-        }
-
-        /**
-         * Checks that an unknown key formats to an empty string.
-         */
-        @Test
-        void unknownKeysAreEmpty() {
-            var config = register(SampleLang.class, new Volatile(), true, false);
-
-            config.remapLang();
-
-            assertThat(config.format("missing").get()).isEmpty();
-        }
-
-        /**
-         * Checks that {@code remapLang} uses values that changed after the last remap.
-         */
-        @Test
-        void remapPicksUpChangedValues() {
-            var config = register(SampleLang.class, new Volatile(), true, false);
-            config.remapLang();
-
-            ((SampleLang) config.get()).greeting = "Hi %name%";
-            config.remapLang();
-
-            assertThat(config.format("greeting", ConfigFixtures.NAME.with("there")).get()).isEqualTo("Hi there");
-        }
-
-        /**
-         * Checks that a constant and a transient field of a lang class are not texts, because the file does not hold
-         * them.
-         */
-        @Test
-        void staticAndTransientFieldsAreNotTexts() {
-            var config = register(SampleLang.class, new Volatile(), true, false);
-
-            config.remapLang();
-
-            assertThat(config.format(SampleLang.GREETING_KEY, ConfigFixtures.NAME.with("World")).get()).isEqualTo("Hello World");
-            assertThat(config.format("greeting_key").get()).isEmpty();
-            assertThat(config.format("draft").get()).isEmpty();
-        }
-
-        /**
-         * Checks that {@code remapLang} maps nothing for a config that is not a lang file.
-         */
-        @Test
-        void nonLangConfigsMapNothing() {
-            var config = register(SampleLang.class, new Volatile(), false, false);
-
-            config.remapLang();
-
-            assertThat(config.isLang()).isFalse();
-            assertThat(config.format("greeting", ConfigFixtures.NAME.with("World")).get()).isEmpty();
         }
     }
 

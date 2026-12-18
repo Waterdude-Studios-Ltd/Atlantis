@@ -15,7 +15,8 @@ import de.waterdu.atlantis.util.text.TextUtils;
 import java.lang.reflect.Type;
 
 /**
- * Holds a text with an optional article and plural. The i18n files of a {@link Config} map to messages.
+ * Holds a text with an optional article and plural. Each {@link de.waterdu.atlantis.lang.LangEntry} serves a message,
+ * and a configuration can hold one.
  */
 public class Message {
 

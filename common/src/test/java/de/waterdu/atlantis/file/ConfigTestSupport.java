@@ -4,7 +4,6 @@ import de.waterdu.atlantis.file.auto.BasicConfiguration;
 import de.waterdu.atlantis.file.auto.BasicData;
 import de.waterdu.atlantis.file.auto.FileBackedObject;
 import de.waterdu.atlantis.file.auto.FileProperties;
-import de.waterdu.atlantis.file.auto.I18nFile;
 import de.waterdu.atlantis.file.auto.LoadOrder;
 import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.file.storage.Storage;
@@ -100,7 +99,7 @@ final class ConfigTestSupport {
      * Registers a config directly, as AtlantisConfigFinder does, and returns it.
      */
     static <T extends Configuration> Config<T> register(Class<T> clazz, Storage storage) {
-        return register(clazz, storage, false, false);
+        return register(clazz, storage, false);
     }
 
     /**
@@ -108,13 +107,12 @@ final class ConfigTestSupport {
      *
      * @param clazz the configuration class
      * @param storage the storage of the config
-     * @param lang {@code true} if the config is a lang file
      * @param aon {@code true} if the config uses AON
      * @param <T> the type of the configuration
      * @return the registered config
      */
-    static <T extends Configuration> Config<T> register(Class<T> clazz, Storage storage, boolean lang, boolean aon) {
-        return register(clazz, path(clazz), storage, lang, aon);
+    static <T extends Configuration> Config<T> register(Class<T> clazz, Storage storage, boolean aon) {
+        return register(clazz, path(clazz), storage, aon);
     }
 
     /**
@@ -130,7 +128,7 @@ final class ConfigTestSupport {
      */
     static <T extends Configuration> Config<T> registerFor(String mod, Class<T> clazz, String path, Storage storage) {
         try {
-            AtlantisConfig.register(mod, path, clazz, clazz.getConstructor().newInstance(), storage, false, false, false, LoadOrder.NORMAL);
+            AtlantisConfig.register(mod, path, clazz, clazz.getConstructor().newInstance(), storage, false, false, LoadOrder.NORMAL);
         } catch (ReflectiveOperationException e) {
             throw new AssertionError(e);
         }
@@ -143,15 +141,14 @@ final class ConfigTestSupport {
      * @param clazz the configuration class. It must have a public no-argument constructor.
      * @param path the path of the config, relative to the mod's config directory
      * @param storage the storage of the config
-     * @param lang {@code true} if the config is a lang file
      * @param aon {@code true} if the config uses AON
      * @param <T> the type of the configuration
      * @return the registered config
      * @throws AssertionError if the class cannot be created
      */
-    static <T extends Configuration> Config<T> register(Class<T> clazz, String path, Storage storage, boolean lang, boolean aon) {
+    static <T extends Configuration> Config<T> register(Class<T> clazz, String path, Storage storage, boolean aon) {
         try {
-            AtlantisConfig.register(ConfigFixtures.MOD, path, clazz, clazz.getConstructor().newInstance(), storage, false, lang, aon, LoadOrder.NORMAL);
+            AtlantisConfig.register(ConfigFixtures.MOD, path, clazz, clazz.getConstructor().newInstance(), storage, false, aon, LoadOrder.NORMAL);
         } catch (ReflectiveOperationException e) {
             throw new AssertionError(e);
         }
@@ -172,8 +169,6 @@ final class ConfigTestSupport {
             return new FileProperties(clazz.getAnnotation(BasicConfiguration.class), clazz.asSubclass(Configuration.class)).path();
         } else if (clazz.isAnnotationPresent(BasicData.class)) {
             return new FileProperties(clazz.getAnnotation(BasicData.class), clazz.asSubclass(Configuration.class)).path();
-        } else if (clazz.isAnnotationPresent(I18nFile.class)) {
-            return new FileProperties(clazz.getAnnotation(I18nFile.class)).path();
         }
 
         throw new IllegalArgumentException(clazz + " has no config annotation");

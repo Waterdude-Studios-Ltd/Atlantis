@@ -16,7 +16,6 @@ import java.util.Locale;
  * @param storage the storage class
  * @param order the load order relative to the other configs of the mod
  * @param force reads player data from storage when the configs of the mod load
- * @param i18n {@code true} if the file is an i18n file
  * @param providerClass the class that provides the storage, or {@link NoConfiguration} for none
  * @param providerMethod the name of the method that provides the storage, or empty for none
  * @param aon {@code true} if the file uses the AON format
@@ -27,7 +26,6 @@ public record FileProperties(
     Class<? extends Storage> storage,
     LoadOrder order,
     boolean force,
-    boolean i18n,
     Class<? extends Configuration> providerClass,
     String providerMethod,
     boolean aon
@@ -40,7 +38,7 @@ public record FileProperties(
      * @param clazz the configuration class
      */
     public FileProperties(BasicConfiguration configuration, Class<? extends Configuration> clazz) {
-        this(configuration.mod(), ClassNameCache.simpleName(clazz).toLowerCase(Locale.ROOT) + FileExtensions.JSON, Flatfile.class, LoadOrder.NORMAL, false, false, NoConfiguration.class, "", false);
+        this(configuration.mod(), ClassNameCache.simpleName(clazz).toLowerCase(Locale.ROOT) + FileExtensions.JSON, Flatfile.class, LoadOrder.NORMAL, false, NoConfiguration.class, "", false);
     }
 
     /**
@@ -50,16 +48,7 @@ public record FileProperties(
      * @param clazz the configuration class
      */
     public FileProperties(BasicData data, Class<? extends Configuration> clazz) {
-        this(data.mod(), ClassNameCache.simpleName(clazz).toLowerCase(Locale.ROOT), Flatfile.class, LoadOrder.NORMAL, true, false, NoConfiguration.class, "", false);
-    }
-
-    /**
-     * Creates the properties of a flatfile i18n config at {@code lang.json}.
-     *
-     * @param i18n the annotation of the class
-     */
-    public FileProperties(I18nFile i18n) {
-        this(i18n.mod(), "lang.json", Flatfile.class, LoadOrder.NORMAL, false, true, NoConfiguration.class, "", false);
+        this(data.mod(), ClassNameCache.simpleName(clazz).toLowerCase(Locale.ROOT), Flatfile.class, LoadOrder.NORMAL, true, NoConfiguration.class, "", false);
     }
 
     /**
@@ -69,6 +58,6 @@ public record FileProperties(
      * @param fbo the annotation of the class
      */
     public FileProperties(FileBackedObject fbo) {
-        this(fbo.mod(), fbo.path(), fbo.storage(), fbo.order(), fbo.force(), fbo.i18n(), fbo.providerClass(), fbo.providerMethod(), fbo.aon() || fbo.path().endsWith(".aon"));
+        this(fbo.mod(), fbo.path(), fbo.storage(), fbo.order(), fbo.force(), fbo.providerClass(), fbo.providerMethod(), fbo.aon() || fbo.path().endsWith(".aon"));
     }
 }

@@ -1,8 +1,7 @@
 package de.waterdu.atlantis.util.text;
 
-import de.waterdu.atlantis.file.AtlantisConfigProxy;
-import de.waterdu.atlantis.file.Config;
 import de.waterdu.atlantis.file.Message;
+import de.waterdu.atlantis.lang.LangEntry;
 import de.waterdu.atlantis.ui.api.Layout;
 import de.waterdu.atlantis.util.server.Command;
 import de.waterdu.atlantis.util.server.ServerUtils;
@@ -132,9 +131,9 @@ class PlaceholderTest {
      * @param type the class of the entry points
      */
     @ParameterizedTest
-    @ValueSource(classes = {TextUtils.class, Text.class, Message.class, Config.class, AtlantisConfigProxy.Impl.class, Layout.class, ServerUtils.class, Command.Executable.class, Command.CommandContext.class})
+    @ValueSource(classes = {TextUtils.class, Text.class, Message.class, LangEntry.class, Layout.class, ServerUtils.class, Command.Executable.class, Command.CommandContext.class})
     void noEntryPointTakesNumberedArguments(Class<?> type) {
-        var names = Set.of("format", "formatPositive", "formatNeutral", "formatNegative", "get", "title", "buttonAt", "makeSimplePage", "openSimplePage", "performCommand", "execute", "executeUnsafe", "placeholders");
+        var names = Set.of("format", "prefixed", "success", "warning", "get", "title", "buttonAt", "makeSimplePage", "openSimplePage", "performCommand", "execute", "executeUnsafe", "placeholders");
         var methods = Arrays.stream(type.getDeclaredMethods())
                 .filter(method -> Modifier.isPublic(method.getModifiers()) && names.contains(method.getName()))
                 .toList();

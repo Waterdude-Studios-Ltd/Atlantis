@@ -78,14 +78,6 @@ public @interface FileBackedObject {
     boolean force() default false;
 
     /**
-     * Whether this data type is an i18n file. If true, it is mapped as an i18n file, and the i18n file access methods
-     * become available.
-     *
-     * @return whether this configuration is an i18n file
-     */
-    boolean i18n() default false;
-
-    /**
      * Use this together with {@link FileBackedObject#providerMethod()}.
      * If set, it should point to a {@link Configuration} class registered with the same mod ID at an earlier
      * {@link LoadOrder}. That class contains a method with arguments () or (String) that returns a {@link Storage}.

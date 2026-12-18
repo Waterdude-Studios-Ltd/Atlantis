@@ -3,7 +3,6 @@ package de.waterdu.atlantis.file;
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.file.ConfigFixtures.SampleConfiguration;
 import de.waterdu.atlantis.file.ConfigFixtures.SampleData;
-import de.waterdu.atlantis.file.ConfigFixtures.SampleLang;
 import de.waterdu.atlantis.file.ConfigFixtures.SampleNamedData;
 import de.waterdu.atlantis.file.ConfigFixtures.SamplePlayerData;
 import de.waterdu.atlantis.file.auto.LoadOrder;
@@ -247,22 +246,6 @@ class AtlantisConfigProxyTest {
     }
 
     /**
-     * Checks that {@code format}, {@code formatPositive} and {@code message} read lang configs, and give empty text
-     * for other configs.
-     */
-    @Test
-    void formatsOnlyLangConfigs() {
-        register(SampleLang.class, new Volatile(), true, false).remapLang();
-        register(SampleConfiguration.class, new Volatile());
-
-        assertThat(proxy().format(SampleLang.class, "greeting", ConfigFixtures.NAME.with("World")).get()).isEqualTo("Hello World");
-        assertThat(proxy().formatPositive(SampleLang.class, "greeting", ConfigFixtures.NAME.with("World")).get()).isEqualTo("[+] Hello World");
-        assertThat(proxy().message(SampleLang.class, "item").get(true, false).get()).isEqualTo("a sword");
-        assertThat(proxy().format(SampleConfiguration.class, "text").get()).isEmpty();
-        assertThat(proxy().message(SampleConfiguration.class, "text").get(false, false).get()).isEmpty();
-    }
-
-    /**
      * Checks that both {@code enqueue} methods run the task at once when the configs are ready.
      */
     @Test
@@ -405,9 +388,9 @@ class AtlantisConfigProxyTest {
      */
     @Test
     void unknownPlayerNamesDoNotReachStorage() {
-        AtlantisConfig.register(Atlantis.ID, "uuids.json", UUIDNameCache.class, new UUIDNameCache(), new Volatile(), false, false, false, LoadOrder.NORMAL);
+        AtlantisConfig.register(Atlantis.ID, "uuids.json", UUIDNameCache.class, new UUIDNameCache(), new Volatile(), false, false, LoadOrder.NORMAL);
         var storage = new CountingReads();
-        register(SamplePlayerData.class, "players", storage, false, false);
+        register(SamplePlayerData.class, "players", storage, false);
 
         assertThat(await(proxy().get(SamplePlayerData.class, "nobody"))).isNull();
         assertThat(proxy().now(SamplePlayerData.class, "nobody")).isNull();

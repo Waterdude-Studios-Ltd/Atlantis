@@ -15,10 +15,10 @@ import java.util.regex.Pattern;
  * {@value #MARK} characters. Declare each name once as a constant, and fill it with {@link #with(Object)}:
  *
  * <pre>{@code
- * public static final Placeholder PLAYER = Placeholder.of("player");
+ * public static final Placeholder FACILITY = Placeholder.of("facility");
  *
- * // lang text: "%player% is not online!"
- * Config.format("playerNotOnline", Placeholders.PLAYER.with(name));
+ * // lang.toml, in [gym]: doesnt_exist = "%facility% does not exist"
+ * Strings.Gym.DoesntExist.warning(FACILITY.with(name));
  * }</pre>
  *
  * @param name the name, in lower case, with {@code _} between words

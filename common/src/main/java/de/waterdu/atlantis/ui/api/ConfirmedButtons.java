@@ -38,9 +38,9 @@ public final class ConfirmedButtons {
      *
      * <pre>{@code
      * buttons.collect(ConfirmedButtons.confirmed(
-     *         Button.builder().name(Config.format("leaveQueue")).item(Items.BARRIER).index(49),
-     *         Config.format("clickTwice"),
-     *         Config.format("clickAgain"),
+     *         Button.builder().name(Strings.Queue.Leave.format()).item(Items.BARRIER).index(49),
+     *         Strings.Queue.ClickTwice.format(),
+     *         Strings.Queue.ClickAgain.format(),
      *         click -> QUEUE.leave(click.player())
      * ));
      * }</pre>
@@ -95,7 +95,7 @@ public final class ConfirmedButtons {
      * Makes a button that runs its action only on a shift click, with any mouse button. Other clicks do nothing.
      *
      * <pre>{@code
-     * buttons.collect(ConfirmedButtons.shiftConfirmed(teamButton, Config.format("shiftClickToRemove"), click -> team.remove(pokemon)));
+     * buttons.collect(ConfirmedButtons.shiftConfirmed(teamButton, Strings.Team.ShiftClickToRemove.format(), click -> team.remove(pokemon)));
      * }</pre>
      *
      * @param builder the button, with its name, item and index

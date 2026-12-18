@@ -32,7 +32,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Tests the configs in memory of {@link TineTesting} as a Tine test uses them: a page of a Tine reads its settings, its
- * i18n class, its data and the player data of the viewer through the accessors of the Tine.
+ * menu texts, its data and the player data of the viewer through the accessors of the Tine.
  */
 class TineTestingConfigsTest {
 
@@ -46,7 +46,7 @@ class TineTestingConfigsTest {
     void configs() {
         Mods.resetForTesting();
         TineTesting.bootstrap();
-        TineTesting.configs(ShopSettings.class, ShopMessages.class, ShopItem.class, ShopPlayer.class);
+        TineTesting.configs(ShopSettings.class, ShopMenu.class, ShopItem.class, ShopPlayer.class);
     }
 
     /**
@@ -59,7 +59,7 @@ class TineTestingConfigsTest {
     }
 
     /**
-     * Checks that a page builds from the settings, the messages, the data and the player data of the Tine.
+     * Checks that a page builds from the settings, the menu texts, the data and the player data of the Tine.
      */
     @Test
     void aPageReadsTheConfigsOfTheTine() {
@@ -81,21 +81,22 @@ class TineTestingConfigsTest {
     }
 
     /**
-     * Checks that a put replaces the settings and the messages, and that the messages follow the new instance.
+     * Checks that a put replaces the settings and the menu texts, and that the page shows the new texts.
      */
     @Test
-    void aPutReplacesTheSettingsAndTheMessages() {
+    void aPutReplacesTheSettingsAndTheMenu() {
+        var viewer = TineTesting.player();
         var settings = new ShopSettings();
         settings.rows = 4;
-        var messages = new ShopMessages();
-        messages.back = "<red>Close";
+        var menu = new ShopMenu();
+        menu.back = "<red>Close";
 
         assertThat(TineTesting.put(settings)).isSameAs(CONFIG.get(ShopSettings.class));
-        TineTesting.put(messages);
+        assertThat(TineTesting.put(menu)).isSameAs(CONFIG.get(ShopMenu.class));
 
+        var names = TineTesting.buttons(new ShopUI(viewer), viewer).stream().map(button -> TextUtils.plain(button.name())).toList();
         assertThat(CONFIG.get(ShopSettings.class).rows).isEqualTo(4);
-        assertThat(TextUtils.plain(CONFIG.format(ShopMessages.class, "back"))).isEqualTo("Close");
-        assertThat(TextUtils.plain(CONFIG.format(ShopMessages.class, "coins", ShopPlaceholders.COINS.with(7)))).isEqualTo("You have 7 coins");
+        assertThat(names).containsExactly("You have 0 coins", "Close");
     }
 
     /**
@@ -155,10 +156,10 @@ class TineTestingConfigsTest {
     }
 
     /**
-     * The i18n class of the example Tine.
+     * The menu texts of the example Tine.
      */
-    @FileBackedObject(mod = MOD, path = "lang.json", i18n = true)
-    public static final class ShopMessages implements Configuration {
+    @BasicConfiguration(mod = MOD)
+    public static final class ShopMenu implements Configuration {
 
         public String title = "<gold>Shop of %owner%";
         public String item = "<white>%item% for %price%";
@@ -281,8 +282,8 @@ class TineTestingConfigsTest {
     public static final class NotAConfig implements Configuration {}
 
     /**
-     * A page of the example Tine: its rows come from the settings, its texts from the messages, one button for each
-     * item and one for the coins of the viewer.
+     * A page of the example Tine: its rows come from the settings, its texts from the menu, one button for each item
+     * and one for the coins of the viewer.
      */
     private static final class ShopUI implements Page {
 
@@ -300,7 +301,7 @@ class TineTestingConfigsTest {
         @Override
         public PageOptions options(PlayerReference player) {
             return PageOptions.builder()
-                    .title(CONFIG.format(ShopMessages.class, "title", ShopPlaceholders.OWNER.with(this.owner.name())))
+                    .title(TextUtils.format(CONFIG.get(ShopMenu.class).title, ShopPlaceholders.OWNER.with(this.owner.name())))
                     .rows(CONFIG.get(ShopSettings.class).rows)
                     .inventoryNavigation()
                     .build();
@@ -309,17 +310,18 @@ class TineTestingConfigsTest {
         @Override
         public void addButtons(PlayerReference player, ButtonCollector buttons) {
             var navigation = Navigation.of(CONFIG.get(ShopSettings.class).rows);
+            var menu = CONFIG.get(ShopMenu.class);
             var items = CONFIG.all(ShopItem.class).stream().sorted(Comparator.comparing(ShopItem::identifier)).toList();
             for (var i = 0; i < items.size(); i++) {
                 var item = items.get(i);
-                var name = CONFIG.format(ShopMessages.class, "item", ShopPlaceholders.ITEM.with(item.name), ShopPlaceholders.PRICE.with(item.price));
+                var name = TextUtils.format(menu.item, ShopPlaceholders.ITEM.with(item.name), ShopPlaceholders.PRICE.with(item.price));
                 buttons.collect(Button.builder().name(name).item(Items.APPLE).index(i));
             }
 
             var data = CONFIG.loadedData(ShopPlayer.class, this.owner.uuid());
             var coins = data == null ? 0 : data.coins;
-            buttons.collect(Button.builder().name(CONFIG.format(ShopMessages.class, "coins", ShopPlaceholders.COINS.with(coins))).item(Items.GOLD_INGOT).index(navigation.action(0)));
-            buttons.collect(Button.builder().name(CONFIG.format(ShopMessages.class, "back")).item(Items.BARRIER).index(navigation.back()).navigation());
+            buttons.collect(Button.builder().name(menu.coins.get(false, false, ShopPlaceholders.COINS.with(coins))).item(Items.GOLD_INGOT).index(navigation.action(0)));
+            buttons.collect(Button.builder().name(TextUtils.format(menu.back)).item(Items.BARRIER).index(navigation.back()).navigation());
         }
     }
 }

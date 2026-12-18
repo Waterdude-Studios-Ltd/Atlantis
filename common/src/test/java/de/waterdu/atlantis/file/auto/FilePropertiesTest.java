@@ -20,7 +20,7 @@ class FilePropertiesTest {
         var properties = new FileProperties(SampleConfig.class.getAnnotation(BasicConfiguration.class), SampleConfig.class);
 
         assertThat(properties).isEqualTo(new FileProperties(
-                "sample_mod", "sampleconfig.json", Flatfile.class, LoadOrder.NORMAL, false, false, NoConfiguration.class, "", false
+                "sample_mod", "sampleconfig.json", Flatfile.class, LoadOrder.NORMAL, false, NoConfiguration.class, "", false
         ));
     }
 
@@ -32,19 +32,7 @@ class FilePropertiesTest {
         var properties = new FileProperties(SampleData.class.getAnnotation(BasicData.class), SampleData.class);
 
         assertThat(properties).isEqualTo(new FileProperties(
-                "sample_mod", "sampledata", Flatfile.class, LoadOrder.NORMAL, true, false, NoConfiguration.class, "", false
-        ));
-    }
-
-    /**
-     * Checks that {@link I18nFile} uses {@code lang.json} and turns on i18n.
-     */
-    @Test
-    void i18nFileUsesLangJson() {
-        var properties = new FileProperties(SampleLang.class.getAnnotation(I18nFile.class));
-
-        assertThat(properties).isEqualTo(new FileProperties(
-                "sample_mod", "lang.json", Flatfile.class, LoadOrder.NORMAL, false, true, NoConfiguration.class, "", false
+                "sample_mod", "sampledata", Flatfile.class, LoadOrder.NORMAL, true, NoConfiguration.class, "", false
         ));
     }
 
@@ -56,7 +44,7 @@ class FilePropertiesTest {
         var properties = new FileProperties(DefaultBacked.class.getAnnotation(FileBackedObject.class));
 
         assertThat(properties).isEqualTo(new FileProperties(
-                "sample_mod", "dir/file.json", Flatfile.class, LoadOrder.NORMAL, false, false, NoConfiguration.class, "", false
+                "sample_mod", "dir/file.json", Flatfile.class, LoadOrder.NORMAL, false, NoConfiguration.class, "", false
         ));
     }
 
@@ -68,7 +56,7 @@ class FilePropertiesTest {
         var properties = new FileProperties(CustomBacked.class.getAnnotation(FileBackedObject.class));
 
         assertThat(properties).isEqualTo(new FileProperties(
-                "other_mod", "custom.json", Volatile.class, LoadOrder.LATE, true, true, SampleConfig.class, "storage", true
+                "other_mod", "custom.json", Volatile.class, LoadOrder.LATE, true, SampleConfig.class, "storage", true
         ));
     }
 
@@ -95,12 +83,6 @@ class FilePropertiesTest {
     static final class SampleData implements Configuration {}
 
     /**
-     * A configuration with an {@link I18nFile} annotation.
-     */
-    @I18nFile(mod = "sample_mod")
-    static final class SampleLang implements Configuration {}
-
-    /**
      * A configuration with a {@link FileBackedObject} annotation that sets only the mod and path.
      */
     @FileBackedObject(mod = "sample_mod", path = "dir/file.json")
@@ -115,7 +97,6 @@ class FilePropertiesTest {
             storage = Volatile.class,
             order = LoadOrder.LATE,
             force = true,
-            i18n = true,
             providerClass = SampleConfig.class,
             providerMethod = "storage",
             aon = true
