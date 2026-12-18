@@ -4,17 +4,22 @@ import de.waterdu.atlantis.network.MessageId;
 import de.waterdu.atlantis.network.TineMessage;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
-import de.waterdu.atlantis.trident.TineOwnership;
+import de.waterdu.atlantis.trident.TineContainer;
+import de.waterdu.atlantis.trident.TineMetadata;
+import de.waterdu.atlantis.trident.TineSource;
+import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.util.text.Text;
 import net.minecraft.core.Direction;
 import net.minecraft.world.item.ItemStack;
-import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
+import java.lang.reflect.Type;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -28,12 +33,16 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class MessageSchemaTest {
 
     /**
-     * Makes the Tine {@code skills} the owner of this class and its nested types, so that their descriptions keep
-     * their names.
+     * The class names of the Tine {@code skills}: this class, so that its nested types keep their names.
      */
-    @BeforeEach
-    void ownTheTestTypes() {
-        TineOwnership.register("skills", List.of(MessageSchemaTest.class.getName()));
+    private static final Set<String> SKILLS = Set.of(MessageSchemaTest.class.getName());
+
+    /**
+     * Removes the Tines that a test loaded.
+     */
+    @AfterEach
+    void clearTines() {
+        Trident.resetForTesting();
     }
 
     /**
@@ -63,35 +72,56 @@ class MessageSchemaTest {
      */
     @Test
     void describeGivesTheComponentsAndTheirTypes() {
-        assertThat(MessageSchema.describe(Everything.class)).isEqualTo(
+        assertThat(describe(Everything.class)).isEqualTo(
             "Everything(points: int, boxed: long, name: String, id: UUID, title: Text, stack: ItemStack, "
                 + "reason: Reason{LOW, HIGH}, inner: PointsChanged(points: int), "
                 + "maybe: Optional<String>, names: List<String>, counts: Map<String, List<int>>)"
         );
-        assertThat(MessageSchema.describe(Node.class)).isEqualTo("Node(value: int, children: List<Node>)");
+        assertThat(describe(Node.class)).isEqualTo("Node(value: int, children: List<Node>)");
     }
 
     /**
-     * Checks that a type that no Tine owns is described by its structure only, so that its description is the same
-     * under every mapping: an enum as its constant names, and a record as its component types.
+     * Checks that a type that is not a class of the hashed Tine is described by its structure only, so that its
+     * description is the same under every mapping: an enum as its constant names, and a record as its component
+     * types.
      */
     @Test
     void describeOfATypeThatNoTineOwnsHasNoNames() {
-        var first = MessageSchema.describe(UnownedTypes.First.class);
+        var first = describe(UnownedTypes.First.class);
 
         assertThat(first).isEqualTo("(int, {DOWN, UP, NORTH, SOUTH, WEST, EAST}, (String), List<^1>)");
-        assertThat(MessageSchema.describe(UnownedTypes.Second.class)).isEqualTo(first);
-        assertThat(MessageSchema.describe(Direction.class)).isEqualTo("{DOWN, UP, NORTH, SOUTH, WEST, EAST}");
+        assertThat(describe(UnownedTypes.Second.class)).isEqualTo(first);
+        assertThat(describe(Direction.class)).isEqualTo("{DOWN, UP, NORTH, SOUTH, WEST, EAST}");
     }
 
     /**
-     * Checks that a Tine-owned record keeps its name and the names of its components, also when it holds a type
-     * that no Tine owns.
+     * Checks that a record of the hashed Tine keeps its name and the names of its components, also when it holds a
+     * type that is not a class of the Tine.
      */
     @Test
     void describeOfATineOwnedRecordHasItsNames() {
-        assertThat(MessageSchema.describe(Facing.class))
+        assertThat(describe(Facing.class))
             .isEqualTo("Facing(direction: {DOWN, UP, NORTH, SOUTH, WEST, EAST}, label: (String))");
+    }
+
+    /**
+     * Checks that a Tine ID gives the class names that the scan of that Tine found, so that a class that another Tine
+     * has too, such as a library that both Tines shade, keeps its names, and that a class of another Tine is described
+     * by its structure only.
+     */
+    @Test
+    void describeNamesOnlyTheClassesOfTheHashedTine() {
+        Trident.add(container("skills", Set.of(MessageSchemaTest.class.getName(), UnownedTypes.class.getName())));
+        Trident.add(container("other", Set.of(UnownedTypes.class.getName())));
+
+        assertThat(MessageSchema.describe("skills", Facing.class))
+            .isEqualTo("Facing(direction: {DOWN, UP, NORTH, SOUTH, WEST, EAST}, label: Label(text: String))");
+        assertThat(MessageSchema.describe("other", Facing.class))
+            .isEqualTo("({DOWN, UP, NORTH, SOUTH, WEST, EAST}, Label(text: String))");
+        assertThat(MessageSchema.describe("other", UnownedTypes.Label.class)).isEqualTo("Label(text: String)");
+        assertThatThrownBy(() -> MessageSchema.describe("missing", Facing.class))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("missing");
     }
 
     /**
@@ -99,8 +129,8 @@ class MessageSchemaTest {
      */
     @Test
     void hashIgnoresDeclarationOrderOfTypes() {
-        var first = MessageSchema.describe(PointsChanged.class);
-        var second = MessageSchema.describe(Everything.class);
+        var first = describe(PointsChanged.class);
+        var second = describe(Everything.class);
 
         assertThat(MessageSchema.hash(List.of(first, second))).isEqualTo(MessageSchema.hash(List.of(second, first)));
     }
@@ -110,12 +140,12 @@ class MessageSchemaTest {
      */
     @Test
     void hashChangesWhenAComponentChanges() {
-        var original = MessageSchema.hash(List.of(MessageSchema.describe(Original.Change.class)));
+        var original = MessageSchema.hash(List.of(describe(Original.Change.class)));
 
-        assertThat(MessageSchema.hash(List.of(MessageSchema.describe(ComponentRenamed.Change.class)))).isNotEqualTo(original);
-        assertThat(MessageSchema.hash(List.of(MessageSchema.describe(TypeChanged.Change.class)))).isNotEqualTo(original);
-        assertThat(MessageSchema.hash(List.of(MessageSchema.describe(ConstantAdded.Change.class)))).isNotEqualTo(original);
-        assertThat(MessageSchema.hash(List.of(MessageSchema.describe(Original.Change.class)))).isEqualTo(original);
+        assertThat(MessageSchema.hash(List.of(describe(ComponentRenamed.Change.class)))).isNotEqualTo(original);
+        assertThat(MessageSchema.hash(List.of(describe(TypeChanged.Change.class)))).isNotEqualTo(original);
+        assertThat(MessageSchema.hash(List.of(describe(ConstantAdded.Change.class)))).isNotEqualTo(original);
+        assertThat(MessageSchema.hash(List.of(describe(Original.Change.class)))).isEqualTo(original);
     }
 
     /**
@@ -127,10 +157,32 @@ class MessageSchemaTest {
     }
 
     /**
-     * A Tine-owned message that holds types that no Tine owns.
+     * Describes a type with the class names of the Tine {@code skills}.
+     *
+     * @param type the type to describe
+     * @return the canonical text
+     */
+    private static String describe(Type type) {
+        return MessageSchema.describe(SKILLS, type);
+    }
+
+    /**
+     * Makes a container of a loaded Tine.
+     *
+     * @param id the ID of the Tine
+     * @param classNames the class names that the scan of the Tine found
+     * @return the container
+     */
+    private static TineContainer container(String id, Set<String> classNames) {
+        var metadata = TineMetadata.parse("{\"id\": \"" + id + "\", \"version\": \"1.0.0\"}");
+        return new TineContainer(metadata, List.of(), null, TineSource.empty(1), classNames, Map.of());
+    }
+
+    /**
+     * A message of the Tine {@code skills} that holds types that are not classes of the Tine.
      *
      * @param direction a Minecraft enum
-     * @param label a record that no Tine owns
+     * @param label a record that is not a class of the Tine
      */
     record Facing(Direction direction, UnownedTypes.Label label) implements TineMessage {
     }
@@ -277,7 +329,7 @@ class MessageSchemaTest {
 }
 
 /**
- * Holds records that no Tine owns.
+ * Holds records that are not classes of the Tine {@code skills}.
  */
 final class UnownedTypes {
 
@@ -288,7 +340,7 @@ final class UnownedTypes {
     }
 
     /**
-     * A record that no Tine owns.
+     * A record that is not a class of the Tine {@code skills}.
      *
      * @param text the text
      */
@@ -296,7 +348,7 @@ final class UnownedTypes {
     }
 
     /**
-     * A record that no Tine owns.
+     * A record that is not a class of the Tine {@code skills}.
      *
      * @param number a number
      * @param direction a direction
