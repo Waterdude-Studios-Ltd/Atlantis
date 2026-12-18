@@ -182,17 +182,55 @@ final class TineMixins {
     }
 
     /**
-     * Adds configs to Mixin, decorates them and makes Mixin select them.
+     * Adds configs to Mixin, decorates them and makes Mixin select them. It holds the monitor of the processor of the
+     * active Mixin transformer while it does this, so that no other thread selects configs, or iterates the configs
+     * of Mixin, at the same time. Without an active transformer, it only adds and decorates the configs.
+     * <p>
+     * Checked against sponge-mixin 0.16.4 (NeoForge) and 0.16.3 (Fabric), both Mixin 0.8.7: {@code MixinProcessor}
+     * selects configs only while it holds its own monitor ({@code applyMixins} and {@code couldTransformClass} are
+     * synchronized), and the selection iterates {@link Mixins#getConfigs()}, which {@link Mixins#addConfiguration}
+     * changes.
      *
      * @param owners the IDs of the owning Tines, by config name
      */
     private static void add(Map<String, String> owners) {
         TineMixinReloader.registered(owners.keySet());
+
+        Object processor;
+        MethodHandle select;
+        try {
+            processor = TineMixins.processor();
+            select = processor == null ? null : TineMixins.selectHandle(processor);
+        } catch (Throwable e) {
+            if (e instanceof VirtualMachineError error) {
+                throw error;
+            }
+
+            TridentLogger.error("Failed to find Mixin's processor, Tine mixins only apply if no other mixin has been applied yet", e);
+            TineMixins.addAndDecorate(owners);
+            return;
+        }
+
+        if (processor == null || select == null) {
+            TineMixins.addAndDecorate(owners);
+            return;
+        }
+
+        synchronized (processor) {
+            TineMixins.addAndDecorate(owners);
+            TineMixins.select(processor, select);
+        }
+    }
+
+    /**
+     * Adds configs to Mixin and decorates them.
+     *
+     * @param owners the IDs of the owning Tines, by config name
+     */
+    private static void addAndDecorate(Map<String, String> owners) {
         owners.keySet().forEach(Mixins::addConfiguration);
         TineMixins.decorate(owners);
-
         TridentLogger.info("Applying {} Tine mixin config(s): {}", owners.size(), String.join(", ", owners.keySet()));
-        TineMixins.select();
     }
 
     /**
@@ -335,31 +373,6 @@ final class TineMixins {
                 TridentLogger.error("Mixin config {} of Tine {} could not be read", config, owner);
             }
         });
-    }
-
-    /**
-     * Calls the private {@code select} method of the processor of the active Mixin transformer, so that it selects
-     * the new configs. It does nothing if there is no active transformer.
-     * <p>
-     * Checked against sponge-mixin 0.16.4 (NeoForge) and 0.16.3 (Fabric), both Mixin 0.8.7: it calls the private
-     * {@code MixinProcessor.select(MixinEnvironment)}.
-     */
-    private static void select() {
-        Object processor;
-        MethodHandle select;
-        try {
-            processor = TineMixins.processor();
-            if (processor == null) {
-                return;
-            }
-
-            select = TineMixins.selectHandle(processor);
-        } catch (Throwable e) {
-            TridentLogger.error("Failed to find Mixin's processor, Tine mixins only apply if no other mixin has been applied yet", e);
-            return;
-        }
-
-        TineMixins.select(processor, select);
     }
 
     /**

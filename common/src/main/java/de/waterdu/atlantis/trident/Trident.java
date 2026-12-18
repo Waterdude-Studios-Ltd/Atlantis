@@ -109,7 +109,8 @@ public final class Trident {
     }
 
     /**
-     * Clears the loaded Tines, the class loader and the discovery result, so that discovery can run again.
+     * Clears the loaded Tines, the class loader, the discovery result and the mixin configs kept for later, so that
+     * discovery can run again.
      */
     @VisibleForTesting
     public static void resetForTesting() {
@@ -121,6 +122,8 @@ public final class Trident {
             host = null;
             annotations = List.of();
         }
+
+        TineMixins.clearDeferred();
     }
 
     /**
