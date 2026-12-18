@@ -11,7 +11,6 @@ import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
 import de.waterdu.atlantis.mod.version.UpdateChecker;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionCheck;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionStatus;
-import de.waterdu.atlantis.trident.TineContainer;
 import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.util.server.CommandRegistry;
@@ -32,7 +31,6 @@ import net.neoforged.fml.VersionChecker;
 import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.neoforged.fml.loading.FMLConfig;
 import net.neoforged.fml.loading.FMLEnvironment;
-import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.common.util.BlockSnapshot;
 import net.neoforged.neoforge.common.util.FakePlayer;
@@ -56,7 +54,6 @@ import org.objectweb.asm.Type;
 import java.io.IOException;
 import java.lang.annotation.Annotation;
 import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -71,10 +68,7 @@ import java.util.function.Supplier;
 /**
  * Implements {@link ModLoaderDelegate} for NeoForge. It connects the NeoForge events to the delegate hooks.
  */
-public class NeoForgeProxy implements ModLoaderDelegate {
-
-    private static final String AUTHORS = "authors";
-    private static final String ISSUE_TRACKER = "issueTrackerURL";
+public class NeoForgeProxy extends NeoForgeTridentHost implements ModLoaderDelegate {
 
     private final NeoForgeEventBus modEventBus;
     private final NeoForgeEventBus neoForgeEventBus;
@@ -172,22 +166,6 @@ public class NeoForgeProxy implements ModLoaderDelegate {
     }
 
     /**
-     * @return the config directory from {@link FMLPaths#CONFIGDIR}
-     */
-    @Override
-    public Path configDir() {
-        return FMLPaths.CONFIGDIR.get();
-    }
-
-    /**
-     * @return the mods folder from {@link FMLPaths#MODSDIR}
-     */
-    @Override
-    public Path modsDirectory() {
-        return FMLPaths.MODSDIR.get();
-    }
-
-    /**
      * Checks if the distribution is a dedicated server.
      *
      * @return {@code true} on a dedicated server, {@code false} on a client
@@ -219,16 +197,7 @@ public class NeoForgeProxy implements ModLoaderDelegate {
     public List<ModInfo> mods() {
         var mods = new ArrayList<ModInfo>();
         for (var mod : ModList.get().getMods()) {
-            var authors = mod.getConfig().getConfigElement(AUTHORS).map(String::valueOf).map(List::of).orElse(List.of());
-            var tracker = mod.getOwningFile().getConfig().getConfigElement(ISSUE_TRACKER).map(String::valueOf).orElse(null);
-            mods.add(new ModInfo(
-                    mod.getModId(),
-                    mod.getDisplayName(),
-                    mod.getVersion().toString(),
-                    authors,
-                    tracker,
-                    NeoForgeProxy.versionCheck(mod)
-            ));
+            mods.add(NeoForgeTridentHost.modInfo(mod, NeoForgeProxy.versionCheck(mod)));
         }
 
         mods.addAll(Trident.mods());
@@ -314,56 +283,6 @@ public class NeoForgeProxy implements ModLoaderDelegate {
         }
 
         return classes;
-    }
-
-    /**
-     * Installs a {@link TridentClassLoader} as a child of the class loader of Atlantis.
-     *
-     * @param jars the jars and directories of the Tines
-     * @return the new class loader
-     */
-    @Override
-    public ClassLoader addToClassPath(List<Path> jars) {
-        return TridentClassLoader.install(jars, NeoForgeProxy.class.getClassLoader());
-    }
-
-    /**
-     * Sets the source of the Tine in the {@link TridentClassLoader} to its current generation. It does nothing if the
-     * loader is not installed.
-     *
-     * @param container the Tine with its new generation
-     */
-    @Override
-    public void updateClassSource(TineContainer container) {
-        var loader = TridentClassLoader.instance();
-        if (loader != null) {
-            loader.update(container);
-        }
-    }
-
-    /**
-     * Removes the source of the Tine from the {@link TridentClassLoader}. It does nothing if the loader is not
-     * installed.
-     *
-     * @param tineId the ID of the Tine
-     */
-    @Override
-    public void removeClassSource(String tineId) {
-        var loader = TridentClassLoader.instance();
-        if (loader != null) {
-            loader.remove(tineId);
-        }
-    }
-
-    /**
-     * Builds the bytes of a loaded mixin target again with {@link NeoForgeMixinTargets}.
-     *
-     * @param className the binary name of the target
-     * @return the new bytes of the target
-     */
-    @Override
-    public byte[] retransformTarget(String className) {
-        return NeoForgeMixinTargets.retransform(className);
     }
 
     /**
