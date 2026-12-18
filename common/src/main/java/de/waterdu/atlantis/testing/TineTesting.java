@@ -12,6 +12,8 @@ import de.waterdu.atlantis.file.auto.FileBackedObject;
 import de.waterdu.atlantis.file.auto.FileProperties;
 import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.file.datatypes.PlayerData;
+import de.waterdu.atlantis.lang.LangEntry;
+import de.waterdu.atlantis.lang.LangRegistry;
 import de.waterdu.atlantis.mod.ModExtension;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.proxy.delegate.ModLoaderDelegate;
@@ -100,6 +102,7 @@ public final class TineTesting {
     private static final Map<UUID, TestPlayer> PLAYERS = new ConcurrentHashMap<>();
     private static final TestPokemon POKEMON = new TestPokemon();
     private static final Map<String, InMemoryConfigs.State> STATES = new LinkedHashMap<>();
+    private static final Set<String> LANG_OWNERS = new LinkedHashSet<>();
     private static final AtomicInteger PLAYER_NUMBER = new AtomicInteger();
     private static volatile @Nullable TestLoader loader;
     private static volatile boolean minecraft;
@@ -442,17 +445,46 @@ public final class TineTesting {
     }
 
     /**
+     * Changes the text of a lang entry until the next {@link #clearConfigs()}. The other entries keep their texts, or
+     * their defaults if the lang file of the mod is not loaded, which it is not in a unit test. The prefixes stay too:
+     *
+     * <pre>{@code
+     * TineTesting.text(Strings.Page.Previous, "<blue>Back a Page");
+     * }</pre>
+     *
+     * @param entry the lang entry, a constant of the generated {@code Strings} class
+     * @param text the text to use, with the same placeholders as the default
+     */
+    public static synchronized void text(LangEntry entry, String text) {
+        TineTesting.text(entry, Message.of(text));
+    }
+
+    /**
+     * Same as {@link #text(LangEntry, String)}, with a message that can have an article and a plural.
+     *
+     * @param entry the lang entry, a constant of the generated {@code Strings} class
+     * @param message the text to use. The test can change the message afterwards without effect.
+     */
+    public static synchronized void text(LangEntry entry, Message message) {
+        LangRegistry.setForTesting(entry.mod(), entry.path(), message);
+        LANG_OWNERS.add(entry.mod());
+    }
+
+    /**
      * Gives each mod of {@link #configs(Class[])} and {@link #beginLoad(String)} back the configs that it had before
      * the first of these calls since the last {@code clearConfigs()}, and makes it ready or not ready, and loading or
      * loaded, as it was then. The configs of the calls go, with their instances, and a config that a call replaced
      * comes back with its instances. So a Tine has no configs after that, and {@code CONFIG.isLoading()} gives
      * {@code true} again, as before its first load. Atlantis has its configs of the tests again and is not ready, also
      * after a test registered configs of Atlantis such as {@code de.waterdu.atlantis.Settings}. Call it after each
-     * test, so that the next test starts without them.
+     * test, so that the next test starts without them. The lang texts of {@link #text(LangEntry, String)} go back to
+     * what they were before the first of these calls.
      */
     public static synchronized void clearConfigs() {
         STATES.values().forEach(InMemoryConfigs::restore);
         STATES.clear();
+        LANG_OWNERS.forEach(LangRegistry::restoreForTesting);
+        LANG_OWNERS.clear();
     }
 
     /**

@@ -1994,9 +1994,10 @@ and `TineTestingTest.names(page, player)` gives the plain names of `TineTesting.
 | `TineTesting.noPokemon()` | no Pokémon mod again: `Mods.pokemon()` throws |
 | `TineTesting.configs(classes...)` | the configs of the Tine in memory, each with a new default instance, and their mods ready: `CONFIG.get(...)`, `all(...)`, `loadedData(...)`, `isLoading()` work as on a server. No file is read or written. A second call of a class starts it from its defaults. |
 | `TineTesting.put(instance)` | adds data (`Data`) to its config, or replaces a config such as the settings. Returns the instance. |
+| `TineTesting.text(entry, text)`, `text(entry, message)` | changes the text of a lang entry, such as `Strings.Page.Previous`, until `clearConfigs()`. The other entries keep their defaults. Needs no `bootstrap()` and reads no lang file. |
 | `TineTesting.playerData(player, data)` | gives the data the UUID and the name of the test player and puts it, so `CONFIG.loadedData(Player.class, uuid)` gives it |
 | `TineTesting.beginLoad(modId)` | a load of the configs that the test ends with `complete()` or `fail()`. Until then `CONFIG.isLoading()` gives `true` and `CONFIG.loaded()` is not complete, so a test checks what waits for the files. Call it after `configs(...)`. |
-| `TineTesting.clearConfigs()` | gives each mod of `configs(...)` and `beginLoad(...)` the configs, the ready state and the load state that it had before the first call, also Atlantis. A Tine is then loading again, as before its first load. Call it after each test. |
+| `TineTesting.clearConfigs()` | gives each mod of `configs(...)` and `beginLoad(...)` the configs, the ready state and the load state that it had before the first call, also Atlantis. A Tine is then loading again, as before its first load. The texts of `text(...)` go back too. Call it after each test. |
 | `TineTesting.legacyCodes(clazz)` | the legacy codes (`&c`, `§l`, `&#FF0000`) in the defaults of a config class, by field name; empty when every default uses tags. `&&` is not a code. Needs no `bootstrap()`. |
 
 | Need | In a test |
@@ -2058,25 +2059,15 @@ the buttons with `TineTesting.buttons(page, player)` and asserts that `TineTesti
 is empty, that no two buttons share a slot, that each navigation button is at `previousPage()`, `back()` or
 `nextPage()`, that each action is at its column of the action row, and that each other button is in the chest rows.
 
-**Lang texts in a test.** Each entry gives its default in a unit test. To change a text, load the lang file of the
-Tine into `LangRegistry` after `TineTesting.bootstrap()`, set the text, and remove the texts after the test. The load
-writes the owner files to the temporary config folder of the test. It needs night-config at runtime, which a Tine gets
-from `atlantis-fabric`. tine-example's `PlayersPageTest`:
+**Lang texts in a test.** Each entry gives its default in a unit test. To change a text, call
+`TineTesting.text(entry, text)`; `TineTesting.clearConfigs()` after the test gives the default back. tine-example's
+`PlayersPageTest`:
 
 ```java
-@AfterEach
-void tearDown() {
-    LangRegistry.remove(Strings.MOD);
-}
-
 @Test
-void thePageButtonsShowOnlyWhereAPageIsAndTakeTheirNamesFromTheLangFile() throws IOException {
+void thePageButtonsShowOnlyWhereAPageIsAndTakeTheirNamesFromTheLangFile() {
     ...
-    try (var lang = Objects.requireNonNull(PlayersPageTest.class.getResourceAsStream("/" + LangFile.PATH), LangFile.PATH)) {
-        LangRegistry.load(Strings.MOD, lang.readAllBytes());
-    }
-
-    LangRegistry.set(Strings.MOD, Strings.Page.Previous.path(), Message.of("<blue>Back a Page"));
+    TineTesting.text(Strings.Page.Previous, "<blue>Back a Page");
     ...
 }
 ```
