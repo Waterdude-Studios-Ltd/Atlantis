@@ -17,6 +17,8 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 /**
  * Adds the mixin configs of Tines to Mixin and makes Mixin select them, also after it has applied other mixins.
@@ -30,6 +32,7 @@ final class TineMixins {
     private static final String CONFIG_CLASS = "org.spongepowered.asm.mixin.transformer.Config";
     private static final List<MixinEnvironment.Phase> PHASES = List.of(MixinEnvironment.Phase.PREINIT, MixinEnvironment.Phase.INIT, MixinEnvironment.Phase.DEFAULT);
     private static final Map<String, String> DEFERRED = new LinkedHashMap<>();
+    private static final ThreadLocal<Boolean> SELECTING = ThreadLocal.withInitial(() -> false);
 
     private TineMixins() {
         ExceptionUtils.throwCannotInstantiateClassException();
@@ -42,8 +45,8 @@ final class TineMixins {
      * config whose name a mod already registered is skipped with an error that names the mod, and the other configs
      * still apply.
      * <p>
-     * Mixin cannot add configs while it transforms a class or selects configs, for example when
-     * {@code TineMixinGate} runs the discovery. Then this method keeps the configs, and
+     * Mixin cannot add configs while it selects configs, which is when {@code TineMixinGate} runs the discovery on
+     * NeoForge (see {@link #whileSelecting(Supplier)}). Then this method keeps the configs, and
      * {@link #registerDeferred()} adds them later.
      *
      * @param tines the Tines in load order
@@ -87,7 +90,7 @@ final class TineMixins {
             return;
         }
 
-        if (TineMixins.isTransforming()) {
+        if (TineMixins.isSelecting()) {
             TineMixins.defer(owners);
             return;
         }
@@ -96,17 +99,69 @@ final class TineMixins {
     }
 
     /**
-     * Adds the configs that {@link #register(Collection)} kept because Mixin was transforming a class. It does nothing
-     * if there are none, or if Mixin still transforms a class.
+     * Adds the configs that {@link #register(Collection)} kept because Mixin was selecting configs. It does nothing if
+     * there are none, or if this thread is still in {@link #whileSelecting(Supplier)}. Other threads never stop it.
      */
-    static synchronized void registerDeferred() {
-        if (DEFERRED.isEmpty() || TineMixins.isTransforming()) {
+    static void registerDeferred() {
+        TineMixins.registerDeferred(TineMixins::add);
+    }
+
+    /**
+     * Gives the configs that {@link #register(Collection)} kept to an action, unless this thread is still in
+     * {@link #whileSelecting(Supplier)}.
+     *
+     * @param add adds the configs, by config name with the IDs of their Tines
+     */
+    static synchronized void registerDeferred(Consumer<Map<String, String>> add) {
+        if (DEFERRED.isEmpty() || TineMixins.isSelecting()) {
             return;
         }
 
         var owners = new LinkedHashMap<>(DEFERRED);
         DEFERRED.clear();
-        TineMixins.add(owners);
+        add.accept(owners);
+    }
+
+    /**
+     * Logs an error that names each config that {@link #register(Collection)} kept and that was never added. The
+     * bootstrap calls this after its discovery, when every kept config must have been added.
+     */
+    static synchronized void reportDeferred() {
+        if (DEFERRED.isEmpty()) {
+            return;
+        }
+
+        TridentLogger.error("{} Tine mixin config(s) were never given to Mixin, so they do not apply: {}", DEFERRED.size(), String.join(", ", DEFERRED.keySet()));
+    }
+
+    /**
+     * Runs an action and marks this thread as one where Mixin selects configs while it runs, so that
+     * {@link #register(Collection)} keeps the configs that it would add. {@code TineMixinGate} runs the discovery
+     * this way. The mark belongs to the calling thread only, so class loads on other threads do not change what
+     * {@link #register(Collection)} and {@link #registerDeferred()} do.
+     *
+     * @param action the action
+     * @param <T> the type of the result
+     * @return the result of the action
+     */
+    static <T> T whileSelecting(Supplier<T> action) {
+        var outer = SELECTING.get();
+        SELECTING.set(true);
+        try {
+            return action.get();
+        } finally {
+            SELECTING.set(outer);
+        }
+    }
+
+    /**
+     * Checks if this thread runs in {@link #whileSelecting(Supplier)}. Then a new config must not be added or
+     * selected, because Mixin iterates its configs.
+     *
+     * @return {@code true} if this thread runs in {@link #whileSelecting(Supplier)}
+     */
+    static boolean isSelecting() {
+        return SELECTING.get();
     }
 
     /**
@@ -121,7 +176,7 @@ final class TineMixins {
      *
      * @param owners the IDs of the owning Tines, by config name
      */
-    private static synchronized void defer(Map<String, String> owners) {
+    static synchronized void defer(Map<String, String> owners) {
         DEFERRED.putAll(owners);
         TridentLogger.info("Adding {} Tine mixin config(s) later, Mixin is selecting its configs: {}", owners.size(), String.join(", ", owners.keySet()));
     }
@@ -138,16 +193,6 @@ final class TineMixins {
 
         TridentLogger.info("Applying {} Tine mixin config(s): {}", owners.size(), String.join(", ", owners.keySet()));
         TineMixins.select();
-    }
-
-    /**
-     * Checks if Mixin transforms a class or selects configs on this thread. Then a new config must not be added or
-     * selected, because Mixin iterates its configs.
-     *
-     * @return {@code true} if the re-entrance lock of Mixin is held
-     */
-    static boolean isTransforming() {
-        return MixinService.getService().getReEntranceLock().getDepth() > 0;
     }
 
     /**

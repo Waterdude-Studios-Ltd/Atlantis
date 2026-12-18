@@ -211,6 +211,8 @@ public final class Bootstrapper {
         }
 
         var discovery = Bootstrapper.discoverTines(loader);
+        Trident.reportDeferredMixinConfigs();
+
         var classLoader = discovery.classLoader();
         var scanned = new HashMap<>(loader.scanAnnotatedClasses(ANNOTATIONS));
 

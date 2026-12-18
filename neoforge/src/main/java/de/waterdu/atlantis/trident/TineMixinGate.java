@@ -188,7 +188,7 @@ public final class TineMixinGate implements IMixinConfigPlugin {
             }
 
             try {
-                Bootstrapper.discoverTines(new NeoForgeTridentHost());
+                TineMixins.whileSelecting(() -> Bootstrapper.discoverTines(new NeoForgeTridentHost()));
                 discovery = Discovery.DONE;
                 return true;
             } catch (RuntimeException | LinkageError e) {

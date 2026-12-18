@@ -272,6 +272,14 @@ public final class Trident {
     }
 
     /**
+     * Logs an error that names each Tine mixin config that the discovery kept for later and that was never given to
+     * Mixin. The bootstrap calls this after its discovery.
+     */
+    public static void reportDeferredMixinConfigs() {
+        TineMixins.reportDeferred();
+    }
+
+    /**
      * Records that the first discovery failed, so that Tines are off for this launch. Later calls of
      * {@link #discover(TridentHost, Collection)} return no Tines and do not discover again. It drops the Tines that the
      * failed discovery recorded and the mixin configs that it kept for later, and logs one error.
