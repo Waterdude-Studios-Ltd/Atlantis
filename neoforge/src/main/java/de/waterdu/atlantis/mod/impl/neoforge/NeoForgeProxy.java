@@ -181,6 +181,9 @@ public class NeoForgeProxy extends NeoForgeTridentHost implements ModLoaderDeleg
 
     /**
      * Gives the translation of a key as a text, which NeoForge keeps for a lang file entry that is an array.
+     * <p>
+     * Checked against NeoForge 21.1.265: {@code Language.getComponent} is a NeoForge patch, which vanilla does not
+     * have.
      *
      * @param key the translation key
      * @return the text of {@code Language.getComponent}, or {@code null} if the translation is a string or there is
@@ -193,6 +196,9 @@ public class NeoForgeProxy extends NeoForgeTridentHost implements ModLoaderDeleg
 
     /**
      * Gives the index of the argument that {@link InsertingContents} insert.
+     * <p>
+     * Checked against NeoForge 21.1.265: {@link InsertingContents} is NeoForge-internal
+     * ({@code @ApiStatus.Internal}), and {@code index()} is the index of the argument that it inserts.
      *
      * @param contents the contents of a part of a translation text
      * @return the index of the argument, or {@code -1} if the contents are not {@link InsertingContents}

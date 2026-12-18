@@ -145,7 +145,8 @@ final class UntrustedContent {
      * @param buffer the buffer to read from
      * @return the safe text
      * @throws DecoderException if the bytes do not hold a valid text, the text is larger than the budget left, nests
-     *     translatable texts deeper than {@link #MAX_TRANSLATION_DEPTH} levels or nests deeper than the stack allows
+     *     translatable texts deeper than {@link #MAX_TRANSLATION_DEPTH} levels or nests deeper than the stack allows.
+     *     Then the debug log shows the top frames of the {@link StackOverflowError}.
      */
     Component readText(RegistryFriendlyByteBuf buffer) {
         try {
@@ -158,6 +159,7 @@ final class UntrustedContent {
                 .getOrThrow(message -> new DecoderException("Failed to decode a text: " + message));
             return this.spend(sanitize(component, patterns));
         } catch (StackOverflowError e) {
+            RecordCodec.logOverflow("a text", e);
             throw new DecoderException("A text nests deeper than the stack of the decode allows.");
         }
     }
@@ -441,7 +443,9 @@ final class UntrustedContent {
     /**
      * Gives the size of the parts that contents give. Contents that insert an argument give the argument of the
      * innermost translatable text. Contents of a translation text whose parts cannot be counted, because they are of
-     * a type that neither vanilla nor the hooks know, give the largest size, so the text is refused.
+     * a type that neither vanilla nor the hooks know, give the largest size, so the text is refused. Keybind contents
+     * visit a text of their name, literal or translatable, which counts one more visit. An empty name counts no more,
+     * because the size of its literal text already counts a part that the text does not give.
      *
      * @param contents the contents
      * @param stack the translatable texts that enclose the contents, the innermost first
@@ -458,7 +462,8 @@ final class UntrustedContent {
 
         if (contents instanceof KeybindContents keybind) {
             var name = keybind.getName();
-            return Math.max(1L + name.length(), this.translationSize(new TranslatableContents(name, null, NO_ARGUMENTS), stack));
+            var nested = Math.max(1L + name.length(), this.translationSize(new TranslatableContents(name, null, NO_ARGUMENTS), stack));
+            return name.isEmpty() ? nested : add(1L, nested);
         }
 
         var index = this.translations.insertedArgument().applyAsInt(contents);

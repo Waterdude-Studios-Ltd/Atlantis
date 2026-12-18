@@ -175,6 +175,18 @@ class UntrustedContentTest {
     }
 
     /**
+     * Checks that a keybind counts the visit of the text of its name: one for the keybind text, one for the literal
+     * text of the name, and nine for {@code key.jump}.
+     */
+    @Test
+    void keybindCountsTheTextOfItsName() {
+        var content = new UntrustedContent(BUDGET, HOOKS);
+        var decoded = content.readText(encode(Component.keybind("key.jump")));
+
+        assertThat(content.size(decoded)).isEqualTo(11L);
+    }
+
+    /**
      * Encodes a text and reads it with the text rule and the hooks, and checks that the read fails at once because
      * the text expands past the budget.
      *

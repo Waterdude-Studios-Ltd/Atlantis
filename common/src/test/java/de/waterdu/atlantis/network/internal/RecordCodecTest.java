@@ -82,7 +82,11 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 @ExtendWith(AtlantisTestEnvironment.class)
 class RecordCodecTest {
 
-    private static final int SMALL_STACK = 256 * 1024;
+    /**
+     * The stack size of the thread that decodes values too deep for it. It is far below the stack that the deep
+     * values of the tests need, so the overflow is certain also on a JVM with smaller frames.
+     */
+    private static final int SMALL_STACK = 128 * 1024;
 
     private static final String FOUR_USES = "%1$s%1$s%1$s%1$s";
 

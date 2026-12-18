@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.network.internal;
 
+import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.trident.TineContext;
 import de.waterdu.atlantis.util.text.Text;
 import io.netty.handler.codec.DecoderException;
@@ -109,6 +110,11 @@ public final class RecordCodec<T> {
      * that the client sends at full length always fits.
      */
     public static final int TEXT_SIZE_PER_BYTE = 4;
+
+    /**
+     * The most frames of a {@link StackOverflowError} in a decode that the debug log shows.
+     */
+    static final int LOGGED_FRAMES = 8;
 
     private static final String KEY_TYPES = "Set elements and map keys can only be boolean, a number type or its box, "
         + "String, UUID, an enum or ResourceLocation.";
@@ -230,7 +236,7 @@ public final class RecordCodec<T> {
      * @param flow the direction of the frame that holds the value
      * @return the value
      * @throws DecoderException if the bytes do not hold a valid value, also if the value nests deeper than the stack
-     *     of the thread allows
+     *     of the thread allows. Then the debug log shows the top frames of the {@link StackOverflowError}.
      */
     @SuppressWarnings("unchecked")
     public T decode(RegistryFriendlyByteBuf buffer, PacketFlow flow) {
@@ -244,8 +250,31 @@ public final class RecordCodec<T> {
         } catch (RuntimeException e) {
             throw new DecoderException("Cannot decode " + this.type.getTypeName() + ": " + e.getMessage(), e);
         } catch (StackOverflowError e) {
+            logOverflow(this.type.getTypeName(), e);
             throw new DecoderException("Cannot decode " + this.type.getTypeName() + ": the value nests deeper than the stack allows.");
         }
+    }
+
+    /**
+     * Logs at debug the top {@link #LOGGED_FRAMES} frames of a stack overflow in a decode. The frames show where the
+     * recursion is, so a developer can tell a fault of Tine code that the decode runs, such as a canonical
+     * constructor, from a client that sent a value that nests too deep. The error is not kept.
+     *
+     * @param what the name of the value that the decode read
+     * @param error the stack overflow
+     */
+    static void logOverflow(String what, StackOverflowError error) {
+        if (!AtlantisLogger.isEnabled(AtlantisLogger.Severity.DEBUG)) {
+            return;
+        }
+
+        var trace = error.getStackTrace();
+        var frames = new StringBuilder();
+        for (var i = 0; i < Math.min(trace.length, LOGGED_FRAMES); i++) {
+            frames.append("\n\tat ").append(trace[i]);
+        }
+
+        AtlantisLogger.debug("A decode of {} overflowed the stack. The top frames:{}", what, frames);
     }
 
     /**
