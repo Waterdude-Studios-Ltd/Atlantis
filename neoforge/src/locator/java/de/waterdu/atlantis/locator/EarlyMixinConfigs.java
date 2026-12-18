@@ -2,6 +2,7 @@ package de.waterdu.atlantis.locator;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -13,6 +14,8 @@ import net.neoforged.neoforgespi.locating.ModFileDiscoveryAttributes;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.spongepowered.asm.mixin.MixinEnvironment.CompatibilityLevel;
+import org.spongepowered.asm.util.VersionNumber;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -27,9 +30,11 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -41,22 +46,28 @@ import java.util.regex.Pattern;
 import java.util.zip.ZipFile;
 
 /**
- * Registers the mixin configs of the Tines with FML before the game loads, so that a Tine mixin can target any class,
- * as the mixin of a mod can.
+ * Registers the mixin configs of the Tines with FML before the game loads, so that a Tine mixin can target classes that
+ * load before mods, as the mixin of a mod can.
  * <p>
  * It reads the {@code tine.json} of each Tine that {@link TineFolders} finds, and copies each mixin config that it
  * lists into the early folder of this process, {@value #EARLY}/&lt;session&gt;/. In each copy, {@code plugin} names the
  * gate {@value #GATE}, {@value #PLUGIN_KEY} names the plugin of the Tine, if it has one, and {@value #TINE_KEY} names
- * the Tine. Mixin ignores the keys of Atlantis. The early folder is a game library, so Mixin finds the copies through
- * the class loader of the game.
+ * the Tine. The lists {@code mixins}, {@code client} and {@code server} move to {@value #MIXINS_KEY},
+ * {@value #CLIENT_KEY} and {@value #SERVER_KEY}, and stay in the copy as empty lists. Mixin ignores the keys of
+ * Atlantis, so it reads a mixin of the Tine only after the gate gives the lists back for a Tine that Trident loaded. If
+ * the gate cannot load, Mixin reads nothing of the Tine. The early folder is a game library, so Mixin finds the copies
+ * through the class loader of the game.
+ * <p>
+ * A config that Mixin could fail to create while FML registers it is left to Trident, which adds it later. An error
+ * of Mixin in the registration of FML stops the launch.
  * <p>
  * This class must not use classes of Atlantis or of Minecraft: it runs in the service layer of FML.
  */
 final class EarlyMixinConfigs {
 
     /**
-     * The mixin config plugin that each copy names. It runs Trident's discovery and refuses the mixins of a Tine that
-     * discovery refused.
+     * The mixin config plugin that each copy names. It runs Trident's discovery and gives the mixin lists back to
+     * Mixin for each Tine that Trident loaded.
      */
     static final String GATE = "de.waterdu.atlantis.trident.TineMixinGate";
 
@@ -69,6 +80,21 @@ final class EarlyMixinConfigs {
      * The key in a copy that names the Tine.
      */
     static final String TINE_KEY = "atlantisTine";
+
+    /**
+     * The key in a copy that holds the {@code mixins} list of the config.
+     */
+    static final String MIXINS_KEY = "atlantisMixins";
+
+    /**
+     * The key in a copy that holds the {@code client} list of the config.
+     */
+    static final String CLIENT_KEY = "atlantisClient";
+
+    /**
+     * The key in a copy that holds the {@code server} list of the config.
+     */
+    static final String SERVER_KEY = "atlantisServer";
 
     /**
      * The folder in the config folder that holds the early folder of each process.
@@ -87,6 +113,45 @@ final class EarlyMixinConfigs {
     private static final String PLUGIN = "plugin";
     private static final String PARENT = "parent";
     private static final String MIXINS = "mixins";
+    private static final String INJECTORS = "injectors";
+    private static final String OVERWRITES = "overwrites";
+    private static final String MIN_VERSION = "minVersion";
+    private static final String REQUIRED_FEATURES = "requiredFeatures";
+    private static final String COMPATIBILITY_LEVEL = "compatibilityLevel";
+    private static final Map<String, String> MOVED_LISTS = Map.of(MIXINS, MIXINS_KEY, "client", CLIENT_KEY, "server", SERVER_KEY);
+    private static final Map<String, ValueType> CONFIG_TYPES = Map.ofEntries(
+            Map.entry(PARENT, ValueType.STRING),
+            Map.entry("target", ValueType.STRING),
+            Map.entry(MIN_VERSION, ValueType.STRING),
+            Map.entry(REQUIRED_FEATURES, ValueType.NAMES),
+            Map.entry(COMPATIBILITY_LEVEL, ValueType.STRING),
+            Map.entry("required", ValueType.BOOLEAN),
+            Map.entry("priority", ValueType.INTEGER),
+            Map.entry("mixinPriority", ValueType.INTEGER),
+            Map.entry("package", ValueType.STRING),
+            Map.entry(MIXINS, ValueType.STRINGS),
+            Map.entry("client", ValueType.STRINGS),
+            Map.entry("server", ValueType.STRINGS),
+            Map.entry("setSourceFile", ValueType.BOOLEAN),
+            Map.entry("refmap", ValueType.STRING),
+            Map.entry("refmapWrapper", ValueType.STRING),
+            Map.entry("verbose", ValueType.BOOLEAN),
+            Map.entry(PLUGIN, ValueType.STRING),
+            Map.entry(INJECTORS, ValueType.OBJECT),
+            Map.entry(OVERWRITES, ValueType.OBJECT)
+    );
+    private static final Map<String, ValueType> INJECTOR_TYPES = Map.of(
+            "defaultRequire", ValueType.INTEGER,
+            "defaultGroup", ValueType.STRING,
+            "namespace", ValueType.STRING,
+            "injectionPoints", ValueType.STRINGS,
+            "dynamicSelectors", ValueType.STRINGS,
+            "maxShiftBy", ValueType.INTEGER
+    );
+    private static final Map<String, ValueType> OVERWRITE_TYPES = Map.of(
+            "conformVisibility", ValueType.BOOLEAN,
+            "requireAnnotations", ValueType.BOOLEAN
+    );
     private static final String CONFIG = "config";
     private static final String ANOTHER_MOD = "another mod";
     private static final String MOD_TYPE = "FMLModType";
@@ -106,7 +171,8 @@ final class EarlyMixinConfigs {
     /**
      * Registers the mixin configs of the Tines with FML. It adds the early folder to the pipeline as a game library,
      * and registers each config with the ID of its Tine. A config whose name a mod file declares is skipped. Without a
-     * config, it adds nothing. It never fails the launch: each problem is logged.
+     * config, it adds nothing. Each problem with a Tine is logged. {@link EarlyMixinConfigLocator} catches the other
+     * errors, so that they do not fail the launch.
      * <p>
      * Pinned to FML loader 4.0.45 (NeoForge 21.1): it uses
      * {@link DeferredMixinConfigRegistration#addMixinConfig(String, String)}, which takes configs until FML prepares
@@ -121,13 +187,8 @@ final class EarlyMixinConfigs {
      * @return the names of the registered configs
      */
     static Set<String> register(Path configDir, Path modsDir, List<IModFile> loadedMods, IDiscoveryPipeline pipeline) {
-        try {
-            var modConfigs = EarlyMixinConfigs.modConfigs(loadedMods);
-            return EarlyMixinConfigs.register(configDir, modsDir, modConfigs, folder -> EarlyMixinConfigs.addFolder(pipeline, folder), DeferredMixinConfigRegistration::addMixinConfig);
-        } catch (RuntimeException | LinkageError e) {
-            LOGGER.error("Failed to register the mixin configs of the Tines early", e);
-            return Set.of();
-        }
+        var modConfigs = EarlyMixinConfigs.modConfigs(loadedMods);
+        return EarlyMixinConfigs.register(configDir, modsDir, modConfigs, RunningMixin.current(), folder -> EarlyMixinConfigs.addFolder(pipeline, folder), DeferredMixinConfigRegistration::addMixinConfig);
     }
 
     /**
@@ -138,17 +199,18 @@ final class EarlyMixinConfigs {
      * @param configDir the config folder of the game
      * @param modsDir the mods folder of the game
      * @param modConfigs the mod that declares each mixin config of a mod file, by config name
+     * @param mixin the running Mixin, which decides which configs it can create
      * @param addFolder adds the early folder as a game library, and tells if it was added
      * @param addConfig registers a config by its name, with the ID of its Tine
      * @return the names of the registered configs, in the order of registration
      */
-    static Set<String> register(Path configDir, Path modsDir, Map<String, String> modConfigs, Predicate<Path> addFolder, BiConsumer<String, String> addConfig) {
+    static Set<String> register(Path configDir, Path modsDir, Map<String, String> modConfigs, RunningMixin mixin, Predicate<Path> addFolder, BiConsumer<String, String> addConfig) {
         var owners = new LinkedHashMap<String, String>();
         var copies = new LinkedHashMap<String, byte[]>();
         for (var source : TineFolders.sources(configDir, modsDir)) {
             var tine = EarlyMixinConfigs.read(source);
             if (tine != null) {
-                EarlyMixinConfigs.copy(tine, modConfigs, owners, copies);
+                EarlyMixinConfigs.copy(tine, modConfigs, mixin, owners, copies);
             }
         }
 
@@ -185,7 +247,7 @@ final class EarlyMixinConfigs {
      *     {@code tine.json} is logged with one warning. A listed config that the Tine does not have is logged with a
      *     warning and left out.
      */
-    static @Nullable TineMixins read(List<Path> paths) {
+    static @Nullable TineConfigs read(List<Path> paths) {
         var first = paths.getFirst();
         if (paths.size() != 1 || !Files.isRegularFile(first)) {
             return EarlyMixinConfigs.read(first, name -> EarlyMixinConfigs.readFolders(paths, name));
@@ -201,28 +263,45 @@ final class EarlyMixinConfigs {
 
     /**
      * Rewrites a mixin config for the early folder. It sets {@code plugin} to {@value #GATE}, stores the old plugin
-     * under {@value #PLUGIN_KEY} and the Tine ID under {@value #TINE_KEY}, and keeps every other key and its order.
+     * under {@value #PLUGIN_KEY} and the Tine ID under {@value #TINE_KEY}, moves each mixin list to its key of
+     * Atlantis with an empty list in its place, and keeps every other key and its order.
      *
      * @param config the JSON of the config
      * @param tineId the ID of the Tine
      * @return the JSON of the copy, in UTF-8, with {@code \n} line endings
-     * @throws IllegalArgumentException if the config is not a JSON object
+     * @throws IllegalArgumentException if the config is not a JSON object, or has a value of a type that Mixin cannot
+     *     read
      */
     static byte[] rewrite(byte[] config, String tineId) {
-        var parsed = JsonParser.parseString(new String(config, StandardCharsets.UTF_8));
-        if (!parsed.isJsonObject()) {
-            throw new IllegalArgumentException("the config is not a JSON object");
-        }
+        return EarlyMixinConfigs.rewrite(EarlyMixinConfigs.parse(config), tineId);
+    }
+
+    /**
+     * Rewrites a parsed mixin config for the early folder, as {@link #rewrite(byte[], String)} does.
+     *
+     * @param config the config
+     * @param tineId the ID of the Tine
+     * @return the JSON of the copy, in UTF-8, with {@code \n} line endings
+     * @throws IllegalArgumentException if the config has a value of a type that Mixin cannot read
+     */
+    private static byte[] rewrite(JsonObject config, String tineId) {
+        EarlyMixinConfigs.checkTypes(config, CONFIG_TYPES, "");
 
         var result = new JsonObject();
+        var moved = new JsonObject();
         String plugin = null;
-        for (var entry : parsed.getAsJsonObject().entrySet()) {
+        for (var entry : config.entrySet()) {
             var key = entry.getKey();
+            var value = entry.getValue();
+            var movedKey = MOVED_LISTS.get(key);
             if (key.equals(PLUGIN)) {
-                plugin = EarlyMixinConfigs.string(entry.getValue());
+                plugin = EarlyMixinConfigs.text(value);
                 result.addProperty(PLUGIN, GATE);
-            } else if (!key.equals(PLUGIN_KEY) && !key.equals(TINE_KEY)) {
-                result.add(key, entry.getValue());
+            } else if (movedKey != null && value.isJsonArray()) {
+                result.add(key, new JsonArray());
+                moved.add(movedKey, value);
+            } else if (!key.equals(PLUGIN_KEY) && !key.equals(TINE_KEY) && !MOVED_LISTS.containsValue(key)) {
+                result.add(key, value);
             }
         }
 
@@ -234,8 +313,99 @@ final class EarlyMixinConfigs {
             result.addProperty(PLUGIN_KEY, plugin);
         }
 
+        moved.entrySet().forEach(entry -> result.add(entry.getKey(), entry.getValue()));
         result.addProperty(TINE_KEY, tineId);
         return (GSON.toJson(result) + "\n").getBytes(StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Parses a mixin config.
+     *
+     * @param config the JSON of the config
+     * @return the config
+     * @throws IllegalArgumentException if the config is not a JSON object
+     */
+    private static JsonObject parse(byte[] config) {
+        JsonElement parsed;
+        try {
+            parsed = JsonParser.parseString(new String(config, StandardCharsets.UTF_8));
+        } catch (RuntimeException e) {
+            throw new IllegalArgumentException(e.getMessage(), e);
+        }
+
+        if (!parsed.isJsonObject()) {
+            throw new IllegalArgumentException("the config is not a JSON object");
+        }
+        return parsed.getAsJsonObject();
+    }
+
+    /**
+     * Checks that each known key of a JSON object has a value that the Gson of Mixin can read into its field.
+     * <p>
+     * Checked against sponge-mixin 0.16.4 (Mixin 0.8.7): the keys and types are those of the {@code @SerializedName}
+     * fields of {@code MixinConfig}, {@code MixinConfig.InjectorOptions} and {@code MixinConfig.OverwriteOptions}.
+     * {@code MixinConfig.create} reads them with a plain {@code Gson}, and {@code Config.create} turns each error into
+     * a {@code MixinInitialisationError}. The locator does not read the config with {@code MixinConfig} itself: the
+     * class is private to Mixin, and each instance changes the global state of Mixin.
+     *
+     * @param json the JSON object
+     * @param types the type of each known key
+     * @param prefix the path of the object in the config, for the error text
+     * @throws IllegalArgumentException if a value has a type that Mixin cannot read
+     */
+    private static void checkTypes(JsonObject json, Map<String, ValueType> types, String prefix) {
+        for (var entry : json.entrySet()) {
+            var type = types.get(entry.getKey());
+            var value = entry.getValue();
+            if (type == null || value.isJsonNull()) {
+                continue;
+            }
+
+            if (!EarlyMixinConfigs.accepts(type, value)) {
+                throw new IllegalArgumentException(prefix + entry.getKey() + " is not " + type.description());
+            }
+
+            if (entry.getKey().equals(INJECTORS)) {
+                EarlyMixinConfigs.checkTypes(value.getAsJsonObject(), INJECTOR_TYPES, INJECTORS + ".");
+            } else if (entry.getKey().equals(OVERWRITES)) {
+                EarlyMixinConfigs.checkTypes(value.getAsJsonObject(), OVERWRITE_TYPES, OVERWRITES + ".");
+            }
+        }
+    }
+
+    /**
+     * Checks if the Gson of Mixin can read a value into a field of a type. A string field takes any JSON primitive, a
+     * boolean field takes a boolean or a string, and an {@code int} field takes a number or a string that is a whole
+     * number in the range of {@code int}.
+     *
+     * @param type the type of the field
+     * @param value the value, not JSON {@code null}
+     * @return {@code true} if Mixin can read the value
+     */
+    private static boolean accepts(ValueType type, JsonElement value) {
+        return switch (type) {
+            case STRING -> value.isJsonPrimitive();
+            case BOOLEAN -> value.isJsonPrimitive() && !value.getAsJsonPrimitive().isNumber();
+            case INTEGER -> value.isJsonPrimitive() && !value.getAsJsonPrimitive().isBoolean() && EarlyMixinConfigs.isInteger(value.getAsString());
+            case STRINGS -> value.isJsonArray() && value.getAsJsonArray().asList().stream().allMatch(element -> element.isJsonNull() || element.isJsonPrimitive());
+            case NAMES -> value.isJsonArray() && value.getAsJsonArray().asList().stream().allMatch(JsonElement::isJsonPrimitive);
+            case OBJECT -> value.isJsonObject();
+        };
+    }
+
+    /**
+     * Checks if a text is a whole number in the range of {@code int}, as {@code JsonReader.nextInt} of Gson reads it.
+     *
+     * @param text the text
+     * @return {@code true} if the text is a whole number in the range of {@code int}
+     */
+    private static boolean isInteger(String text) {
+        try {
+            var number = Double.parseDouble(text);
+            return (int) number == number;
+        } catch (NumberFormatException e) {
+            return false;
+        }
     }
 
     /**
@@ -312,7 +482,7 @@ final class EarlyMixinConfigs {
      * @param entries reads an entry of the Tine by its name
      * @return the ID and the configs, or {@code null} if the Tine has no valid {@code tine.json}
      */
-    private static @Nullable TineMixins read(Path file, Entries entries) {
+    private static @Nullable TineConfigs read(Path file, Entries entries) {
         Metadata metadata;
         try {
             var bytes = entries.read(TINE_METADATA);
@@ -344,7 +514,7 @@ final class EarlyMixinConfigs {
             configs.put(name, config);
         }
 
-        return new TineMixins(metadata.id(), Collections.unmodifiableMap(configs));
+        return new TineConfigs(metadata.id(), Collections.unmodifiableMap(configs));
     }
 
     /**
@@ -399,16 +569,22 @@ final class EarlyMixinConfigs {
 
     /**
      * Claims and rewrites the configs of a Tine. A config whose name a mod declares, or an earlier Tine claimed, is
-     * skipped with the error text of {@code TineMixins.register}. A config that is not a JSON object, or whose
-     * {@code parent} is not a copied config of the same Tine, is claimed, but not copied: Mixin could not read the
-     * parent from the early folder, so Trident adds the config later.
+     * skipped with the error text of {@code TineMixins.register}. The other configs are claimed, but these are not
+     * copied, so that Trident adds them later:
+     * <ul>
+     * <li>a config that is not a JSON object, or has a value of a type that Mixin cannot read</li>
+     * <li>a config that Mixin could fail to create, see {@link #reasonToLeave(JsonObject, RunningMixin)}</li>
+     * <li>a config whose {@code parent} is not a copied config of the same Tine, or whose parents form a loop. Mixin
+     *     could not read such a parent from the early folder, or would throw an error.</li>
+     * </ul>
      *
      * @param tine the Tine
      * @param modConfigs the mod that declares each mixin config of a mod file, by config name
+     * @param mixin the running Mixin
      * @param owners the owning Tine of each claimed config name. This method adds to it.
      * @param copies the rewritten copy of each config by name. This method adds to it.
      */
-    private static void copy(TineMixins tine, Map<String, String> modConfigs, Map<String, String> owners, Map<String, byte[]> copies) {
+    private static void copy(TineConfigs tine, Map<String, String> modConfigs, RunningMixin mixin, Map<String, String> owners, Map<String, byte[]> copies) {
         var parents = new LinkedHashMap<String, String>();
         var own = new LinkedHashMap<String, byte[]>();
         for (var entry : tine.configs().entrySet()) {
@@ -425,27 +601,35 @@ final class EarlyMixinConfigs {
                 continue;
             }
 
+            JsonObject config;
+            byte[] copy;
             try {
-                own.put(name, EarlyMixinConfigs.rewrite(entry.getValue(), tine.id()));
-                var parent = EarlyMixinConfigs.parent(entry.getValue());
-                if (parent != null) {
-                    parents.put(name, parent);
-                }
+                config = EarlyMixinConfigs.parse(entry.getValue());
+                copy = EarlyMixinConfigs.rewrite(config, tine.id());
             } catch (RuntimeException e) {
-                LOGGER.warn("Skipping mixin config {} of Tine {}, because it is not valid: {}", name, tine.id(), e.getMessage());
+                LOGGER.warn("Leaving mixin config {} of Tine {} to Trident, it is not valid: {}", name, tine.id(), e.getMessage());
+                continue;
+            }
+
+            var reason = EarlyMixinConfigs.reasonToLeave(config, mixin);
+            if (reason != null) {
+                LOGGER.info("Leaving mixin config {} of Tine {} to Trident, {}", name, tine.id(), reason);
+                continue;
+            }
+
+            own.put(name, copy);
+            var parent = EarlyMixinConfigs.text(config.get(PARENT));
+            if (parent != null && !parent.isEmpty()) {
+                parents.put(name, parent);
             }
         }
 
-        var changed = true;
-        while (changed) {
-            changed = false;
-
-            for (var entry : parents.entrySet()) {
-                if (own.containsKey(entry.getKey()) && !own.containsKey(entry.getValue())) {
-                    own.remove(entry.getKey());
-                    LOGGER.info("Leaving mixin config {} of Tine {} to Trident, its parent {} is not a mixin config of the Tine", entry.getKey(), tine.id(), entry.getValue());
-                    changed = true;
-                }
+        var copied = Set.copyOf(own.keySet());
+        for (var name : List.copyOf(own.keySet())) {
+            var reason = EarlyMixinConfigs.reasonToLeaveParent(name, parents, copied, tine.configs().keySet());
+            if (reason != null) {
+                own.remove(name);
+                LOGGER.info("Leaving mixin config {} of Tine {} to Trident, {}", name, tine.id(), reason);
             }
         }
 
@@ -453,15 +637,123 @@ final class EarlyMixinConfigs {
     }
 
     /**
-     * Reads the {@code parent} of a mixin config.
+     * Finds why Mixin could fail to create a config while FML registers it, before Trident can serve the classes of
+     * the Tine. A child of such a config follows it, because its parent is then not copied.
+     * <p>
+     * Checked against sponge-mixin 0.16.4 (Mixin 0.8.7), {@code MixinConfig.postInit}:
+     * <ul>
+     * <li>{@code initExtensions} loads each class of {@code injectors.injectionPoints} and
+     *     {@code injectors.dynamicSelectors} at once, and only logs a class that it does not find</li>
+     * <li>{@code checkVersion} throws for a required config whose {@code minVersion} is above the running Mixin</li>
+     * <li>{@code checkFeatures} throws for a required config with a {@code requiredFeatures} entry that is not
+     *     active</li>
+     * <li>{@code initCompatibilityLevel} throws for a {@code compatibilityLevel} that is not a level of Mixin, or that
+     *     Mixin cannot change to from its current level</li>
+     * </ul>
+     * A config that is not required is left to Trident for the version and the features too: Mixin does not apply it
+     * there either.
      *
-     * @param config the JSON of the config
-     * @return the name of the parent, or {@code null} if the config names none
-     * @throws RuntimeException if the config is not valid JSON
+     * @param config the config, with values of the types that Mixin reads
+     * @param mixin the running Mixin
+     * @return the reason for the log, or {@code null} if Mixin can create the config
      */
-    private static @Nullable String parent(byte[] config) {
-        var parsed = JsonParser.parseString(new String(config, StandardCharsets.UTF_8));
-        return parsed.isJsonObject() ? EarlyMixinConfigs.string(parsed.getAsJsonObject().get(PARENT)) : null;
+    private static @Nullable String reasonToLeave(JsonObject config, RunningMixin mixin) {
+        var injectors = config.get(INJECTORS);
+        if (injectors != null && injectors.isJsonObject() && (EarlyMixinConfigs.hasEntries(injectors.getAsJsonObject().get("injectionPoints")) || EarlyMixinConfigs.hasEntries(injectors.getAsJsonObject().get("dynamicSelectors")))) {
+            return "it names injection points or dynamic selectors, which Mixin loads before Trident can serve them";
+        }
+
+        var minVersion = EarlyMixinConfigs.text(config.get(MIN_VERSION));
+        if (minVersion != null && VersionNumber.parse(minVersion).compareTo(VersionNumber.parse(mixin.version())) > 0) {
+            return "it needs Mixin " + minVersion + ", and Mixin " + mixin.version() + " runs";
+        }
+
+        var features = config.get(REQUIRED_FEATURES);
+        if (features != null && features.isJsonArray()) {
+            var missing = new ArrayList<String>();
+            for (var feature : features.getAsJsonArray()) {
+                var id = feature.getAsString().trim().toUpperCase(Locale.ROOT);
+                if (!mixin.features().contains(id)) {
+                    missing.add(id);
+                }
+            }
+
+            if (!missing.isEmpty()) {
+                return "it needs the Mixin features " + String.join(", ", missing) + ", which are not active";
+            }
+        }
+
+        var compatibility = EarlyMixinConfigs.text(config.get(COMPATIBILITY_LEVEL));
+        return compatibility == null ? null : EarlyMixinConfigs.reasonToLeaveLevel(compatibility, mixin.compatibility());
+    }
+
+    /**
+     * Finds why Mixin could refuse the compatibility level of a config, as {@code MixinConfig.initCompatibilityLevel}
+     * of sponge-mixin 0.16.4 (Mixin 0.8.7) does.
+     *
+     * @param name the compatibility level of the config
+     * @param current the compatibility level of Mixin
+     * @return the reason for the log, or {@code null} if Mixin accepts the level
+     */
+    private static @Nullable String reasonToLeaveLevel(String name, CompatibilityLevel current) {
+        CompatibilityLevel level;
+        try {
+            level = CompatibilityLevel.valueOf(name.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            return "its compatibility level " + name + " is not a level of Mixin";
+        }
+
+        if (level == current) {
+            return null;
+        }
+
+        var tooOld = current.isAtLeast(level) && !current.canSupport(level);
+        return tooOld || !current.canElevateTo(level) ? "Mixin cannot change from compatibility level " + current + " to " + level : null;
+    }
+
+    /**
+     * Finds why the parent of a config cannot be read from the early folder: a parent that is not copied, or parents
+     * that form a loop.
+     *
+     * @param name the name of the config
+     * @param parents the parent of each config that names one
+     * @param copied the configs of the Tine that are copied
+     * @param configs the configs of the Tine
+     * @return the reason for the log, or {@code null} if each parent of the config is copied
+     */
+    private static @Nullable String reasonToLeaveParent(String name, Map<String, String> parents, Set<String> copied, Set<String> configs) {
+        var parent = parents.get(name);
+        if (parent == null) {
+            return null;
+        }
+
+        if (!copied.contains(parent)) {
+            return configs.contains(parent) ? "its parent " + parent + " is left to Trident" : "its parent " + parent + " is not a mixin config of the Tine";
+        }
+
+        var seen = new HashSet<String>();
+        seen.add(name);
+        var current = parent;
+        while (current != null) {
+            if (!seen.add(current)) {
+                return "its parents form a loop";
+            }
+
+            if (!copied.contains(current)) {
+                return "its parent " + parent + " is left to Trident";
+            }
+
+            current = parents.get(current);
+        }
+        return null;
+    }
+
+    /**
+     * @param element a JSON element, or {@code null}
+     * @return {@code true} if the element is a JSON array with at least one entry
+     */
+    private static boolean hasEntries(@Nullable JsonElement element) {
+        return element != null && element.isJsonArray() && !element.getAsJsonArray().isEmpty();
     }
 
     /**
@@ -664,6 +956,16 @@ final class EarlyMixinConfigs {
     }
 
     /**
+     * Reads a value as the Gson of Mixin reads it into a string field.
+     *
+     * @param element a JSON element, or {@code null}
+     * @return the text of a JSON primitive, or {@code null} for any other element
+     */
+    private static @Nullable String text(@Nullable JsonElement element) {
+        return element != null && element.isJsonPrimitive() ? element.getAsString() : null;
+    }
+
+    /**
      * Names a Tine by its folder and file name for the log, such as {@code mods/example-1.0.0.tine}.
      *
      * @param file the first path of the Tine
@@ -700,12 +1002,66 @@ final class EarlyMixinConfigs {
     }
 
     /**
+     * The type of a field of a Mixin config, as the Gson of Mixin reads it.
+     */
+    private enum ValueType {
+
+        /**
+         * A {@code String} field.
+         */
+        STRING("a string"),
+
+        /**
+         * A {@code boolean} or {@code Boolean} field.
+         */
+        BOOLEAN("true or false"),
+
+        /**
+         * An {@code int} field.
+         */
+        INTEGER("a whole number"),
+
+        /**
+         * A {@code List<String>} field whose entries can be {@code null}.
+         */
+        STRINGS("a list of strings"),
+
+        /**
+         * A {@code List<String>} field whose entries Mixin reads as names, so that a {@code null} entry fails.
+         */
+        NAMES("a list of names"),
+
+        /**
+         * A field of an object type.
+         */
+        OBJECT("an object");
+
+        private final String description;
+
+        /**
+         * Creates a type.
+         *
+         * @param description the description of the type for the error text
+         */
+        ValueType(String description) {
+            this.description = description;
+        }
+
+        /**
+         * @return the description of the type for the error text
+         */
+        String description() {
+            return this.description;
+        }
+    }
+
+    /**
      * The ID of a Tine and its mixin configs.
      *
      * @param id the ID of the Tine
      * @param configs the JSON of each config that the Tine has, by the name that its {@code tine.json} lists
      */
-    record TineMixins(String id, Map<String, byte[]> configs) {
+    record TineConfigs(String id, Map<String, byte[]> configs) {
     }
 
     /**

@@ -15,6 +15,7 @@ import org.spongepowered.asm.service.MixinService;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
@@ -23,12 +24,16 @@ import java.util.Set;
  * loads. The locator copies each config into its early folder, names this class as its {@code plugin}, and records
  * the plugin of the Tine under {@value #PLUGIN_KEY} and the ID of the Tine under {@value #TINE_KEY}.
  * <p>
+ * The locator also moves the mixin lists of each copy to {@value #MIXINS_KEY}, {@value #CLIENT_KEY} and
+ * {@value #SERVER_KEY}, and leaves the lists of Mixin empty. Thus, if this class cannot load, Mixin reads nothing of
+ * the Tine.
+ * <p>
  * The first {@link #onLoad(String)} of any of these configs runs Trident's discovery, once per process, while Mixin
  * selects its configs and before any Minecraft class loads. Discovery installs the class loader of Trident, so that
- * Mixin finds the mixin classes of the Tines. Each gate then gives every call to the plugin of its Tine. For a config
- * of a Tine that Trident did not load, it removes the mixins of the config before Mixin reads them, so nothing of the
- * Tine is read and the launch continues. If discovery fails, every gate refuses its mixins in the same way, and
- * Tines are off for this launch.
+ * Mixin finds the mixin classes of the Tines. For a config of a Tine that Trident loaded, the gate gives the mixin
+ * lists back to Mixin before Mixin reads them, and gives every call to the plugin of the Tine. For any other config,
+ * it gives nothing back, so nothing of the Tine is read and the launch continues. If discovery fails, every gate
+ * refuses its mixins in the same way, and Tines are off for this launch.
  */
 public final class TineMixinGate implements IMixinConfigPlugin {
 
@@ -42,8 +47,27 @@ public final class TineMixinGate implements IMixinConfigPlugin {
      */
     public static final String TINE_KEY = "atlantisTine";
 
+    /**
+     * The key in a copied config that holds the {@code mixins} list of the config of the Tine.
+     */
+    public static final String MIXINS_KEY = "atlantisMixins";
+
+    /**
+     * The key in a copied config that holds the {@code client} list of the config of the Tine.
+     */
+    public static final String CLIENT_KEY = "atlantisClient";
+
+    /**
+     * The key in a copied config that holds the {@code server} list of the config of the Tine.
+     */
+    public static final String SERVER_KEY = "atlantisServer";
+
     private static final Object LOCK = new Object();
-    private static final List<String> MIXIN_LISTS = List.of("mixinClasses", "mixinClassesClient", "mixinClassesServer");
+    private static final List<MixinList> MIXIN_LISTS = List.of(
+            new MixinList(MIXINS_KEY, "mixinClasses"),
+            new MixinList(CLIENT_KEY, "mixinClassesClient"),
+            new MixinList(SERVER_KEY, "mixinClassesServer")
+    );
     private static Discovery discovery = Discovery.WAITING;
 
     private @Nullable IMixinConfigPlugin delegate;
@@ -56,8 +80,8 @@ public final class TineMixinGate implements IMixinConfigPlugin {
 
     /**
      * Runs Trident's discovery if no gate has run it yet, finds the config of this gate and the Tine that owns it,
-     * and creates the plugin of the Tine. If Trident did not load the Tine, or discovery failed, it removes the mixins
-     * of the config.
+     * gives the mixin lists of the config back to Mixin, and creates the plugin of the Tine. If Trident did not load
+     * the Tine, discovery failed, or the config cannot be read, it gives nothing back.
      *
      * @param mixinPackage the mixin package of the config
      */
@@ -72,10 +96,15 @@ public final class TineMixinGate implements IMixinConfigPlugin {
         }
 
         var copy = TineMixinGate.read(config.getName());
-        var tineId = TineMixinGate.string(copy, TINE_KEY);
-        if (!discovered || tineId == null || !Trident.isLoaded(tineId)) {
-            TridentLogger.info("Refusing the mixins of mixin config {}, Trident did not load its Tine {}", config.getName(), tineId);
-            this.refuse(config);
+        var refusal = TineMixinGate.refusal(discovered, copy);
+        if (refusal != null || copy == null) {
+            TridentLogger.info("Refusing the mixins of mixin config {}, {}", config.getName(), refusal);
+            this.refused = true;
+            return;
+        }
+
+        if (!TineMixinGate.giveBack(config, copy)) {
+            this.refused = true;
             return;
         }
 
@@ -191,7 +220,11 @@ public final class TineMixinGate implements IMixinConfigPlugin {
                 TineMixins.whileSelecting(() -> Bootstrapper.discoverTines(new NeoForgeTridentHost()));
                 discovery = Discovery.DONE;
                 return true;
-            } catch (RuntimeException | LinkageError e) {
+            } catch (Throwable e) {
+                if (e instanceof VirtualMachineError error) {
+                    throw error;
+                }
+
                 discovery = Discovery.FAILED;
                 TineMixinGate.failed(e);
                 return false;
@@ -208,7 +241,11 @@ public final class TineMixinGate implements IMixinConfigPlugin {
     private static void failed(Throwable error) {
         try {
             Bootstrapper.discoveryFailed(new NeoForgeTridentHost(), error);
-        } catch (RuntimeException | LinkageError e) {
+        } catch (Throwable e) {
+            if (e instanceof VirtualMachineError virtualMachineError) {
+                throw virtualMachineError;
+            }
+
             e.addSuppressed(error);
             TridentLogger.error("Tines are off for this launch, because the early Tine discovery failed", e);
         }
@@ -238,33 +275,90 @@ public final class TineMixinGate implements IMixinConfigPlugin {
     }
 
     /**
-     * Refuses the mixins of the config: it empties the lists of mixin classes that the config declares, so that Mixin
-     * reads no class of the Tine, and gives {@code false} to each {@link #shouldApplyMixin(String, String)}.
+     * Finds why the mixins of a copied config must not be given back to Mixin.
+     *
+     * @param discovered {@code true} if Trident's discovery completed
+     * @param copy the copied config, or {@code null} if it cannot be read
+     * @return the reason for the log, or {@code null} if the Tine of the config is loaded
+     */
+    private static @Nullable String refusal(boolean discovered, @Nullable JsonObject copy) {
+        if (!discovered) {
+            return "the Tine discovery did not complete";
+        }
+
+        if (copy == null) {
+            return "its copy cannot be read";
+        }
+
+        var tineId = TineMixinGate.string(copy, TINE_KEY);
+        if (tineId == null) {
+            return "it names no Tine";
+        }
+
+        return Trident.isLoaded(tineId) ? null : "Trident did not load its Tine " + tineId;
+    }
+
+    /**
+     * Gives the mixin lists that the locator moved to the keys of Atlantis back to the lists of the config. It changes
+     * nothing if it cannot reach a list.
      * <p>
-     * Checked against sponge-mixin 0.16.4 (Mixin 0.8.7): it reads the private lists {@code mixinClasses},
-     * {@code mixinClassesClient} and {@code mixinClassesServer} of {@code MixinConfig}, which Mixin reads when it
-     * prepares the config, after every {@code onLoad}.
+     * Checked against sponge-mixin 0.16.4 (Mixin 0.8.7): it adds to the private lists {@code mixinClasses},
+     * {@code mixinClassesClient} and {@code mixinClassesServer} of {@code MixinConfig}. Mixin creates an empty list
+     * for each empty list in the copy, and reads the lists when it prepares the config, after every {@code onLoad}.
      *
      * @param config the config of this gate
+     * @param copy the copied config
+     * @return {@code true} if the lists were given back
      */
-    private void refuse(IMixinConfig config) {
-        this.refused = true;
-
+    private static boolean giveBack(IMixinConfig config, JsonObject copy) {
         var type = config.getClass();
-        for (var name : MIXIN_LISTS) {
-            try {
-                var mixins = (List<?>) TineMixins.lookup(type).findGetter(type, name, List.class).invoke(config);
-                if (mixins != null) {
-                    mixins.clear();
-                }
-            } catch (Throwable e) {
-                if (e instanceof VirtualMachineError error) {
-                    throw error;
+        var additions = new ArrayList<Addition>();
+        try {
+            for (var list : MIXIN_LISTS) {
+                var names = TineMixinGate.names(copy.get(list.key()));
+                if (names.isEmpty()) {
+                    continue;
                 }
 
-                TridentLogger.error("Failed to remove the mixins of the refused mixin config " + config.getName(), e);
+                @SuppressWarnings("unchecked")
+                var target = (List<String>) TineMixins.lookup(type).findGetter(type, list.field(), List.class).invoke(config);
+                if (target == null) {
+                    throw new IllegalStateException("the config has no list " + list.field());
+                }
+
+                additions.add(new Addition(target, names));
+            }
+        } catch (Throwable e) {
+            if (e instanceof VirtualMachineError error) {
+                throw error;
+            }
+
+            TridentLogger.error("Refusing the mixins of mixin config " + config.getName() + ", they cannot be given to Mixin", e);
+            return false;
+        }
+
+        additions.forEach(addition -> addition.target().addAll(addition.names()));
+        return true;
+    }
+
+    /**
+     * Reads a mixin list of a copied config.
+     *
+     * @param element the list, or {@code null}
+     * @return the names in the list. A JSON {@code null} entry, or an entry that is not a JSON primitive, is left out.
+     */
+    private static List<String> names(@Nullable JsonElement element) {
+        if (element == null || !element.isJsonArray()) {
+            return List.of();
+        }
+
+        var names = new ArrayList<String>();
+        for (var entry : element.getAsJsonArray()) {
+            if (entry.isJsonPrimitive()) {
+                names.add(entry.getAsString());
             }
         }
+        return names;
     }
 
     /**
@@ -281,7 +375,12 @@ public final class TineMixinGate implements IMixinConfigPlugin {
             }
 
             var json = JsonParser.parseReader(new InputStreamReader(input, StandardCharsets.UTF_8));
-            return json.isJsonObject() ? json.getAsJsonObject() : null;
+            if (!json.isJsonObject()) {
+                TridentLogger.error("Failed to read the Tine mixin config {}, it is not a JSON object", name);
+                return null;
+            }
+
+            return json.getAsJsonObject();
         } catch (IOException | RuntimeException e) {
             TridentLogger.error("Failed to read the Tine mixin config " + name, e);
             return null;
@@ -317,6 +416,24 @@ public final class TineMixinGate implements IMixinConfigPlugin {
 
         JsonElement element = json.get(key);
         return element != null && element.isJsonPrimitive() && element.getAsJsonPrimitive().isString() ? element.getAsString() : null;
+    }
+
+    /**
+     * A mixin list of a copied config.
+     *
+     * @param key the key of Atlantis in the copy that holds the list
+     * @param field the field of {@code MixinConfig} that holds the list
+     */
+    private record MixinList(String key, String field) {
+    }
+
+    /**
+     * The names to add to a list of a config.
+     *
+     * @param target the list of the config
+     * @param names the names to add
+     */
+    private record Addition(List<String> target, List<String> names) {
     }
 
     /**
