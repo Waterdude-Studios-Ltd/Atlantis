@@ -370,9 +370,9 @@ start, and each reload.
 |---|---|
 | `CONFIG.loaded()` | a `CompletableFuture<Boolean>` of the newest load. It completes on the server thread when the reads are done, with `false` if a file failed to read. |
 | `CONFIG.isLoading()` | `true` before the first load starts, and while a load is in progress. Then data can be missing for a moment. |
-| `CONFIG.reload(Gym.class, EliteFour.class)` | reads the configs again as one load, and gives its future. With no classes, it reads all configs except player data. |
+| `CONFIG.reload(Gym.class, EliteFour.class)` | reads the configs again as one load, and gives its future. With no classes, it reads all configs except player data, and first the lang file of the Tine; if the lang file fails to read, the load fails. With classes, it does not read the lang file: also call `LangRegistry.reload(Strings.MOD)`, and if it gives `false`, report a failure. |
 | `CONFIG.config(Gym.class).readFailures()` | the files (and database rows, as `<table>/<uuid>`) that failed to read in the last full read and in later reads of one instance, such as the file of a player at login, with the error of each |
-| `CONFIG.readFailures()` | the same, for all configs of the Tine |
+| `CONFIG.readFailures()` | the same, for all configs of the Tine, and `lang.toml` if the last read of the lang file failed |
 
 ```java
 var tidied = AquaGyms.CONFIG.loaded().thenAccept(success -> {
@@ -392,8 +392,8 @@ tidy of a torn-down Tine does not change the files of the next setup.
   player.
 
 - **A file that fails to read stays as it is.** Atlantis never renames, moves or replaces it. It logs the file and the
-  error once for each read, lists it in `readFailures()` (so `/atlantis reload` and the reload of a `TineCommand`
-  report it), and refuses every save of it, with a log line, until a read of it is successful or a person removes it.
+  error once for each read, lists it in `readFailures()` (so the reload of a `TineCommand` reports it, and
+  `/atlantis reload` reports the files of Atlantis), and refuses every save of it, with a log line, until a read of it is successful or a person removes it.
   A database row with a column that does not decode is kept the same way. For a read of one instance, such as the
   data of a player:
   - `CONFIG.get(Player.class, uuid)` completes with a `ReadFailureException` (`path()` names the file), not with
@@ -465,6 +465,8 @@ class from it, with one `LangEntry` constant for each text and one nested class 
 `Strings`, in the package that the `group` of the project names. To change this, set
 `tine { lang { packageName = ...; className = ... } }`.
 Another mod applies the `de.waterdu.atlantis.lang` plugin and sets `atlantisLang { modId, packageName, className }`.
+`modId` must be the mod ID that the loader gives the mod: if it is different, the entries give their defaults and
+Atlantis ignores `config/<id>/lang.toml`, with no error.
 
 ```toml
 not_a_player = "Only players can use this command!"
@@ -521,7 +523,8 @@ every text, a `Placeholders:` comment above each text that has placeholders, and
 that the owner changed. A text that the owner did not change gets the new default after an update.
 
 A hotswap or a reload that adds or removes a text is refused: restart the server. A changed default applies at once
-(see [Trident hotswapping](TRIDENT_HOTSWAPPING.md)).
+(see [Trident hotswapping](TRIDENT_HOTSWAPPING.md)). A change of the order of the texts also changes the order of the
+fields of the generated class, so TineDiff refuses it on a JVM without enhanced redefinition.
 
 To convert the lang classes of an old Tine, follow
 [Lang classes to lang files](PORTING_TO_TINE.md#lang-classes-to-lang-files) in the porting guide, or ask Claude Code
@@ -2069,7 +2072,7 @@ void tearDown() {
 @Test
 void thePageButtonsShowOnlyWhereAPageIsAndTakeTheirNamesFromTheLangFile() throws IOException {
     ...
-    try (var lang = PlayersPageTest.class.getResourceAsStream("/" + LangFile.PATH)) {
+    try (var lang = Objects.requireNonNull(PlayersPageTest.class.getResourceAsStream("/" + LangFile.PATH), LangFile.PATH)) {
         LangRegistry.load(Strings.MOD, lang.readAllBytes());
     }
 

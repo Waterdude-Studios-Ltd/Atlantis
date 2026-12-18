@@ -371,7 +371,8 @@ their string keys are removed. Convert the lang classes of each mod in these ste
      `\uXXXX`.
    - A `Message` with an article or a plural is an inline table: `day = { message = "%count% day", plural = "s" }`.
    - A Tine gets the class from the Tine plugin. Another mod applies the `de.waterdu.atlantis.lang` plugin and sets
-     `atlantisLang { modId = ... }`.
+     `atlantisLang { modId = ... }` to the mod ID that the loader gives the mod. With another ID, the entries give
+     their defaults and Atlantis ignores `config/<id>/lang.toml`, with no error.
 7. **Check the texts:** remove the lang annotation from the old class, so that it compiles as a plain class, and move
    its public `static` fields to another class. Add the temporary test below, with `PATHS` filled from the table of
    step 5 and `OldMessages` replaced by the old class. It compares the default of each old field with the entry at
@@ -381,7 +382,9 @@ their string keys are removed. Convert the lang classes of each mod in these ste
 8. **Change the call sites:** `format("key", values)` to `Strings.Group.Key.format(values)`; `neutral`, `positive`
    and `negative` to `prefixed`, `success` and `warning`; a direct field read to `.format()`; a `Message` used with
    its article or plural to `article()` or `plural(count)`. A key that the code picks at runtime becomes a
-   `LangEntry` that it picks. Delete the wrapper. A search for the old calls finds nothing.
+   `LangEntry` that it picks. Delete the wrapper. A search for the old calls finds nothing. `CONFIG.reload()` with no
+   classes reads the lang file too. A reload with classes, such as `CONFIG.reload(Gym.class, EliteFour.class)`, does
+   not: also call `LangRegistry.reload(Strings.MOD)`, and if it gives `false`, report a failure.
 9. **Tests:** replace `TineTesting.placeholders` and `oldPlaceholders` with assertions on `LangEntry.placeholders()`,
    or delete them. Remove the lang classes from `TineTesting.configs(...)` and `legacyCodes(...)`. A test that changed
    a text with `TineTesting.put(langInstance)` loads the lang file and sets the text in `LangRegistry` (see

@@ -32,7 +32,9 @@ and changes nothing.
 Hotswap, reload and a load of a Tine that was unloaded also compare the lang file, `META-INF/atlantis/lang.toml`. A
 text that is added or removed adds or removes a constant of the generated lang class, so Trident refuses the change,
 names the lang file and the paths of the texts, and changes nothing: restart the server. A changed default applies
-with the change. It replaces each text that the owner did not change in `config/<id>/lang.toml`.
+with the change. It replaces each text that the owner did not change in `config/<id>/lang.toml`. A change of the
+order of the texts changes the order of the fields of the generated class: TineDiff refuses it as a schema change on a
+JVM without enhanced redefinition.
 
 Trident applies a change as one transaction. Each step that ran (the class source, the class redefinitions, each mixin
 step) records how to undo it. If a step fails, Trident undoes the steps that ran, in reverse order, and initializes the
