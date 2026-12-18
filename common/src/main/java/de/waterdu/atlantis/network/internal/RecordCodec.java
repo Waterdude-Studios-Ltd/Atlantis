@@ -10,6 +10,8 @@ import net.minecraft.network.VarInt;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.ComponentSerialization;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.network.chat.contents.KeybindContents;
+import net.minecraft.network.chat.contents.PlainTextContents;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
@@ -399,13 +401,25 @@ public final class RecordCodec<T> {
 
     /**
      * Copies a component without click events, hover events and insertions, also in its siblings and in the
-     * component arguments of translatable contents. The other style stays.
+     * component arguments of translatable contents. The other style stays. Contents other than literal, translatable
+     * and keybind contents, such as selector, score and NBT contents, become literal text: the text that a client
+     * shows for them without resolving them, which is the pattern of a selector and nothing for a score or NBT path.
+     * Their separators go. Thus, server code cannot resolve the copy into events or NBT.
      *
      * @param component the component to copy
      * @return a new component
      */
     static MutableComponent withoutEvents(Component component) {
         var contents = component.getContents();
+        if (!(contents instanceof PlainTextContents || contents instanceof TranslatableContents || contents instanceof KeybindContents)) {
+            var text = new StringBuilder();
+            contents.visit(part -> {
+                text.append(part);
+                return Optional.empty();
+            });
+            contents = PlainTextContents.create(text.toString());
+        }
+
         if (contents instanceof TranslatableContents translatable) {
             var arguments = translatable.getArgs().clone();
             for (var i = 0; i < arguments.length; i++) {

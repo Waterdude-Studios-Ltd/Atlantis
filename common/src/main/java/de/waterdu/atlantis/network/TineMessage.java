@@ -12,7 +12,9 @@ package de.waterdu.atlantis.network;
  * for a value that can be absent.
  * <p>
  * The server does not trust a message from a client. Each {@link de.waterdu.atlantis.util.text.Text} in it loses its
- * click events, hover events and insertions, and keeps its other style, such as color. Each
+ * click events, hover events and insertions, and keeps its other style, such as color. Selector, score and NBT
+ * contents in it become literal text, the text that a client shows for them without resolving them, and lose their
+ * separators, so server code cannot resolve them. Each
  * {@link net.minecraft.world.item.ItemStack} in it is validated, so a stack that the client could not have, such as
  * one with too many items, makes the message fail. A message from the server reaches the client as it was sent.
  * <p>

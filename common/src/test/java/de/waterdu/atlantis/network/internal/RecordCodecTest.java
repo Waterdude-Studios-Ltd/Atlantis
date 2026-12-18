@@ -24,6 +24,10 @@ import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.TextColor;
+import net.minecraft.network.chat.contents.NbtContents;
+import net.minecraft.network.chat.contents.PlainTextContents;
+import net.minecraft.network.chat.contents.SelectorContents;
+import net.minecraft.network.chat.contents.StorageDataSource;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.resources.ResourceLocation;
@@ -191,6 +195,43 @@ class RecordCodecTest {
         assertThat(((Component) arguments[0]).getStyle().getColor()).isEqualTo(TextColor.fromLegacyFormat(ChatFormatting.BLUE));
         assertThat(eventsOf(serverbound)).isEmpty();
         assertThat(eventsOf(clientbound)).isNotEmpty();
+    }
+
+    /**
+     * Checks that serverbound selector, score and NBT contents become literal text with the text that a client shows
+     * for them without resolving them, without their separators and events, and that clientbound text keeps them.
+     */
+    @Test
+    void serverboundTextFlattensResolvableContents() {
+        var click = new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/op someone");
+        var separator = Component.literal(", ").withStyle(style -> style.withClickEvent(click));
+        var selector = Component.selector("@a", Optional.of(separator))
+            .withStyle(style -> style.withColor(ChatFormatting.RED).withClickEvent(click));
+        var nbt = Component.nbt("text", true, Optional.of(separator), new StorageDataSource(ResourceLocation.fromNamespaceAndPath("skills", "data")))
+            .withStyle(style -> style.withColor(ChatFormatting.GREEN).withInsertion("insert"));
+        var score = Component.score("@s", "kills").withStyle(style -> style.withBold(true).withClickEvent(click));
+        var expected = List.of("@a", "", "");
+        var components = List.of(selector, nbt, score);
+
+        for (var i = 0; i < components.size(); i++) {
+            var component = components.get(i);
+            var value = new Texts(Text.Compiled.of(component), Text.Compiled.of(Component.literal("plain").append(component)));
+
+            var serverbound = roundTrip(value, PacketFlow.SERVERBOUND);
+            var clientbound = roundTrip(value, PacketFlow.CLIENTBOUND);
+
+            var title = serverbound.title().compile(false);
+            assertThat(title.getContents()).isInstanceOf(PlainTextContents.class);
+            assertThat(title.getString()).isEqualTo(expected.get(i));
+            assertThat(title.getStyle().getColor()).isEqualTo(component.getStyle().getColor());
+            assertThat(title.getStyle().isBold()).isEqualTo(component.getStyle().isBold());
+            assertThat(eventsOf(title)).isEmpty();
+            var sibling = serverbound.subtitle().compile().getSiblings().getFirst();
+            assertThat(sibling.getContents()).isInstanceOf(PlainTextContents.class);
+            assertThat(eventsOf(serverbound.subtitle().compile())).isEmpty();
+            assertThat(clientbound.title().compile(false)).isEqualTo(component);
+            assertThat(eventsOf(clientbound.title().compile(false))).isNotEmpty();
+        }
     }
 
     /**
@@ -436,8 +477,8 @@ class RecordCodecTest {
     }
 
     /**
-     * Collects the click events, hover events and insertions of a component, its siblings and the component
-     * arguments of its translatable contents.
+     * Collects the click events, hover events and insertions of a component, its siblings, the component arguments
+     * of its translatable contents and the separators of its selector and NBT contents.
      *
      * @param component the component to search
      * @return the events and insertions that were found
@@ -452,6 +493,14 @@ class RecordCodecTest {
                     found.addAll(eventsOf(nested));
                 }
             }
+        }
+
+        if (component.getContents() instanceof SelectorContents selector) {
+            selector.getSeparator().ifPresent(separator -> found.addAll(eventsOf(separator)));
+        }
+
+        if (component.getContents() instanceof NbtContents nbt) {
+            nbt.getSeparator().ifPresent(separator -> found.addAll(eventsOf(separator)));
         }
 
         for (var sibling : component.getSiblings()) {
