@@ -268,18 +268,20 @@ val gametest: SourceSet = sourceSets.create("gametest") {
 
 val tineFixtureSources = rootProject.file("common/src/gametest/fixtures")
 val tineFixtureResources = layout.buildDirectory.dir("generated/tineFixtures")
+
+fun compileTineFixture(variant: String, javaVariant: String = variant) = tasks.register<JavaCompile>("compileTineFixture${variant.replaceFirstChar { it.uppercase() }}") {
+    description = "Compiles the $variant variant of the Trident GameTest fixture Tine"
+    source(tineFixtureSources.resolve("$javaVariant/java"))
+    classpath = sourceSets.main.get().compileClasspath + sourceSets.main.get().output
+    destinationDirectory = layout.buildDirectory.dir("tineFixtures/classes/$variant")
+    options.release = 21
+    options.annotationProcessorPath = files()
+    options.compilerArgs.add("-proc:none")
+}
+
 val tineFixtureJars = listOf("v1", "v2", "schema", "lang").map { variant ->
     val taskSuffix = variant.replaceFirstChar { it.uppercase() }
-    val javaVariant = if (variant == "lang") "v1" else variant
-    val compileFixture = tasks.register<JavaCompile>("compileTineFixture$taskSuffix") {
-        description = "Compiles the $variant variant of the Trident GameTest fixture Tine"
-        source(tineFixtureSources.resolve("$javaVariant/java"))
-        classpath = sourceSets.main.get().compileClasspath + sourceSets.main.get().output
-        destinationDirectory = layout.buildDirectory.dir("tineFixtures/classes/$variant")
-        options.release = 21
-        options.annotationProcessorPath = files()
-        options.compilerArgs.add("-proc:none")
-    }
+    val compileFixture = compileTineFixture(variant, if (variant == "lang") "v1" else variant)
     tasks.register<Jar>("tineFixtureJar$taskSuffix") {
         description = "Packs the $variant variant of the Trident GameTest fixture Tine"
         from(compileFixture.flatMap { it.destinationDirectory })
@@ -289,6 +291,31 @@ val tineFixtureJars = listOf("v1", "v2", "schema", "lang").map { variant ->
         isPreserveFileTimestamps = false
         isReproducibleFileOrder = true
     }
+}
+
+val compileTineFixtureEarly = compileTineFixture("early")
+val compileTineFixtureRefused = compileTineFixture("refused")
+
+val tineFixtureJarRefused = tasks.register<Jar>("tineFixtureJarRefused") {
+    description = "Packs the Trident GameTest fixture Tine that Trident refuses"
+    from(compileTineFixtureRefused.flatMap { it.destinationDirectory })
+    from(tineFixtureSources.resolve("refused/resources"))
+    archiveFileName = "trident-fixture-refused.jar"
+    destinationDirectory = layout.buildDirectory.dir("tineFixtures/jars")
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+}
+
+val tineEarlyFixture: Configuration = configurations.create("tineEarlyFixture") {
+    description = "The class and resource folders of the early fixture Tine, which the GameTest runs load as the dev Tine"
+    isCanBeResolved = false
+    isCanBeConsumed = true
+}
+
+val tineRefusedFixture: Configuration = configurations.create("tineRefusedFixture") {
+    description = "The jar of the refused fixture Tine, which the GameTest runs put in config/atlantis/trident"
+    isCanBeResolved = false
+    isCanBeConsumed = true
 }
 
 val commonJava: Configuration by configurations.creating {
@@ -327,5 +354,8 @@ artifacts {
             add(commonGametestResources.name, it)
         }
         add(commonGametestResources.name, tineFixtureResources) { builtBy(tineFixtureJars) }
+        add(tineEarlyFixture.name, compileTineFixtureEarly.flatMap { it.destinationDirectory }) { builtBy(compileTineFixtureEarly) }
+        add(tineEarlyFixture.name, tineFixtureSources.resolve("early/resources"))
+        add(tineRefusedFixture.name, tineFixtureJarRefused)
     }
 }

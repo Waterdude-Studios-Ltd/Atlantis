@@ -72,6 +72,28 @@ val locatorJar = tasks.register<Jar>("locatorJar") {
 
 offerJar(LOCATOR_JAR, locatorJar.name)
 
+val locatorTest: SourceSet = sourceSets.create("locatorTest") {
+    val main = sourceSets.main.get()
+    java.srcDirs(locator.java.srcDirs)
+    compileClasspath += locator.compileClasspath + main.output
+    runtimeClasspath += main.runtimeClasspath + main.output
+}
+
+configurations.named(locatorTest.implementationConfigurationName) { extendsFrom(configurations.testImplementation.get()) }
+configurations.named(locatorTest.runtimeOnlyConfigurationName) { extendsFrom(configurations.testRuntimeOnly.get()) }
+
+val locatorTestTask = tasks.register<Test>("locatorTest") {
+    description = "Runs the tests of the FML locators. They compile the locator sources again, because a dependency on locatorClasses makes a cycle with the rule in multiloader-loader that runs each ProcessResources task after every KSP task."
+    group = "verification"
+    testClassesDirs = locatorTest.output.classesDirs
+    classpath = locatorTest.runtimeClasspath
+    useJUnitPlatform()
+}
+
+tasks.named("check") {
+    dependsOn(locatorTestTask)
+}
+
 tasks.named("processResources") {
     mustRunAfter(tasks.matching { it.name == "kspLocatorKotlin" })
 }
@@ -112,6 +134,9 @@ neoForge {
         register("atlantis_test") {
             sourceSet(gametest)
         }
+        register("atlantis_locator") {
+            sourceSet(locator)
+        }
     }
 }
 
@@ -119,9 +144,21 @@ sourceSets.main {
     resources.srcDir("src/generated/resources")
 }
 
-tasks.matching { it.name == "runGameTestServer" }.configureEach {
+val tineEarlyFixture = configurations.named("tineEarlyFixture")
+val tineRefusedFixture = configurations.named("tineRefusedFixture")
+
+tasks.withType<JavaExec>().matching { it.name == "runGameTestServer" }.configureEach {
     val runDir = layout.buildDirectory.dir("run/gameTest")
+    val earlyFixture = tineEarlyFixture.get()
+    val refusedFixture = tineRefusedFixture.get()
+    dependsOn(earlyFixture, refusedFixture)
+    jvmArgumentProviders.add(CommandLineArgumentProvider {
+        listOf("-Datlantis.trident.dev=" + earlyFixture.files.joinToString(File.pathSeparator), "-Datlantis.trident.watch=false")
+    })
     doFirst {
-        runDir.get().asFile.let { dir -> listOf("config", "world", "ops.json").forEach { dir.resolve(it).deleteRecursively() } }
+        runDir.get().asFile.let { dir ->
+            listOf("config", "world", "ops.json").forEach { dir.resolve(it).deleteRecursively() }
+            refusedFixture.singleFile.let { jar -> jar.copyTo(dir.resolve("config/atlantis/trident/${jar.name}")) }
+        }
     }
 }

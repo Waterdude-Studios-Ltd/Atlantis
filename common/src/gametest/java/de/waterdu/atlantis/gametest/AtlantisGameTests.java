@@ -20,6 +20,7 @@ import de.waterdu.atlantis.gametest.network.ClientCompatibilityGameTest;
 import de.waterdu.atlantis.gametest.occasion.OccasionGameTest;
 import de.waterdu.atlantis.gametest.permission.PermissionsGameTest;
 import de.waterdu.atlantis.gametest.registry.RegistryExtGameTest;
+import de.waterdu.atlantis.gametest.trident.EarlyMixinGameTest;
 import de.waterdu.atlantis.gametest.trident.TridentGameTest;
 import de.waterdu.atlantis.gametest.ui.AtlantisUIGameTest;
 import de.waterdu.atlantis.gametest.ui.EditorGameTest;
@@ -77,6 +78,7 @@ public final class AtlantisGameTests {
             AdventureGameTest.class,
             PlayerDataGameTest.class,
             TridentGameTest.class,
+            EarlyMixinGameTest.class,
             ClientCompatibilityGameTest.class
     );
 

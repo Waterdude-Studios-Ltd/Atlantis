@@ -1910,9 +1910,23 @@ package with no Atlantis annotations, behind an interface, and enter it only aft
 Use events first. If you need a mixin:
 
 - Write it against Mojang names. There is no refmap, and Atlantis remaps the jar on Fabric production servers.
-- List the config in `mixins` in `tine.json`.
-- Do not target classes that load before NeoForge finds the Tines (while mods are constructed), or Mixin fails with
-  "loaded too early". Packet listeners, menus and entities are safe.
+- List the config in `mixins` in `tine.json`. A mixin can target nearly any class, also a class that loads before mods
+  are constructed. The classes that Trident's discovery loads itself (Trident, its logger, the bootstrapper, ClassGraph
+  and some other Atlantis classes) get no mixins.
+- A handler can run before the `@Tine.Barb`, on both loaders. It must work without the state that the Barb makes.
+- On NeoForge, the universal Atlantis jar registers the configs before the game loads. `atlantis-neoforge` cannot.
+  The universal jar leaves these configs to Trident, and Atlantis logs each one:
+  - a config whose `parent` is not an early config of the same Tine, also a config in a loop of parents
+  - a config with `injectors.injectionPoints` or `injectors.dynamicSelectors`
+  - a config with a `minVersion` above the running Mixin, or a `requiredFeatures` entry that is not active
+  - a config with a `compatibilityLevel` that Mixin does not know or cannot change to, or that the Java or the ASM of
+    the server does not support, such as `JAVA_22` on Java 21
+  - a config with a value of a JSON type that Mixin cannot read, such as `"mixins": "X"`, or with the key `logger`
+  - a config whose values the locator fails to check, such as a `minVersion` with a part above 32767
+  - a config that the locator cannot read or copy
+
+  Such a config applies only to classes that load after mods are constructed: for an earlier target, Mixin fails with
+  "loaded too early".
 - Use `@Accessor` and `@Invoker`. There are no access wideners.
 - Reflection that finds Minecraft members by name breaks on Fabric production, because only references in bytecode
   are remapped.
@@ -2132,8 +2146,7 @@ on a production server of each loader. One Atlantis jar serves both: build it in
 `♆ Loaded 1 Tine(s)` and the Barb's log line, check that the loader logs no line about the Tine file, and check that
 `/atlantis trident list` shows the Tine `from mods/<name>-<version>.tine`. Fabric's mod list in the log
 shows Atlantis once, as `atlantis`, with its classes in the nested library `de_waterdu_atlantis_atlantis-fabric`. The
-dev servers of Atlantis load Atlantis from the class path, without the FML locator of the universal jar, so there put
-the Tine in `config/atlantis/trident/`.
+dev servers of Atlantis load Atlantis from the class path, so there put the Tine in `config/atlantis/trident/`.
 
 **Clients of the other loader.** These four cases work, and stay working with any Tine that obeys
 [Clients of every loader](#clients-of-every-loader):

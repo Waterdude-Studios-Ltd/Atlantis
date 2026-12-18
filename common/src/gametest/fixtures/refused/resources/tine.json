@@ -1,0 +1,7 @@
+{
+  "id": "trident_refused",
+  "version": "1.0.0",
+  "name": "Trident Refused Mixin Fixture",
+  "atlantis": "<1.0.0",
+  "mixins": ["trident_refused.mixins.json"]
+}

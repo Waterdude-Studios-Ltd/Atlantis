@@ -109,7 +109,8 @@ public final class Trident {
     }
 
     /**
-     * Clears the loaded Tines, the class loader and the discovery result, so that discovery can run again.
+     * Clears the loaded Tines, the class loader, the discovery result and the mixin configs kept for later, so that
+     * discovery can run again.
      */
     @VisibleForTesting
     public static void resetForTesting() {
@@ -121,6 +122,8 @@ public final class Trident {
             host = null;
             annotations = List.of();
         }
+
+        TineMixins.clearDeferred();
     }
 
     /**
@@ -253,7 +256,8 @@ public final class Trident {
 
     /**
      * Finds, validates and orders the Tines, adds them to the class path and registers their mixin configs. Only the
-     * first call does this. Later calls return the first result and ignore their arguments.
+     * first call does this. Later calls return the first result and ignore their arguments. If the first call ran
+     * while Mixin selected configs, as on NeoForge, a later call adds the mixin configs that Mixin could not take then.
      *
      * @param host the host that gives the config directory, the loaded mods and the class path
      * @param annotations the annotations to look for on the Tine classes
@@ -265,7 +269,39 @@ public final class Trident {
             Trident.annotations = List.copyOf(annotations);
             discovery = Trident.find(host, annotations);
         }
+
+        TineMixins.registerDeferred();
         return discovery;
+    }
+
+    /**
+     * Logs an error that names each Tine mixin config that the discovery kept for later and that was never given to
+     * Mixin. The bootstrap calls this after its discovery.
+     */
+    public static void reportDeferredMixinConfigs() {
+        TineMixins.reportDeferred();
+    }
+
+    /**
+     * Records that the first discovery failed, so that Tines are off for this launch. Later calls of
+     * {@link #discover(TridentHost, Collection)} return no Tines and do not discover again. It drops the Tines that the
+     * failed discovery recorded and the mixin configs that it kept for later, and logs one error.
+     *
+     * @param host the host of the failed discovery
+     * @param annotations the annotations to look for on the Tine classes
+     * @param error the error of the discovery
+     */
+    public static synchronized void discoveryFailed(TridentHost host, Collection<Class<? extends Annotation>> annotations, Throwable error) {
+        synchronized (LOCK) {
+            tines.keySet().forEach(TineOwnership::unregister);
+            tines = Map.of();
+        }
+
+        Trident.host = host;
+        Trident.annotations = List.copyOf(annotations);
+        discovery = new Discovery(classLoader, Map.of());
+        TineMixins.clearDeferred();
+        TridentLogger.error("Tines are off for this launch, because the early Tine discovery failed", error);
     }
 
     /**

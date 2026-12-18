@@ -211,6 +211,8 @@ public final class Bootstrapper {
         }
 
         var discovery = Bootstrapper.discoverTines(loader);
+        Trident.reportDeferredMixinConfigs();
+
         var classLoader = discovery.classLoader();
         var scanned = new HashMap<>(loader.scanAnnotatedClasses(ANNOTATIONS));
 
@@ -268,6 +270,18 @@ public final class Bootstrapper {
      */
     public static Trident.Discovery discoverTines(TridentHost host) {
         return Trident.discover(host, ANNOTATIONS);
+    }
+
+    /**
+     * Makes a failed early discovery final for this launch: later calls of {@link #discoverTines(TridentHost)} return
+     * no Tines and do not discover again. NeoForge calls this when the discovery that Mixin's first config select
+     * starts throws.
+     *
+     * @param host the host of the failed discovery
+     * @param error the error of the discovery
+     */
+    public static void discoveryFailed(TridentHost host, Throwable error) {
+        Trident.discoveryFailed(host, ANNOTATIONS, error);
     }
 
     /**
