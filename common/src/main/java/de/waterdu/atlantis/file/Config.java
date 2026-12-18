@@ -16,9 +16,6 @@ import de.waterdu.atlantis.mod.impl.common.event.meta.ConfigEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.playerdata.UUIDNameCache;
 import de.waterdu.atlantis.util.server.ServerUtils;
-import de.waterdu.atlantis.util.text.Placeholder;
-import de.waterdu.atlantis.util.text.Text;
-import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.Util;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
@@ -26,11 +23,9 @@ import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
 import java.io.InvalidClassException;
-import java.lang.reflect.Modifier;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -73,8 +68,6 @@ public class Config<T extends Configuration> {
     private final Map<String, T> fileUsers = new ConcurrentHashMap<>();
 
     private final boolean forceLoad;
-    private final boolean lang;
-    private final Map<String, Message> langMap = new HashMap<>();
     private final boolean aon;
 
     private final LoadOrder order;
@@ -102,7 +95,6 @@ public class Config<T extends Configuration> {
      * @param clazz the configuration class
      * @param storage the storage that reads and writes the configuration
      * @param forceLoad reads player data from storage when the configs of the mod load
-     * @param lang maps the fields of the configuration to messages. See {@link #remapLang()}.
      * @param aon writes data files in the AON format instead of JSON
      * @param order the load order relative to the other configs of the mod
      */
@@ -115,7 +107,6 @@ public class Config<T extends Configuration> {
             Class<T> clazz,
             Storage storage,
             boolean forceLoad,
-            boolean lang,
             boolean aon,
             LoadOrder order
     ) {
@@ -126,7 +117,6 @@ public class Config<T extends Configuration> {
         this.cc.set(this, configuration);
         this.classes = new ClassHolder<>(clazz);
         this.forceLoad = forceLoad;
-        this.lang = lang;
         this.storage = storage;
         this.aon = aon;
         this.order = order;
@@ -1151,65 +1141,12 @@ public class Config<T extends Configuration> {
     }
 
     /**
-     * @return {@code true} if the config is an i18n file
-     */
-    public boolean isLang() {
-        return this.lang;
-    }
-
-    /**
-     * Updates the shared messages from the {@link String} and {@link Message} fields of the configuration. Only the
-     * fields that the file holds are messages: static and transient fields, which Gson does not write, are not. Does
-     * nothing if the config is not an i18n file. Logs an error for each field that fails.
-     */
-    public void remapLang() {
-        if (this.lang) {
-            for (var field : this.cc.get().getClass().getDeclaredFields()) {
-                if (Modifier.isStatic(field.getModifiers()) || Modifier.isTransient(field.getModifiers())) {
-                    continue;
-                }
-
-                try {
-                    if (field.getType() == String.class) {
-                        var value = Text.of((String) field.get(this.cc.get()));
-                        this.langMap.computeIfAbsent(field.getName().toLowerCase(), unused -> Message.of(value)).update(value);
-                    } else if (field.getType() == Message.class) {
-                        var value = (Message) field.get(this.cc.get());
-                        this.langMap.computeIfAbsent(field.getName().toLowerCase(), unused -> value).update(value);
-                    }
-                } catch (Exception e) {
-                    AtlantisLogger.error("Failed to map i18n on {}: {}", this.owner, this.classes.simpleName());
-                    AtlantisLogger.error(e.getMessage());
-                }
-            }
-        }
-    }
-
-    /**
      * Removes the UUID from the player data that waits for {@link #asyncSave()}. This does not write the data.
      *
      * @return {@code true} if the UUID was waiting
      */
     public boolean markSaved(UUID uuid) {
         return this.filesToSave.remove(uuid);
-    }
-
-    /**
-     * @param key the Java field name in the i18n class, not the name in the file. Case does not matter.
-     * @return the shared message. It changes when the file reloads. An empty message if the key is not known.
-     */
-    public Message message(String key) {
-        return this.langMap.computeIfAbsent(key.toLowerCase(), unused -> Message.empty());
-    }
-
-    /**
-     * @param key the Java field name in the i18n class, not the name in the file. Case does not matter.
-     * @param values the value of each placeholder, such as {@code %player%}, made with {@link Placeholder#with(Object)}
-     * @return the text of the message with its placeholders filled. Empty text if the key is not known.
-     * @see TextUtils#format(Text, Placeholder.Value...)
-     */
-    public Text format(String key, Placeholder.Value... values) {
-        return this.message(key).get(false, false, values);
     }
 
     /**

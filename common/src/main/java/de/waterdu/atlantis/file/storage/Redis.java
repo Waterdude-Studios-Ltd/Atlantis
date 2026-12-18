@@ -234,7 +234,6 @@ public class Redis implements Storage {
             Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "publish " + config.name(), () -> {
                 if (this.publishInOrder(UUIDUtils.ZEROED_UUID, json, stamp, ticket)) {
                     AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully published {}", config.name());
-                    config.remapLang();
                 }
 
                 result.complete(true);

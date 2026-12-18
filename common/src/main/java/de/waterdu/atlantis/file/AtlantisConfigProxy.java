@@ -9,9 +9,6 @@ import de.waterdu.atlantis.file.datatypes.PlayerData;
 import de.waterdu.atlantis.playerdata.UUIDNameCache;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
-import de.waterdu.atlantis.util.text.Placeholder;
-import de.waterdu.atlantis.util.text.Text;
-import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.Util;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
@@ -149,7 +146,6 @@ public final class AtlantisConfigProxy {
                     config.writeAfterRead();
                 }
 
-                config.remapLang();
                 return config.get();
             } catch (ExecutionException | InterruptedException e) {
                 AtlantisLogger.error("Failed immediate read of {}: {}", config.name(), e.getMessage());
@@ -259,76 +255,6 @@ public final class AtlantisConfigProxy {
          */
         public <T extends Configuration> void put(T instance) {
             this.put(instance.getClass(), instance);
-        }
-
-        /**
-         * @param key the Java field name in the i18n class, not the name in the file. Case does not matter.
-         * @return the shared message. An empty message if the config is not an i18n file.
-         */
-        public <T extends Configuration> Message message(Class<T> clazz, String key) {
-            var config = this.config(clazz);
-            if (config.isLang()) {
-                return config.message(key);
-            }
-            return Message.empty();
-        }
-
-        /**
-         * Gives a text of an i18n class with its placeholders filled:
-         *
-         * <pre>{@code
-         * // lang text: "%player% is not online!"
-         * CONFIG.format(Messages.class, "playerNotOnline", Placeholders.PLAYER.with(name));
-         * }</pre>
-         *
-         * @param key the Java field name in the i18n class, not the name in the file. Case does not matter.
-         * @param values the value of each placeholder, such as {@code %player%}, made with
-         *     {@link Placeholder#with(Object)}
-         * @return empty text if the config is not an i18n file
-         * @see TextUtils#format(Text, Placeholder.Value...)
-         */
-        public <T extends Configuration> Text format(Class<T> clazz, String key, Placeholder.Value... values) {
-            var config = this.config(clazz);
-            if (config.isLang()) {
-                return config.format(key, values);
-            }
-            return Text.empty();
-        }
-
-        /**
-         * Same as {@link #format(Class, String, Placeholder.Value...)}, with the {@code prefixPositive} message in
-         * front.
-         */
-        public <T extends Configuration> Text formatPositive(Class<T> clazz, String key, Placeholder.Value... values) {
-            var config = this.config(clazz);
-            if (config.isLang()) {
-                return config.format("prefixPositive").append(config.format(key, values));
-            }
-            return Text.empty();
-        }
-
-        /**
-         * Same as {@link #format(Class, String, Placeholder.Value...)}, with the {@code prefixNeutral} message in
-         * front.
-         */
-        public <T extends Configuration> Text formatNeutral(Class<T> clazz, String key, Placeholder.Value... values) {
-            var config = this.config(clazz);
-            if (config.isLang()) {
-                return config.format("prefixNeutral").append(config.format(key, values));
-            }
-            return Text.empty();
-        }
-
-        /**
-         * Same as {@link #format(Class, String, Placeholder.Value...)}, with the {@code prefixNegative} message in
-         * front.
-         */
-        public <T extends Configuration> Text formatNegative(Class<T> clazz, String key, Placeholder.Value... values) {
-            var config = this.config(clazz);
-            if (config.isLang()) {
-                return config.format("prefixNegative").append(config.format(key, values));
-            }
-            return Text.empty();
         }
 
         /**

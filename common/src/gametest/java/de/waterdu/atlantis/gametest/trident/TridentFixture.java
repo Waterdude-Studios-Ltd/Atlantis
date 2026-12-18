@@ -27,11 +27,13 @@ import java.util.function.Supplier;
 
 /**
  * Gives the Trident GameTests the fixture Tine and steps that wait for a {@link TineReloader} change. The build packs
- * the fixture Tine in three variants into the {@value #RESOURCE_DIRECTORY} resource directory:
+ * the fixture Tine in four variants into the {@value #RESOURCE_DIRECTORY} resource directory:
  * <ul>
- *     <li>{@code v1}: {@link #version()} returns 1.</li>
- *     <li>{@code v2}: {@link #version()} returns 2. Only a method body changes.</li>
+ *     <li>{@code v1}: {@link #version()} returns 1, and the text {@value #GREETING} is {@code Hello.}</li>
+ *     <li>{@code v2}: {@link #version()} returns 2, and the text {@value #GREETING} is {@code Hello again.} Only a
+ *     method body changes.</li>
  *     <li>{@code schema}: {@link #version()} returns 3, and the main class has a new method.</li>
+ *     <li>{@code lang}: the code of {@code v1}, and its lang file adds the text {@code farewell}.</li>
  * </ul>
  * The steps never block the server thread. They queue the change, wait in a sequence step until its future is done,
  * then check the result.
@@ -52,6 +54,11 @@ public final class TridentFixture {
      * The name of the main class of the fixture Tine.
      */
     public static final String MAIN_CLASS = "de.waterdu.tridentfixture.TridentFixtureTine";
+
+    /**
+     * The path of a text in the lang file of the fixture Tine.
+     */
+    public static final String GREETING = "greeting";
 
     /**
      * The number of listeners that the fixture Tine registers.
@@ -127,7 +134,7 @@ public final class TridentFixture {
     /**
      * Copies a variant of the fixture Tine to {@link #jar()}.
      *
-     * @param variant the variant: {@code v1}, {@code v2} or {@code schema}
+     * @param variant the variant: {@code v1}, {@code v2}, {@code schema} or {@code lang}
      */
     public void install(String variant) {
         var name = "/" + RESOURCE_DIRECTORY + "/trident-fixture-" + variant + ".jar";

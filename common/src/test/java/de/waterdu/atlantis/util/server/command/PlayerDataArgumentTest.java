@@ -61,7 +61,7 @@ class PlayerDataArgumentTest {
             assertThat(log.events(Level.ERROR)).isEmpty();
         }
 
-        assertThat(messages).containsExactly("The data of " + UNREADABLE + " cannot be read. See the log!");
+        assertThat(messages).containsExactly("[Atlantis] The data of " + UNREADABLE + " cannot be read. See the log!");
     }
 
     /**
@@ -108,7 +108,7 @@ class PlayerDataArgumentTest {
             assertThat(log.events(Level.ERROR)).hasSize(1);
         }
 
-        assertThat(messages).containsExactly("No player " + MISSING + "!", "Found", "The command failed. See the log!");
+        assertThat(messages).containsExactly("No player " + MISSING + "!", "Found", "[Atlantis] The command failed. See the log!");
     }
 
     /**

@@ -265,7 +265,6 @@ public class Flatfile implements Storage {
                 AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully saved {}", config.name());
             }
 
-            config.remapLang();
             result.complete(true);
         } catch (Exception e) {
             AtlantisLogger.error("Failed to save {}: {}", config.name(), e.getMessage());
@@ -567,7 +566,6 @@ public class Flatfile implements Storage {
                     }
 
                     AtlantisLogger.log(Settings.get().getLogLoadMessages(), "Successfully read {}", config.name());
-                    config.remapLang();
                     result.complete(written);
                 } catch (Exception e) {
                     this.failRead(config, newFile, e);

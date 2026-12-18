@@ -113,7 +113,7 @@ these first, then fix what's left by hand.
 |---|---|
 | `@AtlantisConfig(modID = ..., path = ...)` | `@FileBackedObject(mod = ..., path = ...)` |
 | `loadOrder = LoadOrder.FIRST` | `order = LoadOrder.FIRST` |
-| `lang = true` | `i18n = true` |
+| `lang = true` | a lang file (see [Lang classes to lang files](#lang-classes-to-lang-files)) |
 | `storageProviderClass` / `storageProviderMethod` | `providerClass` / `providerMethod` |
 | `forceLoad = true` | `force = true` |
 | `CONFIG.getFor(Class, key)` | `CONFIG.get(Class, key)` (a `CompletableFuture`) or `CONFIG.now(Class, key)` |
@@ -312,9 +312,9 @@ Traps (each one changes the look if you miss it):
 (color and each decoration), with realistic values and with values that hold legacy codes, as an owner's file can.
 Atlantis' `TextPinsTest` with its test helper `ShownText`, and AquaGyms' `LangLooksTest` (pins in `lang-looks.txt`,
 its helper `helper/ShownText`), do this. Convert, and run the pins: a changed pin is a changed look. Then guard the
-result: a unit test asserts `TineTesting.legacyCodes(Messages.class)` is empty for each lang and config class, and a
-scan of the string constants of the compiled classes, such as AquaGyms' `LegacyCodesTest`, finds legacy codes in
-code.
+result: a unit test asserts `TineTesting.legacyCodes(Settings.class)` is empty for each config class, the build of the
+lang file warns about each legacy code in it, and a scan of the string constants of the compiled classes, such as
+AquaGyms' `LegacyCodesTest`, finds legacy codes in code.
 - Atlantis has texts for players in its own lang file: chat prompts, confirmed buttons, page and back buttons, and
   the `help` and `about` of a `TineCommand` (see [Text](TINE_STYLE_GUIDE.md#7-text)). Drop the mod's copy of such a
   text, unless it must look like the other texts of the Tine.
@@ -326,13 +326,111 @@ code.
 - Rename the numbered arguments of the lang texts too, because Atlantis 9.4.0 fills only names: `"%1's %2 Team"`
   becomes `"%leader%'s %facility_kind% Team"`, and its call `Config.format("viewTeamTitle", name, parent.facilityName())`
   becomes
-  `Config.format("viewTeamTitle", Placeholders.LEADER.with(name), Placeholders.FACILITY_KIND.with(parent.facilityName()))`.
+  `Strings.View.TeamTitle.format(Placeholders.LEADER.with(name), Placeholders.FACILITY_KIND.with(parent.facilityName()))`
+  (see [Lang classes to lang files](#lang-classes-to-lang-files)).
   - First list the meanings: one name for each value in the whole Tine, declared once as a `Placeholder` constant.
     Reuse the names that the Tine already has.
-  - Change each text and its calls together. A text keyed by a variable, such as `venue.kind().promotedKey()`, gets
-    the same names in each text that the key can pick.
+  - Change each text and its calls together. A call whose entry is a variable, such as `venue.kind().promoted()`,
+    gets the same names in each text that it can pick.
   - The compiler finds each call: a plain value in place of a `Placeholder.Value` does not compile.
-  - Add `assertThat(TineTesting.oldPlaceholders(Messages.class)).isEmpty();` to the tests, so no `%1` or `%p` stays.
+  - The build of the lang file fails on each `%1` or `%p` that stays.
+
+### Lang classes to lang files
+
+Since Atlantis 10, the texts of a mod or a Tine are in one TOML lang file, `META-INF/atlantis/lang.toml`, and the
+build generates a class of typed entries from it (see [Lang files](TINE_STYLE_GUIDE.md#lang-files)). Lang classes and
+their string keys are removed. Convert the lang classes of each mod in these steps. In Claude Code, the
+`convert-lang-class` skill follows them.
+
+0. **Move to Atlantis 10:** set the Tine plugin to `10.0.0`, or for another mod `atlantis-common` and the
+   `de.waterdu.atlantis.lang` plugin. `generateLangClass` exists only from 10. After a new local publish of the same
+   version, build once with `--refresh-dependencies`.
+1. **Find the lang classes:** each class with `@I18nFile` or `@FileBackedObject(i18n = true)`, and the wrapper that
+   calls `CONFIG.format`, `formatPositive`, `formatNeutral` and `formatNegative`, such as AquaGyms' `helper/Config`. A
+   mod with more than one lang class gets one lang file for all of them.
+2. **Named placeholders first.** If a text has `%1` or `%p`, give it named placeholders as
+   [Text](#text-convert-text-to-minimessage) tells, before you go on.
+3. **List the texts:** every public `String` and `Message` field that is not `static`, in order, with its exact
+   default. The key is the field name in snake case: `gymDoesntExist` is `gym_doesnt_exist`. An acronym is one word:
+   `permanentNPCs` is `permanent_npcs`.
+4. **Map the prefixes:** `prefixNeutral` to `prefixes.prefix`, `prefixPositive` to `prefixes.success` and
+   `prefixNegative` to `prefixes.warning`. A missing one is the neutral prefix with `<green>` or `<red>` in place of
+   its last color. If the class has no prefix, write a neutral prefix in the shape of Atlantis' own, the name of the
+   mod in brackets and then the information color, such as `<black>[<aqua>Example<black>]<gray> `, and make the other
+   two from it by the same rule.
+5. **Group the keys:** by default, keys that share their first word go into a table of that word when it gets at
+   least two entries: `gym_doesnt_exist` becomes `doesnt_exist` in `[gym]`. Other keys stay at the top level. A key
+   that is only that word, such as `forfeit` next to `forfeit_e4_lore`, cannot be next to a table of the same name, so
+   these keys stay at the top level. Check the names against the rules of [Lang files](TINE_STYLE_GUIDE.md#lang-files).
+   Have the table of each field and its path, the prefixes included, reviewed before you write the file. The reviewer
+   can group the texts by the page, command or feature that uses them in place of the first word, and drop the words
+   that the group names from the keys: `previous_page` of the players page becomes `previous` in `[page]`.
+6. **Write `src/main/resources/META-INF/atlantis/lang.toml`** with the `[prefixes]` table and every text exactly as it
+   was, and run `./gradlew generateLangClass`. Fix what the generator reports.
+   - A Java string literal is a valid TOML basic string when it uses only the escapes `\"`, `\\`, `\n`, `\t` and
+     `\uXXXX`.
+   - A `Message` with an article or a plural is an inline table: `day = { message = "%count% day", plural = "s" }`.
+   - A Tine gets the class from the Tine plugin. Another mod applies the `de.waterdu.atlantis.lang` plugin and sets
+     `atlantisLang { modId = ... }` to the mod ID that the loader gives the mod. With another ID, the entries give
+     their defaults and Atlantis ignores `config/<id>/lang.toml`, with no error.
+7. **Check the texts:** remove the lang annotation from the old class, so that it compiles as a plain class, and move
+   its public `static` fields to another class. Add the temporary test below, with `PATHS` filled from the table of
+   step 5 and `OldMessages` replaced by the old class. It compares the default of each old field with the entry at
+   its path in the lang file. On Atlantis 10 the main code and the tests do not compile until the old calls and the
+   old test helpers are gone: do steps 8 and 9, then run the test. Keep the old class until the test passes, then
+   delete the test and the old class.
+8. **Change the call sites:** `format("key", values)` to `Strings.Group.Key.format(values)`; `neutral`, `positive`
+   and `negative` to `prefixed`, `success` and `warning`; a direct field read to `.format()`; a `Message` used with
+   its article or plural to `article()` or `plural(count)`. A key that the code picks at runtime becomes a
+   `LangEntry` that it picks. Delete the wrapper. A search for the old calls finds nothing. `CONFIG.reload()` with no
+   classes reads the lang file too. A reload with classes, such as `CONFIG.reload(Gym.class, EliteFour.class)`, does
+   not: also call `LangRegistry.reload(Strings.MOD)`, and if it gives `false`, report a failure.
+9. **Tests:** replace `TineTesting.placeholders` and `oldPlaceholders` with assertions on `LangEntry.placeholders()`,
+   or delete them. Remove the lang classes from `TineTesting.configs(...)` and `legacyCodes(...)`. A test that changed
+   a text with `TineTesting.put(langInstance)` loads the lang file and sets the text in `LangRegistry` (see
+   [Testing](TINE_STYLE_GUIDE.md#14-testing)).
+10. **Prefixes and colors:** after the test passed, choose `format`, `prefixed`, `success` or `warning` for each text
+    by the rule of [Lang files](TINE_STYLE_GUIDE.md#lang-files), and remove the color at the start of a text that its
+    prefix now gives, such as the `<red>` of an error. This changes defaults, so it comes after the test.
+11. **Docs and changelog:** update the docs and READMEs that name the lang class, its keys, `lang.json` or the removed
+    `TineTesting` methods. In the changelog, tell owners that `lang.json` is no longer read, and that they apply their
+    edits again in `lang.toml`.
+
+The test needs JUnit 5, which the Tine plugin adds, and AssertJ. Add AssertJ for the time of the test, unless the
+project has it:
+
+```kotlin
+dependencies {
+    testImplementation("org.assertj:assertj-core:3.27.3")
+}
+```
+
+`LangFile` also needs night-config at runtime. The test runtime of a Tine gets it from `atlantis-fabric`. Another mod
+adds `testRuntimeOnly("com.electronwill.night-config:toml:3.8.3")` if the test fails with a `NoClassDefFoundError` of
+`com.electronwill.nightconfig`.
+
+```java
+class LangConversionTest {
+
+    private static final Map<String, String> PATHS = Map.of("gymDoesntExist", "gym.doesnt_exist");
+
+    @Test
+    void everyOldTextIsInTheLangFile() throws Exception {
+        var entries = LangFile.parse(new String(LangConversionTest.class.getResourceAsStream("/" + LangFile.PATH).readAllBytes(), StandardCharsets.UTF_8)).entries();
+        var old = new OldMessages();
+        for (var field : OldMessages.class.getFields()) {
+            var value = field.get(old);
+            var expected = value instanceof Message message ? message : Message.of(String.valueOf(value));
+            var actual = entries.get(PATHS.get(field.getName()));
+            assertThat(actual).as(field.getName()).isNotNull();
+            assertThat(LangMerge.same(actual, expected)).as(field.getName()).isTrue();
+        }
+    }
+}
+```
+
+`LangFile` and `LangMerge` are in `de.waterdu.atlantis.lang`, and `Message` in `de.waterdu.atlantis.file`. `Map.of`
+takes at most ten pairs: for more, use `Map.ofEntries(Map.entry(...), ...)`.
 
 ### Helpers that Atlantis has
 
@@ -351,7 +449,7 @@ rows above `TextHelper.counter` need Atlantis 9.3.3 or later, the others 9.4.0.
 | `RandomHelper.nextInt(bound)` | `RandomUtils.getRandom().nextInt(bound)` |
 | `ReflectionHelper.field(type, name)` | `ReflectionUtils.declaredField(type, name)` |
 | `field.get(target)`, `field.set(target, value)` in a `@SneakyThrows` method | `ReflectionUtils.read(field, target)`, `write(field, target, value)` |
-| `TextHelper.counter(n)` | `TextUtils.ordinal(n)`, or `TextUtils.ordinalSuffix(n)` as a lang key |
+| `TextHelper.counter(n)` | `TextUtils.ordinal(n)`, or pick a lang entry by `TextUtils.ordinalSuffix(n)` |
 | `TimeHelper.millisecondsToHoursAndMinutes(millis)` | `TimeUtils.formatDuration(millis, (unit, value) -> ...)` |
 | `Logger`, which wrote a CSV line | `CsvLog.of(path, header...)` and `append(values...)` |
 | `CommandExecutor`, which put the name of the player in place of `@p` | `Command.of(text).prepareContext().player(name)` (`de.waterdu.atlantis.util.server.Command`), which fills `%player%` |
@@ -449,11 +547,22 @@ A Tine that was built against Atlantis 9.3 needs these changes for 9.4. The full
 | `ArgumentCommand` | `TineCommand` (see [Commands](#commands-atlantiscommand-to-a-tinecommand-tree)) |
 | `AtlantisUI.FUTURE_OPEN`, `Page.CLOSURE_PAGE` | `AtlantisUI.waitingPage`, `dropWaiting`, `isOpenOrWaiting`; `AtlantisUI.close(player)` |
 | `Text.builder()` | `Tags` and string concatenation, such as `Text.of(Tags.RED + "Closed")`; `Tags.hex(rgb)` for a hex color |
-| `Atlantis.ERROR_MESSAGE`, `AtlantisCommand.PREFIX`, `BLUE`, `GRADIENT`, `MESSAGE_A`, `MESSAGE_B`, `MODLIST`, `UPDATE` | the texts of the Tine; Atlantis keeps its own in `config/atlantis/lang.json` (`Atlantis.messages()`) |
+| `Atlantis.ERROR_MESSAGE`, `AtlantisCommand.PREFIX`, `BLUE`, `GRADIENT`, `MESSAGE_A`, `MESSAGE_B`, `MODLIST`, `UPDATE` | the texts of the Tine; Atlantis keeps its own in its lang file (`de.waterdu.atlantis.Strings` since 10) |
 | `CONFIG.get(Player.class, uuid)` gives `null` when the file is broken | it completes with a `ReadFailureException`; make no new data then |
 | `Settings.isUseErrorBin()`, `setUseErrorBin(...)` | removed: stale copies always go to `config/atlantis/bin/`, and a broken file is never moved |
 | a value whose tag or code colors the text after it | a value keeps its look to itself: put that color in the lang text |
 | defaults with `&` codes | defaults with tags (see [Text](#text-convert-text-to-minimessage)) |
+
+### Atlantis 9.4 to 10
+
+A Tine that was built against Atlantis 9.4 needs these changes for 10. The full list is under "Breaking changes" in
+`changelogs/10.0.0.md`.
+
+| Atlantis 9.4 | Atlantis 10 |
+|---|---|
+| a lang class (`@I18nFile`, `@FileBackedObject(i18n = true)`) and `CONFIG.format`, `formatPositive`, `formatNeutral`, `formatNegative` | a lang file and its generated class (see [Lang classes to lang files](#lang-classes-to-lang-files)) |
+| `Atlantis.messages()`, the class `de.waterdu.atlantis.Messages` | `de.waterdu.atlantis.Strings`, such as `Strings.Command.NotAPlayer` |
+| `TineTesting.placeholders(langClass)`, `oldPlaceholders(langClass)` | `LangEntry.placeholders()`; the build refuses `%1` and `%p` |
 
 ## 5. Forge events to Atlantis events
 
@@ -631,8 +740,9 @@ Rename each field, local variable, parameter and method that has an acronym in u
 
 - Make a list of the old and new names, and replace them at word boundaries. Then compile.
 - Before you replace a name, search for it in strings. Old text with legacy codes, such as AquaGyms' old
-  `"&eNPC Battle"` (now `"<yellow>NPC Battle"`), contains `eNPC`, and a lang key such as `"permanentNPCs"` must change
-  together with its field.
+  `"&eNPC Battle"` (now `"<yellow>NPC Battle"`), contains `eNPC`. Rename a field of an old lang class before you
+  convert it to a lang file (see [Lang classes to lang files](#lang-classes-to-lang-files)): its key comes from the
+  field name.
 - Do not change methods of Atlantis, Minecraft or the Pokémon mod (`getUUID`, `trainerAIs`), or NBT keys.
 - Each renamed field of a config or data class has a new key in the file (see
   [How Gson reads and writes data](TINE_STYLE_GUIDE.md#how-gson-reads-and-writes-data)).
@@ -650,7 +760,6 @@ accessors that were missing. Change these by hand:
   superclass. Move the editors to the editor kit (see [Editors](#editors-field-pages-to-the-editor-kit)): its bindings
   find private fields and the fields of superclasses (see
   [Fields that editors set by name](TINE_STYLE_GUIDE.md#fields-that-editors-set-by-name)).
-- Keep the fields of lang classes public.
 
 ### `final` fields
 
@@ -863,8 +972,8 @@ This method held up:
    notes that started a step go stale while the code changes.
 3. **Verify a finding before you fix it.** Trace the path in the code. Line numbers drift, so search by name. If the
    finding is wrong, or an earlier commit already fixed it, change nothing, and write `skipped` with the reason.
-4. **Check each name that a string binds.** The compiler does not see editor bindings (`field("turnSeconds")`), lang
-   keys, `providerMethod` names, NBT keys or permission nodes. After a rename, search the strings for the old name.
+4. **Check each name that a string binds.** The compiler does not see editor bindings (`field("turnSeconds")`),
+   `providerMethod` names, NBT keys or permission nodes. After a rename, search the strings for the old name.
    A unit test that builds each editor page finds a wrong field name (see
    [Editors](#editors-field-pages-to-the-editor-kit)).
 5. **Write down what is not verified.** Without a server, a change to a page, a battle or a file format is only read
@@ -983,8 +1092,11 @@ Atlantis 9.4.0 came from the review and rework of the port: `TineCommand`, `Chat
 - [ ] No `Button.of` or `onButtonClick` override is left.
 - [ ] The admin editor uses the editor kit; no page that edits one field is left.
 - [ ] No `ChatFormatting` or `TextFormatting` is left; the mod's copies of Atlantis helpers are deleted.
-- [ ] Text is converted to MiniMessage: no legacy code in code or defaults, the look pinned before and after, and
-  `TineTesting.legacyCodes(...)` empty for each lang and config class ([§4](#text-convert-text-to-minimessage)).
+- [ ] Text is converted to MiniMessage: no legacy code in code or defaults, the look pinned before and after,
+  `TineTesting.legacyCodes(...)` empty for each config class, and no legacy code warning from the build of the lang
+  file ([§4](#text-convert-text-to-minimessage)).
+- [ ] The lang classes are one lang file, the temporary test of the conversion passed and is deleted, and no old lang
+  call is left ([§4](#lang-classes-to-lang-files)).
 - [ ] The first page of the editor has its gate, and code that changes data later calls `allowsChange(player)`
   ([§4](#editors-field-pages-to-the-editor-kit)).
 - [ ] Item NBT replaced with data components.

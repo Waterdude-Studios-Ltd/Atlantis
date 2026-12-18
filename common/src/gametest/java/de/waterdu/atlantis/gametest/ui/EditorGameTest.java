@@ -537,7 +537,7 @@ public final class EditorGameTest {
      */
     private static void assertRefusal(GameTestHelper helper, ServerPlayer player) {
         helper.assertTrue(GameTestConnections.sent(player).stream()
-                .anyMatch(packet -> packet instanceof ClientboundSystemChatPacket chat && chat.content().getString().equals("You do not have permission to change this!")), "no refusal message");
+                .anyMatch(packet -> packet instanceof ClientboundSystemChatPacket chat && chat.content().getString().equals("[Atlantis] You do not have permission to change this!")), "no refusal message");
     }
 
     /**

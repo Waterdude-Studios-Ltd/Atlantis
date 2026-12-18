@@ -10,7 +10,6 @@ import de.waterdu.atlantis.file.auto.BasicConfiguration;
 import de.waterdu.atlantis.file.auto.BasicData;
 import de.waterdu.atlantis.file.auto.FileBackedObject;
 import de.waterdu.atlantis.file.auto.FileProperties;
-import de.waterdu.atlantis.file.auto.I18nFile;
 import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.file.datatypes.PlayerData;
 import de.waterdu.atlantis.mod.ModExtension;
@@ -29,7 +28,6 @@ import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.ui.editor.SettingsPage;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
-import de.waterdu.atlantis.util.text.Placeholder;
 import net.minecraft.SharedConstants;
 import net.minecraft.server.Bootstrap;
 import org.jspecify.annotations.Nullable;
@@ -48,7 +46,6 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.regex.Pattern;
 
 /**
  * Lets the unit tests of a Tine build its pages and run its code without a server. Call {@link #bootstrap()} first, for
@@ -100,7 +97,6 @@ public final class TineTesting {
 
     private static final String POKEMON_ID = "atlantis_test_pokemon";
     private static final String LEGACY_CODES = "0123456789abcdefklmnorABCDEFKLMNOR";
-    private static final Pattern OLD_PLACEHOLDER = Pattern.compile("%[a-z][a-z0-9_]*%|%(\\d+|[A-Za-z](?![A-Za-z0-9_]))");
     private static final Map<UUID, TestPlayer> PLAYERS = new ConcurrentHashMap<>();
     private static final TestPokemon POKEMON = new TestPokemon();
     private static final Map<String, InMemoryConfigs.State> STATES = new LinkedHashMap<>();
@@ -326,9 +322,8 @@ public final class TineTesting {
     /**
      * Registers config classes of a Tine in memory, each with a new instance from its public constructor without
      * parameters, and makes the configs of their mods ready. Then the accessors of the Tine work as on a server:
-     * {@code CONFIG.get(Settings.class)} gives the instance, {@code CONFIG.format(Messages.class, key)} gives the
-     * text of the i18n class (Atlantis maps its fields to messages, as at server start), and
-     * {@code CONFIG.all(Gym.class)}, {@code CONFIG.loadedData(Player.class, uuid)} give the instances that the test
+     * {@code CONFIG.get(Settings.class)} gives the instance, and {@code CONFIG.all(Gym.class)},
+     * {@code CONFIG.loadedData(Player.class, uuid)} give the instances that the test
      * puts with {@link #put(Configuration)} and {@link #playerData(PlayerReference, PlayerData)}. No file is read or
      * written: the configs keep everything in memory, and a save does nothing. The storage of the annotation, and a
      * storage provider, are not used. A class that this method registered before gets a new instance and no data.
@@ -336,7 +331,7 @@ public final class TineTesting {
      * <pre>{@code
      * @BeforeEach
      * void configs() {
-     *     TineTesting.configs(Settings.class, Menus.class, Messages.class, Gym.class, Player.class);
+     *     TineTesting.configs(Settings.class, Menus.class, Gym.class, Player.class);
      * }
      *
      * @AfterEach
@@ -345,8 +340,8 @@ public final class TineTesting {
      * }
      * }</pre>
      *
-     * @param classes the config classes, each with {@code @FileBackedObject}, {@code @BasicConfiguration},
-     *     {@code @BasicData} or {@code @I18nFile}
+     * @param classes the config classes, each with {@code @FileBackedObject}, {@code @BasicConfiguration} or
+     *     {@code @BasicData}
      * @throws IllegalArgumentException if a class has no config annotation or no public constructor without parameters
      */
     @SafeVarargs
@@ -367,15 +362,12 @@ public final class TineTesting {
     /**
      * Puts an instance in the config of its class, which {@link #configs(Class[])} registered. An instance of
      * {@code Data}, such as a gym, is added to the instances of the config, and replaces an instance with the same
-     * UUID. Any other instance, such as settings or an i18n class, replaces the configuration, and the messages of an
-     * i18n class follow it.
+     * UUID. Any other instance, such as settings, replaces the configuration.
      *
      * <pre>{@code
      * var gym = TineTesting.put(new Gym());
-     * TineTesting.put(new Messages()).gymsTitle = "<blue>Gyms";
+     * TineTesting.put(new Settings()).maxGyms = 3;
      * }</pre>
-     *
-     * Change the fields of an i18n instance before the put, or put it again after a change.
      *
      * @param instance the instance
      * @param <T> the configuration type
@@ -393,7 +385,6 @@ public final class TineTesting {
         }
 
         config.container().set(config, instance);
-        config.remapLang();
         return instance;
     }
 
@@ -465,75 +456,23 @@ public final class TineTesting {
     }
 
     /**
-     * Lists the placeholders of each text of an i18n class, such as {@code %player%}: the {@link String} and
-     * {@link Message} fields of a new instance, which Atlantis maps to messages. The text of a message includes its
-     * article and its plural. A test can check that each text has the names that its calls fill:
-     *
-     * <pre>{@code
-     * assertThat(TineTesting.placeholders(Messages.class).get("viewTeamTitle")).containsExactly("player", "venue");
-     * }</pre>
-     *
-     * @param langClass the i18n class, with a public constructor without parameters
-     * @return the names of the placeholders of each text, without the {@code %} characters, in the order of the text,
-     *     by field name. A text without placeholders has an empty set.
-     * @throws IllegalArgumentException if the class has no public constructor without parameters
-     */
-    public static Map<String, Set<String>> placeholders(Class<? extends Configuration> langClass) {
-        var placeholders = new LinkedHashMap<String, Set<String>>();
-        TineTesting.langTexts(langClass).forEach((field, text) -> placeholders.put(field, Placeholder.names(text)));
-        return placeholders;
-    }
-
-    /**
-     * Finds the placeholders of the old style in the texts of an i18n class: numbered ones such as {@code %1}, and a
-     * single letter after one {@code %}, such as {@code %p}. Placeholders have names now, such as {@code %player%}, and
-     * an old placeholder is not filled. A placeholder with a name of one letter between two {@code %} characters, such
-     * as {@code %x%}, is not old. A Tine test checks that there are none:
-     *
-     * <pre>{@code
-     * assertThat(TineTesting.oldPlaceholders(Messages.class)).isEmpty();
-     * }</pre>
-     *
-     * @param langClass the i18n class, with a public constructor without parameters
-     * @return the old placeholders of each text that has one, in the order of the text, by field name
-     * @throws IllegalArgumentException if the class has no public constructor without parameters
-     */
-    public static Map<String, List<String>> oldPlaceholders(Class<? extends Configuration> langClass) {
-        var old = new LinkedHashMap<String, List<String>>();
-        TineTesting.langTexts(langClass).forEach((field, text) -> {
-            var found = new ArrayList<String>();
-            var matcher = OLD_PLACEHOLDER.matcher(text);
-            while (matcher.find()) {
-                if (matcher.group(1) != null) {
-                    found.add(matcher.group());
-                }
-            }
-
-            if (!found.isEmpty()) {
-                old.put(field, found);
-            }
-        });
-        return old;
-    }
-
-    /**
-     * Finds the legacy codes in the defaults of a lang or config class, such as {@code &c}, {@code §l} or
+     * Finds the legacy codes in the defaults of a config class, such as {@code &c}, {@code §l} or
      * {@code &#FF0000}. Defaults are written with MiniMessage tags ({@code "<red>No spaces!"}), never with legacy
      * codes; an owner may still write codes in the file. {@code &&} is an escaped {@code &}, not a code. A Tine test
      * checks that there are none:
      *
      * <pre>{@code
-     * assertThat(TineTesting.legacyCodes(Messages.class)).isEmpty();
+     * assertThat(TineTesting.legacyCodes(Menus.class)).isEmpty();
      * }</pre>
      *
-     * @param clazz the lang or config class, with a public constructor without parameters. Its {@link String} and
+     * @param clazz the config class, with a public constructor without parameters. Its {@link String} and
      *     {@link Message} fields that are not static or transient are read.
      * @return the legacy codes of each text that has one, in the order of the text, by field name
      * @throws IllegalArgumentException if the class has no public constructor without parameters
      */
     public static Map<String, List<String>> legacyCodes(Class<? extends Configuration> clazz) {
         var found = new LinkedHashMap<String, List<String>>();
-        TineTesting.langTexts(clazz).forEach((field, text) -> {
+        TineTesting.texts(clazz).forEach((field, text) -> {
             var codes = TineTesting.legacyCodes(text);
             if (!codes.isEmpty()) {
                 found.put(field, codes);
@@ -578,23 +517,23 @@ public final class TineTesting {
     }
 
     /**
-     * Gets the texts of a new instance of an i18n class: its {@link String} and {@link Message} fields that are not
-     * static or transient, as Atlantis maps them.
+     * Gets the texts of a new instance of a config class: its {@link String} and {@link Message} fields that are not
+     * static or transient.
      *
-     * @param langClass the i18n class
+     * @param clazz the config class
      * @return the text of each field, by field name, in the order of the fields
      * @throws IllegalArgumentException if the class has no public constructor without parameters
      */
-    private static Map<String, String> langTexts(Class<? extends Configuration> langClass) {
+    private static Map<String, String> texts(Class<? extends Configuration> clazz) {
         Configuration instance;
         try {
-            instance = langClass.getConstructor().newInstance();
+            instance = clazz.getConstructor().newInstance();
         } catch (ReflectiveOperationException e) {
-            throw new IllegalArgumentException(langClass.getName() + " needs a public constructor without parameters", e);
+            throw new IllegalArgumentException(clazz.getName() + " needs a public constructor without parameters", e);
         }
 
         var texts = new LinkedHashMap<String, String>();
-        for (var field : langClass.getDeclaredFields()) {
+        for (var field : clazz.getDeclaredFields()) {
             if (Modifier.isStatic(field.getModifiers()) || Modifier.isTransient(field.getModifiers()) || (field.getType() != String.class && field.getType() != Message.class) || !field.trySetAccessible()) {
                 continue;
             }
@@ -607,7 +546,7 @@ public final class TineTesting {
                     texts.put(field.getName(), message.get(true, true).get());
                 }
             } catch (IllegalAccessException e) {
-                throw new IllegalStateException("Could not read " + langClass.getName() + "." + field.getName(), e);
+                throw new IllegalStateException("Could not read " + clazz.getName() + "." + field.getName(), e);
             }
         }
 
@@ -684,11 +623,11 @@ public final class TineTesting {
      */
     private static void atlantisData() {
         if (AtlantisConfig.findOwnerMod(UUIDNameCache.class) == null) {
-            InMemoryConfigs.register(Atlantis.ID, "uuids.json", UUIDNameCache.class, new UUIDNameCache(), false);
+            InMemoryConfigs.register(Atlantis.ID, "uuids.json", UUIDNameCache.class, new UUIDNameCache());
         }
 
         if (AtlantisConfig.findOwnerMod(AtlantisPlayer.class) == null) {
-            InMemoryConfigs.register(Atlantis.ID, TineTesting.properties(AtlantisPlayer.class).path(), AtlantisPlayer.class, new AtlantisPlayer(), false);
+            InMemoryConfigs.register(Atlantis.ID, TineTesting.properties(AtlantisPlayer.class).path(), AtlantisPlayer.class, new AtlantisPlayer());
         }
     }
 
@@ -715,11 +654,6 @@ public final class TineTesting {
             return new FileProperties(data, clazz);
         }
 
-        var i18n = clazz.getAnnotation(I18nFile.class);
-        if (i18n != null) {
-            return new FileProperties(i18n);
-        }
-
         throw new IllegalArgumentException(clazz.getName() + " has no config annotation");
     }
 
@@ -739,7 +673,7 @@ public final class TineTesting {
             throw new IllegalArgumentException(clazz.getName() + " needs a public constructor without parameters", e);
         }
 
-        InMemoryConfigs.register(properties.mod(), properties.path(), clazz, instance, properties.i18n());
+        InMemoryConfigs.register(properties.mod(), properties.path(), clazz, instance);
     }
 
     /**

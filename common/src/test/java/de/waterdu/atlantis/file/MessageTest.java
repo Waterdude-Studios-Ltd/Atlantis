@@ -66,6 +66,18 @@ class MessageTest {
     }
 
     /**
+     * Checks that the accessors give the text, the article and the plural without placeholders filled.
+     */
+    @Test
+    void accessorsGiveTheRawParts() {
+        var message = Message.of("%count% day").withArticle("a ").withPlural("s");
+
+        assertThat(message.text()).isEqualTo("%count% day");
+        assertThat(message.article()).isEqualTo("a ");
+        assertThat(message.plural()).isEqualTo("s");
+    }
+
+    /**
      * Checks that an update from text replaces the text and removes the article and plural.
      */
     @Test

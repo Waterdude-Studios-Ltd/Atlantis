@@ -92,7 +92,7 @@ class TineCommandTest {
         assertThat(dispatcher.execute(command.name() + " info", admin)).isEqualTo(1);
         assertThat(dispatcher.execute(command.name() + " self", admin)).isZero();
 
-        assertThat(messages).containsExactly("Closed", "Info", "Only players can use this command!");
+        assertThat(messages).containsExactly("Closed", "Info", "[Atlantis] Only players can use this command!");
         assertThatThrownBy(() -> dispatcher.execute(command.name() + " open", TineCommandTest.source(0, messages))).isInstanceOf(CommandSyntaxException.class);
     }
 

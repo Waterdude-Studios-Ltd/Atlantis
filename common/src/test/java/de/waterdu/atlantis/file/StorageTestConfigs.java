@@ -43,7 +43,7 @@ public final class StorageTestConfigs {
      * @return the registered config
      */
     public static Config<SampleAon> aon(Storage storage) {
-        return ConfigTestSupport.register(SampleAon.class, "commented.aon", storage, false, true);
+        return ConfigTestSupport.register(SampleAon.class, "commented.aon", storage, true);
     }
 
     /**
@@ -63,14 +63,14 @@ public final class StorageTestConfigs {
      * @return the registered config
      */
     public static Config<SampleData> aonData(Storage storage) {
-        return ConfigTestSupport.register(SampleData.class, storage, false, true);
+        return ConfigTestSupport.register(SampleData.class, storage, true);
     }
 
     /**
      * Registers any configuration class under the test mod, at the given path.
      */
     public static <T extends Configuration> Config<T> register(Class<T> clazz, String path, Storage storage) {
-        return ConfigTestSupport.register(clazz, path, storage, false, false);
+        return ConfigTestSupport.register(clazz, path, storage, false);
     }
 
     /**
@@ -97,7 +97,7 @@ public final class StorageTestConfigs {
      * @return the registered config
      */
     public static <T extends Configuration> Config<T> registerAon(Class<T> clazz, String path, Storage storage) {
-        return ConfigTestSupport.register(clazz, path, storage, false, true);
+        return ConfigTestSupport.register(clazz, path, storage, true);
     }
 
     /**

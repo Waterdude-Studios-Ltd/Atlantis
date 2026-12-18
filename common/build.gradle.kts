@@ -1,3 +1,5 @@
+import de.waterdu.atlantis.tine.gradle.lang.registerLangClass
+
 repositories {
     maven("https://libraries.minecraft.net")
     maven("https://plugins.gradle.org/m2/")
@@ -102,6 +104,8 @@ dependencies {
         compileOnly("com.mysql:mysql-connector-j:${property("mysql_version")}")
         compileOnly("io.lettuce:lettuce-core:6.2.3.RELEASE")
         compileOnly("com.github.ben-manes.caffeine:caffeine:3.2.4")
+        compileOnly("com.electronwill.night-config:core:3.8.3")
+        compileOnly("com.electronwill.night-config:toml:3.8.3")
         compileOnly("io.github.classgraph:classgraph:4.8.197")
         compileOnly("org.apache.maven:maven-artifact:3.8.5")
         compileOnly("org.ow2.asm:asm-tree:9.6")
@@ -118,6 +122,8 @@ dependencies {
             "com.mysql:mysql-connector-j:${property("mysql_version")}",
             "io.lettuce:lettuce-core:6.2.3.RELEASE",
             "com.github.ben-manes.caffeine:caffeine:3.2.4",
+            "com.electronwill.night-config:core:3.8.3",
+            "com.electronwill.night-config:toml:3.8.3",
             "io.github.classgraph:classgraph:4.8.197",
             "org.apache.maven:maven-artifact:3.8.5",
         ).forEach { testImplementation(it) }
@@ -250,6 +256,8 @@ sourceSets.main {
     java.srcDir(generateBuildInfo)
 }
 
+val generateLangClass = registerLangClass(provider { "atlantis" }, provider { "de.waterdu.atlantis" }, provider { "Strings" })
+
 publishAtlantis("atlantis-common", sources = "remapSourcesJar", api = adventureLibraries)
 
 val gametest: SourceSet = sourceSets.create("gametest") {
@@ -260,11 +268,12 @@ val gametest: SourceSet = sourceSets.create("gametest") {
 
 val tineFixtureSources = rootProject.file("common/src/gametest/fixtures")
 val tineFixtureResources = layout.buildDirectory.dir("generated/tineFixtures")
-val tineFixtureJars = listOf("v1", "v2", "schema").map { variant ->
+val tineFixtureJars = listOf("v1", "v2", "schema", "lang").map { variant ->
     val taskSuffix = variant.replaceFirstChar { it.uppercase() }
+    val javaVariant = if (variant == "lang") "v1" else variant
     val compileFixture = tasks.register<JavaCompile>("compileTineFixture$taskSuffix") {
         description = "Compiles the $variant variant of the Trident GameTest fixture Tine"
-        source(tineFixtureSources.resolve("$variant/java"))
+        source(tineFixtureSources.resolve("$javaVariant/java"))
         classpath = sourceSets.main.get().compileClasspath + sourceSets.main.get().output
         destinationDirectory = layout.buildDirectory.dir("tineFixtures/classes/$variant")
         options.release = 21
@@ -306,7 +315,7 @@ artifacts {
     afterEvaluate {
         val mainSourceSet = sourceSets.main.get()
         mainSourceSet.java.sourceDirectories.files.forEach {
-            add(commonJava.name, it) { builtBy(generateBuildInfo) }
+            add(commonJava.name, it) { builtBy(generateBuildInfo, generateLangClass) }
         }
         mainSourceSet.resources.sourceDirectories.files.forEach {
             add(commonResources.name, it)

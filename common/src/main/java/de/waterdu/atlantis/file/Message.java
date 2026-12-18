@@ -15,7 +15,8 @@ import de.waterdu.atlantis.util.text.TextUtils;
 import java.lang.reflect.Type;
 
 /**
- * Holds a text with an optional article and plural. The i18n files of a {@link Config} map to messages.
+ * Holds a text with an optional article and plural. Each {@link de.waterdu.atlantis.lang.LangEntry} serves a message,
+ * and a configuration can hold one.
  */
 public class Message {
 
@@ -103,6 +104,33 @@ public class Message {
         this.article = message.article;
         this.plural = message.plural;
         return this;
+    }
+
+    /**
+     * Gets the text of this message, with its placeholders not filled.
+     *
+     * @return the raw text
+     */
+    public String text() {
+        return this.message.get();
+    }
+
+    /**
+     * Gets the article of this message, with its placeholders not filled.
+     *
+     * @return the raw article, or an empty string if the message has no article
+     */
+    public String article() {
+        return this.article;
+    }
+
+    /**
+     * Gets the plural of this message, with its placeholders not filled.
+     *
+     * @return the raw plural, or an empty string if the message has no plural
+     */
+    public String plural() {
+        return this.plural;
     }
 
     /**

@@ -16,8 +16,8 @@ import java.util.concurrent.CompletableFuture;
 /**
  * Registers configs whose instances stay in memory, for {@code de.waterdu.atlantis.testing.TineTesting}. A config of
  * this class has {@link Volatile} storage: it reads and writes no file, and it has the instances that a test puts.
- * Each method uses the same steps as the registration at server start: {@link AtlantisConfig#register},
- * {@link Config#remapLang()} and {@link AtlantisConfig#postRegistration(String)}. {@link #snapshot(String)} and
+ * Each method uses the same steps as the registration at server start: {@link AtlantisConfig#register} and
+ * {@link AtlantisConfig#postRegistration(String)}. {@link #snapshot(String)} and
  * {@link #restore(State)} give a mod back the configs and the loads that it had before a test, and
  * {@link #beginLoad(String, CompletableFuture)} starts a load that the test ends. Each method throws while a server
  * runs, so that no server config changes to memory only.
@@ -39,20 +39,17 @@ public final class InMemoryConfigs {
      * @param path the path from the annotation of the class. No file is read or written there.
      * @param clazz the configuration class
      * @param configuration the configuration, such as a new default instance
-     * @param lang maps the fields of the configuration to the messages of the mod, as an i18n file does
      * @param <T> the configuration type
      * @return the registered config
      * @throws IllegalStateException if a server runs, or if the config fails to register
      */
-    public static <T extends Configuration> Config<T> register(String mod, String path, Class<T> clazz, T configuration, boolean lang) {
+    public static <T extends Configuration> Config<T> register(String mod, String path, Class<T> clazz, T configuration) {
         InMemoryConfigs.checkNoServer();
-        AtlantisConfig.register(mod, path, clazz, configuration, new Volatile(), false, lang, false, LoadOrder.NORMAL);
+        AtlantisConfig.register(mod, path, clazz, configuration, new Volatile(), false, false, LoadOrder.NORMAL);
         var config = AtlantisConfig.of(mod).configs.get(clazz.getCanonicalName());
         if (config == null || config.get() != configuration) {
             throw new IllegalStateException("The config " + clazz.getName() + " of " + mod + " failed to register. The log gives the cause.");
         }
-
-        config.remapLang();
 
         @SuppressWarnings("unchecked")
         var result = (Config<T>) config;

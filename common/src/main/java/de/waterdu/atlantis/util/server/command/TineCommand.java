@@ -7,9 +7,9 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
-import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.Placeholders;
+import de.waterdu.atlantis.Strings;
 import de.waterdu.atlantis.file.AtlantisConfig;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
@@ -49,7 +49,7 @@ import java.util.function.Predicate;
  * public final class GymsCommand extends TineCommand {
  *
  *     private static final CommandArgument<Gym> GYM = CommandArgument.named("gym", Gyms::all, Gym::name,
- *             input -> Messages.negative("gymDoesntExist", input));
+ *             input -> Strings.Gym.DoesntExist.warning(Placeholders.GYM.with(input)));
  *
  *     public String name() {
  *         return AquaGyms.CONFIG.orElse(Settings.class, new Settings()).command();
@@ -62,7 +62,7 @@ import java.util.function.Predicate;
  *                 .then(GYM.node().executes(this.run(context -> {
  *                     var gym = GYM.get(context);
  *                     gym.open();
- *                     this.reply(context, Messages.positive("gymOpened", gym.name()));
+ *                     this.reply(context, Strings.Gym.Opened.success(Placeholders.GYM.with(gym.name())));
  *                 }))));
  *     }
  * }
@@ -293,8 +293,8 @@ public abstract class TineCommand {
     }
 
     /**
-     * Makes the {@code reload} sub-command. It runs {@link #reload()}, which reads every config of the mod again, then
-     * sends {@link #reloadedMessage(boolean, Map)}.
+     * Makes the {@code reload} sub-command. It runs {@link #reload()}, which reads the lang file and every config of the
+     * mod again, then sends {@link #reloadedMessage(boolean, Map)}.
      *
      * @param node the permission node of the sub-command
      * @param fallback the default of the node
@@ -311,7 +311,9 @@ public abstract class TineCommand {
      * hold old data before the read, or to check the data after it.
      *
      * @return a future of {@code true} if the reload was successful. The default is
-     *     {@link AtlantisConfig#reload(String, java.util.Collection)} of every config of the mod.
+     *     {@link AtlantisConfig#reload(String, java.util.Collection)} of every config of the mod, which also reads the
+     *     lang file of the mod. An override that reloads named classes must also call
+     *     {@link de.waterdu.atlantis.lang.LangRegistry#reload(String)} and use its result.
      */
     protected CompletableFuture<Boolean> reload() {
         return AtlantisConfig.reload(this.modId(), List.of());
@@ -358,17 +360,16 @@ public abstract class TineCommand {
      * Gives the reply of the {@code about} sub-command. Override it to add lines, such as a link, or to give lang
      * messages of the Tine.
      *
-     * @return the messages, one for each line. The defaults are the texts {@code aboutVersion} and
-     *     {@code aboutAuthors} of the lang file of Atlantis.
+     * @return the messages, one for each line. The defaults are the texts {@code command.about_version}
+     *     and {@code command.about_authors} of the lang file of Atlantis.
      */
     protected List<Object> aboutMessages() {
-        var lang = Atlantis.messages();
         var info = this.modInfo();
-        var version = info == null ? lang.unknownVersion : TextUtils.escape(info.version());
+        var version = info == null ? Strings.Format.UnknownVersion.format().get() : TextUtils.escape(info.version());
         var messages = new ArrayList<Object>();
-        messages.add(TextUtils.format(lang.aboutVersion, Placeholders.MOD.with(TextUtils.escape(this.displayName())), Placeholders.VERSION.with(version)));
+        messages.add(Strings.Command.AboutVersion.format(Placeholders.MOD.with(TextUtils.escape(this.displayName())), Placeholders.VERSION.with(version)));
         if (info != null && !info.authors().isEmpty()) {
-            messages.add(TextUtils.format(lang.aboutAuthors, Placeholders.AUTHORS.with(TextUtils.escape(String.join(", ", info.authors())))));
+            messages.add(Strings.Command.AboutAuthors.format(Placeholders.AUTHORS.with(TextUtils.escape(String.join(", ", info.authors())))));
         }
 
         return messages;
@@ -416,11 +417,11 @@ public abstract class TineCommand {
      * Gives the first line of the {@code help} sub-command. Override it to give a lang message of the Tine.
      *
      * @param label the name of the command that the sender typed, escaped with {@link TextUtils#escape(String)}
-     * @return the message. The default is the text {@code helpHeader} of the lang file of Atlantis, such as
+     * @return the message. The default is the text {@code command.help_header} of the lang file of Atlantis, such as
      *     {@code Commands of /<label>:}.
      */
     protected Object helpHeader(String label) {
-        return TextUtils.format(Atlantis.messages().helpHeader, Placeholders.COMMAND.with("/" + label));
+        return Strings.Command.HelpHeader.format(Placeholders.COMMAND.with("/" + label));
     }
 
     /**
@@ -430,16 +431,15 @@ public abstract class TineCommand {
      * @param label the name of the command that the sender typed, escaped with {@link TextUtils#escape(String)}
      * @param usage the sub-command with its arguments, such as {@code leader add <gym> <player>}, escaped
      * @param description the description from {@link #helpDescription(String)}, or {@code null} if it has none
-     * @return the message. The default is the text {@code helpLine} of the lang file of Atlantis, such as
-     *     {@code /<label> <usage>}, or {@code helpLineWithDescription} when there is a description.
+     * @return the message. The default is the text {@code command.help_line} of the lang file of Atlantis, such
+     *     as {@code /<label> <usage>}, or {@code command.help_line_with_description} when there is a description.
      */
     protected Object helpLine(String label, String usage, @Nullable Object description) {
-        var lang = Atlantis.messages();
         var command = Placeholders.COMMAND.with("/" + label);
         if (description == null) {
-            return TextUtils.format(lang.helpLine, command, Placeholders.USAGE.with(usage));
+            return Strings.Command.HelpLine.format(command, Placeholders.USAGE.with(usage));
         }
-        return TextUtils.format(lang.helpLineWithDescription, command, Placeholders.USAGE.with(usage), Placeholders.DESCRIPTION.with(TextUtils.asText(description)));
+        return Strings.Command.HelpLineWithDescription.format(command, Placeholders.USAGE.with(usage), Placeholders.DESCRIPTION.with(TextUtils.asText(description)));
     }
 
     /**
@@ -457,20 +457,20 @@ public abstract class TineCommand {
      * Gives the message for a source that is not a player, on a node that only players can use. Override it to give a
      * lang message of the Tine.
      *
-     * @return the message. The default is the text {@code notAPlayer} of the lang file of Atlantis.
+     * @return the message. The default is the text {@code command.not_a_player} of the lang file of Atlantis.
      */
     protected Object notPlayerMessage() {
-        return Atlantis.messages().notAPlayer;
+        return Strings.Command.NotAPlayer.warning();
     }
 
     /**
      * Gives the message when a handler throws an exception that is not a {@link CommandFailure}. Override it to give a
      * lang message of the Tine.
      *
-     * @return the message. The default is the text {@code commandFailed} of the lang file of Atlantis.
+     * @return the message. The default is the text {@code command.failed} of the lang file of Atlantis.
      */
     protected Object failedMessage() {
-        return Atlantis.messages().commandFailed;
+        return Strings.Command.Failed.warning();
     }
 
     /**

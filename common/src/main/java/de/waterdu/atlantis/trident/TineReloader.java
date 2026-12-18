@@ -12,6 +12,8 @@ import de.waterdu.atlantis.mod.impl.common.event.server.ServerLifecycleEventPayl
 import de.waterdu.atlantis.mod.version.UpdateChecker;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
+import de.waterdu.atlantis.lang.LangFile;
+import de.waterdu.atlantis.lang.LangRegistry;
 import de.waterdu.atlantis.permission.PermissionRegistry;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
@@ -185,6 +187,7 @@ public final class TineReloader {
                 throw new Refused("Cannot hotswap Tine " + id + ": " + String.join("; ", problems));
             }
 
+            TineReloader.requireSameTexts("hotswap", current, next);
             var change = TineReloader.prepare(current, next);
             return () -> {
                 var log = new Log();
@@ -247,6 +250,7 @@ public final class TineReloader {
                 throw new Refused("Cannot reload Tine " + id + ": " + String.join("; ", problems));
             }
 
+            TineReloader.requireSameTexts("reload", current, next);
             var change = TineReloader.prepare(current, next);
             return () -> {
                 var log = new Log();
@@ -292,6 +296,10 @@ public final class TineReloader {
 
             var unloaded = UNLOADED.get(scanned.id());
             var container = unloaded == null ? scanned : TineReloader.rebase(scanned, unloaded.container());
+            if (unloaded != null) {
+                TineReloader.requireSameTexts("load", unloaded.container(), container);
+            }
+
             var change = unloaded == null ? null : TineReloader.prepare(unloaded.container(), container, unloaded.configs());
             return () -> {
                 var log = new Log();
@@ -535,6 +543,50 @@ public final class TineReloader {
         }
 
         return next;
+    }
+
+    /**
+     * Checks that the lang file of the next generation has the same text paths as the lang file of the current
+     * generation. An added or removed text adds or removes a constant of the generated lang class, so it needs a
+     * restart. A current lang file that cannot be read counts as no file.
+     *
+     * @param action the name of the change in the refusal, such as {@code hotswap}
+     * @param current the current generation
+     * @param next the next generation
+     * @throws Refused if the next lang file cannot be read, or adds or removes a text
+     */
+    private static void requireSameTexts(String action, TineContainer current, TineContainer next) {
+        var nextBytes = next.source().snapshot().read(LangFile.PATH);
+        LangFile nextFile;
+        try {
+            nextFile = nextBytes == null ? null : LangFile.parse(new String(nextBytes, StandardCharsets.UTF_8));
+        } catch (LangFile.ParseException e) {
+            throw new Refused("Cannot " + action + " Tine " + next.id() + ": " + LangFile.PATH + " cannot be read: " + e.getMessage());
+        }
+
+        var changed = LangFile.addedOrRemoved(TineReloader.langFile(current), nextFile);
+        if (!changed.isEmpty()) {
+            throw new Refused("Cannot " + action + " Tine " + next.id() + ": " + LangFile.PATH + " adds or removes texts (" + String.join(", ", changed) + "). Restart the server to apply it.");
+        }
+    }
+
+    /**
+     * Reads the lang file of a generation.
+     *
+     * @param container the generation
+     * @return the lang file, or {@code null} if the generation has none or it cannot be read
+     */
+    private static @Nullable LangFile langFile(TineContainer container) {
+        var bytes = container.source().snapshot().read(LangFile.PATH);
+        if (bytes == null) {
+            return null;
+        }
+
+        try {
+            return LangFile.parse(new String(bytes, StandardCharsets.UTF_8));
+        } catch (LangFile.ParseException e) {
+            return null;
+        }
     }
 
     /**
@@ -870,16 +922,23 @@ public final class TineReloader {
 
     /**
      * Replaces the current generation of the Tine with the next one in Trident. If the Tine is set up, as in a hotswap,
-     * it also reads the permission manifest of the next generation. Otherwise the setup of the Tine reads it.
+     * it also reads the permission manifest and the lang file of the next generation. Otherwise the setup of the Tine
+     * reads them.
      *
      * @param current the current generation
      * @param next the next generation
      */
     private static void replace(TineContainer current, TineContainer next) {
         Trident.replace(next);
-        var manifest = TineReloader.state(next.id()) == State.LOADED ? next.source().read(PermissionRegistry.MANIFEST) : null;
+        var setUp = TineReloader.state(next.id()) == State.LOADED;
+        var manifest = setUp ? next.source().read(PermissionRegistry.MANIFEST) : null;
         if (manifest != null) {
             PermissionRegistry.load(next.id(), manifest, Trident.classLoader());
+        }
+
+        var lang = setUp ? next.source().snapshot().read(LangFile.PATH) : null;
+        if (lang != null) {
+            LangRegistry.load(next.id(), lang);
         }
 
         if (current.generation() != next.generation()) {
@@ -1075,6 +1134,11 @@ public final class TineReloader {
                 var manifest = container.source().read(PermissionRegistry.MANIFEST);
                 if (manifest != null) {
                     PermissionRegistry.load(id, manifest, Trident.classLoader());
+                }
+
+                var lang = container.source().snapshot().read(LangFile.PATH);
+                if (lang != null) {
+                    LangRegistry.load(id, lang);
                 }
 
                 if (main != null) {

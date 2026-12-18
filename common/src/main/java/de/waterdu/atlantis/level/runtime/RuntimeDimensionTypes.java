@@ -1,17 +1,17 @@
 package de.waterdu.atlantis.level.runtime;
 
 import com.mojang.serialization.Lifecycle;
-import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.Settings;
+import de.waterdu.atlantis.Strings;
 import de.waterdu.atlantis.level.level.DimensionTypeDeclarations;
 import de.waterdu.atlantis.mixin.registry.MixinMappedRegistry;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.level.DimensionTypeReconfigureEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
-import de.waterdu.atlantis.self.AtlantisCommand;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.server.ServerUtils;
+import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.core.Holder;
 import net.minecraft.core.MappedRegistry;
 import net.minecraft.core.RegistrationInfo;
@@ -225,7 +225,7 @@ public final class RuntimeDimensionTypes {
         var cooldown = Settings.get().getRuntimeDimensionTypesCooldownSeconds() * 1000L;
         var last = LAST_RECONFIGURATION.get(uuid);
         if (last != null && System.currentTimeMillis() - last < cooldown) {
-            player.sendSystemMessage(AtlantisCommand.prefixed(Atlantis.messages().waitToEnterLevel));
+            player.sendSystemMessage(TextUtils.asComponent(Strings.Level.WaitToEnter.warning()));
             return;
         }
 

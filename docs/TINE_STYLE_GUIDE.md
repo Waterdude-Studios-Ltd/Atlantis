@@ -246,8 +246,8 @@ early read. Use `CONFIG.orElse(Settings.class, new Settings())`, and register ag
 
 `/atlantis trident reinit` (and `reload`, `unload`) tears a Tine down and sets it up again in the same server. Atlantis
 closes the pages of the Tine and calls its `@Tine.Unbarb` method. Then it undoes what the Tine registered: listeners,
-commands, configs, placeholders, permission nodes and chat prompts. So the listeners of the Tine still get events
-while the Unbarb runs. The state that the Tine keeps itself must go too:
+commands, configs, placeholders, permission nodes, lang texts and chat prompts. So the listeners of the Tine still get
+events while the Unbarb runs. The state that the Tine keeps itself must go too:
 
 - **Make state in the Barb, not in static initializers.** A static initializer runs once per class, so a reinit keeps
   the old object. Keep the state in static fields that are not `final`, set them in the Barb, and clear them in the
@@ -370,9 +370,9 @@ start, and each reload.
 |---|---|
 | `CONFIG.loaded()` | a `CompletableFuture<Boolean>` of the newest load. It completes on the server thread when the reads are done, with `false` if a file failed to read. |
 | `CONFIG.isLoading()` | `true` before the first load starts, and while a load is in progress. Then data can be missing for a moment. |
-| `CONFIG.reload(Gym.class, EliteFour.class)` | reads the configs again as one load, and gives its future. With no classes, it reads all configs except player data. |
+| `CONFIG.reload(Gym.class, EliteFour.class)` | reads the configs again as one load, and gives its future. With no classes, it reads all configs except player data, and first the lang file of the Tine; if the lang file fails to read, the load fails. With classes, it does not read the lang file: also call `LangRegistry.reload(Strings.MOD)`, and if it gives `false`, report a failure. |
 | `CONFIG.config(Gym.class).readFailures()` | the files (and database rows, as `<table>/<uuid>`) that failed to read in the last full read and in later reads of one instance, such as the file of a player at login, with the error of each |
-| `CONFIG.readFailures()` | the same, for all configs of the Tine |
+| `CONFIG.readFailures()` | the same, for all configs of the Tine, and `lang.toml` if the last read of the lang file failed |
 
 ```java
 var tidied = AquaGyms.CONFIG.loaded().thenAccept(success -> {
@@ -392,8 +392,8 @@ tidy of a torn-down Tine does not change the files of the next setup.
   player.
 
 - **A file that fails to read stays as it is.** Atlantis never renames, moves or replaces it. It logs the file and the
-  error once for each read, lists it in `readFailures()` (so `/atlantis reload` and the reload of a `TineCommand`
-  report it), and refuses every save of it, with a log line, until a read of it is successful or a person removes it.
+  error once for each read, lists it in `readFailures()` (so the reload of a `TineCommand` reports it, and
+  `/atlantis reload` reports the files of Atlantis), and refuses every save of it, with a log line, until a read of it is successful or a person removes it.
   A database row with a column that does not decode is kept the same way. For a read of one instance, such as the
   data of a player:
   - `CONFIG.get(Player.class, uuid)` completes with a `ReadFailureException` (`path()` names the file), not with
@@ -458,16 +458,77 @@ Atlantis reads and writes configs and data with Gson, with `FieldNamingPolicy.LO
   defaults in the compact constructor: `ability = ability == null ? "" : ability;`.
 - An enum key in a map is written as its name: `Map<Menu, MenuLayout>` is `{"MAIN_MENU": {...}}`.
 
-### Lang classes
+### Lang files
 
-A lang class has `@FileBackedObject(i18n = true)`. Each `String` field is a message, and the name of the field is the
-key: `Config.format("permanentNpcNoQueue")`. The case of the key does not matter. A message with placeholders gets
-their values by name: `Config.format("playerNotOnline", Placeholders.PLAYER.with(name))` (see
-[Text](#7-text)).
+The texts of a Tine are in one TOML file, `src/main/resources/META-INF/atlantis/lang.toml`. The build generates a
+class from it, with one `LangEntry` constant for each text and one nested class for each group. The class is
+`Strings`, in the package that the `group` of the project names. To change this, set
+`tine { lang { packageName = ...; className = ... } }`.
+Another mod applies the `de.waterdu.atlantis.lang` plugin and sets `atlantisLang { modId, packageName, className }`.
+`modId` must be the mod ID that the loader gives the mod: if it is different, the entries give their defaults and
+Atlantis ignores `config/<id>/lang.toml`, with no error.
 
-Keep the fields of a lang class `public`. `Config.remapLang()` reads them with `Field.get`, and does not make them
-accessible. Only the fields that the file holds are texts: a `static` or `transient` field is not a text, because
-Gson does not write it. Still, keep constants out of the lang class, so that it holds only texts.
+```toml
+not_a_player = "Only players can use this command!"
+
+[prefixes]
+prefix = "<black>[<gradient:#55FFFF:#00AAAA>AquaGyms</gradient><black>]<gray> "
+success = "<black>[<gradient:#55FFFF:#00AAAA>AquaGyms</gradient><black>]<green> "
+warning = "<black>[<gradient:#55FFFF:#00AAAA>AquaGyms</gradient><black>]<red> "
+
+[gym]
+doesnt_exist = "%facility% Gym does not exist!"
+
+[time]
+day = { message = "%count% day", plural = "s" }
+```
+
+The path of a text is its keys joined with `.`, such as `gym.doesnt_exist`. Its constant is
+`Strings.Gym.DoesntExist`. The build fails on each of these errors:
+
+- **`[prefixes]` is missing**, or does not hold exactly the three strings `prefix`, `success` and `warning`.
+- **A key** does not match `[a-z][a-z0-9_]*`.
+- **A value** is not a text or a group. A text is a string, or a table with a string `message` and optional strings
+  `article` and `plural`. Any other table is a group. So a group cannot hold the keys `message`, `article` and
+  `plural`. A group holds at least one text or group, and groups nest, such as `[menu.buttons]`. Texts at the top
+  level come before the first table, as TOML requires.
+- **A name clashes.** The generated name is the key in PascalCase: `doesnt_exist` is `DoesntExist`. Two keys of one
+  group must give names that differ in more than case. A name cannot be the name of a group that holds it, the name of
+  the class, `MOD` or `PREFIXES`. So `gym.gym` is refused.
+- **A placeholder has no name**, such as `%1` or `%p` (see [Text](#7-text)). A legacy code, such as `&c`, gives a
+  warning.
+
+A string can be of any TOML kind. A multi-line string (`"""..."""`) gives a text with line breaks.
+
+Each entry has four methods. Each takes `Placeholder.Value...` and gives a new `Text`:
+
+| Method | Gives | Use it for |
+|---|---|---|
+| `format(values...)` | the text | buttons, lore, page titles, hover texts, and texts that go into other texts |
+| `prefixed(values...)` | `prefixes.prefix`, then the text | information messages |
+| `success(values...)` | `prefixes.success`, then the text | positive results |
+| `warning(values...)` | `prefixes.warning`, then the text | errors and refusals |
+
+- The values do not fill the prefix.
+- The prefix sets the color of a message. Do not start the text with a color, such as `<red>`, for that.
+- `article()` gives a form with the article in front of the text. `plural(count)` gives a form with the plural after
+  the text when `count` is not 1, and `plural(boolean)` when the value is `true`. A form has the same four methods, and
+  the two calls chain: `Strings.Time.Day.plural(days).format(Placeholders.COUNT.with(days))`.
+- An entry is a value. Code can pick an entry and pass it on, such as one entry for each kind of venue.
+- Before Atlantis reads the lang file, and in unit tests, an entry gives its default.
+- `placeholders()` gives the names of the placeholders of the default text. A test that checks one text uses it.
+
+Owners change the texts in `config/<id>/lang.toml`. Atlantis writes that file each time that it loads the texts, with
+every text, a `Placeholders:` comment above each text that has placeholders, and a `Default:` comment above each text
+that the owner changed. A text that the owner did not change gets the new default after an update.
+
+A hotswap or a reload that adds or removes a text is refused: restart the server. A changed default applies at once
+(see [Trident hotswapping](TRIDENT_HOTSWAPPING.md)). A change of the order of the texts also changes the order of the
+fields of the generated class, so TineDiff refuses it on a JVM without enhanced redefinition.
+
+To convert the lang classes of an old Tine, follow
+[Lang classes to lang files](PORTING_TO_TINE.md#lang-classes-to-lang-files) in the porting guide, or ask Claude Code
+to use the `convert-lang-class` skill.
 
 ### Fields that editors set by name
 
@@ -608,8 +669,7 @@ not use Lombok. Write the members by hand.
 
 ### Fields
 
-- Make every instance field `private`. Use `protected` only for a field that a subclass uses. The fields of lang
-  classes are the exception (see [Lang classes](#lang-classes)).
+- Make every instance field `private`. Use `protected` only for a field that a subclass uses.
 - Write only the accessors that code calls.
 - Make a field `final` when only the constructor sets it. These fields are not `final`:
   - Fields of classes that Gson reads from a file: configs, data, and the objects that they hold. Gson sets these
@@ -783,8 +843,8 @@ public PageOptions options(PlayerReference player) {
             .inventoryNavigation()
             .rows(Config.menus().rows(Menu.BADGES))
             .pageTitle(page -> own
-                    ? Config.format("badgesPage", Placeholders.PAGE.with(page + 1))
-                    : Config.format("badgesPageOf", Placeholders.PLAYER.with(this.player.name()), Placeholders.PAGE.with(page + 1)))
+                    ? Strings.Badges.Page.format(Placeholders.PAGE.with(page + 1))
+                    : Strings.Badges.PageOf.format(Placeholders.PLAYER.with(this.player.name()), Placeholders.PAGE.with(page + 1)))
             .build();
 }
 
@@ -792,7 +852,7 @@ public PageOptions options(PlayerReference player) {
 public void addButtons(PlayerReference player, ButtonCollector buttons) {
     var gp = Config.loadedPlayer(this.player.uuid());
     if (gp == null) {
-        MessageUtils.send(Config.negative("playerDataLoading", Placeholders.PLAYER.with(this.player.name())), player);
+        MessageUtils.send(Strings.Player.DataLoading.warning(Placeholders.PLAYER.with(this.player.name())), player);
         AtlantisUI.close(player);
         return;
     }
@@ -818,7 +878,7 @@ public static void pageButtons(ButtonCollector buttons, int pages, Navigation na
 
 public static Button.Builder previousPage() {
     return Button.builder()
-            .name(Config.format("prevPage").prepend(Config.menus().colour(MenuButton.PREVIOUS_PAGE)))
+            .name(Strings.PrevPage.format().prepend(Config.menus().colour(MenuButton.PREVIOUS_PAGE)))
             .item(Config.menus().item(MenuButton.PREVIOUS_PAGE));
 }
 ```
@@ -835,10 +895,10 @@ buttons.collect(join.button(player, navigation.action(Pages.MAIN_ACTION_COLUMN))
 );
 ...
 buttons.collect(ConfirmedButtons.shiftConfirmed(Button.builder()
-                .name(Config.format("forfeit").prepend(Tags.DARK_RED))
+                .name(Strings.Forfeit.format().prepend(Tags.DARK_RED))
                 .item(Blocks.TNT)
                 .index(navigation.action(Pages.LEAVE_COLUMN)),
-        Config.format("forfeitE4Lore").prepend(Tags.DARK_GRAY),
+        Strings.ForfeitE4Lore.format().prepend(Tags.DARK_GRAY),
         click -> this.forfeit(player)
 ));
 ...
@@ -904,8 +964,8 @@ var rules = Button.builder()
   second click within three seconds) or `ConfirmedButtons.shiftConfirmed(builder, action)` (a shift click), from
   `de.waterdu.atlantis.ui.api`. Both add the rule to the lore with the texts of the lang file of Atlantis (see
   [Text](#7-text)). To give the texts from the lang file of the Tine, as AquaGyms does:
-  `confirmed(builder, Config.format("clickTwiceToConfirm"), Config.format("clickAgainToConfirm"), action)` and
-  `shiftConfirmed(builder, Config.format("forfeitE4Lore").prepend(Tags.DARK_GRAY), action)`. A `null` lore adds no
+  `confirmed(builder, Strings.Click.TwiceToConfirm.format(), Strings.Click.AgainToConfirm.format(), action)` and
+  `shiftConfirmed(builder, Strings.ForfeitE4Lore.format().prepend(Tags.DARK_GRAY), action)`. A `null` lore adds no
   line.
 
 ### Live state
@@ -963,7 +1023,8 @@ and let Atlantis change the page.
   on the first page and no next page button on the last page, use
   `EditorButtons.pageButtons(buttons, pages, navigation, previous, next)`, where `previous` and `next` make a button
   with the name of the lang file and an item. Atlantis sets the index, the page and the click. The form without
-  `previous` and `next` gives arrows with the names `previousPage` and `nextPage` of the lang file of Atlantis.
+  `previous` and `next` gives arrows with the names `button.previous_page` and `button.next_page` of the lang file of
+  Atlantis.
 - Give the handler of a list button its entry, not its slot.
 - For a page number in the title, use `PageOptions.builder().pageTitle(page -> ...)`. Atlantis sends the new title
   when the page changes.
@@ -1007,7 +1068,7 @@ Runnable ask = () -> reloading.ask(entity, answer -> {
 
 - The line that answers is not broadcast. The callbacks run on the server thread.
 - A message that the builder does not set is a text of the lang file of Atlantis, read when the prompt sends it (see
-  [Text](#7-text)). `promptAsk` names the cancel word of the prompt. Set `cancelledMessage(null)`,
+  [Text](#7-text)). `prompt.ask` names the cancel word of the prompt. Set `cancelledMessage(null)`,
   `timedOutMessage(null)` or `reloadedMessage(null)` for no message.
 - A validator gives an error message, or `null` for a valid answer. After an error, the prompt asks again.
 - The prompt ends without an answer when the player types the cancel word (default `cancel`), when the time runs out
@@ -1181,9 +1242,9 @@ kit are. Pages and messages for players use lang text (see [§7](#7-text)).
   - The kit checks the gates at each build and again at each change: each click on a button of an editor page (the
     settings, the kit pages, lists, confirmed buttons and the controls and buttons of the Tine), each answer to a
     prompt of `ask(...)`, and `ListPage.add(player, entry)`. A player who lost the node while the page was open
-    changes nothing: they get one message (`noPermissionToChange` in Atlantis' lang file), and the page goes back to
-    the first page above it that they may still see, or closes. Code of the Tine that changes something later, after
-    a lookup or a wait, calls `page.allowsChange(player)` first.
+    changes nothing: they get one message (`editor.no_permission_to_change` in Atlantis' lang file), and the page goes
+    back to the first page above it that they may still see, or closes. Code of the Tine that changes something
+    later, after a lookup or a wait, calls `page.allowsChange(player)` first.
   - A page without a gate is open to every player who can open it. Make such a page only when it is meant to be
     open to all.
 - **The last page.** A click outside the screen keeps an editor page in `EditorHistory` and closes it. The command
@@ -1218,7 +1279,8 @@ kit are. Pages and messages for players use lang text (see [§7](#7-text)).
 ## 7. Text
 
 **MiniMessage is the one format for text in Atlantis and in every Tine.** Code builds text with `Text` and the `Tags`
-constants. The defaults of lang and config classes are written with MiniMessage tags, such as `"<red>No spaces!"`.
+constants. The texts of lang files and the defaults of config classes are written with MiniMessage tags, such as
+`"<red>No spaces!"`.
 Examples, docs, help lines and prompts that tell an owner or an admin how to color text show tags. Nothing that we
 write uses a legacy `&` or `§` code or `ChatFormatting`. For owners, Atlantis still reads legacy codes in a file or in
 typed text, so an old file keeps its look, but no default, example or help text shows that form.
@@ -1226,18 +1288,19 @@ typed text, so an old file keeps its look, but no default, example or help text 
 `Text` compiles the tags (see [Adventure](ADVENTURE.md)).
 
 **Atlantis follows the same rules.** Its code styles text with `Tags`, and the texts that it shows to players are in
-its own lang file, `config/atlantis/lang.json` (the class `de.waterdu.atlantis.Messages`). An owner changes or
+its own lang file, `config/atlantis/lang.toml` (the class `de.waterdu.atlantis.Strings`). An owner changes or
 translates them there once, for every Tine. A Tine gets them with no code, also in its unit tests, where they are the
 defaults:
 
-| Text | Keys in `config/atlantis/lang.json` |
+| Text | Paths in `config/atlantis/lang.toml` |
 |---|---|
-| the messages of a `ChatPrompt` that does not set them | `promptAsk` (with `%cancel_word%`), `promptCancelled`, `promptTimedOut`, `promptEmpty`, `promptReloaded`, `promptNotWaiting`, `promptPartAdded` |
-| the lore and the armed name of `ConfirmedButtons.confirmed(builder, action)` and `shiftConfirmed(builder, action)` | `clickTwiceToConfirm`, `clickAgainToConfirm`, `shiftClickToConfirm` |
-| the names of `EditorButtons.previousPage`, `nextPage` and `back`, also through `pageButtons(buttons, pages, navigation)` | `previousPage`, `nextPage`, `goBack` |
-| the default replies of a `TineCommand` | `notAPlayer`, `commandFailed`, `helpHeader`, `helpLine`, `helpLineWithDescription`, `aboutVersion`, `aboutAuthors`, `unknownVersion` |
-| the reply of `CommandArgument.playerData(...)` without `unreadable`, for a player whose data cannot be read | `playerDataUnreadable` (with `%player%`) |
-| the prefix of Atlantis, its error after a failed page task, its messages about Water, and the texts of runtime levels | `prefix`, `error`, `poweredBy`, `waterJoined` and the keys after them, `waitToEnterLevel`, `levelRemoved` |
+| the messages of a `ChatPrompt` that does not set them | `prompt.ask` (with `%cancel_word%`), `prompt.cancelled`, `prompt.timed_out`, `prompt.empty`, `prompt.reloaded`, `prompt.not_waiting`, `prompt.part_added` |
+| the lore and the armed name of `ConfirmedButtons.confirmed(builder, action)` and `shiftConfirmed(builder, action)` | `button.click_twice_to_confirm`, `button.click_again_to_confirm`, `button.shift_click_to_confirm` |
+| the names of `EditorButtons.previousPage`, `nextPage` and `back`, also through `pageButtons(buttons, pages, navigation)` | `button.previous_page`, `button.next_page`, `button.go_back` |
+| the default replies of a `TineCommand` | `command.not_a_player`, `command.failed`, `command.help_header`, `command.help_line`, `command.help_line_with_description`, `command.about_version`, `command.about_authors`, `format.unknown_version` |
+| the reply of `CommandArgument.playerData(...)` without `unreadable`, for a player whose data cannot be read | `command.player_data_unreadable` (with `%player%`) |
+| the refusal of an editor page to a player who cannot change its values | `editor.no_permission_to_change` |
+| the prefixes of Atlantis, its error after a failed page task, its messages about Water, and the texts of runtime levels | `prefixes`, `general.error`, the `credits` group, the other texts of the `format` group, `level.wait_to_enter`, `level.removed` |
 
 Pass the text of the Tine when the text must look like the other texts of the Tine, such as its prefix and colors, or
 when the lang file of the Tine has it: each of these APIs has an overload or a method to override that takes it, and
@@ -1260,12 +1323,13 @@ error in a constant does not compile, and a typing error in a literal shows as t
   ```
   A constant plus a literal is also a compile-time constant, so a `static final String`, a `case` label or an
   annotation can hold it.
-- **Defaults in files keep their tags as text.** The default of a field in a lang class or a config class is what the
-  owner reads and changes in the file, so it is one literal, as the file shows it: tags and placeholders, never a
-  legacy code. AquaGyms' `Messages`: `public String clickTwiceToConfirm = "<dark_gray>Click twice to confirm";`. A
-  color in a config is a `String` field with a tag as its default, such as `"<white>"`. Code that builds text, an
-  enum of colors, a constant of the Tine and the text of an editor page use `Tags`. A unit test checks the defaults:
-  `assertThat(TineTesting.legacyCodes(Messages.class)).isEmpty();`.
+- **Defaults in files keep their tags as text.** A text of the lang file and the default of a field in a config class
+  are what the owner reads and changes in the file, so each is one literal, as the file shows it: tags and
+  placeholders, never a legacy code. Atlantis' lang file has
+  `click_twice_to_confirm = "<dark_gray>Click twice to confirm"`. A color in a config is a `String` field with a tag
+  as its default, such as `"<white>"`. Code that builds text, an enum of colors, a constant of the Tine and the text of
+  an editor page use `Tags`. The build warns about a legacy code in the lang file, and a unit test checks the defaults
+  of each config class: `assertThat(TineTesting.legacyCodes(Settings.class)).isEmpty();`.
 - **Tests.** Text that a test builds, such as a name or a lore line that it gives to a page, uses `Tags`. The
   expected value of an assertion keeps the literal that the player sees, so a wrong constant cannot hide. Values that
   stand for the data of a file or for typed text, and tests of the text compiler itself, keep literals too.
@@ -1300,12 +1364,11 @@ error in a constant does not compile, and a typing error in a literal shows as t
     public static final Placeholder PLAYER = Command.PLAYER;
     public static final Placeholder FACILITY = Placeholder.of("facility");
     ```
-  - Fill a lang text with `with(value)` on the constant. Each entry point takes the values in any order:
-    `CONFIG.format`, `formatPositive`, `formatNeutral`, `formatNegative`, `Message.get`, `Text.format`,
-    `TextUtils.format` and the `Layout` methods.
+  - Fill a lang text with `with(value)` on the constant. Each entry point takes the values in any order: the methods
+    of `LangEntry` and its forms, `Message.get`, `Text.format`, `TextUtils.format` and the `Layout` methods.
     ```java
-    // public String viewTeamTitle = "%leader%'s %facility_kind% Team";
-    Config.format("viewTeamTitle", Placeholders.LEADER.with(name), Placeholders.FACILITY_KIND.with(parent.facilityName()));
+    // [view] team_title = "%leader%'s %facility_kind% Team"
+    Strings.View.TeamTitle.format(Placeholders.LEADER.with(name), Placeholders.FACILITY_KIND.with(parent.facilityName()));
     ```
   - A value goes in as it is, in one pass: a `Text` as its raw text with its tags, so a formatted lang text can be a
     value; a Minecraft `Component` as its plain text; `null` as `null`. A placeholder in a value is not filled. Escape
@@ -1317,20 +1380,19 @@ error in a constant does not compile, and a typing error in a literal shows as t
   - A placeholder that gets no value stays in the text, so a placeholder of a placeholder mod still works. A value
     whose name the text does not have changes nothing, and Atlantis logs it at the debug level: the owner can remove
     a placeholder from a text.
-  - A call whose key is a variable, such as `venue.kind().promotedKey()`, passes the same values to each text that it
+  - A call whose entry is a variable, such as `venue.kind().promoted()`, passes the same values to each text that it
     can pick, so those texts use the same names.
   - Fill a command from a config with `de.waterdu.atlantis.util.server.Command` (see [Commands](#9-commands)):
     `placeholders(values...)` fills the names of the Tine, `player(...)` fills `%player%`, `position(...)` fills
     `%x%`, `%y%`, `%z%` and `%dimension%`, and `extraPlayer(placeholder, player)` fills a name with the name of a
     player.
-  - Check the defaults in a unit test: `assertThat(TineTesting.oldPlaceholders(Messages.class)).isEmpty();` finds
-    `%1` and `%p`, `TineTesting.placeholders(Messages.class)` lists the names of each text, and
-    `assertThat(TineTesting.legacyCodes(Messages.class)).isEmpty();` finds legacy codes.
+  - The build of the lang file fails on `%1` and `%p`. `LangEntry.placeholders()` gives the names of one text, for a
+    test that checks them.
   - When a name changes, change it in the defaults and the docs. Old files need no alias.
 - Set the name and lore of an item with `ItemUtils.setDisplayName` and `ItemUtils.setDisplayLore`.
-- For ordinals, use `TextUtils.ordinal(n)` (`1st`, `11th`), or `TextUtils.ordinalSuffix(n)` as a lang key. For a
-  duration in days, hours and minutes, use `TimeUtils.formatDuration(millis, (unit, value) -> ...)`, where `unit` is
-  a lang key such as `day` or `minutes`.
+- For ordinals, use `TextUtils.ordinal(n)` (`1st`, `11th`), or pick a lang entry by `TextUtils.ordinalSuffix(n)`. For
+  a duration in days, hours and minutes, use `TimeUtils.formatDuration(millis, (unit, value) -> ...)`, and pick a lang
+  entry by `unit`, such as `day` or `minutes`.
 - For a CSV log, such as a log of results, use `CsvLog.of(path, header...)` and `append(values...)`. It escapes the
   values and writes off the server thread.
 
@@ -1455,9 +1517,9 @@ final class LeaderCommands extends CommandGroup {
     private static Text already(String name, Venue venue) {
         var facility = venue.facility().name();
         return switch (venue.kind()) {
-            case GYM -> Config.negative("alreadyGymLeader", Placeholders.PLAYER.with(name), Placeholders.FACILITY.with(facility));
-            case ELITE_FOUR -> Config.negative("alreadyE4Leader", Placeholders.PLAYER.with(name), Placeholders.FACILITY.with(facility));
-            case CHAMPION -> Config.negative("alreadyChampion", Placeholders.PLAYER.with(name), Placeholders.FACILITY.with(facility));
+            case GYM -> Strings.Already.GymLeader.warning(Placeholders.PLAYER.with(name), Placeholders.FACILITY.with(facility));
+            case ELITE_FOUR -> Strings.Already.E4Leader.warning(Placeholders.PLAYER.with(name), Placeholders.FACILITY.with(facility));
+            case CHAMPION -> Strings.Already.Champion.warning(Placeholders.PLAYER.with(name), Placeholders.FACILITY.with(facility));
         };
     }
     ...
@@ -1488,7 +1550,7 @@ in the callback (see [Loading and reloading](#loading-and-reloading)).
 |---|---|
 | `integer(name, min, max)`, `bool(name)`, `word(name)`, `text(name)` | the Brigadier types. `text` takes the rest of the input. |
 | `player(name, notFound)` | an online player, by name |
-| `playerData(name, CONFIG, Player.class, notFound)`, `playerData(name, CONFIG, Player.class, notFound, unreadable)` | a future of the player data of a player who can be offline, by name or UUID (with or without dashes). Continue with `later`. When the stored data of the player cannot be read (`ReadFailureException`), the future fails with `unreadable`, or else with `playerDataUnreadable` of Atlantis' lang file; the storage logged the failure, so the command logs nothing more. Do not wrap the argument to catch it. |
+| `playerData(name, CONFIG, Player.class, notFound)`, `playerData(name, CONFIG, Player.class, notFound, unreadable)` | a future of the player data of a player who can be offline, by name or UUID (with or without dashes). Continue with `later`. When the stored data of the player cannot be read (`ReadFailureException`), the future fails with `unreadable`, or else with `command.player_data_unreadable` of Atlantis' lang file; the storage logged the failure, so the command logs nothing more. Do not wrap the argument to catch it. |
 | `named(name, values, notFound)`, `named(name, values, nameOf, notFound)` | one of a list of named values, such as gyms or difficulties. The sender types the key as plain text, without case, with `_` for spaces. |
 
 - **Throw `CommandFailure.of(message)` to stop a handler** with a lang message. Do not nest `if` blocks for each
@@ -1608,7 +1670,7 @@ public final class AquaGymsEvents {
   var event = new JoinQueueEvent(player, data);
   if (AquaGymsEvents.post(event)) {
       var message = event.errorMessage();
-      return message == null || message.isEmpty() ? Config.format("joinQueueCancelled").get() : message;
+      return message == null || message.isEmpty() ? Strings.Join.QueueCancelled.format().get() : message;
   }
   ```
 - **Do not fire an event with `null` data.** Find the thing first, and fire nothing if it does not exist.
@@ -1874,8 +1936,7 @@ void aRefusalWinsOverAnOpenLeader() {
 Also test:
 
 - the shape of the data that Gson reads and writes, also from a file without some keys;
-- that each lang key that the code makes from a name exists, and that the fields of the lang class are public and not
-  `final`;
+- that each lang entry that the code picks by a name, such as a unit of time, exists;
 - the requirements of the command tree for each permission level, and that `VanillaArguments.nonVanilla(root)` is
   empty;
 - each page, with `TineTesting.buttons(...)`.
@@ -1931,14 +1992,12 @@ and `TineTestingTest.names(page, player)` gives the plain names of `TineTesting.
 | `TineTesting.navigationInChest(page, player)` | the navigation buttons that a page puts in its chest rows; empty for a page that keeps its navigation below the chest |
 | `TineTesting.pokemon()` | a Pokémon mod for `Mods.pokemon()`, without features: `.supports(features...)`, `.supportsAll()`, `.trainerAIs(...)`, `.bossTiers(...)`, `.battleGimmicks(...)`, `.party(player, pokemon...)`, `.pc(player, pokemon...)`. Each call starts from none, with an empty party and PC for each player. Other methods throw. |
 | `TineTesting.noPokemon()` | no Pokémon mod again: `Mods.pokemon()` throws |
-| `TineTesting.configs(classes...)` | the configs of the Tine in memory, each with a new default instance, and their mods ready: `CONFIG.get(...)`, `format(...)`, `all(...)`, `loadedData(...)`, `isLoading()` work as on a server. No file is read or written. A second call of a class starts it from its defaults. |
-| `TineTesting.put(instance)` | adds data (`Data`) to its config, or replaces a config such as the settings or the lang class; the lang text follows. Returns the instance. |
+| `TineTesting.configs(classes...)` | the configs of the Tine in memory, each with a new default instance, and their mods ready: `CONFIG.get(...)`, `all(...)`, `loadedData(...)`, `isLoading()` work as on a server. No file is read or written. A second call of a class starts it from its defaults. |
+| `TineTesting.put(instance)` | adds data (`Data`) to its config, or replaces a config such as the settings. Returns the instance. |
 | `TineTesting.playerData(player, data)` | gives the data the UUID and the name of the test player and puts it, so `CONFIG.loadedData(Player.class, uuid)` gives it |
 | `TineTesting.beginLoad(modId)` | a load of the configs that the test ends with `complete()` or `fail()`. Until then `CONFIG.isLoading()` gives `true` and `CONFIG.loaded()` is not complete, so a test checks what waits for the files. Call it after `configs(...)`. |
 | `TineTesting.clearConfigs()` | gives each mod of `configs(...)` and `beginLoad(...)` the configs, the ready state and the load state that it had before the first call, also Atlantis. A Tine is then loading again, as before its first load. Call it after each test. |
-| `TineTesting.placeholders(langClass)` | the names of the placeholders of each text of a lang class, by field name, such as `{viewTeamTitle=[leader, facility_kind], ...}`. A text without placeholders has an empty set. Needs no `bootstrap()`. |
-| `TineTesting.oldPlaceholders(langClass)` | the numbered (`%1`) and single-letter (`%p`) placeholders of each text that has one, by field name; empty when every text uses names. Needs no `bootstrap()`. |
-| `TineTesting.legacyCodes(clazz)` | the legacy codes (`&c`, `§l`, `&#FF0000`) in the defaults of a lang or config class, by field name; empty when every default uses tags. `&&` is not a code. Needs no `bootstrap()`. |
+| `TineTesting.legacyCodes(clazz)` | the legacy codes (`&c`, `§l`, `&#FF0000`) in the defaults of a config class, by field name; empty when every default uses tags. `&&` is not a code. Needs no `bootstrap()`. |
 
 | Need | In a test |
 |---|---|
@@ -1955,7 +2014,7 @@ build the page. AquaGyms' `PageTests` registers the configs, and `ListPagesTest`
 ```java
 public static void setUp() {
     TineTesting.bootstrap();
-    TineTesting.configs(Settings.class, Catalogue.class, Menus.class, Messages.class, Payouts.class, Gym.class, EliteFour.class, Player.class);
+    TineTesting.configs(Settings.class, Catalogue.class, Menus.class, Payouts.class, Gym.class, EliteFour.class, Player.class);
     TestState.install();
 }
 
@@ -1986,9 +2045,6 @@ void thePageButtonsOfTheBadgesShowOnlyWhereAPageIsAndTakeTheirNamesFromTheLangFi
         data.badges().add(new Badge(gym.gymData().getFirst(), "Brock", "?"));
     }
     PageTests.rows(Menu.BADGES, 6);
-    var messages = new Messages();
-    messages.prevPage = "Back a Page";
-    TineTesting.put(messages);
 
     var buttons = PageTests.check(new BadgesUI(this.viewer), this.viewer);
     ...
@@ -2002,9 +2058,32 @@ the buttons with `TineTesting.buttons(page, player)` and asserts that `TineTesti
 is empty, that no two buttons share a slot, that each navigation button is at `previousPage()`, `back()` or
 `nextPage()`, that each action is at its column of the action row, and that each other button is in the chest rows.
 
-The configs use the annotation of each class for the mod and the lang flag, and ignore its storage and storage
-provider. Set up yourself what the Tine makes in its `@Tine.Barb` or at server start, such as a queue or a battle
-watcher in a static field, and the work that runs after a read, such as filling in missing defaults.
+**Lang texts in a test.** Each entry gives its default in a unit test. To change a text, load the lang file of the
+Tine into `LangRegistry` after `TineTesting.bootstrap()`, set the text, and remove the texts after the test. The load
+writes the owner files to the temporary config folder of the test. It needs night-config at runtime, which a Tine gets
+from `atlantis-fabric`. tine-example's `PlayersPageTest`:
+
+```java
+@AfterEach
+void tearDown() {
+    LangRegistry.remove(Strings.MOD);
+}
+
+@Test
+void thePageButtonsShowOnlyWhereAPageIsAndTakeTheirNamesFromTheLangFile() throws IOException {
+    ...
+    try (var lang = Objects.requireNonNull(PlayersPageTest.class.getResourceAsStream("/" + LangFile.PATH), LangFile.PATH)) {
+        LangRegistry.load(Strings.MOD, lang.readAllBytes());
+    }
+
+    LangRegistry.set(Strings.MOD, Strings.Page.Previous.path(), Message.of("<blue>Back a Page"));
+    ...
+}
+```
+
+The configs use the annotation of each class for the mod, and ignore its storage and storage provider. Set up
+yourself what the Tine makes in its `@Tine.Barb` or at server start, such as a queue or a battle watcher in a static
+field, and the work that runs after a read, such as filling in missing defaults.
 
 What Atlantis fakes after `bootstrap()`: `ServerUtils.server()` is `null` and the registries of the server are empty;
 `ConfigurableItemStack.stack()` gives the item and the count of an item string, without the components that need the
@@ -2093,7 +2172,8 @@ the Tine plugin does. Use `127.0.0.1`, because `localhost` can resolve to IPv6, 
   ([§4](#loading-and-reloading)).
 - [ ] A read of player data that fails (`ReadFailureException`) makes no new data for the player, and the Tine does
   not save its files itself at start ([§4](#loading-and-reloading)).
-- [ ] A lang class holds only public text fields, without constants ([§4](#lang-classes)).
+- [ ] Texts are in `META-INF/atlantis/lang.toml`, and code gets them through the generated class. Information messages
+  are `prefixed`, positive results `success` and errors `warning`; other texts are `format` ([§4](#lang-files)).
 - [ ] Data has no text that the code parses, no list indexes or display names as references, and no fields that no
   code reads. Things that admins name have a `String` ID that they choose, repaired after each load. Settings are in
   sections, with the unit in the name of each time ([§4](#the-shape-of-the-data)).
@@ -2102,8 +2182,8 @@ the Tine plugin does. Use `127.0.0.1`, because `localhost` can resolve to IPv6, 
 - [ ] An add makes what depends on it. A delete is refused while the thing is in use and says why, cleans up what
   refers to it in the same action, and keeps what players own ([§4](#adds-and-deletes)).
 - [ ] Accessors have no `get`. Acronyms in names are words. No two classes share a simple name ([§5](#names)).
-- [ ] Instance fields are private, except in lang classes. Fields are `final` where Gson and editors do not set them.
-  Classes that only hold values that do not change are records ([§5](#fields), [Records](#records)).
+- [ ] Instance fields are private. Fields are `final` where Gson and editors do not set them. Classes that only hold
+  values that do not change are records ([§5](#fields), [Records](#records)).
 - [ ] Each class is `final`, unless it is abstract or another class extends it. Each class with only static members
   has a private constructor that calls `ExceptionUtils.throwCannotInstantiateClassException()` ([§5](#classes)).
 - [ ] No `instanceof` chains on a kind, no codes in an `int` or a `boolean`, names for special numbers, and
@@ -2139,15 +2219,16 @@ the Tine plugin does. Use `127.0.0.1`, because `localhost` can resolve to IPv6, 
   in `.unit(...)`, not in names. Each button has at most one line of its own. Actions are in `addControls(...)`, in
   the action row ([§6](#editors)).
 - [ ] Text uses MiniMessage tags. Code writes each tag with a constant of `Tags`, never as a literal; only the
-  defaults of lang and config fields, assertions and test data keep tags as text. Text from players goes through
-  `TextUtils.escape` ([§7](#7-text)).
+  texts of the lang file, the defaults of config fields, assertions and test data keep tags as text. Text from
+  players goes through `TextUtils.escape` ([§7](#7-text)).
 - [ ] No default, example, help line or prompt holds a legacy `&` or `§` code or `ChatFormatting`. A test asserts
-  `TineTesting.legacyCodes(Messages.class)` is empty for each lang and config class ([§7](#7-text)).
+  `TineTesting.legacyCodes(...)` is empty for each config class, and the build of the lang file warns about no legacy
+  code ([§7](#7-text)).
 - [ ] Stored `Text` is never changed in place. Text that players see comes from the lang file, as whole sentences,
   except on editor pages for admins ([§7](#7-text)).
 - [ ] Placeholders are descriptive names between two `%`, such as `%player%`, never `%1`, `%p` or `@p`, in lang texts
   too. Each meaning has one name in the whole Tine, declared once as a `Placeholder` constant, and each call fills it
-  with `CONSTANT.with(value)`. A test asserts `TineTesting.oldPlaceholders(Messages.class)` is empty ([§7](#7-text)).
+  with `CONSTANT.with(value)` ([§7](#7-text)).
 - [ ] Each permission check gives a `PermissionDefault`. A `@DynamicPermissions` method lists the nodes from configs.
   No node comes from typed text. One node for each action, also checked by the pages that do it, again at the click
   ([§8](#8-permissions)).

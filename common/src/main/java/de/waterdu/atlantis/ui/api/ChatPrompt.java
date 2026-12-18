@@ -4,9 +4,9 @@ import com.google.common.annotations.VisibleForTesting;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
-import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.Placeholders;
+import de.waterdu.atlantis.Strings;
 import de.waterdu.atlantis.file.datatypes.PlayerData;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
@@ -129,22 +129,22 @@ public final class ChatPrompt {
     /**
      * Gets the message that the prompt sends when it asks, and again after each answer that is not valid.
      *
-     * @return the message given to {@link Builder#message(Object)}, else the text {@code promptAsk} of the lang file of
-     *     Atlantis with the cancel word of this prompt
+     * @return the message given to {@link Builder#message(Object)}, else the text {@code prompt.ask} of the lang file
+     *     of Atlantis with the cancel word of this prompt
      */
     public Object message() {
         if (this.message != null) {
             return this.message;
         }
-        return TextUtils.format(Atlantis.messages().promptAsk, Placeholders.CANCEL_WORD.with(TextUtils.escape(this.cancelWord)));
+        return Strings.Prompt.Ask.prefixed(Placeholders.CANCEL_WORD.with(TextUtils.escape(this.cancelWord)));
     }
 
     /**
-     * @return the message given to {@link Builder#emptyMessage(Object)}, else the text {@code promptEmpty} of the lang
+     * @return the message given to {@link Builder#emptyMessage(Object)}, else the text {@code prompt.empty} of the lang
      *     file of Atlantis
      */
     private Object emptyMessage() {
-        return this.emptyMessage != null ? this.emptyMessage : Atlantis.messages().promptEmpty;
+        return this.emptyMessage != null ? this.emptyMessage : Strings.Prompt.Empty.warning();
     }
 
     /**
@@ -435,7 +435,7 @@ public final class ChatPrompt {
                 .then(Commands.literal("cancel").executes(context -> {
                     var player = context.getSource().getPlayer();
                     if (player == null || !ChatPrompt.cancel(player.getUUID())) {
-                        MessageUtils.send(Atlantis.messages().promptNotWaiting, context.getSource());
+                        MessageUtils.send(Strings.Prompt.NotWaiting.warning(), context.getSource());
                         return 0;
                     }
                     return 1;
@@ -564,14 +564,14 @@ public final class ChatPrompt {
         var text = StringArgumentType.getString(context, TEXT);
         var pending = player == null ? null : PENDING.get(player.getUUID());
         if (pending == null) {
-            MessageUtils.send(Atlantis.messages().promptNotWaiting, context.getSource());
+            MessageUtils.send(Strings.Prompt.NotWaiting.warning(), context.getSource());
             return 0;
         }
 
         if (append) {
             pending.append(text);
             pending.extend();
-            MessageUtils.send(Atlantis.messages().promptPartAdded, context.getSource());
+            MessageUtils.send(Strings.Prompt.PartAdded.prefixed(), context.getSource());
             return 1;
         }
 
@@ -641,8 +641,8 @@ public final class ChatPrompt {
 
     /**
      * Builds a {@link ChatPrompt}. A message that the Tine does not set is a text of the lang file of Atlantis, read
-     * when the prompt sends it: {@code promptAsk}, {@code promptCancelled}, {@code promptTimedOut}, {@code promptEmpty}
-     * and {@code promptReloaded}.
+     * when the prompt sends it: {@code prompt.ask}, {@code prompt.cancelled}, {@code prompt.timed_out},
+     * {@code prompt.empty} and {@code prompt.reloaded}.
      */
     public static final class Builder {
 
@@ -650,12 +650,12 @@ public final class ChatPrompt {
         private Function<String, @Nullable Object> validator = text -> null;
         private String cancelWord = "cancel";
         private @Nullable Duration timeout = Duration.ofMinutes(5);
-        private Supplier<@Nullable Object> cancelledMessage = () -> Atlantis.messages().promptCancelled;
-        private Supplier<@Nullable Object> timedOutMessage = () -> Atlantis.messages().promptTimedOut;
+        private Supplier<@Nullable Object> cancelledMessage = () -> Strings.Prompt.Cancelled.prefixed();
+        private Supplier<@Nullable Object> timedOutMessage = () -> Strings.Prompt.TimedOut.warning();
         private @Nullable Object emptyMessage;
         private boolean keepWhiteSpace;
         private boolean endsOnReload;
-        private Supplier<@Nullable Object> reloadedMessage = () -> Atlantis.messages().promptReloaded;
+        private Supplier<@Nullable Object> reloadedMessage = () -> Strings.Prompt.Reloaded.prefixed();
 
         /**
          * Creates a builder with the defaults.

@@ -16,6 +16,8 @@ import de.waterdu.atlantis.file.storage.Storage;
 import de.waterdu.atlantis.file.typeadapters.InterfaceTypeAdapter;
 import de.waterdu.atlantis.file.typeadapters.NumberListTypeAdapter;
 import de.waterdu.atlantis.file.typeadapters.ResourceLocationTypeAdapter;
+import de.waterdu.atlantis.lang.LangFile;
+import de.waterdu.atlantis.lang.LangRegistry;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.meta.ConfigEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.meta.GatherTypeAdaptersEventPayload;
@@ -42,7 +44,6 @@ import de.waterdu.atlantis.util.level.ConfigurableLevel;
 import de.waterdu.atlantis.util.level.LevelPosition;
 import de.waterdu.atlantis.util.level.LocalPosition;
 import de.waterdu.atlantis.util.server.Command;
-import de.waterdu.atlantis.util.text.Placeholder;
 import de.waterdu.atlantis.util.text.Text;
 import de.waterdu.atlantis.util.text.adventure.Adventure;
 import net.minecraft.resources.ResourceLocation;
@@ -459,7 +460,6 @@ public final class AtlantisConfig {
                 config.writeAfterRead();
             }
 
-            config.remapLang();
             return (T) config.get();
         } catch (ExecutionException | InterruptedException e) {
             AtlantisLogger.error("Failed immediate read of {}: {}", config.name(), e.getMessage());
@@ -563,12 +563,14 @@ public final class AtlantisConfig {
      *
      * @param mod the mod ID
      * @param classes the configuration classes to read. If empty, reads every config of the mod, except player data
-     *     that is not force loaded.
+     *     that is not force loaded, and first reads the lang file of the mod with {@link LangRegistry#reload(String)}.
+     *     If the mod has loaded texts and that read fails, the load fails. If not empty, does not read the lang file.
      * @return a future that completes on the server thread after the reads, as {@link #loaded(String)} does
      */
     public static CompletableFuture<Boolean> reload(String mod, Collection<? extends Class<? extends Configuration>> classes) {
         var instance = AtlantisConfig.of(mod);
         var selected = new ArrayList<Config<?>>();
+        var langFailed = classes.isEmpty() && LangRegistry.isLoaded(mod) && !LangRegistry.reload(mod);
         if (classes.isEmpty()) {
             for (var config : instance.configs.values()) {
                 if (!config.isPlayerData() || config.shouldForceLoad()) {
@@ -593,21 +595,29 @@ public final class AtlantisConfig {
             reads.add(config.read(true));
         }
 
-        return instance.loads.begin(reads, () -> selected.stream().noneMatch(Config::hasReadFailures));
+        return instance.loads.begin(reads, () -> !langFailed && selected.stream().noneMatch(Config::hasReadFailures));
     }
 
     /**
-     * Gets the files of all configs of a mod that failed to read in the last full read of their config.
+     * Gets the files of all configs of a mod that failed to read in the last full read of their config, and the lang
+     * file of the mod, {@link LangFile#OWNER_FILE}, if its last read failed.
      *
      * @param mod the mod ID
      * @return the path of each file relative to the config directory of the mod, mapped to the error message
      * @see Config#readFailures()
+     * @see LangRegistry#readError(String)
      */
     public static Map<String, String> readFailures(String mod) {
         var failures = new TreeMap<String, String>();
         for (var config : AtlantisConfig.of(mod).configs.values()) {
             failures.putAll(config.readFailures());
         }
+
+        var langError = LangRegistry.readError(mod);
+        if (langError != null) {
+            failures.put(LangFile.OWNER_FILE, langError);
+        }
+
         return failures;
     }
 
@@ -683,7 +693,6 @@ public final class AtlantisConfig {
      * @param instance the default configuration instance
      * @param storage the storage that reads and writes the configuration
      * @param forceLoad reads player data from storage when the configs of the mod load
-     * @param lang maps the fields of the configuration to messages
      * @param aon writes the files in the AON format instead of JSON
      * @param order the load order relative to the other configs of the mod
      * @param <T> the configuration type
@@ -697,13 +706,12 @@ public final class AtlantisConfig {
             Configuration instance,
             Storage storage,
             boolean forceLoad,
-            boolean lang,
             boolean aon,
             LoadOrder order
     ) {
         try {
             var config = AtlantisConfig.of(mod);
-            var specific = new Config<>(config, mod, clazz.getCanonicalName(), config.gson(), (T) instance, (Class<T>) clazz, storage, forceLoad, lang, aon, order);
+            var specific = new Config<>(config, mod, clazz.getCanonicalName(), config.gson(), (T) instance, (Class<T>) clazz, storage, forceLoad, aon, order);
             var event = Mods.modLoader().event(UEvent.REGISTER_CONFIG).emit(new ConfigEventPayload.Register(specific, path));
             specific.init(event.path());
             var previous = config.configs.put(clazz.getCanonicalName(), specific);
@@ -814,25 +822,6 @@ public final class AtlantisConfig {
     @ApiStatus.Internal
     static <T extends Configuration> void put(String mod, Class<? extends T> clazz, T instance) {
         AtlantisConfig.of(mod).<T>config(clazz.getCanonicalName()).put(instance);
-    }
-
-    /**
-     * Formats a message of an i18n config.
-     *
-     * @param mod the mod ID
-     * @param clazz the i18n class
-     * @param key the Java field name in the i18n class
-     * @param values the value of each placeholder, such as {@code %player%}
-     * @param <T> the i18n type
-     * @return the formatted message, or empty text if the config is not an i18n config
-     */
-    @ApiStatus.Internal
-    static <T extends Configuration> Text format(String mod, Class<T> clazz, String key, Placeholder.Value... values) {
-        var config = AtlantisConfig.of(mod).<T>config(clazz.getCanonicalName());
-        if (config.isLang()) {
-            return config.format(key, values);
-        }
-        return Text.empty();
     }
 
     /**

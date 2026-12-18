@@ -5,7 +5,6 @@ import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.file.auto.BasicConfiguration;
 import de.waterdu.atlantis.file.auto.BasicData;
 import de.waterdu.atlantis.file.auto.FileBackedObject;
-import de.waterdu.atlantis.file.auto.I18nFile;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.proxy.delegate.ModLoaderDelegate;
 import de.waterdu.atlantis.trident.TineOwnership;
@@ -46,14 +45,12 @@ public final class Bootstrapper {
             Bootstrapped.class,
             BasicConfiguration.class,
             BasicData.class,
-            I18nFile.class,
             FileBackedObject.class,
             PageKey.class
     );
     private static final Set<Class<? extends Annotation>> CONFIG_ANNOTATIONS = Set.of(
             BasicConfiguration.class,
             BasicData.class,
-            I18nFile.class,
             FileBackedObject.class
     );
     private static final Map<Class<? extends Annotation>, List<AnnotatedClass>> ANNOTATED_CLASSES = new HashMap<>();

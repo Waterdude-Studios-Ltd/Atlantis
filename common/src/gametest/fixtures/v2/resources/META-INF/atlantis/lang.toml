@@ -1,0 +1,6 @@
+greeting = "Hello again."
+
+[prefixes]
+prefix = "[Fixture] "
+success = "[Fixture] <green>"
+warning = "[Fixture] <red>"

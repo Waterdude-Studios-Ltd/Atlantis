@@ -26,8 +26,7 @@ import java.util.Set;
 @SupportedAnnotationTypes({
         "de.waterdu.atlantis.file.auto.FileBackedObject",
         "de.waterdu.atlantis.file.auto.BasicConfiguration",
-        "de.waterdu.atlantis.file.auto.BasicData",
-        "de.waterdu.atlantis.file.auto.I18nFile"
+        "de.waterdu.atlantis.file.auto.BasicData"
 })
 @SupportedSourceVersion(SourceVersion.RELEASE_21)
 public final class AtlantisConfigValidator extends AbstractProcessor {
@@ -40,8 +39,7 @@ public final class AtlantisConfigValidator extends AbstractProcessor {
     }
 
     /**
-     * Tests every element with {@link FileBackedObject}, {@link BasicConfiguration}, {@link BasicData} or
-     * {@link I18nFile}.
+     * Tests every element with {@link FileBackedObject}, {@link BasicConfiguration} or {@link BasicData}.
      *
      * @param annotations the annotation types of this round
      * @param roundEnv the environment of this round
@@ -69,10 +67,6 @@ public final class AtlantisConfigValidator extends AbstractProcessor {
 
         for (var element : roundEnv.getElementsAnnotatedWith(BasicData.class)) {
             this.testElement(element, elements, interfaces, types, dataType, messager, "BasicData");
-        }
-
-        for (var element : roundEnv.getElementsAnnotatedWith(I18nFile.class)) {
-            this.testElement(element, elements, interfaces, types, dataType, messager, "I18nFile");
         }
 
         return true;
