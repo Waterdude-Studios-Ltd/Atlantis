@@ -1020,7 +1020,7 @@ and let Atlantis change the page.
   on the first page and no next page button on the last page, use
   `EditorButtons.pageButtons(buttons, pages, navigation, previous, next)`, where `previous` and `next` make a button
   with the name of the lang file and an item. Atlantis sets the index, the page and the click. The form without
-  `previous` and `next` gives arrows with the names `previousPage` and `nextPage` of the lang file of Atlantis.
+  `previous` and `next` gives arrows with the names `button.previous_page` and `button.next_page` of the lang file of Atlantis.
 - Give the handler of a list button its entry, not its slot.
 - For a page number in the title, use `PageOptions.builder().pageTitle(page -> ...)`. Atlantis sends the new title
   when the page changes.
@@ -1064,7 +1064,7 @@ Runnable ask = () -> reloading.ask(entity, answer -> {
 
 - The line that answers is not broadcast. The callbacks run on the server thread.
 - A message that the builder does not set is a text of the lang file of Atlantis, read when the prompt sends it (see
-  [Text](#7-text)). `promptAsk` names the cancel word of the prompt. Set `cancelledMessage(null)`,
+  [Text](#7-text)). `prompt.ask` names the cancel word of the prompt. Set `cancelledMessage(null)`,
   `timedOutMessage(null)` or `reloadedMessage(null)` for no message.
 - A validator gives an error message, or `null` for a valid answer. After an error, the prompt asks again.
 - The prompt ends without an answer when the player types the cancel word (default `cancel`), when the time runs out
@@ -1238,7 +1238,7 @@ kit are. Pages and messages for players use lang text (see [§7](#7-text)).
   - The kit checks the gates at each build and again at each change: each click on a button of an editor page (the
     settings, the kit pages, lists, confirmed buttons and the controls and buttons of the Tine), each answer to a
     prompt of `ask(...)`, and `ListPage.add(player, entry)`. A player who lost the node while the page was open
-    changes nothing: they get one message (`noPermissionToChange` in Atlantis' lang file), and the page goes back to
+    changes nothing: they get one message (`editor.no_permission_to_change` in Atlantis' lang file), and the page goes back to
     the first page above it that they may still see, or closes. Code of the Tine that changes something later, after
     a lookup or a wait, calls `page.allowsChange(player)` first.
   - A page without a gate is open to every player who can open it. Make such a page only when it is meant to be
@@ -1546,7 +1546,7 @@ in the callback (see [Loading and reloading](#loading-and-reloading)).
 |---|---|
 | `integer(name, min, max)`, `bool(name)`, `word(name)`, `text(name)` | the Brigadier types. `text` takes the rest of the input. |
 | `player(name, notFound)` | an online player, by name |
-| `playerData(name, CONFIG, Player.class, notFound)`, `playerData(name, CONFIG, Player.class, notFound, unreadable)` | a future of the player data of a player who can be offline, by name or UUID (with or without dashes). Continue with `later`. When the stored data of the player cannot be read (`ReadFailureException`), the future fails with `unreadable`, or else with `playerDataUnreadable` of Atlantis' lang file; the storage logged the failure, so the command logs nothing more. Do not wrap the argument to catch it. |
+| `playerData(name, CONFIG, Player.class, notFound)`, `playerData(name, CONFIG, Player.class, notFound, unreadable)` | a future of the player data of a player who can be offline, by name or UUID (with or without dashes). Continue with `later`. When the stored data of the player cannot be read (`ReadFailureException`), the future fails with `unreadable`, or else with `command.player_data_unreadable` of Atlantis' lang file; the storage logged the failure, so the command logs nothing more. Do not wrap the argument to catch it. |
 | `named(name, values, notFound)`, `named(name, values, nameOf, notFound)` | one of a list of named values, such as gyms or difficulties. The sender types the key as plain text, without case, with `_` for spaces. |
 
 - **Throw `CommandFailure.of(message)` to stop a handler** with a lang message. Do not nest `if` blocks for each

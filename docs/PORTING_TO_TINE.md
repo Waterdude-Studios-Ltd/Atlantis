@@ -330,8 +330,8 @@ AquaGyms' `LegacyCodesTest`, finds legacy codes in code.
   (see [Lang classes to lang files](#lang-classes-to-lang-files)).
   - First list the meanings: one name for each value in the whole Tine, declared once as a `Placeholder` constant.
     Reuse the names that the Tine already has.
-  - Change each text and its calls together. A text keyed by a variable, such as `venue.kind().promotedKey()`, gets
-    the same names in each text that the key can pick.
+  - Change each text and its calls together. A call whose entry is a variable, such as `venue.kind().promoted()`,
+    gets the same names in each text that it can pick.
   - The compiler finds each call: a plain value in place of a `Placeholder.Value` does not compile.
   - The build of the lang file fails on each `%1` or `%p` that stays.
 
@@ -368,9 +368,8 @@ their string keys are removed. Convert the lang classes of each mod in these ste
 7. **Check the texts:** remove the lang annotation from the old class, so that it compiles as a plain class, and move
    its public `static` fields to another class. Add the temporary test below, with `PATHS` filled from the table of
    step 5 and `OldMessages` replaced by the old class. It compares the default of each old field with the entry at
-   its path in the lang file. Run it, then delete the test and the old class. The test runs only when the main code
-   compiles. Against Atlantis 10 the old calls do not compile: then do step 8 first, and keep the old class until the
-   test passed.
+   its path in the lang file. The main code does not compile on Atlantis 10 until the old calls are gone: do step 8,
+   then run the test. Keep the old class until the test passes, then delete the test and the old class.
 8. **Change the call sites:** `format("key", values)` to `Strings.Group.Key.format(values)`; `neutral`, `positive`
    and `negative` to `prefixed`, `success` and `warning`; a direct field read to `.format()`; a `Message` used with
    its article or plural to `article()` or `plural(count)`. A key that the code picks at runtime becomes a
@@ -430,7 +429,7 @@ rows above `TextHelper.counter` need Atlantis 9.3.3 or later, the others 9.4.0.
 | `RandomHelper.nextInt(bound)` | `RandomUtils.getRandom().nextInt(bound)` |
 | `ReflectionHelper.field(type, name)` | `ReflectionUtils.declaredField(type, name)` |
 | `field.get(target)`, `field.set(target, value)` in a `@SneakyThrows` method | `ReflectionUtils.read(field, target)`, `write(field, target, value)` |
-| `TextHelper.counter(n)` | `TextUtils.ordinal(n)`, or `TextUtils.ordinalSuffix(n)` as a lang key |
+| `TextHelper.counter(n)` | `TextUtils.ordinal(n)`, or pick a lang entry by `TextUtils.ordinalSuffix(n)` |
 | `TimeHelper.millisecondsToHoursAndMinutes(millis)` | `TimeUtils.formatDuration(millis, (unit, value) -> ...)` |
 | `Logger`, which wrote a CSV line | `CsvLog.of(path, header...)` and `append(values...)` |
 | `CommandExecutor`, which put the name of the player in place of `@p` | `Command.of(text).prepareContext().player(name)` (`de.waterdu.atlantis.util.server.Command`), which fills `%player%` |
@@ -721,8 +720,9 @@ Rename each field, local variable, parameter and method that has an acronym in u
 
 - Make a list of the old and new names, and replace them at word boundaries. Then compile.
 - Before you replace a name, search for it in strings. Old text with legacy codes, such as AquaGyms' old
-  `"&eNPC Battle"` (now `"<yellow>NPC Battle"`), contains `eNPC`, and a lang key such as `"permanentNPCs"` must change
-  together with its field.
+  `"&eNPC Battle"` (now `"<yellow>NPC Battle"`), contains `eNPC`. Rename a field of an old lang class before you
+  convert it to a lang file (see [Lang classes to lang files](#lang-classes-to-lang-files)): its key comes from the
+  field name.
 - Do not change methods of Atlantis, Minecraft or the Pokémon mod (`getUUID`, `trainerAIs`), or NBT keys.
 - Each renamed field of a config or data class has a new key in the file (see
   [How Gson reads and writes data](TINE_STYLE_GUIDE.md#how-gson-reads-and-writes-data)).
