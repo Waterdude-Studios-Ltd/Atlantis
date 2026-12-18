@@ -1,11 +1,16 @@
 package de.waterdu.atlantis;
 
 import de.waterdu.atlantis.lang.LangFile;
+import de.waterdu.atlantis.testing.TineTesting;
+import de.waterdu.atlantis.util.text.Placeholder;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Objects;
 import java.util.regex.Pattern;
 
@@ -19,6 +24,7 @@ class StringsTest {
 
     private static final Pattern OLD_PLACEHOLDER = Pattern.compile("%[a-z][a-z0-9_]*%|%(\\d+|[A-Za-z](?![A-Za-z0-9_]))");
     private static final String WARNING_PREFIX = "<black>[<gradient:#3079ff:#1abedc>Atlantis</gradient>]<red> ";
+    private static final String LEGACY_CODES = "0123456789abcdefklmnorABCDEFKLMNOR";
 
     /**
      * Checks that an entry gives its default text when no lang file was read.
@@ -65,6 +71,89 @@ class StringsTest {
     @Test
     void placeholdersOfPlayerDataUnreadable() {
         assertThat(Strings.Command.PlayerDataUnreadable.placeholders()).containsExactly("player");
+    }
+
+    /**
+     * Checks that the texts of the lang file and the defaults of the settings of Atlantis are written with tags,
+     * without a legacy code.
+     *
+     * @throws IOException if the lang file cannot be read
+     * @throws LangFile.ParseException if the lang file is not valid TOML
+     */
+    @Test
+    void noTextHasALegacyCode() throws IOException, LangFile.ParseException {
+        var found = new ArrayList<String>();
+        readLangFile().entries().forEach((path, message) -> {
+            for (var text : new String[] {message.text(), message.article(), message.plural()}) {
+                legacyCodes(text).forEach(code -> found.add(path + ": " + code));
+            }
+        });
+
+        assertThat(found).isEmpty();
+        assertThat(TineTesting.legacyCodes(Settings.class)).isEmpty();
+    }
+
+    /**
+     * Checks that each placeholder of a text is declared once in {@link Placeholders}, and that each constant of
+     * {@link Placeholders} is used by a text.
+     *
+     * @throws IOException if the lang file cannot be read
+     * @throws LangFile.ParseException if the lang file is not valid TOML
+     * @throws IllegalAccessException if a constant cannot be read
+     */
+    @Test
+    void eachPlaceholderIsDeclaredOnce() throws IOException, LangFile.ParseException, IllegalAccessException {
+        var declared = new HashSet<String>();
+        for (var field : Placeholders.class.getDeclaredFields()) {
+            if (Modifier.isStatic(field.getModifiers()) && field.getType() == Placeholder.class) {
+                assertThat(declared.add(((Placeholder) field.get(null)).name())).as(field.getName()).isTrue();
+            }
+        }
+
+        var used = new HashSet<String>();
+        for (var message : readLangFile().entries().values()) {
+            used.addAll(Placeholder.names(message.text()));
+            used.addAll(Placeholder.names(message.article()));
+            used.addAll(Placeholder.names(message.plural()));
+        }
+
+        assertThat(declared).isEqualTo(used);
+        assertThat(Strings.Command.HelpLineWithDescription.placeholders()).containsExactly("command", "usage", "description");
+    }
+
+    /**
+     * Finds the legacy codes in a text, from left to right, by the rule of {@link TineTesting#legacyCodes(Class)}.
+     *
+     * @param text the text
+     * @return each code as it is written, such as {@code &c} or {@code &#ff0000}
+     */
+    private static List<String> legacyCodes(String text) {
+        var codes = new ArrayList<String>();
+        var index = 0;
+        while (index < text.length() - 1) {
+            var c = text.charAt(index);
+            var next = text.charAt(index + 1);
+            if (c == '&' && next == '&') {
+                index += 2;
+                continue;
+            }
+
+            if ((c == '&' || c == '§') && next == '#' && text.length() >= index + 8 && text.substring(index + 2, index + 8).chars().allMatch(digit -> Character.digit(digit, 16) >= 0)) {
+                codes.add(text.substring(index, index + 8));
+                index += 8;
+                continue;
+            }
+
+            if ((c == '&' || c == '§') && LEGACY_CODES.indexOf(next) >= 0) {
+                codes.add(text.substring(index, index + 2));
+                index += 2;
+                continue;
+            }
+
+            index++;
+        }
+
+        return codes;
     }
 
     /**
