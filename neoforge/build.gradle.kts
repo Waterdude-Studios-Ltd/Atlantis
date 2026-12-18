@@ -72,10 +72,6 @@ val locatorJar = tasks.register<Jar>("locatorJar") {
 
 offerJar(LOCATOR_JAR, locatorJar.name)
 
-/*
- * The locator tests compile the locator sources again instead of using locator.output: a dependency on locatorClasses
- * makes a cycle with the rule in multiloader-loader that runs each ProcessResources task after every KSP task.
- */
 val locatorTest: SourceSet = sourceSets.create("locatorTest") {
     val main = sourceSets.main.get()
     java.srcDirs(locator.java.srcDirs)
@@ -87,7 +83,7 @@ configurations.named(locatorTest.implementationConfigurationName) { extendsFrom(
 configurations.named(locatorTest.runtimeOnlyConfigurationName) { extendsFrom(configurations.testRuntimeOnly.get()) }
 
 val locatorTestTask = tasks.register<Test>("locatorTest") {
-    description = "Runs the tests of the FML locators."
+    description = "Runs the tests of the FML locators. They compile the locator sources again, because a dependency on locatorClasses makes a cycle with the rule in multiloader-loader that runs each ProcessResources task after every KSP task."
     group = "verification"
     testClassesDirs = locatorTest.output.classesDirs
     classpath = locatorTest.runtimeClasspath

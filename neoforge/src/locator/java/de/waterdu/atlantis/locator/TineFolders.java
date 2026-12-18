@@ -166,7 +166,6 @@ final class TineFolders {
         if (!modsFolder || TineFolders.hasTineExtension(file)) {
             return true;
         }
-
         return TineJarLocator.isTine(file);
     }
 

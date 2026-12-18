@@ -130,7 +130,6 @@ final class TineMixins {
         if (DEFERRED.isEmpty()) {
             return;
         }
-
         TridentLogger.error("{} Tine mixin config(s) were never given to Mixin, so they do not apply: {}", DEFERRED.size(), String.join(", ", DEFERRED.keySet()));
     }
 
