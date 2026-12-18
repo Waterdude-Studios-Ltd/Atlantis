@@ -23,6 +23,9 @@ import java.util.jar.JarFile;
  * in the mods folder. The locator runs before the mods folder locator of FML. It marks each Tine jar as located with
  * {@link ILaunchContext#addLocated(Path)}, so the mods folder locator skips the jar with only a debug line.
  * <p>
+ * It also registers the mixin configs of the Tines early, through {@link EarlyMixinConfigs}, so that a Tine mixin can
+ * target classes that load before mod construction.
+ * <p>
  * This class must not use classes of Atlantis: the service layer cannot see them. Its test for a Tine jar is the same
  * as the test of {@code Trident.isModsFolderTine}.
  */
@@ -42,23 +45,25 @@ public final class TineJarLocator implements IModFileCandidateLocator {
     private static final int PRIORITY = DEFAULT_PRIORITY + 100;
 
     /**
-     * Marks each Tine jar in the mods folder as located. It does nothing if the system property
-     * {@value #MODS_PROPERTY} is {@code false}.
+     * Marks each Tine jar in the mods folder as located, unless the system property {@value #MODS_PROPERTY} is
+     * {@code false}. Then it registers the mixin configs of the Tines early.
      *
      * @param context the launch context of FML
-     * @param pipeline the discovery pipeline. This locator adds no files to it.
+     * @param pipeline the discovery pipeline. This locator adds the early folder of the mixin configs to it, if a Tine
+     *     has a mixin config.
      */
     @Override
     public void findCandidates(ILaunchContext context, IDiscoveryPipeline pipeline) {
-        if (!TineJarLocator.isEnabled()) {
-            return;
-        }
-
-        for (var jar : TineJarLocator.jars(FMLPaths.MODSDIR.get())) {
-            if (TineJarLocator.isTine(jar) && context.addLocated(jar)) {
-                LOGGER.info("Found Tine file \"{}\" [locator: {}]. Atlantis loads it.", jar.getFileName(), this);
+        var modsFolder = FMLPaths.MODSDIR.get();
+        if (TineJarLocator.isEnabled()) {
+            for (var jar : TineJarLocator.jars(modsFolder)) {
+                if (TineJarLocator.isTine(jar) && context.addLocated(jar)) {
+                    LOGGER.info("Found Tine file \"{}\" [locator: {}]. Atlantis loads it.", jar.getFileName(), this);
+                }
             }
         }
+
+        EarlyMixinConfigs.register(FMLPaths.CONFIGDIR.get(), modsFolder, pipeline);
     }
 
     /**
