@@ -1919,8 +1919,10 @@ Use events first. If you need a mixin:
   - a config whose `parent` is not an early config of the same Tine, also a config in a loop of parents
   - a config with `injectors.injectionPoints` or `injectors.dynamicSelectors`
   - a config with a `minVersion` above the running Mixin, or a `requiredFeatures` entry that is not active
-  - a config with a `compatibilityLevel` that Mixin does not know or cannot change to
-  - a config with a value of a JSON type that Mixin cannot read, such as `"mixins": "X"`
+  - a config with a `compatibilityLevel` that Mixin does not know or cannot change to, or that the Java or the ASM of
+    the server does not support, such as `JAVA_22` on Java 21
+  - a config with a value of a JSON type that Mixin cannot read, such as `"mixins": "X"`, or with the key `logger`
+  - a config whose values the locator fails to check, such as a `minVersion` with a part above 32767
   - a config that the locator cannot read or copy
 
   Such a config applies only to classes that load after mods are constructed: for an earlier target, Mixin fails with
