@@ -1,6 +1,7 @@
 package de.waterdu.atlantis.lang;
 
 import com.google.gson.JsonParser;
+import de.waterdu.atlantis.file.AtlantisConfig;
 import de.waterdu.atlantis.file.Message;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.test.LogCapture;
@@ -19,6 +20,8 @@ import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -369,6 +372,69 @@ class LangRegistryTest {
         assertThat(LangRegistry.message(this.owner, GYM)).isNull();
         assertThat(LangRegistry.entries(this.owner)).isEmpty();
         assertThat(LangRegistry.reload(this.owner)).isFalse();
+    }
+
+    /**
+     * Checks that a reload of every config fails while the owner file is broken, names the owner file in the read
+     * failures, and succeeds again after the file is fixed.
+     *
+     * @throws Exception if a file cannot be written or the reload does not complete
+     */
+    @Test
+    void aFullReloadFailsWhileTheOwnerFileIsBroken() throws Exception {
+        LangRegistry.load(this.owner, bytes(DEFAULTS));
+        this.write(LangFile.OWNER_FILE, "a = \"x\"\na = \"y\"\n");
+
+        assertThat(await(AtlantisConfig.reload(this.owner, List.of()))).isFalse();
+        assertThat(AtlantisConfig.readFailures(this.owner)).containsOnlyKeys(LangFile.OWNER_FILE);
+        assertThat(AtlantisConfig.readFailures(this.owner).get(LangFile.OWNER_FILE)).contains("Line 2");
+
+        this.write(LangFile.OWNER_FILE, "[gym]\ndoesnt_exist = \"x\"\n");
+
+        assertThat(await(AtlantisConfig.reload(this.owner, List.of()))).isTrue();
+        assertThat(AtlantisConfig.readFailures(this.owner)).isEmpty();
+        assertThat(this.text(GYM)).isEqualTo("x");
+    }
+
+    /**
+     * Checks that a reload of every config of a mod without a lang file is successful.
+     *
+     * @throws Exception if the reload does not complete
+     */
+    @Test
+    void aFullReloadWithoutLangIsSuccessful() throws Exception {
+        assertThat(await(AtlantisConfig.reload(this.owner, List.of()))).isTrue();
+        assertThat(AtlantisConfig.readFailures(this.owner)).isEmpty();
+    }
+
+    /**
+     * Checks that an owner file that is not UTF-8 is logged and reported as such.
+     *
+     * @throws IOException if the file cannot be written
+     */
+    @Test
+    void anOwnerFileThatIsNotUtf8IsReported() throws IOException {
+        LangRegistry.load(this.owner, bytes(DEFAULTS));
+        Files.write(this.directory.resolve(LangFile.OWNER_FILE), "[gym]\ndoesnt_exist = \"é\"\n".getBytes(StandardCharsets.UTF_16));
+
+        try (var log = LogCapture.atlantis()) {
+            assertThat(LangRegistry.reload(this.owner)).isFalse();
+            assertThat(messages(log.events(Level.ERROR))).singleElement().asString().contains("not valid UTF-8");
+        }
+
+        assertThat(LangRegistry.readError(this.owner)).contains("not valid UTF-8");
+    }
+
+    /**
+     * Waits for a future of a reload.
+     *
+     * @param future the future
+     * @param <T> the type of the result
+     * @return the result
+     * @throws Exception if the future fails or does not complete in 10 seconds
+     */
+    private static <T> T await(CompletableFuture<T> future) throws Exception {
+        return future.get(10, TimeUnit.SECONDS);
     }
 
     /**

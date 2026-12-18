@@ -13,6 +13,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.lang.reflect.Type;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -92,6 +93,27 @@ public final class LangRegistry {
     }
 
     /**
+     * Checks if the texts of an owner are loaded.
+     *
+     * @param owner the mod or Tine ID
+     * @return {@code true} if a lang file of the owner was loaded and the owner was not removed
+     */
+    public static boolean isLoaded(String owner) {
+        return OWNERS.containsKey(owner);
+    }
+
+    /**
+     * Gets the error of the last read of the owner file of an owner. A read that is successful clears it.
+     *
+     * @param owner the mod or Tine ID
+     * @return the error, or {@code null} if the owner is not loaded or the last read of its owner file was successful
+     */
+    public static @Nullable String readError(String owner) {
+        var loaded = OWNERS.get(owner);
+        return loaded == null ? null : loaded.readError();
+    }
+
+    /**
      * Gets the loaded text of a path. Do not change the message that this method gives.
      *
      * @param owner the mod or Tine ID
@@ -135,7 +157,7 @@ public final class LangRegistry {
 
         var texts = new HashMap<>(loaded.texts());
         texts.put(path, LangMerge.copy(message));
-        OWNERS.put(owner, new Loaded(loaded.defaults(), Map.copyOf(texts), loaded.readFailed()));
+        OWNERS.put(owner, new Loaded(loaded.defaults(), Map.copyOf(texts), loaded.readError()));
     }
 
     /**
@@ -177,7 +199,7 @@ public final class LangRegistry {
      * @param texts the texts by path. The registry keeps an unmodifiable copy.
      */
     static void putForTesting(String owner, Map<String, Message> texts) {
-        OWNERS.put(owner, new Loaded(new LinkedHashMap<>(texts), Map.copyOf(texts), false));
+        OWNERS.put(owner, new Loaded(new LinkedHashMap<>(texts), Map.copyOf(texts), null));
     }
 
     /**
@@ -255,8 +277,9 @@ public final class LangRegistry {
                 file.problems().forEach(problem -> AtlantisLogger.info("{}: {}", ownerFile, problem));
                 ownerTexts = file.entries();
             } catch (IOException | LangFile.ParseException e) {
-                AtlantisLogger.error("Could not read {}, so the texts of {} did not change: {}", ownerFile, owner, e.getMessage());
-                return new Loaded(defaults, previous == null ? Map.copyOf(defaults) : previous.texts(), true);
+                var error = readError(e);
+                AtlantisLogger.error("Could not read {}, so the texts of {} did not change: {}", ownerFile, owner, error);
+                return new Loaded(defaults, previous == null ? Map.copyOf(defaults) : previous.texts(), error);
             }
         } else {
             logOldFile(owner, directory, ownerFile);
@@ -267,7 +290,26 @@ public final class LangRegistry {
         result.extraPlaceholders().forEach((path, names) -> AtlantisLogger.warn("{}: {} has placeholders that {} does not fill: %{}%", ownerFile, path, owner, String.join("%, %", names)));
         write(owner, result.merged(), defaults, result.changed());
 
-        return new Loaded(defaults, Map.copyOf(result.merged()), false);
+        return new Loaded(defaults, Map.copyOf(result.merged()), null);
+    }
+
+    /**
+     * Gives the error message of a failed read of an owner file.
+     *
+     * @param e the exception of the read
+     * @return the message of a TOML error, a message that tells that the file is not valid UTF-8, or the exception
+     *     with its class
+     */
+    private static String readError(Exception e) {
+        if (e instanceof LangFile.ParseException) {
+            return e.getMessage();
+        }
+
+        if (e instanceof CharacterCodingException) {
+            return "The file is not valid UTF-8. Save it as UTF-8.";
+        }
+
+        return e.toString();
     }
 
     /**
@@ -363,8 +405,18 @@ public final class LangRegistry {
      *
      * @param defaults the default of each text, in the order of the lang file
      * @param texts the current text of each path
-     * @param readFailed {@code true} if the last read of the owner file failed, so that a save must not write it
+     * @param readError the error of the last read of the owner file, or {@code null} if it was successful. A save
+     *     must not write a file that failed to read.
      */
-    private record Loaded(SequencedMap<String, Message> defaults, Map<String, Message> texts, boolean readFailed) {
+    private record Loaded(SequencedMap<String, Message> defaults, Map<String, Message> texts, @Nullable String readError) {
+
+        /**
+         * Checks if the last read of the owner file failed.
+         *
+         * @return {@code true} if the last read failed, so that a save must not write the owner file
+         */
+        boolean readFailed() {
+            return this.readError != null;
+        }
     }
 }

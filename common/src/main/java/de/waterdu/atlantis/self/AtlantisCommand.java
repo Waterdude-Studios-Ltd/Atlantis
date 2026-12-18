@@ -136,18 +136,18 @@ public class AtlantisCommand {
                 .requires(CommandUtils.requires(PERMISSION + ".reload", PermissionDefault.GAMEMASTER))
                 .executes(context -> {
                     var source = context.getSource();
-                    var langRead = LangRegistry.reload(Atlantis.ID);
+                    var langFailed = !LangRegistry.reload(Atlantis.ID) && LangRegistry.isLoaded(Atlantis.ID);
                     CompletableFuture.allOf(
                             Atlantis.CONFIG.config(Settings.class).read(),
                             Atlantis.CONFIG.config(Decorations.class).read()
                     ).whenCompleteAsync((done, error) -> {
-                        if (error != null || !langRead) {
+                        if (error != null) {
                             MessageUtils.send(AtlantisCommand.prefixed(Tags.RED + "Failed to reload the Atlantis configuration. See the log!"), source);
                             return;
                         }
 
                         PermissionRegistry.runProviders();
-                        MessageUtils.send(AtlantisCommand.prefixed(Tags.GREEN + "Reloaded the Atlantis configuration, lang file, decorations and permission providers."), source);
+                        MessageUtils.send(AtlantisCommand.prefixed(AtlantisCommand.reloadedMessage(langFailed)), source);
                     }, source.getServer());
                     return 0;
                 })
@@ -399,6 +399,20 @@ public class AtlantisCommand {
     private static @Nullable BlockPos gotoTarget(ServerLevel level, BlockPos from) {
         var safe = LevelUtils.safeStandingPosition(level, from);
         return safe != null ? safe : LevelUtils.safeStandingPosition(level, level.getSharedSpawnPos());
+    }
+
+    /**
+     * Gives the reply of {@code /atlantis reload} after the configs were read.
+     *
+     * @param langFailed {@code true} if the lang file of Atlantis failed to read
+     * @return the message, without the prefix
+     */
+    private static String reloadedMessage(boolean langFailed) {
+        if (langFailed) {
+            return Tags.RED + "Reloaded the Atlantis configuration, decorations and permission providers, but could not read "
+                    + Tags.WHITE + "config/" + Atlantis.ID + "/" + LangFile.OWNER_FILE + Tags.RED + ". See the log!";
+        }
+        return Tags.GREEN + "Reloaded the Atlantis configuration, lang file, decorations and permission providers.";
     }
 
     /**

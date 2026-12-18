@@ -1,5 +1,6 @@
 package de.waterdu.atlantis;
 
+import de.waterdu.atlantis.lang.LangEntry;
 import de.waterdu.atlantis.lang.LangFile;
 import de.waterdu.atlantis.testing.TineTesting;
 import de.waterdu.atlantis.util.text.Placeholder;
@@ -9,8 +10,10 @@ import java.io.IOException;
 import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.regex.Pattern;
 
@@ -119,6 +122,53 @@ class StringsTest {
 
         assertThat(declared).isEqualTo(used);
         assertThat(Strings.Command.HelpLineWithDescription.placeholders()).containsExactly("command", "usage", "description");
+    }
+
+    /**
+     * Checks that {@link Strings} has one constant for each text of the lang file, except the prefixes, and that the
+     * default of each constant, with its article, plural and each prefix, is the text of the lang file.
+     *
+     * @throws IOException if the lang file cannot be read
+     * @throws LangFile.ParseException if the lang file is not valid TOML
+     * @throws IllegalAccessException if a constant cannot be read
+     */
+    @Test
+    void eachConstantMatchesTheLangFile() throws IOException, LangFile.ParseException, IllegalAccessException {
+        var texts = readLangFile().entries();
+        var constants = new HashMap<String, LangEntry>();
+        collectEntries(Strings.class, constants);
+
+        var paths = new HashSet<>(texts.keySet());
+        paths.removeAll(List.of(LangFile.PREFIX, LangFile.SUCCESS, LangFile.WARNING));
+        assertThat(constants.keySet()).isEqualTo(paths);
+
+        constants.forEach((path, entry) -> {
+            var form = entry.article().plural(true);
+            var text = texts.get(path).get(true, true).get();
+            assertThat(form.prefixed().get()).as(path).isEqualTo(texts.get(LangFile.PREFIX).get(false, false).get() + text);
+            assertThat(form.success().get()).as(path).isEqualTo(texts.get(LangFile.SUCCESS).get(false, false).get() + text);
+            assertThat(form.warning().get()).as(path).isEqualTo(texts.get(LangFile.WARNING).get(false, false).get() + text);
+        });
+    }
+
+    /**
+     * Collects the {@link LangEntry} constants of a class and of its nested classes, by path.
+     *
+     * @param holder the class
+     * @param entries the map to put each constant in
+     * @throws IllegalAccessException if a constant cannot be read
+     */
+    private static void collectEntries(Class<?> holder, Map<String, LangEntry> entries) throws IllegalAccessException {
+        for (var field : holder.getDeclaredFields()) {
+            if (Modifier.isStatic(field.getModifiers()) && field.getType() == LangEntry.class) {
+                var entry = (LangEntry) field.get(null);
+                assertThat(entries.put(entry.path(), entry)).as(entry.path()).isNull();
+            }
+        }
+
+        for (var nested : holder.getDeclaredClasses()) {
+            collectEntries(nested, entries);
+        }
     }
 
     /**

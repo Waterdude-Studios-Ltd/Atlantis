@@ -293,8 +293,8 @@ public abstract class TineCommand {
     }
 
     /**
-     * Makes the {@code reload} sub-command. It runs {@link #reload()}, which reads every config of the mod again, then
-     * sends {@link #reloadedMessage(boolean, Map)}.
+     * Makes the {@code reload} sub-command. It runs {@link #reload()}, which reads the lang file and every config of the
+     * mod again, then sends {@link #reloadedMessage(boolean, Map)}.
      *
      * @param node the permission node of the sub-command
      * @param fallback the default of the node
@@ -311,7 +311,9 @@ public abstract class TineCommand {
      * hold old data before the read, or to check the data after it.
      *
      * @return a future of {@code true} if the reload was successful. The default is
-     *     {@link AtlantisConfig#reload(String, java.util.Collection)} of every config of the mod.
+     *     {@link AtlantisConfig#reload(String, java.util.Collection)} of every config of the mod, which also reads the
+     *     lang file of the mod. An override that reloads named classes must also call
+     *     {@link de.waterdu.atlantis.lang.LangRegistry#reload(String)} and use its result.
      */
     protected CompletableFuture<Boolean> reload() {
         return AtlantisConfig.reload(this.modId(), List.of());

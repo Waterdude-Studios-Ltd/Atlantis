@@ -16,6 +16,7 @@ import de.waterdu.atlantis.file.storage.Storage;
 import de.waterdu.atlantis.file.typeadapters.InterfaceTypeAdapter;
 import de.waterdu.atlantis.file.typeadapters.NumberListTypeAdapter;
 import de.waterdu.atlantis.file.typeadapters.ResourceLocationTypeAdapter;
+import de.waterdu.atlantis.lang.LangFile;
 import de.waterdu.atlantis.lang.LangRegistry;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.meta.ConfigEventPayload;
@@ -563,14 +564,14 @@ public final class AtlantisConfig {
      * @param mod the mod ID
      * @param classes the configuration classes to read. If empty, reads every config of the mod, except player data
      *     that is not force loaded, and first reads the lang file of the mod with {@link LangRegistry#reload(String)}.
-     *     The result of the lang file read does not change the future.
+     *     If the mod has loaded texts and that read fails, the load fails. If not empty, does not read the lang file.
      * @return a future that completes on the server thread after the reads, as {@link #loaded(String)} does
      */
     public static CompletableFuture<Boolean> reload(String mod, Collection<? extends Class<? extends Configuration>> classes) {
         var instance = AtlantisConfig.of(mod);
         var selected = new ArrayList<Config<?>>();
+        var langFailed = classes.isEmpty() && LangRegistry.isLoaded(mod) && !LangRegistry.reload(mod);
         if (classes.isEmpty()) {
-            LangRegistry.reload(mod);
             for (var config : instance.configs.values()) {
                 if (!config.isPlayerData() || config.shouldForceLoad()) {
                     selected.add(config);
@@ -594,21 +595,29 @@ public final class AtlantisConfig {
             reads.add(config.read(true));
         }
 
-        return instance.loads.begin(reads, () -> selected.stream().noneMatch(Config::hasReadFailures));
+        return instance.loads.begin(reads, () -> !langFailed && selected.stream().noneMatch(Config::hasReadFailures));
     }
 
     /**
-     * Gets the files of all configs of a mod that failed to read in the last full read of their config.
+     * Gets the files of all configs of a mod that failed to read in the last full read of their config, and the lang
+     * file of the mod, {@link LangFile#OWNER_FILE}, if its last read failed.
      *
      * @param mod the mod ID
      * @return the path of each file relative to the config directory of the mod, mapped to the error message
      * @see Config#readFailures()
+     * @see LangRegistry#readError(String)
      */
     public static Map<String, String> readFailures(String mod) {
         var failures = new TreeMap<String, String>();
         for (var config : AtlantisConfig.of(mod).configs.values()) {
             failures.putAll(config.readFailures());
         }
+
+        var langError = LangRegistry.readError(mod);
+        if (langError != null) {
+            failures.put(LangFile.OWNER_FILE, langError);
+        }
+
         return failures;
     }
 

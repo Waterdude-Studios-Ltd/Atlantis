@@ -654,7 +654,7 @@ public final class AtlantisConfigFinder {
          * @param clazz the configuration class
          * @param storage supplies the storage of the config
          * @param force reads player data from storage when the configs of the mod load
-             * @param aon writes the files in the AON format instead of JSON
+         * @param aon writes the files in the AON format instead of JSON
          * @throws InstantiationException if the class is abstract
          * @throws IllegalAccessException if the constructor is not accessible
          * @throws NoSuchMethodException if the class has no public zero-argument constructor
