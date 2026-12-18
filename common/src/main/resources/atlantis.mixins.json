@@ -39,6 +39,7 @@
     "registry.MixinRegistryDataLoaderLoader"
   ],
   "client": [
+    "network.MixinClientCommonPacketListenerImpl",
     "player.MixinLocalPlayer"
   ],
   "server": [],

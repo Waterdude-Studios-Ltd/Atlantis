@@ -4,6 +4,8 @@ import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.proxy.delegate.ModLoaderDelegate;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEventBus;
+import de.waterdu.atlantis.network.internal.AtlantisFrame;
+import de.waterdu.atlantis.network.internal.Frames;
 import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.util.bootstrap.AnnotationScanner;
 import de.waterdu.atlantis.util.server.CommandRegistry;
@@ -17,12 +19,18 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerWorldEvents;
 import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
+import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+import net.fabricmc.fabric.api.networking.v1.ServerConfigurationNetworking;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.loader.api.metadata.ModOrigin;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.ServerCommonPacketListenerImpl;
+import net.minecraft.server.network.ServerConfigurationPacketListenerImpl;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ForcedChunksSavedData;
@@ -55,11 +63,14 @@ public class FabricProxy extends FabricTridentHost implements ModLoaderDelegate 
     private volatile @Nullable MinecraftServer server;
 
     /**
-     * Registers the command, server lifecycle, tick and player listeners, runs the default setup, then runs
-     * {@code init} directly. The login and logout hooks run from {@code MixinFabricPlayerList}.
+     * Registers the {@code atlantis:main} channel and the command, server lifecycle, tick and player listeners, runs
+     * the default setup, then runs {@code init} directly. The login and logout hooks run from
+     * {@code MixinFabricPlayerList}.
      */
     @Override
     public void setup() {
+        FabricProxy.registerChannel();
+
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> CommandRegistry.registerAll(dispatcher));
 
         ServerLifecycleEvents.SERVER_STARTING.register(it -> {
@@ -83,6 +94,37 @@ public class FabricProxy extends FabricTridentHost implements ModLoaderDelegate 
         ModLoaderDelegate.super.setup();
 
         this.init(null, Runnable::run);
+    }
+
+    /**
+     * Registers the payload type of the {@code atlantis:main} channel in the four payload type registries, because both
+     * sides encode and decode it in both directions, and the server receivers for the configuration phase and the
+     * game. The receivers are what the server tells a client that it can get. The configuration receiver runs on the
+     * network thread and the game receiver on the server thread; {@link Frames} runs the handlers on the server thread.
+     * The client receivers are registered by {@code AtlantisFabricClient}.
+     */
+    private static void registerChannel() {
+        PayloadTypeRegistry.configurationC2S().register(AtlantisFrame.TYPE, AtlantisFrame.STREAM_CODEC);
+        PayloadTypeRegistry.configurationS2C().register(AtlantisFrame.TYPE, AtlantisFrame.STREAM_CODEC);
+        PayloadTypeRegistry.playC2S().register(AtlantisFrame.TYPE, AtlantisFrame.STREAM_CODEC);
+        PayloadTypeRegistry.playS2C().register(AtlantisFrame.TYPE, AtlantisFrame.STREAM_CODEC);
+        ServerConfigurationNetworking.registerGlobalReceiver(AtlantisFrame.TYPE, (payload, context) -> Frames.receiveOnServer(context.networkHandler(), payload.data()));
+        ServerPlayNetworking.registerGlobalReceiver(AtlantisFrame.TYPE, (payload, context) -> Frames.receiveOnServer(context.player().connection, payload.data()));
+    }
+
+    /**
+     * Checks if the client of a connection said that it can get the {@code atlantis:main} channel in the phase of the
+     * listener, with {@code canSend}.
+     *
+     * @param listener the server listener of the connection
+     * @return {@code true} if the client can get the channel
+     */
+    @Override
+    public boolean canReceiveFrames(ServerCommonPacketListenerImpl listener) {
+        if (listener instanceof ServerConfigurationPacketListenerImpl configuration) {
+            return ServerConfigurationNetworking.canSend(configuration, AtlantisFrame.TYPE);
+        }
+        return listener instanceof ServerGamePacketListenerImpl game && ServerPlayNetworking.canSend(game, AtlantisFrame.TYPE);
     }
 
     /**

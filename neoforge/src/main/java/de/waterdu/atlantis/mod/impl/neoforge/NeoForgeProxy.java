@@ -9,6 +9,8 @@ import de.waterdu.atlantis.mod.proxy.delegate.ModLoaderDelegate;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEventBus;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
 import de.waterdu.atlantis.mod.version.UpdateChecker;
+import de.waterdu.atlantis.network.internal.AtlantisFrame;
+import de.waterdu.atlantis.network.internal.Frames;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionCheck;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionStatus;
 import de.waterdu.atlantis.trident.Trident;
@@ -16,9 +18,11 @@ import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.util.server.CommandRegistry;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.ServerCommonPacketListenerImpl;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ForcedChunksSavedData;
@@ -45,6 +49,9 @@ import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
+import net.neoforged.neoforge.network.handling.IPayloadContext;
+import net.neoforged.neoforge.network.registration.HandlerThread;
 import net.neoforged.neoforge.server.ServerLifecycleHooks;
 import net.neoforged.neoforge.server.permission.events.PermissionGatherEvent;
 import net.neoforged.neoforgespi.language.IModInfo;
@@ -86,13 +93,15 @@ public class NeoForgeProxy extends NeoForgeTridentHost implements ModLoaderDeleg
     }
 
     /**
-     * Calls {@link #init} at {@link FMLCommonSetupEvent}, then runs the bootstrap.
+     * Calls {@link #init} at {@link FMLCommonSetupEvent}, registers the {@code atlantis:main} channel at
+     * {@link RegisterPayloadHandlersEvent}, then runs the bootstrap.
      */
     @Override
     public void setup() {
         var bus = this.modEventBus.dereference();
 
         bus.addListener(FMLCommonSetupEvent.class, it -> this.init(it, it::enqueueWork));
+        bus.addListener(RegisterPayloadHandlersEvent.class, NeoForgeProxy::registerPayloads);
 
         ModLoaderDelegate.super.setup();
     }
@@ -124,6 +133,46 @@ public class NeoForgeProxy extends NeoForgeTridentHost implements ModLoaderDeleg
         Atlantis.listeners();
 
         ModLoaderDelegate.super.init(event, enqueue);
+    }
+
+    /**
+     * Registers the {@code atlantis:main} channel: optional, so that a client without it can join, for the
+     * configuration phase and the game, in both directions, with the fixed version {@link AtlantisFrame#PAYLOAD_VERSION}.
+     * Its handler runs on the network thread, and {@link Frames} moves the work to the main thread of the side.
+     *
+     * @param event the event of the mod bus
+     */
+    private static void registerPayloads(RegisterPayloadHandlersEvent event) {
+        event.registrar(AtlantisFrame.PAYLOAD_VERSION)
+                .optional()
+                .executesOn(HandlerThread.NETWORK)
+                .commonBidirectional(AtlantisFrame.TYPE, AtlantisFrame.STREAM_CODEC, NeoForgeProxy::receiveFrame);
+    }
+
+    /**
+     * Passes a frame to {@link Frames}: a frame that the server got to the server side, and a frame that the client got
+     * to the client side.
+     *
+     * @param frame the frame
+     * @param context the context of the payload
+     */
+    private static void receiveFrame(AtlantisFrame frame, IPayloadContext context) {
+        if (context.flow() == PacketFlow.SERVERBOUND) {
+            Frames.receiveOnServer((ServerCommonPacketListenerImpl) context.listener(), frame.data());
+        } else {
+            Frames.receiveOnClient(context.listener(), frame.data());
+        }
+    }
+
+    /**
+     * Checks if the client of a connection has the {@code atlantis:main} channel in the phase of the listener.
+     *
+     * @param listener the server listener of the connection
+     * @return {@code true} if NeoForge can send the channel to the client
+     */
+    @Override
+    public boolean canReceiveFrames(ServerCommonPacketListenerImpl listener) {
+        return listener.hasChannel(AtlantisFrame.TYPE);
     }
 
     /**

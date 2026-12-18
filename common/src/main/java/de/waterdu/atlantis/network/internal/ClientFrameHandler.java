@@ -1,0 +1,24 @@
+package de.waterdu.atlantis.network.internal;
+
+import net.minecraft.network.PacketListener;
+
+/**
+ * Handles the frames of one {@link FrameKind} that the client gets. Register it with
+ * {@link Frames#handleOnClient(FrameKind, ClientFrameHandler)}. The client network calls it on the client main thread.
+ * The handler type uses no client class, so common code can name it, but its handlers belong to client code.
+ */
+@FunctionalInterface
+public interface ClientFrameHandler {
+
+    /**
+     * Handles a frame, or a whole message that came in parts. Decode the body here, before the method returns: the
+     * body is not read again. Throw {@link BadFrameException}, or let the decode throw, if the frame cannot be read:
+     * {@link Frames} then logs it as a bad frame.
+     *
+     * @param listener the listener of the connection: a {@code ClientConfigurationPacketListenerImpl} in the
+     *     configuration phase, or a {@code ClientPacketListener} in the game
+     * @param connection the frame state of the connection
+     * @param frame the frame, whose kind is the kind of this handler
+     */
+    void handle(PacketListener listener, ConnectionFrames connection, FrameReader.Frame frame);
+}

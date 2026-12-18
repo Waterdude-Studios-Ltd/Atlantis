@@ -49,6 +49,13 @@ public record AtlantisFrame(byte[] data) implements CustomPacketPayload {
     public static final Type<AtlantisFrame> TYPE = new Type<>(ID);
 
     /**
+     * The payload version that NeoForge negotiates for the channel. It never changes: when two NeoForge sides have the
+     * channel with different versions, NeoForge disconnects the client, also for an optional channel. The version of
+     * the Atlantis protocol goes in the hello.
+     */
+    public static final String PAYLOAD_VERSION = "1";
+
+    /**
      * The codec of the payload: a VarInt length, then the bytes, as {@code ByteBufCodecs.byteArray} writes them. The
      * decode never throws and never allocates more than the buffer holds: a length that is not valid, that is larger
      * than {@link #MAX_CLIENTBOUND_FRAME_SIZE} or that is larger than the bytes left skips the rest of the buffer and

@@ -26,6 +26,7 @@ import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEventBus;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.BattleEndReason;
+import de.waterdu.atlantis.network.internal.Frames;
 import de.waterdu.atlantis.occasion.OccasionManager;
 import de.waterdu.atlantis.occasion.OccasionRecovery;
 import de.waterdu.atlantis.permission.PermissionDefault;
@@ -48,6 +49,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.ServerCommonPacketListenerImpl;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ForcedChunksSavedData;
@@ -161,7 +163,8 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
 
     /**
      * Advances the tick counters of {@link TimeUtils}, fires {@link UEvent#SERVER_TICK_POST} at the end of a server
-     * tick, then advances the runtime levels that {@link RuntimeLevels} removes.
+     * tick, then advances the runtime levels that {@link RuntimeLevels} removes, and drops the message parts that
+     * waited too long with {@link Frames#tick}.
      *
      * @param server the server that ticks
      */
@@ -169,6 +172,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         TimeUtils.tick();
         this.event(UEvent.SERVER_TICK_POST).emit(new ServerTickEventPayload.Post(server));
         RuntimeLevels.onServerTickPost(server);
+        Frames.tick(server);
     }
 
     /**
@@ -541,6 +545,19 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
      * @param data the forced chunk data of the level
      */
     void reinstateLoaderForcedChunks(ServerLevel level, ForcedChunksSavedData data);
+
+    /**
+     * Checks if the client of a connection can get the frames of the {@code atlantis:main} channel. {@link Frames}
+     * asks before each send, because NeoForge throws for a payload that the client cannot get. NeoForge asks
+     * {@code hasChannel}, Fabric asks {@code canSend} of the phase of the listener.
+     *
+     * @param listener the server listener of the connection, in the configuration phase or in the game
+     * @return {@code true} if the client has the channel. The default is {@code false}, for loaders without the
+     *     channel, such as the test loaders.
+     */
+    default boolean canReceiveFrames(ServerCommonPacketListenerImpl listener) {
+        return false;
+    }
 
     /**
      * Checks if the server is a hybrid server that also runs Bukkit plugins, such as Arclight or Mohist.

@@ -1,0 +1,23 @@
+package de.waterdu.atlantis.network.internal;
+
+import net.minecraft.server.network.ServerCommonPacketListenerImpl;
+
+/**
+ * Handles the frames of one {@link FrameKind} that the server gets. Register it with
+ * {@link Frames#handleOnServer(FrameKind, ServerFrameHandler)}. {@link Frames} calls it on the server thread.
+ */
+@FunctionalInterface
+public interface ServerFrameHandler {
+
+    /**
+     * Handles a frame, or a whole message that came in parts. Decode the body here, before the method returns: the
+     * body is not read again. Throw {@link BadFrameException}, or let the decode throw, if the frame cannot be read:
+     * {@link Frames} then counts it as a bad frame of the peer.
+     *
+     * @param listener the listener of the connection: a {@code ServerConfigurationPacketListenerImpl} in the
+     *     configuration phase, or a {@code ServerGamePacketListenerImpl}, which holds the player, in the game
+     * @param connection the frame state of the connection
+     * @param frame the frame, whose kind is the kind of this handler
+     */
+    void handle(ServerCommonPacketListenerImpl listener, ConnectionFrames connection, FrameReader.Frame frame);
+}
