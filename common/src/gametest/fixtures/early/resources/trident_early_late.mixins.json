@@ -1,0 +1,9 @@
+{
+  "parent": "trident_early_base.json",
+  "required": false,
+  "minVersion": "0.8",
+  "package": "de.waterdu.tridentearly.late",
+  "mixins": [
+    "ServerWatchdogMixin"
+  ]
+}

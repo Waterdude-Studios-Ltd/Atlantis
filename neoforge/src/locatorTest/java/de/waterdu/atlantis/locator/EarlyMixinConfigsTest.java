@@ -275,6 +275,29 @@ class EarlyMixinConfigsTest {
     }
 
     /**
+     * Checks that a config whose parent the Tine does not copy is not registered or copied, so that Trident adds it
+     * later with its parent, and that a config whose parent the Tine copies still registers.
+     */
+    @Test
+    void aConfigWithAnUnlistedParentIsLeftToTrident() throws IOException {
+        jar(this.tridentFolder(), "a.jar", Map.of(
+                "tine.json", tine("a", "a.mixins.json", "b.mixins.json", "c.mixins.json"),
+                "a.mixins.json", "{\"parent\": \"base.mixins.json\", \"package\": \"p\"}",
+                "b.mixins.json", "{\"parent\": \"c.mixins.json\", \"package\": \"q\"}",
+                "c.mixins.json", CONFIG
+        ));
+        var calls = new Calls();
+
+        try (var log = LogCapture.open()) {
+            assertThat(calls.register(this.config, this.mods)).containsExactly("b.mixins.json", "c.mixins.json");
+            assertThat(log.messages(Level.INFO)).contains("Leaving mixin config a.mixins.json of Tine a to Trident, its parent base.mixins.json is not a mixin config of the Tine");
+        }
+
+        assertThat(calls.configs).containsExactly(Map.entry("b.mixins.json", "a"), Map.entry("c.mixins.json", "a"));
+        assertThat(calls.folders).singleElement().satisfies(folder -> assertThat(folder.resolve("a.mixins.json")).doesNotExist());
+    }
+
+    /**
      * Checks that a config name that a mod declares is skipped with the error text of Trident and is not copied, and
      * that the other configs of the Tine still register.
      */

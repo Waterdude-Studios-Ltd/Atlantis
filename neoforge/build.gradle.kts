@@ -138,6 +138,9 @@ neoForge {
         register("atlantis_test") {
             sourceSet(gametest)
         }
+        register("atlantis_locator") {
+            sourceSet(locator)
+        }
     }
 }
 
@@ -145,9 +148,21 @@ sourceSets.main {
     resources.srcDir("src/generated/resources")
 }
 
-tasks.matching { it.name == "runGameTestServer" }.configureEach {
+val tineEarlyFixture = configurations.named("tineEarlyFixture")
+val tineRefusedFixture = configurations.named("tineRefusedFixture")
+
+tasks.withType<JavaExec>().matching { it.name == "runGameTestServer" }.configureEach {
     val runDir = layout.buildDirectory.dir("run/gameTest")
+    val earlyFixture = tineEarlyFixture.get()
+    val refusedFixture = tineRefusedFixture.get()
+    dependsOn(earlyFixture, refusedFixture)
+    jvmArgumentProviders.add(CommandLineArgumentProvider {
+        listOf("-Datlantis.trident.dev=" + earlyFixture.files.joinToString(File.pathSeparator), "-Datlantis.trident.watch=false")
+    })
     doFirst {
-        runDir.get().asFile.let { dir -> listOf("config", "world", "ops.json").forEach { dir.resolve(it).deleteRecursively() } }
+        runDir.get().asFile.let { dir ->
+            listOf("config", "world", "ops.json").forEach { dir.resolve(it).deleteRecursively() }
+            refusedFixture.singleFile.let { jar -> jar.copyTo(dir.resolve("config/atlantis/trident/${jar.name}")) }
+        }
     }
 }

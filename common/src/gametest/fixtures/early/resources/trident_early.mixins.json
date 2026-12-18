@@ -1,0 +1,10 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "de.waterdu.tridentearly.mixin",
+  "plugin": "de.waterdu.tridentearly.EarlyFixturePlugin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "BootstrapMixin"
+  ]
+}

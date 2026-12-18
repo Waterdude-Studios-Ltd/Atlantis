@@ -1,0 +1,6 @@
+{
+  "id": "trident_early",
+  "version": "1.0.0",
+  "name": "Trident Early Mixin Fixture",
+  "mixins": ["trident_early.mixins.json", "trident_early_late.mixins.json"]
+}

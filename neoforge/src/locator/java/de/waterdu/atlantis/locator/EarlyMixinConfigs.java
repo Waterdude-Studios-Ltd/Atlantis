@@ -85,6 +85,7 @@ final class EarlyMixinConfigs {
     private static final Pattern ID = Pattern.compile("[a-z0-9_][a-z0-9_.-]*");
     private static final String TINE_METADATA = "tine.json";
     private static final String PLUGIN = "plugin";
+    private static final String PARENT = "parent";
     private static final String MIXINS = "mixins";
     private static final String CONFIG = "config";
     private static final String ANOTHER_MOD = "another mod";
@@ -398,8 +399,9 @@ final class EarlyMixinConfigs {
 
     /**
      * Claims and rewrites the configs of a Tine. A config whose name a mod declares, or an earlier Tine claimed, is
-     * skipped with the error text of {@code TineMixins.register}. A config that is not a JSON object is claimed, but
-     * not copied.
+     * skipped with the error text of {@code TineMixins.register}. A config that is not a JSON object, or whose
+     * {@code parent} is not a copied config of the same Tine, is claimed, but not copied: Mixin could not read the
+     * parent from the early folder, so Trident adds the config later.
      *
      * @param tine the Tine
      * @param modConfigs the mod that declares each mixin config of a mod file, by config name
@@ -407,6 +409,8 @@ final class EarlyMixinConfigs {
      * @param copies the rewritten copy of each config by name. This method adds to it.
      */
     private static void copy(TineMixins tine, Map<String, String> modConfigs, Map<String, String> owners, Map<String, byte[]> copies) {
+        var parents = new LinkedHashMap<String, String>();
+        var own = new LinkedHashMap<String, byte[]>();
         for (var entry : tine.configs().entrySet()) {
             var name = entry.getKey();
             var mod = modConfigs.get(name);
@@ -422,11 +426,42 @@ final class EarlyMixinConfigs {
             }
 
             try {
-                copies.put(name, EarlyMixinConfigs.rewrite(entry.getValue(), tine.id()));
+                own.put(name, EarlyMixinConfigs.rewrite(entry.getValue(), tine.id()));
+                var parent = EarlyMixinConfigs.parent(entry.getValue());
+                if (parent != null) {
+                    parents.put(name, parent);
+                }
             } catch (RuntimeException e) {
                 LOGGER.warn("Skipping mixin config {} of Tine {}, because it is not valid: {}", name, tine.id(), e.getMessage());
             }
         }
+
+        var changed = true;
+        while (changed) {
+            changed = false;
+
+            for (var entry : parents.entrySet()) {
+                if (own.containsKey(entry.getKey()) && !own.containsKey(entry.getValue())) {
+                    own.remove(entry.getKey());
+                    LOGGER.info("Leaving mixin config {} of Tine {} to Trident, its parent {} is not a mixin config of the Tine", entry.getKey(), tine.id(), entry.getValue());
+                    changed = true;
+                }
+            }
+        }
+
+        copies.putAll(own);
+    }
+
+    /**
+     * Reads the {@code parent} of a mixin config.
+     *
+     * @param config the JSON of the config
+     * @return the name of the parent, or {@code null} if the config names none
+     * @throws RuntimeException if the config is not valid JSON
+     */
+    private static @Nullable String parent(byte[] config) {
+        var parsed = JsonParser.parseString(new String(config, StandardCharsets.UTF_8));
+        return parsed.isJsonObject() ? EarlyMixinConfigs.string(parsed.getAsJsonObject().get(PARENT)) : null;
     }
 
     /**

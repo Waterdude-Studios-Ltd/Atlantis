@@ -253,7 +253,8 @@ public final class Trident {
 
     /**
      * Finds, validates and orders the Tines, adds them to the class path and registers their mixin configs. Only the
-     * first call does this. Later calls return the first result and ignore their arguments.
+     * first call does this. Later calls return the first result and ignore their arguments. If the first call ran
+     * while Mixin selected configs, as on NeoForge, a later call adds the mixin configs that Mixin could not take then.
      *
      * @param host the host that gives the config directory, the loaded mods and the class path
      * @param annotations the annotations to look for on the Tine classes
@@ -265,6 +266,8 @@ public final class Trident {
             Trident.annotations = List.copyOf(annotations);
             discovery = Trident.find(host, annotations);
         }
+
+        TineMixins.registerDeferred();
         return discovery;
     }
 

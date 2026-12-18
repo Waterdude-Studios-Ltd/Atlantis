@@ -18,6 +18,13 @@ val commonGametestResources: Configuration = configurations.create("commonGamete
     isCanBeResolved = true
 }
 
+val tineEarlyFixture: Configuration = configurations.create("tineEarlyFixture") {
+    isCanBeResolved = true
+}
+val tineRefusedFixture: Configuration = configurations.create("tineRefusedFixture") {
+    isCanBeResolved = true
+}
+
 val is_atlantis = commonMod.id == "atlantis"
 
 fun localOptionalJar(name: String): File? = listOfNotNull(
@@ -43,6 +50,8 @@ dependencies {
     commonResources(project(path = commonPath, configuration = "commonResources"))
     commonGametestJava(project(path = commonPath, configuration = "commonGametestJava"))
     commonGametestResources(project(path = commonPath, configuration = "commonGametestResources"))
+    tineEarlyFixture(project(path = commonPath, configuration = "tineEarlyFixture"))
+    tineRefusedFixture(project(path = commonPath, configuration = "tineRefusedFixture"))
 
     "compileOnly"("org.jspecify:jspecify:1.0.0")
     "annotationProcessor"("org.jspecify:jspecify:1.0.0")
