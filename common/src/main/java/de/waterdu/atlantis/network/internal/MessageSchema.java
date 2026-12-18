@@ -48,7 +48,7 @@ public final class MessageSchema {
         }
 
         var annotation = type.getAnnotation(MessageId.class);
-        var name = annotation == null ? snakeCase(type.getSimpleName()) : annotation.value();
+        var name = annotation == null ? MessageNames.snakeCase(type.getSimpleName()) : annotation.value();
         if (!ResourceLocation.isValidPath(name)) {
             throw new IllegalArgumentException("The name \"" + name + "\" of message " + type.getName()
                 + " is not a valid resource location path. Give the message a name with @MessageId.");
@@ -184,39 +184,5 @@ public final class MessageSchema {
         }
 
         return 0;
-    }
-
-    /**
-     * Converts a class name such as {@code PointsChanged} or {@code HTTPServerReady} to snake case, such as
-     * {@code points_changed} or {@code http_server_ready}.
-     *
-     * @param name the class name
-     * @return the name in snake case
-     */
-    static String snakeCase(String name) {
-        var builder = new StringBuilder(name.length() + 4);
-        for (var i = 0; i < name.length(); i++) {
-            var c = name.charAt(i);
-            if (Character.isUpperCase(c) && i > 0 && startsWord(name, i)) {
-                builder.append('_');
-            }
-
-            builder.append(Character.toLowerCase(c));
-        }
-
-        return builder.toString();
-    }
-
-    /**
-     * @param name the class name
-     * @param index the index of an uppercase character after the first character
-     * @return whether the character starts a new word
-     */
-    private static boolean startsWord(String name, int index) {
-        var previous = name.charAt(index - 1);
-        if (!Character.isUpperCase(previous)) {
-            return true;
-        }
-        return index + 1 < name.length() && Character.isLowerCase(name.charAt(index + 1));
     }
 }

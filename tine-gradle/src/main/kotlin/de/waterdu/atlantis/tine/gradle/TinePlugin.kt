@@ -39,6 +39,8 @@ import java.util.jar.JarFile
  * against Atlantis' common API. It builds a Mojang-named jar. It adds a Fabric server run that loads the Tine through
  * Trident, and a client run that joins this server. Tines are server-only. Thus, the client run does not load the Tine.
  *
+ * The build runs Atlantis' annotation processors, which check the Tine's Atlantis annotations and message records.
+ *
  * Mixins stay in Mojang names without a refmap. NeoForge runs on Mojang names, and Atlantis itself remaps Tines for
  * Fabric production. Thus, the plugin turns off Loom's mixin annotation processor.
  *
@@ -121,7 +123,6 @@ class TinePlugin : Plugin<Project> {
                 officialMojangMappings()
                 parchment("org.parchmentmc.data:parchment-${versions.minecraft}:${versions.parchment}@zip")
             })
-            add("modCompileOnly", "${versions.group}:atlantis-common:${versions.atlantisArtifact}")
             add("compileOnly", "org.jspecify:jspecify:1.0.0")
 
             add("modLocalRuntime", "net.fabricmc:fabric-loader:${versions.fabricLoader}")
@@ -129,6 +130,7 @@ class TinePlugin : Plugin<Project> {
             add("modLocalRuntime", "${versions.group}:atlantis-fabric:${versions.atlantisArtifact}")
         }
 
+        addAtlantisCommon(versions)
         TineTests.configure(this)
         TineFile.configure(this, tine.tineFile)
         configureLang(tine.lang)
@@ -498,4 +500,16 @@ class TinePlugin : Plugin<Project> {
          */
         fun generatePassword(): String = HexFormat.of().formatHex(ByteArray(PASSWORD_BYTES).also(SecureRandom()::nextBytes))
     }
+}
+
+/**
+ * Adds Atlantis' common jar to the compile classpath, and to the processor path, so that the build runs Atlantis'
+ * annotation processors.
+ *
+ * @param versions the versions that the Tine builds against
+ */
+internal fun Project.addAtlantisCommon(versions: TineVersions) {
+    val common = "${versions.group}:atlantis-common:${versions.atlantisArtifact}"
+    dependencies.add("modCompileOnly", common)
+    dependencies.add("annotationProcessor", common)
 }
