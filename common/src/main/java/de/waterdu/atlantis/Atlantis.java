@@ -78,9 +78,13 @@ public class Atlantis {
     public static final String NAME = BuildInfo.NAME;
     public static final String VERSION = BuildInfo.VERSION;
     /**
-     * Username of the Atlantis author account. {@link #isPlayerWater(String)} matches it case-insensitively.
+     * Username of the Atlantis author account, Waterdude. {@link #isPlayerWater(String)} matches it case-insensitively.
      */
     public static final String WATER_NAME = "Waterdude";
+    /**
+     * UUID of the Atlantis author account, Waterdude.
+     */
+    public static final UUID WATER_UUID = UUID.fromString("04e10682-dfe3-4c2f-9bcb-5e04ec7b647d");
     /**
      * {@link #WATER_NAME} as an author list, for APIs that take one.
      */
@@ -137,13 +141,11 @@ public class Atlantis {
     }
 
     /**
-     * Always false, because no UUID is registered for the author account. Use a name-based overload instead.
-     *
      * @param uuid the UUID to check
-     * @return false
+     * @return whether the UUID is {@link #WATER_UUID}
      */
     public static boolean isPlayerWater(UUID uuid) {
-        return false;
+        return WATER_UUID.equals(uuid);
     }
 
     /**
