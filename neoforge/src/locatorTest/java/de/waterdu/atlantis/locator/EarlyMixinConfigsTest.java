@@ -4,6 +4,10 @@ import com.google.gson.JsonParser;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
 import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.trident.TridentHost;
+import net.neoforged.neoforgespi.language.IConfigurable;
+import net.neoforged.neoforgespi.language.IModFileInfo;
+import net.neoforged.neoforgespi.language.IModInfo;
+import net.neoforged.neoforgespi.locating.IModFile;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LogEvent;
@@ -23,6 +27,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -32,6 +37,9 @@ import java.util.jar.JarOutputStream;
 import java.util.jar.Manifest;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * Tests that {@link EarlyMixinConfigs} and {@link TineFolders} find the Tines as Trident does, and register their
@@ -267,6 +275,45 @@ class EarlyMixinConfigsTest {
     }
 
     /**
+     * Checks that a config name that a mod declares is skipped with the error text of Trident and is not copied, and
+     * that the other configs of the Tine still register.
+     */
+    @Test
+    void aNameThatAModDeclaresIsSkipped() throws IOException {
+        jar(this.tridentFolder(), "a.jar", Map.of(
+                "tine.json", tine("a", "c.mixins.json", "a.mixins.json"),
+                "c.mixins.json", CONFIG,
+                "a.mixins.json", CONFIG
+        ));
+        var calls = new Calls();
+
+        try (var log = LogCapture.open()) {
+            assertThat(calls.register(this.config, this.mods, Map.of("c.mixins.json", "othermod"))).containsExactly("a.mixins.json");
+            assertThat(log.messages(Level.ERROR)).containsExactly("Skipping mixin config c.mixins.json of Tine a, the mod othermod already registers a mixin config with that name");
+        }
+
+        assertThat(calls.configs).containsExactly(Map.entry("a.mixins.json", "a"));
+        assertThat(calls.folders).singleElement().satisfies(folder -> {
+            assertThat(folder.resolve("a.mixins.json")).exists();
+            assertThat(folder.resolve("c.mixins.json")).doesNotExist();
+        });
+    }
+
+    /**
+     * Checks that the mixin configs of the mod files are read from the {@code [[mixins]]} entries of their mod file
+     * info, with the first mod of the file as the owner, and that a file without mod file info is left out.
+     */
+    @Test
+    void modConfigNamesAreReadFromTheModFiles() {
+        var first = modFile("m", "x.mixins.json", "y.mixins.json");
+        var library = mock(IModFile.class);
+        var second = modFile("n", "x.mixins.json");
+
+        assertThat(EarlyMixinConfigs.modConfigs(List.of(first, library, second)))
+                .containsExactly(Map.entry("x.mixins.json", "m"), Map.entry("y.mixins.json", "m"));
+    }
+
+    /**
      * Checks that each process has an early folder of its own: a folder whose lock is held survives the cleanup of
      * another process, and a folder whose lock no process holds is deleted.
      */
@@ -377,6 +424,33 @@ class EarlyMixinConfigsTest {
     }
 
     /**
+     * Mocks a mod file with one mod and the {@code [[mixins]]} entries of its {@code neoforge.mods.toml}.
+     *
+     * @param modId the ID of the mod
+     * @param configs the names of the mixin configs
+     * @return the mod file
+     */
+    private static IModFile modFile(String modId, String... configs) {
+        var entries = new ArrayList<IConfigurable>();
+        for (var config : configs) {
+            var entry = mock(IConfigurable.class);
+            when(entry.<String>getConfigElement("config")).thenReturn(Optional.of(config));
+            entries.add(entry);
+        }
+
+        var mod = mock(IModInfo.class);
+        when(mod.getModId()).thenReturn(modId);
+        var toml = mock(IConfigurable.class);
+        doReturn(entries).when(toml).getConfigList("mixins");
+        var info = mock(IModFileInfo.class);
+        when(info.getMods()).thenReturn(List.of(mod));
+        when(info.getConfig()).thenReturn(toml);
+        var file = mock(IModFile.class);
+        when(file.getModFileInfo()).thenReturn(info);
+        return file;
+    }
+
+    /**
      * Writes a jar with text entries.
      *
      * @param directory the directory to write the jar to. It is created if it does not exist.
@@ -417,7 +491,20 @@ class EarlyMixinConfigsTest {
          * @return the names of the registered configs
          */
         private Set<String> register(Path config, Path mods) {
-            return EarlyMixinConfigs.register(config, mods, folder -> this.folders.add(folder), this.configs::put);
+            return this.register(config, mods, Map.of());
+        }
+
+        /**
+         * Registers the configs of the Tines in the folders next to the configs of mods, and records what it gives to
+         * FML.
+         *
+         * @param config the config folder
+         * @param mods the mods folder
+         * @param modConfigs the mod that declares each mixin config of a mod file, by config name
+         * @return the names of the registered configs
+         */
+        private Set<String> register(Path config, Path mods, Map<String, String> modConfigs) {
+            return EarlyMixinConfigs.register(config, mods, modConfigs, folder -> this.folders.add(folder), this.configs::put);
         }
     }
 

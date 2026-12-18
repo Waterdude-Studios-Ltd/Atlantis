@@ -7,6 +7,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import net.neoforged.fml.loading.mixin.DeferredMixinConfigRegistration;
 import net.neoforged.neoforgespi.locating.IDiscoveryPipeline;
+import net.neoforged.neoforgespi.locating.IModFile;
 import net.neoforged.neoforgespi.locating.IncompatibleFileReporting;
 import net.neoforged.neoforgespi.locating.ModFileDiscoveryAttributes;
 import org.jetbrains.annotations.Nullable;
@@ -84,6 +85,9 @@ final class EarlyMixinConfigs {
     private static final Pattern ID = Pattern.compile("[a-z0-9_][a-z0-9_.-]*");
     private static final String TINE_METADATA = "tine.json";
     private static final String PLUGIN = "plugin";
+    private static final String MIXINS = "mixins";
+    private static final String CONFIG = "config";
+    private static final String ANOTHER_MOD = "another mod";
     private static final String MOD_TYPE = "FMLModType";
     private static final String GAME_LIBRARY = "GAMELIBRARY";
     private static final String AUTOMATIC_MODULE_NAME = "Automatic-Module-Name";
@@ -100,21 +104,25 @@ final class EarlyMixinConfigs {
 
     /**
      * Registers the mixin configs of the Tines with FML. It adds the early folder to the pipeline as a game library,
-     * and registers each config with the ID of its Tine. Without a config, it adds nothing. It never fails the launch:
-     * each problem is logged.
+     * and registers each config with the ID of its Tine. A config whose name a mod file declares is skipped. Without a
+     * config, it adds nothing. It never fails the launch: each problem is logged.
      * <p>
      * Pinned to FML loader 4.0.45 (NeoForge 21.1): it uses
      * {@link DeferredMixinConfigRegistration#addMixinConfig(String, String)}, which takes configs until FML prepares
-     * Mixin for the launch.
+     * Mixin for the launch. FML registers the configs of the mods later, in {@code LoadingModList.addMixinConfigs}, and
+     * decorates each config with its mod ID. A name registered twice gets two decorations, which Mixin refuses with an
+     * exception, so a name that a mod file declares must never be registered here.
      *
      * @param configDir the config folder of the game
      * @param modsDir the mods folder of the game
+     * @param loadedMods the mod files that FML found
      * @param pipeline the discovery pipeline of FML
      * @return the names of the registered configs
      */
-    static Set<String> register(Path configDir, Path modsDir, IDiscoveryPipeline pipeline) {
+    static Set<String> register(Path configDir, Path modsDir, List<IModFile> loadedMods, IDiscoveryPipeline pipeline) {
         try {
-            return EarlyMixinConfigs.register(configDir, modsDir, folder -> EarlyMixinConfigs.addFolder(pipeline, folder), DeferredMixinConfigRegistration::addMixinConfig);
+            var modConfigs = EarlyMixinConfigs.modConfigs(loadedMods);
+            return EarlyMixinConfigs.register(configDir, modsDir, modConfigs, folder -> EarlyMixinConfigs.addFolder(pipeline, folder), DeferredMixinConfigRegistration::addMixinConfig);
         } catch (RuntimeException | LinkageError e) {
             LOGGER.error("Failed to register the mixin configs of the Tines early", e);
             return Set.of();
@@ -122,22 +130,24 @@ final class EarlyMixinConfigs {
     }
 
     /**
-     * Registers the mixin configs of the Tines. A config whose name an earlier Tine declares is skipped with an error.
-     * Without a config, it adds no folder, and only deletes the early folders that no process holds.
+     * Registers the mixin configs of the Tines. A config whose name a mod or an earlier Tine declares is skipped with
+     * the error text of {@code TineMixins.register}, and is not copied. Without a config, it adds no folder, and only
+     * deletes the early folders that no process holds.
      *
      * @param configDir the config folder of the game
      * @param modsDir the mods folder of the game
+     * @param modConfigs the mod that declares each mixin config of a mod file, by config name
      * @param addFolder adds the early folder as a game library, and tells if it was added
      * @param addConfig registers a config by its name, with the ID of its Tine
      * @return the names of the registered configs, in the order of registration
      */
-    static Set<String> register(Path configDir, Path modsDir, Predicate<Path> addFolder, BiConsumer<String, String> addConfig) {
+    static Set<String> register(Path configDir, Path modsDir, Map<String, String> modConfigs, Predicate<Path> addFolder, BiConsumer<String, String> addConfig) {
         var owners = new LinkedHashMap<String, String>();
         var copies = new LinkedHashMap<String, byte[]>();
         for (var source : TineFolders.sources(configDir, modsDir)) {
             var tine = EarlyMixinConfigs.read(source);
             if (tine != null) {
-                EarlyMixinConfigs.copy(tine, owners, copies);
+                EarlyMixinConfigs.copy(tine, modConfigs, owners, copies);
             }
         }
 
@@ -366,7 +376,7 @@ final class EarlyMixinConfigs {
             throw new IllegalArgumentException("invalid version '" + version + "' for Tine " + id);
         }
 
-        var mixins = json.get("mixins");
+        var mixins = json.get(MIXINS);
         var names = new ArrayList<String>();
         if (mixins != null && !mixins.isJsonNull()) {
             if (!mixins.isJsonArray()) {
@@ -387,16 +397,24 @@ final class EarlyMixinConfigs {
     }
 
     /**
-     * Claims and rewrites the configs of a Tine. A config whose name an earlier Tine claimed is skipped with the error
-     * text of {@code TineMixins.register}. A config that is not a JSON object is claimed, but not copied.
+     * Claims and rewrites the configs of a Tine. A config whose name a mod declares, or an earlier Tine claimed, is
+     * skipped with the error text of {@code TineMixins.register}. A config that is not a JSON object is claimed, but
+     * not copied.
      *
      * @param tine the Tine
+     * @param modConfigs the mod that declares each mixin config of a mod file, by config name
      * @param owners the owning Tine of each claimed config name. This method adds to it.
      * @param copies the rewritten copy of each config by name. This method adds to it.
      */
-    private static void copy(TineMixins tine, Map<String, String> owners, Map<String, byte[]> copies) {
+    private static void copy(TineMixins tine, Map<String, String> modConfigs, Map<String, String> owners, Map<String, byte[]> copies) {
         for (var entry : tine.configs().entrySet()) {
             var name = entry.getKey();
+            var mod = modConfigs.get(name);
+            if (mod != null) {
+                LOGGER.error("Skipping mixin config {} of Tine {}, the mod {} already registers a mixin config with that name", name, tine.id(), mod);
+                continue;
+            }
+
             var owner = owners.putIfAbsent(name, tine.id());
             if (owner != null) {
                 LOGGER.error("Skipping mixin config {} of Tine {}, Tine {} already declares it", name, tine.id(), owner);
@@ -409,6 +427,37 @@ final class EarlyMixinConfigs {
                 LOGGER.warn("Skipping mixin config {} of Tine {}, because it is not valid: {}", name, tine.id(), e.getMessage());
             }
         }
+    }
+
+    /**
+     * Lists the mixin configs that the mod files declare in the {@code [[mixins]]} entries of their
+     * {@code neoforge.mods.toml}, as {@code ModFileParser.getMixinConfigs} of FML loader 4.0.45 reads them. FML
+     * registers them later, in {@code LoadingModList.addMixinConfigs}. A config is listed even if FML does not register
+     * it because a mod that it requires is missing.
+     *
+     * @param loadedMods the mod files that FML found
+     * @return the ID of the first mod of the file that declares each config, or {@code another mod} if the file has no
+     *     mod, by config name
+     */
+    static Map<String, String> modConfigs(List<IModFile> loadedMods) {
+        var configs = new LinkedHashMap<String, String>();
+        for (var file : loadedMods) {
+            var info = file.getModFileInfo();
+            if (info == null) {
+                continue;
+            }
+
+            try {
+                var mods = info.getMods();
+                var owner = mods.isEmpty() ? ANOTHER_MOD : mods.getFirst().getModId();
+                for (var entry : info.getConfig().getConfigList(MIXINS)) {
+                    entry.<String>getConfigElement(CONFIG).ifPresent(name -> configs.putIfAbsent(name, owner));
+                }
+            } catch (RuntimeException e) {
+                LOGGER.debug("Failed to read the mixin configs of {}: {}", file.getFileName(), e.toString());
+            }
+        }
+        return configs;
     }
 
     /**

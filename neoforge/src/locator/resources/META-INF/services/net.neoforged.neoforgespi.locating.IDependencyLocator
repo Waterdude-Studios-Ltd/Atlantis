@@ -1,1 +1,2 @@
 de.waterdu.atlantis.locator.UniversalJarLocator
+de.waterdu.atlantis.locator.EarlyMixinConfigLocator
