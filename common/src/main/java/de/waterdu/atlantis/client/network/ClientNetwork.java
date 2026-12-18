@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.client.network;
 
+import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.mixin.network.MixinClientCommonPacketListenerImpl;
 import de.waterdu.atlantis.network.internal.ConnectionFrames;
 import de.waterdu.atlantis.network.internal.FrameConnection;
@@ -60,12 +61,14 @@ public final class ClientNetwork {
 
     /**
      * Sends frames to the server as one unit, such as all the frames of one {@code FrameWriter.write} result. It never
-     * throws for a server without the channel.
+     * throws for a server without the channel. On NeoForge the server can remove the channel between the check and the
+     * send, or between two frames of the unit, and NeoForge then refuses the send: the frames that are left are not
+     * sent.
      *
      * @param listener the client listener of the connection
      * @param frames the data of the frames, in the order to send them
-     * @return {@code true} if the frames were sent, {@code false} if the server does not have the channel or the
-     *     connection closed
+     * @return {@code true} if the frames were sent, {@code false} if the server does not have the channel, removed it
+     *     during the send, or the connection closed
      */
     public static boolean send(PacketListener listener, List<byte[]> frames) {
         var channel = ClientNetwork.channel;
@@ -78,8 +81,13 @@ public final class ClientNetwork {
             return false;
         }
 
-        state.sendAll(frames, frame -> channel.send(listener, frame));
-        return true;
+        try {
+            state.sendAll(frames, frame -> channel.send(listener, frame));
+            return true;
+        } catch (UnsupportedOperationException e) {
+            AtlantisLogger.debug("Did not send frames to the server, which removed the channel: {}", e.toString());
+            return false;
+        }
     }
 
     /**

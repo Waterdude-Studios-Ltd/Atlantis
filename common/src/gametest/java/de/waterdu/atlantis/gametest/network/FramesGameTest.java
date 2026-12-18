@@ -6,6 +6,7 @@ import de.waterdu.atlantis.gametest.GameTestConnections;
 import de.waterdu.atlantis.gametest.GameTestPlayers;
 import de.waterdu.atlantis.mixin.network.MixinServerCommonPacketListenerImpl;
 import de.waterdu.atlantis.network.internal.AtlantisFrame;
+import de.waterdu.atlantis.network.internal.BadFrameException;
 import de.waterdu.atlantis.network.internal.BadFrames;
 import de.waterdu.atlantis.network.internal.ConnectionFrames;
 import de.waterdu.atlantis.network.internal.FrameConnection;
@@ -13,6 +14,7 @@ import de.waterdu.atlantis.network.internal.FrameKind;
 import de.waterdu.atlantis.network.internal.FrameWriter;
 import de.waterdu.atlantis.network.internal.Frames;
 import io.netty.channel.embedded.EmbeddedChannel;
+import io.netty.handler.codec.DecoderException;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.PacketFlow;
@@ -22,6 +24,7 @@ import net.minecraft.server.level.ServerPlayer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Tests {@link Frames}: the send and receive entry points of the {@code atlantis:main} channel on the server, its
@@ -120,12 +123,70 @@ public final class FramesGameTest {
             Frames.receiveOnServer(player.connection, bad.get(i % bad.size()));
         }
 
-        var expected = Strings.Network.TooManyBadMessages.warning().compile().getString();
+        var expected = Strings.Network.TooManyBadMessages.format().compile().getString();
         helper.succeedWhen(() -> {
             var details = connection.getDisconnectionDetails();
             helper.assertTrue(details != null, "the player was not disconnected");
             helper.assertValueEqual(details.reason().getString(), expected, "disconnect reason");
         });
+    }
+
+    /**
+     * Checks that an exception of a handler that is not a frame or decode error is a fault of the handler: it does not
+     * count toward the bad frames of the player, so the limit does not disconnect the player.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void aHandlerFaultDoesNotCountAgainstThePlayer(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var previous = Frames.handleOnServer(FrameKind.MESSAGE, (listener, connection, frame) -> {
+            throw new NullPointerException("GameTest");
+        });
+
+        try {
+            for (var i = 0; i < BadFrames.LIMIT; i++) {
+                Frames.receiveOnServer(player.connection, new byte[] {(byte) FrameKind.MESSAGE.id()});
+            }
+        } finally {
+            Frames.handleOnServer(FrameKind.MESSAGE, previous);
+        }
+
+        helper.assertTrue(FramesGameTest.connection(player).isConnected(), "faults of the handler disconnected the player");
+        helper.assertTrue(FramesGameTest.connection(player).getDisconnectionDetails() == null, "faults of the handler are to disconnect the player");
+        helper.succeed();
+    }
+
+    /**
+     * Checks that the frame and decode errors of a handler count toward the bad frames of the player: a
+     * {@link BadFrameException}, a {@link DecoderException} and a {@link StackOverflowError}. At the limit the player
+     * is disconnected.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void aBadFrameOfAHandlerCountsAgainstThePlayer(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var connection = FramesGameTest.connection(player);
+        var calls = new AtomicInteger();
+        var previous = Frames.handleOnServer(FrameKind.MESSAGE, (listener, state, frame) -> {
+            switch (calls.getAndIncrement() % 3) {
+                case 0 -> throw new BadFrameException("GameTest");
+                case 1 -> throw new DecoderException("GameTest");
+                default -> throw new StackOverflowError("GameTest");
+            }
+        });
+
+        try {
+            for (var i = 0; i < BadFrames.LIMIT; i++) {
+                Frames.receiveOnServer(player.connection, new byte[] {(byte) FrameKind.MESSAGE.id()});
+            }
+        } finally {
+            Frames.handleOnServer(FrameKind.MESSAGE, previous);
+        }
+
+        helper.assertValueEqual(calls.get(), BadFrames.LIMIT, "handler calls");
+        helper.succeedWhen(() -> helper.assertTrue(connection.getDisconnectionDetails() != null, "bad frames of the handler did not disconnect the player"));
     }
 
     /**

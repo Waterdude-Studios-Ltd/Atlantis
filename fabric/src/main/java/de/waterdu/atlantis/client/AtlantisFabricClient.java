@@ -29,7 +29,7 @@ public final class AtlantisFabricClient implements ClientModInitializer {
     public void onInitializeClient() {
         ClientNetwork.install(new Channel());
         ClientConfigurationNetworking.registerGlobalReceiver(AtlantisFrame.TYPE, (payload, context) -> Frames.receiveOnClient(context.networkHandler(), payload.data()));
-        ClientPlayNetworking.registerGlobalReceiver(AtlantisFrame.TYPE, (payload, context) -> Frames.receiveOnClient(context.client().getConnection(), payload.data()));
+        ClientPlayNetworking.registerGlobalReceiver(AtlantisFrame.TYPE, (payload, context) -> Frames.receiveOnClient(context.player().connection, payload.data()));
         ClientTickEvents.END_CLIENT_TICK.register(__ -> ClientNetwork.tick());
     }
 

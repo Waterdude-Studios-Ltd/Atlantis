@@ -4,9 +4,9 @@ import de.waterdu.atlantis.AtlantisLogger;
 import net.minecraft.network.protocol.PacketFlow;
 import org.jspecify.annotations.Nullable;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -26,7 +26,8 @@ public final class ConnectionFrames {
     private final PartAssembler parts;
     private final BadFrames badFrames = new BadFrames();
     private final Object sendLock = new Object();
-    private final Map<Class<?>, Object> attachments = new ConcurrentHashMap<>();
+    private final Object attachmentLock = new Object();
+    private final Map<Class<?>, Object> attachments = new HashMap<>();
     private final AtomicBoolean disconnecting = new AtomicBoolean();
     private volatile boolean closed;
 
@@ -86,15 +87,29 @@ public final class ConnectionFrames {
     /**
      * Gives the attachment of a type, and makes it first if there is none. Tasks that use the channel keep their state
      * of the connection here. An attachment that is {@link AutoCloseable} is closed when the connection drops this
-     * state.
+     * state. An add and the close never overlap, so no attachment is added after the close and left open.
+     * <p>
+     * On a closed state the method still makes a new attachment, but does not keep it: it closes the attachment at once
+     * if it is {@link AutoCloseable}, and then returns it. For example, a request that waits for a reply then fails at
+     * once, because the connection is gone.
      *
      * @param type the type of the attachment, which is its key
-     * @param create makes the attachment
+     * @param create makes the attachment. It runs while the state is locked, so it must not use this state.
      * @param <T> the type of the attachment
      * @return the attachment
      */
     public <T> T attachment(Class<T> type, Supplier<? extends T> create) {
-        return type.cast(this.attachments.computeIfAbsent(type, __ -> create.get()));
+        T orphan;
+        synchronized (this.attachmentLock) {
+            if (!this.closed) {
+                return type.cast(this.attachments.computeIfAbsent(type, __ -> create.get()));
+            }
+
+            orphan = create.get();
+        }
+
+        ConnectionFrames.closeAttachment(orphan);
+        return orphan;
     }
 
     /**
@@ -102,10 +117,12 @@ public final class ConnectionFrames {
      *
      * @param type the type of the attachment, which is its key
      * @param <T> the type of the attachment
-     * @return the attachment, or {@code null} if there is none
+     * @return the attachment, or {@code null} if there is none or the state is closed
      */
     public <T> @Nullable T attached(Class<T> type) {
-        return type.cast(this.attachments.get(type));
+        synchronized (this.attachmentLock) {
+            return type.cast(this.attachments.get(type));
+        }
     }
 
     /**
@@ -118,21 +135,41 @@ public final class ConnectionFrames {
     }
 
     /**
-     * Closes the state when the connection drops it: closes each attachment that is {@link AutoCloseable}, and then
-     * removes the attachments. An error of one attachment is logged and does not stop the others.
+     * Closes the state when the connection drops it: removes the attachments, then closes each attachment that is
+     * {@link AutoCloseable}, outside the lock. An error of one attachment is logged and does not stop the others. A
+     * second close does nothing.
      */
     void close() {
-        this.closed = true;
-        for (var attachment : this.attachments.values()) {
-            if (attachment instanceof AutoCloseable closeable) {
-                try {
-                    closeable.close();
-                } catch (Exception e) {
-                    AtlantisLogger.error("An attachment of a connection did not close", e);
-                }
+        List<Object> closing;
+        synchronized (this.attachmentLock) {
+            if (this.closed) {
+                return;
             }
+
+            this.closed = true;
+            closing = List.copyOf(this.attachments.values());
+            this.attachments.clear();
         }
 
-        this.attachments.clear();
+        for (var attachment : closing) {
+            ConnectionFrames.closeAttachment(attachment);
+        }
+    }
+
+    /**
+     * Closes an attachment if it is {@link AutoCloseable}, and logs an error of the close.
+     *
+     * @param attachment the attachment
+     */
+    private static void closeAttachment(Object attachment) {
+        if (!(attachment instanceof AutoCloseable closeable)) {
+            return;
+        }
+
+        try {
+            closeable.close();
+        } catch (Exception e) {
+            AtlantisLogger.error("An attachment of a connection did not close", e);
+        }
     }
 }

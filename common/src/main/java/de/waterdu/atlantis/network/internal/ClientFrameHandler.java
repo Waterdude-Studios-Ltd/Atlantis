@@ -12,8 +12,9 @@ public interface ClientFrameHandler {
 
     /**
      * Handles a frame, or a whole message that came in parts. Decode the body here, before the method returns: the
-     * body is not read again. Throw {@link BadFrameException}, or let the decode throw, if the frame cannot be read:
-     * {@link Frames} then logs it as a bad frame.
+     * body is not read again. For a fault of the server, throw {@link BadFrameException}, or let a
+     * {@code DecoderException} of the decode through: {@link Frames} then logs the frame as a bad frame. Any other
+     * exception is a fault of the handler: {@link Frames} logs it at the warn level with its stack.
      *
      * @param listener the listener of the connection: a {@code ClientConfigurationPacketListenerImpl} in the
      *     configuration phase, or a {@code ClientPacketListener} in the game

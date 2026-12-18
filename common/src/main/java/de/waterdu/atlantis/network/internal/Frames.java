@@ -5,6 +5,7 @@ import de.waterdu.atlantis.Strings;
 import de.waterdu.atlantis.mixin.network.MixinServerCommonPacketListenerImpl;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import io.netty.handler.codec.DecoderException;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.PacketListener;
 import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
@@ -52,7 +53,10 @@ import java.util.concurrent.Executor;
  * <h2>Bad frames</h2>
  * A bad frame is dropped and logged at the debug level. On the server it counts toward the {@link BadFrames} of the
  * connection; at the limit the player is disconnected with {@code network.too_many_bad_messages}. A client only logs.
- * No exception of a frame reaches the loader.
+ * A frame is bad when it cannot be read, when its kind has no handler, or when its handler throws
+ * {@link BadFrameException} or {@link DecoderException}, or the decode overflows the stack. Any other exception of a
+ * handler is a fault of the handler: it is logged at the warn level with its stack, and does not count against the
+ * peer. No exception of a frame reaches the loader, and no error of a decode stops the main thread.
  *
  * <h2>Sends</h2>
  * Each send asks the loader first if the peer has the channel, and sends nothing if not. All frames of one
@@ -124,12 +128,14 @@ public final class Frames {
 
     /**
      * Sends frames to the client of a connection as one unit, such as all the frames of one {@link FrameWriter#write}
-     * result. It never throws for a client without the channel.
+     * result. It never throws for a client without the channel. On NeoForge the client can remove the channel between
+     * the check and the send, or between two frames of the unit, and NeoForge then refuses the send: the frames that
+     * are left are not sent, and the client drops the parts that it got when they expire.
      *
      * @param listener the server listener of the connection
      * @param frames the data of the frames, in the order to send them
-     * @return {@code true} if the frames were sent, {@code false} if the client does not have the channel or the
-     *     connection closed
+     * @return {@code true} if the frames were sent, {@code false} if the client does not have the channel, removed it
+     *     during the send, or the connection closed
      */
     public static boolean send(ServerCommonPacketListenerImpl listener, List<byte[]> frames) {
         if (!Frames.canSend(listener)) {
@@ -141,8 +147,13 @@ public final class Frames {
             return false;
         }
 
-        state.sendAll(frames, frame -> listener.send(new ClientboundCustomPayloadPacket(new AtlantisFrame(frame))));
-        return true;
+        try {
+            state.sendAll(frames, frame -> listener.send(new ClientboundCustomPayloadPacket(new AtlantisFrame(frame))));
+            return true;
+        } catch (UnsupportedOperationException e) {
+            AtlantisLogger.debug("Did not send frames to {}, who removed the channel: {}", listener.getOwner().getName(), e.toString());
+            return false;
+        }
     }
 
     /**
@@ -246,8 +257,12 @@ public final class Frames {
 
             try {
                 handler.handle(listener, state, frame);
-            } catch (RuntimeException e) {
-                Frames.badOnClient(state, e);
+            } catch (RuntimeException | StackOverflowError e) {
+                if (Frames.isBadFrame(e)) {
+                    Frames.badOnClient(state, e);
+                } else {
+                    AtlantisLogger.warn("The client handler of " + frame.kind() + " frames failed", e);
+                }
             }
         });
     }
@@ -304,7 +319,9 @@ public final class Frames {
     }
 
     /**
-     * Runs the handler of a frame on the server thread. An exception of the handler makes the frame bad.
+     * Runs the handler of a frame on the server thread. A frame or decode error of the handler makes the frame bad.
+     * Any other exception of the handler is a fault of the handler, not of the client: it is logged with its stack and
+     * does not count toward the bad frames of the player.
      *
      * @param listener the server listener of the connection
      * @param server the server
@@ -319,9 +336,24 @@ public final class Frames {
 
         try {
             handler.handle(listener, state, frame);
-        } catch (RuntimeException e) {
-            Frames.badOnServer(listener, server, state, e);
+        } catch (RuntimeException | StackOverflowError e) {
+            if (Frames.isBadFrame(e)) {
+                Frames.badOnServer(listener, server, state, e);
+            } else {
+                AtlantisLogger.warn("The server handler of " + frame.kind() + " frames failed for " + listener.getOwner().getName(), e);
+            }
         }
+    }
+
+    /**
+     * Checks if an error of a handler is a fault of the peer: a bad frame, a decode that failed, or a decode that
+     * nests deeper than the stack allows.
+     *
+     * @param error the error of the handler
+     * @return {@code true} if the error makes the frame bad
+     */
+    private static boolean isBadFrame(Throwable error) {
+        return error instanceof BadFrameException || error instanceof DecoderException || error instanceof StackOverflowError;
     }
 
     /**
@@ -332,7 +364,7 @@ public final class Frames {
      * @param state the frame state of the connection
      * @param problem what is wrong with the frame
      */
-    private static void badOnServer(ServerCommonPacketListenerImpl listener, MinecraftServer server, ConnectionFrames state, RuntimeException problem) {
+    private static void badOnServer(ServerCommonPacketListenerImpl listener, MinecraftServer server, ConnectionFrames state, Throwable problem) {
         var name = listener.getOwner().getName();
         AtlantisLogger.debug("Dropped a bad frame from {}: {}", name, problem.toString());
         if (!state.badFrames().record(Frames.nowMillis()) || !state.startDisconnect()) {
@@ -340,7 +372,7 @@ public final class Frames {
         }
 
         AtlantisLogger.warn("Disconnected {}: {} bad frames within {} seconds", name, BadFrames.LIMIT, BadFrames.WINDOW_MILLIS / 1000);
-        Frames.onServerThread(server, () -> listener.disconnect(Strings.Network.TooManyBadMessages.warning().compile()));
+        Frames.onServerThread(server, () -> listener.disconnect(Strings.Network.TooManyBadMessages.format().compile()));
     }
 
     /**
@@ -349,7 +381,7 @@ public final class Frames {
      * @param state the frame state of the connection
      * @param problem what is wrong with the frame
      */
-    private static void badOnClient(ConnectionFrames state, RuntimeException problem) {
+    private static void badOnClient(ConnectionFrames state, Throwable problem) {
         state.badFrames().record(Frames.nowMillis());
         AtlantisLogger.debug("Dropped a bad frame from the server: {}", problem.toString());
     }

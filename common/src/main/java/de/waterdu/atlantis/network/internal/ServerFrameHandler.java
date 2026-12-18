@@ -11,8 +11,10 @@ public interface ServerFrameHandler {
 
     /**
      * Handles a frame, or a whole message that came in parts. Decode the body here, before the method returns: the
-     * body is not read again. Throw {@link BadFrameException}, or let the decode throw, if the frame cannot be read:
-     * {@link Frames} then counts it as a bad frame of the peer.
+     * body is not read again. For a fault of the peer, throw {@link BadFrameException}, or let a
+     * {@code DecoderException} of the decode through: {@link Frames} then counts the frame as a bad frame of the peer.
+     * Throw nothing else for a fault of the peer. Any other exception is a fault of the handler: {@link Frames} logs it
+     * at the warn level with its stack and does not count it against the peer.
      *
      * @param listener the listener of the connection: a {@code ServerConfigurationPacketListenerImpl} in the
      *     configuration phase, or a {@code ServerGamePacketListenerImpl}, which holds the player, in the game
