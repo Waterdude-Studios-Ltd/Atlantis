@@ -358,13 +358,13 @@ their string keys are removed. Convert the lang classes of each mod in these ste
    its last color. If the class has no prefix, write a neutral prefix in the shape of Atlantis' own, the name of the
    mod in brackets and then the information color, such as `<black>[<aqua>Example<black>]<gray> `, and make the other
    two from it by the same rule.
-5. **Group the keys:** by default, keys that share their first word go into a table of that word when it gets at
-   least two entries: `gym_doesnt_exist` becomes `doesnt_exist` in `[gym]`. Other keys stay at the top level. A key
-   that is only that word, such as `forfeit` next to `forfeit_e4_lore`, cannot be next to a table of the same name, so
-   these keys stay at the top level. Check the names against the rules of [Lang files](TINE_STYLE_GUIDE.md#lang-files).
-   Have the table of each field and its path, the prefixes included, reviewed before you write the file. The reviewer
-   can group the texts by the page, command or feature that uses them in place of the first word, and drop the words
-   that the group names from the keys: `previous_page` of the players page becomes `previous` in `[page]`.
+5. **Group the keys:** put each text in a table of the page, command or feature that uses it, and drop the words
+   that the table names from the key: `previous_page` of the players page becomes `previous` in `[page]`, and
+   `gym_doesnt_exist` becomes `doesnt_exist` in `[gym]`. Find the user of each text from its call sites; a shared first
+   word is a hint, not the rule. Nest a table for a part of a page or a sub-command. Keep a text at the top level only
+   if many places use it. A key cannot be next to a table of the same name, such as `forfeit` next to `[forfeit]`;
+   rename one of them. Check the names against the rules of [Lang files](TINE_STYLE_GUIDE.md#lang-files). Have the
+   table of each field and its path, the prefixes included, reviewed before you write the file.
 6. **Write `src/main/resources/META-INF/atlantis/lang.toml`** with the `[prefixes]` table and every text exactly as it
    was, and run `./gradlew generateLangClass`. Fix what the generator reports.
    - A Java string literal is a valid TOML basic string when it uses only the escapes `\"`, `\\`, `\n`, `\t` and

@@ -484,7 +484,14 @@ day = { message = "%count% day", plural = "s" }
 ```
 
 The path of a text is its keys joined with `.`, such as `gym.doesnt_exist`. Its constant is
-`Strings.Gym.DoesntExist`. The build fails on each of these errors:
+`Strings.Gym.DoesntExist`.
+
+Group the texts by the page, command or feature that uses them, and do not repeat the name of the group in the keys:
+the buttons of the players page are `page.previous` and `page.next` (`Strings.Page.Previous`), not `previous_page` and
+`next_page` at the top level. Put a group inside another for a part of a page or a sub-command, such as
+`[gym.editor]`. Keep a text at the top level only if many places use it, such as `not_a_player`.
+
+The build fails on each of these errors:
 
 - **`[prefixes]` is missing**, or does not hold exactly the three strings `prefix`, `success` and `warning`.
 - **A key** does not match `[a-z][a-z0-9_]*`.
@@ -2164,7 +2171,8 @@ the Tine plugin does. Use `127.0.0.1`, because `localhost` can resolve to IPv6, 
 - [ ] A read of player data that fails (`ReadFailureException`) makes no new data for the player, and the Tine does
   not save its files itself at start ([§4](#loading-and-reloading)).
 - [ ] Texts are in `META-INF/atlantis/lang.toml`, and code gets them through the generated class. Information messages
-  are `prefixed`, positive results `success` and errors `warning`; other texts are `format` ([§4](#lang-files)).
+  are `prefixed`, positive results `success` and errors `warning`; other texts are `format`. Texts are grouped by the
+  page, command or feature that uses them, with no group name repeated in a key ([§4](#lang-files)).
 - [ ] Data has no text that the code parses, no list indexes or display names as references, and no fields that no
   code reads. Things that admins name have a `String` ID that they choose, repaired after each load. Settings are in
   sections, with the unit in the name of each time ([§4](#the-shape-of-the-data)).
