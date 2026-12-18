@@ -1,0 +1,126 @@
+package de.waterdu.atlantis.network.internal;
+
+import de.waterdu.atlantis.util.java.ExceptionUtils;
+import io.netty.buffer.ByteBuf;
+import io.netty.buffer.Unpooled;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.VarInt;
+import net.minecraft.network.protocol.PacketFlow;
+import org.jspecify.annotations.Nullable;
+
+/**
+ * Reads {@link AtlantisFrame} data that {@link FrameWriter} wrote, and joins parts with a {@link PartAssembler}.
+ */
+public final class FrameReader {
+
+    /**
+     * Prevents instantiation.
+     */
+    private FrameReader() {
+        ExceptionUtils.throwCannotInstantiateClassException();
+    }
+
+    /**
+     * Reads a frame. The direction of the frame is the direction of the assembler.
+     *
+     * @param data the bytes of the frame
+     * @param access the registries of the connection
+     * @param parts the assembler of the connection side and direction that got the frame
+     * @return the frame, or the whole message when the frame is its last part, or {@code null} while parts are missing
+     * @throws BadFrameException if the frame is empty or larger than the frame cap of its direction, its kind is not
+     *     known, its part header is malformed, or its part passes a cap or does not agree with the earlier parts
+     */
+    public static @Nullable Frame read(byte[] data, RegistryAccess access, PartAssembler parts) {
+        var flow = parts.flow();
+        var maxFrameSize = AtlantisFrame.maxFrameSize(flow);
+        if (data.length == 0 || data.length > maxFrameSize) {
+            throw new BadFrameException("A " + flow + " frame has " + data.length + " bytes, not 1 to " + maxFrameSize);
+        }
+
+        var kind = FrameKind.byId(data[0]);
+        if (kind == null) {
+            throw new BadFrameException("A " + flow + " frame has the unknown kind " + data[0]);
+        }
+
+        if (kind != FrameKind.PART) {
+            return new Frame(kind, flow, body(data, 1, data.length - 1, access));
+        }
+
+        var part = readPart(data);
+        var body = parts.accept(part);
+        return body == null ? null : new Frame(part.kind(), flow, body(body, 0, body.length, access));
+    }
+
+    /**
+     * Reads the header of a part frame.
+     *
+     * @param data the bytes of the frame, whose first byte is the ID of {@link FrameKind#PART}
+     * @return the part
+     * @throws BadFrameException if the header ends early, or its kind is not known or is {@link FrameKind#PART}
+     */
+    private static PartAssembler.Part readPart(byte[] data) {
+        var buffer = Unpooled.wrappedBuffer(data, 1, data.length - 1);
+        try {
+            var sequence = VarInt.read(buffer);
+            var kindId = buffer.readByte();
+            var kind = FrameKind.byId(kindId);
+            if (kind == null || kind == FrameKind.PART) {
+                throw new BadFrameException("A part frame holds the kind " + kindId);
+            }
+
+            var index = VarInt.read(buffer);
+            var count = VarInt.read(buffer);
+            var length = VarInt.read(buffer);
+            return new PartAssembler.Part(sequence, kind, index, count, length, rest(buffer));
+        } catch (BadFrameException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw new BadFrameException("A part frame has a malformed header: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * @param buffer the buffer
+     * @return the bytes that the buffer has left
+     */
+    private static byte[] rest(ByteBuf buffer) {
+        var bytes = new byte[buffer.readableBytes()];
+        buffer.readBytes(bytes);
+        return bytes;
+    }
+
+    /**
+     * Wraps bytes in a registry buffer, without a copy.
+     *
+     * @param data the bytes
+     * @param offset the index of the first byte of the body
+     * @param length the number of bytes of the body
+     * @param access the registries of the connection
+     * @return the buffer
+     */
+    private static RegistryFriendlyByteBuf body(byte[] data, int offset, int length, RegistryAccess access) {
+        return new RegistryFriendlyByteBuf(Unpooled.wrappedBuffer(data, offset, length), access);
+    }
+
+    /**
+     * A frame, or a whole message that came in parts.
+     *
+     * @param kind the kind, never {@link FrameKind#PART}
+     * @param flow the direction of the frame, which the decode of the body must use
+     * @param body the body, which the caller decodes, for example with {@link RecordCodec#decode}
+     */
+    public record Frame(FrameKind kind, PacketFlow flow, RegistryFriendlyByteBuf body) {
+
+        /**
+         * Checks that the decode read the whole body.
+         *
+         * @throws BadFrameException if the body has bytes that are not read
+         */
+        public void requireFullyRead() {
+            if (this.body.isReadable()) {
+                throw new BadFrameException("The " + this.kind + " frame has " + this.body.readableBytes() + " bytes that are not read");
+            }
+        }
+    }
+}
