@@ -75,7 +75,7 @@ public final class ClientNetwork {
         Frames.handleOnClient(FrameKind.REPLY, ClientNetwork::onMessage);
         Frames.handleOnClient(FrameKind.SYNC, ClientNetwork::onSync);
         MessageRegistry.installClient(ClientNetwork::server);
-        SyncedValues.installClient(ClientNetwork::gameFrames);
+        SyncedValues.installClient(ClientNetwork::gameFrames, ClientNetwork::isEnabledInGame);
     }
 
     /**
@@ -241,6 +241,18 @@ public final class ClientNetwork {
     private static @Nullable ConnectionFrames gameFrames() {
         var listener = Minecraft.getInstance().getConnection();
         return listener == null ? null : ClientNetwork.frames(listener);
+    }
+
+    /**
+     * Checks if the messages and synced values of an addon are on for the connection that this client is in the game
+     * on.
+     *
+     * @param addonId the ID of the addon
+     * @return {@code true} if this client is in the game and the addon is on for its connection
+     */
+    private static boolean isEnabledInGame(String addonId) {
+        var listener = Minecraft.getInstance().getConnection();
+        return listener != null && new ServerPeer(listener).isEnabled(addonId);
     }
 
     /**

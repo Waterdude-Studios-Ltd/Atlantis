@@ -19,12 +19,14 @@ import net.minecraft.resources.ResourceLocation;
 public record AtlantisFrame(byte[] data) implements CustomPacketPayload {
 
     /**
-     * The largest serverbound frame, in bytes: the vanilla limit of a serverbound custom payload.
+     * The largest serverbound frame that a reader accepts, in bytes: the vanilla limit of a serverbound custom payload.
+     * {@link FrameWriter} keeps the frame and its VarInt length in this limit.
      */
     public static final int MAX_SERVERBOUND_FRAME_SIZE = 32_767;
 
     /**
-     * The largest clientbound frame, in bytes: the vanilla limit of a clientbound custom payload.
+     * The largest clientbound frame that a reader accepts, in bytes: the vanilla limit of a clientbound custom
+     * payload. {@link FrameWriter} keeps the frame and its VarInt length in this limit.
      */
     public static final int MAX_CLIENTBOUND_FRAME_SIZE = 1_048_576;
 

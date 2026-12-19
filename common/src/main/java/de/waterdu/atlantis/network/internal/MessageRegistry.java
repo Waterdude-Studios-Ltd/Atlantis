@@ -62,7 +62,9 @@ import java.util.function.Supplier;
  * as after a hello that came too late or an unload of the addon, is dropped without counting, and such a request gets
  * a failed reply at once. A message
  * whose addon has no handler for it, such as while the addon reloads, is dropped without counting, and such a request
- * gets a failed reply.
+ * gets a failed reply. On the server, a message or request that comes while the game listener of the player does not
+ * accept messages, such as between {@code switchToConfig} and the acknowledgement of the client, is dropped without
+ * counting and without a reply.
  *
  * <h2>Threads and owners</h2>
  * {@link Frames} runs the dispatch on the server thread or the client main thread. Each handler runs there as its
@@ -262,7 +264,7 @@ public final class MessageRegistry {
     public static boolean toClient(ServerPlayer player, Object message) {
         var type = MessageRegistry.messageType(message);
         var listener = player.connection;
-        if (listener == null || !Handshake.info(player.getUUID()).hasAddon(type.addonId()) || !Frames.canSend(listener)) {
+        if (listener == null || !Handshake.isEnabled(player.getUUID(), type.addonId()) || !Frames.canSend(listener)) {
             return false;
         }
 
@@ -290,7 +292,7 @@ public final class MessageRegistry {
         var sent = 0;
         for (var player : server.getPlayerList().getPlayers()) {
             var listener = player.connection;
-            if (listener != null && Handshake.info(player.getUUID()).hasAddon(type.addonId()) && Frames.send(listener, frames)) {
+            if (listener != null && Handshake.isEnabled(player.getUUID(), type.addonId()) && Frames.send(listener, frames)) {
                 sent++;
             }
         }
@@ -394,7 +396,9 @@ public final class MessageRegistry {
     /**
      * Dispatches a message or request that a client sent, on the server thread. It runs the handler of the message as
      * its addon. For a request it sends the reply, at once or when the {@link CompletionStage} of the handler
-     * completes.
+     * completes. A frame that comes while the connection does not accept messages of the game, such as between
+     * {@code switchToConfig} and the acknowledgement of the client, is dropped without a reply and without counting,
+     * as vanilla drops the packets of the game then.
      *
      * @param player the player of the connection
      * @param connection the frame state of the connection
@@ -404,6 +408,11 @@ public final class MessageRegistry {
      * @throws io.netty.handler.codec.DecoderException if the record cannot be decoded
      */
     public static void receiveOnServer(ServerPlayer player, ConnectionFrames connection, FrameReader.Frame frame, Peer peer) {
+        if (!peer.isConnected()) {
+            AtlantisLogger.debug("Dropped a {} frame from {}: the connection does not accept messages of the game", frame.kind(), peer.name());
+            return;
+        }
+
         var request = frame.kind() == FrameKind.REQUEST;
         var number = request ? frame.read(VarInt::read) : 0;
         if (request && number <= 0) {
@@ -953,11 +962,12 @@ public final class MessageRegistry {
 
         /**
          * @param addonId the ID of the addon
-         * @return {@code true} if the client of the player has the addon with the schema hash of this server
+         * @return {@code true} if the client of the player has the addon with the schema hash of this server, and a
+         *     hello request of the connection advertised the addon
          */
         @Override
         public boolean isEnabled(String addonId) {
-            return Handshake.info(this.listener.player.getUUID()).hasAddon(addonId);
+            return Handshake.isEnabled(this.listener.player.getUUID(), addonId);
         }
 
         /**

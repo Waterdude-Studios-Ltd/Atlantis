@@ -76,6 +76,7 @@ import java.util.function.Supplier;
  *
  * <h2>Clients</h2>
  * A client keeps the values that it got as an attachment of its connection, so they go with the connection.
+ * {@link Synced#get()} gives them only while their addon is on for the connection, and otherwise the default value.
  * {@link #receiveOnClient} drops, at the debug level, a value that the client does not know or whose addon is off for
  * the connection, and a value that it cannot decode, and applies the others. A value that the schema of its addon has
  * but that the addon did not declare yet is kept until the declaration, with one warning. A set or a listener on a
@@ -86,7 +87,8 @@ import java.util.function.Supplier;
  *
  * <h2>Teardown</h2>
  * {@link #removeAddon(String)} removes the values of an addon with their server state and their listeners, the
- * listeners that the addon added to the values of other addons, and the values of the addon that this client got.
+ * listeners that the addon added to the values of other addons, what each open connection sent of them, and the values
+ * of the addon that this client got.
  */
 public final class SyncedValues {
 
@@ -107,6 +109,7 @@ public final class SyncedValues {
     private static final Set<Synced<?>> STALE = Collections.newSetFromMap(new WeakHashMap<>());
 
     private static volatile @Nullable Supplier<@Nullable ConnectionFrames> clientConnection;
+    private static volatile Predicate<String> clientEnabled = addonId -> false;
 
     /**
      * Prevents instantiation.
@@ -365,9 +368,11 @@ public final class SyncedValues {
      *
      * @param connection gives the frame state of the connection of this client in the game, or {@code null} if there
      *     is none
+     * @param enabled tells if the messages and synced values of an addon are on for that connection
      */
-    public static void installClient(@Nullable Supplier<@Nullable ConnectionFrames> connection) {
+    public static void installClient(@Nullable Supplier<@Nullable ConnectionFrames> connection, Predicate<String> enabled) {
         clientConnection = connection;
+        clientEnabled = enabled;
     }
 
     /**
@@ -447,7 +452,9 @@ public final class SyncedValues {
 
     /**
      * Removes the values of an addon with their server state and listeners, the listeners that the addon added to other
-     * values, and the values of the addon that this client got. Atlantis calls it at the teardown of the addon.
+     * values, what each open connection sent of them, and the values of the addon that this client got. Atlantis calls
+     * it at the teardown of the addon. Thus a value that the addon declares again goes to each client again, also when
+     * it has the bytes that the connection sent before: the host client of an integrated server lost it.
      *
      * @param addonId the ID of the addon
      * @return the number of removed values and listeners
@@ -466,6 +473,10 @@ public final class SyncedValues {
             for (var value : VALUES.values()) {
                 value.listeners.removeIf(listener -> addonId.equals(listener.owner()));
             }
+        }
+
+        for (var session : Session.OPEN) {
+            session.sent.keySet().removeIf(id -> SyncedValues.namespace(id).equals(addonId));
         }
 
         var values = SyncedValues.clientValues();
@@ -511,7 +522,7 @@ public final class SyncedValues {
     }
 
     /**
-     * Removes all values, players and changes, and the link of the client.
+     * Removes all values, players and changes, forgets the open connections, and removes the link of the client.
      */
     @VisibleForTesting
     public static void resetForTesting() {
@@ -523,7 +534,10 @@ public final class SyncedValues {
             STALE.clear();
         }
 
+        Session.OPEN.clear();
+
         clientConnection = null;
+        clientEnabled = addonId -> false;
     }
 
     /**
@@ -820,12 +834,20 @@ public final class SyncedValues {
     }
 
     /**
-     * Gives the value that the client got last.
+     * Gives the value that the client got last. The client keeps its values through a configuration of its connection,
+     * so that a reconfiguration on the same server keeps them, but gives them only while the addon is on for the
+     * connection: after a proxy moved the player to a server without the addon, or the server unloaded it, the client
+     * gives the default value.
      *
      * @param synced the value
-     * @return the value, or the default value if the client got none on its connection
+     * @return the value, or the default value if the client got none on its connection or the addon of the value is
+     *     off for the connection
      */
     private static Object clientValue(Synced<?> synced) {
+        if (!clientEnabled.test(synced.addonId())) {
+            return synced.defaultValue();
+        }
+
         var values = SyncedValues.clientValues();
         var object = values == null ? null : values.values.get(synced.id());
         return object == null || !synced.boxedType().isInstance(object) ? synced.defaultValue() : object;
@@ -1048,7 +1070,8 @@ public final class SyncedValues {
 
         /**
          * @param addonId the ID of an addon
-         * @return {@code true} if the client has the addon with the schema hash of this server
+         * @return {@code true} if the client has the addon with the schema hash of this server, and a hello request of
+         *     the connection advertised the addon
          */
         @Override
         public boolean isEnabled(String addonId) {
@@ -1233,22 +1256,25 @@ public final class SyncedValues {
 
     /**
      * The send state of one server connection, an attachment of its {@link ConnectionFrames}: whether it got the full
-     * state since its last login, and the bytes of the last value that it sent for each value. Only the server thread
-     * uses the bytes.
+     * state since its last login, and the bytes of the last value that it sent for each value. A flush uses the bytes
+     * on the server thread, and the teardown of an addon removes the bytes of its values from each open connection.
      */
     static final class Session implements AutoCloseable {
 
+        private static final Set<Session> OPEN = ConcurrentHashMap.newKeySet();
+
         private final UUID player;
-        private final Map<String, byte[]> sent = new HashMap<>();
+        private final Map<String, byte[]> sent = new ConcurrentHashMap<>();
         private volatile boolean ready;
 
         /**
-         * Creates the state of a connection.
+         * Creates the state of a connection, which is open until its close.
          *
          * @param player the UUID of the player of the connection
          */
         Session(UUID player) {
             this.player = player;
+            OPEN.add(this);
         }
 
         /**
@@ -1257,6 +1283,7 @@ public final class SyncedValues {
          */
         @Override
         public void close() {
+            OPEN.remove(this);
             synchronized (LOCK) {
                 PLAYERS.computeIfPresent(this.player, (uuid, state) -> state.owner == this ? null : state);
             }

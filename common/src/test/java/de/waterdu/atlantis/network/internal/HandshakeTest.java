@@ -65,6 +65,7 @@ class HandshakeTest {
         var player = UUID.randomUUID();
         var frames = new ConnectionFrames(PacketFlow.SERVERBOUND);
 
+        Handshake.advertise(frames, player, server.keySet());
         Handshake.configured(frames, player, info(Network.PROTOCOL, Map.of(
                 "points", server.get("points"),
                 "skills", server.get("skills") + 1,
@@ -79,6 +80,77 @@ class HandshakeTest {
         assertThat(Handshake.info(player).hasAddon("skills")).isFalse();
         assertThat(Handshake.info(player).hasAddon("quiet")).isFalse();
         assertThat(Handshake.info(player).hasAddon("other")).isFalse();
+    }
+
+    /**
+     * Checks that an addon that the server loads after the hello request of a connection stays off for the player, also
+     * when the hello of the client listed it with the same hash: the client turns on only the addons of the request.
+     * The next handshake, at a rejoin or a reconfiguration, advertises it and turns it on.
+     */
+    @Test
+    void anAddonLoadedAfterTheHelloRequestIsOffUntilTheNextHandshake() {
+        Trident.add(container("points", Points.class));
+        Trident.add(container("skills", Skill.class));
+        var hashes = Map.copyOf(AddonSchemas.current());
+        Trident.remove("skills");
+        var player = UUID.randomUUID();
+        var frames = new ConnectionFrames(PacketFlow.SERVERBOUND);
+        Handshake.advertise(frames, player, AddonSchemas.current().keySet());
+        Handshake.configured(frames, player, info(Network.PROTOCOL, hashes));
+        Handshake.login(frames, player);
+
+        Trident.add(container("skills", Skill.class));
+
+        assertThat(AddonSchemas.current()).isEqualTo(hashes);
+        assertThat(Handshake.info(player).hasAddon("skills")).isTrue();
+        assertThat(Handshake.enabledAddons(player)).containsExactly("points");
+
+        var rejoined = new ConnectionFrames(PacketFlow.SERVERBOUND);
+        Handshake.advertise(rejoined, player, AddonSchemas.current().keySet());
+        Handshake.configured(rejoined, player, info(Network.PROTOCOL, hashes));
+        Handshake.login(rejoined, player);
+
+        assertThat(Handshake.enabledAddons(player)).containsExactlyInAnyOrder("points", "skills");
+    }
+
+    /**
+     * Checks that an addon that the hello request of the join advertised, but that the request of a later
+     * reconfiguration did not because the server unloaded it, stays off for the player when the server loads it again
+     * on the same connection: the client turned it off at the reconfiguration. The addon still counts as advertised for
+     * the bad frames, and the next handshake that advertises it turns it on.
+     */
+    @Test
+    void anAddonLoadedAgainAfterAReconfigurationIsOffUntilTheNextHandshake() {
+        Trident.add(container("points", Points.class));
+        Trident.add(container("skills", Skill.class));
+        var hashes = Map.copyOf(AddonSchemas.current());
+        var player = UUID.randomUUID();
+        var frames = new ConnectionFrames(PacketFlow.SERVERBOUND);
+        Handshake.advertise(frames, player, AddonSchemas.current().keySet());
+        Handshake.configured(frames, player, info(Network.PROTOCOL, hashes));
+        Handshake.login(frames, player);
+
+        assertThat(Handshake.enabledAddons(player)).containsExactlyInAnyOrder("points", "skills");
+
+        Trident.remove("skills");
+        Handshake.logout(player, true);
+        Handshake.advertise(frames, player, AddonSchemas.current().keySet());
+        Handshake.configured(frames, player, info(Network.PROTOCOL, hashes));
+        Handshake.login(frames, player);
+        Trident.add(container("skills", Skill.class));
+
+        assertThat(AddonSchemas.current()).isEqualTo(hashes);
+        assertThat(Handshake.enabledAddons(player)).containsExactly("points");
+        assertThat(Handshake.isEnabled(player, "skills")).isFalse();
+        assertThat(Handshake.advertised(frames)).containsExactlyInAnyOrder("points", "skills");
+
+        Handshake.logout(player, true);
+        Handshake.advertise(frames, player, AddonSchemas.current().keySet());
+        Handshake.configured(frames, player, info(Network.PROTOCOL, hashes));
+        Handshake.login(frames, player);
+
+        assertThat(Handshake.enabledAddons(player)).containsExactlyInAnyOrder("points", "skills");
+        assertThat(Handshake.isEnabled(player, "skills")).isTrue();
     }
 
     /**

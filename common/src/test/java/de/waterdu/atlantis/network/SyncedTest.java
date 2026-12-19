@@ -64,7 +64,7 @@ class SyncedTest {
         SyncedTest.load(OTHER, OtherAddon.class);
         this.viewer = new TestViewer();
         this.player = this.viewer.player();
-        SyncedValues.installClient(() -> this.viewer.client);
+        this.viewer.install();
     }
 
     /**
@@ -150,7 +150,7 @@ class SyncedTest {
 
         var later = new TestViewer();
         SyncedValues.flush(List.of(this.viewer, later));
-        SyncedValues.installClient(() -> later.client);
+        later.install();
 
         assertThat(later.sent).hasSize(1);
         assertThat(motd.get()).isEqualTo("Welcome");
@@ -174,7 +174,7 @@ class SyncedTest {
         assertThat(second.sent).hasSize(2);
         assertThat(motd.get()).isEqualTo("Hello");
 
-        SyncedValues.installClient(() -> second.client);
+        second.install();
 
         assertThat(motd.get()).isEqualTo("Hello");
     }
@@ -205,7 +205,7 @@ class SyncedTest {
         assertThat(this.viewer.sent).hasSize(3);
         assertThat(other.sent).hasSize(2);
 
-        SyncedValues.installClient(() -> other.client);
+        other.install();
 
         assertThat(motd.get()).isEqualTo("hi");
         assertThat(level.get()).isEqualTo(5);
@@ -245,7 +245,7 @@ class SyncedTest {
         SyncedValues.logout(this.player.getUUID(), false);
 
         var again = new TestViewer(this.viewer.uuid());
-        SyncedValues.installClient(() -> again.client);
+        again.install();
         SyncedValues.flush(List.of(again));
 
         assertThat(again.sent).hasSize(1);
@@ -329,6 +329,60 @@ class SyncedTest {
     }
 
     /**
+     * Checks that a value that an addon declares again after its teardown, and sets to the value that it had before,
+     * goes to the client again. On an integrated host the teardown also removes the value that the host client got, so
+     * the host client must see the value and its listener must run, not keep the default.
+     */
+    @Test
+    void aValueDeclaredAgainAfterATeardownIsSentAgain() {
+        var points = AddonOwnership.runAs(POINTS, PointsAddon::points);
+        points.set(this.player, 10);
+        SyncedValues.flush(List.of(this.viewer));
+
+        assertThat(this.viewer.sent).hasSize(1);
+        assertThat(points.get()).isEqualTo(10);
+
+        AddonRegistries.teardownRegistries(POINTS);
+
+        assertThat(points.get()).isZero();
+
+        var again = AddonOwnership.runAs(POINTS, PointsAddon::points);
+        this.listen(again);
+        again.set(this.player, 10);
+        SyncedValues.flush(List.of(this.viewer));
+
+        assertThat(this.viewer.sent).hasSize(2);
+        assertThat(again.get()).isEqualTo(10);
+        assertThat(this.calls).containsExactly("points 10");
+    }
+
+    /**
+     * Checks that the client gives the default value while the addon of a value is off for its connection, such as
+     * after a proxy moved the player to a server without the addon, and that a reconfiguration on the same server,
+     * which turns the addon on again and sends nothing, still gives the value that the client kept.
+     */
+    @Test
+    void clientGivesTheDefaultWhileTheAddonIsOff() {
+        var points = AddonOwnership.runAs(POINTS, PointsAddon::points);
+        points.set(this.player, 5);
+        SyncedValues.flush(List.of(this.viewer));
+
+        assertThat(points.get()).isEqualTo(5);
+
+        this.viewer.enabled = Set.of(OTHER);
+
+        assertThat(points.get()).isZero();
+
+        this.viewer.enabled = Set.of(POINTS, OTHER);
+        SyncedValues.logout(this.player.getUUID(), true);
+        SyncedValues.login(this.viewer.server, this.viewer.uuid());
+        SyncedValues.flush(List.of(this.viewer));
+
+        assertThat(this.viewer.sent).hasSize(1);
+        assertThat(points.get()).isEqualTo(5);
+    }
+
+    /**
      * Checks that a second declaration of a name of an addon is refused, and that another addon, or code of no addon,
      * cannot declare a value of the addon.
      */
@@ -385,7 +439,7 @@ class SyncedTest {
         assertThat(points.get()).isZero();
         assertThat(motd.get()).isEqualTo("hi");
 
-        SyncedValues.installClient(null);
+        SyncedValues.installClient(null, addonId -> false);
 
         assertThat(motd.get()).isEqualTo("Set");
         assertThat(points.get(this.player)).isEqualTo(3);
@@ -705,6 +759,13 @@ class SyncedTest {
             this.sent.add(frames);
             this.client(frames);
             return true;
+        }
+
+        /**
+         * Makes the client side of this viewer the client of this game, with the addons that are on for it.
+         */
+        void install() {
+            SyncedValues.installClient(() -> this.client, addonId -> this.enabled.contains(addonId));
         }
 
         /**

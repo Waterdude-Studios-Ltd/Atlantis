@@ -311,6 +311,31 @@ class NetworkTest {
     }
 
     /**
+     * Checks that a message or request that comes while the game listener of the player does not accept messages, such
+     * as between {@code switchToConfig} and the acknowledgement of the client, runs no handler, gets no reply and is
+     * not counted as a bad frame, as vanilla drops the packets of the game then.
+     */
+    @Test
+    void aFrameWhileTheListenerDoesNotAcceptMessagesIsDropped() {
+        AddonOwnership.runAs(POINTS, () -> {
+            Network.onServer(Ping.class, (player, ping) -> this.calls.add("ping"));
+            Network.onRequest(Score.class, (player, score) -> {
+                this.calls.add("score");
+                return 1;
+            });
+        });
+        this.server.accepting = false;
+
+        var sent = Network.toServer(new Ping(1, ""));
+        var reply = Network.request(new Score("Water"));
+
+        assertThat(sent).isTrue();
+        assertThat(this.calls).isEmpty();
+        assertThat(reply).isNotDone();
+        assertThat(this.server.connection.badFrames().count()).isZero();
+    }
+
+    /**
      * Checks that a client gets a failed reply at once for a request past {@link MessageRegistry#MAX_WAITING} requests
      * that a handler answers later.
      */
@@ -599,6 +624,7 @@ class NetworkTest {
         private ConnectionFrames connection;
         private Set<String> enabled = Set.of(POINTS, SKILLS);
         private Set<String> advertised = Set.of(POINTS, SKILLS);
+        private boolean accepting = true;
         private Consumer<FrameReader.Frame> onSend = frame -> {};
 
         /**
@@ -674,11 +700,11 @@ class NetworkTest {
         }
 
         /**
-         * @return {@code true} until the frame state of the side closes
+         * @return {@code true} while the side accepts messages, until its frame state closes
          */
         @Override
         public boolean isConnected() {
-            return !this.connection.closed();
+            return this.accepting && !this.connection.closed();
         }
 
         /**

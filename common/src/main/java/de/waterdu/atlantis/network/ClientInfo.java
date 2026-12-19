@@ -9,6 +9,9 @@ import java.util.Objects;
  * What the client of a player told the server in its hello, when the player joined: its Atlantis version, its
  * protocol version and its addons. Get it with {@code player.client()}. A client without Atlantis, such as a vanilla
  * client, gives {@link #NONE}.
+ * <p>
+ * The info is what the client claims, and the server cannot check it: a modified client can send any info. Use it to
+ * decide what to send to the client, not for security decisions, such as what the player may do.
  *
  * @param atlantisVersion the Atlantis version of the client, or an empty string if the client has no Atlantis
  * @param protocol the protocol version of the client, or {@code 0} if the client has no Atlantis
@@ -45,6 +48,8 @@ public record ClientInfo(String atlantisVersion, int protocol, Map<String, Addon
     /**
      * Checks if the messages of an addon can go between the server and this client: the client has the addon, the
      * schema hash of its messages is the hash on this server, and the client has the protocol version of this server.
+     * For an addon that the server loaded after the player joined, the sends still return {@code false} until the
+     * player joins again, because the client turns on only the addons that the server had at the join.
      *
      * @param id the ID of the addon
      * @return {@code true} if the client has the addon with the same messages as the server

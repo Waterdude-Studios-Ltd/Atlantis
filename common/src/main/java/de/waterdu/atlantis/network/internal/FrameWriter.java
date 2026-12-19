@@ -25,6 +25,9 @@ import java.util.function.Consumer;
  *     <li>the number of parts (VarInt), at least {@code 2};</li>
  *     <li>the length of the whole body (VarInt).</li>
  * </ol>
+ * The payload codec writes the length of a frame (VarInt) before its data, so the writer keeps each frame small enough
+ * that the data and its length fit in the frame cap of {@link AtlantisFrame}, the vanilla payload limit of the
+ * direction.
  */
 public final class FrameWriter {
 
@@ -101,7 +104,7 @@ public final class FrameWriter {
      */
     private static List<byte[]> frames(FrameKind kind, ByteBuf buffer, PacketFlow flow) {
         var length = buffer.readableBytes();
-        var maxFrameSize = AtlantisFrame.maxFrameSize(flow);
+        var maxFrameSize = FrameWriter.maxFrameData(flow);
         if (1 + length <= maxFrameSize) {
             var data = new byte[1 + length];
             data[0] = (byte) kind.id();
@@ -129,5 +132,17 @@ public final class FrameWriter {
         }
 
         return List.copyOf(frames);
+    }
+
+    /**
+     * Gives the largest frame that the writer makes in a direction: the frame cap less the size of the VarInt length
+     * that the payload codec writes before the data.
+     *
+     * @param flow the direction of the frames
+     * @return the most bytes of data in one frame
+     */
+    static int maxFrameData(PacketFlow flow) {
+        var cap = AtlantisFrame.maxFrameSize(flow);
+        return cap - VarInt.getByteSize(cap);
     }
 }

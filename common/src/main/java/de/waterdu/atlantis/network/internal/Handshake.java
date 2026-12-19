@@ -59,7 +59,9 @@ import java.util.concurrent.ThreadLocalRandom;
  * a runtime dimension type: then the configuration, and the handshake, run again on the same connection, and the next
  * {@code LOG_IN} replaces the info. A player who disconnects during a reconfiguration loses the info with the
  * connection. The state also keeps the addons that the hello requests advertised to the connection, so that a message
- * of such an addon that is off for the connection is not counted as a bad frame ({@link #advertised}).
+ * of such an addon that is off for the connection is not counted as a bad frame ({@link #advertised}), and the addons
+ * of the latest request apart, so that an addon that the server loaded after that request stays off for the
+ * connection, as it does on the client ({@link #enabledAddons(UUID)}).
  */
 public final class Handshake {
 
@@ -97,13 +99,34 @@ public final class Handshake {
 
     /**
      * Gives the addons whose messages are on for a player: the client of the player has the protocol version of this
-     * server, and has each addon with the schema hash that the addon has on this server.
+     * server, and has each addon with the schema hash that the addon has on this server, and the latest hello request
+     * of the connection of the player advertised the addon. The client turns on only the addons of that request, so an
+     * addon that the server loaded after it stays off until the next handshake, at a rejoin or a reconfiguration.
      *
      * @param player the UUID of the player
      * @return the IDs of the addons
      */
     public static Set<String> enabledAddons(UUID player) {
-        return Handshake.enabledAddons(Handshake.info(player), AddonSchemas.current());
+        var entry = PLAYERS.get(player);
+        if (entry == null) {
+            return Set.of();
+        }
+
+        var enabled = new HashSet<>(Handshake.enabledAddons(entry.info(), AddonSchemas.current()));
+        enabled.retainAll(entry.owner().latest);
+        return Set.copyOf(enabled);
+    }
+
+    /**
+     * Checks if the messages and synced values of an addon are on for a player, as {@link #enabledAddons(UUID)} says.
+     *
+     * @param player the UUID of the player
+     * @param addonId the ID of the addon
+     * @return {@code true} if the addon is on for the player
+     */
+    public static boolean isEnabled(UUID player, String addonId) {
+        var entry = PLAYERS.get(player);
+        return entry != null && entry.owner().latest.contains(addonId) && entry.info().hasAddon(addonId);
     }
 
     /**
@@ -129,7 +152,7 @@ public final class Handshake {
      */
     @VisibleForTesting
     static void advertise(ConnectionFrames frames, UUID player, Collection<String> addons) {
-        frames.attachment(Session.class, () -> new Session(player)).advertised.addAll(addons);
+        frames.attachment(Session.class, () -> new Session(player)).advertise(addons);
     }
 
     /**
@@ -239,7 +262,8 @@ public final class Handshake {
 
     /**
      * Records the info of the client of a player as a handshake and a login of the player would, for tests that use a
-     * player without a configuration phase, such as a GameTest mock player.
+     * player without a configuration phase, such as a GameTest mock player. The hello request of the handshake
+     * advertises each addon of this server that has messages.
      *
      * @param frames the frame state of the connection of the player
      * @param player the UUID of the player
@@ -247,6 +271,21 @@ public final class Handshake {
      */
     @VisibleForTesting
     public static void recordForTesting(ConnectionFrames frames, UUID player, ClientInfo info) {
+        Handshake.recordForTesting(frames, player, info, AddonSchemas.current().keySet());
+    }
+
+    /**
+     * Records the info of the client of a player as a handshake and a login of the player would, with a hello request
+     * that advertised only some addons, such as one that was sent before the server loaded an addon.
+     *
+     * @param frames the frame state of the connection of the player
+     * @param player the UUID of the player
+     * @param info the info of the client
+     * @param advertised the IDs of the addons that the hello request advertised
+     */
+    @VisibleForTesting
+    public static void recordForTesting(ConnectionFrames frames, UUID player, ClientInfo info, Collection<String> advertised) {
+        Handshake.advertise(frames, player, advertised);
         Handshake.configured(frames, player, info);
         Handshake.login(frames, player);
     }
@@ -357,7 +396,8 @@ public final class Handshake {
     }
 
     /**
-     * Sends the hello request if the client has the channel, or the barrier ping if it does not yet.
+     * Sends the hello request if the client has the channel, or the barrier ping if it does not yet. The ping is logged
+     * at the debug level.
      *
      * @param attempt the handshake
      */
@@ -374,12 +414,13 @@ public final class Handshake {
         var id = Handshake.barrierId();
         attempt.barrier = id;
         attempt.sent(Stage.PING);
+        AtlantisLogger.debug("Sent the barrier ping of the Atlantis handshake to {}: the client does not have the channel yet", attempt.listener.getOwner().getName());
         attempt.listener.send(new ClientboundPingPacket(id));
     }
 
     /**
      * Checks the channel again after the barrier pong: sends the hello request if the client has the channel now, or
-     * finishes the handshake with {@link ClientInfo#NONE}.
+     * finishes the handshake with {@link ClientInfo#NONE}. The result of the check is logged at the debug level.
      *
      * @param attempt the handshake
      * @param id the ID of the pong
@@ -390,7 +431,9 @@ public final class Handshake {
         }
 
         attempt.barrier = 0;
-        if (Frames.canSend(attempt.listener)) {
+        var channel = Frames.canSend(attempt.listener);
+        AtlantisLogger.debug("At the barrier pong of the Atlantis handshake, the client of {} {} the channel", attempt.listener.getOwner().getName(), channel ? "has" : "does not have");
+        if (channel) {
             Handshake.request(attempt);
         } else {
             Handshake.finish(attempt, ClientInfo.NONE);
@@ -400,14 +443,15 @@ public final class Handshake {
     /**
      * Sends the hello request: the Atlantis version and protocol version of this server, and the schema hash of each
      * of its addons that have messages. It records these addons as advertised to the connection, for
-     * {@link #advertised}. If the send fails, the handshake finishes with {@link ClientInfo#NONE}.
+     * {@link #advertised}, and as the addons of the latest request, for {@link #enabledAddons(UUID)}. If the send
+     * fails, the handshake finishes with {@link ClientInfo#NONE}.
      *
      * @param attempt the handshake
      */
     private static void request(Attempt attempt) {
         var server = attempt.server();
         var addons = AddonSchemas.current();
-        attempt.session.advertised.addAll(addons.keySet());
+        attempt.session.advertise(addons.keySet());
         var body = new Hello.Request(Network.PROTOCOL, Atlantis.VERSION, addons);
         var frames = FrameWriter.write(FrameKind.HELLO_REQUEST, body::write, server.registryAccess(), PacketFlow.CLIENTBOUND);
         attempt.requested = true;
@@ -557,6 +601,7 @@ public final class Handshake {
 
         private final UUID player;
         private final Set<String> advertised = ConcurrentHashMap.newKeySet();
+        private volatile Set<String> latest = Set.of();
         private volatile @Nullable Attempt attempt;
         private volatile @Nullable ClientInfo result;
 
@@ -567,6 +612,17 @@ public final class Handshake {
          */
         Session(UUID player) {
             this.player = player;
+        }
+
+        /**
+         * Records the addons of a hello request: they join the addons that every request of the connection advertised,
+         * and they replace the addons of the latest request.
+         *
+         * @param addons the IDs of the addons in the request
+         */
+        void advertise(Collection<String> addons) {
+            this.advertised.addAll(addons);
+            this.latest = Set.copyOf(addons);
         }
 
         /**

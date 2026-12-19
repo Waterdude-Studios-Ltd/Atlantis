@@ -1727,6 +1727,11 @@ Send with `Network.toClient(player, message)`, `Network.toClients(message)` or, 
 - **Keep messages small.** A client sends at most 200 frames at once and 100 frames each second after that, and a
   message that is larger than 32 KiB takes more than one frame. Above that rate, `toServer` returns `false`. A message
   to the server is at most 1 MiB, and a message to a client at most 8 MiB.
+- **A send at `LOG_IN` can return `false` for a client of the other loader.** A NeoForge client on a Fabric server
+  gets the channel some ticks after the join. For the state that a player needs at the join, use a synced value, or
+  send again on a later tick while `player.client().hasAddon(id)` is true.
+- **After a runtime load of an addon, the players who were online get nothing of it until they join again:** a send
+  to them returns `false`, and their synced values of the addon are not sent.
 
 ### Requests
 

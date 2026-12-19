@@ -58,7 +58,8 @@ public interface Peer {
     void execute(Runnable task);
 
     /**
-     * @return {@code true} while the connection is open
+     * @return {@code true} while the connection is open and, on the server, the game listener of the player accepts
+     *     messages
      */
     boolean isConnected();
 

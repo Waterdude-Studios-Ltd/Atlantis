@@ -106,16 +106,38 @@ class FramesTest {
     }
 
     /**
-     * Checks that a body that fills the frame exactly is not split, and one byte more is.
+     * Checks that a body that fills the frame exactly, with the three bytes of its VarInt length, is not split, and one
+     * byte more is.
      */
     @Test
     void splitsOnlyPastTheFrameCap() {
-        var fits = FrameWriter.write(FrameKind.MESSAGE, buffer -> buffer.writeBytes(new byte[32_766]), ACCESS, PacketFlow.SERVERBOUND);
-        var over = FrameWriter.write(FrameKind.MESSAGE, buffer -> buffer.writeBytes(new byte[32_767]), ACCESS, PacketFlow.SERVERBOUND);
+        var fits = FrameWriter.write(FrameKind.MESSAGE, buffer -> buffer.writeBytes(new byte[32_763]), ACCESS, PacketFlow.SERVERBOUND);
+        var over = FrameWriter.write(FrameKind.MESSAGE, buffer -> buffer.writeBytes(new byte[32_764]), ACCESS, PacketFlow.SERVERBOUND);
 
         assertThat(fits).hasSize(1);
-        assertThat(fits.getFirst()).hasSize(32_767);
+        assertThat(fits.getFirst()).hasSize(32_764);
         assertThat(over).hasSize(2);
+    }
+
+    /**
+     * Checks that each frame that the writer makes, as the payload codec encodes it with its VarInt length, is at most
+     * the vanilla payload limit of its direction: 32,767 bytes serverbound and 1,048,576 bytes clientbound. Proxies of
+     * the BungeeCord family check these limits on the whole payload.
+     */
+    @Test
+    void encodedFramesFitTheVanillaPayloadLimits() {
+        for (var flow : PacketFlow.values()) {
+            var limit = flow == PacketFlow.SERVERBOUND ? 32_767 : 1_048_576;
+            for (var size : List.of(limit - 5, limit - 4, limit - 3, limit - 2, limit - 1, limit, 3 * limit)) {
+                var frames = FrameWriter.write(FrameKind.MESSAGE, buffer -> buffer.writeBytes(new byte[size]), ACCESS, flow);
+                for (var data : frames) {
+                    var buffer = new FriendlyByteBuf(Unpooled.buffer());
+                    AtlantisFrame.STREAM_CODEC.encode(buffer, new AtlantisFrame(data));
+
+                    assertThat(buffer.readableBytes()).as("%s payload of a body of %d bytes", flow, size).isLessThanOrEqualTo(limit);
+                }
+            }
+        }
     }
 
     /**
