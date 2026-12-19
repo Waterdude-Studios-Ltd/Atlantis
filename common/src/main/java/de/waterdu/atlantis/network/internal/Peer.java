@@ -1,0 +1,59 @@
+package de.waterdu.atlantis.network.internal;
+
+import net.minecraft.core.RegistryAccess;
+import org.jspecify.annotations.Nullable;
+
+import java.util.List;
+
+/**
+ * The other side of one connection in the game, as {@link MessageRegistry} sees it: on the server the client of a
+ * player, on a client the server. The type uses no client class, so common code can use it on both sides.
+ */
+public interface Peer {
+
+    /**
+     * @return the name of the peer for log lines, such as the name of the player
+     */
+    String name();
+
+    /**
+     * Checks if the messages of a Tine can go to and come from the peer: the peer has the Tine with the same schema
+     * hash, and the same protocol version.
+     *
+     * @param tineId the ID of the Tine
+     * @return {@code true} if the messages of the Tine are on for the peer
+     */
+    boolean isEnabled(String tineId);
+
+    /**
+     * @return the registries that the frames of the connection use
+     */
+    RegistryAccess registryAccess();
+
+    /**
+     * Sends frames to the peer as one unit. It never throws for a peer without the channel.
+     *
+     * @param frames the data of the frames, in the order to send them
+     * @return {@code true} if the frames were sent, {@code false} if the peer does not have the channel or the
+     *     connection closed
+     */
+    boolean send(List<byte[]> frames);
+
+    /**
+     * Runs a task on the thread that runs the handlers of this side: the server thread on the server, the client main
+     * thread on a client. Nothing runs after the server stopped.
+     *
+     * @param task the task
+     */
+    void execute(Runnable task);
+
+    /**
+     * @return {@code true} while the connection is open
+     */
+    boolean isConnected();
+
+    /**
+     * @return the frame state of the connection, or {@code null} after the connection handled its disconnection
+     */
+    @Nullable ConnectionFrames frames();
+}

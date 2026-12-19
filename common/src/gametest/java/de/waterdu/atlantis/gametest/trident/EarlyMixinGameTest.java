@@ -13,7 +13,8 @@ import java.util.Arrays;
  * <ul>
  *     <li>{@value #EARLY_ID}, the dev Tine of {@code atlantis.trident.dev}. Its mixin sets {@value #EARLY_MIXIN} at the
  *     head of {@code Bootstrap.bootStrap()}, and its mixin config plugin sets {@value #EARLY_PLUGIN}. Its second
- *     mixin config has a parent that the Tine does not list, and adds a handler to {@value #LATE_TARGET}.</li>
+ *     mixin config has a parent that the Tine does not list, and adds a handler to {@value #LATE_TARGET}. Its message
+ *     record {@code EarlyPing} serves the network GameTests.</li>
  *     <li>{@value #REFUSED_ID}, a jar in {@code config/atlantis/trident} whose Atlantis range Trident refuses. Its mixin
  *     would set {@value #REFUSED_MIXIN} in the same place.</li>
  * </ul>

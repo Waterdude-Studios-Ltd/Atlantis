@@ -53,7 +53,8 @@ import java.util.concurrent.Executor;
  * <h2>Bad frames</h2>
  * A bad frame is dropped and logged at the debug level. On the server it counts toward the {@link BadFrames} of the
  * connection; at the limit the player is disconnected with {@code network.too_many_bad_messages}. A client only logs.
- * A frame is bad when it cannot be read, when its kind has no handler, or when its handler throws
+ * A frame is bad when the client sent it above the rate of {@link FrameRate}, when it cannot be read, when its kind
+ * has no handler, or when its handler throws
  * {@link BadFrameException}, {@link DecoderException} or {@link IndexOutOfBoundsException}, or the decode overflows
  * the stack. Netty throws {@link IndexOutOfBoundsException} for a read past the end of the body, so a handler that
  * reads a truncated body without {@link FrameReader.Frame#read} still makes the frame bad. Thus a handler must not
@@ -174,6 +175,11 @@ public final class Frames {
         }
 
         var server = ((MixinServerCommonPacketListenerImpl) (Object) listener).atlantis$getServer();
+        if (!state.frameRate().tryAcquire(System.nanoTime())) {
+            Frames.badOnServer(listener, server, state, new BadFrameException("The client sent more than " + FrameRate.FRAMES_PER_SECOND + " frames each second"));
+            return;
+        }
+
         FrameReader.Frame frame;
         try {
             frame = FrameReader.read(data, server.registryAccess(), state.parts());

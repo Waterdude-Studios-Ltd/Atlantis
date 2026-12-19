@@ -5,6 +5,7 @@ import de.waterdu.atlantis.file.AtlantisConfig;
 import de.waterdu.atlantis.file.AtlantisConfigFinder;
 import de.waterdu.atlantis.lang.LangRegistry;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
+import de.waterdu.atlantis.network.internal.MessageRegistry;
 import de.waterdu.atlantis.permission.PermissionRegistry;
 import de.waterdu.atlantis.ui.api.AtlantisUI;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
@@ -34,6 +35,7 @@ public final class TineRegistries {
     public static final String PAGES = "pages";
     public static final String PERMISSIONS = "permission nodes";
     public static final String LANG = "lang";
+    public static final String MESSAGES = "message handlers";
     public static final String UNDO_ACTIONS = "undo actions";
 
     private static final Map<String, Set<String>> RESTART_REQUIRED = new ConcurrentHashMap<>();
@@ -63,6 +65,7 @@ public final class TineRegistries {
      *     <li>removes the bootstrap entries of the Tine</li>
      *     <li>removes the permission nodes and providers of the Tine</li>
      *     <li>removes the texts of the Tine</li>
+     *     <li>removes the message and request handlers of the Tine, and fails its requests that wait for a reply</li>
      * </ol>
      * A step that fails is logged, and the next step runs.
      *
@@ -79,6 +82,7 @@ public final class TineRegistries {
         removed.put(BOOTSTRAP_ENTRIES, TineRegistries.safely(tineId, BOOTSTRAP_ENTRIES, () -> Bootstrapper.removeTine(tineId)));
         removed.put(PERMISSIONS, TineRegistries.safely(tineId, PERMISSIONS, () -> PermissionRegistry.remove(tineId)));
         removed.put(LANG, TineRegistries.safely(tineId, LANG, () -> LangRegistry.remove(tineId)));
+        removed.put(MESSAGES, TineRegistries.safely(tineId, MESSAGES, () -> MessageRegistry.removeTine(tineId)));
 
         return removed;
     }
@@ -100,6 +104,7 @@ public final class TineRegistries {
         owned.put(PAGES, TineRegistries.safely(tineId, PAGES, () -> AtlantisUI.countOwnedBy(tineId)));
         owned.put(PERMISSIONS, TineRegistries.safely(tineId, PERMISSIONS, () -> PermissionRegistry.countOwnedBy(tineId)));
         owned.put(LANG, TineRegistries.safely(tineId, LANG, () -> LangRegistry.countOwnedBy(tineId)));
+        owned.put(MESSAGES, TineRegistries.safely(tineId, MESSAGES, () -> MessageRegistry.countOwnedBy(tineId)));
         var context = TineContext.find(tineId);
         owned.put(UNDO_ACTIONS, context == null ? 0 : context.size());
 

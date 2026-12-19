@@ -189,6 +189,7 @@ public final class TineReloader {
             }
 
             TineReloader.requireSameTexts("hotswap", current, next);
+            TineReloader.requireSameSchema("hotswap", current, next);
             var change = TineReloader.prepare(current, next);
             return () -> {
                 var log = new Log();
@@ -252,6 +253,7 @@ public final class TineReloader {
             }
 
             TineReloader.requireSameTexts("reload", current, next);
+            TineReloader.requireSameSchema("reload", current, next);
             var change = TineReloader.prepare(current, next);
             return () -> {
                 var log = new Log();
@@ -299,6 +301,7 @@ public final class TineReloader {
             var container = unloaded == null ? scanned : TineReloader.rebase(scanned, unloaded.container());
             if (unloaded != null) {
                 TineReloader.requireSameTexts("load", unloaded.container(), container);
+                TineReloader.requireSameSchema("load", unloaded.container(), container);
             }
 
             var change = unloaded == null ? null : TineReloader.prepare(unloaded.container(), container, unloaded.configs());
@@ -578,6 +581,22 @@ public final class TineReloader {
         var changed = LangFile.addedOrRemoved(TineReloader.langFile(current), nextFile);
         if (!changed.isEmpty()) {
             throw new Refused("Cannot " + action + " Tine " + next.id() + ": " + LangFile.PATH + " adds or removes texts (" + String.join(", ", changed) + "). Restart the server to apply it.");
+        }
+    }
+
+    /**
+     * Checks that the next generation has the schema hash of the current generation. The clients of the players
+     * that are online told the server their hash in the handshake, so a new hash would turn the messages of the Tine
+     * off for each of them until they join again. Thus a change of the messages or synced values needs a restart.
+     *
+     * @param action the name of the change in the refusal, such as {@code hotswap}
+     * @param current the current generation
+     * @param next the next generation
+     * @throws Refused if the schema hash of the next generation is not the hash of the current generation
+     */
+    private static void requireSameSchema(String action, TineContainer current, TineContainer next) {
+        if (!Objects.equals(TineSchemas.hashOf(current), TineSchemas.hashOf(next))) {
+            throw new Refused("Cannot " + action + " Tine " + next.id() + ": the messages or synced values of " + next.id() + " changed; restart the server");
         }
     }
 

@@ -24,7 +24,6 @@ import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
 import net.minecraft.network.protocol.common.ClientboundPingPacket;
 import net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket;
 import net.minecraft.network.protocol.common.ServerboundPongPacket;
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.network.protocol.configuration.ClientboundFinishConfigurationPacket;
 import net.minecraft.network.protocol.configuration.ClientboundSelectKnownPacks;
 import net.minecraft.network.protocol.configuration.ConfigurationProtocols;
@@ -40,7 +39,6 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -64,9 +62,6 @@ final class ConfigurationScript implements AutoCloseable {
      * The ID of the first ping of Fabric's configuration.
      */
     static final int FABRIC_PING = 0xFAB71C;
-
-    private static final String NEOFORGE_REGISTER = "net.neoforged.neoforge.network.payload.MinecraftRegisterPayload";
-    private static final String FABRIC_REGISTER = "net.fabricmc.fabric.impl.networking.RegistrationPayload";
 
     private final MinecraftServer server;
     private final Connection connection;
@@ -194,19 +189,7 @@ final class ConfigurationScript implements AutoCloseable {
      * @param channel the ID of the channel
      */
     void register(ResourceLocation channel) {
-        CustomPacketPayload payload;
-        try {
-            if (loader() == AtlantisGameTest.Loader.NEOFORGE) {
-                payload = (CustomPacketPayload) Class.forName(NEOFORGE_REGISTER).getConstructor(Set.class).newInstance(Set.of(channel));
-            } else {
-                var type = Class.forName(FABRIC_REGISTER);
-                payload = (CustomPacketPayload) type.getConstructor(CustomPacketPayload.Type.class, List.class).newInstance(type.getField("REGISTER").get(null), List.of(channel));
-            }
-        } catch (ReflectiveOperationException e) {
-            throw new GameTestAssertException("Cannot make the register payload of the loader: " + e);
-        }
-
-        this.listener.handleCustomPayload(new ServerboundCustomPayloadPacket(payload));
+        GameTestConnections.registerChannel(this.listener, channel);
     }
 
     /**

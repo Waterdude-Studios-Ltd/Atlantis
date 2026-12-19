@@ -5,12 +5,17 @@ import de.waterdu.atlantis.client.network.ClientChannel;
 import de.waterdu.atlantis.client.network.ClientNetwork;
 import de.waterdu.atlantis.network.internal.AtlantisFrame;
 import net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl;
+import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.PacketListener;
 import net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.network.payload.MinecraftRegisterPayload;
+
+import java.util.Set;
 
 /**
  * Starts the client side of Atlantis on NeoForge. NeoForge constructs it only on a client, after
@@ -20,12 +25,36 @@ import net.neoforged.neoforge.common.NeoForge;
 public final class AtlantisNeoForgeClient {
 
     /**
-     * Installs the NeoForge {@link ClientChannel}, and runs {@link ClientNetwork#tick()} at the end of each client
-     * tick.
+     * Installs the NeoForge {@link ClientChannel}, runs {@link ClientNetwork#tick()} at the end of each client tick,
+     * and registers the channel in the game of a server that is not NeoForge, at each login.
      */
     public AtlantisNeoForgeClient() {
         ClientNetwork.install(new Channel());
         NeoForge.EVENT_BUS.addListener(ClientTickEvent.Post.class, __ -> ClientNetwork.tick());
+        NeoForge.EVENT_BUS.addListener(ClientPlayerNetworkEvent.LoggingIn.class, event -> AtlantisNeoForgeClient.registerInGame(event.getPlayer().connection));
+    }
+
+    /**
+     * Tells a server that is not NeoForge, such as a Fabric server, that this client can get {@code atlantis:main} in
+     * the game. A Fabric server lets a mod send on a channel in the game only after the client registered it in the
+     * game. NeoForge sends the register of its game channels at the end of the configuration, so a Fabric server puts
+     * it into the configuration and drops it, and its {@code canSend} stays {@code false} for the whole game. Thus
+     * this client sends a {@code minecraft:register} for the channel again when the game starts, at each login, also
+     * after a reconfiguration. A NeoForge server negotiates the channel in the configuration, so it gets nothing. A
+     * vanilla server ignores the register.
+     * <p>
+     * Checked against NeoForge 21.1.265: {@link MinecraftRegisterPayload} is NeoForge-internal
+     * ({@code @ApiStatus.Internal}). It is one of the built-in payloads of {@code NetworkRegistry}, so
+     * {@code NetworkRegistry.checkPacket} lets the client send it on every connection.
+     * {@code ClientPacketListener.getConnectionType()} is a NeoForge patch, and {@code ClientHooks.firePlayerLogin}
+     * fires {@link ClientPlayerNetworkEvent.LoggingIn} from {@code handleLogin}, on the client main thread.
+     *
+     * @param listener the game listener of the connection
+     */
+    private static void registerInGame(ClientPacketListener listener) {
+        if (listener.getConnectionType().isOther()) {
+            listener.send(new ServerboundCustomPayloadPacket(new MinecraftRegisterPayload(Set.of(AtlantisFrame.ID))));
+        }
     }
 
     /**

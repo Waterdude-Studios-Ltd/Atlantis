@@ -14,6 +14,7 @@ import de.waterdu.atlantis.mod.proxy.delegate.ServerSession;
 import de.waterdu.atlantis.mod.proxy.delegate.ModLoaderDelegate;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
 import de.waterdu.atlantis.network.internal.Handshake;
+import de.waterdu.atlantis.network.internal.MessageRegistry;
 import de.waterdu.atlantis.network.internal.TineSchemas;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
 import de.waterdu.atlantis.util.config.Leaderboard;
@@ -66,8 +67,8 @@ public final class AtlantisTestEnvironment implements BeforeEachCallback, AfterE
     }
 
     /**
-     * Resets the global state of {@link Mods}, the {@link Bootstrapper}, Trident, events, configs, placeholders and the
-     * handshake. Then deletes the config directory of the test loader.
+     * Resets the global state of {@link Mods}, the {@link Bootstrapper}, Trident, events, configs, placeholders, the
+     * handshake and the message handlers. Then deletes the config directory of the test loader.
      *
      * @param context the context of the test
      */
@@ -88,6 +89,7 @@ public final class AtlantisTestEnvironment implements BeforeEachCallback, AfterE
         Storage.SERVER_STARTED.set(false);
         ServerSession.resetForTesting();
         Handshake.resetForTesting();
+        MessageRegistry.resetForTesting();
         TineSchemas.resetForTesting();
         Storage.SHUTTING_DOWN.set(false);
         var loader = context.getStore(NAMESPACE).remove(TestModLoader.class, TestModLoader.class);

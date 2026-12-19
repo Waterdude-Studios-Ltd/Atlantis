@@ -1,0 +1,551 @@
+package de.waterdu.atlantis.network;
+
+import de.waterdu.atlantis.network.internal.BadFrameException;
+import de.waterdu.atlantis.network.internal.ConnectionFrames;
+import de.waterdu.atlantis.network.internal.FrameKind;
+import de.waterdu.atlantis.network.internal.FrameReader;
+import de.waterdu.atlantis.network.internal.FrameSlot;
+import de.waterdu.atlantis.network.internal.FrameWriter;
+import de.waterdu.atlantis.network.internal.MessageRegistry;
+import de.waterdu.atlantis.network.internal.Peer;
+import de.waterdu.atlantis.network.internal.Requests;
+import de.waterdu.atlantis.test.AtlantisTestEnvironment;
+import de.waterdu.atlantis.test.MinecraftBootstrapped;
+import de.waterdu.atlantis.trident.TineContainer;
+import de.waterdu.atlantis.trident.TineMetadata;
+import de.waterdu.atlantis.trident.TineOwnership;
+import de.waterdu.atlantis.trident.TineRegistries;
+import de.waterdu.atlantis.trident.TineSource;
+import de.waterdu.atlantis.trident.Trident;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.server.level.ServerPlayer;
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
+import java.util.stream.Collectors;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+
+/**
+ * Tests {@link Network} and its dispatcher, {@link MessageRegistry}, fed with frames directly: a client side and a
+ * server side, each with a {@link Peer} that passes the frames that it sends to the other side.
+ */
+@MinecraftBootstrapped
+@ExtendWith(AtlantisTestEnvironment.class)
+class NetworkTest {
+
+    private static final String POINTS = "points";
+    private static final String SKILLS = "skills";
+
+    private final List<String> calls = new ArrayList<>();
+    private ServerPlayer player;
+    private TestPeer server;
+    private TestPeer client;
+
+    /**
+     * Loads the Tines {@value #POINTS} and {@value #SKILLS} with their message records, and connects a client side to
+     * a server side. The messages of both Tines are on for both sides.
+     */
+    @BeforeEach
+    void connect() {
+        NetworkTest.load(POINTS, Ping.class, Score.class, Ask.class, Slow.class, Raw.class);
+        NetworkTest.load(SKILLS, Skill.class);
+        this.player = mock(ServerPlayer.class);
+        this.server = new TestPeer("player", new ConnectionFrames(PacketFlow.SERVERBOUND));
+        this.client = new TestPeer("the server", new FrameSlot().get(PacketFlow.CLIENTBOUND));
+        this.client.onSend = frame -> MessageRegistry.receiveOnServer(this.player, this.server.connection, frame, this.server);
+        this.server.onSend = frame -> MessageRegistry.receiveOnClient(this.client, this.client.connection, frame);
+        MessageRegistry.installClient(() -> this.client);
+    }
+
+    /**
+     * Removes the Tines that the test loaded.
+     */
+    @AfterEach
+    void unload() {
+        Trident.resetForTesting();
+    }
+
+    /**
+     * Checks that the server handler of a message gets the player and the message that the client sent.
+     */
+    @Test
+    void serverHandlerGetsTheMessage() {
+        var got = new ArrayList<Object>();
+        TineOwnership.runAs(POINTS, () -> Network.onServer(Ping.class, (player, ping) -> got.add(List.of(player, ping))));
+
+        var sent = Network.toServer(new Ping(7, "hello"));
+
+        assertThat(sent).isTrue();
+        assertThat(got).containsExactly(List.of(this.player, new Ping(7, "hello")));
+    }
+
+    /**
+     * Checks that the server and client handlers run as the Tine that registered them.
+     */
+    @Test
+    void handlerRunsAsItsTine() {
+        TineOwnership.runAs(POINTS, () -> {
+            Network.onServer(Ping.class, (player, ping) -> this.calls.add("server " + TineOwnership.callerTine()));
+            Network.onClient(Ping.class, ping -> this.calls.add("client " + TineOwnership.callerTine()));
+        });
+
+        Network.toServer(new Ping(1, ""));
+        this.server.send(MessageRegistry.write(FrameKind.MESSAGE, 0, MessageRegistry.type(Ping.class), new Ping(2, ""), access(), PacketFlow.CLIENTBOUND));
+
+        assertThat(this.calls).containsExactly("server " + POINTS, "client " + POINTS);
+    }
+
+    /**
+     * Checks that a message with an ID that its Tine does not have is a bad frame, which {@code Frames} counts, and
+     * that its handler is not called. A known message whose Tine has no handler for it is dropped without counting.
+     */
+    @Test
+    void unknownIdIsDroppedAndCounted() {
+        TineOwnership.runAs(POINTS, () -> Network.onServer(Ping.class, (player, ping) -> this.calls.add("ping")));
+        var unknown = new Unknown(POINTS + ":nope");
+
+        assertThatThrownBy(() -> this.receiveOnServer(FrameKind.MESSAGE, unknown.write())).isInstanceOf(BadFrameException.class);
+        assertThatThrownBy(() -> this.receiveOnServer(FrameKind.MESSAGE, new Unknown("nope").write())).isInstanceOf(BadFrameException.class);
+
+        MessageRegistry.removeServerHandler(Ping.class);
+        this.receiveOnServer(FrameKind.MESSAGE, MessageRegistry.write(FrameKind.MESSAGE, 0, MessageRegistry.type(Ping.class), new Ping(1, ""), access(), PacketFlow.SERVERBOUND));
+
+        assertThat(this.calls).isEmpty();
+    }
+
+    /**
+     * Checks that a message of a Tine whose messages are off for the client is a bad frame, and that its handler is not
+     * called. The client also does not send it.
+     */
+    @Test
+    void messageOfADisabledTineIsDropped() {
+        TineOwnership.runAs(POINTS, () -> Network.onServer(Ping.class, (player, ping) -> this.calls.add("ping")));
+        this.server.enabled = Set.of(SKILLS);
+        var frames = MessageRegistry.write(FrameKind.MESSAGE, 0, MessageRegistry.type(Ping.class), new Ping(1, ""), access(), PacketFlow.SERVERBOUND);
+
+        assertThatThrownBy(() -> this.receiveOnServer(FrameKind.MESSAGE, frames)).isInstanceOf(BadFrameException.class);
+
+        this.client.enabled = Set.of(SKILLS);
+
+        assertThat(Network.toServer(new Ping(1, ""))).isFalse();
+        assertThat(this.calls).isEmpty();
+    }
+
+    /**
+     * Checks that a request gets the reply that its handler returns, and that the reply type is found through an
+     * interface between the record and {@link TineRequest}.
+     */
+    @Test
+    void requestGetsItsReply() throws Exception {
+        TineOwnership.runAs(POINTS, () -> {
+            Network.onRequest(Score.class, (player, score) -> score.name().length());
+            Network.onRequest(Ask.class, (player, ask) -> List.of(ask.question(), "yes"));
+        });
+
+        var score = Network.request(new Score("Water"));
+        var ask = Network.request(new Ask("ok?"));
+
+        assertThat(score.get()).isEqualTo(5);
+        assertThat(ask.get()).containsExactly("ok?", "yes");
+        assertThat(MessageRegistry.replyType(Ask.class).getTypeName()).isEqualTo("java.util.List<java.lang.String>");
+    }
+
+    /**
+     * Checks that a request handler can return a future, and that the reply goes when the future completes.
+     */
+    @Test
+    void requestReplyAsAFuture() throws Exception {
+        var later = new CompletableFuture<Integer>();
+        TineOwnership.runAs(POINTS, () -> Network.onRequest(Slow.class, (player, slow) -> later));
+
+        var reply = Network.request(new Slow());
+
+        assertThat(reply).isNotDone();
+
+        later.complete(42);
+
+        assertThat(reply.get()).isEqualTo(42);
+    }
+
+    /**
+     * Checks that an exception of a request handler fails the future of the client with the message of the exception,
+     * and that it does not count against the client, also when it is an {@link IndexOutOfBoundsException}.
+     */
+    @Test
+    void handlerExceptionFailsTheRequest() {
+        TineOwnership.runAs(POINTS, () -> {
+            Network.onRequest(Score.class, (player, score) -> {
+                throw new IllegalStateException("no score for " + score.name());
+            });
+            Network.onRequest(Ask.class, (player, ask) -> {
+                throw new IndexOutOfBoundsException("Tine bug");
+            });
+        });
+
+        var score = Network.request(new Score("Water"));
+        var ask = Network.request(new Ask("ok?"));
+
+        assertThatThrownBy(score::get).isInstanceOf(ExecutionException.class)
+                .cause()
+                .isInstanceOf(TineRequestException.class)
+                .hasMessage("The handler of points:score failed: no score for Water");
+        assertThatThrownBy(ask::get).cause().isInstanceOf(TineRequestException.class).hasMessageContaining("Tine bug");
+        assertThat(this.server.connection.badFrames().count()).isZero();
+        assertThat(this.server.connection.handlerFaults().logged()).isEqualTo(1);
+    }
+
+    /**
+     * Checks that a request whose reply does not come within the timeout fails with "timed out", and not before.
+     */
+    @Test
+    void requestTimesOut() {
+        this.client.onSend = frame -> {};
+        var reply = Network.request(new Score("Water"));
+        var requests = this.client.connection.attached(Requests.class);
+
+        assertThat(requests).isNotNull();
+        assertThat(requests.expire(System.nanoTime())).isZero();
+        assertThat(reply).isNotDone();
+        assertThat(requests.expire(System.nanoTime() + Requests.TIMEOUT.plus(Duration.ofSeconds(1)).toNanos())).isEqualTo(1);
+        assertThatThrownBy(reply::get).cause().isInstanceOf(TineRequestException.class).hasMessageContaining("timed out");
+    }
+
+    /**
+     * Checks that a disconnect fails every request that waits at once, and that a request after the disconnect fails at
+     * once too.
+     */
+    @Test
+    void disconnectFailsPendingRequests() {
+        this.client.onSend = frame -> {};
+        var slot = new FrameSlot();
+        this.client.connection = slot.get(PacketFlow.CLIENTBOUND);
+        var first = Network.request(new Score("a"));
+        var second = Network.request(new Ask("b"));
+
+        slot.drop();
+
+        assertThatThrownBy(first::get).cause().isInstanceOf(TineRequestException.class).hasMessageContaining("closed");
+        assertThatThrownBy(second::get).cause().isInstanceOf(TineRequestException.class).hasMessageContaining("closed");
+
+        var late = new Requests(() -> true, Runnable::run);
+        late.close();
+        var future = new CompletableFuture<Object>();
+
+        assertThat(late.add(new Requests.Pending(POINTS, "points:score", MessageRegistry.type(Score.class).reply(), future, System.nanoTime()))).isZero();
+        assertThat(future).isCompletedExceptionally();
+    }
+
+    /**
+     * Checks that the teardown of a Tine removes its handlers, fails its requests that wait for a reply, and leaves
+     * the handlers of other Tines.
+     */
+    @Test
+    void teardownRemovesHandlersAndFailsRequests() {
+        this.client.onSend = frame -> {};
+        TineOwnership.runAs(POINTS, () -> {
+            Network.onServer(Ping.class, (player, ping) -> {});
+            Network.onClient(Ping.class, ping -> {});
+            Network.onRequest(Score.class, (player, score) -> 1);
+        });
+        TineOwnership.runAs(SKILLS, () -> Network.onServer(Skill.class, (player, skill) -> {}));
+        var reply = Network.request(new Score("Water"));
+
+        assertThat(TineRegistries.ownedRegistrations(POINTS)).containsEntry(TineRegistries.MESSAGES, 3);
+
+        var removed = TineRegistries.teardownRegistries(POINTS);
+
+        assertThat(removed).containsEntry(TineRegistries.MESSAGES, 3);
+        assertThat(TineRegistries.ownedRegistrations(POINTS)).containsEntry(TineRegistries.MESSAGES, 0);
+        assertThat(TineRegistries.ownedRegistrations(SKILLS)).containsEntry(TineRegistries.MESSAGES, 1);
+        assertThatThrownBy(reply::get).cause().isInstanceOf(TineRequestException.class).hasMessage("Tine points was unloaded");
+    }
+
+    /**
+     * Checks that a server teardown fails a request whose handler did not answer yet, and that a later answer sends
+     * nothing.
+     */
+    @Test
+    void teardownFailsARequestThatWaitsOnTheServer() {
+        var later = new CompletableFuture<Integer>();
+        TineOwnership.runAs(POINTS, () -> Network.onRequest(Slow.class, (player, slow) -> later));
+        var replies = new AtomicInteger();
+        var forward = this.server.onSend;
+        this.server.onSend = frame -> {
+            replies.incrementAndGet();
+            forward.accept(frame);
+        };
+        var reply = Network.request(new Slow());
+
+        MessageRegistry.removeTine(POINTS);
+        later.complete(1);
+
+        assertThatThrownBy(reply::get).cause().isInstanceOf(TineRequestException.class).hasMessage("Tine points was unloaded");
+        assertThat(replies).hasValue(1);
+    }
+
+    /**
+     * Checks that a Tine cannot handle a message type of another Tine, that a type outside any Tine is refused, and
+     * that a request cannot be handled as a message or the other way round.
+     */
+    @Test
+    void typeOfAnotherTineIsRefused() {
+        assertThatThrownBy(() -> TineOwnership.runAs(SKILLS, () -> Network.onServer(Ping.class, (player, ping) -> {})))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Tine skills cannot handle");
+        assertThatThrownBy(() -> Network.onClient(Ping.class, ping -> {}))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("No Tine cannot handle");
+        assertThatThrownBy(() -> TineOwnership.runAs(POINTS, () -> Network.onServer(Outside.class, (player, outside) -> {})))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("not a class of a loaded Tine");
+        assertThatThrownBy(() -> TineOwnership.runAs(POINTS, () -> MessageRegistry.onServer(Score.class, (player, score) -> null, false)))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> Network.toServer(new Score("Water")))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    /**
+     * Checks that a request record that uses {@link TineRequest} as a raw type is refused.
+     */
+    @Test
+    void rawRequestIsRefused() {
+        assertThatThrownBy(() -> TineOwnership.runAs(POINTS, () -> MessageRegistry.onServer(Raw.class, (player, raw) -> 1, true)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("must give the type of its reply");
+    }
+
+    /**
+     * Checks that a second handler for one type replaces the first.
+     */
+    @Test
+    void aSecondHandlerReplacesTheFirst() {
+        TineOwnership.runAs(POINTS, () -> {
+            Network.onServer(Ping.class, (player, ping) -> this.calls.add("first"));
+            Network.onServer(Ping.class, (player, ping) -> this.calls.add("second"));
+        });
+
+        Network.toServer(new Ping(1, ""));
+
+        assertThat(this.calls).containsExactly("second");
+        assertThat(MessageRegistry.countOwnedBy(POINTS)).isEqualTo(1);
+    }
+
+    /**
+     * Feeds frames to the server side.
+     *
+     * @param kind the kind that the frames must have
+     * @param frames the data of the frames
+     */
+    private void receiveOnServer(FrameKind kind, List<byte[]> frames) {
+        for (var data : frames) {
+            var frame = FrameReader.read(data, access(), this.server.connection.parts());
+            if (frame != null) {
+                assertThat(frame.kind()).isEqualTo(kind);
+                MessageRegistry.receiveOnServer(this.player, this.server.connection, frame, this.server);
+            }
+        }
+    }
+
+    /**
+     * Adds a Tine with message records to Trident, and makes it the owner of the records.
+     *
+     * @param id the ID of the Tine
+     * @param messageTypes the message records of the Tine
+     */
+    private static void load(String id, Class<?>... messageTypes) {
+        var names = Arrays.stream(messageTypes).map(Class::getName).collect(Collectors.toSet());
+        var metadata = TineMetadata.parse("{\"id\": \"" + id + "\", \"version\": \"1.0.0\"}");
+        Trident.add(new TineContainer(metadata, List.of(), null, TineSource.empty(1), names, Map.of(), names));
+        TineOwnership.register(id, names);
+    }
+
+    /**
+     * @return the registries of the test connections
+     */
+    private static RegistryAccess access() {
+        return RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
+    }
+
+    /**
+     * A message of {@value #POINTS}.
+     *
+     * @param number a number
+     * @param text a text
+     */
+    record Ping(int number, String text) implements TineMessage {
+    }
+
+    /**
+     * A request of {@value #POINTS} whose reply is a number.
+     *
+     * @param name a name
+     */
+    record Score(String name) implements TineRequest<Integer> {
+    }
+
+    /**
+     * A request type whose reply is a list.
+     *
+     * @param <X> the type of the elements of the reply
+     */
+    interface Question<X> extends TineRequest<List<X>> {
+    }
+
+    /**
+     * A request of {@value #POINTS} that gets its reply type through {@link Question}.
+     *
+     * @param question the question
+     */
+    record Ask(String question) implements Question<String> {
+    }
+
+    /**
+     * A request of {@value #POINTS} whose handler answers later.
+     */
+    record Slow() implements TineRequest<Integer> {
+    }
+
+    /**
+     * A request of {@value #POINTS} that does not give its reply type.
+     */
+    @SuppressWarnings("rawtypes")
+    record Raw() implements TineRequest {
+    }
+
+    /**
+     * A message of {@value #SKILLS}.
+     *
+     * @param level a level
+     */
+    record Skill(int level) implements TineMessage {
+    }
+
+    /**
+     * A message record that no Tine owns.
+     */
+    record Outside() implements TineMessage {
+    }
+
+    /**
+     * Writes a message frame with any ID and an empty record.
+     *
+     * @param id the message ID
+     */
+    private record Unknown(String id) {
+
+        /**
+         * @return the data of the frame
+         */
+        List<byte[]> write() {
+            return FrameWriter.write(FrameKind.MESSAGE, buffer -> buffer.writeUtf(this.id), access(), PacketFlow.SERVERBOUND);
+        }
+    }
+
+    /**
+     * One side of a test connection. Its sends go to the other side at once, and its tasks run at once.
+     */
+    private static final class TestPeer implements Peer {
+
+        private final String name;
+        private ConnectionFrames connection;
+        private Set<String> enabled = Set.of(POINTS, SKILLS);
+        private Consumer<FrameReader.Frame> onSend = frame -> {};
+
+        /**
+         * Creates a side.
+         *
+         * @param name the name of the side
+         * @param connection the frame state of the side
+         */
+        TestPeer(String name, @Nullable ConnectionFrames connection) {
+            this.name = name;
+            this.connection = connection;
+        }
+
+        /**
+         * @return the name of the side
+         */
+        @Override
+        public String name() {
+            return this.name;
+        }
+
+        /**
+         * @param tineId the ID of a Tine
+         * @return {@code true} if the Tine is in the enabled set
+         */
+        @Override
+        public boolean isEnabled(String tineId) {
+            return this.enabled.contains(tineId);
+        }
+
+        /**
+         * @return the registries of the test connections
+         */
+        @Override
+        public RegistryAccess registryAccess() {
+            return access();
+        }
+
+        /**
+         * Reads the frames with the assembler of the other direction, and passes each whole frame on.
+         *
+         * @param frames the data of the frames
+         * @return {@code true}
+         */
+        @Override
+        public boolean send(List<byte[]> frames) {
+            var flow = this.connection.receiving() == PacketFlow.SERVERBOUND ? PacketFlow.CLIENTBOUND : PacketFlow.SERVERBOUND;
+            var parts = new ConnectionFrames(flow).parts();
+            for (var data : frames) {
+                var frame = FrameReader.read(data, access(), parts);
+                if (frame != null) {
+                    this.onSend.accept(frame);
+                }
+            }
+            return true;
+        }
+
+        /**
+         * @param task the task to run at once
+         */
+        @Override
+        public void execute(Runnable task) {
+            task.run();
+        }
+
+        /**
+         * @return {@code true} until the frame state of the side closes
+         */
+        @Override
+        public boolean isConnected() {
+            return !this.connection.closed();
+        }
+
+        /**
+         * @return the frame state of the side
+         */
+        @Override
+        public @Nullable ConnectionFrames frames() {
+            return this.connection;
+        }
+    }
+}

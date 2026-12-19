@@ -4,6 +4,7 @@ import com.google.common.annotations.VisibleForTesting;
 import de.waterdu.atlantis.AtlantisLogger.Severity;
 import de.waterdu.atlantis.network.TineMessage;
 import de.waterdu.atlantis.trident.TineContainer;
+import de.waterdu.atlantis.trident.TineSource;
 import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.trident.TridentLogger;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
@@ -15,6 +16,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeSet;
 
 /**
@@ -23,10 +25,10 @@ import java.util.TreeSet;
  * <p>
  * The hash of a Tine is {@link MessageSchema#hash} of one line for each message record that the scan of the Tine
  * found ({@link TineContainer#messageTypes()}): the message ID, a space, and the description of the record from
- * {@link MessageSchema#describe(String, java.lang.reflect.Type)}. A Tine whose messages cannot be hashed, for example
- * because two of its message records have the same ID, a record has a type that is not supported, or its ID or
- * version cannot be sent in the handshake ({@link Hello}), has its messages off: it is not listed, and the error is
- * logged once for each generation of the Tine.
+ * {@link MessageSchema#describe(Set, java.lang.reflect.Type)} with the class names of the generation. A Tine whose
+ * messages cannot be hashed, for example because two of its message records have the same ID, a record has a type
+ * that is not supported, or its ID or version cannot be sent in the handshake ({@link Hello}), has its messages off:
+ * it is not listed, and the error is logged once for each generation of the Tine.
  * <p>
  * The hashes are computed once for each generation of a Tine, when its container is in {@link Trident}. On a server
  * Atlantis computes them on the server thread, which applies all Tine changes: when the server starts and after each
@@ -75,6 +77,41 @@ public final class TineSchemas {
     }
 
     /**
+     * Gives the IDs of the message records of a loaded Tine whose messages are on.
+     *
+     * @param tineId the ID of the Tine
+     * @return the message IDs, or none if no Tine with the ID is loaded, it has no messages, or its messages are off
+     */
+    public static Set<String> messageIds(String tineId) {
+        var current = snapshot;
+        if (!current.matches(Trident.tines())) {
+            current = TineSchemas.update();
+        }
+
+        var schema = current.schemas().get(tineId);
+        return schema == null ? Set.of() : schema.ids();
+    }
+
+    /**
+     * Gives the schema hash of one generation of a Tine, for a change of the Tine that must not change it. For the
+     * loaded generation it is the hash of {@link #current()}. For another generation, such as the next generation of a
+     * hotswap or a reload, it reads the message records from the source of the generation, in a class loader of its
+     * own that it then drops, so no class of the generation is loaded for the game.
+     *
+     * @param container the generation
+     * @return the schema hash, or {@code null} if the generation has no message records or its messages are off
+     */
+    public static @Nullable Long hashOf(TineContainer container) {
+        if (Trident.container(container.id()) == container) {
+            return TineSchemas.current().get(container.id());
+        }
+
+        var source = container.source().snapshot();
+        var loader = new GenerationLoader(container.classNames(), source, Trident.classLoader());
+        return TineSchemas.compute(container, name -> Class.forName(name, false, loader)).hash();
+    }
+
+    /**
      * Computes the hashes of the generations of the loaded Tines that are new since the last refresh, and forgets the
      * Tines that are no longer loaded. Atlantis calls it when the server starts and after each Tine change.
      */
@@ -98,7 +135,7 @@ public final class TineSchemas {
             var schemas = new LinkedHashMap<String, Schema>();
             for (var container : tines) {
                 var known = current.schemas().get(container.id());
-                schemas.put(container.id(), known != null && known.container() == container ? known : TineSchemas.compute(container));
+                schemas.put(container.id(), known != null && known.container() == container ? known : TineSchemas.compute(container, TineSchemas::loadedClass));
             }
 
             var next = Snapshot.of(schemas);
@@ -118,48 +155,60 @@ public final class TineSchemas {
     }
 
     /**
+     * Gives a loaded class of the Tines without initializing it.
+     *
+     * @param name the binary name of the class
+     * @return the class
+     * @throws ClassNotFoundException if the class cannot be found
+     */
+    private static Class<?> loadedClass(String name) throws ClassNotFoundException {
+        return Class.forName(name, false, Trident.classLoader());
+    }
+
+    /**
      * Computes the schema of one generation of a Tine.
      *
      * @param container the generation of the Tine
+     * @param classes gives the classes of the generation
      * @return the schema. Its hash is {@code null} if the Tine has no message records or its messages are off.
      */
-    private static Schema compute(TineContainer container) {
+    private static Schema compute(TineContainer container, ClassSource classes) {
         if (container.messageTypes().isEmpty()) {
-            return new Schema(container, null);
+            return new Schema(container, null, Set.of());
         }
 
         var tineId = container.id();
         if (!Hello.isValidTineId(tineId) || !Hello.isValidVersion(container.metadata().version())) {
             TineSchemas.off(tineId, "the handshake cannot send its ID or its version " + container.metadata().version() + ": each has at most "
                     + Hello.MAX_ID_LENGTH + " characters, and a version has only letters, digits, '.', '+', '-' and '_'", null);
-            return new Schema(container, null);
+            return new Schema(container, null, Set.of());
         }
 
         var types = new HashMap<String, Class<?>>();
         var lines = new ArrayList<String>();
         try {
             for (var name : new TreeSet<>(container.messageTypes())) {
-                var type = Class.forName(name, false, Trident.classLoader());
+                var type = classes.load(name);
                 if (!type.isRecord() || !TineMessage.class.isAssignableFrom(type)) {
                     TineSchemas.off(tineId, "the scan found " + name + ", which is not a record that implements TineMessage", null);
-                    return new Schema(container, null);
+                    return new Schema(container, null, Set.of());
                 }
 
                 var id = MessageSchema.id(tineId, type.asSubclass(TineMessage.class));
                 var other = types.putIfAbsent(id, type);
                 if (other != null) {
                     TineSchemas.off(tineId, "the message records " + other.getName() + " and " + type.getName() + " both have the ID " + id, null);
-                    return new Schema(container, null);
+                    return new Schema(container, null, Set.of());
                 }
 
-                lines.add(id + " " + MessageSchema.describe(tineId, type));
+                lines.add(id + " " + MessageSchema.describe(container.classNames(), type));
             }
         } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
             TineSchemas.off(tineId, "its message records cannot be read: " + e, e);
-            return new Schema(container, null);
+            return new Schema(container, null, Set.of());
         }
 
-        return new Schema(container, MessageSchema.hash(lines));
+        return new Schema(container, MessageSchema.hash(lines), Set.copyOf(types.keySet()));
     }
 
     /**
@@ -179,12 +228,86 @@ public final class TineSchemas {
     }
 
     /**
+     * Gives the classes of one generation of a Tine.
+     */
+    @FunctionalInterface
+    private interface ClassSource {
+
+        /**
+         * Gives a class of the generation without initializing it.
+         *
+         * @param name the binary name of the class
+         * @return the class
+         * @throws ClassNotFoundException if the class cannot be found
+         */
+        Class<?> load(String name) throws ClassNotFoundException;
+    }
+
+    /**
      * The schema of one generation of a Tine.
      *
      * @param container the generation of the Tine
      * @param hash the schema hash, or {@code null} if the Tine has no message records or its messages are off
+     * @param ids the IDs of the message records, or none if the Tine has no message records or its messages are off
      */
-    private record Schema(TineContainer container, @Nullable Long hash) {
+    private record Schema(TineContainer container, @Nullable Long hash, Set<String> ids) {
+    }
+
+    /**
+     * Defines the classes of one generation of a Tine from its source, for {@link #hashOf(TineContainer)}. It defines
+     * a class of the Tine itself, and asks its parent for every other class, such as a class of Minecraft or of
+     * another Tine.
+     */
+    private static final class GenerationLoader extends ClassLoader {
+
+        static {
+            ClassLoader.registerAsParallelCapable();
+        }
+
+        private final Set<String> classNames;
+        private final TineSource source;
+
+        /**
+         * Creates the loader.
+         *
+         * @param classNames the binary names of the classes of the generation
+         * @param source the source of the generation
+         * @param parent the loader of every other class
+         */
+        GenerationLoader(Set<String> classNames, TineSource source, ClassLoader parent) {
+            super("atlantis-schema", parent);
+            this.classNames = classNames;
+            this.source = source;
+        }
+
+        /**
+         * Defines a class of the generation from its bytes, or asks the parent for another class.
+         *
+         * @param name the binary name of the class
+         * @param resolve {@code true} to link the class
+         * @return the class
+         * @throws ClassNotFoundException if the class cannot be found
+         */
+        @Override
+        protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            if (!this.classNames.contains(name)) {
+                return super.loadClass(name, resolve);
+            }
+
+            synchronized (this.getClassLoadingLock(name)) {
+                var loaded = this.findLoadedClass(name);
+                if (loaded != null) {
+                    return loaded;
+                }
+
+                var bytes = this.source.classBytes(name);
+                if (bytes == null) {
+                    throw new ClassNotFoundException(name);
+                }
+
+                return this.defineClass(name, bytes, 0, bytes.length);
+            }
+        }
     }
 
     /**

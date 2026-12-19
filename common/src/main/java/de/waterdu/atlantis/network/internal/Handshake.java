@@ -209,6 +209,20 @@ public final class Handshake {
     }
 
     /**
+     * Records the info of the client of a player as a handshake and a login of the player would, for tests that use a
+     * player without a configuration phase, such as a GameTest mock player.
+     *
+     * @param frames the frame state of the connection of the player
+     * @param player the UUID of the player
+     * @param info the info of the client
+     */
+    @VisibleForTesting
+    public static void recordForTesting(ConnectionFrames frames, UUID player, ClientInfo info) {
+        Handshake.configured(frames, player, info);
+        Handshake.login(frames, player);
+    }
+
+    /**
      * Sets how long the server waits for a hello, for the handshakes that start after the call. GameTests shorten it
      * with reflection, and set it back when their handshake started.
      *

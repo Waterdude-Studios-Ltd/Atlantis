@@ -1,7 +1,9 @@
 package de.waterdu.atlantis.trident;
 
 import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
+import de.waterdu.atlantis.network.internal.TineSchemas;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
+import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import de.waterdu.atlantis.test.TestModLoader;
 import net.minecraft.server.MinecraftServer;
 import org.junit.jupiter.api.BeforeEach;
@@ -22,6 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * Tests that {@link TineReloader} tears Tines down and sets them up again, and refuses changes that it must not make.
  */
+@MinecraftBootstrapped
 @ExtendWith(AtlantisTestEnvironment.class)
 public class TineReloaderTest {
 
@@ -63,6 +66,15 @@ public class TineReloaderTest {
                 static void restore(JsonElement state) {
                     TineReloaderTest.CALLS.add("%1$s.restore:" + state.getAsString());
                 }
+            }
+            """;
+
+    private static final String PING = """
+            package a;
+
+            import de.waterdu.atlantis.network.TineMessage;
+
+            public record Ping(%s) implements TineMessage {
             }
             """;
 
@@ -287,6 +299,57 @@ public class TineReloaderTest {
 
             assertThat(result.success()).as(String.join("\n", result.messages())).isTrue();
             assertThat(Trident.container("a")).isNotNull().satisfies(container -> assertThat(container.paths()).containsExactly(tine));
+        } finally {
+            System.clearProperty("atlantis.trident.hotswap.enabled");
+        }
+    }
+
+    /**
+     * Checks that a hotswap, a reload and a load after an unload are refused before anything changes when they would
+     * change the schema hash of the messages of the Tine, and that the same changes go through when the messages stay
+     * the same.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void reloadThatChangesTheSchemaIsRefused(TestModLoader loader) throws Exception {
+        var json = """
+                {"id": "a", "version": "1.0.0", "reloadable": true}
+                """;
+        var same = TridentTest.compile(Map.of("a.Main", MAIN.formatted("a"), "a.Ping", PING.formatted("int number")));
+        var changed = TridentTest.compile(Map.of("a.Main", MAIN.formatted("a"), "a.Ping", PING.formatted("long number")));
+        TridentTest.jar(loader, "a.jar", json, same);
+        TridentTest.bootstrap(loader);
+        var hash = TineSchemas.current().get("a");
+        var refusal = "the messages or synced values of a changed; restart the server";
+        TridentTest.jar(loader, "a.jar", json, changed);
+
+        System.setProperty("atlantis.trident.hotswap.enabled", "true");
+        try {
+            var hotswap = TineReloader.hotswap("a").get(30, TimeUnit.SECONDS);
+            var reload = TineReloader.reload("a", false).get(30, TimeUnit.SECONDS);
+
+            assertThat(hash).isNotNull();
+            assertThat(hotswap.success()).isFalse();
+            assertThat(hotswap.messages().getLast()).isEqualTo("Cannot hotswap Tine a: " + refusal);
+            assertThat(reload.success()).isFalse();
+            assertThat(reload.messages().getLast()).isEqualTo("Cannot reload Tine a: " + refusal);
+            assertThat(CALLS).containsExactly("a.barb");
+            assertThat(TineSchemas.current().get("a")).isEqualTo(hash);
+
+            TridentTest.jar(loader, "a.jar", json, same);
+            var unchanged = TineReloader.reload("a", false).get(30, TimeUnit.SECONDS);
+
+            assertThat(unchanged.success()).as(String.join("\n", unchanged.messages())).isTrue();
+            assertThat(TineSchemas.current().get("a")).isEqualTo(hash);
+
+            var unload = TineReloader.unload("a").get(30, TimeUnit.SECONDS);
+            var jar = TridentTest.jar(loader, "a.jar", json, changed);
+            var load = TineReloader.load(jar).get(30, TimeUnit.SECONDS);
+
+            assertThat(unload.success()).as(String.join("\n", unload.messages())).isTrue();
+            assertThat(load.success()).isFalse();
+            assertThat(load.messages().getLast()).isEqualTo("Cannot load Tine a: " + refusal);
         } finally {
             System.clearProperty("atlantis.trident.hotswap.enabled");
         }

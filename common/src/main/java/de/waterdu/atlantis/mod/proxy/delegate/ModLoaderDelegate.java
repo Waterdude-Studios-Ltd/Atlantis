@@ -28,6 +28,7 @@ import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.BattleEndReason;
 import de.waterdu.atlantis.network.internal.Frames;
 import de.waterdu.atlantis.network.internal.Handshake;
+import de.waterdu.atlantis.network.internal.MessageRegistry;
 import de.waterdu.atlantis.network.internal.HelloTask;
 import de.waterdu.atlantis.network.internal.TineSchemas;
 import de.waterdu.atlantis.occasion.OccasionManager;
@@ -104,6 +105,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         AtlantisData.register();
         Audiences.register();
         Handshake.register();
+        MessageRegistry.register();
 
         Schematics.loadAll();
 
@@ -236,10 +238,10 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
 
     /**
      * Fires {@link UEvent#SERVER_STOPPED}, ends the runtime level operations and the runtime Tine changes that did not
-     * finish, forgets the handshakes and client infos, the occasions, the chunk tickets and the files of the world,
-     * then resets the server state of the storages for the next server start. On a dedicated server, the game ends
-     * after the stop, so the storages also release their resources. On a client, they release them when the game
-     * closes.
+     * finish, forgets the handshakes and client infos, the requests that server handlers did not answer yet, the
+     * occasions, the chunk tickets and the files of the world, then resets the server state of the storages for the
+     * next server start. On a dedicated server, the game ends after the stop, so the storages also release their
+     * resources. On a client, they release them when the game closes.
      */
     default void onServerStopped() {
         this.event(UEvent.SERVER_STOPPED).emit(new ServerLifecycleEventPayload.Stopped(this.server()));
@@ -248,6 +250,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         RuntimeLevels.onServerStopped();
         TineReloader.onServerStopped();
         Handshake.onServerStopped();
+        MessageRegistry.onServerStopped();
         OccasionManager.onServerStopped();
         AtlantisChunkLoader.onServerStopped();
         AtlantisChunkStorage.unload();

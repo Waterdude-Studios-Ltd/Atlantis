@@ -13,6 +13,9 @@ import de.waterdu.atlantis.network.internal.FrameReader;
 import de.waterdu.atlantis.network.internal.FrameWriter;
 import de.waterdu.atlantis.network.internal.Frames;
 import de.waterdu.atlantis.network.internal.Hello;
+import de.waterdu.atlantis.network.internal.MessageRegistry;
+import de.waterdu.atlantis.network.internal.Peer;
+import de.waterdu.atlantis.network.internal.Requests;
 import de.waterdu.atlantis.network.internal.TineSchemas;
 import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
@@ -34,7 +37,8 @@ import java.util.Set;
 /**
  * The client side of the {@code atlantis:main} channel. It reads the frames that come to the client with
  * {@link Frames}, runs their handlers on the client main thread, and sends frames to the server through the
- * {@link ClientChannel} of the loader. It answers the hello request of the server with the hello of this client.
+ * {@link ClientChannel} of the loader. It answers the hello request of the server with the hello of this client, and
+ * passes the messages and replies of the server to {@link MessageRegistry}.
  * Only client code uses it: a dedicated server never loads it.
  */
 public final class ClientNetwork {
@@ -53,8 +57,10 @@ public final class ClientNetwork {
     }
 
     /**
-     * Installs the channel of the loader, the receiver of the frames that come to the client into {@link Frames}, and
-     * the client handler of {@link FrameKind#HELLO_REQUEST}. The client entry point of each loader calls it once.
+     * Installs the channel of the loader, the receiver of the frames that come to the client into {@link Frames}, the
+     * client handlers of {@link FrameKind#HELLO_REQUEST}, {@link FrameKind#MESSAGE} and {@link FrameKind#REPLY}, and
+     * the link of this client to its server into {@link MessageRegistry}. The client entry point of each loader calls
+     * it once.
      *
      * @param channel the channel of the loader
      */
@@ -62,6 +68,9 @@ public final class ClientNetwork {
         ClientNetwork.channel = channel;
         Frames.installClient(ClientNetwork::receive);
         Frames.handleOnClient(FrameKind.HELLO_REQUEST, ClientNetwork::onHelloRequest);
+        Frames.handleOnClient(FrameKind.MESSAGE, ClientNetwork::onMessage);
+        Frames.handleOnClient(FrameKind.REPLY, ClientNetwork::onMessage);
+        MessageRegistry.installClient(ClientNetwork::server);
     }
 
     /**
@@ -159,8 +168,9 @@ public final class ClientNetwork {
     }
 
     /**
-     * Drops the message parts of the last connection that got a frame when they waited too long, once a second. The
-     * client tick of each loader calls it.
+     * Once a second, drops the message parts of the last connection that got a frame when they waited too long, and
+     * fails the requests that waited too long for their reply with {@link Requests#expireAll(long)}. The client tick of
+     * each loader calls it.
      */
     public static void tick() {
         if (++ticks % EXPIRE_INTERVAL_TICKS != 0) {
@@ -171,6 +181,34 @@ public final class ClientNetwork {
         if (connection != null) {
             Frames.expire(((FrameConnection) connection).atlantis$existingFrames());
         }
+
+        Requests.expireAll(System.nanoTime());
+    }
+
+    /**
+     * Gives the server that this client is in the game on.
+     *
+     * @return the server, or {@code null} if this client is not in the game
+     */
+    private static @Nullable Peer server() {
+        var listener = Minecraft.getInstance().getConnection();
+        return listener == null ? null : new ServerPeer(listener);
+    }
+
+    /**
+     * Handles a message or reply of the server, on the client main thread, with {@link MessageRegistry}.
+     *
+     * @param listener the client listener of the connection
+     * @param connection the frame state of the connection
+     * @param frame the message or reply
+     * @throws BadFrameException if the frame came in the configuration phase, or is bad
+     */
+    private static void onMessage(PacketListener listener, ConnectionFrames connection, FrameReader.Frame frame) {
+        if (!(listener instanceof ClientPacketListener game)) {
+            throw new BadFrameException("The server sent a " + frame.kind() + " frame in the configuration phase");
+        }
+
+        MessageRegistry.receiveOnClient(new ServerPeer(game), connection, frame);
     }
 
     /**
@@ -238,6 +276,72 @@ public final class ClientNetwork {
      */
     private static Connection connection(PacketListener listener) {
         return ((MixinClientCommonPacketListenerImpl) listener).atlantis$getConnection();
+    }
+
+    /**
+     * The server of a client in the game.
+     *
+     * @param listener the game listener of the client
+     */
+    private record ServerPeer(ClientPacketListener listener) implements Peer {
+
+        /**
+         * @return {@code "the server"}
+         */
+        @Override
+        public String name() {
+            return "the server";
+        }
+
+        /**
+         * @param tineId the ID of the Tine
+         * @return {@code true} if the hello request of the server turned the messages of the Tine on
+         */
+        @Override
+        public boolean isEnabled(String tineId) {
+            return ClientNetwork.enabledTines(this.listener).contains(tineId);
+        }
+
+        /**
+         * @return the registries of the connection
+         */
+        @Override
+        public RegistryAccess registryAccess() {
+            return this.listener.registryAccess();
+        }
+
+        /**
+         * @param frames the data of the frames
+         * @return {@code true} if the frames were sent
+         */
+        @Override
+        public boolean send(List<byte[]> frames) {
+            return ClientNetwork.send(this.listener, frames);
+        }
+
+        /**
+         * @param task the task to run on the client main thread
+         */
+        @Override
+        public void execute(Runnable task) {
+            Minecraft.getInstance().execute(task);
+        }
+
+        /**
+         * @return {@code true} while the connection is connected
+         */
+        @Override
+        public boolean isConnected() {
+            return this.listener.getConnection().isConnected();
+        }
+
+        /**
+         * @return the frame state of the connection
+         */
+        @Override
+        public @Nullable ConnectionFrames frames() {
+            return ClientNetwork.frames(this.listener);
+        }
     }
 
     /**
