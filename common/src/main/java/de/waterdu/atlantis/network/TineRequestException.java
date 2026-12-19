@@ -8,8 +8,9 @@ import java.io.Serial;
  * <p>
  * A request handler on the server throws it, or fails its stage with it, to give the player a reason: its message
  * goes to the client as it is, so it must hold nothing that the player may not see. Any other exception of a handler
- * goes to the client only as "The handler of {@code <id>} failed", and stays in the server log. The stack trace never
- * goes to the client.
+ * goes to the client only as "The handler of {@code <id>} failed", and stays in the server log: with its stack at the
+ * warn level at most once a minute for each connection, and otherwise in one line at the debug level. The stack trace
+ * never goes to the client.
  */
 public final class TineRequestException extends RuntimeException {
 

@@ -5,8 +5,8 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Tests {@link FrameRate}: the burst, the refill and its cap, the bad frames that frames above the rate count, and the
- * check of a unit before a send.
+ * Tests {@link FrameRate}: the burst, the refill and its cap, the bad frames that frames above the rate count, the
+ * check of a unit before a send, and the headroom of the server over the client.
  */
 class FrameRateTest {
 
@@ -19,9 +19,9 @@ class FrameRateTest {
      */
     @Test
     void theBurstPassesAndTheNextFrameIsDropped() {
-        var rate = new FrameRate();
+        var rate = FrameRate.forReceiving();
 
-        for (var i = 0; i < FrameRate.BURST; i++) {
+        for (var i = 0; i < FrameRate.RECEIVE_BURST; i++) {
             assertThat(rate.acquire(0)).as("frame %d", i).isEqualTo(FrameRate.Result.PASS);
         }
 
@@ -29,17 +29,17 @@ class FrameRateTest {
     }
 
     /**
-     * Checks that the bucket refills at {@link FrameRate#FRAMES_PER_SECOND}, and never past {@link FrameRate#BURST}.
+     * Checks that the bucket refills at {@link FrameRate#FRAMES_PER_SECOND}, and never past {@link FrameRate#RECEIVE_BURST}.
      */
     @Test
     void theBucketRefillsUpToTheBurst() {
-        var rate = new FrameRate();
-        for (var i = 0; i < FrameRate.BURST; i++) {
+        var rate = FrameRate.forReceiving();
+        for (var i = 0; i < FrameRate.RECEIVE_BURST; i++) {
             rate.acquire(0);
         }
 
         var passed = 0;
-        for (var i = 0; i < FrameRate.BURST; i++) {
+        for (var i = 0; i < FrameRate.RECEIVE_BURST; i++) {
             if (rate.acquire(SECOND) == FrameRate.Result.PASS) {
                 passed++;
             }
@@ -48,13 +48,13 @@ class FrameRateTest {
         assertThat(passed).isEqualTo(FrameRate.FRAMES_PER_SECOND);
 
         var later = 0;
-        for (var i = 0; i < 2 * FrameRate.BURST; i++) {
+        for (var i = 0; i < 2 * FrameRate.RECEIVE_BURST; i++) {
             if (rate.acquire(100 * SECOND) == FrameRate.Result.PASS) {
                 later++;
             }
         }
 
-        assertThat(later).isEqualTo(FrameRate.BURST);
+        assertThat(later).isEqualTo(FrameRate.RECEIVE_BURST);
     }
 
     /**
@@ -63,7 +63,7 @@ class FrameRateTest {
      */
     @Test
     void aBurstCountsOneBadFrame() {
-        var rate = new FrameRate();
+        var rate = FrameRate.forReceiving();
         var bad = new BadFrames();
 
         for (var i = 0; i < FLOOD; i++) {
@@ -81,7 +81,7 @@ class FrameRateTest {
      */
     @Test
     void aSustainedFloodReachesTheLimit() {
-        var rate = new FrameRate();
+        var rate = FrameRate.forReceiving();
         var bad = new BadFrames();
         var limitReachedAt = -1L;
 
@@ -101,11 +101,35 @@ class FrameRateTest {
      */
     @Test
     void aUnitTakesAllItsFramesOrNone() {
-        var rate = new FrameRate();
+        var rate = FrameRate.forSending();
 
-        assertThat(rate.tryAcquire(FrameRate.BURST - 10, 0)).isTrue();
+        assertThat(rate.tryAcquire(FrameRate.SEND_BURST - 10, 0)).isTrue();
         assertThat(rate.tryAcquire(20, 0)).isFalse();
         assertThat(rate.tryAcquire(10, 0)).isTrue();
         assertThat(rate.tryAcquire(1, 0)).isFalse();
+    }
+
+    /**
+     * Checks that the frames of a client that keeps to its own bucket pass the bucket of the server when they reach it
+     * at one instant: its full burst plus one tick of refill, and its full burst plus two seconds of refill.
+     */
+    @Test
+    void anHonestClientIsNeverDropped() {
+        for (var waitNanos : new long[] {SECOND / 20, 2 * SECOND}) {
+            var client = FrameRate.forSending();
+            var sent = 0;
+            while (client.tryAcquire(1, 0)) {
+                sent++;
+            }
+
+            while (client.tryAcquire(1, waitNanos)) {
+                sent++;
+            }
+
+            var server = FrameRate.forReceiving();
+            for (var i = 0; i < sent; i++) {
+                assertThat(server.acquire(5 * SECOND)).as("frame %d of %d", i, sent).isEqualTo(FrameRate.Result.PASS);
+            }
+        }
     }
 }

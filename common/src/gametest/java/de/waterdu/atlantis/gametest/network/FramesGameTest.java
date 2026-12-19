@@ -232,7 +232,7 @@ public final class FramesGameTest {
             Frames.handleOnServer(FrameKind.SYNC, previous);
         }
 
-        helper.assertTrue(calls.get() >= FrameRate.BURST && calls.get() < FLOOD, "frames within the rate: " + calls.get());
+        helper.assertTrue(calls.get() >= FrameRate.RECEIVE_BURST && calls.get() < FLOOD, "frames within the rate: " + calls.get());
         helper.assertTrue(FramesGameTest.frames(player).badFrames().count() <= 1, "bad frames: " + FramesGameTest.frames(player).badFrames().count());
         helper.assertTrue(FramesGameTest.connection(player).getDisconnectionDetails() == null, "the burst is to disconnect the player");
         helper.succeed();

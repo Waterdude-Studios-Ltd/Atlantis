@@ -10,6 +10,7 @@ import de.waterdu.atlantis.network.internal.MessageRegistry;
 import de.waterdu.atlantis.network.internal.Peer;
 import de.waterdu.atlantis.network.internal.Requests;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
+import de.waterdu.atlantis.test.LogCapture;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import de.waterdu.atlantis.trident.TineContainer;
 import de.waterdu.atlantis.trident.TineMetadata;
@@ -21,6 +22,9 @@ import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.server.level.ServerPlayer;
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.config.Configurator;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -142,7 +146,7 @@ class NetworkTest {
     void messageOfADisabledTineIsDropped() {
         TineOwnership.runAs(POINTS, () -> Network.onServer(Ping.class, (player, ping) -> this.calls.add("ping")));
         this.server.enabled = Set.of(SKILLS);
-        this.server.wasEnabled = Set.of(SKILLS);
+        this.server.advertised = Set.of(SKILLS);
         var frames = MessageRegistry.write(FrameKind.MESSAGE, 0, MessageRegistry.type(Ping.class), new Ping(1, ""), access(), PacketFlow.SERVERBOUND);
 
         assertThatThrownBy(() -> this.receiveOnServer(FrameKind.MESSAGE, frames)).isInstanceOf(BadFrameException.class);
@@ -251,8 +255,39 @@ class NetworkTest {
     }
 
     /**
-     * Checks that after an unload of a Tine whose messages were on when the client logged in, the messages of the
-     * client for it are dropped without counting, and its requests fail at once with a reply.
+     * Checks that a fault of a handler that the once-a-minute limit keeps from the warn level is still logged, at the
+     * debug level, in one line without its stack.
+     */
+    @Test
+    void suppressedFaultsAreLoggedAtDebug() {
+        TineOwnership.runAs(POINTS, () -> Network.onServer(Ping.class, (player, ping) -> {
+            throw new IllegalStateException("fault " + ping.number());
+        }));
+        var level = LogManager.getLogger("Atlantis").getLevel();
+        Configurator.setLevel("Atlantis", Level.DEBUG);
+        try (var log = LogCapture.atlantis()) {
+            for (var i = 1; i <= 3; i++) {
+                Network.toServer(new Ping(i, ""));
+            }
+
+            var warn = log.events(Level.WARN);
+            var debug = log.events(Level.DEBUG).stream()
+                    .filter(event -> event.getMessage().getFormattedMessage().contains("The server handler of points:ping failed"))
+                    .toList();
+
+            assertThat(warn).hasSize(1);
+            assertThat(warn.getFirst().getThrown()).hasMessage("fault 1");
+            assertThat(debug).hasSize(2);
+            assertThat(debug).allMatch(event -> event.getThrown() == null);
+            assertThat(debug.getLast().getMessage().getFormattedMessage()).contains("IllegalStateException: fault 3");
+        } finally {
+            Configurator.setLevel("Atlantis", level);
+        }
+    }
+
+    /**
+     * Checks that after an unload of a Tine that the handshake advertised to the client, the messages of the client for
+     * it are dropped without counting, and its requests fail at once with a reply.
      */
     @Test
     void unloadKeepsAnHonestClient() {
@@ -270,7 +305,7 @@ class NetworkTest {
         this.server.enabled = Set.of(SKILLS);
         sent.forEach(forward);
 
-        assertThatThrownBy(reply::get).cause().isInstanceOf(TineRequestException.class).hasMessage("Tine points is not loaded");
+        assertThatThrownBy(reply::get).cause().isInstanceOf(TineRequestException.class).hasMessage("The messages of Tine points are off for this client");
         assertThat(this.calls).isEmpty();
         assertThat(this.server.connection.badFrames().count()).isZero();
     }
@@ -563,7 +598,7 @@ class NetworkTest {
         private final String name;
         private ConnectionFrames connection;
         private Set<String> enabled = Set.of(POINTS, SKILLS);
-        private Set<String> wasEnabled = Set.of(POINTS, SKILLS);
+        private Set<String> advertised = Set.of(POINTS, SKILLS);
         private Consumer<FrameReader.Frame> onSend = frame -> {};
 
         /**
@@ -596,11 +631,11 @@ class NetworkTest {
 
         /**
          * @param tineId the ID of a Tine
-         * @return {@code true} if the Tine is in the set of the Tines that were on at the login
+         * @return {@code true} if the Tine is in the set of the Tines that the handshake advertised
          */
         @Override
-        public boolean wasEnabled(String tineId) {
-            return this.wasEnabled.contains(tineId);
+        public boolean wasAdvertised(String tineId) {
+            return this.advertised.contains(tineId);
         }
 
         /**

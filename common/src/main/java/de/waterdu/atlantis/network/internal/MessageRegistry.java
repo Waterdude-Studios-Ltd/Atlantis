@@ -56,10 +56,11 @@ import java.util.function.Supplier;
  * </ul>
  *
  * <h2>Checks</h2>
- * A message or request is a bad frame of the peer when its ID is of a Tine whose messages were never on for the
+ * A message or request is a bad frame of the peer when its ID is of a Tine that the handshake never advertised to the
  * connection, when the Tine has no message with the ID, when its body cannot be read, or when a message comes as a
- * request or a request as a message. A message of a Tine whose messages were on at the login but are off now, such as
- * after an unload of the Tine, is dropped without counting, and such a request gets a failed reply at once. A message
+ * request or a request as a message. A message of an advertised Tine whose messages are off for the connection, such
+ * as after a hello that came too late or an unload of the Tine, is dropped without counting, and such a request gets
+ * a failed reply at once. A message
  * whose Tine has no handler for it, such as while the Tine reloads, is dropped without counting, and such a request
  * gets a failed reply.
  *
@@ -411,9 +412,9 @@ public final class MessageRegistry {
         var id = frame.read(MessageRegistry::readId);
         var tineId = MessageRegistry.namespace(id);
         if (!MessageRegistry.isKnown(id, tineId, frame.kind(), peer)) {
-            AtlantisLogger.debug("Dropped the {} {} from {}: Tine {} is no longer loaded", frame.kind(), id, peer.name(), tineId);
+            AtlantisLogger.debug("Dropped the {} {} from {}: the messages of Tine {} are off for the connection", frame.kind(), id, peer.name(), tineId);
             if (request) {
-                MessageRegistry.sendFailure(peer, number, "Tine " + tineId + " is not loaded");
+                MessageRegistry.sendFailure(peer, number, "The messages of Tine " + tineId + " are off for this client");
             }
 
             return;
@@ -484,7 +485,7 @@ public final class MessageRegistry {
         var id = frame.read(MessageRegistry::readId);
         var tineId = MessageRegistry.namespace(id);
         if (!MessageRegistry.isKnown(id, tineId, frame.kind(), peer)) {
-            AtlantisLogger.debug("Dropped the message {} from the server: Tine {} is no longer loaded", id, tineId);
+            AtlantisLogger.debug("Dropped the message {} from the server: the messages of Tine {} are off for the connection", id, tineId);
             return;
         }
 
@@ -765,8 +766,8 @@ public final class MessageRegistry {
 
     /**
      * Logs a fault of the handler of a Tine at the warn level, through {@link TridentLogger#logFor}, if the
-     * {@link HandlerFaults} of the connection allow it. A {@link TineRequestException} is the reason of the Tine, not a
-     * fault, so it is logged at the debug level.
+     * {@link HandlerFaults} of the connection allow it, and otherwise at the debug level without its stack. A
+     * {@link TineRequestException} is the reason of the Tine, not a fault, so it is logged at the debug level.
      *
      * @param connection the frame state of the connection
      * @param tineId the ID of the Tine
@@ -781,13 +782,14 @@ public final class MessageRegistry {
 
         var skipped = connection.handlerFaults().record(System.nanoTime() / 1_000_000);
         if (skipped < 0) {
+            TridentLogger.debug("[{}] {}: {}", tineId, message, HandlerFaults.describe(error));
             return;
         }
 
         var line = switch (skipped) {
             case 0 -> message;
-            case 1 -> message + ". 1 more fault of handlers on this connection since the last logged one was not logged";
-            default -> message + ". " + skipped + " more faults of handlers on this connection since the last logged one were not logged";
+            case 1 -> message + ". 1 more fault of handlers on this connection since the last warn line was logged only at the debug level";
+            default -> message + ". " + skipped + " more faults of handlers on this connection since the last warn line were logged only at the debug level";
         };
         TridentLogger.logFor(tineId, Severity.WARN, line, error);
     }
@@ -800,14 +802,14 @@ public final class MessageRegistry {
      * @param kind the kind of the frame
      * @param peer the peer
      * @return {@code true} if the messages of the Tine are on for the peer and the Tine has a message with the ID,
-     *     {@code false} if the messages of the Tine are off for the peer now, but were on when it logged in, such as
-     *     after an unload of the Tine
-     * @throws BadFrameException if the messages of the Tine were never on for the peer, or the Tine has no message
+     *     {@code false} if the messages of the Tine are off for the peer, but the handshake advertised the Tine to it,
+     *     such as after a hello that came too late or an unload of the Tine
+     * @throws BadFrameException if the handshake never advertised the Tine to the peer, or the Tine has no message
      *     with the ID
      */
     private static boolean isKnown(String id, String tineId, FrameKind kind, Peer peer) {
         if (!peer.isEnabled(tineId)) {
-            if (peer.wasEnabled(tineId)) {
+            if (peer.wasAdvertised(tineId)) {
                 return false;
             }
 
@@ -992,11 +994,11 @@ public final class MessageRegistry {
 
         /**
          * @param tineId the ID of the Tine
-         * @return {@code true} if the messages of the Tine were on for the player at the login
+         * @return {@code true} if a hello request of the connection advertised the Tine to the client
          */
         @Override
-        public boolean wasEnabled(String tineId) {
-            return Handshake.enabledAtLogin(this.listener.player.getUUID()).contains(tineId);
+        public boolean wasAdvertised(String tineId) {
+            return Handshake.advertised(Frames.frames(this.listener)).contains(tineId);
         }
 
         /**

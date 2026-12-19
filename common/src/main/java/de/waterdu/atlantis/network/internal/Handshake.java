@@ -19,6 +19,8 @@ import net.minecraft.server.network.ServerConfigurationPacketListenerImpl;
 import org.jspecify.annotations.Nullable;
 
 import java.time.Duration;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
@@ -56,7 +58,8 @@ import java.util.concurrent.ThreadLocalRandom;
  * info of the client moves to a map by player UUID. {@code LOG_OUT} removes it, unless the player is reconfigured for
  * a runtime dimension type: then the configuration, and the handshake, run again on the same connection, and the next
  * {@code LOG_IN} replaces the info. A player who disconnects during a reconfiguration loses the info with the
- * connection.
+ * connection. The state also keeps the Tines that the hello requests advertised to the connection, so that a message
+ * of such a Tine that is off for the connection is not counted as a bad frame ({@link #advertised}).
  */
 public final class Handshake {
 
@@ -104,16 +107,29 @@ public final class Handshake {
     }
 
     /**
-     * Gives the Tines whose messages were on for a player when the player logged in. A Tine that is unloaded later
-     * stays in the set: the client of the player still has its messages on, because the server tells a client its
-     * Tines only in the handshake, so the messages that the client sends for it are not the fault of the client.
+     * Gives the Tines that the hello requests of the server advertised to a connection. The client turns the messages
+     * of such a Tine on when it reads the request, before it replies, so it can send them although the server has them
+     * off: its hello came too late or not at all, or the Tine was unloaded since the request. Such messages are not the
+     * fault of the client. The set belongs to the connection and only the server adds to it.
      *
-     * @param player the UUID of the player
-     * @return the IDs of the Tines, or none if the player is not online
+     * @param frames the frame state of the connection, or {@code null} if it has none
+     * @return the IDs of the Tines, or none if the server sent no hello request on the connection
      */
-    public static Set<String> enabledAtLogin(UUID player) {
-        var entry = PLAYERS.get(player);
-        return entry == null ? Set.of() : entry.enabledAtLogin();
+    public static Set<String> advertised(@Nullable ConnectionFrames frames) {
+        var session = frames == null ? null : frames.attached(Session.class);
+        return session == null ? Set.of() : Collections.unmodifiableSet(session.advertised);
+    }
+
+    /**
+     * Records the Tines that a hello request advertises to a connection, as {@link #request} does.
+     *
+     * @param frames the frame state of the connection
+     * @param player the UUID of the player of the connection
+     * @param tines the IDs of the Tines in the hello request
+     */
+    @VisibleForTesting
+    static void advertise(ConnectionFrames frames, UUID player, Collection<String> tines) {
+        frames.attachment(Session.class, () -> new Session(player)).advertised.addAll(tines);
     }
 
     /**
@@ -279,8 +295,8 @@ public final class Handshake {
     }
 
     /**
-     * Moves the info of the client of the last handshake of a connection to the map of players, with the Tines whose
-     * messages are on for it now. The session of the connection owns the entry, so only its close removes it.
+     * Moves the info of the client of the last handshake of a connection to the map of players. The session of the
+     * connection owns the entry, so only its close removes it.
      *
      * @param frames the frame state of the connection, or {@code null} if it has none
      * @param player the UUID of the player
@@ -295,7 +311,7 @@ public final class Handshake {
         session.result = null;
         session.attempt = null;
         if (result != null) {
-            PLAYERS.put(player, new Entry(session, result, Handshake.enabledTines(result, TineSchemas.current())));
+            PLAYERS.put(player, new Entry(session, result));
         }
     }
 
@@ -383,13 +399,16 @@ public final class Handshake {
 
     /**
      * Sends the hello request: the Atlantis version and protocol version of this server, and the schema hash of each
-     * of its Tines that have messages. If the send fails, the handshake finishes with {@link ClientInfo#NONE}.
+     * of its Tines that have messages. It records these Tines as advertised to the connection, for
+     * {@link #advertised}. If the send fails, the handshake finishes with {@link ClientInfo#NONE}.
      *
      * @param attempt the handshake
      */
     private static void request(Attempt attempt) {
         var server = attempt.server();
-        var body = new Hello.Request(Network.PROTOCOL, Atlantis.VERSION, TineSchemas.current());
+        var tines = TineSchemas.current();
+        attempt.session.advertised.addAll(tines.keySet());
+        var body = new Hello.Request(Network.PROTOCOL, Atlantis.VERSION, tines);
         var frames = FrameWriter.write(FrameKind.HELLO_REQUEST, body::write, server.registryAccess(), PacketFlow.CLIENTBOUND);
         attempt.requested = true;
         attempt.sent(Stage.HELLO);
@@ -505,9 +524,8 @@ public final class Handshake {
      *
      * @param owner the session of the connection that the player logged in with
      * @param info the info of the client
-     * @param enabledAtLogin the Tines whose messages were on for the player at the login
      */
-    private record Entry(Session owner, ClientInfo info, Set<String> enabledAtLogin) {
+    private record Entry(Session owner, ClientInfo info) {
     }
 
     /**
@@ -538,6 +556,7 @@ public final class Handshake {
     static final class Session implements AutoCloseable {
 
         private final UUID player;
+        private final Set<String> advertised = ConcurrentHashMap.newKeySet();
         private volatile @Nullable Attempt attempt;
         private volatile @Nullable ClientInfo result;
 

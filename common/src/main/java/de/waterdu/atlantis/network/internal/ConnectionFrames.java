@@ -28,8 +28,8 @@ public final class ConnectionFrames {
     private final PartAssembler parts;
     private final BadFrames badFrames = new BadFrames();
     private final HandlerFaults handlerFaults = new HandlerFaults();
-    private final FrameRate frameRate = new FrameRate();
-    private final FrameRate sendRate = new FrameRate();
+    private final FrameRate frameRate = FrameRate.forReceiving();
+    private final FrameRate sendRate = FrameRate.forSending();
     private final Object sendLock = new Object();
     private final Object attachmentLock = new Object();
     private final Map<Class<?>, Object> attachments = new HashMap<>();

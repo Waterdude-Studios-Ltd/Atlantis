@@ -134,7 +134,8 @@ public final class Network {
      * @param handler gets the player who sent the request and the request, on the server thread, and returns the
      *     reply, of type {@code R}, or a {@link CompletionStage} of it. A {@code null} reply fails the request. A
      *     {@link TineRequestException} of the handler or the stage fails the request with its message; any other
-     *     exception fails it with a message that names only the request, and is logged on the server.
+     *     exception fails it with a message that names only the request, and is logged on the server: with its stack
+     *     at the warn level at most once a minute for each connection, and otherwise at the debug level.
      * @param <R> the type of the reply
      * @param <T> the request type
      * @throws IllegalArgumentException if the type is not a request record of the calling Tine, or does not give a

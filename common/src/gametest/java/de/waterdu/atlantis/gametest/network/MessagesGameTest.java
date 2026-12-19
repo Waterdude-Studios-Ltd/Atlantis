@@ -239,7 +239,7 @@ public final class MessagesGameTest {
      * @return the message
      * @throws GameTestAssertException if the record cannot be made
      */
-    private static TineMessage ping(int number, String text) {
+    static TineMessage ping(int number, String text) {
         try {
             var type = Class.forName(PING, true, Trident.classLoader());
             return (TineMessage) type.getDeclaredConstructor(int.class, String.class).newInstance(number, text);

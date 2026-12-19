@@ -394,7 +394,8 @@ public final class Frames {
 
     /**
      * Logs a fault of a handler at the warn level with its stack, if the {@link HandlerFaults} of the connection allow
-     * it. The line tells how many faults of the connection were not logged since the last logged one.
+     * it, and otherwise at the debug level without its stack. The warn line tells how many faults of the connection
+     * were not logged at the warn level since the last one.
      *
      * @param state the frame state of the connection
      * @param message what failed
@@ -403,13 +404,14 @@ public final class Frames {
     private static void handlerFailed(ConnectionFrames state, String message, Throwable error) {
         var skipped = state.handlerFaults().record(Frames.nowMillis());
         if (skipped < 0) {
+            AtlantisLogger.debug("{}: {}", message, HandlerFaults.describe(error));
             return;
         }
 
         var line = switch (skipped) {
             case 0 -> message;
-            case 1 -> message + ". 1 more fault of handlers on this connection since the last logged one was not logged";
-            default -> message + ". " + skipped + " more faults of handlers on this connection since the last logged one were not logged";
+            case 1 -> message + ". 1 more fault of handlers on this connection since the last warn line was logged only at the debug level";
+            default -> message + ". " + skipped + " more faults of handlers on this connection since the last warn line were logged only at the debug level";
         };
         AtlantisLogger.warn(line, error);
     }

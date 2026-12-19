@@ -7,6 +7,7 @@ import de.waterdu.atlantis.file.AtlantisConfig;
 import de.waterdu.atlantis.file.AtlantisData;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.gametest.GameTestPlayers;
+import de.waterdu.atlantis.gametest.trident.EarlyMixinGameTest;
 import de.waterdu.atlantis.level.runtime.RuntimeDimensionTypes;
 import de.waterdu.atlantis.mixin.network.MixinServerCommonPacketListenerImpl;
 import de.waterdu.atlantis.mod.Mods;
@@ -14,14 +15,19 @@ import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.network.ClientInfo;
 import de.waterdu.atlantis.network.Network;
 import de.waterdu.atlantis.network.internal.AtlantisFrame;
+import de.waterdu.atlantis.network.internal.BadFrames;
 import de.waterdu.atlantis.network.internal.FrameKind;
+import de.waterdu.atlantis.network.internal.FrameWriter;
+import de.waterdu.atlantis.network.internal.Frames;
 import de.waterdu.atlantis.network.internal.Handshake;
+import de.waterdu.atlantis.network.internal.MessageRegistry;
 import de.waterdu.atlantis.playerdata.AtlantisPlayer;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.Connection;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.common.ClientboundDisconnectPacket;
 import net.minecraft.network.protocol.game.ServerboundConfigurationAcknowledgedPacket;
 import net.minecraft.network.protocol.login.LoginProtocols;
@@ -190,6 +196,54 @@ public final class HandshakeGameTest {
                         running.afterTheHelloTask();
                         helper.assertTrue(running.finished(), "the configuration did not finish");
                         helper.assertValueEqual(running.finishConfiguration().client(), ClientInfo.NONE, "client info");
+                    }
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Checks that a client whose hello came too late, so that it joins without Atlantis on the server, is not counted
+     * for the messages of a Tine that the hello request advertised to it: the client turned them on when it read the
+     * request. A message of a Tine that was never advertised still counts.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void messagesAfterALateHelloAreNotCounted(GameTestHelper helper) {
+        var script = new AtomicReference<ConfigurationScript>();
+        HandshakeGameTest.timeout(SHORT_TIMEOUT);
+        try {
+            script.set(ConfigurationScript.start(helper));
+            script.get().joinWithTheChannel();
+        } finally {
+            HandshakeGameTest.timeout(Handshake.DEFAULT_TIMEOUT);
+        }
+
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(script.get().helloTaskFinished(), "the hello task did not finish after the timeout"))
+                .thenExecute(() -> {
+                    try (var running = script.get()) {
+                        running.afterTheHelloTask();
+                        var player = running.finishConfiguration();
+                        var ping = MessagesGameTest.ping(5, "late");
+                        var access = helper.getLevel().registryAccess();
+                        var frames = MessageRegistry.write(FrameKind.MESSAGE, 0, MessageRegistry.type(ping.getClass()), ping, access, PacketFlow.SERVERBOUND);
+                        var state = Frames.frames(player.connection);
+
+                        helper.assertValueEqual(player.client(), ClientInfo.NONE, "client info");
+                        helper.assertTrue(state != null, "the connection has no frame state");
+                        helper.assertTrue(Handshake.advertised(state).contains(EarlyMixinGameTest.EARLY_ID), "the early fixture Tine was not advertised");
+
+                        for (var i = 0; i < BadFrames.LIMIT * 2; i++) {
+                            Frames.receiveOnServer(player.connection, frames.getFirst());
+                        }
+
+                        helper.assertValueEqual(state.badFrames().count(), 0, "bad frames of an advertised Tine");
+
+                        var other = FrameWriter.write(FrameKind.MESSAGE, buffer -> buffer.writeUtf("not_loaded:ping"), access, PacketFlow.SERVERBOUND);
+                        Frames.receiveOnServer(player.connection, other.getFirst());
+
+                        helper.assertValueEqual(state.badFrames().count(), 1, "bad frames of a Tine that was never advertised");
                     }
                 })
                 .thenSucceed();

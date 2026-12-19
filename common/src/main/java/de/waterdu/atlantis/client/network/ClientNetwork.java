@@ -310,7 +310,7 @@ public final class ClientNetwork {
          * @return {@code true} if the hello request of the server turned the messages of the Tine on
          */
         @Override
-        public boolean wasEnabled(String tineId) {
+        public boolean wasAdvertised(String tineId) {
             return ClientNetwork.enabledTines(this.listener).contains(tineId);
         }
 

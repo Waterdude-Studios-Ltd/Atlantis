@@ -82,23 +82,28 @@ class HandshakeTest {
     }
 
     /**
-     * Checks that the Tines whose messages were on at the login stay known for the player after one of them is
-     * unloaded, while the Tines that are on now no longer hold it.
+     * Checks that a Tine that the hello request advertised to a connection stays advertised when it is unloaded between
+     * the request and the login, while its messages are off for the player, that the hello of the client cannot add a
+     * Tine, and that the set goes with the connection.
      */
     @Test
-    void loginKeepsTheTinesThatWereOn() {
+    void anUnloadBetweenTheRequestAndTheLoginKeepsTheTineAdvertised() {
         Trident.add(container("points", Points.class));
-        Trident.add(container("skills", Skill.class));
         var server = TineSchemas.current();
         var player = UUID.randomUUID();
         var frames = new ConnectionFrames(PacketFlow.SERVERBOUND);
-        Handshake.configured(frames, player, info(Network.PROTOCOL, Map.of("points", server.get("points"))));
-        Handshake.login(frames, player);
+        Handshake.advertise(frames, player, server.keySet());
 
         Trident.remove("points");
+        Handshake.configured(frames, player, info(Network.PROTOCOL, Map.of("points", server.get("points"), "other", 7L)));
+        Handshake.login(frames, player);
 
         assertThat(Handshake.enabledTines(player)).isEmpty();
-        assertThat(Handshake.enabledAtLogin(player)).containsExactly("points");
+        assertThat(Handshake.advertised(frames)).containsExactly("points");
+
+        frames.close();
+
+        assertThat(Handshake.advertised(frames)).isEmpty();
     }
 
     /**

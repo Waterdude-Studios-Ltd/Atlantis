@@ -3,8 +3,15 @@ package de.waterdu.atlantis.network.internal;
 /**
  * Limits the rate of the frames of one side of a connection. Each valid message can cost the server up to the text
  * budget of {@link RecordCodec#decode} to read, so a client that sends many small valid messages could keep the
- * server thread busy. The limit is a token bucket: a side can send {@link #BURST} frames at once, and after that
- * {@link #FRAMES_PER_SECOND} frames each second.
+ * server thread busy. The limit is a token bucket: {@link #FRAMES_PER_SECOND} frames each second, after a burst.
+ * <p>
+ * A client sends at most {@link #SEND_BURST} frames at once ({@link #forSending()}). The server checks the frames
+ * when its thread handles them, so frames that the client sent apart can reach the check together, for example after
+ * a tick that took long. Thus the server allows a burst of {@link #RECEIVE_BURST}, twice the burst of the client
+ * ({@link #forReceiving()}): a client that keeps to its own limit sends at most {@link #SEND_BURST} frames plus the
+ * frames of the time that passed, and the server takes up to {@link #SEND_BURST} more frames at once, the frames of two
+ * seconds at the rate. So the server never drops a frame of an honest client, also when two seconds of its frames come
+ * together, and never drops one part of a message that the client sent whole.
  * <p>
  * The server drops a frame above the limit, and counts at most one bad frame for each second in which frames went
  * above it. A server that stalled can get the frames of the stall at once, such as on Fabric, which hands frames to
@@ -23,18 +30,48 @@ public final class FrameRate {
     public static final int FRAMES_PER_SECOND = 100;
 
     /**
-     * The number of frames that a side can send at once.
+     * The number of frames that a client sends at once, at most.
      */
-    public static final int BURST = 200;
+    public static final int SEND_BURST = 200;
+
+    /**
+     * The number of frames that the server takes from one client at once, twice {@link #SEND_BURST}.
+     */
+    public static final int RECEIVE_BURST = 2 * SEND_BURST;
 
     private static final long NANOS_PER_FRAME = 1_000_000_000L / FRAMES_PER_SECOND;
     private static final long COUNT_INTERVAL_NANOS = 1_000_000_000L;
 
-    private long tokens = BURST;
+    private final int burst;
+    private long tokens;
     private long lastNanos;
     private boolean started;
     private boolean counted;
     private long lastCountedNanos;
+
+    /**
+     * Creates a full bucket.
+     *
+     * @param burst the number of frames that the bucket holds
+     */
+    private FrameRate(int burst) {
+        this.burst = burst;
+        this.tokens = burst;
+    }
+
+    /**
+     * @return a bucket for the frames that a client sends, with a burst of {@link #SEND_BURST}
+     */
+    public static FrameRate forSending() {
+        return new FrameRate(SEND_BURST);
+    }
+
+    /**
+     * @return a bucket for the frames that a server gets from one client, with a burst of {@link #RECEIVE_BURST}
+     */
+    public static FrameRate forReceiving() {
+        return new FrameRate(RECEIVE_BURST);
+    }
 
     /**
      * Takes one frame that this side got from the bucket.
@@ -83,7 +120,7 @@ public final class FrameRate {
         var elapsed = nowNanos - this.lastNanos;
         if (elapsed >= NANOS_PER_FRAME) {
             var refill = elapsed / NANOS_PER_FRAME;
-            this.tokens = Math.min(BURST, this.tokens + refill);
+            this.tokens = Math.min(this.burst, this.tokens + refill);
             this.lastNanos += refill * NANOS_PER_FRAME;
         }
 

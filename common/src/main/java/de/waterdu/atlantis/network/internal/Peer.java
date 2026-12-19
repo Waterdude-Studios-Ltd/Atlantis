@@ -26,14 +26,14 @@ public interface Peer {
     boolean isEnabled(String tineId);
 
     /**
-     * Checks if the messages of a Tine were on for the peer when the connection logged in. The handshake tells a peer
-     * its Tines only once, so the peer can still send the messages of a Tine that this side unloaded since then. Such
-     * messages are dropped, and do not count as bad frames.
+     * Checks if the handshake told the peer that this side has a Tine with the messages of the peer. The peer turns
+     * the messages of such a Tine on, and can still send them when this side has them off: its hello came too late, or
+     * the Tine was unloaded since the handshake. Such messages are dropped, and do not count as bad frames.
      *
      * @param tineId the ID of the Tine
-     * @return {@code true} if the messages of the Tine were on for the peer at the login
+     * @return {@code true} if the handshake of the connection advertised the Tine to the peer
      */
-    boolean wasEnabled(String tineId);
+    boolean wasAdvertised(String tineId);
 
     /**
      * @return the registries that the frames of the connection use
