@@ -6,7 +6,7 @@ package de.waterdu.atlantis.level.runtime;
 public enum RemoveReason {
 
     /**
-     * A mod, a Tine or an admin asked to remove the level.
+     * A mod, an addon or an admin asked to remove the level.
      */
     REQUESTED,
     /**
@@ -14,7 +14,7 @@ public enum RemoveReason {
      */
     EXPIRED,
     /**
-     * The Tine that created the level was torn down.
+     * The addon that created the level was torn down.
      */
     OWNER_TEARDOWN,
     /**

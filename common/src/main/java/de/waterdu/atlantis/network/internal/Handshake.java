@@ -58,8 +58,8 @@ import java.util.concurrent.ThreadLocalRandom;
  * info of the client moves to a map by player UUID. {@code LOG_OUT} removes it, unless the player is reconfigured for
  * a runtime dimension type: then the configuration, and the handshake, run again on the same connection, and the next
  * {@code LOG_IN} replaces the info. A player who disconnects during a reconfiguration loses the info with the
- * connection. The state also keeps the Tines that the hello requests advertised to the connection, so that a message
- * of such a Tine that is off for the connection is not counted as a bad frame ({@link #advertised}).
+ * connection. The state also keeps the addons that the hello requests advertised to the connection, so that a message
+ * of such an addon that is off for the connection is not counted as a bad frame ({@link #advertised}).
  */
 public final class Handshake {
 
@@ -96,24 +96,24 @@ public final class Handshake {
     }
 
     /**
-     * Gives the Tines whose messages are on for a player: the client of the player has the protocol version of this
-     * server, and has each Tine with the schema hash that the Tine has on this server.
+     * Gives the addons whose messages are on for a player: the client of the player has the protocol version of this
+     * server, and has each addon with the schema hash that the addon has on this server.
      *
      * @param player the UUID of the player
-     * @return the IDs of the Tines
+     * @return the IDs of the addons
      */
-    public static Set<String> enabledTines(UUID player) {
-        return Handshake.enabledTines(Handshake.info(player), TineSchemas.current());
+    public static Set<String> enabledAddons(UUID player) {
+        return Handshake.enabledAddons(Handshake.info(player), AddonSchemas.current());
     }
 
     /**
-     * Gives the Tines that the hello requests of the server advertised to a connection. The client turns the messages
-     * of such a Tine on when it reads the request, before it replies, so it can send them although the server has them
-     * off: its hello came too late or not at all, or the Tine was unloaded since the request. Such messages are not the
-     * fault of the client. The set belongs to the connection and only the server adds to it.
+     * Gives the addons that the hello requests of the server advertised to a connection. The client turns the messages
+     * of such an addon on when it reads the request, before it replies, so it can send them although the server has
+     * them off: its hello came too late or not at all, or the addon was unloaded since the request. Such messages are
+     * not the fault of the client. The set belongs to the connection and only the server adds to it.
      *
      * @param frames the frame state of the connection, or {@code null} if it has none
-     * @return the IDs of the Tines, or none if the server sent no hello request on the connection
+     * @return the IDs of the addons, or none if the server sent no hello request on the connection
      */
     public static Set<String> advertised(@Nullable ConnectionFrames frames) {
         var session = frames == null ? null : frames.attached(Session.class);
@@ -121,15 +121,15 @@ public final class Handshake {
     }
 
     /**
-     * Records the Tines that a hello request advertises to a connection, as {@link #request} does.
+     * Records the addons that a hello request advertises to a connection, as {@link #request} does.
      *
      * @param frames the frame state of the connection
      * @param player the UUID of the player of the connection
-     * @param tines the IDs of the Tines in the hello request
+     * @param addons the IDs of the addons in the hello request
      */
     @VisibleForTesting
-    static void advertise(ConnectionFrames frames, UUID player, Collection<String> tines) {
-        frames.attachment(Session.class, () -> new Session(player)).advertised.addAll(tines);
+    static void advertise(ConnectionFrames frames, UUID player, Collection<String> addons) {
+        frames.attachment(Session.class, () -> new Session(player)).advertised.addAll(addons);
     }
 
     /**
@@ -335,21 +335,21 @@ public final class Handshake {
     }
 
     /**
-     * Gives the Tines whose messages are on for a client.
+     * Gives the addons whose messages are on for a client.
      *
      * @param info the info of the client
-     * @param server the schema hashes of the Tines of this server
-     * @return the IDs of the Tines that the client has with the same hash, or none if the protocol versions differ
+     * @param server the schema hashes of the addons of this server
+     * @return the IDs of the addons that the client has with the same hash, or none if the protocol versions differ
      */
-    private static Set<String> enabledTines(ClientInfo info, Map<String, Long> server) {
+    private static Set<String> enabledAddons(ClientInfo info, Map<String, Long> server) {
         if (info.protocol() != Network.PROTOCOL) {
             return Set.of();
         }
 
         var enabled = new HashSet<String>();
         server.forEach((id, hash) -> {
-            var tine = info.tines().get(id);
-            if (tine != null && tine.schemaHash() == hash) {
+            var addon = info.addons().get(id);
+            if (addon != null && addon.schemaHash() == hash) {
                 enabled.add(id);
             }
         });
@@ -399,16 +399,16 @@ public final class Handshake {
 
     /**
      * Sends the hello request: the Atlantis version and protocol version of this server, and the schema hash of each
-     * of its Tines that have messages. It records these Tines as advertised to the connection, for
+     * of its addons that have messages. It records these addons as advertised to the connection, for
      * {@link #advertised}. If the send fails, the handshake finishes with {@link ClientInfo#NONE}.
      *
      * @param attempt the handshake
      */
     private static void request(Attempt attempt) {
         var server = attempt.server();
-        var tines = TineSchemas.current();
-        attempt.session.advertised.addAll(tines.keySet());
-        var body = new Hello.Request(Network.PROTOCOL, Atlantis.VERSION, tines);
+        var addons = AddonSchemas.current();
+        attempt.session.advertised.addAll(addons.keySet());
+        var body = new Hello.Request(Network.PROTOCOL, Atlantis.VERSION, addons);
         var frames = FrameWriter.write(FrameKind.HELLO_REQUEST, body::write, server.registryAccess(), PacketFlow.CLIENTBOUND);
         attempt.requested = true;
         attempt.sent(Stage.HELLO);
@@ -482,28 +482,28 @@ public final class Handshake {
     }
 
     /**
-     * Logs the info of a client at the debug level, and one info line for each Tine whose messages are off for it
-     * because the client has another schema hash, or for all Tines if the protocol versions differ.
+     * Logs the info of a client at the debug level, and one info line for each addon whose messages are off for it
+     * because the client has another schema hash, or for all addons if the protocol versions differ.
      *
      * @param name the name of the player
      * @param info the info of the client
      */
     private static void log(String name, ClientInfo info) {
-        AtlantisLogger.debug("The client of {} has Atlantis {}, protocol {} and the Tines {}", name, info.atlantisVersion(), info.protocol(), info.tines());
+        AtlantisLogger.debug("The client of {} has Atlantis {}, protocol {} and the addons {}", name, info.atlantisVersion(), info.protocol(), info.addons());
         if (!info.hasAtlantis()) {
             return;
         }
 
         if (info.protocol() != Network.PROTOCOL) {
-            AtlantisLogger.info("The client of {} has Atlantis {} with protocol {}, not {}, so no Tine messages go to it", name, info.atlantisVersion(), info.protocol(),
+            AtlantisLogger.info("The client of {} has Atlantis {} with protocol {}, not {}, so no addon messages go to it", name, info.atlantisVersion(), info.protocol(),
                     Network.PROTOCOL);
             return;
         }
 
-        TineSchemas.current().forEach((id, hash) -> {
-            var tine = info.tines().get(id);
-            if (tine != null && tine.schemaHash() != hash) {
-                AtlantisLogger.info("The client of {} has Tine {} {} with other messages than this server, so its messages are off for the player", name, id, tine.version());
+        AddonSchemas.current().forEach((id, hash) -> {
+            var addon = info.addons().get(id);
+            if (addon != null && addon.schemaHash() != hash) {
+                AtlantisLogger.info("The client of {} has addon {} {} with other messages than this server, so its messages are off for the player", name, id, addon.version());
             }
         });
     }

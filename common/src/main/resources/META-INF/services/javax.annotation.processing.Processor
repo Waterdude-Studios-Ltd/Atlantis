@@ -1,6 +1,6 @@
-de.waterdu.atlantis.network.internal.TineMessageValidator
+de.waterdu.atlantis.network.internal.AddonMessageValidator
 de.waterdu.atlantis.file.DatabaseSerializableValidator
 de.waterdu.atlantis.file.auto.AtlantisConfigValidator
 de.waterdu.atlantis.util.bootstrap.BootstrappedValidator
-de.waterdu.atlantis.trident.TineValidator
+de.waterdu.atlantis.trident.AddonValidator
 de.waterdu.atlantis.ui.api.PageKeyValidator

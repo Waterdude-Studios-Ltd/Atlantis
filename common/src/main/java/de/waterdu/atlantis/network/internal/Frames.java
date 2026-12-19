@@ -43,7 +43,7 @@ import java.util.concurrent.Executor;
  * payload codec already copied the bytes out of the Netty buffer into an array that Atlantis owns, and the body is a
  * buffer over that array or over the joined parts, so another thread can read it. Frames then runs the handler on the
  * server thread, or on the client main thread, and the handler decodes the body there. Thus a decode never races a
- * change of the Tines, which also happens on that thread.
+ * change of the addons, which also happens on that thread.
  *
  * <h2>Registries</h2>
  * The server reads and writes bodies with {@code server.registryAccess()} in both phases. The client uses the registries

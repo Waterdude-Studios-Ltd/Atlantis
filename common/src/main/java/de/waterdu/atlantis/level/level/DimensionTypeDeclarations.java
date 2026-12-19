@@ -10,8 +10,8 @@ import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.registry.RegistryInjectEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
-import de.waterdu.atlantis.trident.TineOwnership;
-import de.waterdu.atlantis.trident.TineRegistries;
+import de.waterdu.atlantis.trident.AddonOwnership;
+import de.waterdu.atlantis.trident.AddonRegistries;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapped;
 import de.waterdu.atlantis.util.bootstrap.Entrypoint;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
@@ -84,9 +84,9 @@ public final class DimensionTypeDeclarations {
             DECLARED.put(key, type);
         }
 
-        var owner = TineOwnership.callerTine();
+        var owner = AddonOwnership.callerAddon();
         if (owner != null) {
-            TineRegistries.markRestartRequired(owner, "declared the dimension type " + key);
+            AddonRegistries.markRestartRequired(owner, "declared the dimension type " + key);
         }
 
         return ResourceKey.create(Registries.DIMENSION_TYPE, key);

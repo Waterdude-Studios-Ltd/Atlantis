@@ -4,7 +4,7 @@ import com.mojang.brigadier.CommandDispatcher;
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.network.internal.AtlantisFrame;
-import de.waterdu.atlantis.trident.TineContainer;
+import de.waterdu.atlantis.trident.AddonContainer;
 import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.util.server.CommandRegistry;
 import de.waterdu.atlantis.util.server.command.VanillaArguments;
@@ -24,7 +24,7 @@ import java.util.Set;
 import java.util.TreeSet;
 
 /**
- * Tests that Atlantis and its Tines never stop a client from joining: a vanilla client, or a client of the other
+ * Tests that Atlantis and its addons never stop a client from joining: a vanilla client, or a client of the other
  * loader, with or without Atlantis. The loaders check three things at a join, and each test covers one:
  * <ul>
  *     <li>the argument types in the command tree, which every client must read;</li>
@@ -53,7 +53,7 @@ public final class ClientCompatibilityGameTest {
     private ClientCompatibilityGameTest() {}
 
     /**
-     * Checks that every command of Atlantis and of the loaded Tines has only argument types that every client can
+     * Checks that every command of Atlantis and of the loaded addons has only argument types that every client can
      * read, in the tree that the registrants build and in the live tree of {@code /atlantis}.
      *
      * @param helper the helper of the running test
@@ -72,7 +72,7 @@ public final class ClientCompatibilityGameTest {
     }
 
     /**
-     * Checks that no built-in registry has an entry of Atlantis or of a loaded Tine. A client of another loader, or a
+     * Checks that no built-in registry has an entry of Atlantis or of a loaded addon. A client of another loader, or a
      * vanilla client, does not have such an entry.
      *
      * @param helper the helper of the running test
@@ -94,7 +94,7 @@ public final class ClientCompatibilityGameTest {
     }
 
     /**
-     * Checks the network channels of Atlantis and of the loaded Tines. On NeoForge each channel must be optional. On
+     * Checks the network channels of Atlantis and of the loaded addons. On NeoForge each channel must be optional. On
      * Fabric only {@code atlantis:main} is allowed: Atlantis sends on it only when {@code canSend} says that the client
      * has it. Each other channel needs a sender that checks first, and this test must then list it.
      *
@@ -120,7 +120,7 @@ public final class ClientCompatibilityGameTest {
     }
 
     /**
-     * Checks that {@code atlantis:main} is the only network channel of Atlantis and of the loaded Tines, in every
+     * Checks that {@code atlantis:main} is the only network channel of Atlantis and of the loaded addons, in every
      * phase and direction of the loader.
      *
      * @param helper the helper of the running test
@@ -152,7 +152,7 @@ public final class ClientCompatibilityGameTest {
             return;
         }
 
-        helper.assertValueEqual(List.copyOf(channels), List.of(AtlantisFrame.ID.toString()), "channels of Atlantis and its Tines");
+        helper.assertValueEqual(List.copyOf(channels), List.of(AtlantisFrame.ID.toString()), "channels of Atlantis and its addons");
         helper.succeed();
     }
 
@@ -216,15 +216,15 @@ public final class ClientCompatibilityGameTest {
     }
 
     /**
-     * Gives the namespaces of Atlantis and of the loaded Tines.
+     * Gives the namespaces of Atlantis and of the loaded addons.
      *
      * @return the namespaces
      */
     private static Set<String> namespaces() {
         var namespaces = new HashSet<String>();
         namespaces.add(Atlantis.ID);
-        for (TineContainer tine : Trident.tines()) {
-            namespaces.add(tine.id());
+        for (AddonContainer addon : Trident.addons()) {
+            namespaces.add(addon.id());
         }
         return namespaces;
     }

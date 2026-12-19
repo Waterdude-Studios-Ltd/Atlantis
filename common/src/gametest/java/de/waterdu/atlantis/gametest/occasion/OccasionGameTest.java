@@ -10,8 +10,8 @@ import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.occasion.Moment;
 import de.waterdu.atlantis.occasion.Occasion;
 import de.waterdu.atlantis.occasion.OccasionManager;
-import de.waterdu.atlantis.trident.TineContext;
-import de.waterdu.atlantis.trident.TineOwnership;
+import de.waterdu.atlantis.trident.AddonContext;
+import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.level.ConfigurableLevel;
 import de.waterdu.atlantis.util.level.LevelPosition;
@@ -429,28 +429,28 @@ public final class OccasionGameTest {
     }
 
     /**
-     * Checks that the teardown of the Tine that built an occasion stops the occasion, and that the event forwarder it
-     * added belongs to no Tine.
+     * Checks that the teardown of the addon that built an occasion stops the occasion, and that the event forwarder it
+     * added belongs to no addon.
      *
      * @param helper the GameTest helper
      */
     @AtlantisGameTest(batch = BATCH)
-    public static void aTineTeardownStopsItsOccasionsOnly(GameTestHelper helper) {
-        var tine = "occasion_tine_" + UUID.randomUUID().toString().substring(0, 8);
-        var occasion = TineOwnership.runAs(tine, () -> Occasion.builder()
+    public static void anAddonTeardownStopsItsOccasionsOnly(GameTestHelper helper) {
+        var addon = "occasion_addon_" + UUID.randomUUID().toString().substring(0, 8);
+        var occasion = AddonOwnership.runAs(addon, () -> Occasion.builder()
                 .eventHandler(UEvent.SERVER_TICK_PRE, (event, handler) -> {}, null)
                 .newMoment().build()
                 .build());
 
-        helper.assertValueEqual(ListenerEvent.countAllOwnedBy(tine), 0, "listeners owned by the Tine");
+        helper.assertValueEqual(ListenerEvent.countAllOwnedBy(addon), 0, "listeners owned by the addon");
 
-        var detached = TineContext.detach(tine);
+        var detached = AddonContext.detach(addon);
         if (detached != null) {
             detached.teardown();
         }
 
 
-        helper.assertTrue(OccasionManager.getFor(occasion.uuid()) == null, "the occasion of the Tine still runs");
+        helper.assertTrue(OccasionManager.getFor(occasion.uuid()) == null, "the occasion of the addon still runs");
         helper.succeed();
     }
 

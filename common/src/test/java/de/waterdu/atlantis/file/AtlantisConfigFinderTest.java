@@ -251,13 +251,13 @@ class AtlantisConfigFinderTest {
     }
 
     /**
-     * Checks that the teardown of a Tine writes its queued player data at once, without a hand-off to the server
+     * Checks that the teardown of an addon writes its queued player data at once, without a hand-off to the server
      * thread, which waits for the teardown.
      *
      * @param loader the test mod loader
      */
     @Test
-    void unregisteringATineWritesQueuedDataWithoutTheServerThread(TestModLoader loader) {
+    void unregisteringAnAddonWritesQueuedDataWithoutTheServerThread(TestModLoader loader) {
         var server = mock(MinecraftServer.class);
         when(server.isRunning()).thenReturn(true);
         loader.server(server);
@@ -278,13 +278,13 @@ class AtlantisConfigFinderTest {
                 return CompletableFuture.completedFuture(true);
             }
         };
-        var config = StorageTestConfigs.registerFor("teardowntine", SamplePlayerData.class, "players", storage);
+        var config = StorageTestConfigs.registerFor("teardownaddon", SamplePlayerData.class, "players", storage);
         var data = new SamplePlayerData(UUID.randomUUID());
         config.put(data);
         config.write(data);
         var start = System.nanoTime();
 
-        AtlantisConfigFinder.unregisterTine("teardowntine");
+        AtlantisConfigFinder.unregisterAddon("teardownaddon");
 
         assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(5));
         assertThat(writes).hasValue(1);

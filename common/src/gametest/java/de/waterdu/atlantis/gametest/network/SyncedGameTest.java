@@ -16,7 +16,7 @@ import de.waterdu.atlantis.network.internal.FrameWriter;
 import de.waterdu.atlantis.network.internal.Frames;
 import de.waterdu.atlantis.network.internal.Handshake;
 import de.waterdu.atlantis.network.internal.RecordCodec;
-import de.waterdu.atlantis.network.internal.TineSchemas;
+import de.waterdu.atlantis.network.internal.AddonSchemas;
 import de.waterdu.atlantis.trident.Trident;
 import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -30,16 +30,16 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Tests the synced values of Tines on a GameTest server, with the per-player value {@code trident_early:points} that
- * the barb of the early fixture Tine ({@value EarlyMixinGameTest#EARLY_ID}) declares, and mock players that get the
- * channel as the client of the other loader gives it.
+ * Tests the synced values of addons on a GameTest server, with the per-player value {@code trident_early:points} that
+ * the setup method of the early fixture addon ({@value EarlyMixinGameTest#EARLY_ID}) declares, and mock players that
+ * get the channel as the client of the other loader gives it.
  */
 public final class SyncedGameTest {
 
     /**
-     * The main class of the early fixture Tine, whose static field {@code points} holds the synced value.
+     * The main class of the early fixture addon, whose static field {@code points} holds the synced value.
      */
-    public static final String EARLY_TINE = "de.waterdu.tridentearly.EarlyTine";
+    public static final String EARLY_ADDON = "de.waterdu.tridentearly.EarlyAddon";
 
     /**
      * Prevents instantiation.
@@ -132,7 +132,7 @@ public final class SyncedGameTest {
     }
 
     /**
-     * Records a client info with the early fixture Tine for a mock player, as its handshake and login would.
+     * Records a client info with the early fixture addon for a mock player, as its handshake and login would.
      *
      * @param player the mock player
      * @throws GameTestAssertException if the mock player has no frame state
@@ -143,12 +143,12 @@ public final class SyncedGameTest {
             throw new GameTestAssertException("The mock player has no frame state");
         }
 
-        var tines = Map.of(EarlyMixinGameTest.EARLY_ID, new ClientInfo.TineInfo("1.0.0", TineSchemas.hash(EarlyMixinGameTest.EARLY_ID)));
-        Handshake.recordForTesting(frames, player.getUUID(), new ClientInfo(Atlantis.VERSION, Network.PROTOCOL, tines));
+        var addons = Map.of(EarlyMixinGameTest.EARLY_ID, new ClientInfo.AddonInfo("1.0.0", AddonSchemas.hash(EarlyMixinGameTest.EARLY_ID)));
+        Handshake.recordForTesting(frames, player.getUUID(), new ClientInfo(Atlantis.VERSION, Network.PROTOCOL, addons));
     }
 
     /**
-     * Gets the synced value that the barb of the early fixture Tine declared.
+     * Gets the synced value that the setup method of the early fixture addon declared.
      *
      * @return the value
      * @throws GameTestAssertException if the value cannot be read
@@ -156,14 +156,14 @@ public final class SyncedGameTest {
     @SuppressWarnings("unchecked")
     private static Synced<Integer> points() {
         try {
-            var value = Class.forName(EARLY_TINE, true, Trident.classLoader()).getField("points").get(null);
+            var value = Class.forName(EARLY_ADDON, true, Trident.classLoader()).getField("points").get(null);
             if (value == null) {
-                throw new GameTestAssertException("The barb of the early fixture Tine did not declare its synced value");
+                throw new GameTestAssertException("The setup method of the early fixture addon did not declare its synced value");
             }
 
             return (Synced<Integer>) value;
         } catch (ReflectiveOperationException e) {
-            throw new GameTestAssertException("Cannot read the synced value of the early fixture Tine: " + e);
+            throw new GameTestAssertException("Cannot read the synced value of the early fixture addon: " + e);
         }
     }
 

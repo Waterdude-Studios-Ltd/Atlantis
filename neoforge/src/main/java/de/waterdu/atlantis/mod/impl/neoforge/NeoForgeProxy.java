@@ -276,10 +276,10 @@ public class NeoForgeProxy extends NeoForgeTridentHost implements ModLoaderDeleg
     }
 
     /**
-     * Checks if NeoForge has loaded the mod, or if Trident has loaded a Tine with the ID.
+     * Checks if NeoForge has loaded the mod, or if Trident has loaded an addon with the ID.
      *
-     * @param modId the ID of the mod or Tine
-     * @return {@code true} if the mod or Tine is loaded
+     * @param modId the ID of the mod or addon
+     * @return {@code true} if the mod or addon is loaded
      */
     @Override
     public boolean isModLoaded(String modId) {
@@ -287,7 +287,7 @@ public class NeoForgeProxy extends NeoForgeTridentHost implements ModLoaderDeleg
     }
 
     /**
-     * Gets the info of the NeoForge mods and the loaded Tines. The authors and the issue tracker come from the mod
+     * Gets the info of the NeoForge mods and the loaded addons. The authors and the issue tracker come from the mod
      * config.
      *
      * @return the info of the mods. Mods that declare an {@code updateJSONURL} use the result of NeoForge's version

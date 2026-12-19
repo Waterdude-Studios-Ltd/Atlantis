@@ -18,7 +18,7 @@ import de.waterdu.atlantis.network.internal.MessageRegistry;
 import de.waterdu.atlantis.network.internal.Peer;
 import de.waterdu.atlantis.network.internal.Requests;
 import de.waterdu.atlantis.network.internal.SyncedValues;
-import de.waterdu.atlantis.network.internal.TineSchemas;
+import de.waterdu.atlantis.network.internal.AddonSchemas;
 import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import net.minecraft.client.Minecraft;
@@ -79,16 +79,16 @@ public final class ClientNetwork {
     }
 
     /**
-     * Gives the Tines whose messages are on for a connection: the server has the protocol version of this client, and
-     * has each Tine with the schema hash that the Tine has on this client. The hello request of the server sets them.
+     * Gives the addons whose messages are on for a connection: the server has the protocol version of this client, and
+     * has each addon with the schema hash that the addon has on this client. The hello request of the server sets them.
      *
      * @param listener the client listener of the connection
-     * @return the IDs of the Tines, or none before the hello request or after the connection closed
+     * @return the IDs of the addons, or none before the hello request or after the connection closed
      */
-    public static Set<String> enabledTines(PacketListener listener) {
+    public static Set<String> enabledAddons(PacketListener listener) {
         var state = ClientNetwork.frames(listener);
-        var tines = state == null ? null : state.attached(ServerTines.class);
-        return tines == null ? Set.of() : tines.enabled;
+        var addons = state == null ? null : state.attached(ServerAddons.class);
+        return addons == null ? Set.of() : addons.enabled;
     }
 
     /**
@@ -135,7 +135,7 @@ public final class ClientNetwork {
     }
 
     /**
-     * Forgets the Tines whose messages were on for a connection, when a configuration of the connection starts. The
+     * Forgets the addons whose messages were on for a connection, when a configuration of the connection starts. The
      * server decides them again with its hello request. A server that does not send one, such as a server without
      * Atlantis behind a proxy, or one whose hello timed out, leaves none on.
      *
@@ -143,9 +143,9 @@ public final class ClientNetwork {
      */
     public static void onConfigurationStart(Connection connection) {
         var state = ((FrameConnection) connection).atlantis$existingFrames();
-        var tines = state == null ? null : state.attached(ServerTines.class);
-        if (tines != null) {
-            tines.enabled = Set.of();
+        var addons = state == null ? null : state.attached(ServerAddons.class);
+        if (addons != null) {
+            addons.enabled = Set.of();
         }
     }
 
@@ -230,7 +230,7 @@ public final class ClientNetwork {
             throw new BadFrameException("The server sent a SYNC frame in the configuration phase");
         }
 
-        SyncedValues.receiveOnClient(connection, frame, tineId -> new ServerPeer(game).isEnabled(tineId));
+        SyncedValues.receiveOnClient(connection, frame, addonId -> new ServerPeer(game).isEnabled(addonId));
     }
 
     /**
@@ -244,9 +244,9 @@ public final class ClientNetwork {
     }
 
     /**
-     * Handles the hello request of the server, on the client main thread: records the Tines whose messages are on for
+     * Handles the hello request of the server, on the client main thread: records the addons whose messages are on for
      * the connection, and replies with the hello of this client through the listener that got the request. A
-     * reconfiguration sends a new request on the same connection, which replaces the Tines.
+     * reconfiguration sends a new request on the same connection, which replaces the addons.
      *
      * @param listener the client listener of the connection
      * @param connection the frame state of the connection
@@ -255,27 +255,27 @@ public final class ClientNetwork {
      */
     private static void onHelloRequest(PacketListener listener, ConnectionFrames connection, FrameReader.Frame frame) {
         var request = Hello.Request.read(frame);
-        var local = TineSchemas.current();
+        var local = AddonSchemas.current();
         var enabled = new HashSet<String>();
         if (request.protocol() == Network.PROTOCOL) {
-            request.tines().forEach((id, hash) -> {
+            request.addons().forEach((id, hash) -> {
                 if (hash.equals(local.get(id))) {
                     enabled.add(id);
                 }
             });
         }
 
-        connection.attachment(ServerTines.class, ServerTines::new).enabled = Set.copyOf(enabled);
+        connection.attachment(ServerAddons.class, ServerAddons::new).enabled = Set.copyOf(enabled);
 
-        var tines = new HashMap<String, ClientInfo.TineInfo>();
+        var addons = new HashMap<String, ClientInfo.AddonInfo>();
         local.forEach((id, hash) -> {
             var container = Trident.container(id);
             if (container != null) {
-                tines.put(id, new ClientInfo.TineInfo(container.metadata().version(), hash));
+                addons.put(id, new ClientInfo.AddonInfo(container.metadata().version(), hash));
             }
         });
 
-        var reply = new Hello.Reply(new ClientInfo(Atlantis.VERSION, Network.PROTOCOL, tines));
+        var reply = new Hello.Reply(new ClientInfo(Atlantis.VERSION, Network.PROTOCOL, addons));
         var frames = FrameWriter.write(FrameKind.HELLO, reply::write, ClientNetwork.registryAccess(listener), PacketFlow.SERVERBOUND);
         if (!ClientNetwork.send(listener, frames)) {
             AtlantisLogger.debug("Could not send the Atlantis hello to the server, which does not have the channel");
@@ -326,22 +326,22 @@ public final class ClientNetwork {
         }
 
         /**
-         * @param tineId the ID of the Tine
-         * @return {@code true} if the hello request of the server turned the messages of the Tine on, and the Tine is
+         * @param addonId the ID of the addon
+         * @return {@code true} if the hello request of the server turned the messages of the addon on, and the addon is
          *     still loaded on this client
          */
         @Override
-        public boolean isEnabled(String tineId) {
-            return ClientNetwork.enabledTines(this.listener).contains(tineId) && TineSchemas.current().containsKey(tineId);
+        public boolean isEnabled(String addonId) {
+            return ClientNetwork.enabledAddons(this.listener).contains(addonId) && AddonSchemas.current().containsKey(addonId);
         }
 
         /**
-         * @param tineId the ID of the Tine
-         * @return {@code true} if the hello request of the server turned the messages of the Tine on
+         * @param addonId the ID of the addon
+         * @return {@code true} if the hello request of the server turned the messages of the addon on
          */
         @Override
-        public boolean wasAdvertised(String tineId) {
-            return ClientNetwork.enabledTines(this.listener).contains(tineId);
+        public boolean wasAdvertised(String addonId) {
+            return ClientNetwork.enabledAddons(this.listener).contains(addonId);
         }
 
         /**
@@ -396,9 +396,9 @@ public final class ClientNetwork {
     }
 
     /**
-     * The Tines whose messages are on for a connection, an attachment of the frame state of the connection.
+     * The addons whose messages are on for a connection, an attachment of the frame state of the connection.
      */
-    private static final class ServerTines {
+    private static final class ServerAddons {
 
         private volatile Set<String> enabled = Set.of();
     }

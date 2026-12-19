@@ -67,7 +67,7 @@ public final class HiddenInventoryGameTest {
     }
 
     /**
-     * Checks that a forced close, as at a Tine teardown, leaves the real items.
+     * Checks that a forced close, as at an addon teardown, leaves the real items.
      *
      * @param helper the GameTest helper
      */

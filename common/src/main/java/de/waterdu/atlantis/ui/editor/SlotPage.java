@@ -35,7 +35,7 @@ import java.util.function.Function;
  * );
  * }</pre>
  *
- * With {@link #validator(Function)}, the page refuses a pick that the Tine does not allow, such as a slot that another
+ * With {@link #validator(Function)}, the page refuses a pick that the addon does not allow, such as a slot that another
  * button has, tells the player why, and keeps the old value.
  */
 public final class SlotPage extends EditorPage {

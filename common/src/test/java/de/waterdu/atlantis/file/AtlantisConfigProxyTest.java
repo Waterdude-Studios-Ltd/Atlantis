@@ -78,17 +78,17 @@ class AtlantisConfigProxyTest {
     }
 
     /**
-     * Checks that a proxy that was created before a Tine reload replaced the config registry of the mod uses the new
+     * Checks that a proxy that was created before an addon reload replaced the config registry of the mod uses the new
      * registry.
      */
     @Test
     void aProxyFollowsAReplacedRegistry() {
-        var tineId = "proxytine";
-        var proxy = AtlantisConfigProxy.of(tineId);
+        var addonId = "proxyaddon";
+        var proxy = AtlantisConfigProxy.of(addonId);
         var before = proxy.internal();
 
-        AtlantisConfig.invalidateTine(tineId);
-        var after = AtlantisConfig.of(tineId);
+        AtlantisConfig.invalidateAddon(addonId);
+        var after = AtlantisConfig.of(addonId);
 
         assertThat(after).isNotSameAs(before);
         assertThat(proxy.internal()).isSameAs(after);

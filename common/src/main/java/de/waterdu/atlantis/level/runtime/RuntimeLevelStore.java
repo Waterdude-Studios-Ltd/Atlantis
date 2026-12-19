@@ -66,11 +66,11 @@ final class RuntimeLevelStore {
      * @param args the arguments for the chunk generator function
      * @param dimensionType the key of the dimension type
      * @param worldBorderSize the diameter of the world border of the level, or {@code null} to follow the overworld
-     * @param owner the ID of the mod or Tine that owns the level
+     * @param owner the ID of the mod or addon that owns the level
      * @param expiresAt the time when the level expires, in milliseconds since the epoch, or {@code null} for never
      * @param deleteFilesOnExpiry {@code true} to move the files of the level to the trash when it expires
      * @param autoRecreate {@code true} to create the level again when the server starts
-     * @param tiedToOwner {@code true} if the level is removed with the Tine that owns it
+     * @param tiedToOwner {@code true} if the level is removed with the addon that owns it
      */
     record Definition(String generator, List<String> args, String dimensionType, @Nullable Double worldBorderSize, String owner, @Nullable Long expiresAt, boolean deleteFilesOnExpiry, boolean autoRecreate, boolean tiedToOwner) {
 
@@ -81,11 +81,11 @@ final class RuntimeLevelStore {
          * @param args the arguments for the chunk generator function
          * @param dimensionType the key of the dimension type
          * @param worldBorderSize the diameter of the world border of the level, or {@code null}
-         * @param owner the ID of the mod or Tine that owns the level
+         * @param owner the ID of the mod or addon that owns the level
          * @param expiresAt the time when the level expires, in milliseconds since the epoch, or {@code null}
          * @param deleteFilesOnExpiry {@code true} to move the files of the level to the trash when it expires
          * @param autoRecreate {@code true} to create the level again when the server starts
-         * @param tiedToOwner {@code true} if the level is removed with the Tine that owns it
+         * @param tiedToOwner {@code true} if the level is removed with the addon that owns it
          */
         Definition {
             args = List.copyOf(args);

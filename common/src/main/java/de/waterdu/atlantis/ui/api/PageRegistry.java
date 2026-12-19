@@ -14,9 +14,9 @@ import java.util.Map;
 
 /**
  * Gives access to the {@link Page} classes that have a {@link PageKey}, by their keys. The Bootstrapper finds these
- * classes at the init of each mod and Tine, and removes the classes of a Tine when the Tine is torn down. This
+ * classes at the init of each mod and addon, and removes the classes of an addon when the addon is torn down. This
  * registry caches the classes that the Bootstrapper found, and clears the cache each time they change, which
- * includes each Tine load, reload, reinit and unload. If two classes have the same key, the first class that the
+ * includes each addon load, reload, reinit and unload. If two classes have the same key, the first class that the
  * Bootstrapper found is used.
  */
 public final class PageRegistry {

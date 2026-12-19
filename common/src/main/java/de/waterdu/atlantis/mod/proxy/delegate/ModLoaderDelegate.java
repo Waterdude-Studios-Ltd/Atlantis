@@ -31,15 +31,15 @@ import de.waterdu.atlantis.network.internal.Handshake;
 import de.waterdu.atlantis.network.internal.MessageRegistry;
 import de.waterdu.atlantis.network.internal.SyncedValues;
 import de.waterdu.atlantis.network.internal.HelloTask;
-import de.waterdu.atlantis.network.internal.TineSchemas;
+import de.waterdu.atlantis.network.internal.AddonSchemas;
 import de.waterdu.atlantis.occasion.OccasionManager;
 import de.waterdu.atlantis.occasion.OccasionRecovery;
 import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.permission.PermissionRegistry;
 import de.waterdu.atlantis.playerdata.UUIDNameCache;
 import de.waterdu.atlantis.self.AtlantisCommand;
-import de.waterdu.atlantis.trident.TineContext;
-import de.waterdu.atlantis.trident.TineReloader;
+import de.waterdu.atlantis.trident.AddonContext;
+import de.waterdu.atlantis.trident.AddonReloader;
 import de.waterdu.atlantis.trident.TridentHost;
 import de.waterdu.atlantis.ui.api.AtlantisUI;
 import de.waterdu.atlantis.ui.api.PageOptions;
@@ -121,14 +121,14 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
 
     /**
      * Loads the configs, reads the chunks and occasion recoveries of the world, sets up the runtime levels of the world
-     * with {@link RuntimeLevels}, hashes the messages of the Tines with {@link TineSchemas}, starts the update checks
+     * with {@link RuntimeLevels}, hashes the messages of the addons with {@link AddonSchemas}, starts the update checks
      * of {@link UpdateChecker}, then fires
      * {@link UEvent#SERVER_STARTING}. From now on, the JVM shutdown hook waits for {@link #onServerStopped()} before it
      * releases the storages.
      */
     default void onServerStarting() {
         ServerSession.markStarting();
-        TineReloader.onServerStarting();
+        AddonReloader.onServerStarting();
         AtlantisConfigFinder.init(true);
         PermissionRegistry.runProviders();
         var server = this.server();
@@ -138,7 +138,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
             RuntimeLevels.onServerStarting(server);
         }
 
-        TineSchemas.refresh();
+        AddonSchemas.refresh();
         UpdateChecker.start();
         this.event(UEvent.SERVER_STARTING).emit(new ServerLifecycleEventPayload.Starting(this.server()));
     }
@@ -146,7 +146,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     /**
      * Creates the persistent runtime levels again with {@link RuntimeLevels}, sets up the chunk loader, starts packet
      * logging, queues the version check of {@link AtlantisCommand}, fires
-     * {@link UEvent#SERVER_STARTED}, then starts the runtime Tine changes of {@link TineReloader}.
+     * {@link UEvent#SERVER_STARTED}, then starts the runtime addon changes of {@link AddonReloader}.
      */
     default void onServerStarted() {
         var server = this.server();
@@ -158,7 +158,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         Atlantis.listeners().startLoggingPackets();
         AtlantisCommand.scheduleVersionCheck();
         this.event(UEvent.SERVER_STARTED).emit(new ServerLifecycleEventPayload.Started(this.server()));
-        TineReloader.onServerStarted();
+        AddonReloader.onServerStarted();
     }
 
     /**
@@ -192,9 +192,9 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     }
 
     /**
-     * Runs once when the server stops, before the levels and the players are saved. It stops the runtime Tine changes
-     * of {@link TineReloader}, fires {@link UEvent#SERVER_STOPPING}, ends each Pokémon battle that still runs with
-     * {@link BattleEndReason#SERVER_STOP} (so that the end event reaches the Tines while the data of the players is in
+     * Runs once when the server stops, before the levels and the players are saved. It stops the runtime addon changes
+     * of {@link AddonReloader}, fires {@link UEvent#SERVER_STOPPING}, ends each Pokémon battle that still runs with
+     * {@link BattleEndReason#SERVER_STOP} (so that the end event reaches the addons while the data of the players is in
      * memory), and runs {@link #onPlayerLogout(ServerPlayer)} for each player that is still online, so that the logout
      * callbacks and writes run before the storages close.
      * Then it removes the runtime levels that are not persistent with {@link RuntimeLevels}, and writes the queued
@@ -207,7 +207,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
             return;
         }
 
-        TineReloader.onServerStopping();
+        AddonReloader.onServerStopping();
         var stoppingServer = this.server();
         this.event(UEvent.SERVER_STOPPING).emit(new ServerLifecycleEventPayload.Stopping(stoppingServer));
         ActiveBattles.end(battle -> true, BattleEndReason.SERVER_STOP);
@@ -242,7 +242,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     }
 
     /**
-     * Fires {@link UEvent#SERVER_STOPPED}, ends the runtime level operations and the runtime Tine changes that did not
+     * Fires {@link UEvent#SERVER_STOPPED}, ends the runtime level operations and the runtime addon changes that did not
      * finish, forgets the handshakes and client infos, the requests that server handlers did not answer yet, the
      * synced values of the players, the occasions, the chunk tickets and the files of the world, sets the global synced
      * values back to their defaults, then resets the server state of the storages for the next server start. On a
@@ -252,9 +252,9 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     default void onServerStopped() {
         this.event(UEvent.SERVER_STOPPED).emit(new ServerLifecycleEventPayload.Stopped(this.server()));
         ActiveBattles.clear();
-        TineContext.stopExecutors();
+        AddonContext.stopExecutors();
         RuntimeLevels.onServerStopped();
-        TineReloader.onServerStopped();
+        AddonReloader.onServerStopped();
         Handshake.onServerStopped();
         MessageRegistry.onServerStopped();
         SyncedValues.onServerStopped();
@@ -393,7 +393,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     boolean isDedicatedServer();
 
     /**
-     * Checks if a mod or a Tine with the ID is loaded.
+     * Checks if a mod or an addon with the ID is loaded.
      *
      * @param modId the ID of the mod
      * @return {@code true} if the mod is loaded
@@ -402,7 +402,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     boolean isModLoaded(String modId);
 
     /**
-     * @return the information of every loaded mod, including Tines
+     * @return the information of every loaded mod, including addons
      */
     @Override
     List<ModInfo> mods();
@@ -519,7 +519,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     /**
      * Checks a permission node at once for a player who has no player object on this server, for example a player who
      * is offline. {@link de.waterdu.atlantis.permission.Permissions#check(PlayerReference, String, PermissionDefault)}
-     * calls it. The loaders give {@code false}. The loader of {@code TineTesting} gives the permissions of its test
+     * calls it. The loaders give {@code false}. The loader of {@code AddonTesting} gives the permissions of its test
      * players.
      *
      * @param uuid the UUID of the player
@@ -533,7 +533,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     }
 
     /**
-     * Reads a resource from the jar of each loaded mod. Tines are not included.
+     * Reads a resource from the jar of each loaded mod. Addons are not included.
      *
      * @param path the path of the resource in the jar
      * @return the bytes of the resource by the ID of each mod that has it. A jar with more than one mod uses the ID of
@@ -581,10 +581,10 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
      * {@code hasChannel}, Fabric asks {@code canSend} of the phase of the listener.
      * <p>
      * On NeoForge the answer can be {@code true} before the connection has a payload setup: a Fabric client registers
-     * the channel before it answers the first ping of the configuration, and NeoForge makes the setup only at that pong.
-     * A client that replies to a frame before the setup exists is disconnected with "No Payload Setup". Thus the server
-     * sends its first frame, the hello request, only from {@link HelloTask}, which runs after that pong, and never
-     * earlier.
+     * the channel before it answers the first ping of the configuration, and NeoForge makes the setup only at that
+     * pong. A client that replies to a frame before the setup exists is disconnected with "No Payload Setup". Thus the
+     * server sends its first frame, the hello request, only from {@link HelloTask}, which runs after that pong, and
+     * never earlier.
      *
      * @param listener the server listener of the connection, in the configuration phase or in the game
      * @return {@code true} if the client has the channel. The default is {@code false}, for loaders without the

@@ -10,14 +10,14 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * {@link AtlantisLogger} that puts {@value #PREFIX} before every message. This makes the output from Trident and Tines
- * easy to see in the log. Tines should use this logger.
+ * {@link AtlantisLogger} that puts {@value #PREFIX} before every message. This makes the output from Trident and addons
+ * easy to see in the log. Addons should use this logger.
  * <p>
- * A message from a Tine also names the Tine, in square brackets after the sign: {@code ♆ [AquaGyms] message}. The
- * name is the {@code name} of the {@code tine.json}, or the ID if the Tine has no name. The Tine is the owner of the
- * class of the first stack frame outside this logger, so a helper of the Tine that calls this logger and a lambda of
- * the Tine that runs on a thread of Atlantis also name the Tine. A message from Atlantis, or from a class that no Tine
- * or more than one Tine owns, has no brackets.
+ * A message from an addon also names the addon, in square brackets after the sign: {@code ♆ [AquaGyms] message}. The
+ * name is the {@code name} of the {@code addon.json}, or the ID if the addon has no name. The addon is the owner of the
+ * class of the first stack frame outside this logger, so a helper of the addon that calls this logger and a lambda of
+ * the addon that runs on a thread of Atlantis also name the addon. A message from Atlantis, or from a class that no
+ * addon or more than one addon owns, has no brackets.
  */
 public final class TridentLogger {
 
@@ -136,21 +136,21 @@ public final class TridentLogger {
     }
 
     /**
-     * Logs a message about the code of a Tine that Atlantis runs, for example a listener that threw, with the prefix of
-     * that Tine. Use it where the first stack frame outside this logger is a class of Atlantis.
+     * Logs a message about the code of an addon that Atlantis runs, for example a listener that threw, with the prefix
+     * of that addon. Use it where the first stack frame outside this logger is a class of Atlantis.
      *
-     * @param tineId the ID of the Tine
+     * @param addonId the ID of the addon
      * @param severity the level to log at
      * @param message the message. This method does not replace placeholders.
      * @param err the error whose stack trace to log
      */
     @ApiStatus.Internal
-    public static void logFor(String tineId, Severity severity, String message, Throwable err) {
+    public static void logFor(String addonId, Severity severity, String message, Throwable err) {
         if (!AtlantisLogger.isEnabled(severity)) {
             return;
         }
 
-        AtlantisLogger.log(severity, TridentLogger.prefixOfTine(tineId) + message, err);
+        AtlantisLogger.log(severity, TridentLogger.prefixOfAddon(addonId) + message, err);
     }
 
     /**
@@ -185,14 +185,14 @@ public final class TridentLogger {
 
     /**
      * Finds the prefix for the class of the first stack frame outside this logger. It does not walk the stack while no
-     * Tine owns a class.
+     * addon owns a class.
      *
-     * @return {@code ♆ [Name] } for a class of a Tine, otherwise {@value #PREFIX}
+     * @return {@code ♆ [Name] } for a class of an addon, otherwise {@value #PREFIX}
      */
     @VisibleForTesting
     static String prefix() {
         try {
-            if (!TineOwnership.hasOwners()) {
+            if (!AddonOwnership.hasOwners()) {
                 return PREFIX;
             }
 
@@ -210,21 +210,21 @@ public final class TridentLogger {
 
     /**
      * Finds the prefix for a class, from the cache if the owners of classes did not change since it was cached. The
-     * cache holds class names and text only, so it keeps no class or class loader of a Tine alive.
+     * cache holds class names and text only, so it keeps no class or class loader of an addon alive.
      *
      * @param className the binary name of the class
-     * @return {@code ♆ [Name] } if a Tine owns the class, otherwise {@value #PREFIX}
+     * @return {@code ♆ [Name] } if an addon owns the class, otherwise {@value #PREFIX}
      */
     @VisibleForTesting
     static String prefixOfClass(String className) {
-        var generation = TineOwnership.generation();
+        var generation = AddonOwnership.generation();
         var cached = PREFIXES.get(className);
         if (cached != null && cached.generation() == generation) {
             return cached.text();
         }
 
-        var tineId = TineOwnership.ownerOf(className);
-        var text = tineId == null ? PREFIX : TridentLogger.prefixOfTine(tineId);
+        var addonId = AddonOwnership.ownerOf(className);
+        var text = addonId == null ? PREFIX : TridentLogger.prefixOfAddon(addonId);
         if (PREFIXES.size() >= CACHE_LIMIT) {
             PREFIXES.clear();
         }
@@ -234,21 +234,21 @@ public final class TridentLogger {
     }
 
     /**
-     * Makes the prefix that names a Tine.
+     * Makes the prefix that names an addon.
      *
-     * @param tineId the ID of the Tine
-     * @return {@code ♆ [Name] }, with the name of the loaded Tine, or with the ID if the Tine has no name or is not
+     * @param addonId the ID of the addon
+     * @return {@code ♆ [Name] }, with the name of the loaded addon, or with the ID if the addon has no name or is not
      *     loaded
      */
     @VisibleForTesting
-    static String prefixOfTine(String tineId) {
-        var container = Trident.container(tineId);
+    static String prefixOfAddon(String addonId) {
+        var container = Trident.container(addonId);
         var name = container == null ? null : container.metadata().name();
-        return PREFIX + "[" + (name == null || name.isBlank() ? tineId : name) + "] ";
+        return PREFIX + "[" + (name == null || name.isBlank() ? addonId : name) + "] ";
     }
 
     /**
-     * A prefix and the {@link TineOwnership#generation()} that it is valid for.
+     * A prefix and the {@link AddonOwnership#generation()} that it is valid for.
      *
      * @param text the prefix
      * @param generation the generation of the owners when the prefix was made

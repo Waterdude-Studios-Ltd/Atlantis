@@ -97,7 +97,7 @@ public record Placeholder(String name) {
     /**
      * Fills the placeholders of a text in one pass from left to right. A placeholder whose name has a value is
      * replaced. Any other placeholder stays as it is. A value is never read again, so a placeholder in a value stays
-     * text. {@link TextUtils#format(String, Value...)} and {@code Command} use this method; Tines use those.
+     * text. {@link TextUtils#format(String, Value...)} and {@code Command} use this method; addons use those.
      *
      * @param text the text
      * @param values the text of each value, by name

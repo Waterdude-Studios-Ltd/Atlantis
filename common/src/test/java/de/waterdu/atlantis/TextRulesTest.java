@@ -23,7 +23,7 @@ import java.util.stream.Stream;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Checks that the code of Atlantis styles text with tags, as style guide §7 tells Tines: no class of
+ * Checks that the code of Atlantis styles text with tags, as style guide §7 tells addons: no class of
  * {@code de.waterdu.atlantis} uses {@code ChatFormatting}, and no string in the code holds a legacy code such as
  * {@code &c}, {@code &#ff0000} or {@code §c}. The text compiler and its helpers are the exception, because they read
  * the legacy codes of owners' files: {@code TextUtils}, {@code Text}, {@code Colors} and the {@code adventure} package.

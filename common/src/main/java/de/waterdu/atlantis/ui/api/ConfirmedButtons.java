@@ -8,8 +8,8 @@ import java.util.function.Consumer;
 
 /**
  * Makes buttons for destructive actions that run only after a confirmation: a second click, or a shift click. Use them
- * on any page, for admins and for players. Give the texts from the lang file of the Tine, or use the overloads with the
- * texts of the lang file of Atlantis.
+ * on any page, for admins and for players. Give the texts from the lang file of the addon, or use the overloads with
+ * the texts of the lang file of Atlantis.
  */
 public final class ConfirmedButtons {
 

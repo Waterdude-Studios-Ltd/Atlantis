@@ -15,7 +15,7 @@ import java.util.concurrent.CompletableFuture;
  * The storage of a config whose storage could not be made, for example because the config that chooses the storage
  * failed to read, or the database that it chooses cannot be reached. It refuses every read and every write, so that no
  * other storage gets the data by mistake and no default data replaces the stored data. The data of the config is not
- * available until the cause is fixed and the config registers again: at a restart, or at a reinit of the Tine.
+ * available until the cause is fixed and the config registers again: at a restart, or at a reinit of the addon.
  */
 public final class Unavailable implements Storage {
 
@@ -61,7 +61,7 @@ public final class Unavailable implements Storage {
             T configuration,
             ClassHolder<T> classes
     ) {
-        AtlantisLogger.error("The data of {} is not available, because {}. Atlantis does not read or write it until the cause is fixed and the server restarts or the Tine is reinitialized.", config.name(), this.reason);
+        AtlantisLogger.error("The data of {} is not available, because {}. Atlantis does not read or write it until the cause is fixed and the server restarts or the addon is reinitialized.", config.name(), this.reason);
     }
 
     /**

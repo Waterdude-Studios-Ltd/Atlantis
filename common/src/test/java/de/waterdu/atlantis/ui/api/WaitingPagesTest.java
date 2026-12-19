@@ -1,7 +1,7 @@
 package de.waterdu.atlantis.ui.api;
 
 import de.waterdu.atlantis.mod.Mods;
-import de.waterdu.atlantis.testing.TineTesting;
+import de.waterdu.atlantis.testing.AddonTesting;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -21,7 +21,7 @@ class WaitingPagesTest {
     @BeforeEach
     void bootstrap() {
         Mods.resetForTesting();
-        TineTesting.bootstrap();
+        AddonTesting.bootstrap();
     }
 
     /**
@@ -37,9 +37,9 @@ class WaitingPagesTest {
      */
     @Test
     void aWaitingPageIsFoundAndDroppedByKind() {
-        var player = TineTesting.player();
+        var player = AddonTesting.player();
         var page = new Kind();
-        TineTesting.waitToOpen(player, page);
+        AddonTesting.waitToOpen(player, page);
 
         try {
             assertThat(AtlantisUI.waitingPage(player)).isSameAs(page);

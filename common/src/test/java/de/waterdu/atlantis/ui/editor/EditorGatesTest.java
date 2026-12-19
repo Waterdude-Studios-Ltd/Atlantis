@@ -2,7 +2,7 @@ package de.waterdu.atlantis.ui.editor;
 
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.permission.PermissionDefault;
-import de.waterdu.atlantis.testing.TineTesting;
+import de.waterdu.atlantis.testing.AddonTesting;
 import de.waterdu.atlantis.ui.api.Button;
 import de.waterdu.atlantis.ui.api.Click;
 import de.waterdu.atlantis.ui.api.ConfirmedButtons;
@@ -39,7 +39,7 @@ class EditorGatesTest {
     @BeforeEach
     void bootstrap() {
         Mods.resetForTesting();
-        TineTesting.bootstrap();
+        AddonTesting.bootstrap();
     }
 
     /**
@@ -56,16 +56,16 @@ class EditorGatesTest {
      */
     @Test
     void aNumberStepIsRefusedAfterTheNodeIsTaken() {
-        var admin = TineTesting.operator();
+        var admin = AddonTesting.operator();
         var page = this.gated(new NumberPage<>("Amount", this.binding("amount"), null));
         var step = EditorGatesTest.button(page, admin, "+1");
 
-        assertThat(TineTesting.click(page, admin, step)).isTrue();
+        assertThat(AddonTesting.click(page, admin, step)).isTrue();
         assertThat(this.values.amount).isEqualTo(2);
 
-        TineTesting.deny(admin, NODE);
+        AddonTesting.deny(admin, NODE);
 
-        assertThat(TineTesting.click(page, admin, step)).isFalse();
+        assertThat(AddonTesting.click(page, admin, step)).isFalse();
         assertThat(this.values.amount).isEqualTo(2);
         assertThat(this.saves).hasValue(1);
     }
@@ -75,12 +75,12 @@ class EditorGatesTest {
      */
     @Test
     void aChildPageChecksTheGateOfItsParent() {
-        var admin = TineTesting.operator();
+        var admin = AddonTesting.operator();
         var parent = this.gated(SettingsPage.of("Settings", null, 1, (settings, fields) -> {}));
         var page = new NumberPage<>("Amount", this.binding("amount"), parent);
         var step = EditorGatesTest.button(page, admin, "+1");
 
-        TineTesting.deny(admin, NODE);
+        AddonTesting.deny(admin, NODE);
 
         this.assertRefused(page, admin, step);
     }
@@ -90,11 +90,11 @@ class EditorGatesTest {
      */
     @Test
     void aPickOnAChoicePageIsRefused() {
-        var admin = TineTesting.operator();
+        var admin = AddonTesting.operator();
         var page = this.gated(ChoicePage.of("Style", this.binding("style"), null));
         var shift = EditorGatesTest.button(page, admin, "Shift");
 
-        TineTesting.deny(admin, NODE);
+        AddonTesting.deny(admin, NODE);
 
         this.assertRefused(page, admin, shift);
         assertThat(this.values.style).isEqualTo(Click.Style.NORMAL);
@@ -105,13 +105,13 @@ class EditorGatesTest {
      */
     @Test
     void aClearIsRefused() {
-        var admin = TineTesting.operator();
+        var admin = AddonTesting.operator();
         var text = this.gated(new TextPage("Text", this.binding("text"), null).clearable());
         var location = this.gated(new LocationPage("Place", this.binding("place"), null).clearable());
         var clearText = EditorGatesTest.button(text, admin, "Clear");
         var clearLocation = EditorGatesTest.button(location, admin, "Clear");
 
-        TineTesting.deny(admin, NODE);
+        AddonTesting.deny(admin, NODE);
 
         this.assertRefused(text, admin, clearText);
         this.assertRefused(location, admin, clearLocation);
@@ -124,11 +124,11 @@ class EditorGatesTest {
      */
     @Test
     void aToggleIsRefusedWithoutTheNodeOfThePage() {
-        var admin = TineTesting.operator();
+        var admin = AddonTesting.operator();
         var page = this.gated(SettingsPage.of("Settings", null, 1, (settings, fields) -> fields.toggle("Flag", this.binding("flag"))));
         var toggle = EditorGatesTest.button(page, admin, "Flag");
 
-        TineTesting.deny(admin, NODE);
+        AddonTesting.deny(admin, NODE);
 
         this.assertRefused(page, admin, toggle);
         assertThat(this.values.flag).isFalse();
@@ -139,11 +139,11 @@ class EditorGatesTest {
      */
     @Test
     void aToggleIsRefusedWithoutTheNodeOfTheField() {
-        var admin = TineTesting.operator();
+        var admin = AddonTesting.operator();
         var page = SettingsPage.of("Settings", null, 1, (settings, fields) -> fields.toggle("Flag", this.binding("flag")).requires(FIELD, PermissionDefault.GAMEMASTER));
         var toggle = EditorGatesTest.button(page, admin, "Flag");
 
-        TineTesting.deny(admin, FIELD);
+        AddonTesting.deny(admin, FIELD);
 
         this.assertRefused(page, admin, toggle);
         assertThat(this.values.flag).isFalse();
@@ -155,11 +155,11 @@ class EditorGatesTest {
      */
     @Test
     void theSettingOfAGroupChecksTheGateOfTheGroup() {
-        var admin = TineTesting.operator();
+        var admin = AddonTesting.operator();
         var page = SettingsPage.of("Settings", null, 1, (settings, fields) -> fields.group("Flags", (group, flags) -> flags.toggle("Flag", this.binding("flag"))).requires(FIELD, PermissionDefault.GAMEMASTER));
         var toggle = EditorGatesTest.button(page, admin, "Flag");
 
-        TineTesting.deny(admin, FIELD);
+        AddonTesting.deny(admin, FIELD);
 
         this.assertRefused(page, admin, toggle);
         assertThat(this.values.flag).isFalse();
@@ -167,11 +167,11 @@ class EditorGatesTest {
 
     /**
      * Checks that a remove, a move and an add of a list page are refused after the node is taken, and an add that the
-     * Tine ends later too.
+     * addon ends later too.
      */
     @Test
     void listChangesAreRefused() {
-        var admin = TineTesting.operator();
+        var admin = AddonTesting.operator();
         var page = new ListPage<>("Names", this.<List<String>>binding("names"), name -> Button.builder().name(name).item(Items.PAPER), null)
                 .removable()
                 .reorderable()
@@ -180,10 +180,10 @@ class EditorGatesTest {
         var second = EditorGatesTest.button(page, admin, "b");
         var add = EditorGatesTest.button(page, admin, "Add");
 
-        TineTesting.deny(admin, NODE);
+        AddonTesting.deny(admin, NODE);
 
-        assertThat(TineTesting.click(page, admin, second, Click.Button.LEFT, Click.Style.SHIFT)).isFalse();
-        assertThat(TineTesting.click(page, admin, second, Click.Button.RIGHT, Click.Style.NORMAL)).isFalse();
+        assertThat(AddonTesting.click(page, admin, second, Click.Button.LEFT, Click.Style.SHIFT)).isFalse();
+        assertThat(AddonTesting.click(page, admin, second, Click.Button.RIGHT, Click.Style.NORMAL)).isFalse();
         this.assertRefused(page, admin, add);
         page.add(admin, "e");
         assertThat(this.values.names).containsExactly("a", "b", "c");
@@ -195,35 +195,35 @@ class EditorGatesTest {
      */
     @Test
     void theSecondClickOfAConfirmedControlIsRefused() {
-        var admin = TineTesting.operator();
+        var admin = AddonTesting.operator();
         var runs = new AtomicInteger();
         var page = this.gated(new ControlsPage(runs));
         var delete = EditorGatesTest.button(page, admin, "Delete");
-        assertThat(TineTesting.click(page, admin, delete)).isTrue();
+        assertThat(AddonTesting.click(page, admin, delete)).isTrue();
         assertThat(runs).hasValue(0);
 
-        TineTesting.deny(admin, NODE);
+        AddonTesting.deny(admin, NODE);
 
-        assertThat(TineTesting.click(page, admin, delete)).isFalse();
+        assertThat(AddonTesting.click(page, admin, delete)).isFalse();
         assertThat(runs).hasValue(0);
     }
 
     /**
      * Checks that "Go Back" of a page that the player may no longer use is refused too, as a navigation without a
-     * message, and that a page gives back the node with {@link TineTesting#allow}.
+     * message, and that a page gives back the node with {@link AddonTesting#allow}.
      */
     @Test
     void goBackIsRefusedWithoutAMessageAndTheNodeComesBack() {
-        var admin = TineTesting.operator();
+        var admin = AddonTesting.operator();
         var page = this.gated(new NumberPage<>("Amount", this.binding("amount"), null));
         var back = EditorGatesTest.button(page, admin, "Go Back");
         var step = EditorGatesTest.button(page, admin, "+1");
-        TineTesting.deny(admin, NODE);
+        AddonTesting.deny(admin, NODE);
 
-        assertThat(TineTesting.click(page, admin, back)).isFalse();
+        assertThat(AddonTesting.click(page, admin, back)).isFalse();
 
-        TineTesting.allow(admin, NODE);
-        assertThat(TineTesting.click(page, admin, step)).isTrue();
+        AddonTesting.allow(admin, NODE);
+        assertThat(AddonTesting.click(page, admin, step)).isTrue();
         assertThat(this.values.amount).isEqualTo(2);
     }
 
@@ -235,7 +235,7 @@ class EditorGatesTest {
      * @param button the button
      */
     private void assertRefused(Page page, PlayerReference player, Button button) {
-        assertThat(TineTesting.click(page, player, button)).isFalse();
+        assertThat(AddonTesting.click(page, player, button)).isFalse();
         assertThat(this.saves).hasValue(0);
     }
 
@@ -271,14 +271,14 @@ class EditorGatesTest {
      * @return the button
      */
     private static Button button(Page page, PlayerReference player, String name) {
-        return TineTesting.buttons(page, player).stream()
+        return AddonTesting.buttons(page, player).stream()
                 .filter(button -> TextUtils.plain(TextUtils.asString(button.name())).equals(name))
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("No button " + name));
     }
 
     /**
-     * A settings page with a confirmed control of the Tine.
+     * A settings page with a confirmed control of the addon.
      */
     private static final class ControlsPage extends SettingsPage {
 

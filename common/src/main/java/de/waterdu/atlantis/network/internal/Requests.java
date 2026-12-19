@@ -1,7 +1,7 @@
 package de.waterdu.atlantis.network.internal;
 
 import com.google.common.annotations.VisibleForTesting;
-import de.waterdu.atlantis.network.TineRequestException;
+import de.waterdu.atlantis.network.AddonRequestException;
 import org.jspecify.annotations.Nullable;
 
 import java.time.Duration;
@@ -24,7 +24,7 @@ import java.util.function.Predicate;
  * Each request has a number, which its reply carries back. A request that gets no reply within {@link #TIMEOUT} fails
  * when {@link #expireAll(long)} runs, which the client tick calls. A table whose connection is no longer connected is
  * closed there too, for a connection that never handles its disconnection. The futures complete outside the lock of
- * the table. A teardown of a Tine completes them on the client main thread.
+ * the table. A teardown of an addon completes them on the client main thread.
  */
 public final class Requests implements AutoCloseable {
 
@@ -70,14 +70,14 @@ public final class Requests implements AutoCloseable {
     }
 
     /**
-     * Fails the requests of a Tine in every open table, when the Tine is torn down. The teardown can run on another
+     * Fails the requests of an addon in every open table, when the addon is torn down. The teardown can run on another
      * thread, such as the thread of an integrated server, so each table fails the requests on the client main thread.
      *
-     * @param tineId the ID of the Tine
+     * @param addonId the ID of the addon
      */
-    public static void failTine(String tineId) {
+    public static void failAddon(String addonId) {
         for (var requests : List.copyOf(OPEN)) {
-            requests.executor.execute(() -> requests.failAll(pending -> pending.tineId().equals(tineId), "Tine " + tineId + " was unloaded"));
+            requests.executor.execute(() -> requests.failAll(pending -> pending.addonId().equals(addonId), "Addon " + addonId + " was unloaded"));
         }
     }
 
@@ -107,7 +107,7 @@ public final class Requests implements AutoCloseable {
             }
         }
 
-        pending.future().completeExceptionally(new TineRequestException("The connection to the server closed"));
+        pending.future().completeExceptionally(new AddonRequestException("The connection to the server closed"));
         return 0;
     }
 
@@ -134,7 +134,7 @@ public final class Requests implements AutoCloseable {
             return false;
         }
 
-        removed.future().completeExceptionally(new TineRequestException(message));
+        removed.future().completeExceptionally(new AddonRequestException(message));
         return true;
     }
 
@@ -174,7 +174,7 @@ public final class Requests implements AutoCloseable {
 
         OPEN.remove(this);
         for (var request : closing) {
-            request.future().completeExceptionally(new TineRequestException("The connection to the server closed"));
+            request.future().completeExceptionally(new AddonRequestException("The connection to the server closed"));
         }
     }
 
@@ -199,7 +199,7 @@ public final class Requests implements AutoCloseable {
         }
 
         for (var request : failed) {
-            request.future().completeExceptionally(new TineRequestException(message));
+            request.future().completeExceptionally(new AddonRequestException(message));
         }
 
         return failed.size();
@@ -208,12 +208,12 @@ public final class Requests implements AutoCloseable {
     /**
      * A request that waits for its reply.
      *
-     * @param tineId the ID of the Tine of the request
+     * @param addonId the ID of the addon of the request
      * @param id the message ID of the request
      * @param reply the codec of the reply
      * @param future the future of the reply
      * @param sentNanos when the client sent the request, in nanoseconds from the origin of {@link System#nanoTime()}
      */
-    public record Pending(String tineId, String id, RecordCodec<Object> reply, CompletableFuture<Object> future, long sentNanos) {
+    public record Pending(String addonId, String id, RecordCodec<Object> reply, CompletableFuture<Object> future, long sentNanos) {
     }
 }

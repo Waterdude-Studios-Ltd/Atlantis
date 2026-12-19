@@ -1,6 +1,6 @@
 package de.waterdu.atlantis.ui.editor;
 
-import de.waterdu.atlantis.trident.TineOwnership;
+import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.util.level.LocalPosition;
 import org.junit.jupiter.api.Test;
 
@@ -83,18 +83,19 @@ class EditorPagesTest {
     }
 
     /**
-     * Checks that a page belongs to the Tine that makes it, and a page made outside a Tine to the Tine of its parent.
+     * Checks that a page belongs to the addon that makes it, and a page made outside an addon to the addon of its
+     * parent.
      */
     @Test
-    void aPageBelongsToItsTineOrToTheTineOfItsParent() {
+    void aPageBelongsToItsAddonOrToTheAddonOfItsParent() {
         Binding<Integer> value = Binding.of(Integer.class, () -> 1, v -> {}, () -> {});
-        var parent = TineOwnership.runAs("example", () -> new NumberPage<>("Parent", value, null));
+        var parent = AddonOwnership.runAs("example", () -> new NumberPage<>("Parent", value, null));
         var child = new NumberPage<>("Child", value, parent);
         var orphan = new NumberPage<>("Orphan", value, null);
 
-        assertThat(parent.ownerTineId()).isEqualTo("example");
-        assertThat(child.ownerTineId()).isEqualTo("example");
-        assertThat(orphan.ownerTineId()).isNull();
+        assertThat(parent.ownerAddonId()).isEqualTo("example");
+        assertThat(child.ownerAddonId()).isEqualTo("example");
+        assertThat(orphan.ownerAddonId()).isNull();
     }
 
     /**

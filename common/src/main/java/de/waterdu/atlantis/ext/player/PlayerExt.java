@@ -34,7 +34,7 @@ public interface PlayerExt {
 
     /**
      * Gives what the client of this player told the server in its hello when the player joined: its Atlantis version,
-     * its protocol version and its Tines.
+     * its protocol version and its addons.
      *
      * @return the info of the client of the server player. {@link ClientInfo#NONE} for a client without Atlantis, a
      *     client that did not answer in time, and other players.

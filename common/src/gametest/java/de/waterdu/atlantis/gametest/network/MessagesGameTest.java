@@ -9,7 +9,7 @@ import de.waterdu.atlantis.gametest.trident.EarlyMixinGameTest;
 import de.waterdu.atlantis.mixin.network.MixinServerCommonPacketListenerImpl;
 import de.waterdu.atlantis.network.ClientInfo;
 import de.waterdu.atlantis.network.Network;
-import de.waterdu.atlantis.network.TineMessage;
+import de.waterdu.atlantis.network.AddonMessage;
 import de.waterdu.atlantis.network.internal.AtlantisFrame;
 import de.waterdu.atlantis.network.internal.BadFrames;
 import de.waterdu.atlantis.network.internal.ConnectionFrames;
@@ -19,8 +19,8 @@ import de.waterdu.atlantis.network.internal.FrameWriter;
 import de.waterdu.atlantis.network.internal.Frames;
 import de.waterdu.atlantis.network.internal.Handshake;
 import de.waterdu.atlantis.network.internal.MessageRegistry;
-import de.waterdu.atlantis.network.internal.TineSchemas;
-import de.waterdu.atlantis.trident.TineOwnership;
+import de.waterdu.atlantis.network.internal.AddonSchemas;
+import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.trident.Trident;
 import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -35,13 +35,13 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * Tests the record messages of {@link Network} on a GameTest server, with the message record {@value #PING} of the
- * early fixture Tine ({@value EarlyMixinGameTest#EARLY_ID}) and mock players that get the channel as the client of
+ * early fixture addon ({@value EarlyMixinGameTest#EARLY_ID}) and mock players that get the channel as the client of
  * the other loader gives it.
  */
 public final class MessagesGameTest {
 
     /**
-     * The message record of the early fixture Tine: {@code EarlyPing(int number, String text)}.
+     * The message record of the early fixture addon: {@code EarlyPing(int number, String text)}.
      */
     public static final String PING = "de.waterdu.tridentearly.network.EarlyPing";
 
@@ -54,43 +54,43 @@ public final class MessagesGameTest {
     private MessagesGameTest() {}
 
     /**
-     * Checks that a message to a player whose client does not have the Tine of the message sends nothing, also when
-     * the client has the channel, and that a message to a client with the Tine but without the channel sends nothing.
+     * Checks that a message to a player whose client does not have the addon of the message sends nothing, also when
+     * the client has the channel, and that a message to a client with the addon but without the channel sends nothing.
      *
      * @param helper the helper of the running test
      */
     @AtlantisGameTest
-    public static void toClientWithoutTheTineSendsNothing(GameTestHelper helper) {
+    public static void toClientWithoutTheAddonSendsNothing(GameTestHelper helper) {
         var withChannel = GameTestPlayers.mock(helper);
-        var withTine = GameTestPlayers.mock(helper);
+        var withAddon = GameTestPlayers.mock(helper);
         GameTestConnections.registerChannel(withChannel.connection, AtlantisFrame.ID);
         MessagesGameTest.enable(withChannel, Map.of());
-        MessagesGameTest.enable(withTine, MessagesGameTest.earlyTine());
+        MessagesGameTest.enable(withAddon, MessagesGameTest.earlyAddon());
 
         helper.startSequence()
                 .thenWaitUntil(() -> helper.assertTrue(Frames.canSend(withChannel.connection), "the mock player does not have the channel"))
                 .thenExecute(() -> {
                     GameTestConnections.sent(withChannel);
-                    GameTestConnections.sent(withTine);
+                    GameTestConnections.sent(withAddon);
 
-                    helper.assertFalse(Network.toClient(withChannel, MessagesGameTest.ping(1, "one")), "a message went to a client without the Tine");
-                    helper.assertFalse(Network.toClient(withTine, MessagesGameTest.ping(2, "two")), "a message went to a client without the channel");
-                    helper.assertValueEqual(MessagesGameTest.frames(withChannel).size(), 0, "frames to the client without the Tine");
-                    helper.assertValueEqual(MessagesGameTest.frames(withTine).size(), 0, "frames to the client without the channel");
+                    helper.assertFalse(Network.toClient(withChannel, MessagesGameTest.ping(1, "one")), "a message went to a client without the addon");
+                    helper.assertFalse(Network.toClient(withAddon, MessagesGameTest.ping(2, "two")), "a message went to a client without the channel");
+                    helper.assertValueEqual(MessagesGameTest.frames(withChannel).size(), 0, "frames to the client without the addon");
+                    helper.assertValueEqual(MessagesGameTest.frames(withAddon).size(), 0, "frames to the client without the channel");
                 })
                 .thenSucceed();
     }
 
     /**
      * Checks that a message to a fake player of the loader, whose connection has no Netty channel, sends nothing and
-     * does not throw, also when the Tine is on for its UUID.
+     * does not throw, also when the addon is on for its UUID.
      *
      * @param helper the helper of the running test
      */
     @AtlantisGameTest
     public static void toClientOfAPlayerWithoutAChannelSendsNothing(GameTestHelper helper) {
         var fake = MessagesGameTest.fakePlayer(helper);
-        MessagesGameTest.enable(fake, MessagesGameTest.earlyTine());
+        MessagesGameTest.enable(fake, MessagesGameTest.earlyAddon());
 
         helper.assertFalse(Frames.canSend(fake.connection), "a connection without a channel can get frames");
         helper.assertFalse(Network.toClient(fake, MessagesGameTest.ping(4, "fake")), "a message went to a fake player");
@@ -98,7 +98,7 @@ public final class MessagesGameTest {
     }
 
     /**
-     * Checks that a message to a player whose client has the channel and the Tine goes as one frame, which decodes to
+     * Checks that a message to a player whose client has the channel and the addon goes as one frame, which decodes to
      * the record.
      *
      * @param helper the helper of the running test
@@ -107,7 +107,7 @@ public final class MessagesGameTest {
     public static void toClientSendsAFrame(GameTestHelper helper) {
         var player = GameTestPlayers.mock(helper);
         GameTestConnections.registerChannel(player.connection, AtlantisFrame.ID);
-        MessagesGameTest.enable(player, MessagesGameTest.earlyTine());
+        MessagesGameTest.enable(player, MessagesGameTest.earlyAddon());
         var ping = MessagesGameTest.ping(7, "hello");
 
         helper.startSequence()
@@ -134,7 +134,7 @@ public final class MessagesGameTest {
     }
 
     /**
-     * Checks that the server handler of a message runs on the server thread, as its Tine, with the player and the
+     * Checks that the server handler of a message runs on the server thread, as its addon, with the player and the
      * message, when the frame comes on another thread, as NeoForge delivers it.
      *
      * @param helper the helper of the running test
@@ -144,12 +144,12 @@ public final class MessagesGameTest {
     public static void serverHandlerRunsOnTheServerThread(GameTestHelper helper) {
         var player = GameTestPlayers.mock(helper);
         var server = helper.getLevel().getServer();
-        MessagesGameTest.enable(player, MessagesGameTest.earlyTine());
+        MessagesGameTest.enable(player, MessagesGameTest.earlyAddon());
         var ping = MessagesGameTest.ping(3, "thread");
-        var type = (Class<TineMessage>) ping.getClass();
+        var type = (Class<AddonMessage>) ping.getClass();
         var calls = new CopyOnWriteArrayList<String>();
-        TineOwnership.runAs(EarlyMixinGameTest.EARLY_ID, () -> Network.onServer(type, (sender, message) ->
-                calls.add(server.isSameThread() + " " + TineOwnership.callerTine() + " " + (sender == player) + " " + message.equals(ping))));
+        AddonOwnership.runAs(EarlyMixinGameTest.EARLY_ID, () -> Network.onServer(type, (sender, message) ->
+                calls.add(server.isSameThread() + " " + AddonOwnership.callerAddon() + " " + (sender == player) + " " + message.equals(ping))));
         var frames = MessageRegistry.write(FrameKind.MESSAGE, 0, MessageRegistry.type(type), ping, server.registryAccess(), PacketFlow.SERVERBOUND);
         var network = new Thread(() -> frames.forEach(data -> Frames.receiveOnServer(player.connection, data)), "Atlantis GameTest network");
         network.start();
@@ -162,7 +162,7 @@ public final class MessagesGameTest {
 
     /**
      * Checks that {@value BadFrames#LIMIT} bad message frames disconnect the player with the lang text: messages with
-     * an ID that the Tine does not have, and messages of a Tine that is not on for the player.
+     * an ID that the addon does not have, and messages of an addon that is not on for the player.
      *
      * @param helper the helper of the running test
      */
@@ -171,12 +171,12 @@ public final class MessagesGameTest {
         var player = GameTestPlayers.mock(helper);
         var connection = ((MixinServerCommonPacketListenerImpl) (Object) player.connection).atlantis$getConnection();
         var access = helper.getLevel().registryAccess();
-        MessagesGameTest.enable(player, MessagesGameTest.earlyTine());
+        MessagesGameTest.enable(player, MessagesGameTest.earlyAddon());
         var unknown = FrameWriter.write(FrameKind.MESSAGE, buffer -> buffer.writeUtf(EarlyMixinGameTest.EARLY_ID + ":nope"), access, PacketFlow.SERVERBOUND);
-        var otherTine = FrameWriter.write(FrameKind.MESSAGE, buffer -> buffer.writeUtf("not_loaded:ping"), access, PacketFlow.SERVERBOUND);
+        var otherAddon = FrameWriter.write(FrameKind.MESSAGE, buffer -> buffer.writeUtf("not_loaded:ping"), access, PacketFlow.SERVERBOUND);
 
         for (var i = 0; i < BadFrames.LIMIT - 1; i++) {
-            Frames.receiveOnServer(player.connection, (i % 2 == 0 ? unknown : otherTine).getFirst());
+            Frames.receiveOnServer(player.connection, (i % 2 == 0 ? unknown : otherAddon).getFirst());
         }
 
         helper.assertTrue(connection.getDisconnectionDetails() == null, "the player is to be disconnected below the limit");
@@ -195,15 +195,15 @@ public final class MessagesGameTest {
      * Records a client info for a mock player, as its handshake and login would.
      *
      * @param player the mock player
-     * @param tines the Tines of the client
+     * @param addons the addons of the client
      */
-    private static void enable(ServerPlayer player, Map<String, ClientInfo.TineInfo> tines) {
+    private static void enable(ServerPlayer player, Map<String, ClientInfo.AddonInfo> addons) {
         var frames = Frames.frames(player.connection);
         if (frames == null) {
             throw new GameTestAssertException("The mock player has no frame state");
         }
 
-        Handshake.recordForTesting(frames, player.getUUID(), new ClientInfo(Atlantis.VERSION, Network.PROTOCOL, tines));
+        Handshake.recordForTesting(frames, player.getUUID(), new ClientInfo(Atlantis.VERSION, Network.PROTOCOL, addons));
     }
 
     /**
@@ -225,26 +225,26 @@ public final class MessagesGameTest {
     }
 
     /**
-     * @return the Tines of a client that has the early fixture Tine with the schema hash of this server
+     * @return the addons of a client that has the early fixture addon with the schema hash of this server
      */
-    private static Map<String, ClientInfo.TineInfo> earlyTine() {
-        return Map.of(EarlyMixinGameTest.EARLY_ID, new ClientInfo.TineInfo("1.0.0", TineSchemas.hash(EarlyMixinGameTest.EARLY_ID)));
+    private static Map<String, ClientInfo.AddonInfo> earlyAddon() {
+        return Map.of(EarlyMixinGameTest.EARLY_ID, new ClientInfo.AddonInfo("1.0.0", AddonSchemas.hash(EarlyMixinGameTest.EARLY_ID)));
     }
 
     /**
-     * Makes a message of the early fixture Tine.
+     * Makes a message of the early fixture addon.
      *
      * @param number the number of the message
      * @param text the text of the message
      * @return the message
      * @throws GameTestAssertException if the record cannot be made
      */
-    static TineMessage ping(int number, String text) {
+    static AddonMessage ping(int number, String text) {
         try {
             var type = Class.forName(PING, true, Trident.classLoader());
-            return (TineMessage) type.getDeclaredConstructor(int.class, String.class).newInstance(number, text);
+            return (AddonMessage) type.getDeclaredConstructor(int.class, String.class).newInstance(number, text);
         } catch (ReflectiveOperationException e) {
-            throw new GameTestAssertException("Cannot make the message of the early fixture Tine: " + e);
+            throw new GameTestAssertException("Cannot make the message of the early fixture addon: " + e);
         }
     }
 

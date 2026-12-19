@@ -65,13 +65,13 @@ class PlayerDataArgumentTest {
     }
 
     /**
-     * Checks that a message of the Tine for unreadable data wins over the text of Atlantis, and gets the escaped typed
+     * Checks that a message of the addon for unreadable data wins over the text of Atlantis, and gets the escaped typed
      * text.
      *
      * @throws CommandSyntaxException if the command cannot be parsed
      */
     @Test
-    void unreadableDataGetsTheMessageOfTheTine() throws CommandSyntaxException {
+    void unreadableDataGetsTheMessageOfTheAddon() throws CommandSyntaxException {
         var config = PlayerDataArgumentTest.config();
         var typed = new ArrayList<String>();
         var command = new DataCommand(CommandArgument.playerData("player", config, Configuration.class, input -> Tags.RED + "No player " + input + "!", input -> {
@@ -139,7 +139,7 @@ class PlayerDataArgumentTest {
      * @param command the command
      * @return the dispatcher
      */
-    private static CommandDispatcher<CommandSourceStack> registered(TineCommand command) {
+    private static CommandDispatcher<CommandSourceStack> registered(AddonCommand command) {
         command.register();
         var dispatcher = new CommandDispatcher<CommandSourceStack>();
         CommandRegistry.registerAll(dispatcher);
@@ -181,7 +181,7 @@ class PlayerDataArgumentTest {
     /**
      * Is a command with {@code data <player>}, which replies when it finds the data.
      */
-    private static final class DataCommand extends TineCommand {
+    private static final class DataCommand extends AddonCommand {
 
         private final String name = "atlantis_test_" + UUID.randomUUID().toString().substring(0, 8);
         private final CommandArgument<CompletableFuture<Configuration>> player;

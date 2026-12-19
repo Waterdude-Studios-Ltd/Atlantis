@@ -30,7 +30,7 @@ import java.util.zip.GZIPInputStream;
 
 /**
  * Checks mods for updates against update files in the format of NeoForge's version checker. It gives the same
- * results as NeoForge for the same file, so it covers Fabric mods, Tines and NeoForge mods with a URL from
+ * results as NeoForge for the same file, so it covers Fabric mods, addons and NeoForge mods with a URL from
  * {@link Settings#getUpdateUrls()}.
  * <p>
  * Mods are registered with {@link #track} when the loader lists them. The checks start with {@link #start()}, after
@@ -53,7 +53,7 @@ public final class UpdateChecker {
 
     /**
      * Registers a mod for an update check. If the checks have started, the check of the mod starts at once. A mod
-     * that is registered again with another version or URL, for example a Tine after a reload, replaces its
+     * that is registered again with another version or URL, for example an addon after a reload, replaces its
      * registration, and its earlier result is dropped. This method touches no Minecraft classes.
      *
      * @param modId the ID of the mod
@@ -78,7 +78,7 @@ public final class UpdateChecker {
     }
 
     /**
-     * Forgets a mod and the result of its check, for example a Tine that unloads.
+     * Forgets a mod and the result of its check, for example an addon that unloads.
      *
      * @param modId the ID of the mod
      */

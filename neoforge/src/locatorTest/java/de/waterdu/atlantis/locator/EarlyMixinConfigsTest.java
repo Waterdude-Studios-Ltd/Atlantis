@@ -2,7 +2,7 @@ package de.waterdu.atlantis.locator;
 
 import com.google.gson.JsonParser;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
-import de.waterdu.atlantis.trident.TineMixinGate;
+import de.waterdu.atlantis.trident.AddonMixinGate;
 import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.trident.TridentHost;
 import net.neoforged.neoforgespi.language.IConfigurable;
@@ -46,7 +46,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * Tests that {@link EarlyMixinConfigs} and {@link TineFolders} find the Tines as Trident does, and register their
+ * Tests that {@link EarlyMixinConfigs} and {@link AddonFolders} find the addons as Trident does, and register their
  * mixin configs before the game loads.
  */
 class EarlyMixinConfigsTest {
@@ -72,8 +72,8 @@ class EarlyMixinConfigsTest {
      */
     @AfterEach
     void clearProperties() {
-        System.clearProperty(TineJarLocator.MODS_PROPERTY);
-        System.clearProperty(TineFolders.DEV_PROPERTY);
+        System.clearProperty(AddonJarLocator.MODS_PROPERTY);
+        System.clearProperty(AddonFolders.DEV_PROPERTY);
     }
 
     /**
@@ -82,42 +82,42 @@ class EarlyMixinConfigsTest {
     @Test
     void readsIdAndConfigsFromAJar() throws IOException {
         var jar = jar(this.tridentFolder(), "a.jar", Map.of(
-                "tine.json", tine("a", "a.mixins.json"),
+                "addon.json", addon("a", "a.mixins.json"),
                 "a.mixins.json", CONFIG
         ));
 
-        var tine = EarlyMixinConfigs.read(List.of(jar));
+        var addon = EarlyMixinConfigs.read(List.of(jar));
 
-        assertThat(tine).isNotNull();
-        assertThat(tine.id()).isEqualTo("a");
-        assertThat(tine.configs()).containsOnlyKeys("a.mixins.json");
-        assertThat(new String(tine.configs().get("a.mixins.json"), StandardCharsets.UTF_8)).isEqualTo(CONFIG);
+        assertThat(addon).isNotNull();
+        assertThat(addon.id()).isEqualTo("a");
+        assertThat(addon.configs()).containsOnlyKeys("a.mixins.json");
+        assertThat(new String(addon.configs().get("a.mixins.json"), StandardCharsets.UTF_8)).isEqualTo(CONFIG);
     }
 
     /**
-     * Checks that the {@code tine.json} and the configs of a dev Tine are read from its resource folder.
+     * Checks that the {@code addon.json} and the configs of a dev addon are read from its resource folder.
      */
     @Test
     void readsADevResourceFolder() throws IOException {
         var classes = Files.createDirectories(this.config.resolve("dev/classes"));
         Files.write(Files.createDirectories(classes.resolve("p")).resolve("X.class"), new byte[] { 1 });
         var resources = Files.createDirectories(this.config.resolve("dev/resources"));
-        Files.writeString(resources.resolve("tine.json"), tine("dev", "dev.mixins.json"));
+        Files.writeString(resources.resolve("addon.json"), addon("dev", "dev.mixins.json"));
         Files.writeString(resources.resolve("dev.mixins.json"), CONFIG);
 
-        var tine = EarlyMixinConfigs.read(List.of(classes, resources));
+        var addon = EarlyMixinConfigs.read(List.of(classes, resources));
 
-        assertThat(tine).isNotNull();
-        assertThat(tine.id()).isEqualTo("dev");
-        assertThat(tine.configs()).containsOnlyKeys("dev.mixins.json");
+        assertThat(addon).isNotNull();
+        assertThat(addon.id()).isEqualTo("dev");
+        assertThat(addon.configs()).containsOnlyKeys("dev.mixins.json");
     }
 
     /**
-     * Checks that a Tine with a broken {@code tine.json} is skipped with one warning that names its jar.
+     * Checks that an addon with a broken {@code addon.json} is skipped with one warning that names its jar.
      */
     @Test
-    void brokenTineJsonIsSkippedWithAWarning() throws IOException {
-        var jar = jar(this.tridentFolder(), "broken.jar", Map.of("tine.json", "{"));
+    void brokenAddonJsonIsSkippedWithAWarning() throws IOException {
+        var jar = jar(this.tridentFolder(), "broken.jar", Map.of("addon.json", "{"));
 
         try (var log = LogCapture.open()) {
             assertThat(EarlyMixinConfigs.read(List.of(jar))).isNull();
@@ -130,20 +130,20 @@ class EarlyMixinConfigsTest {
      */
     @Test
     void missingConfigIsLeftOut() throws IOException {
-        var jar = jar(this.tridentFolder(), "b.jar", Map.of("tine.json", tine("b", "b.mixins.json")));
+        var jar = jar(this.tridentFolder(), "b.jar", Map.of("addon.json", addon("b", "b.mixins.json")));
 
         try (var log = LogCapture.open()) {
-            var tine = EarlyMixinConfigs.read(List.of(jar));
+            var addon = EarlyMixinConfigs.read(List.of(jar));
 
-            assertThat(tine).isNotNull();
-            assertThat(tine.configs()).isEmpty();
+            assertThat(addon).isNotNull();
+            assertThat(addon.configs()).isEmpty();
             assertThat(log.messages(Level.WARN)).singleElement().asString().contains("b.mixins.json", "b.jar");
         }
     }
 
     /**
-     * Checks that a rewrite sets the gate as the plugin, keeps the plugin of the Tine and the ID of the Tine under the
-     * keys of Atlantis, and keeps every other key in its order.
+     * Checks that a rewrite sets the gate as the plugin, keeps the plugin of the addon and the ID of the addon under
+     * the keys of Atlantis, and keeps every other key in its order.
      */
     @Test
     void rewriteSetsTheGateAndKeepsThePlugin() {
@@ -154,17 +154,17 @@ class EarlyMixinConfigsTest {
         var rewritten = new String(EarlyMixinConfigs.rewrite(config.getBytes(StandardCharsets.UTF_8), "a"), StandardCharsets.UTF_8);
         var json = JsonParser.parseString(rewritten).getAsJsonObject();
 
-        assertThat(json.keySet()).containsExactly("package", "plugin", "mixins", "priority", EarlyMixinConfigs.PLUGIN_KEY, EarlyMixinConfigs.MIXINS_KEY, EarlyMixinConfigs.TINE_KEY);
+        assertThat(json.keySet()).containsExactly("package", "plugin", "mixins", "priority", EarlyMixinConfigs.PLUGIN_KEY, EarlyMixinConfigs.MIXINS_KEY, EarlyMixinConfigs.ADDON_KEY);
         assertThat(json.get("plugin").getAsString()).isEqualTo(EarlyMixinConfigs.GATE);
         assertThat(json.get(EarlyMixinConfigs.PLUGIN_KEY).getAsString()).isEqualTo("p.Plugin");
-        assertThat(json.get(EarlyMixinConfigs.TINE_KEY).getAsString()).isEqualTo("a");
+        assertThat(json.get(EarlyMixinConfigs.ADDON_KEY).getAsString()).isEqualTo("a");
         assertThat(json.get("package").getAsString()).isEqualTo("p");
         assertThat(json.get(EarlyMixinConfigs.MIXINS_KEY).getAsJsonArray()).containsExactly(JsonParser.parseString("\"X\""));
         assertThat(json.get("priority").toString()).isEqualTo("1500");
         assertThat(rewritten).doesNotContain("\r").endsWith("\n");
-        assertThat(EarlyMixinConfigs.GATE).isEqualTo("de.waterdu.atlantis.trident.TineMixinGate");
+        assertThat(EarlyMixinConfigs.GATE).isEqualTo("de.waterdu.atlantis.trident.AddonMixinGate");
         assertThat(EarlyMixinConfigs.PLUGIN_KEY).isEqualTo("atlantisPlugin");
-        assertThat(EarlyMixinConfigs.TINE_KEY).isEqualTo("atlantisTine");
+        assertThat(EarlyMixinConfigs.ADDON_KEY).isEqualTo("atlantisAddon");
     }
 
     /**
@@ -175,13 +175,13 @@ class EarlyMixinConfigsTest {
         var rewritten = EarlyMixinConfigs.rewrite(CONFIG.getBytes(StandardCharsets.UTF_8), "a");
         var json = JsonParser.parseString(new String(rewritten, StandardCharsets.UTF_8)).getAsJsonObject();
 
-        assertThat(json.keySet()).containsExactly("required", "package", "mixins", "plugin", EarlyMixinConfigs.MIXINS_KEY, EarlyMixinConfigs.TINE_KEY);
+        assertThat(json.keySet()).containsExactly("required", "package", "mixins", "plugin", EarlyMixinConfigs.MIXINS_KEY, EarlyMixinConfigs.ADDON_KEY);
         assertThat(json.get("plugin").getAsString()).isEqualTo(EarlyMixinConfigs.GATE);
     }
 
     /**
      * Checks that a rewrite moves the mixin lists to the keys of Atlantis and leaves empty lists in their place, so
-     * that Mixin reads no mixin of the Tine unless the gate gives the lists back, and that the gate reads the same
+     * that Mixin reads no mixin of the addon unless the gate gives the lists back, and that the gate reads the same
      * keys.
      */
     @Test
@@ -193,7 +193,7 @@ class EarlyMixinConfigsTest {
         var rewritten = EarlyMixinConfigs.rewrite(config.getBytes(StandardCharsets.UTF_8), "a");
         var json = JsonParser.parseString(new String(rewritten, StandardCharsets.UTF_8)).getAsJsonObject();
 
-        assertThat(json.keySet()).containsExactly("package", "mixins", "client", "server", "refmap", "plugin", EarlyMixinConfigs.MIXINS_KEY, EarlyMixinConfigs.CLIENT_KEY, EarlyMixinConfigs.SERVER_KEY, EarlyMixinConfigs.TINE_KEY);
+        assertThat(json.keySet()).containsExactly("package", "mixins", "client", "server", "refmap", "plugin", EarlyMixinConfigs.MIXINS_KEY, EarlyMixinConfigs.CLIENT_KEY, EarlyMixinConfigs.SERVER_KEY, EarlyMixinConfigs.ADDON_KEY);
         assertThat(json.get("mixins").getAsJsonArray()).isEmpty();
         assertThat(json.get("client").getAsJsonArray()).isEmpty();
         assertThat(json.get("server").getAsJsonArray()).isEmpty();
@@ -201,24 +201,24 @@ class EarlyMixinConfigsTest {
         assertThat(json.get(EarlyMixinConfigs.CLIENT_KEY).getAsJsonArray()).containsExactly(JsonParser.parseString("\"C\""));
         assertThat(json.get(EarlyMixinConfigs.SERVER_KEY).getAsJsonArray()).containsExactly(JsonParser.parseString("\"S\""));
         assertThat(json.get("refmap").getAsString()).isEqualTo("p.refmap.json");
-        assertThat(EarlyMixinConfigs.MIXINS_KEY).isEqualTo(TineMixinGate.MIXINS_KEY);
-        assertThat(EarlyMixinConfigs.CLIENT_KEY).isEqualTo(TineMixinGate.CLIENT_KEY);
-        assertThat(EarlyMixinConfigs.SERVER_KEY).isEqualTo(TineMixinGate.SERVER_KEY);
-        assertThat(EarlyMixinConfigs.PLUGIN_KEY).isEqualTo(TineMixinGate.PLUGIN_KEY);
-        assertThat(EarlyMixinConfigs.TINE_KEY).isEqualTo(TineMixinGate.TINE_KEY);
+        assertThat(EarlyMixinConfigs.MIXINS_KEY).isEqualTo(AddonMixinGate.MIXINS_KEY);
+        assertThat(EarlyMixinConfigs.CLIENT_KEY).isEqualTo(AddonMixinGate.CLIENT_KEY);
+        assertThat(EarlyMixinConfigs.SERVER_KEY).isEqualTo(AddonMixinGate.SERVER_KEY);
+        assertThat(EarlyMixinConfigs.PLUGIN_KEY).isEqualTo(AddonMixinGate.PLUGIN_KEY);
+        assertThat(EarlyMixinConfigs.ADDON_KEY).isEqualTo(AddonMixinGate.ADDON_KEY);
     }
 
     /**
-     * Checks that without a Tine, or without a Tine that has mixins, nothing is registered and no folder is added or
-     * made.
+     * Checks that without an addon, or without an addon that has mixins, nothing is registered and no folder is added
+     * or made.
      */
     @Test
-    void noTineMeansNoFolder() throws IOException {
+    void noAddonMeansNoFolder() throws IOException {
         var calls = new Calls();
 
         assertThat(calls.register(this.config, this.mods)).isEmpty();
 
-        jar(this.tridentFolder(), "plain.jar", Map.of("tine.json", "{\"id\": \"plain\", \"version\": \"1.0.0\"}"));
+        jar(this.tridentFolder(), "plain.jar", Map.of("addon.json", "{\"id\": \"plain\", \"version\": \"1.0.0\"}"));
         assertThat(calls.register(this.config, this.mods)).isEmpty();
 
         assertThat(calls.folders).isEmpty();
@@ -228,12 +228,12 @@ class EarlyMixinConfigsTest {
 
     /**
      * Checks that the copies of the configs are written to the early folder of this process, with a manifest that makes
-     * the folder a game library, and that each config is registered with the ID of its Tine.
+     * the folder a game library, and that each config is registered with the ID of its addon.
      */
     @Test
     void registersTheCopiesInAGameLibrary() throws IOException {
         jar(this.tridentFolder(), "a.jar", Map.of(
-                "tine.json", tine("a", "a.mixins.json", "nested/a2.mixins.json"),
+                "addon.json", addon("a", "a.mixins.json", "nested/a2.mixins.json"),
                 "a.mixins.json", CONFIG,
                 "nested/a2.mixins.json", CONFIG
         ));
@@ -251,18 +251,18 @@ class EarlyMixinConfigsTest {
             }
 
             var copy = JsonParser.parseString(Files.readString(folder.resolve("a.mixins.json"))).getAsJsonObject();
-            assertThat(copy.get(EarlyMixinConfigs.TINE_KEY).getAsString()).isEqualTo("a");
+            assertThat(copy.get(EarlyMixinConfigs.ADDON_KEY).getAsString()).isEqualTo("a");
         });
         assertThat(calls.configs).containsExactly(Map.entry("a.mixins.json", "a"), Map.entry("nested/a2.mixins.json", "a"));
     }
 
     /**
-     * Checks that a Tine with a broken {@code tine.json} does not stop the configs of the other Tines.
+     * Checks that an addon with a broken {@code addon.json} does not stop the configs of the other addons.
      */
     @Test
-    void aBrokenTineDoesNotStopTheOthers() throws IOException {
-        jar(this.tridentFolder(), "a.jar", Map.of("tine.json", "{"));
-        jar(this.tridentFolder(), "b.jar", Map.of("tine.json", tine("b", "b.mixins.json"), "b.mixins.json", CONFIG));
+    void aBrokenAddonDoesNotStopTheOthers() throws IOException {
+        jar(this.tridentFolder(), "a.jar", Map.of("addon.json", "{"));
+        jar(this.tridentFolder(), "b.jar", Map.of("addon.json", addon("b", "b.mixins.json"), "b.mixins.json", CONFIG));
         var calls = new Calls();
 
         try (var log = LogCapture.open()) {
@@ -272,30 +272,30 @@ class EarlyMixinConfigsTest {
     }
 
     /**
-     * Checks that the Tines of the mods folder get no early configs if the system property
-     * {@value TineJarLocator#MODS_PROPERTY} is {@code false}, and that the Tines of the Trident folder still do.
+     * Checks that the addons of the mods folder get no early configs if the system property
+     * {@value AddonJarLocator#MODS_PROPERTY} is {@code false}, and that the addons of the Trident folder still do.
      */
     @Test
     void modsFolderIsSkippedWhenTheSwitchIsOff() throws IOException {
-        jar(this.mods, "m.jar", Map.of("tine.json", tine("m", "m.mixins.json"), "m.mixins.json", CONFIG));
-        jar(this.tridentFolder(), "t.jar", Map.of("tine.json", tine("t", "t.mixins.json"), "t.mixins.json", CONFIG));
-        System.setProperty(TineJarLocator.MODS_PROPERTY, "false");
+        jar(this.mods, "m.jar", Map.of("addon.json", addon("m", "m.mixins.json"), "m.mixins.json", CONFIG));
+        jar(this.tridentFolder(), "t.jar", Map.of("addon.json", addon("t", "t.mixins.json"), "t.mixins.json", CONFIG));
+        System.setProperty(AddonJarLocator.MODS_PROPERTY, "false");
 
         assertThat(new Calls().register(this.config, this.mods)).containsExactly("t.mixins.json");
 
-        System.clearProperty(TineJarLocator.MODS_PROPERTY);
+        System.clearProperty(AddonJarLocator.MODS_PROPERTY);
         assertThat(new Calls().register(this.config, this.mods)).containsExactly("t.mixins.json", "m.mixins.json");
     }
 
     /**
-     * Checks that a config name that an earlier Tine declares is skipped with the error text of Trident, and that the
-     * other configs of the later Tine still register.
+     * Checks that a config name that an earlier addon declares is skipped with the error text of Trident, and that the
+     * other configs of the later addon still register.
      */
     @Test
     void aTakenNameIsSkipped() throws IOException {
-        jar(this.tridentFolder(), "a.jar", Map.of("tine.json", tine("a", "c.mixins.json"), "c.mixins.json", CONFIG));
+        jar(this.tridentFolder(), "a.jar", Map.of("addon.json", addon("a", "c.mixins.json"), "c.mixins.json", CONFIG));
         jar(this.tridentFolder(), "b.jar", Map.of(
-                "tine.json", tine("b", "c.mixins.json", "b.mixins.json"),
+                "addon.json", addon("b", "c.mixins.json", "b.mixins.json"),
                 "c.mixins.json", CONFIG,
                 "b.mixins.json", CONFIG
         ));
@@ -303,20 +303,20 @@ class EarlyMixinConfigsTest {
 
         try (var log = LogCapture.open()) {
             assertThat(calls.register(this.config, this.mods)).containsExactly("c.mixins.json", "b.mixins.json");
-            assertThat(log.messages(Level.ERROR)).containsExactly("Skipping mixin config c.mixins.json of Tine b, Tine a already declares it");
+            assertThat(log.messages(Level.ERROR)).containsExactly("Skipping mixin config c.mixins.json of addon b, addon a already declares it");
         }
 
         assertThat(calls.configs).containsExactly(Map.entry("c.mixins.json", "a"), Map.entry("b.mixins.json", "b"));
     }
 
     /**
-     * Checks that a config whose parent the Tine does not copy is not registered or copied, so that Trident adds it
-     * later with its parent, and that a config whose parent the Tine copies still registers.
+     * Checks that a config whose parent the addon does not copy is not registered or copied, so that Trident adds it
+     * later with its parent, and that a config whose parent the addon copies still registers.
      */
     @Test
     void aConfigWithAnUnlistedParentIsLeftToTrident() throws IOException {
         jar(this.tridentFolder(), "a.jar", Map.of(
-                "tine.json", tine("a", "a.mixins.json", "b.mixins.json", "c.mixins.json"),
+                "addon.json", addon("a", "a.mixins.json", "b.mixins.json", "c.mixins.json"),
                 "a.mixins.json", "{\"parent\": \"base.mixins.json\", \"package\": \"p\"}",
                 "b.mixins.json", "{\"parent\": \"c.mixins.json\", \"package\": \"q\"}",
                 "c.mixins.json", CONFIG
@@ -325,7 +325,7 @@ class EarlyMixinConfigsTest {
 
         try (var log = LogCapture.open()) {
             assertThat(calls.register(this.config, this.mods)).containsExactly("b.mixins.json", "c.mixins.json");
-            assertThat(log.messages(Level.INFO)).contains("Leaving mixin config a.mixins.json of Tine a to Trident, its parent base.mixins.json is not a mixin config of the Tine");
+            assertThat(log.messages(Level.INFO)).contains("Leaving mixin config a.mixins.json of addon a to Trident, its parent base.mixins.json is not a mixin config of the addon");
         }
 
         assertThat(calls.configs).containsExactly(Map.entry("b.mixins.json", "a"), Map.entry("c.mixins.json", "a"));
@@ -339,7 +339,7 @@ class EarlyMixinConfigsTest {
     @Test
     void aConfigInALoopOfParentsIsLeftToTrident() throws IOException {
         jar(this.tridentFolder(), "a.jar", Map.of(
-                "tine.json", tine("a", "self.mixins.json", "b.mixins.json", "c.mixins.json", "d.mixins.json", "e.mixins.json"),
+                "addon.json", addon("a", "self.mixins.json", "b.mixins.json", "c.mixins.json", "d.mixins.json", "e.mixins.json"),
                 "self.mixins.json", "{\"parent\": \"self.mixins.json\", \"package\": \"p\"}",
                 "b.mixins.json", "{\"parent\": \"c.mixins.json\", \"package\": \"p\"}",
                 "c.mixins.json", "{\"parent\": \"b.mixins.json\", \"package\": \"p\"}",
@@ -351,10 +351,10 @@ class EarlyMixinConfigsTest {
         try (var log = LogCapture.open()) {
             assertThat(calls.register(this.config, this.mods)).containsExactly("e.mixins.json");
             assertThat(log.messages(Level.INFO)).contains(
-                    "Leaving mixin config self.mixins.json of Tine a to Trident, its parents form a loop",
-                    "Leaving mixin config b.mixins.json of Tine a to Trident, its parents form a loop",
-                    "Leaving mixin config c.mixins.json of Tine a to Trident, its parents form a loop",
-                    "Leaving mixin config d.mixins.json of Tine a to Trident, its parents form a loop"
+                    "Leaving mixin config self.mixins.json of addon a to Trident, its parents form a loop",
+                    "Leaving mixin config b.mixins.json of addon a to Trident, its parents form a loop",
+                    "Leaving mixin config c.mixins.json of addon a to Trident, its parents form a loop",
+                    "Leaving mixin config d.mixins.json of addon a to Trident, its parents form a loop"
             );
         }
     }
@@ -367,7 +367,7 @@ class EarlyMixinConfigsTest {
     @Test
     void aConfigThatMixinCannotCreateIsLeftToTrident() throws IOException {
         jar(this.tridentFolder(), "a.jar", Map.of(
-                "tine.json", tine("a", "version.mixins.json", "features.mixins.json", "level.mixins.json", "child.mixins.json", "fine.mixins.json"),
+                "addon.json", addon("a", "version.mixins.json", "features.mixins.json", "level.mixins.json", "child.mixins.json", "fine.mixins.json"),
                 "version.mixins.json", "{\"required\": true, \"minVersion\": \"0.9.0\", \"package\": \"p\", \"mixins\": [\"X\"]}",
                 "features.mixins.json", "{\"required\": true, \"requiredFeatures\": [\"missing_feature\"], \"package\": \"p\"}",
                 "level.mixins.json", "{\"compatibilityLevel\": \"JAVA_99\", \"package\": \"p\"}",
@@ -379,10 +379,10 @@ class EarlyMixinConfigsTest {
         try (var log = LogCapture.open()) {
             assertThat(calls.register(this.config, this.mods)).containsExactly("fine.mixins.json");
             assertThat(log.messages(Level.INFO)).contains(
-                    "Leaving mixin config version.mixins.json of Tine a to Trident, it needs Mixin 0.9.0, and Mixin 0.8.7 runs",
-                    "Leaving mixin config features.mixins.json of Tine a to Trident, it needs the Mixin features MISSING_FEATURE, which are not active",
-                    "Leaving mixin config level.mixins.json of Tine a to Trident, its compatibility level JAVA_99 is not a level of Mixin",
-                    "Leaving mixin config child.mixins.json of Tine a to Trident, its parent version.mixins.json is left to Trident"
+                    "Leaving mixin config version.mixins.json of addon a to Trident, it needs Mixin 0.9.0, and Mixin 0.8.7 runs",
+                    "Leaving mixin config features.mixins.json of addon a to Trident, it needs the Mixin features MISSING_FEATURE, which are not active",
+                    "Leaving mixin config level.mixins.json of addon a to Trident, its compatibility level JAVA_99 is not a level of Mixin",
+                    "Leaving mixin config child.mixins.json of addon a to Trident, its parent version.mixins.json is left to Trident"
             );
         }
     }
@@ -394,7 +394,7 @@ class EarlyMixinConfigsTest {
     @Test
     void aConfigWithAValueOfTheWrongTypeIsLeftToTrident() throws IOException {
         jar(this.tridentFolder(), "a.jar", Map.of(
-                "tine.json", tine("a", "list.mixins.json", "number.mixins.json", "flag.mixins.json", "object.mixins.json", "nested.mixins.json", "feature.mixins.json", "fine.mixins.json"),
+                "addon.json", addon("a", "list.mixins.json", "number.mixins.json", "flag.mixins.json", "object.mixins.json", "nested.mixins.json", "feature.mixins.json", "fine.mixins.json"),
                 "list.mixins.json", "{\"package\": \"p\", \"mixins\": \"X\"}",
                 "number.mixins.json", "{\"package\": \"p\", \"priority\": \"high\"}",
                 "flag.mixins.json", "{\"package\": \"p\", \"required\": 1}",
@@ -408,12 +408,12 @@ class EarlyMixinConfigsTest {
         try (var log = LogCapture.open()) {
             assertThat(calls.register(this.config, this.mods)).containsExactly("fine.mixins.json");
             assertThat(log.messages(Level.WARN)).containsExactlyInAnyOrder(
-                    "Leaving mixin config list.mixins.json of Tine a to Trident, it is not valid: mixins is not a list of strings",
-                    "Leaving mixin config number.mixins.json of Tine a to Trident, it is not valid: priority is not a whole number",
-                    "Leaving mixin config flag.mixins.json of Tine a to Trident, it is not valid: required is not true or false",
-                    "Leaving mixin config object.mixins.json of Tine a to Trident, it is not valid: injectors is not an object",
-                    "Leaving mixin config nested.mixins.json of Tine a to Trident, it is not valid: overwrites.conformVisibility is not true or false",
-                    "Leaving mixin config feature.mixins.json of Tine a to Trident, it is not valid: requiredFeatures is not a list of names"
+                    "Leaving mixin config list.mixins.json of addon a to Trident, it is not valid: mixins is not a list of strings",
+                    "Leaving mixin config number.mixins.json of addon a to Trident, it is not valid: priority is not a whole number",
+                    "Leaving mixin config flag.mixins.json of addon a to Trident, it is not valid: required is not true or false",
+                    "Leaving mixin config object.mixins.json of addon a to Trident, it is not valid: injectors is not an object",
+                    "Leaving mixin config nested.mixins.json of addon a to Trident, it is not valid: overwrites.conformVisibility is not true or false",
+                    "Leaving mixin config feature.mixins.json of addon a to Trident, it is not valid: requiredFeatures is not a list of names"
             );
         }
     }
@@ -426,7 +426,7 @@ class EarlyMixinConfigsTest {
     @Test
     void aConfigWithInjectionPointsIsLeftToTrident() throws IOException {
         jar(this.tridentFolder(), "a.jar", Map.of(
-                "tine.json", tine("a", "points.mixins.json", "selectors.mixins.json", "child.mixins.json", "empty.mixins.json"),
+                "addon.json", addon("a", "points.mixins.json", "selectors.mixins.json", "child.mixins.json", "empty.mixins.json"),
                 "points.mixins.json", "{\"package\": \"p\", \"injectors\": {\"injectionPoints\": [\"p.Point\"]}}",
                 "selectors.mixins.json", "{\"package\": \"p\", \"injectors\": {\"dynamicSelectors\": [\"p.Selector\"]}}",
                 "child.mixins.json", "{\"parent\": \"points.mixins.json\", \"package\": \"q\"}",
@@ -437,9 +437,9 @@ class EarlyMixinConfigsTest {
         try (var log = LogCapture.open()) {
             assertThat(calls.register(this.config, this.mods)).containsExactly("empty.mixins.json");
             assertThat(log.messages(Level.INFO)).contains(
-                    "Leaving mixin config points.mixins.json of Tine a to Trident, it names injection points or dynamic selectors, which Mixin loads before Trident can serve them",
-                    "Leaving mixin config selectors.mixins.json of Tine a to Trident, it names injection points or dynamic selectors, which Mixin loads before Trident can serve them",
-                    "Leaving mixin config child.mixins.json of Tine a to Trident, its parent points.mixins.json is left to Trident"
+                    "Leaving mixin config points.mixins.json of addon a to Trident, it names injection points or dynamic selectors, which Mixin loads before Trident can serve them",
+                    "Leaving mixin config selectors.mixins.json of addon a to Trident, it names injection points or dynamic selectors, which Mixin loads before Trident can serve them",
+                    "Leaving mixin config child.mixins.json of addon a to Trident, its parent points.mixins.json is left to Trident"
             );
         }
     }
@@ -451,7 +451,7 @@ class EarlyMixinConfigsTest {
     @Test
     void aConfigWithALevelThatTheProcessDoesNotSupportIsLeftToTrident() throws IOException {
         jar(this.tridentFolder(), "a.jar", Map.of(
-                "tine.json", tine("a", "later.mixins.json", "child.mixins.json", "fine.mixins.json"),
+                "addon.json", addon("a", "later.mixins.json", "child.mixins.json", "fine.mixins.json"),
                 "later.mixins.json", "{\"compatibilityLevel\": \"JAVA_22\", \"package\": \"p\"}",
                 "child.mixins.json", "{\"parent\": \"later.mixins.json\", \"package\": \"q\"}",
                 "fine.mixins.json", "{\"compatibilityLevel\": \"java_21\", \"package\": \"p\"}"
@@ -461,8 +461,8 @@ class EarlyMixinConfigsTest {
         try (var log = LogCapture.open()) {
             assertThat(calls.register(this.config, this.mods)).containsExactly("fine.mixins.json");
             assertThat(log.messages(Level.INFO)).contains(
-                    "Leaving mixin config later.mixins.json of Tine a to Trident, its compatibility level JAVA_22 needs a later Java or ASM",
-                    "Leaving mixin config child.mixins.json of Tine a to Trident, its parent later.mixins.json is left to Trident"
+                    "Leaving mixin config later.mixins.json of addon a to Trident, its compatibility level JAVA_22 needs a later Java or ASM",
+                    "Leaving mixin config child.mixins.json of addon a to Trident, its parent later.mixins.json is left to Trident"
             );
         }
     }
@@ -492,7 +492,7 @@ class EarlyMixinConfigsTest {
     @Test
     void aConfigWithALoggerIsLeftToTrident() throws IOException {
         jar(this.tridentFolder(), "a.jar", Map.of(
-                "tine.json", tine("a", "object.mixins.json", "null.mixins.json", "fine.mixins.json"),
+                "addon.json", addon("a", "object.mixins.json", "null.mixins.json", "fine.mixins.json"),
                 "object.mixins.json", "{\"package\": \"p\", \"logger\": {}}",
                 "null.mixins.json", "{\"package\": \"p\", \"logger\": null}",
                 "fine.mixins.json", CONFIG
@@ -502,25 +502,25 @@ class EarlyMixinConfigsTest {
         try (var log = LogCapture.open()) {
             assertThat(calls.register(this.config, this.mods)).containsExactly("fine.mixins.json");
             assertThat(log.messages(Level.WARN)).containsExactlyInAnyOrder(
-                    "Leaving mixin config object.mixins.json of Tine a to Trident, it is not valid: Mixin cannot read the key logger",
-                    "Leaving mixin config null.mixins.json of Tine a to Trident, it is not valid: Mixin cannot read the key logger"
+                    "Leaving mixin config object.mixins.json of addon a to Trident, it is not valid: Mixin cannot read the key logger",
+                    "Leaving mixin config null.mixins.json of addon a to Trident, it is not valid: Mixin cannot read the key logger"
             );
         }
     }
 
     /**
      * Checks that a config whose check fails, such as a {@code minVersion} with a part that Mixin cannot parse, is left
-     * to Trident alone, and that the other configs and Tines still register.
+     * to Trident alone, and that the other configs and addons still register.
      */
     @Test
     void aConfigWhoseCheckFailsIsLeftToTrident() throws IOException {
         jar(this.tridentFolder(), "a.jar", Map.of(
-                "tine.json", tine("a", "version.mixins.json", "a.mixins.json"),
+                "addon.json", addon("a", "version.mixins.json", "a.mixins.json"),
                 "version.mixins.json", "{\"minVersion\": \"0.40000\", \"package\": \"p\"}",
                 "a.mixins.json", CONFIG
         ));
         jar(this.tridentFolder(), "b.jar", Map.of(
-                "tine.json", tine("b", "b.mixins.json"),
+                "addon.json", addon("b", "b.mixins.json"),
                 "b.mixins.json", CONFIG
         ));
         var calls = new Calls();
@@ -528,19 +528,19 @@ class EarlyMixinConfigsTest {
         try (var log = LogCapture.open()) {
             assertThat(calls.register(this.config, this.mods)).containsExactlyInAnyOrder("a.mixins.json", "b.mixins.json");
             assertThat(log.messages(Level.WARN)).contains(
-                    "Leaving mixin config version.mixins.json of Tine a to Trident, it is not valid: Version parts cannot exceed 32767, found 40000"
+                    "Leaving mixin config version.mixins.json of addon a to Trident, it is not valid: Version parts cannot exceed 32767, found 40000"
             );
         }
     }
 
     /**
      * Checks that a config name that a mod declares is skipped with the error text of Trident and is not copied, and
-     * that the other configs of the Tine still register.
+     * that the other configs of the addon still register.
      */
     @Test
     void aNameThatAModDeclaresIsSkipped() throws IOException {
         jar(this.tridentFolder(), "a.jar", Map.of(
-                "tine.json", tine("a", "c.mixins.json", "a.mixins.json"),
+                "addon.json", addon("a", "c.mixins.json", "a.mixins.json"),
                 "c.mixins.json", CONFIG,
                 "a.mixins.json", CONFIG
         ));
@@ -548,7 +548,7 @@ class EarlyMixinConfigsTest {
 
         try (var log = LogCapture.open()) {
             assertThat(calls.register(this.config, this.mods, Map.of("c.mixins.json", "othermod"))).containsExactly("a.mixins.json");
-            assertThat(log.messages(Level.ERROR)).containsExactly("Skipping mixin config c.mixins.json of Tine a, the mod othermod already registers a mixin config with that name");
+            assertThat(log.messages(Level.ERROR)).containsExactly("Skipping mixin config c.mixins.json of addon a, the mod othermod already registers a mixin config with that name");
         }
 
         assertThat(calls.configs).containsExactly(Map.entry("a.mixins.json", "a"));
@@ -606,30 +606,30 @@ class EarlyMixinConfigsTest {
     }
 
     /**
-     * Checks that {@link TineFolders} picks the same Tine files as Trident, in the same order: the Trident folder
-     * before the mods folder, {@code *.tine} before {@code *.jar} in one folder, mods in the mods folder left out, a
+     * Checks that {@link AddonFolders} picks the same addon files as Trident, in the same order: the Trident folder
+     * before the mods folder, {@code *.addon} before {@code *.jar} in one folder, mods in the mods folder left out, a
      * file whose ID a file of a lower rank has left out, and files with the same ID and rank all kept. It compares
-     * with the real {@link Trident#jars()} after a discovery with a host on the same folders. The dev Tine counts as
+     * with the real {@link Trident#jars()} after a discovery with a host on the same folders. The dev addon counts as
      * one source after the files.
      */
     @Test
     void foldersMatchTrident() throws IOException {
         var trident = this.tridentFolder();
-        jar(trident, "a.jar", Map.of("tine.json", "{\"id\": \"a\", \"version\": \"1.0.0\"}"));
-        jar(trident, "a.tine", Map.of("tine.json", "{\"id\": \"a\", \"version\": \"2.0.0\"}"));
-        jar(trident, "c.jar", Map.of("tine.json", "{\"id\": \"c\", \"version\": \"1.0.0\"}"));
-        jar(trident, "dup1.jar", Map.of("tine.json", "{\"id\": \"dup\", \"version\": \"1.0.0\"}"));
-        jar(trident, "dup2.jar", Map.of("tine.json", "{\"id\": \"dup\", \"version\": \"1.0.0\"}"));
+        jar(trident, "a.jar", Map.of("addon.json", "{\"id\": \"a\", \"version\": \"1.0.0\"}"));
+        jar(trident, "a.addon", Map.of("addon.json", "{\"id\": \"a\", \"version\": \"2.0.0\"}"));
+        jar(trident, "c.jar", Map.of("addon.json", "{\"id\": \"c\", \"version\": \"1.0.0\"}"));
+        jar(trident, "dup1.jar", Map.of("addon.json", "{\"id\": \"dup\", \"version\": \"1.0.0\"}"));
+        jar(trident, "dup2.jar", Map.of("addon.json", "{\"id\": \"dup\", \"version\": \"1.0.0\"}"));
         jar(trident, "none.jar", Map.of("a.txt", "a"));
         Files.writeString(trident.resolve("notes.txt"), "a");
-        jar(this.mods, "b.jar", Map.of("tine.json", "{\"id\": \"b\", \"version\": \"1.0.0\"}"));
-        jar(this.mods, "b.tine", Map.of("tine.json", "{\"id\": \"b\", \"version\": \"2.0.0\"}"));
-        jar(this.mods, "c.tine", Map.of("tine.json", "{\"id\": \"c\", \"version\": \"2.0.0\"}"));
-        jar(this.mods, "dup.jar", Map.of("tine.json", "{\"id\": \"dup\", \"version\": \"1.0.0\"}"));
-        jar(this.mods, "mod.jar", Map.of("tine.json", "{\"id\": \"mod\", \"version\": \"1.0.0\"}", "META-INF/neoforge.mods.toml", ""));
+        jar(this.mods, "b.jar", Map.of("addon.json", "{\"id\": \"b\", \"version\": \"1.0.0\"}"));
+        jar(this.mods, "b.addon", Map.of("addon.json", "{\"id\": \"b\", \"version\": \"2.0.0\"}"));
+        jar(this.mods, "c.addon", Map.of("addon.json", "{\"id\": \"c\", \"version\": \"2.0.0\"}"));
+        jar(this.mods, "dup.jar", Map.of("addon.json", "{\"id\": \"dup\", \"version\": \"1.0.0\"}"));
+        jar(this.mods, "mod.jar", Map.of("addon.json", "{\"id\": \"mod\", \"version\": \"1.0.0\"}", "META-INF/neoforge.mods.toml", ""));
         jar(this.mods, "plain.jar", Map.of("a.txt", "a"));
         var dev = Files.createDirectories(this.config.resolve("dev"));
-        System.setProperty(TineFolders.DEV_PROPERTY, dev + File.pathSeparator + this.config.resolve("missing") + File.pathSeparator);
+        System.setProperty(AddonFolders.DEV_PROPERTY, dev + File.pathSeparator + this.config.resolve("missing") + File.pathSeparator);
 
         List<Path> expected;
         try {
@@ -640,21 +640,21 @@ class EarlyMixinConfigsTest {
         }
 
         assertThat(expected).containsExactly(
-                trident.resolve("a.tine"),
+                trident.resolve("a.addon"),
                 trident.resolve("c.jar"),
                 trident.resolve("dup1.jar"),
                 trident.resolve("dup2.jar"),
                 trident.resolve("none.jar"),
-                this.mods.resolve("b.tine")
+                this.mods.resolve("b.addon")
         );
-        assertThat(TineFolders.files(this.config, this.mods)).isEqualTo(expected);
-        assertThat(TineFolders.sources(this.config, this.mods)).isEqualTo(List.of(
-                List.of(trident.resolve("a.tine")),
+        assertThat(AddonFolders.files(this.config, this.mods)).isEqualTo(expected);
+        assertThat(AddonFolders.sources(this.config, this.mods)).isEqualTo(List.of(
+                List.of(trident.resolve("a.addon")),
                 List.of(trident.resolve("c.jar")),
                 List.of(trident.resolve("dup1.jar")),
                 List.of(trident.resolve("dup2.jar")),
                 List.of(trident.resolve("none.jar")),
-                List.of(this.mods.resolve("b.tine")),
+                List.of(this.mods.resolve("b.addon")),
                 List.of(dev)
         ));
     }
@@ -663,17 +663,17 @@ class EarlyMixinConfigsTest {
      * @return the Trident folder in the temporary config folder
      */
     private Path tridentFolder() {
-        return this.config.resolve(TineFolders.DIRECTORY);
+        return this.config.resolve(AddonFolders.DIRECTORY);
     }
 
     /**
-     * Writes the text of a {@code tine.json}.
+     * Writes the text of an {@code addon.json}.
      *
-     * @param id the ID of the Tine
-     * @param mixins the names of the mixin configs of the Tine
+     * @param id the ID of the addon
+     * @param mixins the names of the mixin configs of the addon
      * @return the JSON text
      */
-    private static String tine(String id, String... mixins) {
+    private static String addon(String id, String... mixins) {
         var names = new ArrayList<String>();
         for (var mixin : mixins) {
             names.add("\"" + mixin + "\"");
@@ -755,7 +755,7 @@ class EarlyMixinConfigsTest {
         private final Map<String, String> configs = new LinkedHashMap<>();
 
         /**
-         * Registers the configs of the Tines in the folders, and records what it gives to FML.
+         * Registers the configs of the addons in the folders, and records what it gives to FML.
          *
          * @param config the config folder
          * @param mods the mods folder
@@ -766,7 +766,7 @@ class EarlyMixinConfigsTest {
         }
 
         /**
-         * Registers the configs of the Tines in the folders next to the configs of mods, and records what it gives to
+         * Registers the configs of the addons in the folders next to the configs of mods, and records what it gives to
          * FML.
          *
          * @param config the config folder

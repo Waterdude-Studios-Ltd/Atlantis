@@ -1,7 +1,7 @@
 package de.waterdu.atlantis.ui.editor;
 
 import de.waterdu.atlantis.mod.Mods;
-import de.waterdu.atlantis.testing.TineTesting;
+import de.waterdu.atlantis.testing.AddonTesting;
 import de.waterdu.atlantis.util.text.Tags;
 import de.waterdu.atlantis.util.text.TextUtils;
 import org.junit.jupiter.api.AfterEach;
@@ -23,7 +23,7 @@ class TitlePathTest {
     @BeforeEach
     void bootstrap() {
         Mods.resetForTesting();
-        TineTesting.bootstrap();
+        AddonTesting.bootstrap();
     }
 
     /**
@@ -47,7 +47,7 @@ class TitlePathTest {
         assertThat(TitlePathTest.title(gyms)).isEqualTo("Gyms");
         assertThat(TitlePathTest.title(battle)).isEqualTo("<dark_gray>Gyms > Fire > </dark_gray>Battle");
         assertThat(TitlePathTest.title(fire)).isEqualTo("<dark_gray>Gyms > </dark_gray><red>Fire");
-        assertThat(TextUtils.plain(battle.options(TineTesting.operator()).title())).isEqualTo("Gyms > Fire > Battle");
+        assertThat(TextUtils.plain(battle.options(AddonTesting.operator()).title())).isEqualTo("Gyms > Fire > Battle");
     }
 
     /**

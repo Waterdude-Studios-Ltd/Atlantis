@@ -7,7 +7,7 @@ permission mod sets a node, the default of the node decides.
 ## 1. For server admins
 
 - Grant and deny nodes with your permission mod, for example `/lp user Steve permission set atlantis.command.reload true`.
-- `/atlantis permissions [owner]` lists the known nodes with their defaults and the mods or Tines that use them.
+- `/atlantis permissions [owner]` lists the known nodes with their defaults and the mods or addons that use them.
 - Without a permission mod, the defaults apply:
 
 | Default | Who has the node |
@@ -40,7 +40,7 @@ permission mod sets a node, the default of the node decides.
 | `atlantis.level.manage` | `OWNER` | `/atlantis level` |
 | `atlantis.command.prompt` | `ALL` | `/atlantis prompt`, which answers a chat prompt of a mod |
 
-## 2. For mod and Tine authors
+## 2. For mod and addon authors
 
 ### Checking a node
 
@@ -63,7 +63,7 @@ CommandUtils.requires("example.command", PermissionDefault.ALL);
 
 ### Registering nodes
 
-Apply the Gradle plugin `de.waterdu.atlantis.permissions`. The Tine plugin applies it for you.
+Apply the Gradle plugin `de.waterdu.atlantis.permissions`. The addon plugin applies it for you.
 
 ```kotlin
 plugins {
@@ -79,7 +79,7 @@ plugins {
   Kotlin `const val` count as constants.
 - The build fails if a node is not valid, or if two checks give one node different defaults.
 - A check whose node comes from a parameter of its method is a wrapper and is skipped.
-- `TineCommand.requires(node, default)` is a check method too, and it also declares its node when the command is
+- `AddonCommand.requires(node, default)` is a check method too, and it also declares its node when the command is
   built, so a node that is not a constant needs no `@DynamicPermissions` method.
 - A check whose node is built at runtime is listed at the end of the task. Run with `--info` to see each one.
 
@@ -96,13 +96,13 @@ static List<String> gateNodes() {
 ```
 
 - Atlantis calls it when the server starts, after the configs of the mod are read, and again after
-  `/atlantis reload` or a reload of the Tine.
+  `/atlantis reload` or a reload of the addon.
 - In Kotlin, put the function at the top level or add `@JvmStatic`.
 - Without the Gradle plugin, call `Permissions.declare(node, default)` from an `@Entrypoint` instead.
 
 A node that is neither in the manifest nor declared still works, with the default of the check. It is only missing
 from `/atlantis permissions` and from the tab completion of LuckPerms on NeoForge.
 
-### Tines
+### Addons
 
-The nodes of a Tine come from the manifest in its jar. A reload replaces them, and a teardown removes them.
+The nodes of an addon come from the manifest in its jar. A reload replaces them, and a teardown removes them.

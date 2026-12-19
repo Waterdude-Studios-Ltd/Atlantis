@@ -6,7 +6,7 @@ import de.waterdu.atlantis.AtlantisLogger.Severity;
 import de.waterdu.atlantis.level.runtime.RuntimeDimensionTypes;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.network.Synced;
-import de.waterdu.atlantis.trident.TineOwnership;
+import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.trident.TridentLogger;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import io.netty.buffer.Unpooled;
@@ -37,26 +37,26 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /**
- * The synced values of the Tines: their declarations, the values that the server holds, the {@link FrameKind#SYNC}
+ * The synced values of the addons: their declarations, the values that the server holds, the {@link FrameKind#SYNC}
  * frames that carry changes to the clients, and the values that a client got. {@link Synced} is its public face.
  *
  * <h2>Wire format</h2>
  * Only the server sends {@link FrameKind#SYNC}. The server has no handler for it, so a {@code SYNC} frame from a client
  * is a bad frame. Its body is the number of values (VarInt, at least {@code 1}), then for each value its ID
- * {@code <tine id>:<name>} (string, at most {@link SyncedScan#MAX_ID_LENGTH} characters), the size of the value in
+ * {@code <addon id>:<name>} (string, at most {@link SyncedScan#MAX_ID_LENGTH} characters), the size of the value in
  * bytes (VarInt), and the value, encoded with the {@link RecordCodec} of its type. The size lets a client skip a value
  * that it does not know.
  *
  * <h2>Sends</h2>
  * A set marks the value, for a per-player value with the player, as changed. {@link #tick(MinecraftServer)} runs at the
- * end of each server tick and sends the changes of the tick to each player whose client has the channel and the Tine
+ * end of each server tick and sends the changes of the tick to each player whose client has the channel and the addon
  * of the value, at most one {@code SYNC} message for each player, split only above the clientbound message cap. Each
  * connection keeps the encoded bytes of the last value that it sent for each value (a {@link Session}), and a client
  * that got nothing has the default value. A value whose bytes are the bytes that the client has is not sent, so a value
  * that changed and changed back in one tick sends nothing.
  * <p>
  * A new connection, and a connection after each {@code LOG_IN}, which a reconfiguration fires again, gets the full
- * state: on the first tick where the loader says that its client can get frames, every value of each Tine that is on
+ * state: on the first tick where the loader says that its client can get frames, every value of each addon that is on
  * for it that differs from what the client has. This tick is the login tick for a client that has the channel at the
  * login. A NeoForge client on a Fabric server registers the channel only in the game, so it gets the full state on the
  * first tick after its register comes. Values that the server set before then are not lost, because the full state
@@ -70,20 +70,20 @@ import java.util.function.Supplier;
  *
  * <h2>Clients</h2>
  * A client keeps the values that it got as an attachment of its connection, so they go with the connection.
- * {@link #receiveOnClient} drops, at the debug level, a value that the client does not know or whose Tine is off for
+ * {@link #receiveOnClient} drops, at the debug level, a value that the client does not know or whose addon is off for
  * the connection, and a value that it cannot decode, and applies the others. Then it runs the listeners of the value as
- * the Tine that added them. A throwable of a listener, other than a {@link VirtualMachineError} that is not a
- * {@link StackOverflowError}, is a fault of its Tine: it is logged with the {@link HandlerFaults} of the connection and
- * does not count against anyone.
+ * the addon that added them. A throwable of a listener, other than a {@link VirtualMachineError} that is not a
+ * {@link StackOverflowError}, is a fault of its addon: it is logged with the {@link HandlerFaults} of the connection
+ * and does not count against anyone.
  *
  * <h2>Teardown</h2>
- * {@link #removeTine(String)} removes the values of a Tine with their server state and their listeners, the listeners
- * that the Tine added to the values of other Tines, and the values of the Tine that this client got.
+ * {@link #removeAddon(String)} removes the values of an addon with their server state and their listeners, the
+ * listeners that the addon added to the values of other addons, and the values of the addon that this client got.
  */
 public final class SyncedValues {
 
     /**
-     * The largest encoded value, in bytes. A larger value is not sent, and an error is logged for its Tine.
+     * The largest encoded value, in bytes. A larger value is not sent, and an error is logged for its addon.
      */
     public static final int MAX_VALUE_SIZE = AtlantisFrame.MAX_CLIENTBOUND_MESSAGE_SIZE - 4096;
 
@@ -106,24 +106,24 @@ public final class SyncedValues {
     }
 
     /**
-     * Declares a synced value of the calling Tine.
+     * Declares a synced value of the calling addon.
      *
      * @param synced the value
-     * @throws IllegalArgumentException if another Tine or no Tine makes the call, the name is not valid, the type is
-     *     not supported or the default value is not of the type, the scan of the Tine did not find the declaration, or
-     *     the Tine already declared the name
+     * @throws IllegalArgumentException if another addon or no addon makes the call, the name is not valid, the type is
+     *     not supported or the default value is not of the type, the scan of the addon did not find the declaration, or
+     *     the addon already declared the name
      */
     public static void declare(Synced<?> synced) {
-        var tineId = synced.tineId();
+        var addonId = synced.addonId();
         var name = synced.name();
-        var caller = TineOwnership.callerTine();
-        if (!tineId.equals(caller)) {
-            var who = caller == null ? "No Tine" : "Tine " + caller;
-            throw new IllegalArgumentException(who + " cannot declare the synced value " + name + " of Tine " + tineId + ".");
+        var caller = AddonOwnership.callerAddon();
+        if (!addonId.equals(caller)) {
+            var who = caller == null ? "No addon" : "Addon " + caller;
+            throw new IllegalArgumentException(who + " cannot declare the synced value " + name + " of addon " + addonId + ".");
         }
 
         if (!ResourceLocation.isValidPath(name) || synced.id().length() > SyncedScan.MAX_ID_LENGTH) {
-            throw new IllegalArgumentException("The name \"" + name + "\" of a synced value of Tine " + tineId + " is not a valid resource location path, "
+            throw new IllegalArgumentException("The name \"" + name + "\" of a synced value of addon " + addonId + " is not a valid resource location path, "
                     + "or the ID " + synced.id() + " is longer than " + SyncedScan.MAX_ID_LENGTH + " characters.");
         }
 
@@ -135,7 +135,7 @@ public final class SyncedValues {
         SyncedValues.requireScanned(synced);
         synchronized (LOCK) {
             if (VALUES.containsKey(synced.id())) {
-                throw new IllegalArgumentException("Tine " + tineId + " already declared the synced value " + name + ".");
+                throw new IllegalArgumentException("Addon " + addonId + " already declared the synced value " + name + ".");
             }
 
             var value = new Value(synced, codec);
@@ -255,18 +255,18 @@ public final class SyncedValues {
     }
 
     /**
-     * Adds a client listener to a value, owned by the calling Tine. A listener for a value whose Tine was torn down is
-     * not kept.
+     * Adds a client listener to a value, owned by the calling addon. A listener for a value whose addon was torn down
+     * is not kept.
      *
      * @param synced the value
      * @param listener gets each new value
      */
     public static void onChange(Synced<?> synced, Consumer<Object> listener) {
-        var owner = TineOwnership.callerTine();
+        var owner = AddonOwnership.callerAddon();
         synchronized (LOCK) {
             var value = SyncedValues.live(synced);
             if (value == null) {
-                AtlantisLogger.debug("Did not add a listener to the {}, whose Tine was torn down", synced);
+                AtlantisLogger.debug("Did not add a listener to the {}, whose addon was torn down", synced);
                 return;
             }
 
@@ -315,7 +315,7 @@ public final class SyncedValues {
      *
      * @param connection the frame state of the connection
      * @param frame the frame
-     * @param enabled tells if the messages and synced values of a Tine are on for the connection
+     * @param enabled tells if the messages and synced values of an addon are on for the connection
      * @throws BadFrameException if the frame cannot be read
      */
     public static void receiveOnClient(ConnectionFrames connection, FrameReader.Frame frame, Predicate<String> enabled) {
@@ -428,50 +428,50 @@ public final class SyncedValues {
     }
 
     /**
-     * Removes the values of a Tine with their server state and listeners, the listeners that the Tine added to other
-     * values, and the values of the Tine that this client got. Atlantis calls it at the teardown of the Tine.
+     * Removes the values of an addon with their server state and listeners, the listeners that the addon added to other
+     * values, and the values of the addon that this client got. Atlantis calls it at the teardown of the addon.
      *
-     * @param tineId the ID of the Tine
+     * @param addonId the ID of the addon
      * @return the number of removed values and listeners
      */
-    public static int removeTine(String tineId) {
+    public static int removeAddon(String addonId) {
         int removed;
         synchronized (LOCK) {
-            removed = SyncedValues.countOwnedBy(tineId);
-            VALUES.values().removeIf(value -> value.tineId().equals(tineId));
-            GLOBAL_CHANGES.removeIf(value -> value.tineId().equals(tineId));
+            removed = SyncedValues.countOwnedBy(addonId);
+            VALUES.values().removeIf(value -> value.addonId().equals(addonId));
+            GLOBAL_CHANGES.removeIf(value -> value.addonId().equals(addonId));
             for (var state : PLAYERS.values()) {
-                state.values.keySet().removeIf(value -> value.tineId().equals(tineId));
-                state.changes.removeIf(value -> value.tineId().equals(tineId));
+                state.values.keySet().removeIf(value -> value.addonId().equals(addonId));
+                state.changes.removeIf(value -> value.addonId().equals(addonId));
             }
 
             for (var value : VALUES.values()) {
-                value.listeners.removeIf(listener -> tineId.equals(listener.owner()));
+                value.listeners.removeIf(listener -> addonId.equals(listener.owner()));
             }
         }
 
         var values = SyncedValues.clientValues();
         if (values != null) {
-            values.values.keySet().removeIf(id -> SyncedValues.namespace(id).equals(tineId));
+            values.values.keySet().removeIf(id -> SyncedValues.namespace(id).equals(addonId));
         }
 
         return removed;
     }
 
     /**
-     * @param tineId the ID of a Tine
-     * @return the number of values that the Tine declared, plus the number of listeners that it added to any value
+     * @param addonId the ID of an addon
+     * @return the number of values that the addon declared, plus the number of listeners that it added to any value
      */
-    public static int countOwnedBy(String tineId) {
+    public static int countOwnedBy(String addonId) {
         synchronized (LOCK) {
             var count = 0;
             for (var value : VALUES.values()) {
-                if (value.tineId().equals(tineId)) {
+                if (value.addonId().equals(addonId)) {
                     count++;
                 }
 
                 for (var listener : value.listeners) {
-                    if (tineId.equals(listener.owner())) {
+                    if (addonId.equals(listener.owner())) {
                         count++;
                     }
                 }
@@ -562,7 +562,7 @@ public final class SyncedValues {
         var entries = new ArrayList<Entry>();
         for (var change : changes.entrySet()) {
             var value = change.getKey();
-            if (!viewer.isEnabled(value.tineId())) {
+            if (!viewer.isEnabled(value.addonId())) {
                 continue;
             }
 
@@ -639,7 +639,7 @@ public final class SyncedValues {
     }
 
     /**
-     * Encodes a value. An error is logged for the Tine of the value.
+     * Encodes a value. An error is logged for the addon of the value.
      *
      * @param value the declaration
      * @param object the value
@@ -655,10 +655,10 @@ public final class SyncedValues {
             return bytes;
         } catch (IndexOutOfBoundsException e) {
             var message = "Cannot send the synced value " + value.id() + ": it is larger than " + MAX_VALUE_SIZE + " bytes";
-            TridentLogger.logFor(value.tineId(), Severity.ERROR, message, e);
+            TridentLogger.logFor(value.addonId(), Severity.ERROR, message, e);
             return null;
         } catch (RuntimeException e) {
-            TridentLogger.logFor(value.tineId(), Severity.ERROR, "Cannot send the synced value " + value.id() + ": " + e.getMessage(), e);
+            TridentLogger.logFor(value.addonId(), Severity.ERROR, "Cannot send the synced value " + value.id() + ": " + e.getMessage(), e);
             return null;
         } finally {
             buffer.release();
@@ -673,7 +673,7 @@ public final class SyncedValues {
      * @param id the ID of the value
      * @param bytes the encoded value
      * @param access the registries of the connection
-     * @param enabled tells if the messages and synced values of a Tine are on for the connection
+     * @param enabled tells if the messages and synced values of an addon are on for the connection
      */
     private static void apply(ConnectionFrames connection, ClientValues values, String id, byte[] bytes, RegistryAccess access, Predicate<String> enabled) {
         Value value;
@@ -681,8 +681,8 @@ public final class SyncedValues {
             value = VALUES.get(id);
         }
 
-        if (value == null || !enabled.test(value.tineId())) {
-            AtlantisLogger.debug("Dropped the synced value {} from the server: this client does not have it, or its Tine is off for the connection", id);
+        if (value == null || !enabled.test(value.addonId())) {
+            AtlantisLogger.debug("Dropped the synced value {} from the server: this client does not have it, or its addon is off for the connection", id);
             return;
         }
 
@@ -705,7 +705,7 @@ public final class SyncedValues {
     }
 
     /**
-     * Runs a listener as its Tine. A throwable of the listener is logged as a fault of the Tine.
+     * Runs a listener as its addon. A throwable of the listener is logged as a fault of the addon.
      *
      * @param connection the frame state of the connection
      * @param value the value
@@ -718,11 +718,11 @@ public final class SyncedValues {
             if (owner == null) {
                 listener.consumer().accept(object);
             } else {
-                TineOwnership.runAs(owner, () -> listener.consumer().accept(object));
+                AddonOwnership.runAs(owner, () -> listener.consumer().accept(object));
             }
         } catch (Throwable e) {
             Frames.rethrowIfFatal(e);
-            MessageRegistry.handlerFailed(connection, owner == null ? value.tineId() : owner, "A listener of the synced value " + value.id() + " failed", e);
+            MessageRegistry.handlerFailed(connection, owner == null ? value.addonId() : owner, "A listener of the synced value " + value.id() + " failed", e);
         }
     }
 
@@ -764,13 +764,13 @@ public final class SyncedValues {
     }
 
     /**
-     * Checks that the scan of the Tine of a value found its declaration with the same kind and type.
+     * Checks that the scan of the addon of a value found its declaration with the same kind and type.
      *
      * @param synced the value
-     * @throws IllegalArgumentException if the scan of a loaded Tine did not find the declaration
+     * @throws IllegalArgumentException if the scan of a loaded addon did not find the declaration
      */
     private static void requireScanned(Synced<?> synced) {
-        var declared = TineSchemas.syncedValues(synced.tineId());
+        var declared = AddonSchemas.syncedValues(synced.addonId());
         if (declared == null) {
             return;
         }
@@ -782,8 +782,8 @@ public final class SyncedValues {
         }
 
         var kind = synced.isPerPlayer() ? "perPlayer" : "global";
-        throw new IllegalArgumentException("The " + synced + " of type " + type + " is not in the schema of Tine " + synced.tineId()
-                + ". Declare it in the code of the Tine with a constant name and a class literal, such as Synced." + kind + "(\"" + synced.tineId()
+        throw new IllegalArgumentException("The " + synced + " of type " + type + " is not in the schema of addon " + synced.addonId()
+                + ". Declare it in the code of the addon with a constant name and a class literal, such as Synced." + kind + "(\"" + synced.addonId()
                 + "\", \"" + synced.name() + "\", " + synced.type().getSimpleName() + ".class, ...).");
     }
 
@@ -801,7 +801,7 @@ public final class SyncedValues {
     }
 
     /**
-     * Gives the declaration of a value, if its Tine was not torn down since. Call it while holding {@link #LOCK}.
+     * Gives the declaration of a value, if its addon was not torn down since. Call it while holding {@link #LOCK}.
      *
      * @param synced the value
      * @return the declaration, or {@code null} if the value is no longer declared
@@ -865,7 +865,7 @@ public final class SyncedValues {
 
     /**
      * @param id the ID of a value
-     * @return the ID of its Tine
+     * @return the ID of its addon
      */
     private static String namespace(String id) {
         var colon = id.indexOf(':');
@@ -897,10 +897,10 @@ public final class SyncedValues {
         boolean canSend();
 
         /**
-         * @param tineId the ID of a Tine
-         * @return {@code true} if the messages and synced values of the Tine are on for the client
+         * @param addonId the ID of an addon
+         * @return {@code true} if the messages and synced values of the addon are on for the client
          */
-        boolean isEnabled(String tineId);
+        boolean isEnabled(String addonId);
 
         /**
          * @return the registries that the frames of the connection use
@@ -922,7 +922,7 @@ public final class SyncedValues {
     }
 
     /**
-     * A player in the game, as a flush sees it. It asks the handshake once for the Tines that are on for the player.
+     * A player in the game, as a flush sees it. It asks the handshake once for the addons that are on for the player.
      */
     private static final class PlayerViewer implements Viewer {
 
@@ -956,18 +956,18 @@ public final class SyncedValues {
         }
 
         /**
-         * @param tineId the ID of a Tine
-         * @return {@code true} if the client has the Tine with the schema hash of this server
+         * @param addonId the ID of an addon
+         * @return {@code true} if the client has the addon with the schema hash of this server
          */
         @Override
-        public boolean isEnabled(String tineId) {
-            var tines = this.enabled;
-            if (tines == null) {
-                tines = Handshake.enabledTines(this.player.getUUID());
-                this.enabled = tines;
+        public boolean isEnabled(String addonId) {
+            var addons = this.enabled;
+            if (addons == null) {
+                addons = Handshake.enabledAddons(this.player.getUUID());
+                this.enabled = addons;
             }
 
-            return tines.contains(tineId);
+            return addons.contains(addonId);
         }
 
         /**
@@ -1028,17 +1028,17 @@ public final class SyncedValues {
         }
 
         /**
-         * @return the ID of the Tine of the value
+         * @return the ID of the addon of the value
          */
-        String tineId() {
-            return this.synced.tineId();
+        String addonId() {
+            return this.synced.addonId();
         }
     }
 
     /**
      * A client listener of a value.
      *
-     * @param owner the Tine that added it, or {@code null} if no Tine did
+     * @param owner the addon that added it, or {@code null} if no addon did
      * @param consumer gets each new value
      */
     private record Listener(@Nullable String owner, Consumer<Object> consumer) {

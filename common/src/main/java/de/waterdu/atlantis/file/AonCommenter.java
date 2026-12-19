@@ -4,7 +4,7 @@ import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.Lists;
 import com.google.common.collect.Sets;
 import de.waterdu.atlantis.file.datatypes.Configuration;
-import de.waterdu.atlantis.trident.TineContext;
+import de.waterdu.atlantis.trident.AddonContext;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.text.TextUtils;
 import org.jspecify.annotations.Nullable;
@@ -66,14 +66,14 @@ public final class AonCommenter {
             var root = type.getAnnotation(AonComment.class);
             if (root == null) {
                 if (AonCommenter.NOT_COMMENTED.add(type)) {
-                    TineContext.recordForOwnerOf(type, () -> AonCommenter.NOT_COMMENTED.remove(type));
+                    AddonContext.recordForOwnerOf(type, () -> AonCommenter.NOT_COMMENTED.remove(type));
                 }
                 return json;
             }
 
             info = new Info(root, type);
             if (AonCommenter.INFO_MAP.put(type, info) == null) {
-                TineContext.recordForOwnerOf(type, () -> AonCommenter.INFO_MAP.remove(type));
+                AddonContext.recordForOwnerOf(type, () -> AonCommenter.INFO_MAP.remove(type));
             }
         }
 

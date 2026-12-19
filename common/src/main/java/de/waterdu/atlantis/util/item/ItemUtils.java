@@ -57,7 +57,7 @@ public final class ItemUtils {
 
     /**
      * Gets the item registry. It is a built-in registry, so the server has the same registry, and it works without a
-     * server, for example in the unit tests of a Tine.
+     * server, for example in the unit tests of an addon.
      *
      * @return the item registry
      */

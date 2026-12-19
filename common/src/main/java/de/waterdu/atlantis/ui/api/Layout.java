@@ -11,7 +11,7 @@ import com.google.gson.JsonSerializationContext;
 import com.google.gson.JsonSerializer;
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.file.typeadapters.NumberListTypeAdapter;
-import de.waterdu.atlantis.trident.TineContext;
+import de.waterdu.atlantis.trident.AddonContext;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.item.ConfigurableItemStack;
 import de.waterdu.atlantis.util.java.JsonUtils;
@@ -64,7 +64,7 @@ public class Layout<P extends Page> {
     /**
      * Adds an action to each layout that gets its actions after this call. A default action replaces the default
      * action with the same key, such as a built-in one. An action that a layout gets with {@link #withActions}
-     * replaces the default action with its key. If a Tine adds the action, its teardown removes it again and puts the
+     * replaces the default action with its key. If an addon adds the action, its teardown removes it again and puts the
      * replaced default action back.
      *
      * @param key the key of the action
@@ -74,7 +74,7 @@ public class Layout<P extends Page> {
     public static void addDefaultAction(ActionKey key, boolean sync, BiConsumer<Page, Click> action) {
         var added = new Action<Page>(key, sync, action);
         var previous = DEFAULT_ACTIONS.put(key, added);
-        TineContext.recordForCaller(() -> {
+        AddonContext.recordForCaller(() -> {
             if (DEFAULT_ACTIONS.remove(key, added) && previous != null) {
                 DEFAULT_ACTIONS.putIfAbsent(key, previous);
             }

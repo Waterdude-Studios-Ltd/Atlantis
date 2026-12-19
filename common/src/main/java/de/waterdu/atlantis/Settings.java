@@ -81,25 +81,25 @@ public class Settings implements Configuration {
     @AonComment({"Whether Atlantis should send a public broadcast when Water joins.", "Default: true"})
     private boolean atlantisPublicMessage = true;
 
-    @AonComment({"Whether Atlantis checks Fabric mods, Tines and mods in 'updateUrls' for updates.", "NeoForge mods that declare an update URL follow 'versionCheck' in 'fml.toml' instead.", "Default: true"})
+    @AonComment({"Whether Atlantis checks Fabric mods, addons and mods in 'updateUrls' for updates.", "NeoForge mods that declare an update URL follow 'versionCheck' in 'fml.toml' instead.", "Default: true"})
     private boolean versionCheck = true;
 
     @AonComment({"URLs of update files in NeoForge's format by mod ID, used to check mods for updates.", "These replace the URL that a mod declares. Use them to check a Fabric mod against its NeoForge update file."})
     private Map<String, String> updateUrls = new HashMap<>();
 
-    @AonComment({"Whether Trident may hotswap, reload, load and unload Tines at runtime.", "Reinitializing a reloadable Tine is always allowed.", "The system property 'atlantis.trident.hotswap.enabled' overrides this.", "Default: false"})
+    @AonComment({"Whether Trident may hotswap, reload, load and unload addons at runtime.", "Reinitializing a reloadable addon is always allowed.", "The system property 'atlantis.trident.hotswap.enabled' overrides this.", "Default: false"})
     private boolean tridentHotswapEnabled = false;
 
     @AonComment({"Whether Trident attaches the Atlantis agent with a helper process when it was not given with '-javaagent'.", "The system property 'atlantis.trident.hotswap.attach' overrides this.", "Default: false"})
     private boolean tridentHotswapAttach = false;
 
-    @AonComment({"Whether Trident watches the Tine folders (config/atlantis/trident and mods) and the dev Tine for changes.", "Options: AUTO, ON, OFF. AUTO watches only when a dev Tine is set with 'atlantis.trident.dev'.", "The system property 'atlantis.trident.watch' overrides this.", "Default: AUTO"})
+    @AonComment({"Whether Trident watches the addon folders (config/atlantis/trident and mods) and the dev addon for changes.", "Options: AUTO, ON, OFF. AUTO watches only when a dev addon is set with 'atlantis.trident.dev'.", "The system property 'atlantis.trident.watch' overrides this.", "Default: AUTO"})
     private TridentWatch tridentWatch = TridentWatch.AUTO;
 
-    @AonComment({"What Trident does when the watcher sees a changed Tine.", "Options: HOTSWAP, RELOAD, NOTIFY.", "The system property 'atlantis.trident.watch.action' overrides this.", "Default: HOTSWAP"})
+    @AonComment({"What Trident does when the watcher sees a changed addon.", "Options: HOTSWAP, RELOAD, NOTIFY.", "The system property 'atlantis.trident.watch.action' overrides this.", "Default: HOTSWAP"})
     private TridentWatchAction tridentWatchAction = TridentWatchAction.HOTSWAP;
 
-    @AonComment({"Whether a reinitialize or reload replays the login event of each online player to the Tine.", "A Tine can turn this off with 'reloadReplaysLogins' in its tine.json.", "The system property 'atlantis.trident.reload.replayLogins' overrides this.", "Default: true"})
+    @AonComment({"Whether a reinitialize or reload replays the login event of each online player to the addon.", "An addon can turn this off with 'reloadReplaysLogins' in its addon.json.", "The system property 'atlantis.trident.reload.replayLogins' overrides this.", "Default: true"})
     private boolean tridentReloadReplayLogins = true;
 
     @AonComment({"Whether to remove extra data after a schematic is prepared for placement.", "Default: true"})
@@ -132,7 +132,7 @@ public class Settings implements Configuration {
     @AonComment({"Whether Atlantis will create an example Atlantis level.", "Default: false"})
     private boolean createDefaultAtlantisLevel = false;
 
-    @AonComment({"Whether mods, Tines and admins can create levels while the server runs.", "Default: true"})
+    @AonComment({"Whether mods, addons and admins can create levels while the server runs.", "Default: true"})
     private boolean runtimeLevelsEnabled = true;
 
     @AonComment({"The maximum number of runtime levels that can exist at the same time.", "Default: 32"})
@@ -595,7 +595,7 @@ public class Settings implements Configuration {
     }
 
     /**
-     * Sets if Atlantis checks Fabric mods, Tines and the mods in {@link #getUpdateUrls()} for updates.
+     * Sets if Atlantis checks Fabric mods, addons and the mods in {@link #getUpdateUrls()} for updates.
      *
      * @param versionCheck {@code true} to check for updates
      */
@@ -604,7 +604,7 @@ public class Settings implements Configuration {
     }
 
     /**
-     * @return {@code true} if Atlantis checks Fabric mods, Tines and the mods in {@link #getUpdateUrls()} for updates
+     * @return {@code true} if Atlantis checks Fabric mods, addons and the mods in {@link #getUpdateUrls()} for updates
      */
     public boolean isVersionCheck() {
         return this.versionCheck;
@@ -627,7 +627,7 @@ public class Settings implements Configuration {
     }
 
     /**
-     * Sets if Trident may hotswap, reload, load and unload Tines at runtime.
+     * Sets if Trident may hotswap, reload, load and unload addons at runtime.
      *
      * @param tridentHotswapEnabled {@code true} to allow the runtime changes
      */
@@ -636,7 +636,7 @@ public class Settings implements Configuration {
     }
 
     /**
-     * @return {@code true} if Trident may hotswap, reload, load and unload Tines at runtime. The system property
+     * @return {@code true} if Trident may hotswap, reload, load and unload addons at runtime. The system property
      *     {@code atlantis.trident.hotswap.enabled} overrides the setting.
      */
     public boolean isTridentHotswapEnabled() {
@@ -661,7 +661,7 @@ public class Settings implements Configuration {
     }
 
     /**
-     * Sets when Trident watches the Tine directory and the dev Tine for changes.
+     * Sets when Trident watches the addon directory and the dev addon for changes.
      *
      * @param tridentWatch when to watch
      */
@@ -670,14 +670,14 @@ public class Settings implements Configuration {
     }
 
     /**
-     * @return when Trident watches the Tine directory and the dev Tine for changes, as set in the file
+     * @return when Trident watches the addon directory and the dev addon for changes, as set in the file
      */
     public TridentWatch getTridentWatch() {
         return this.tridentWatch == null ? TridentWatch.AUTO : this.tridentWatch;
     }
 
     /**
-     * @return {@code true} if Trident watches the Tine directory and the dev Tine for changes. The system property
+     * @return {@code true} if Trident watches the addon directory and the dev addon for changes. The system property
      *     {@code atlantis.trident.watch} overrides the setting. {@link TridentWatch#AUTO} watches only when the
      *     {@code atlantis.trident.dev} system property is set.
      */
@@ -693,7 +693,7 @@ public class Settings implements Configuration {
     }
 
     /**
-     * Sets what Trident does when the watcher sees a changed Tine.
+     * Sets what Trident does when the watcher sees a changed addon.
      *
      * @param tridentWatchAction the action
      */
@@ -702,7 +702,7 @@ public class Settings implements Configuration {
     }
 
     /**
-     * @return what Trident does when the watcher sees a changed Tine. The system property
+     * @return what Trident does when the watcher sees a changed addon. The system property
      *     {@code atlantis.trident.watch.action} overrides the setting. A value that is not an action is ignored.
      */
     public TridentWatchAction getTridentWatchAction() {
@@ -722,7 +722,7 @@ public class Settings implements Configuration {
     }
 
     /**
-     * Sets if a reinitialize or reload replays the login event of each online player to the Tine.
+     * Sets if a reinitialize or reload replays the login event of each online player to the addon.
      *
      * @param tridentReloadReplayLogins {@code true} to replay the login events
      */
@@ -731,7 +731,7 @@ public class Settings implements Configuration {
     }
 
     /**
-     * @return {@code true} if a reinitialize or reload replays the login event of each online player to the Tine. The
+     * @return {@code true} if a reinitialize or reload replays the login event of each online player to the addon. The
      *     system property {@code atlantis.trident.reload.replayLogins} overrides the setting.
      */
     public boolean isTridentReloadReplayLogins() {
@@ -1267,7 +1267,7 @@ public class Settings implements Configuration {
     }
 
     /**
-     * Decides when Trident watches the Tine directory and the dev Tine for changes.
+     * Decides when Trident watches the addon directory and the dev addon for changes.
      */
     public enum TridentWatch {
 
@@ -1278,7 +1278,7 @@ public class Settings implements Configuration {
     }
 
     /**
-     * Decides what Trident does when the watcher sees a changed Tine.
+     * Decides what Trident does when the watcher sees a changed addon.
      */
     public enum TridentWatchAction {
 

@@ -21,7 +21,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * A Pokémon mod for the unit tests of a Tine, from {@link TineTesting#pokemon()}. {@code Mods.pokemon()} gives it.
+ * A Pokémon mod for the unit tests of an addon, from {@link AddonTesting#pokemon()}. {@code Mods.pokemon()} gives it.
  * It supports the features that the test gives, and gives the names of trainer AIs, boss tiers and battle gimmicks that
  * the test gives. These are the values that editor pages show. For the pages that show a team it has:
  *
@@ -38,8 +38,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * them.
  *
  * <pre>{@code
- * TineTesting.pokemon().supports(PokemonFeature.BATTLE_AI).trainerAIs("one", "two");
- * TineTesting.pokemon().party(challenger, pikachu, eevee).pc(challenger, snorlax);
+ * AddonTesting.pokemon().supports(PokemonFeature.BATTLE_AI).trainerAIs("one", "two");
+ * AddonTesting.pokemon().party(challenger, pikachu, eevee).pc(challenger, snorlax);
  * }</pre>
  */
 public final class TestPokemon {
@@ -115,7 +115,7 @@ public final class TestPokemon {
     /**
      * Sets the party of a player: it empties the party, then puts the Pokémon in the first slots, in order.
      *
-     * @param player the player, such as a player of {@link TineTesting#player(String...)}
+     * @param player the player, such as a player of {@link AddonTesting#player(String...)}
      * @param pokemon the Pokémon, at most {@link UParty#SIZE}
      * @return this mod
      * @throws IllegalArgumentException if there are more Pokémon than slots
@@ -129,7 +129,7 @@ public final class TestPokemon {
      * Sets the PC of a player: it empties the PC, then puts the Pokémon in the first slots of the first box, and on in
      * the next boxes, in order. The PC has 30 boxes of 30 slots.
      *
-     * @param player the player, such as a player of {@link TineTesting#player(String...)}
+     * @param player the player, such as a player of {@link AddonTesting#player(String...)}
      * @param pokemon the Pokémon
      * @return this mod
      * @throws IllegalArgumentException if there are more Pokémon than slots

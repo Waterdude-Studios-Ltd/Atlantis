@@ -13,7 +13,7 @@ import java.util.Set;
  * Gives one text of a lang file. The text comes from {@link LangRegistry}, or from the default of the entry if the
  * registry has no text at the path of the entry. The generated lang class of a mod holds one entry for each text.
  * <p>
- * An entry holds only strings and messages, so that an entry of an unloaded Tine keeps no class alive.
+ * An entry holds only strings and messages, so that an entry of an unloaded addon keeps no class alive.
  */
 public final class LangEntry {
 
@@ -26,7 +26,7 @@ public final class LangEntry {
     /**
      * Creates an entry.
      *
-     * @param mod the mod or Tine ID that owns the text
+     * @param mod the mod or addon ID that owns the text
      * @param path the path of the text
      * @param defaultMessage the text to give when the registry has none
      * @param defaultPrefixes the prefixes to give when the registry has none
@@ -42,7 +42,7 @@ public final class LangEntry {
     /**
      * Creates an entry.
      *
-     * @param mod the mod or Tine ID that owns the text
+     * @param mod the mod or addon ID that owns the text
      * @param path the path of the text, such as {@code gym.doesnt_exist}
      * @param defaultMessage the text to give when the registry has none. The entry never changes it.
      * @param defaultPrefixes the prefixes to give when the registry has none. The entry never changes them.
@@ -142,7 +142,7 @@ public final class LangEntry {
     /**
      * Gets the owner of the text.
      *
-     * @return the mod or Tine ID
+     * @return the mod or addon ID
      */
     public String mod() {
         return this.mod;

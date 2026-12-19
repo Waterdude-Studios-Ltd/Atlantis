@@ -2,7 +2,7 @@ package de.waterdu.atlantis;
 
 import de.waterdu.atlantis.lang.LangEntry;
 import de.waterdu.atlantis.lang.LangFile;
-import de.waterdu.atlantis.testing.TineTesting;
+import de.waterdu.atlantis.testing.AddonTesting;
 import de.waterdu.atlantis.util.text.Placeholder;
 import org.junit.jupiter.api.Test;
 
@@ -93,7 +93,7 @@ class StringsTest {
         });
 
         assertThat(found).isEmpty();
-        assertThat(TineTesting.legacyCodes(Settings.class)).isEmpty();
+        assertThat(AddonTesting.legacyCodes(Settings.class)).isEmpty();
     }
 
     /**
@@ -172,7 +172,7 @@ class StringsTest {
     }
 
     /**
-     * Finds the legacy codes in a text, from left to right, by the rule of {@link TineTesting#legacyCodes(Class)}.
+     * Finds the legacy codes in a text, from left to right, by the rule of {@link AddonTesting#legacyCodes(Class)}.
      *
      * @param text the text
      * @return each code as it is written, such as {@code &c} or {@code &#ff0000}

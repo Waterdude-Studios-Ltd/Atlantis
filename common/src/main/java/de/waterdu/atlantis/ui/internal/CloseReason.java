@@ -16,7 +16,7 @@ public enum CloseReason {
      */
     REPLACED,
     /**
-     * Atlantis closes the menu, for example for {@link de.waterdu.atlantis.ui.api.AtlantisUI#close}, a Tine teardown
+     * Atlantis closes the menu, for example for {@link de.waterdu.atlantis.ui.api.AtlantisUI#close}, an addon teardown
      * or a disconnect. The page cannot refuse, and {@code afterClose} runs once.
      */
     FORCED

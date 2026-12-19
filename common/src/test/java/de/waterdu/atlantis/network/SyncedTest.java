@@ -9,9 +9,9 @@ import de.waterdu.atlantis.network.internal.SyncedValues;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.LogCapture;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
-import de.waterdu.atlantis.test.TineClasses;
-import de.waterdu.atlantis.trident.TineOwnership;
-import de.waterdu.atlantis.trident.TineRegistries;
+import de.waterdu.atlantis.test.AddonClasses;
+import de.waterdu.atlantis.trident.AddonOwnership;
+import de.waterdu.atlantis.trident.AddonRegistries;
 import de.waterdu.atlantis.trident.Trident;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -55,20 +55,20 @@ class SyncedTest {
     private ServerPlayer player;
 
     /**
-     * Loads the Tines {@value #POINTS} and {@value #OTHER} with the classes that declare their synced values, and makes
-     * a viewer whose client side is the client of this game.
+     * Loads the addons {@value #POINTS} and {@value #OTHER} with the classes that declare their synced values, and
+     * makes a viewer whose client side is the client of this game.
      */
     @BeforeEach
     void load() {
-        SyncedTest.load(POINTS, PointsTine.class, Score.class);
-        SyncedTest.load(OTHER, OtherTine.class);
+        SyncedTest.load(POINTS, PointsAddon.class, Score.class);
+        SyncedTest.load(OTHER, OtherAddon.class);
         this.viewer = new TestViewer();
         this.player = this.viewer.player();
         SyncedValues.installClient(() -> this.viewer.client);
     }
 
     /**
-     * Removes the Tines and the synced values that the test made.
+     * Removes the addons and the synced values that the test made.
      */
     @AfterEach
     void unload() {
@@ -81,7 +81,7 @@ class SyncedTest {
      */
     @Test
     void setTwiceInOneTickSendsOnce() {
-        var points = TineOwnership.runAs(POINTS, PointsTine::points);
+        var points = AddonOwnership.runAs(POINTS, PointsAddon::points);
         this.listen(points);
         SyncedValues.flush(List.of(this.viewer));
 
@@ -103,7 +103,7 @@ class SyncedTest {
      */
     @Test
     void unchangedValueSendsNothing() {
-        var points = TineOwnership.runAs(POINTS, PointsTine::points);
+        var points = AddonOwnership.runAs(POINTS, PointsAddon::points);
         points.set(this.player, 5);
         SyncedValues.flush(List.of(this.viewer));
 
@@ -128,9 +128,9 @@ class SyncedTest {
      */
     @Test
     void joinGetsTheFullState() {
-        var points = TineOwnership.runAs(POINTS, PointsTine::points);
-        var motd = TineOwnership.runAs(POINTS, PointsTine::motd);
-        var score = TineOwnership.runAs(POINTS, PointsTine::score);
+        var points = AddonOwnership.runAs(POINTS, PointsAddon::points);
+        var motd = AddonOwnership.runAs(POINTS, PointsAddon::motd);
+        var score = AddonOwnership.runAs(POINTS, PointsAddon::score);
         points.set(this.player, 7);
         motd.set("Welcome");
         this.viewer.canSend = false;
@@ -157,12 +157,12 @@ class SyncedTest {
     }
 
     /**
-     * Checks that a global value goes to each player whose client has the Tine, encoded with the registries of the
+     * Checks that a global value goes to each player whose client has the addon, encoded with the registries of the
      * viewer.
      */
     @Test
     void globalGoesToEveryEnabledPlayer() {
-        var motd = TineOwnership.runAs(POINTS, PointsTine::motd);
+        var motd = AddonOwnership.runAs(POINTS, PointsAddon::motd);
         var second = new TestViewer();
         SyncedValues.flush(List.of(this.viewer, second));
 
@@ -179,12 +179,12 @@ class SyncedTest {
     }
 
     /**
-     * Checks that a value goes only to the players whose client has its Tine with the same schema.
+     * Checks that a value goes only to the players whose client has its addon with the same schema.
      */
     @Test
     void onlyEnabledPlayersGetIt() {
-        var motd = TineOwnership.runAs(POINTS, PointsTine::motd);
-        var level = TineOwnership.runAs(OTHER, OtherTine::level);
+        var motd = AddonOwnership.runAs(POINTS, PointsAddon::motd);
+        var level = AddonOwnership.runAs(OTHER, OtherAddon::level);
         var other = new TestViewer();
         other.enabled = Set.of(OTHER);
         SyncedValues.flush(List.of(this.viewer, other));
@@ -213,7 +213,7 @@ class SyncedTest {
      */
     @Test
     void logoutDropsQueuedChanges() {
-        var points = TineOwnership.runAs(POINTS, PointsTine::points);
+        var points = AddonOwnership.runAs(POINTS, PointsAddon::points);
         SyncedValues.flush(List.of(this.viewer));
         points.set(this.player, 4);
         SyncedValues.logout(this.player.getUUID(), true);
@@ -234,8 +234,8 @@ class SyncedTest {
      */
     @Test
     void reconfigurationKeepsWhatTheClientHas() {
-        var points = TineOwnership.runAs(POINTS, PointsTine::points);
-        var motd = TineOwnership.runAs(POINTS, PointsTine::motd);
+        var points = AddonOwnership.runAs(POINTS, PointsAddon::points);
+        var motd = AddonOwnership.runAs(POINTS, PointsAddon::motd);
         SyncedValues.login(this.viewer.server, this.viewer.uuid());
         points.set(this.player, 4);
         motd.set("Same");
@@ -260,25 +260,25 @@ class SyncedTest {
     }
 
     /**
-     * Checks that the teardown of a Tine removes its values and their listeners, and the listeners that it added to
-     * the values of another Tine, that a value of the old code then does nothing, that its name can be declared again,
+     * Checks that the teardown of an addon removes its values and their listeners, and the listeners that it added to
+     * the values of another addon, that a value of the old code then does nothing, that its name can be declared again,
      * and that the client drops a frame for a value that it no longer knows.
      */
     @Test
     void teardownRemovesValues() {
-        var points = TineOwnership.runAs(POINTS, PointsTine::points);
-        var level = TineOwnership.runAs(OTHER, OtherTine::level);
+        var points = AddonOwnership.runAs(POINTS, PointsAddon::points);
+        var level = AddonOwnership.runAs(OTHER, OtherAddon::level);
         this.listen(points);
-        TineOwnership.runAs(POINTS, () -> level.onChange(value -> this.calls.add("level " + value)));
+        AddonOwnership.runAs(POINTS, () -> level.onChange(value -> this.calls.add("level " + value)));
         SyncedValues.flush(List.of(this.viewer));
 
-        assertThat(TineRegistries.ownedRegistrations(POINTS)).containsEntry(TineRegistries.SYNCED, 3);
+        assertThat(AddonRegistries.ownedRegistrations(POINTS)).containsEntry(AddonRegistries.SYNCED, 3);
 
-        var removed = TineRegistries.teardownRegistries(POINTS);
+        var removed = AddonRegistries.teardownRegistries(POINTS);
 
-        assertThat(removed).containsEntry(TineRegistries.SYNCED, 3);
-        assertThat(TineRegistries.ownedRegistrations(POINTS)).containsEntry(TineRegistries.SYNCED, 0);
-        assertThat(TineRegistries.ownedRegistrations(OTHER)).containsEntry(TineRegistries.SYNCED, 1);
+        assertThat(removed).containsEntry(AddonRegistries.SYNCED, 3);
+        assertThat(AddonRegistries.ownedRegistrations(POINTS)).containsEntry(AddonRegistries.SYNCED, 0);
+        assertThat(AddonRegistries.ownedRegistrations(OTHER)).containsEntry(AddonRegistries.SYNCED, 1);
 
         points.set(this.player, 9);
         level.set(2);
@@ -291,45 +291,45 @@ class SyncedTest {
         this.viewer.client(SyncedTest.sync(POINTS + ":points", 9));
 
         assertThat(points.get()).isZero();
-        assertThat(TineOwnership.runAs(POINTS, PointsTine::points).get(this.player)).isZero();
+        assertThat(AddonOwnership.runAs(POINTS, PointsAddon::points).get(this.player)).isZero();
     }
 
     /**
-     * Checks that a second declaration of a name of a Tine is refused, and that another Tine, or code of no Tine, cannot
-     * declare a value of the Tine.
+     * Checks that a second declaration of a name of an addon is refused, and that another addon, or code of no addon,
+     * cannot declare a value of the addon.
      */
     @Test
     void secondDeclarationOfANameIsRefused() {
-        TineOwnership.runAs(POINTS, PointsTine::points);
+        AddonOwnership.runAs(POINTS, PointsAddon::points);
 
-        assertThatThrownBy(() -> TineOwnership.runAs(POINTS, PointsTine::points))
+        assertThatThrownBy(() -> AddonOwnership.runAs(POINTS, PointsAddon::points))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Tine points already declared the synced value points.");
-        assertThatThrownBy(() -> TineOwnership.runAs(OTHER, PointsTine::motd))
+                .hasMessage("Addon points already declared the synced value points.");
+        assertThatThrownBy(() -> AddonOwnership.runAs(OTHER, PointsAddon::motd))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Tine other cannot declare the synced value motd of Tine points.");
+                .hasMessage("Addon other cannot declare the synced value motd of addon points.");
         assertThatThrownBy(() -> Synced.global(POINTS, "motd", String.class, "hi"))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("No Tine cannot declare the synced value motd of Tine points.");
+                .hasMessage("No addon cannot declare the synced value motd of addon points.");
     }
 
     /**
      * Checks that a value of a type that the record codec does not support is refused, and that a value that the scan
-     * of the Tine did not find, such as one with a name that is not a constant, is refused.
+     * of the addon did not find, such as one with a name that is not a constant, is refused.
      */
     @Test
     void unsupportedTypeIsRefused() {
-        assertThatThrownBy(() -> TineOwnership.runAs(POINTS, () -> Synced.perPlayer(POINTS, "thread", Thread.class, Thread.currentThread())))
+        assertThatThrownBy(() -> AddonOwnership.runAs(POINTS, () -> Synced.perPlayer(POINTS, "thread", Thread.class, Thread.currentThread())))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("java.lang.Thread");
 
         var name = String.valueOf("elsewhere");
-        assertThatThrownBy(() -> TineOwnership.runAs(POINTS, () -> Synced.global(POINTS, name, Integer.class, 0)))
+        assertThatThrownBy(() -> AddonOwnership.runAs(POINTS, () -> Synced.global(POINTS, name, Integer.class, 0)))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("is not in the schema of Tine points");
-        assertThatThrownBy(() -> TineOwnership.runAs(POINTS, () -> Synced.global(POINTS, "points", Integer.class, 0)))
+                .hasMessageContaining("is not in the schema of addon points");
+        assertThatThrownBy(() -> AddonOwnership.runAs(POINTS, () -> Synced.global(POINTS, "points", Integer.class, 0)))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("is not in the schema of Tine points");
+                .hasMessageContaining("is not in the schema of addon points");
     }
 
     /**
@@ -338,8 +338,8 @@ class SyncedTest {
      */
     @Test
     void clientSeesDefaultBeforeTheFirstSync() {
-        var points = TineOwnership.runAs(POINTS, PointsTine::points);
-        var motd = TineOwnership.runAs(POINTS, PointsTine::motd);
+        var points = AddonOwnership.runAs(POINTS, PointsAddon::points);
+        var motd = AddonOwnership.runAs(POINTS, PointsAddon::motd);
         points.set(this.player, 3);
         motd.set("Set");
 
@@ -358,13 +358,13 @@ class SyncedTest {
 
     /**
      * Checks that the listeners of a value run on the client main thread, which {@link Frames} runs the handler of the
-     * frame on, as the Tine that added them.
+     * frame on, as the addon that added them.
      */
     @Test
     void onChangeRunsOnTheClientThread() throws Exception {
-        var points = TineOwnership.runAs(POINTS, PointsTine::points);
-        TineOwnership.runAs(POINTS, () -> points.onChange(value -> this.calls.add(Thread.currentThread().getName() + " " + TineOwnership.callerTine() + " " + value)));
-        Frames.handleOnClient(FrameKind.SYNC, (listener, connection, frame) -> SyncedValues.receiveOnClient(connection, frame, tine -> true));
+        var points = AddonOwnership.runAs(POINTS, PointsAddon::points);
+        AddonOwnership.runAs(POINTS, () -> points.onChange(value -> this.calls.add(Thread.currentThread().getName() + " " + AddonOwnership.callerAddon() + " " + value)));
+        Frames.handleOnClient(FrameKind.SYNC, (listener, connection, frame) -> SyncedValues.receiveOnClient(connection, frame, addon -> true));
         var mainThread = Executors.newSingleThreadExecutor(task -> new Thread(task, "Client main"));
         try {
             for (var data : SyncedTest.sync(POINTS + ":points", 8)) {
@@ -385,8 +385,8 @@ class SyncedTest {
      */
     @Test
     void aFaultOfAListenerIsCaught() {
-        var points = TineOwnership.runAs(POINTS, PointsTine::points);
-        TineOwnership.runAs(POINTS, () -> points.onChange(value -> {
+        var points = AddonOwnership.runAs(POINTS, PointsAddon::points);
+        AddonOwnership.runAs(POINTS, () -> points.onChange(value -> {
             throw new IllegalStateException("listener " + value);
         }));
         this.listen(points);
@@ -404,13 +404,13 @@ class SyncedTest {
     }
 
     /**
-     * Checks that the client drops a value that it does not know, or whose Tine is off for the connection, and still
+     * Checks that the client drops a value that it does not know, or whose addon is off for the connection, and still
      * applies the other values of the frame.
      */
     @Test
     void unknownValuesAreDropped() {
-        var points = TineOwnership.runAs(POINTS, PointsTine::points);
-        var level = TineOwnership.runAs(OTHER, OtherTine::level);
+        var points = AddonOwnership.runAs(POINTS, PointsAddon::points);
+        var level = AddonOwnership.runAs(OTHER, OtherAddon::level);
         this.viewer.enabled = Set.of(POINTS);
         var frames = FrameWriter.write(FrameKind.SYNC, buffer -> {
             VarInt.write(buffer, 3);
@@ -426,12 +426,12 @@ class SyncedTest {
     }
 
     /**
-     * Adds a client listener that records each value as the Tine that added it.
+     * Adds a client listener that records each value as the addon that added it.
      *
      * @param value the value to listen to
      */
     private void listen(Synced<Integer> value) {
-        TineOwnership.runAs(POINTS, () -> value.onChange(changed -> this.calls.add(TineOwnership.callerTine() + " " + changed)));
+        AddonOwnership.runAs(POINTS, () -> value.onChange(changed -> this.calls.add(AddonOwnership.callerAddon() + " " + changed)));
     }
 
     /**
@@ -462,16 +462,16 @@ class SyncedTest {
     }
 
     /**
-     * Loads a Tine whose source holds the bytes of its classes, so that the scan of its schema finds the synced values
-     * that they declare.
+     * Loads an addon whose source holds the bytes of its classes, so that the scan of its schema finds the synced
+     * values that they declare.
      *
-     * @param id the ID of the Tine
-     * @param classes the classes of the Tine
+     * @param id the ID of the addon
+     * @param classes the classes of the addon
      */
     private static void load(String id, Class<?>... classes) {
-        var container = TineClasses.container(id, Set.of(), classes);
+        var container = AddonClasses.container(id, Set.of(), classes);
         Trident.add(container);
-        TineOwnership.register(id, container.classNames());
+        AddonOwnership.register(id, container.classNames());
     }
 
     /**
@@ -482,14 +482,14 @@ class SyncedTest {
     }
 
     /**
-     * The class of the Tine {@value #POINTS} that declares its synced values.
+     * The class of the addon {@value #POINTS} that declares its synced values.
      */
-    static final class PointsTine {
+    static final class PointsAddon {
 
         /**
          * Prevents instantiation.
          */
-        private PointsTine() {}
+        private PointsAddon() {}
 
         /**
          * @return a new declaration of the per-player value {@code points}
@@ -514,14 +514,14 @@ class SyncedTest {
     }
 
     /**
-     * The class of the Tine {@value #OTHER} that declares its synced value.
+     * The class of the addon {@value #OTHER} that declares its synced value.
      */
-    static final class OtherTine {
+    static final class OtherAddon {
 
         /**
          * Prevents instantiation.
          */
-        private OtherTine() {}
+        private OtherAddon() {}
 
         /**
          * @return a new declaration of the global value {@code level}
@@ -532,7 +532,7 @@ class SyncedTest {
     }
 
     /**
-     * A record value of the Tine {@value #POINTS}.
+     * A record value of the addon {@value #POINTS}.
      *
      * @param name a name
      * @param value a value
@@ -584,12 +584,12 @@ class SyncedTest {
         }
 
         /**
-         * @param tineId the ID of a Tine
-         * @return {@code true} if the Tine is in the enabled set
+         * @param addonId the ID of an addon
+         * @return {@code true} if the addon is in the enabled set
          */
         @Override
-        public boolean isEnabled(String tineId) {
-            return this.enabled.contains(tineId);
+        public boolean isEnabled(String addonId) {
+            return this.enabled.contains(addonId);
         }
 
         /**

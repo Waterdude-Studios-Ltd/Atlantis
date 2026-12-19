@@ -17,23 +17,23 @@ public interface Peer {
     String name();
 
     /**
-     * Checks if the messages of a Tine can go to and come from the peer: the peer has the Tine with the same schema
+     * Checks if the messages of an addon can go to and come from the peer: the peer has the addon with the same schema
      * hash, and the same protocol version.
      *
-     * @param tineId the ID of the Tine
-     * @return {@code true} if the messages of the Tine are on for the peer
+     * @param addonId the ID of the addon
+     * @return {@code true} if the messages of the addon are on for the peer
      */
-    boolean isEnabled(String tineId);
+    boolean isEnabled(String addonId);
 
     /**
-     * Checks if the handshake told the peer that this side has a Tine with the messages of the peer. The peer turns
-     * the messages of such a Tine on, and can still send them when this side has them off: its hello came too late, or
-     * the Tine was unloaded since the handshake. Such messages are dropped, and do not count as bad frames.
+     * Checks if the handshake told the peer that this side has an addon with the messages of the peer. The peer turns
+     * the messages of such an addon on, and can still send them when this side has them off: its hello came too late,
+     * or the addon was unloaded since the handshake. Such messages are dropped, and do not count as bad frames.
      *
-     * @param tineId the ID of the Tine
-     * @return {@code true} if the handshake of the connection advertised the Tine to the peer
+     * @param addonId the ID of the addon
+     * @return {@code true} if the handshake of the connection advertised the addon to the peer
      */
-    boolean wasAdvertised(String tineId);
+    boolean wasAdvertised(String addonId);
 
     /**
      * @return the registries that the frames of the connection use

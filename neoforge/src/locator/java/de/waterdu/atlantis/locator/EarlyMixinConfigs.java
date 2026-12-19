@@ -46,17 +46,17 @@ import java.util.regex.Pattern;
 import java.util.zip.ZipFile;
 
 /**
- * Registers the mixin configs of the Tines with FML before the game loads, so that a Tine mixin can target classes that
- * load before mods, as the mixin of a mod can.
+ * Registers the mixin configs of the addons with FML before the game loads, so that an addon mixin can target classes
+ * that load before mods, as the mixin of a mod can.
  * <p>
- * It reads the {@code tine.json} of each Tine that {@link TineFolders} finds, and copies each mixin config that it
+ * It reads the {@code addon.json} of each addon that {@link AddonFolders} finds, and copies each mixin config that it
  * lists into the early folder of this process, {@value #EARLY}/&lt;session&gt;/. In each copy, {@code plugin} names the
- * gate {@value #GATE}, {@value #PLUGIN_KEY} names the plugin of the Tine, if it has one, and {@value #TINE_KEY} names
- * the Tine. The lists {@code mixins}, {@code client} and {@code server} move to {@value #MIXINS_KEY},
+ * gate {@value #GATE}, {@value #PLUGIN_KEY} names the plugin of the addon, if it has one, and {@value #ADDON_KEY} names
+ * the addon. The lists {@code mixins}, {@code client} and {@code server} move to {@value #MIXINS_KEY},
  * {@value #CLIENT_KEY} and {@value #SERVER_KEY}, and stay in the copy as empty lists. Mixin ignores the keys of
- * Atlantis, so it reads a mixin of the Tine only after the gate gives the lists back for a Tine that Trident loaded. If
- * the gate cannot load, Mixin reads nothing of the Tine. The early folder is a game library, so Mixin finds the copies
- * through the class loader of the game.
+ * Atlantis, so it reads a mixin of the addon only after the gate gives the lists back for an addon that Trident loaded.
+ * If the gate cannot load, Mixin reads nothing of the addon. The early folder is a game library, so Mixin finds the
+ * copies through the class loader of the game.
  * <p>
  * A config that Mixin could fail to create while FML registers it is left to Trident, which adds it later. An error
  * of Mixin in the registration of FML stops the launch.
@@ -67,19 +67,19 @@ final class EarlyMixinConfigs {
 
     /**
      * The mixin config plugin that each copy names. It runs Trident's discovery and gives the mixin lists back to
-     * Mixin for each Tine that Trident loaded.
+     * Mixin for each addon that Trident loaded.
      */
-    static final String GATE = "de.waterdu.atlantis.trident.TineMixinGate";
+    static final String GATE = "de.waterdu.atlantis.trident.AddonMixinGate";
 
     /**
-     * The key in a copy that names the plugin of the Tine.
+     * The key in a copy that names the plugin of the addon.
      */
     static final String PLUGIN_KEY = "atlantisPlugin";
 
     /**
-     * The key in a copy that names the Tine.
+     * The key in a copy that names the addon.
      */
-    static final String TINE_KEY = "atlantisTine";
+    static final String ADDON_KEY = "atlantisAddon";
 
     /**
      * The key in a copy that holds the {@code mixins} list of the config.
@@ -99,7 +99,7 @@ final class EarlyMixinConfigs {
     /**
      * The folder in the config folder that holds the early folder of each process.
      */
-    static final String EARLY = TineFolders.DIRECTORY + "/.cache/early";
+    static final String EARLY = AddonFolders.DIRECTORY + "/.cache/early";
 
     /**
      * The name of the module of the early folder in the game layer.
@@ -109,7 +109,7 @@ final class EarlyMixinConfigs {
     private static final Logger LOGGER = LoggerFactory.getLogger(EarlyMixinConfigs.class);
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().serializeNulls().create();
     private static final Pattern ID = Pattern.compile("[a-z0-9_][a-z0-9_.-]*");
-    private static final String TINE_METADATA = "tine.json";
+    private static final String ADDON_METADATA = "addon.json";
     private static final String PLUGIN = "plugin";
     private static final String PARENT = "parent";
     private static final String MIXINS = "mixins";
@@ -170,9 +170,9 @@ final class EarlyMixinConfigs {
     }
 
     /**
-     * Registers the mixin configs of the Tines with FML. It adds the early folder to the pipeline as a game library,
-     * and registers each config with the ID of its Tine. A config whose name a mod file declares is skipped. Without a
-     * config, it adds nothing. Each problem with a Tine is logged. {@link EarlyMixinConfigLocator} catches the other
+     * Registers the mixin configs of the addons with FML. It adds the early folder to the pipeline as a game library,
+     * and registers each config with the ID of its addon. A config whose name a mod file declares is skipped. Without a
+     * config, it adds nothing. Each problem with an addon is logged. {@link EarlyMixinConfigLocator} catches the other
      * errors, so that they do not fail the launch.
      * <p>
      * Pinned to FML loader 4.0.45 (NeoForge 21.1): it uses
@@ -193,8 +193,8 @@ final class EarlyMixinConfigs {
     }
 
     /**
-     * Registers the mixin configs of the Tines. A config whose name a mod or an earlier Tine declares is skipped with
-     * the error text of {@code TineMixins.register}, and is not copied. Without a config, it adds no folder, and only
+     * Registers the mixin configs of the addons. A config whose name a mod or an earlier addon declares is skipped with
+     * the error text of {@code AddonMixins.register}, and is not copied. Without a config, it adds no folder, and only
      * deletes the early folders that no process holds.
      *
      * @param configDir the config folder of the game
@@ -202,16 +202,16 @@ final class EarlyMixinConfigs {
      * @param modConfigs the mod that declares each mixin config of a mod file, by config name
      * @param mixin the running Mixin, which decides which configs it can create
      * @param addFolder adds the early folder as a game library, and tells if it was added
-     * @param addConfig registers a config by its name, with the ID of its Tine
+     * @param addConfig registers a config by its name, with the ID of its addon
      * @return the names of the registered configs, in the order of registration
      */
     static Set<String> register(Path configDir, Path modsDir, Map<String, String> modConfigs, RunningMixin mixin, Predicate<Path> addFolder, BiConsumer<String, String> addConfig) {
         var owners = new LinkedHashMap<String, String>();
         var copies = new LinkedHashMap<String, byte[]>();
-        for (var source : TineFolders.sources(configDir, modsDir)) {
-            var tine = EarlyMixinConfigs.read(source);
-            if (tine != null) {
-                EarlyMixinConfigs.copy(tine, modConfigs, mixin, owners, copies);
+        for (var source : AddonFolders.sources(configDir, modsDir)) {
+            var addon = EarlyMixinConfigs.read(source);
+            if (addon != null) {
+                EarlyMixinConfigs.copy(addon, modConfigs, mixin, owners, copies);
             }
         }
 
@@ -225,30 +225,30 @@ final class EarlyMixinConfigs {
             folder = EarlyMixinConfigs.session(configDir);
             EarlyMixinConfigs.write(folder, copies);
         } catch (IOException | RuntimeException e) {
-            LOGGER.warn("Failed to write the early Tine mixin configs to {}, so they apply only to classes that load later: {}", configDir.resolve(EARLY), e.toString());
+            LOGGER.warn("Failed to write the early addon mixin configs to {}, so they apply only to classes that load later: {}", configDir.resolve(EARLY), e.toString());
             return Set.of();
         }
 
         if (!addFolder.test(folder)) {
-            LOGGER.warn("FML did not add {}, so the Tine mixin configs apply only to classes that load later", folder);
+            LOGGER.warn("FML did not add {}, so the addon mixin configs apply only to classes that load later", folder);
             return Set.of();
         }
 
         copies.keySet().forEach(name -> addConfig.accept(name, owners.get(name)));
-        LOGGER.info("Registered {} Tine mixin config(s) early: {}", copies.size(), String.join(", ", copies.keySet()));
+        LOGGER.info("Registered {} addon mixin config(s) early: {}", copies.size(), String.join(", ", copies.keySet()));
         return Collections.unmodifiableSet(new LinkedHashSet<>(copies.keySet()));
     }
 
     /**
-     * Reads the ID and the mixin configs of a Tine. A Tine without a {@code tine.json} is skipped without a warning,
-     * because Trident reports it.
+     * Reads the ID and the mixin configs of an addon. An addon without an {@code addon.json} is skipped without a
+     * warning, because Trident reports it.
      *
-     * @param paths the jar of the Tine, or the folders of a dev Tine
-     * @return the ID and the configs, or {@code null} if the Tine has no valid {@code tine.json}. A broken
-     *     {@code tine.json} is logged with one warning. A listed config that the Tine does not have is logged with a
+     * @param paths the jar of the addon, or the folders of a dev addon
+     * @return the ID and the configs, or {@code null} if the addon has no valid {@code addon.json}. A broken
+     *     {@code addon.json} is logged with one warning. A listed config that the addon does not have is logged with a
      *     warning and left out.
      */
-    static @Nullable TineConfigs read(List<Path> paths) {
+    static @Nullable AddonConfigs read(List<Path> paths) {
         var first = paths.getFirst();
         if (paths.size() != 1 || !Files.isRegularFile(first)) {
             return EarlyMixinConfigs.read(first, name -> EarlyMixinConfigs.readFolders(paths, name));
@@ -264,29 +264,29 @@ final class EarlyMixinConfigs {
 
     /**
      * Rewrites a mixin config for the early folder. It sets {@code plugin} to {@value #GATE}, stores the old plugin
-     * under {@value #PLUGIN_KEY} and the Tine ID under {@value #TINE_KEY}, moves each mixin list to its key of
+     * under {@value #PLUGIN_KEY} and the addon ID under {@value #ADDON_KEY}, moves each mixin list to its key of
      * Atlantis with an empty list in its place, and keeps every other key and its order.
      *
      * @param config the JSON of the config
-     * @param tineId the ID of the Tine
+     * @param addonId the ID of the addon
      * @return the JSON of the copy, in UTF-8, with {@code \n} line endings
      * @throws IllegalArgumentException if the config is not a JSON object, has the key {@code logger}, or has a value
      *     of a type that Mixin cannot read
      */
-    static byte[] rewrite(byte[] config, String tineId) {
-        return EarlyMixinConfigs.rewrite(EarlyMixinConfigs.parse(config), tineId);
+    static byte[] rewrite(byte[] config, String addonId) {
+        return EarlyMixinConfigs.rewrite(EarlyMixinConfigs.parse(config), addonId);
     }
 
     /**
      * Rewrites a parsed mixin config for the early folder, as {@link #rewrite(byte[], String)} does.
      *
      * @param config the config
-     * @param tineId the ID of the Tine
+     * @param addonId the ID of the addon
      * @return the JSON of the copy, in UTF-8, with {@code \n} line endings
      * @throws IllegalArgumentException if the config has the key {@code logger}, or a value of a type that Mixin
      *     cannot read
      */
-    private static byte[] rewrite(JsonObject config, String tineId) {
+    private static byte[] rewrite(JsonObject config, String addonId) {
         if (config.has(LOGGER_FIELD)) {
             throw new IllegalArgumentException("Mixin cannot read the key " + LOGGER_FIELD);
         }
@@ -306,7 +306,7 @@ final class EarlyMixinConfigs {
             } else if (movedKey != null && value.isJsonArray()) {
                 result.add(key, new JsonArray());
                 moved.add(movedKey, value);
-            } else if (!key.equals(PLUGIN_KEY) && !key.equals(TINE_KEY) && !MOVED_LISTS.containsValue(key)) {
+            } else if (!key.equals(PLUGIN_KEY) && !key.equals(ADDON_KEY) && !MOVED_LISTS.containsValue(key)) {
                 result.add(key, value);
             }
         }
@@ -320,7 +320,7 @@ final class EarlyMixinConfigs {
         }
 
         moved.entrySet().forEach(entry -> result.add(entry.getKey(), entry.getValue()));
-        result.addProperty(TINE_KEY, tineId);
+        result.addProperty(ADDON_KEY, addonId);
         return (GSON.toJson(result) + "\n").getBytes(StandardCharsets.UTF_8);
     }
 
@@ -469,14 +469,14 @@ final class EarlyMixinConfigs {
     }
 
     /**
-     * Reads the ID from the {@code tine.json} of a Tine file, without a log.
+     * Reads the ID from the {@code addon.json} of an addon file, without a log.
      *
-     * @param file the Tine file
-     * @return the ID, or {@code null} if the file has no valid {@code tine.json}
+     * @param file the addon file
+     * @return the ID, or {@code null} if the file has no valid {@code addon.json}
      */
     static @Nullable String idOf(Path file) {
         try (var zip = new ZipFile(file.toFile())) {
-            var metadata = EarlyMixinConfigs.readZip(zip, TINE_METADATA);
+            var metadata = EarlyMixinConfigs.readZip(zip, ADDON_METADATA);
             return metadata == null ? null : EarlyMixinConfigs.metadata(metadata).id();
         } catch (IOException | RuntimeException e) {
             return null;
@@ -484,24 +484,24 @@ final class EarlyMixinConfigs {
     }
 
     /**
-     * Reads the ID and the configs of a Tine through a reader of its entries.
+     * Reads the ID and the configs of an addon through a reader of its entries.
      *
-     * @param file the first path of the Tine, which names it in the log
-     * @param entries reads an entry of the Tine by its name
-     * @return the ID and the configs, or {@code null} if the Tine has no valid {@code tine.json}
+     * @param file the first path of the addon, which names it in the log
+     * @param entries reads an entry of the addon by its name
+     * @return the ID and the configs, or {@code null} if the addon has no valid {@code addon.json}
      */
-    private static @Nullable TineConfigs read(Path file, Entries entries) {
+    private static @Nullable AddonConfigs read(Path file, Entries entries) {
         Metadata metadata;
         try {
-            var bytes = entries.read(TINE_METADATA);
+            var bytes = entries.read(ADDON_METADATA);
             if (bytes == null) {
-                LOGGER.debug("{} has no {}", EarlyMixinConfigs.describe(file), TINE_METADATA);
+                LOGGER.debug("{} has no {}", EarlyMixinConfigs.describe(file), ADDON_METADATA);
                 return null;
             }
 
             metadata = EarlyMixinConfigs.metadata(bytes);
         } catch (IOException | RuntimeException e) {
-            LOGGER.warn("Skipping the mixin configs of {}, because its {} is not valid: {}", EarlyMixinConfigs.describe(file), TINE_METADATA, e.getMessage());
+            LOGGER.warn("Skipping the mixin configs of {}, because its {} is not valid: {}", EarlyMixinConfigs.describe(file), ADDON_METADATA, e.getMessage());
             return null;
         }
 
@@ -515,20 +515,20 @@ final class EarlyMixinConfigs {
             }
 
             if (config == null) {
-                LOGGER.warn("Skipping mixin config {} of {}, because the Tine does not have it", name, EarlyMixinConfigs.describe(file));
+                LOGGER.warn("Skipping mixin config {} of {}, because the addon does not have it", name, EarlyMixinConfigs.describe(file));
                 continue;
             }
 
             configs.put(name, config);
         }
 
-        return new TineConfigs(metadata.id(), Collections.unmodifiableMap(configs));
+        return new AddonConfigs(metadata.id(), Collections.unmodifiableMap(configs));
     }
 
     /**
-     * Parses the ID and the names of the mixin configs from a {@code tine.json}.
+     * Parses the ID and the names of the mixin configs from an {@code addon.json}.
      *
-     * @param bytes the JSON of the {@code tine.json}
+     * @param bytes the JSON of the {@code addon.json}
      * @return the ID and the names of the mixin configs
      * @throws IllegalArgumentException if the JSON is not valid, or has no valid ID or version
      */
@@ -541,31 +541,31 @@ final class EarlyMixinConfigs {
         }
 
         if (!parsed.isJsonObject()) {
-            throw new IllegalArgumentException(TINE_METADATA + " is not a JSON object");
+            throw new IllegalArgumentException(ADDON_METADATA + " is not a JSON object");
         }
 
         var json = parsed.getAsJsonObject();
         var id = EarlyMixinConfigs.string(json.get("id"));
         if (id == null || !ID.matcher(id).matches()) {
-            throw new IllegalArgumentException("invalid Tine ID '" + id + "'");
+            throw new IllegalArgumentException("invalid addon ID '" + id + "'");
         }
 
         var version = EarlyMixinConfigs.string(json.get("version"));
         if (version == null || version.isBlank()) {
-            throw new IllegalArgumentException("invalid version '" + version + "' for Tine " + id);
+            throw new IllegalArgumentException("invalid version '" + version + "' for addon " + id);
         }
 
         var mixins = json.get(MIXINS);
         var names = new ArrayList<String>();
         if (mixins != null && !mixins.isJsonNull()) {
             if (!mixins.isJsonArray()) {
-                throw new IllegalArgumentException("mixins of Tine " + id + " is not a list");
+                throw new IllegalArgumentException("mixins of addon " + id + " is not a list");
             }
 
             for (var element : mixins.getAsJsonArray()) {
                 var name = EarlyMixinConfigs.string(element);
                 if (name == null) {
-                    throw new IllegalArgumentException("mixins of Tine " + id + " has an entry that is not a string");
+                    throw new IllegalArgumentException("mixins of addon " + id + " has an entry that is not a string");
                 }
 
                 names.add(name);
@@ -576,38 +576,38 @@ final class EarlyMixinConfigs {
     }
 
     /**
-     * Claims and rewrites the configs of a Tine. A config whose name a mod declares, or an earlier Tine claimed, is
-     * skipped with the error text of {@code TineMixins.register}. The other configs are claimed, but these are not
+     * Claims and rewrites the configs of an addon. A config whose name a mod declares, or an earlier addon claimed, is
+     * skipped with the error text of {@code AddonMixins.register}. The other configs are claimed, but these are not
      * copied, so that Trident adds them later:
      * <ul>
      * <li>a config that is not a JSON object, has the key {@code logger}, has a value of a type that Mixin cannot
      *     read, or has a value that the checks fail to read, such as a {@code minVersion} with a part above
      *     32767</li>
      * <li>a config that Mixin could fail to create, see {@link #reasonToLeave(JsonObject, RunningMixin)}</li>
-     * <li>a config whose {@code parent} is not a copied config of the same Tine, or whose parents form a loop. Mixin
+     * <li>a config whose {@code parent} is not a copied config of the same addon, or whose parents form a loop. Mixin
      *     could not read such a parent from the early folder, or would throw an error.</li>
      * </ul>
      *
-     * @param tine the Tine
+     * @param addon the addon
      * @param modConfigs the mod that declares each mixin config of a mod file, by config name
      * @param mixin the running Mixin
-     * @param owners the owning Tine of each claimed config name. This method adds to it.
+     * @param owners the owning addon of each claimed config name. This method adds to it.
      * @param copies the rewritten copy of each config by name. This method adds to it.
      */
-    private static void copy(TineConfigs tine, Map<String, String> modConfigs, RunningMixin mixin, Map<String, String> owners, Map<String, byte[]> copies) {
+    private static void copy(AddonConfigs addon, Map<String, String> modConfigs, RunningMixin mixin, Map<String, String> owners, Map<String, byte[]> copies) {
         var parents = new LinkedHashMap<String, String>();
         var own = new LinkedHashMap<String, byte[]>();
-        for (var entry : tine.configs().entrySet()) {
+        for (var entry : addon.configs().entrySet()) {
             var name = entry.getKey();
             var mod = modConfigs.get(name);
             if (mod != null) {
-                LOGGER.error("Skipping mixin config {} of Tine {}, the mod {} already registers a mixin config with that name", name, tine.id(), mod);
+                LOGGER.error("Skipping mixin config {} of addon {}, the mod {} already registers a mixin config with that name", name, addon.id(), mod);
                 continue;
             }
 
-            var owner = owners.putIfAbsent(name, tine.id());
+            var owner = owners.putIfAbsent(name, addon.id());
             if (owner != null) {
-                LOGGER.error("Skipping mixin config {} of Tine {}, Tine {} already declares it", name, tine.id(), owner);
+                LOGGER.error("Skipping mixin config {} of addon {}, addon {} already declares it", name, addon.id(), owner);
                 continue;
             }
 
@@ -616,15 +616,15 @@ final class EarlyMixinConfigs {
             String reason;
             try {
                 config = EarlyMixinConfigs.parse(entry.getValue());
-                copy = EarlyMixinConfigs.rewrite(config, tine.id());
+                copy = EarlyMixinConfigs.rewrite(config, addon.id());
                 reason = EarlyMixinConfigs.reasonToLeave(config, mixin);
             } catch (RuntimeException e) {
-                LOGGER.warn("Leaving mixin config {} of Tine {} to Trident, it is not valid: {}", name, tine.id(), e.getMessage());
+                LOGGER.warn("Leaving mixin config {} of addon {} to Trident, it is not valid: {}", name, addon.id(), e.getMessage());
                 continue;
             }
 
             if (reason != null) {
-                LOGGER.info("Leaving mixin config {} of Tine {} to Trident, {}", name, tine.id(), reason);
+                LOGGER.info("Leaving mixin config {} of addon {} to Trident, {}", name, addon.id(), reason);
                 continue;
             }
 
@@ -637,10 +637,10 @@ final class EarlyMixinConfigs {
 
         var copied = Set.copyOf(own.keySet());
         for (var name : List.copyOf(own.keySet())) {
-            var reason = EarlyMixinConfigs.reasonToLeaveParent(name, parents, copied, tine.configs().keySet());
+            var reason = EarlyMixinConfigs.reasonToLeaveParent(name, parents, copied, addon.configs().keySet());
             if (reason != null) {
                 own.remove(name);
-                LOGGER.info("Leaving mixin config {} of Tine {} to Trident, {}", name, tine.id(), reason);
+                LOGGER.info("Leaving mixin config {} of addon {} to Trident, {}", name, addon.id(), reason);
             }
         }
 
@@ -649,7 +649,7 @@ final class EarlyMixinConfigs {
 
     /**
      * Finds why Mixin could fail to create a config while FML registers it, before Trident can serve the classes of
-     * the Tine. A child of such a config follows it, because its parent is then not copied.
+     * the addon. A child of such a config follows it, because its parent is then not copied.
      * <p>
      * Checked against sponge-mixin 0.16.4 (Mixin 0.8.7), {@code MixinConfig.postInit}:
      * <ul>
@@ -738,8 +738,8 @@ final class EarlyMixinConfigs {
      *
      * @param name the name of the config
      * @param parents the parent of each config that names one
-     * @param copied the configs of the Tine that are copied
-     * @param configs the configs of the Tine
+     * @param copied the configs of the addon that are copied
+     * @param configs the configs of the addon
      * @return the reason for the log, or {@code null} if each parent of the config is copied
      */
     private static @Nullable String reasonToLeaveParent(String name, Map<String, String> parents, Set<String> copied, Set<String> configs) {
@@ -749,7 +749,7 @@ final class EarlyMixinConfigs {
         }
 
         if (!copied.contains(parent)) {
-            return configs.contains(parent) ? "its parent " + parent + " is left to Trident" : "its parent " + parent + " is not a mixin config of the Tine";
+            return configs.contains(parent) ? "its parent " + parent + " is left to Trident" : "its parent " + parent + " is not a mixin config of the addon";
         }
 
         var seen = new HashSet<String>();
@@ -934,7 +934,7 @@ final class EarlyMixinConfigs {
     /**
      * Reads a file from the first folder that has it.
      *
-     * @param folders the folders of a dev Tine
+     * @param folders the folders of a dev addon
      * @param name the path of the file in a folder
      * @return the bytes, or {@code null} if no folder has the file
      * @throws IOException if the file cannot be read
@@ -950,7 +950,7 @@ final class EarlyMixinConfigs {
     }
 
     /**
-     * Checks that a config name is a relative path that stays in the folder of the Tine.
+     * Checks that a config name is a relative path that stays in the folder of the addon.
      *
      * @param name the config name
      * @return {@code true} if the name is safe to read and to write into the early folder
@@ -987,9 +987,9 @@ final class EarlyMixinConfigs {
     }
 
     /**
-     * Names a Tine by its folder and file name for the log, such as {@code mods/example-1.0.0.tine}.
+     * Names an addon by its folder and file name for the log, such as {@code mods/example-1.0.0.addon}.
      *
-     * @param file the first path of the Tine
+     * @param file the first path of the addon
      * @return the name of the folder and the file
      */
     private static String describe(Path file) {
@@ -998,7 +998,7 @@ final class EarlyMixinConfigs {
     }
 
     /**
-     * Reads an entry of a Tine by its name.
+     * Reads an entry of an addon by its name.
      */
     @FunctionalInterface
     private interface Entries {
@@ -1007,17 +1007,17 @@ final class EarlyMixinConfigs {
          * Reads an entry.
          *
          * @param name the name of the entry
-         * @return the bytes, or {@code null} if the Tine has no such entry
+         * @return the bytes, or {@code null} if the addon has no such entry
          * @throws IOException if the entry cannot be read
          */
         @Nullable byte[] read(String name) throws IOException;
     }
 
     /**
-     * The parts of a {@code tine.json} that the locator reads.
+     * The parts of an {@code addon.json} that the locator reads.
      *
-     * @param id the ID of the Tine
-     * @param mixins the names of the mixin configs of the Tine
+     * @param id the ID of the addon
+     * @param mixins the names of the mixin configs of the addon
      */
     private record Metadata(String id, List<String> mixins) {
     }
@@ -1077,12 +1077,12 @@ final class EarlyMixinConfigs {
     }
 
     /**
-     * The ID of a Tine and its mixin configs.
+     * The ID of an addon and its mixin configs.
      *
-     * @param id the ID of the Tine
-     * @param configs the JSON of each config that the Tine has, by the name that its {@code tine.json} lists
+     * @param id the ID of the addon
+     * @param configs the JSON of each config that the addon has, by the name that its {@code addon.json} lists
      */
-    record TineConfigs(String id, Map<String, byte[]> configs) {
+    record AddonConfigs(String id, Map<String, byte[]> configs) {
     }
 
     /**

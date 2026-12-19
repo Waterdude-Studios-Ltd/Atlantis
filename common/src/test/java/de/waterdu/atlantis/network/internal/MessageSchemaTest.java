@@ -1,12 +1,12 @@
 package de.waterdu.atlantis.network.internal;
 
 import de.waterdu.atlantis.network.MessageId;
-import de.waterdu.atlantis.network.TineMessage;
+import de.waterdu.atlantis.network.AddonMessage;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
-import de.waterdu.atlantis.trident.TineContainer;
-import de.waterdu.atlantis.trident.TineMetadata;
-import de.waterdu.atlantis.trident.TineSource;
+import de.waterdu.atlantis.trident.AddonContainer;
+import de.waterdu.atlantis.trident.AddonMetadata;
+import de.waterdu.atlantis.trident.AddonSource;
 import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.util.text.Text;
 import net.minecraft.core.Direction;
@@ -33,20 +33,20 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class MessageSchemaTest {
 
     /**
-     * The class names of the Tine {@code skills}: this class, so that its nested types keep their names.
+     * The class names of the addon {@code skills}: this class, so that its nested types keep their names.
      */
     private static final Set<String> SKILLS = Set.of(MessageSchemaTest.class.getName());
 
     /**
-     * Removes the Tines that a test loaded.
+     * Removes the addons that a test loaded.
      */
     @AfterEach
-    void clearTines() {
+    void clearAddons() {
         Trident.resetForTesting();
     }
 
     /**
-     * Checks that the ID of a message is the Tine ID and the record name in snake case.
+     * Checks that the ID of a message is the addon ID and the record name in snake case.
      */
     @Test
     void idIsSnakeCaseOfTheRecordName() {
@@ -81,12 +81,12 @@ class MessageSchemaTest {
     }
 
     /**
-     * Checks that a type that is not a class of the hashed Tine is described by its structure only, so that its
+     * Checks that a type that is not a class of the hashed addon is described by its structure only, so that its
      * description is the same under every mapping: an enum as its constant names, and a record as its component
      * types.
      */
     @Test
-    void describeOfATypeThatNoTineOwnsHasNoNames() {
+    void describeOfATypeThatNoAddonOwnsHasNoNames() {
         var first = describe(UnownedTypes.First.class);
 
         assertThat(first).isEqualTo("(int, {DOWN, UP, NORTH, SOUTH, WEST, EAST}, (String), List<^1>)");
@@ -95,22 +95,22 @@ class MessageSchemaTest {
     }
 
     /**
-     * Checks that a record of the hashed Tine keeps its name and the names of its components, also when it holds a
-     * type that is not a class of the Tine.
+     * Checks that a record of the hashed addon keeps its name and the names of its components, also when it holds a
+     * type that is not a class of the addon.
      */
     @Test
-    void describeOfATineOwnedRecordHasItsNames() {
+    void describeOfAnAddonOwnedRecordHasItsNames() {
         assertThat(describe(Facing.class))
             .isEqualTo("Facing(direction: {DOWN, UP, NORTH, SOUTH, WEST, EAST}, label: (String))");
     }
 
     /**
-     * Checks that a Tine ID gives the class names that the scan of that Tine found, so that a class that another Tine
-     * has too, such as a library that both Tines shade, keeps its names, and that a class of another Tine is described
-     * by its structure only.
+     * Checks that an addon ID gives the class names that the scan of that addon found, so that a class that another
+     * addon has too, such as a library that both addons shade, keeps its names, and that a class of another addon is
+     * described by its structure only.
      */
     @Test
-    void describeNamesOnlyTheClassesOfTheHashedTine() {
+    void describeNamesOnlyTheClassesOfTheHashedAddon() {
         Trident.add(container("skills", Set.of(MessageSchemaTest.class.getName(), UnownedTypes.class.getName())));
         Trident.add(container("other", Set.of(UnownedTypes.class.getName())));
 
@@ -157,7 +157,7 @@ class MessageSchemaTest {
     }
 
     /**
-     * Describes a type with the class names of the Tine {@code skills}.
+     * Describes a type with the class names of the addon {@code skills}.
      *
      * @param type the type to describe
      * @return the canonical text
@@ -167,24 +167,24 @@ class MessageSchemaTest {
     }
 
     /**
-     * Makes a container of a loaded Tine.
+     * Makes a container of a loaded addon.
      *
-     * @param id the ID of the Tine
-     * @param classNames the class names that the scan of the Tine found
+     * @param id the ID of the addon
+     * @param classNames the class names that the scan of the addon found
      * @return the container
      */
-    private static TineContainer container(String id, Set<String> classNames) {
-        var metadata = TineMetadata.parse("{\"id\": \"" + id + "\", \"version\": \"1.0.0\"}");
-        return new TineContainer(metadata, List.of(), null, TineSource.empty(1), classNames, Map.of());
+    private static AddonContainer container(String id, Set<String> classNames) {
+        var metadata = AddonMetadata.parse("{\"id\": \"" + id + "\", \"version\": \"1.0.0\"}");
+        return new AddonContainer(metadata, List.of(), null, AddonSource.empty(1), classNames, Map.of());
     }
 
     /**
-     * A message of the Tine {@code skills} that holds types that are not classes of the Tine.
+     * A message of the addon {@code skills} that holds types that are not classes of the addon.
      *
      * @param direction a Minecraft enum
-     * @param label a record that is not a class of the Tine
+     * @param label a record that is not a class of the addon
      */
-    record Facing(Direction direction, UnownedTypes.Label label) implements TineMessage {
+    record Facing(Direction direction, UnownedTypes.Label label) implements AddonMessage {
     }
 
     /**
@@ -192,33 +192,33 @@ class MessageSchemaTest {
      *
      * @param points the points
      */
-    record PointsChanged(int points) implements TineMessage {
+    record PointsChanged(int points) implements AddonMessage {
     }
 
     /**
      * A message whose name starts with an acronym.
      */
-    record HTTPServerReady() implements TineMessage {
+    record HTTPServerReady() implements AddonMessage {
     }
 
     /**
      * A message whose name has a digit.
      */
-    record Level2Up() implements TineMessage {
+    record Level2Up() implements AddonMessage {
     }
 
     /**
      * A message with an ID of its own.
      */
     @MessageId("points/set")
-    record Renamed() implements TineMessage {
+    record Renamed() implements AddonMessage {
     }
 
     /**
      * A message with an ID that is not a valid resource path.
      */
     @MessageId("Not Valid")
-    record BadName() implements TineMessage {
+    record BadName() implements AddonMessage {
     }
 
     /**
@@ -246,7 +246,7 @@ class MessageSchemaTest {
      */
     record Everything(int points, Long boxed, String name, UUID id, Text title, ItemStack stack, Reason reason,
                       PointsChanged inner, Optional<String> maybe, List<String> names,
-                      Map<String, List<Integer>> counts) implements TineMessage {
+                      Map<String, List<Integer>> counts) implements AddonMessage {
     }
 
     /**
@@ -255,7 +255,7 @@ class MessageSchemaTest {
      * @param value the value
      * @param children the child nodes
      */
-    record Node(int value, List<Node> children) implements TineMessage {
+    record Node(int value, List<Node> children) implements AddonMessage {
     }
 
     /**
@@ -269,7 +269,7 @@ class MessageSchemaTest {
          * @param amount the amount
          * @param reason the reason
          */
-        record Change(int amount, Reason reason) implements TineMessage {
+        record Change(int amount, Reason reason) implements AddonMessage {
         }
     }
 
@@ -284,7 +284,7 @@ class MessageSchemaTest {
          * @param count the amount
          * @param reason the reason
          */
-        record Change(int count, Reason reason) implements TineMessage {
+        record Change(int count, Reason reason) implements AddonMessage {
         }
     }
 
@@ -299,7 +299,7 @@ class MessageSchemaTest {
          * @param amount the amount
          * @param reason the reason
          */
-        record Change(long amount, Reason reason) implements TineMessage {
+        record Change(long amount, Reason reason) implements AddonMessage {
         }
     }
 
@@ -323,13 +323,13 @@ class MessageSchemaTest {
          * @param amount the amount
          * @param reason the reason
          */
-        record Change(int amount, Reason reason) implements TineMessage {
+        record Change(int amount, Reason reason) implements AddonMessage {
         }
     }
 }
 
 /**
- * Holds records that are not classes of the Tine {@code skills}.
+ * Holds records that are not classes of the addon {@code skills}.
  */
 final class UnownedTypes {
 
@@ -340,7 +340,7 @@ final class UnownedTypes {
     }
 
     /**
-     * A record that is not a class of the Tine {@code skills}.
+     * A record that is not a class of the addon {@code skills}.
      *
      * @param text the text
      */
@@ -348,7 +348,7 @@ final class UnownedTypes {
     }
 
     /**
-     * A record that is not a class of the Tine {@code skills}.
+     * A record that is not a class of the addon {@code skills}.
      *
      * @param number a number
      * @param direction a direction

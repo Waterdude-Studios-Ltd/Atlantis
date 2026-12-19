@@ -2,7 +2,7 @@ package de.waterdu.atlantis.ui.editor;
 
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.permission.PermissionDefault;
-import de.waterdu.atlantis.testing.TineTesting;
+import de.waterdu.atlantis.testing.AddonTesting;
 import de.waterdu.atlantis.ui.api.Button;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.text.Tags;
@@ -32,7 +32,7 @@ class GroupsTest {
     @BeforeEach
     void bootstrap() {
         Mods.resetForTesting();
-        TineTesting.bootstrap();
+        AddonTesting.bootstrap();
     }
 
     /**
@@ -49,7 +49,7 @@ class GroupsTest {
     @Test
     void aGroupShowsTheValuesOfItsFirstSettings() {
         var values = new Values();
-        var buttons = GroupsTest.build((page, fields) -> fields.group("Battle", (group, battle) -> GroupsTest.six(battle, values)), TineTesting.operator());
+        var buttons = GroupsTest.build((page, fields) -> fields.group("Battle", (group, battle) -> GroupsTest.six(battle, values)), AddonTesting.operator());
 
         assertThat(buttons).hasSize(1);
         assertThat(TextUtils.asString(buttons.getFirst().name())).isEqualTo("<yellow>Battle");
@@ -64,11 +64,11 @@ class GroupsTest {
     }
 
     /**
-     * Checks that a group without values shows the number of its settings, and that the Tine can give the value and
+     * Checks that a group without values shows the number of its settings, and that the addon can give the value and
      * the icon of a group.
      */
     @Test
-    void aGroupShowsACountOrTheValueOfTheTine() {
+    void aGroupShowsACountOrTheValueOfTheAddon() {
         var buttons = GroupsTest.build((page, fields) -> {
             fields.group("Lists", (group, lists) -> {
                 lists.page("First", () -> null);
@@ -78,7 +78,7 @@ class GroupsTest {
                 rewards.page("First", () -> null);
                 rewards.page("Second", () -> null);
             }).value(Tags.WHITE + "2 lists").icon(Items.EMERALD);
-        }, TineTesting.operator());
+        }, AddonTesting.operator());
 
         assertThat(SettingsFieldsTest.lore(buttons.get(0))).containsExactly("<white>2 settings");
         assertThat(SettingsFieldsTest.lore(buttons.get(1))).containsExactly("<white>2 lists");
@@ -101,8 +101,8 @@ class GroupsTest {
             });
         };
 
-        var player = GroupsTest.build(fields, TineTesting.player());
-        var allowed = GroupsTest.build(fields, TineTesting.player(DENIED));
+        var player = GroupsTest.build(fields, AddonTesting.player());
+        var allowed = GroupsTest.build(fields, AddonTesting.player(DENIED));
 
         assertThat(player).hasSize(1);
         assertThat(player.getFirst().index()).isZero();
@@ -117,11 +117,11 @@ class GroupsTest {
     @Test
     void gatesCoverTheGroup() {
         var values = new Values();
-        var gated = GroupsTest.build((page, fields) -> fields.group("Battle", (group, battle) -> GroupsTest.six(battle, values)).requires(DENIED, PermissionDefault.NONE), TineTesting.operator());
+        var gated = GroupsTest.build((page, fields) -> fields.group("Battle", (group, battle) -> GroupsTest.six(battle, values)).requires(DENIED, PermissionDefault.NONE), AddonTesting.operator());
         var inside = GroupsTest.build((page, fields) -> fields.group("Battle", (group, battle) -> {
             battle.number("Level Cap", Binding.target(values, () -> {}).field("level")).requires(DENIED, PermissionDefault.NONE);
             battle.toggle("Maximize PP", Binding.target(values, () -> {}).field("maxPp")).requires(DENIED, PermissionDefault.NONE);
-        }), TineTesting.operator());
+        }), AddonTesting.operator());
 
         assertThat(KitPagesTest.name(gated.getFirst())).isEqualTo("No Permission");
         assertThat(KitPagesTest.name(inside.getFirst())).isEqualTo("No Permission");
@@ -146,13 +146,13 @@ class GroupsTest {
             fields.gap();
         });
 
-        assertThat(TineTesting.fieldCounts(page, TineTesting.operator())).containsExactly(
+        assertThat(AddonTesting.fieldCounts(page, AddonTesting.operator())).containsExactly(
                 Map.entry("Gym Data", 2),
                 Map.entry("Gym Data > Battle", 7),
                 Map.entry("Gym Data > Battle > Rules", 2)
         );
         page.requires(DENIED, PermissionDefault.NONE);
-        assertThat(TineTesting.fieldCounts(page, TineTesting.operator())).containsExactly(Map.entry("Gym Data", 0));
+        assertThat(AddonTesting.fieldCounts(page, AddonTesting.operator())).containsExactly(Map.entry("Gym Data", 0));
     }
 
     /**
@@ -173,7 +173,7 @@ class GroupsTest {
                 row.toggle("D", target.field("maxPp"));
             });
             fields.toggle("E", target.field("maxPp"));
-        }, TineTesting.operator());
+        }, AddonTesting.operator());
 
         assertThat(buttons).extracting(Button::index).containsExactly(0, 9, 18, 19, 27);
         assertThat(EditorFields.rows(0)).isEqualTo(1);
@@ -206,7 +206,7 @@ class GroupsTest {
      * @return the buttons of the settings, without "Go Back"
      */
     private static List<Button> build(BiConsumer<SettingsPage, EditorFields> fields, PlayerReference player) {
-        var buttons = TineTesting.buttons(SettingsPage.of("Settings", null, 6, fields), player);
+        var buttons = AddonTesting.buttons(SettingsPage.of("Settings", null, 6, fields), player);
         return buttons.stream().filter(button -> button.index() < 45).toList();
     }
 

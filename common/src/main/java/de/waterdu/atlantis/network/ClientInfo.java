@@ -1,20 +1,20 @@
 package de.waterdu.atlantis.network;
 
-import de.waterdu.atlantis.network.internal.TineSchemas;
+import de.waterdu.atlantis.network.internal.AddonSchemas;
 
 import java.util.Map;
 import java.util.Objects;
 
 /**
  * What the client of a player told the server in its hello, when the player joined: its Atlantis version, its
- * protocol version and its Tines. Get it with {@code player.client()}. A client without Atlantis, such as a vanilla
+ * protocol version and its addons. Get it with {@code player.client()}. A client without Atlantis, such as a vanilla
  * client, gives {@link #NONE}.
  *
  * @param atlantisVersion the Atlantis version of the client, or an empty string if the client has no Atlantis
  * @param protocol the protocol version of the client, or {@code 0} if the client has no Atlantis
- * @param tines the Tines of the client that have messages, by their ID
+ * @param addons the addons of the client that have messages, by their ID
  */
-public record ClientInfo(String atlantisVersion, int protocol, Map<String, TineInfo> tines) {
+public record ClientInfo(String atlantisVersion, int protocol, Map<String, AddonInfo> addons) {
 
     /**
      * The info of a client without Atlantis, or of a client that did not answer the hello in time.
@@ -22,15 +22,15 @@ public record ClientInfo(String atlantisVersion, int protocol, Map<String, TineI
     public static final ClientInfo NONE = new ClientInfo("", 0, Map.of());
 
     /**
-     * Creates the info with an immutable copy of the Tines.
+     * Creates the info with an immutable copy of the addons.
      *
      * @param atlantisVersion the Atlantis version of the client, or an empty string if the client has no Atlantis
      * @param protocol the protocol version of the client, or {@code 0} if the client has no Atlantis
-     * @param tines the Tines of the client that have messages, by their ID
+     * @param addons the addons of the client that have messages, by their ID
      */
     public ClientInfo {
         Objects.requireNonNull(atlantisVersion, "atlantisVersion");
-        tines = Map.copyOf(tines);
+        addons = Map.copyOf(addons);
     }
 
     /**
@@ -43,37 +43,37 @@ public record ClientInfo(String atlantisVersion, int protocol, Map<String, TineI
     }
 
     /**
-     * Checks if the messages of a Tine can go between the server and this client: the client has the Tine, the
+     * Checks if the messages of an addon can go between the server and this client: the client has the addon, the
      * schema hash of its messages is the hash on this server, and the client has the protocol version of this server.
      *
-     * @param id the ID of the Tine
-     * @return {@code true} if the client has the Tine with the same messages as the server
+     * @param id the ID of the addon
+     * @return {@code true} if the client has the addon with the same messages as the server
      */
-    public boolean hasTine(String id) {
+    public boolean hasAddon(String id) {
         if (this.protocol != Network.PROTOCOL) {
             return false;
         }
 
-        var tine = this.tines.get(id);
-        var hash = TineSchemas.current().get(id);
-        return tine != null && hash != null && tine.schemaHash() == hash;
+        var addon = this.addons.get(id);
+        var hash = AddonSchemas.current().get(id);
+        return addon != null && hash != null && addon.schemaHash() == hash;
     }
 
     /**
-     * A Tine of a client.
+     * An addon of a client.
      *
-     * @param version the version of the Tine on the client
-     * @param schemaHash the schema hash of the messages of the Tine on the client
+     * @param version the version of the addon on the client
+     * @param schemaHash the schema hash of the messages of the addon on the client
      */
-    public record TineInfo(String version, long schemaHash) {
+    public record AddonInfo(String version, long schemaHash) {
 
         /**
-         * Creates the info of a Tine.
+         * Creates the info of an addon.
          *
-         * @param version the version of the Tine on the client
-         * @param schemaHash the schema hash of the messages of the Tine on the client
+         * @param version the version of the addon on the client
+         * @param schemaHash the schema hash of the messages of the addon on the client
          */
-        public TineInfo {
+        public AddonInfo {
             Objects.requireNonNull(version, "version");
         }
     }

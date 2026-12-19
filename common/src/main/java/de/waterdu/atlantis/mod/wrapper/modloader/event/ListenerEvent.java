@@ -6,9 +6,9 @@ import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.mod.impl.common.event.Cancellable;
 import de.waterdu.atlantis.mod.impl.common.event.EventPayload;
 import de.waterdu.atlantis.mod.object.ModObjectKey;
-import de.waterdu.atlantis.trident.TineContext;
-import de.waterdu.atlantis.trident.TineOwnership;
-import de.waterdu.atlantis.trident.TineRegistries;
+import de.waterdu.atlantis.trident.AddonContext;
+import de.waterdu.atlantis.trident.AddonOwnership;
+import de.waterdu.atlantis.trident.AddonRegistries;
 import de.waterdu.atlantis.trident.TridentLogger;
 import de.waterdu.atlantis.util.config.Key;
 import net.minecraft.world.InteractionResult;
@@ -81,10 +81,10 @@ public final class ListenerEvent<Payload extends EventPayload> extends UEvent<Pa
     }
 
     /**
-     * Calls only the listeners that the Tine added, in priority order. Trident uses it to replay the lifecycle events
-     * that a Tine missed after a reinitialize. Cancellation works as in {@link #emit(EventPayload)}.
+     * Calls only the listeners that the addon added, in priority order. Trident uses it to replay the lifecycle events
+     * that an addon missed after a reinitialize. Cancellation works as in {@link #emit(EventPayload)}.
      *
-     * @param owner the ID of the Tine
+     * @param owner the ID of the addon
      * @param payload the payload to give to the listeners
      * @return the same payload
      */
@@ -93,9 +93,9 @@ public final class ListenerEvent<Payload extends EventPayload> extends UEvent<Pa
     }
 
     /**
-     * Removes all listeners that the Tine added.
+     * Removes all listeners that the addon added.
      *
-     * @param owner the ID of the Tine
+     * @param owner the ID of the addon
      * @return the number of removed listeners
      */
     public synchronized int unlisten(String owner) {
@@ -105,8 +105,8 @@ public final class ListenerEvent<Payload extends EventPayload> extends UEvent<Pa
     }
 
     /**
-     * @param owner the ID of the Tine
-     * @return the number of listeners of this event that the Tine added
+     * @param owner the ID of the addon
+     * @return the number of listeners of this event that the addon added
      */
     public int countOwnedBy(String owner) {
         var count = 0;
@@ -119,9 +119,9 @@ public final class ListenerEvent<Payload extends EventPayload> extends UEvent<Pa
     }
 
     /**
-     * Removes the listeners that the Tine added from all events.
+     * Removes the listeners that the addon added from all events.
      *
-     * @param owner the ID of the Tine
+     * @param owner the ID of the addon
      * @return the number of removed listeners
      */
     public static int unlistenAll(String owner) {
@@ -133,10 +133,10 @@ public final class ListenerEvent<Payload extends EventPayload> extends UEvent<Pa
     }
 
     /**
-     * Counts the listeners that the Tine added to all events.
+     * Counts the listeners that the addon added to all events.
      *
-     * @param owner the ID of the Tine
-     * @return the number of listeners of the Tine
+     * @param owner the ID of the addon
+     * @return the number of listeners of the addon
      */
     public static int countAllOwnedBy(String owner) {
         var count = 0;
@@ -149,7 +149,7 @@ public final class ListenerEvent<Payload extends EventPayload> extends UEvent<Pa
     /**
      * Calls the listeners of the owner, or all listeners if the owner is {@code null}.
      *
-     * @param owner the ID of the Tine whose listeners to call, or {@code null} for all listeners
+     * @param owner the ID of the addon whose listeners to call, or {@code null} for all listeners
      * @param payload the payload to give to the listeners
      * @return the same payload
      */
@@ -181,7 +181,7 @@ public final class ListenerEvent<Payload extends EventPayload> extends UEvent<Pa
 
     /**
      * Logs the exception of a listener, unless the listener threw an exception of the same type less than a minute
-     * ago. The exception of a listener of a Tine goes through {@link TridentLogger}, which names the Tine.
+     * ago. The exception of a listener of an addon goes through {@link TridentLogger}, which names the addon.
      *
      * @param listener the listener that threw
      * @param error the exception
@@ -206,15 +206,15 @@ public final class ListenerEvent<Payload extends EventPayload> extends UEvent<Pa
 
     /**
      * Adds the listener and sorts the list by priority. The sort is stable, so listeners with the same priority keep
-     * the order that they were added in. If a Tine adds the listener, the listener belongs to the Tine, and the
-     * teardown of the Tine removes it.
+     * the order that they were added in. If an addon adds the listener, the listener belongs to the addon, and the
+     * teardown of the addon removes it.
      *
      * @param priority the priority of the listener
      * @param handler the handler to call when the event is emitted
      */
     @Override
     public void listen(Priority priority, Function<Payload, InteractionResult> handler) {
-        var owner = TineOwnership.callerTine();
+        var owner = AddonOwnership.callerAddon();
         var listener = new Listener<>(priority, handler, owner, new ListenerFailures());
         synchronized (this) {
             this.listeners.add(listener);
@@ -222,10 +222,10 @@ public final class ListenerEvent<Payload extends EventPayload> extends UEvent<Pa
         }
 
         if (owner != null) {
-            TineContext.of(owner).record(() -> this.remove(listener));
+            AddonContext.of(owner).record(() -> this.remove(listener));
 
             if (UEvent.REGISTRY_INJECT.equals(this.eventType())) {
-                TineRegistries.markRestartRequired(owner, "listens to registry injection");
+                AddonRegistries.markRestartRequired(owner, "listens to registry injection");
             }
         }
     }
@@ -244,7 +244,7 @@ public final class ListenerEvent<Payload extends EventPayload> extends UEvent<Pa
      *
      * @param priority the priority of the listener
      * @param handler the handler to call when the event is emitted
-     * @param owner the ID of the Tine that added the listener, or {@code null} if no Tine added it
+     * @param owner the ID of the addon that added the listener, or {@code null} if no addon added it
      * @param failures the exceptions that the listener threw, for the rate limit of their logs
      * @param <Payload> the type of the event payload
      */

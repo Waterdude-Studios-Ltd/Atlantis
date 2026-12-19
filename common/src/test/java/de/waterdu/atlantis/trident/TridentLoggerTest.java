@@ -20,11 +20,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 
 /**
- * Tests that {@link TridentLogger} names the Tine whose class logs, and only that Tine.
+ * Tests that {@link TridentLogger} names the addon whose class logs, and only that addon.
  */
 class TridentLoggerTest {
 
-    private static final String CODE = TineCode.class.getName();
+    private static final String CODE = AddonCode.class.getName();
 
     private Level level = Level.INFO;
 
@@ -38,25 +38,25 @@ class TridentLoggerTest {
     }
 
     /**
-     * Removes the Tines and owners that a test made, and restores the level of the Atlantis logger.
+     * Removes the addons and owners that a test made, and restores the level of the Atlantis logger.
      */
     @AfterEach
-    void clearTines() {
+    void clearAddons() {
         Trident.resetForTesting();
-        TineOwnership.clearForTesting();
+        AddonOwnership.clearForTesting();
         Configurator.setLevel("Atlantis", this.level);
     }
 
     /**
-     * Checks that every method of the logger puts the name of the Tine in brackets after the sign when a class of the
-     * Tine calls it.
+     * Checks that every method of the logger puts the name of the addon in brackets after the sign when a class of the
+     * addon calls it.
      */
     @Test
-    void aCallFromATineNamesTheTine() {
+    void aCallFromAnAddonNamesTheAddon() {
         Trident.add(container("aquagyms", "\"AquaGyms\"", 1));
 
         try (var log = LogCapture.atlantis()) {
-            TineCode.logEveryMethod();
+            AddonCode.logEveryMethod();
 
             assertThat(messages(log.events(Level.INFO))).containsExactly("♆ [AquaGyms] Log message here", "♆ [AquaGyms] info throwable", "♆ [AquaGyms] log severity");
             assertThat(messages(log.events(Level.WARN))).containsExactly("♆ [AquaGyms] warn 2", "♆ [AquaGyms] warn throwable", "♆ [AquaGyms] log throwable");
@@ -67,30 +67,30 @@ class TridentLoggerTest {
     }
 
     /**
-     * Checks that a call from a class of Atlantis keeps the sign alone, also while Tines are loaded.
+     * Checks that a call from a class of Atlantis keeps the sign alone, also while addons are loaded.
      */
     @Test
     void aCallFromAtlantisHasNoBrackets() {
         try (var log = LogCapture.atlantis()) {
-            TridentLogger.info("Loaded {} Tine(s)", 0);
+            TridentLogger.info("Loaded {} addons", 0);
             Trident.add(container("aquagyms", "\"AquaGyms\"", 1));
-            TridentLogger.info("Loaded {} Tine(s)", 1);
+            TridentLogger.info("Loaded {} addon", 1);
 
-            assertThat(messages(log.events(Level.INFO))).containsExactly("♆ Loaded 0 Tine(s)", "♆ Loaded 1 Tine(s)");
+            assertThat(messages(log.events(Level.INFO))).containsExactly("♆ Loaded 0 addons", "♆ Loaded 1 addon");
         }
     }
 
     /**
-     * Checks that a helper of the Tine that wraps the logger, and a lambda of the Tine that runs on another thread,
-     * still name the Tine, because the class of the frame counts and not the thread.
+     * Checks that a helper of the addon that wraps the logger, and a lambda of the addon that runs on another thread,
+     * still name the addon, because the class of the frame counts and not the thread.
      */
     @Test
-    void helpersAndLambdasOfTheTineNameTheTine() {
+    void helpersAndLambdasOfTheAddonNameTheAddon() {
         Trident.add(container("aquagyms", "\"AquaGyms\"", 1));
 
         try (var log = LogCapture.atlantis()) {
-            TineCode.helper("through a helper");
-            CompletableFuture.runAsync(TineCode.task("on another thread")).join();
+            AddonCode.helper("through a helper");
+            CompletableFuture.runAsync(AddonCode.task("on another thread")).join();
             CompletableFuture.runAsync(() -> TridentLogger.info("from a lambda of Atlantis")).join();
 
             assertThat(messages(log.events(Level.INFO))).containsExactly("♆ [AquaGyms] through a helper", "♆ [AquaGyms] on another thread", "♆ from a lambda of Atlantis");
@@ -98,10 +98,10 @@ class TridentLoggerTest {
     }
 
     /**
-     * Checks that a Tine without a name, or with a blank name, is named by its ID.
+     * Checks that an addon without a name, or with a blank name, is named by its ID.
      */
     @Test
-    void aTineWithoutANameUsesItsId() {
+    void anAddonWithoutANameUsesItsId() {
         Trident.add(container("unnamed", null, 1));
 
         assertThat(TridentLogger.prefixOfClass(CODE)).isEqualTo("♆ [unnamed] ");
@@ -135,15 +135,15 @@ class TridentLoggerTest {
 
         assertThat(TridentLogger.prefixOfClass("")).isEqualTo(TridentLogger.PREFIX);
         assertThat(TridentLogger.prefixOfClass("com.example.Unknown$$Lambda/0x01")).isEqualTo(TridentLogger.PREFIX);
-        assertThat(TridentLogger.prefixOfTine("missing")).isEqualTo("♆ [missing] ");
+        assertThat(TridentLogger.prefixOfAddon("missing")).isEqualTo("♆ [missing] ");
         assertThatCode(() -> TridentLogger.log(Severity.NONE, "nothing")).doesNotThrowAnyException();
     }
 
     /**
-     * Checks that {@link TridentLogger#logFor} names the given Tine, whatever class calls it.
+     * Checks that {@link TridentLogger#logFor} names the given addon, whatever class calls it.
      */
     @Test
-    void logForNamesTheGivenTine() {
+    void logForNamesTheGivenAddon() {
         Trident.add(container("aquagyms", "\"AquaGyms\"", 1));
 
         try (var log = LogCapture.atlantis()) {
@@ -154,16 +154,16 @@ class TridentLoggerTest {
     }
 
     /**
-     * Makes a container of a Tine that owns {@link TineCode}.
+     * Makes a container of an addon that owns {@link AddonCode}.
      *
-     * @param id the ID of the Tine
+     * @param id the ID of the addon
      * @param name the JSON value of the name, or {@code null} to leave it out
      * @param generation the generation of the container
      * @return the container
      */
-    private static TineContainer container(String id, @Nullable String name, int generation) {
+    private static AddonContainer container(String id, @Nullable String name, int generation) {
         var json = "{\"id\": \"" + id + "\", \"version\": \"1.0.0\"" + (name == null ? "" : ", \"name\": " + name) + "}";
-        return new TineContainer(TineMetadata.parse(json), List.of(), null, TineSource.empty(generation), Set.of(CODE), Map.of());
+        return new AddonContainer(AddonMetadata.parse(json), List.of(), null, AddonSource.empty(generation), Set.of(CODE), Map.of());
     }
 
     /**
@@ -177,9 +177,9 @@ class TridentLoggerTest {
     }
 
     /**
-     * Stands for a class of a Tine.
+     * Stands for a class of an addon.
      */
-    static final class TineCode {
+    static final class AddonCode {
 
         /**
          * Calls every method of the logger once.
@@ -200,7 +200,7 @@ class TridentLoggerTest {
         }
 
         /**
-         * Logs through a helper of the Tine.
+         * Logs through a helper of the addon.
          *
          * @param message the message
          */
@@ -209,7 +209,7 @@ class TridentLoggerTest {
         }
 
         /**
-         * Makes a task of the Tine that logs.
+         * Makes a task of the addon that logs.
          *
          * @param message the message
          * @return the task

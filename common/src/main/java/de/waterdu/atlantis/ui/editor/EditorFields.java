@@ -154,7 +154,7 @@ public final class EditorFields {
      * Adds a slot of a menu. The button opens a {@link SlotPage}, and shows "None" for a value outside the menu. For a
      * value that stands for no slot, add {@code .configure(page -> page.none(-1))}. With
      * {@code .configure(page -> page.bar().choice(...))}, the page also offers the navigation bar of the menu and
-     * values of the Tine, and the button shows a bar slot or the name of a choice. With
+     * values of the addon, and the button shows a bar slot or the name of a choice. With
      * {@code .configure(page -> page.validator(slot -> ...))}, the page refuses a pick with a message and keeps the old
      * value.
      *
@@ -562,7 +562,7 @@ public final class EditorFields {
         /**
          * Creates a field.
          *
-         * @param name the name of the setting, or {@code null} for a button of the Tine
+         * @param name the name of the setting, or {@code null} for a button of the addon
          * @param value gives the value text, or {@code null} for a field without a value
          * @param display makes the button for an index and the value text
          * @param opener makes the page that a click opens, or {@code null} if the button has its own click action
@@ -636,7 +636,7 @@ public final class EditorFields {
         /**
          * Adds a permission gate. A player without the node sees a "No Permission" barrier in the slot of the field,
          * checked at each build, and each click on the field checks the gate again. The page that the field opens
-         * gets the same gate. Give the node as a constant, so that the permission manifest of the Tine lists it.
+         * gets the same gate. Give the node as a constant, so that the permission manifest of the addon lists it.
          *
          * @param node the permission node
          * @param fallback the default of the node
@@ -753,7 +753,7 @@ public final class EditorFields {
         /**
          * Gets the name of the setting.
          *
-         * @return the name, or {@code null} for a button of the Tine
+         * @return the name, or {@code null} for a button of the addon
          */
         final @Nullable Object name() {
             return this.name;

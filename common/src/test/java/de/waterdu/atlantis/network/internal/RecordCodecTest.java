@@ -4,8 +4,8 @@ import com.mojang.serialization.Lifecycle;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.LogCapture;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
-import de.waterdu.atlantis.trident.TineContext;
-import de.waterdu.atlantis.trident.TineOwnership;
+import de.waterdu.atlantis.trident.AddonContext;
+import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.util.text.Text;
 import io.netty.buffer.Unpooled;
 import io.netty.handler.codec.DecoderException;
@@ -728,18 +728,18 @@ class RecordCodecTest {
     }
 
     /**
-     * Checks that the codec of a record class is built once, and that the teardown of the Tine that owns the class
+     * Checks that the codec of a record class is built once, and that the teardown of the addon that owns the class
      * drops it from the cache.
      */
     @Test
     void codecIsCachedUntilTheOwnerTearsDown() {
         assertThat(RecordCodec.of(Inner.class)).isSameAs(RecordCodec.of(Inner.class));
 
-        TineOwnership.register("codec_tine", List.of(Owned.class.getName()));
+        AddonOwnership.register("codec_addon", List.of(Owned.class.getName()));
         var owned = RecordCodec.of(Owned.class);
         assertThat(RecordCodec.of(Owned.class)).isSameAs(owned);
 
-        TineContext.of("codec_tine").teardown();
+        AddonContext.of("codec_addon").teardown();
 
         assertThat(RecordCodec.of(Owned.class)).isNotSameAs(owned);
     }
@@ -1260,7 +1260,7 @@ class RecordCodecTest {
     }
 
     /**
-     * A record that a Tine owns in {@link #codecIsCachedUntilTheOwnerTearsDown()}.
+     * A record that an addon owns in {@link #codecIsCachedUntilTheOwnerTearsDown()}.
      *
      * @param number a number
      */

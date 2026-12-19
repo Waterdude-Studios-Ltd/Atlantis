@@ -12,11 +12,11 @@ import de.waterdu.atlantis.network.internal.Requests;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.LogCapture;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
-import de.waterdu.atlantis.trident.TineContainer;
-import de.waterdu.atlantis.trident.TineMetadata;
-import de.waterdu.atlantis.trident.TineOwnership;
-import de.waterdu.atlantis.trident.TineRegistries;
-import de.waterdu.atlantis.trident.TineSource;
+import de.waterdu.atlantis.trident.AddonContainer;
+import de.waterdu.atlantis.trident.AddonMetadata;
+import de.waterdu.atlantis.trident.AddonOwnership;
+import de.waterdu.atlantis.trident.AddonRegistries;
+import de.waterdu.atlantis.trident.AddonSource;
 import de.waterdu.atlantis.trident.Trident;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -67,8 +67,8 @@ class NetworkTest {
     private TestPeer client;
 
     /**
-     * Loads the Tines {@value #POINTS} and {@value #SKILLS} with their message records, and connects a client side to
-     * a server side. The messages of both Tines are on for both sides.
+     * Loads the addons {@value #POINTS} and {@value #SKILLS} with their message records, and connects a client side to
+     * a server side. The messages of both addons are on for both sides.
      */
     @BeforeEach
     void connect() {
@@ -83,7 +83,7 @@ class NetworkTest {
     }
 
     /**
-     * Removes the Tines that the test loaded.
+     * Removes the addons that the test loaded.
      */
     @AfterEach
     void unload() {
@@ -96,7 +96,7 @@ class NetworkTest {
     @Test
     void serverHandlerGetsTheMessage() {
         var got = new ArrayList<Object>();
-        TineOwnership.runAs(POINTS, () -> Network.onServer(Ping.class, (player, ping) -> got.add(List.of(player, ping))));
+        AddonOwnership.runAs(POINTS, () -> Network.onServer(Ping.class, (player, ping) -> got.add(List.of(player, ping))));
 
         var sent = Network.toServer(new Ping(7, "hello"));
 
@@ -105,13 +105,13 @@ class NetworkTest {
     }
 
     /**
-     * Checks that the server and client handlers run as the Tine that registered them.
+     * Checks that the server and client handlers run as the addon that registered them.
      */
     @Test
-    void handlerRunsAsItsTine() {
-        TineOwnership.runAs(POINTS, () -> {
-            Network.onServer(Ping.class, (player, ping) -> this.calls.add("server " + TineOwnership.callerTine()));
-            Network.onClient(Ping.class, ping -> this.calls.add("client " + TineOwnership.callerTine()));
+    void handlerRunsAsItsAddon() {
+        AddonOwnership.runAs(POINTS, () -> {
+            Network.onServer(Ping.class, (player, ping) -> this.calls.add("server " + AddonOwnership.callerAddon()));
+            Network.onClient(Ping.class, ping -> this.calls.add("client " + AddonOwnership.callerAddon()));
         });
 
         Network.toServer(new Ping(1, ""));
@@ -121,12 +121,12 @@ class NetworkTest {
     }
 
     /**
-     * Checks that a message with an ID that its Tine does not have is a bad frame, which {@code Frames} counts, and
-     * that its handler is not called. A known message whose Tine has no handler for it is dropped without counting.
+     * Checks that a message with an ID that its addon does not have is a bad frame, which {@code Frames} counts, and
+     * that its handler is not called. A known message whose addon has no handler for it is dropped without counting.
      */
     @Test
     void unknownIdIsDroppedAndCounted() {
-        TineOwnership.runAs(POINTS, () -> Network.onServer(Ping.class, (player, ping) -> this.calls.add("ping")));
+        AddonOwnership.runAs(POINTS, () -> Network.onServer(Ping.class, (player, ping) -> this.calls.add("ping")));
         var unknown = new Unknown(POINTS + ":nope");
 
         assertThatThrownBy(() -> this.receiveOnServer(FrameKind.MESSAGE, unknown.write())).isInstanceOf(BadFrameException.class);
@@ -139,12 +139,12 @@ class NetworkTest {
     }
 
     /**
-     * Checks that a message of a Tine whose messages are off for the client is a bad frame, and that its handler is not
-     * called. The client also does not send it.
+     * Checks that a message of an addon whose messages are off for the client is a bad frame, and that its handler is
+     * not called. The client also does not send it.
      */
     @Test
-    void messageOfADisabledTineIsDropped() {
-        TineOwnership.runAs(POINTS, () -> Network.onServer(Ping.class, (player, ping) -> this.calls.add("ping")));
+    void messageOfADisabledAddonIsDropped() {
+        AddonOwnership.runAs(POINTS, () -> Network.onServer(Ping.class, (player, ping) -> this.calls.add("ping")));
         this.server.enabled = Set.of(SKILLS);
         this.server.advertised = Set.of(SKILLS);
         var frames = MessageRegistry.write(FrameKind.MESSAGE, 0, MessageRegistry.type(Ping.class), new Ping(1, ""), access(), PacketFlow.SERVERBOUND);
@@ -159,11 +159,11 @@ class NetworkTest {
 
     /**
      * Checks that a request gets the reply that its handler returns, and that the reply type is found through an
-     * interface between the record and {@link TineRequest}.
+     * interface between the record and {@link AddonRequest}.
      */
     @Test
     void requestGetsItsReply() throws Exception {
-        TineOwnership.runAs(POINTS, () -> {
+        AddonOwnership.runAs(POINTS, () -> {
             Network.onRequest(Score.class, (player, score) -> score.name().length());
             Network.onRequest(Ask.class, (player, ask) -> List.of(ask.question(), "yes"));
         });
@@ -182,7 +182,7 @@ class NetworkTest {
     @Test
     void requestReplyAsAFuture() throws Exception {
         var later = new CompletableFuture<Integer>();
-        TineOwnership.runAs(POINTS, () -> Network.onRequest(Slow.class, (player, slow) -> later));
+        AddonOwnership.runAs(POINTS, () -> Network.onRequest(Slow.class, (player, slow) -> later));
 
         var reply = Network.request(new Slow());
 
@@ -196,18 +196,18 @@ class NetworkTest {
     /**
      * Checks that an exception of a request handler fails the future of the client with a message that names only the
      * request, so that no detail of the server reaches the client, and that it does not count against the client, also
-     * when it is an {@link IndexOutOfBoundsException}. Only a {@link TineRequestException} gives its message, also when
-     * the stage of the handler fails with it.
+     * when it is an {@link IndexOutOfBoundsException}. Only an {@link AddonRequestException} gives its message, also
+     * when the stage of the handler fails with it.
      */
     @Test
     void handlerExceptionFailsTheRequest() {
         var later = new CompletableFuture<Integer>();
-        TineOwnership.runAs(POINTS, () -> {
+        AddonOwnership.runAs(POINTS, () -> {
             Network.onRequest(Score.class, (player, score) -> {
                 throw new IllegalStateException("jdbc:mysql://db.internal/points?password=secret");
             });
             Network.onRequest(Ask.class, (player, ask) -> {
-                throw new TineRequestException("You have no points yet.");
+                throw new AddonRequestException("You have no points yet.");
             });
             Network.onRequest(Slow.class, (player, slow) -> later);
         });
@@ -215,14 +215,14 @@ class NetworkTest {
         var score = Network.request(new Score("Water"));
         var ask = Network.request(new Ask("ok?"));
         var slow = Network.request(new Slow());
-        later.completeExceptionally(new TineRequestException("Try again later."));
+        later.completeExceptionally(new AddonRequestException("Try again later."));
 
         assertThatThrownBy(score::get).isInstanceOf(ExecutionException.class)
                 .cause()
-                .isInstanceOf(TineRequestException.class)
+                .isInstanceOf(AddonRequestException.class)
                 .hasMessage("The handler of points:score failed");
-        assertThatThrownBy(ask::get).cause().isInstanceOf(TineRequestException.class).hasMessage("You have no points yet.");
-        assertThatThrownBy(slow::get).cause().isInstanceOf(TineRequestException.class).hasMessage("Try again later.");
+        assertThatThrownBy(ask::get).cause().isInstanceOf(AddonRequestException.class).hasMessage("You have no points yet.");
+        assertThatThrownBy(slow::get).cause().isInstanceOf(AddonRequestException.class).hasMessage("Try again later.");
         assertThat(this.server.connection.badFrames().count()).isZero();
         assertThat(this.server.connection.handlerFaults().logged()).isEqualTo(1);
     }
@@ -234,7 +234,7 @@ class NetworkTest {
      */
     @Test
     void checkedExceptionOfAHandlerIsAFault() {
-        TineOwnership.runAs(POINTS, () -> {
+        AddonOwnership.runAs(POINTS, () -> {
             Network.onServer(Ping.class, (player, ping) -> NetworkTest.sneakyThrow(new IOException("disk")));
             Network.onRequest(Score.class, (player, score) -> {
                 NetworkTest.sneakyThrow(new SQLException("db"));
@@ -249,8 +249,8 @@ class NetworkTest {
         var score = Network.request(new Score("Water"));
         var ask = Network.request(new Ask("ok?"));
 
-        assertThatThrownBy(score::get).cause().isInstanceOf(TineRequestException.class).hasMessage("The handler of points:score failed");
-        assertThatThrownBy(ask::get).cause().isInstanceOf(TineRequestException.class).hasMessage("The handler of points:ask failed");
+        assertThatThrownBy(score::get).cause().isInstanceOf(AddonRequestException.class).hasMessage("The handler of points:score failed");
+        assertThatThrownBy(ask::get).cause().isInstanceOf(AddonRequestException.class).hasMessage("The handler of points:ask failed");
         assertThat(this.server.connection.badFrames().count()).isZero();
     }
 
@@ -260,7 +260,7 @@ class NetworkTest {
      */
     @Test
     void suppressedFaultsAreLoggedAtDebug() {
-        TineOwnership.runAs(POINTS, () -> Network.onServer(Ping.class, (player, ping) -> {
+        AddonOwnership.runAs(POINTS, () -> Network.onServer(Ping.class, (player, ping) -> {
             throw new IllegalStateException("fault " + ping.number());
         }));
         var level = LogManager.getLogger("Atlantis").getLevel();
@@ -286,12 +286,12 @@ class NetworkTest {
     }
 
     /**
-     * Checks that after an unload of a Tine that the handshake advertised to the client, the messages of the client for
-     * it are dropped without counting, and its requests fail at once with a reply.
+     * Checks that after an unload of an addon that the handshake advertised to the client, the messages of the client
+     * for it are dropped without counting, and its requests fail at once with a reply.
      */
     @Test
     void unloadKeepsAnHonestClient() {
-        TineOwnership.runAs(POINTS, () -> {
+        AddonOwnership.runAs(POINTS, () -> {
             Network.onServer(Ping.class, (player, ping) -> this.calls.add("ping"));
             Network.onRequest(Score.class, (player, score) -> 1);
         });
@@ -305,7 +305,7 @@ class NetworkTest {
         this.server.enabled = Set.of(SKILLS);
         sent.forEach(forward);
 
-        assertThatThrownBy(reply::get).cause().isInstanceOf(TineRequestException.class).hasMessage("The messages of Tine points are off for this client");
+        assertThatThrownBy(reply::get).cause().isInstanceOf(AddonRequestException.class).hasMessage("The messages of addon points are off for this client");
         assertThat(this.calls).isEmpty();
         assertThat(this.server.connection.badFrames().count()).isZero();
     }
@@ -317,14 +317,14 @@ class NetworkTest {
     @Test
     void waitingRequestsHaveACap() {
         var later = new CompletableFuture<Integer>();
-        TineOwnership.runAs(POINTS, () -> Network.onRequest(Slow.class, (player, slow) -> later));
+        AddonOwnership.runAs(POINTS, () -> Network.onRequest(Slow.class, (player, slow) -> later));
         var replies = new ArrayList<CompletableFuture<Integer>>();
         for (var i = 0; i <= MessageRegistry.MAX_WAITING; i++) {
             replies.add(Network.request(new Slow()));
         }
 
         assertThat(replies.subList(0, MessageRegistry.MAX_WAITING)).allMatch(reply -> !reply.isDone());
-        assertThatThrownBy(replies.getLast()::get).cause().isInstanceOf(TineRequestException.class).hasMessageContaining("too many requests");
+        assertThatThrownBy(replies.getLast()::get).cause().isInstanceOf(AddonRequestException.class).hasMessageContaining("too many requests");
 
         later.complete(5);
 
@@ -344,7 +344,7 @@ class NetworkTest {
         assertThat(requests.expire(System.nanoTime())).isZero();
         assertThat(reply).isNotDone();
         assertThat(requests.expire(System.nanoTime() + Requests.TIMEOUT.plus(Duration.ofSeconds(1)).toNanos())).isEqualTo(1);
-        assertThatThrownBy(reply::get).cause().isInstanceOf(TineRequestException.class).hasMessageContaining("timed out");
+        assertThatThrownBy(reply::get).cause().isInstanceOf(AddonRequestException.class).hasMessageContaining("timed out");
     }
 
     /**
@@ -361,8 +361,8 @@ class NetworkTest {
 
         slot.drop();
 
-        assertThatThrownBy(first::get).cause().isInstanceOf(TineRequestException.class).hasMessageContaining("closed");
-        assertThatThrownBy(second::get).cause().isInstanceOf(TineRequestException.class).hasMessageContaining("closed");
+        assertThatThrownBy(first::get).cause().isInstanceOf(AddonRequestException.class).hasMessageContaining("closed");
+        assertThatThrownBy(second::get).cause().isInstanceOf(AddonRequestException.class).hasMessageContaining("closed");
 
         var late = new Requests(() -> true, Runnable::run);
         late.close();
@@ -373,28 +373,28 @@ class NetworkTest {
     }
 
     /**
-     * Checks that the teardown of a Tine removes its handlers, fails its requests that wait for a reply, and leaves
-     * the handlers of other Tines.
+     * Checks that the teardown of an addon removes its handlers, fails its requests that wait for a reply, and leaves
+     * the handlers of other addons.
      */
     @Test
     void teardownRemovesHandlersAndFailsRequests() {
         this.client.onSend = frame -> {};
-        TineOwnership.runAs(POINTS, () -> {
+        AddonOwnership.runAs(POINTS, () -> {
             Network.onServer(Ping.class, (player, ping) -> {});
             Network.onClient(Ping.class, ping -> {});
             Network.onRequest(Score.class, (player, score) -> 1);
         });
-        TineOwnership.runAs(SKILLS, () -> Network.onServer(Skill.class, (player, skill) -> {}));
+        AddonOwnership.runAs(SKILLS, () -> Network.onServer(Skill.class, (player, skill) -> {}));
         var reply = Network.request(new Score("Water"));
 
-        assertThat(TineRegistries.ownedRegistrations(POINTS)).containsEntry(TineRegistries.MESSAGES, 3);
+        assertThat(AddonRegistries.ownedRegistrations(POINTS)).containsEntry(AddonRegistries.MESSAGES, 3);
 
-        var removed = TineRegistries.teardownRegistries(POINTS);
+        var removed = AddonRegistries.teardownRegistries(POINTS);
 
-        assertThat(removed).containsEntry(TineRegistries.MESSAGES, 3);
-        assertThat(TineRegistries.ownedRegistrations(POINTS)).containsEntry(TineRegistries.MESSAGES, 0);
-        assertThat(TineRegistries.ownedRegistrations(SKILLS)).containsEntry(TineRegistries.MESSAGES, 1);
-        assertThatThrownBy(reply::get).cause().isInstanceOf(TineRequestException.class).hasMessage("Tine points was unloaded");
+        assertThat(removed).containsEntry(AddonRegistries.MESSAGES, 3);
+        assertThat(AddonRegistries.ownedRegistrations(POINTS)).containsEntry(AddonRegistries.MESSAGES, 0);
+        assertThat(AddonRegistries.ownedRegistrations(SKILLS)).containsEntry(AddonRegistries.MESSAGES, 1);
+        assertThatThrownBy(reply::get).cause().isInstanceOf(AddonRequestException.class).hasMessage("Addon points was unloaded");
     }
 
     /**
@@ -404,7 +404,7 @@ class NetworkTest {
     @Test
     void teardownFailsARequestThatWaitsOnTheServer() {
         var later = new CompletableFuture<Integer>();
-        TineOwnership.runAs(POINTS, () -> Network.onRequest(Slow.class, (player, slow) -> later));
+        AddonOwnership.runAs(POINTS, () -> Network.onRequest(Slow.class, (player, slow) -> later));
         var replies = new AtomicInteger();
         var forward = this.server.onSend;
         this.server.onSend = frame -> {
@@ -413,40 +413,40 @@ class NetworkTest {
         };
         var reply = Network.request(new Slow());
 
-        MessageRegistry.removeTine(POINTS);
+        MessageRegistry.removeAddon(POINTS);
         later.complete(1);
 
-        assertThatThrownBy(reply::get).cause().isInstanceOf(TineRequestException.class).hasMessage("Tine points was unloaded");
+        assertThatThrownBy(reply::get).cause().isInstanceOf(AddonRequestException.class).hasMessage("Addon points was unloaded");
         assertThat(replies).hasValue(1);
     }
 
     /**
-     * Checks that a Tine cannot handle a message type of another Tine, that a type outside any Tine is refused, and
+     * Checks that an addon cannot handle a message type of another addon, that a type outside any addon is refused, and
      * that a request cannot be handled as a message or the other way round.
      */
     @Test
-    void typeOfAnotherTineIsRefused() {
-        assertThatThrownBy(() -> TineOwnership.runAs(SKILLS, () -> Network.onServer(Ping.class, (player, ping) -> {})))
+    void typeOfAnotherAddonIsRefused() {
+        assertThatThrownBy(() -> AddonOwnership.runAs(SKILLS, () -> Network.onServer(Ping.class, (player, ping) -> {})))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("Tine skills cannot handle");
+                .hasMessageContaining("Addon skills cannot handle");
         assertThatThrownBy(() -> Network.onClient(Ping.class, ping -> {}))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("No Tine cannot handle");
-        assertThatThrownBy(() -> TineOwnership.runAs(POINTS, () -> Network.onServer(Outside.class, (player, outside) -> {})))
+                .hasMessageContaining("No addon cannot handle");
+        assertThatThrownBy(() -> AddonOwnership.runAs(POINTS, () -> Network.onServer(Outside.class, (player, outside) -> {})))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("not a class of a loaded Tine");
-        assertThatThrownBy(() -> TineOwnership.runAs(POINTS, () -> MessageRegistry.onServer(Score.class, (player, score) -> null, false)))
+                .hasMessageContaining("not a class of a loaded addon");
+        assertThatThrownBy(() -> AddonOwnership.runAs(POINTS, () -> MessageRegistry.onServer(Score.class, (player, score) -> null, false)))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> Network.toServer(new Score("Water")))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
     /**
-     * Checks that a request record that uses {@link TineRequest} as a raw type is refused.
+     * Checks that a request record that uses {@link AddonRequest} as a raw type is refused.
      */
     @Test
     void rawRequestIsRefused() {
-        assertThatThrownBy(() -> TineOwnership.runAs(POINTS, () -> MessageRegistry.onServer(Raw.class, (player, raw) -> 1, true)))
+        assertThatThrownBy(() -> AddonOwnership.runAs(POINTS, () -> MessageRegistry.onServer(Raw.class, (player, raw) -> 1, true)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("must give the type of its reply");
     }
@@ -456,7 +456,7 @@ class NetworkTest {
      */
     @Test
     void aSecondHandlerReplacesTheFirst() {
-        TineOwnership.runAs(POINTS, () -> {
+        AddonOwnership.runAs(POINTS, () -> {
             Network.onServer(Ping.class, (player, ping) -> this.calls.add("first"));
             Network.onServer(Ping.class, (player, ping) -> this.calls.add("second"));
         });
@@ -496,16 +496,16 @@ class NetworkTest {
     }
 
     /**
-     * Adds a Tine with message records to Trident, and makes it the owner of the records.
+     * Adds an addon with message records to Trident, and makes it the owner of the records.
      *
-     * @param id the ID of the Tine
-     * @param messageTypes the message records of the Tine
+     * @param id the ID of the addon
+     * @param messageTypes the message records of the addon
      */
     private static void load(String id, Class<?>... messageTypes) {
         var names = Arrays.stream(messageTypes).map(Class::getName).collect(Collectors.toSet());
-        var metadata = TineMetadata.parse("{\"id\": \"" + id + "\", \"version\": \"1.0.0\"}");
-        Trident.add(new TineContainer(metadata, List.of(), null, TineSource.empty(1), names, Map.of(), names));
-        TineOwnership.register(id, names);
+        var metadata = AddonMetadata.parse("{\"id\": \"" + id + "\", \"version\": \"1.0.0\"}");
+        Trident.add(new AddonContainer(metadata, List.of(), null, AddonSource.empty(1), names, Map.of(), names));
+        AddonOwnership.register(id, names);
     }
 
     /**
@@ -521,7 +521,7 @@ class NetworkTest {
      * @param number a number
      * @param text a text
      */
-    record Ping(int number, String text) implements TineMessage {
+    record Ping(int number, String text) implements AddonMessage {
     }
 
     /**
@@ -529,7 +529,7 @@ class NetworkTest {
      *
      * @param name a name
      */
-    record Score(String name) implements TineRequest<Integer> {
+    record Score(String name) implements AddonRequest<Integer> {
     }
 
     /**
@@ -537,7 +537,7 @@ class NetworkTest {
      *
      * @param <X> the type of the elements of the reply
      */
-    interface Question<X> extends TineRequest<List<X>> {
+    interface Question<X> extends AddonRequest<List<X>> {
     }
 
     /**
@@ -551,14 +551,14 @@ class NetworkTest {
     /**
      * A request of {@value #POINTS} whose handler answers later.
      */
-    record Slow() implements TineRequest<Integer> {
+    record Slow() implements AddonRequest<Integer> {
     }
 
     /**
      * A request of {@value #POINTS} that does not give its reply type.
      */
     @SuppressWarnings("rawtypes")
-    record Raw() implements TineRequest {
+    record Raw() implements AddonRequest {
     }
 
     /**
@@ -566,13 +566,13 @@ class NetworkTest {
      *
      * @param level a level
      */
-    record Skill(int level) implements TineMessage {
+    record Skill(int level) implements AddonMessage {
     }
 
     /**
-     * A message record that no Tine owns.
+     * A message record that no addon owns.
      */
-    record Outside() implements TineMessage {
+    record Outside() implements AddonMessage {
     }
 
     /**
@@ -621,21 +621,21 @@ class NetworkTest {
         }
 
         /**
-         * @param tineId the ID of a Tine
-         * @return {@code true} if the Tine is in the enabled set
+         * @param addonId the ID of an addon
+         * @return {@code true} if the addon is in the enabled set
          */
         @Override
-        public boolean isEnabled(String tineId) {
-            return this.enabled.contains(tineId);
+        public boolean isEnabled(String addonId) {
+            return this.enabled.contains(addonId);
         }
 
         /**
-         * @param tineId the ID of a Tine
-         * @return {@code true} if the Tine is in the set of the Tines that the handshake advertised
+         * @param addonId the ID of an addon
+         * @return {@code true} if the addon is in the set of the addons that the handshake advertised
          */
         @Override
-        public boolean wasAdvertised(String tineId) {
-            return this.advertised.contains(tineId);
+        public boolean wasAdvertised(String addonId) {
+            return this.advertised.contains(addonId);
         }
 
         /**

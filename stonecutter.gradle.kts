@@ -1,7 +1,7 @@
-import de.waterdu.atlantis.tine.gradle.remote.GenerateUpdateJson
-import de.waterdu.atlantis.tine.gradle.remote.SftpTask
-import de.waterdu.atlantis.tine.gradle.remote.UpdateJson
-import de.waterdu.atlantis.tine.gradle.remote.UploadUpdateJson
+import de.waterdu.atlantis.addon.gradle.remote.GenerateUpdateJson
+import de.waterdu.atlantis.addon.gradle.remote.SftpTask
+import de.waterdu.atlantis.addon.gradle.remote.UpdateJson
+import de.waterdu.atlantis.addon.gradle.remote.UploadUpdateJson
 
 plugins {
     id("dev.kikugie.stonecutter")
@@ -15,8 +15,8 @@ val cleanMavenStaging = tasks.register<Delete>("cleanMavenStaging") {
     delete(layout.buildDirectory.dir(MAVEN_STAGING))
 }
 
-val stageTineGradle = tasks.register<GradleBuild>("stageTineGradle") {
-    dir = file("tine-gradle")
+val stageAddonGradle = tasks.register<GradleBuild>("stageAddonGradle") {
+    dir = file("addon-gradle")
     tasks = listOf("publishAllPublicationsToStagingRepository")
     mustRunAfter(cleanMavenStaging)
 }
@@ -134,14 +134,14 @@ tasks.matching { it.name.endsWith("ToStagingRepository") }.configureEach {
 
 val uploadMaven = tasks.register<UploadMaven>("uploadMaven") {
     group = "publishing"
-    description = "Uploads the staged Atlantis (universal jar), loader and Tine Gradle plugin artifacts to the Waterdude maven over SFTP."
-    dependsOn(cleanMavenStaging, stageTineGradle, "publishUniversalPublicationToStagingRepository")
+    description = "Uploads the staged Atlantis (universal jar), loader and addon Gradle plugin artifacts to the Waterdude maven over SFTP."
+    dependsOn(cleanMavenStaging, stageAddonGradle, "publishUniversalPublicationToStagingRepository")
     mustRunAfter(generateUpdateJson)
     listOf("common", "fabric", "neoforge").forEach { dependsOn(":$it:$publishMinecraft:publishAllPublicationsToStagingRepository") }
 
     connection()
     staging = layout.buildDirectory.dir(MAVEN_STAGING)
-    schema = layout.projectDirectory.file("common/src/main/resources/schemas/tine.schema.json")
+    schema = layout.projectDirectory.file("common/src/main/resources/schemas/addon.schema.json")
     mavenPath = providers.gradleProperty("waterdude.sftp.mavenPath")
     schemaPath = providers.gradleProperty("waterdude.sftp.schemaPath")
     repositoryUrl = providers.gradleProperty("waterdude.maven.url")
@@ -161,7 +161,7 @@ val uploadUpdateJson = tasks.register<UploadUpdateJson>("uploadUpdateJson") {
 
 tasks.register("publishToMavenRemote") {
     group = "publishing"
-    description = "Publishes Atlantis, its loader jars and the Tine Gradle plugin to the Waterdude maven, and updates Atlantis' update JSON."
+    description = "Publishes Atlantis, its loader jars and the addon Gradle plugin to the Waterdude maven, and updates Atlantis' update JSON."
     dependsOn(generateUpdateJson, uploadMaven, uploadUpdateJson)
 }
 

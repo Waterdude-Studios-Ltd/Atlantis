@@ -1,6 +1,6 @@
 package de.waterdu.atlantis;
 
-import de.waterdu.atlantis.network.internal.TineMessageValidator;
+import de.waterdu.atlantis.network.internal.AddonMessageValidator;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -22,9 +22,9 @@ class AnnotationProcessorsTest {
     private static final String INCREMENTAL = "META-INF/gradle/incremental.annotation.processors";
 
     /**
-     * Checks that Gradle knows each processor of the service file as an incremental processor, so that a Tine build
+     * Checks that Gradle knows each processor of the service file as an incremental processor, so that an addon build
      * compiles incrementally. Each one is aggregating, so that Gradle checks all of its types again, except
-     * {@link TineMessageValidator}: it gets every annotation, and Gradle recompiles all sources for an aggregating
+     * {@link AddonMessageValidator}: it gets every annotation, and Gradle recompiles all sources for an aggregating
      * processor that gets an annotation with source retention, such as {@link Override}.
      *
      * @throws IOException if a file cannot be read
@@ -34,7 +34,7 @@ class AnnotationProcessorsTest {
         var processors = atlantisLines(SERVICES);
         var declared = new ArrayList<String>();
         for (var processor : processors) {
-            var type = processor.equals(TineMessageValidator.class.getName()) ? "isolating" : "aggregating";
+            var type = processor.equals(AddonMessageValidator.class.getName()) ? "isolating" : "aggregating";
             declared.add(processor + "," + type);
         }
 

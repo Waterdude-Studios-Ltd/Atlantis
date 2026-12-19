@@ -3,8 +3,8 @@ package de.waterdu.atlantis.network.internal;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 
 /**
- * Gives the names of Tine messages. It uses no class of Minecraft, because {@link TineMessageValidator} uses it on the
- * processor path of a Tine build, which has no Minecraft classes.
+ * Gives the names of addon messages. It uses no class of Minecraft, because {@link AddonMessageValidator} uses it on
+ * the processor path of an addon build, which has no Minecraft classes.
  */
 final class MessageNames {
 

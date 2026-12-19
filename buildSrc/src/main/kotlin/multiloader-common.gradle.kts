@@ -1,4 +1,4 @@
-import de.waterdu.atlantis.tine.gradle.permissions.registerPermissionManifest
+import de.waterdu.atlantis.addon.gradle.permissions.registerPermissionManifest
 
 plugins {
     id("java")

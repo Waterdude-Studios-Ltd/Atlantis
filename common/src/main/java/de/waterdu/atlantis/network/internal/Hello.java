@@ -2,7 +2,7 @@ package de.waterdu.atlantis.network.internal;
 
 import de.waterdu.atlantis.network.ClientInfo;
 import de.waterdu.atlantis.network.Network;
-import de.waterdu.atlantis.trident.TineMetadata;
+import de.waterdu.atlantis.trident.AddonMetadata;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import net.minecraft.network.FriendlyByteBuf;
 
@@ -19,25 +19,25 @@ import java.util.regex.Pattern;
  * <ol>
  *     <li>the protocol version (VarInt), at least {@code 1};</li>
  *     <li>the Atlantis version (string), a valid version;</li>
- *     <li>the number of Tines (VarInt), at most {@link #MAX_TINES};</li>
- *     <li>for each Tine, its ID (string), its version (string, only in {@link FrameKind#HELLO}) and the schema hash
+ *     <li>the number of addons (VarInt), at most {@link #MAX_ADDONS};</li>
+ *     <li>for each addon, its ID (string), its version (string, only in {@link FrameKind#HELLO}) and the schema hash
  *     of its messages (long).</li>
  * </ol>
  * A valid version has 1 to {@link #MAX_VERSION_LENGTH} letters, digits, {@code .}, {@code +}, {@code -} and
- * {@code _}, as semantic versions do. A Tine ID is a valid Tine ID of at most {@link #MAX_ID_LENGTH} characters, and
+ * {@code _}, as semantic versions do. An addon ID is a valid addon ID of at most {@link #MAX_ID_LENGTH} characters, and
  * occurs once. The reader refuses other strings, so no control character or line break of a client reaches the log or
- * {@link ClientInfo}. The writers leave out each Tine whose ID or version is not valid, so a write never fails;
- * {@link TineSchemas} turns the messages of such a Tine off.
+ * {@link ClientInfo}. The writers leave out each addon whose ID or version is not valid, so a write never fails;
+ * {@link AddonSchemas} turns the messages of such an addon off.
  */
 public final class Hello {
 
     /**
-     * The largest number of Tines in one hello.
+     * The largest number of addons in one hello.
      */
-    static final int MAX_TINES = 4096;
+    static final int MAX_ADDONS = 4096;
 
     /**
-     * The longest Tine ID in a hello, in characters.
+     * The longest addon ID in a hello, in characters.
      */
     static final int MAX_ID_LENGTH = 64;
 
@@ -56,13 +56,13 @@ public final class Hello {
     }
 
     /**
-     * Checks if a Tine ID can be in a hello.
+     * Checks if an addon ID can be in a hello.
      *
      * @param id the ID
-     * @return {@code true} if the ID is a valid Tine ID of at most {@link #MAX_ID_LENGTH} characters
+     * @return {@code true} if the ID is a valid addon ID of at most {@link #MAX_ID_LENGTH} characters
      */
-    public static boolean isValidTineId(String id) {
-        return id.length() <= MAX_ID_LENGTH && TineMetadata.isValidId(id);
+    public static boolean isValidAddonId(String id) {
+        return id.length() <= MAX_ID_LENGTH && AddonMetadata.isValidId(id);
     }
 
     /**
@@ -81,37 +81,37 @@ public final class Hello {
      *
      * @param protocol the protocol version of the server
      * @param atlantisVersion the Atlantis version of the server
-     * @param tines the schema hashes of the Tines of the server that have messages, by their ID. Empty if the
+     * @param addons the schema hashes of the addons of the server that have messages, by their ID. Empty if the
      *     protocol version is not {@link Network#PROTOCOL}.
      */
-    public record Request(int protocol, String atlantisVersion, Map<String, Long> tines) {
+    public record Request(int protocol, String atlantisVersion, Map<String, Long> addons) {
 
         /**
-         * Creates the body with an immutable copy of the Tines.
+         * Creates the body with an immutable copy of the addons.
          *
          * @param protocol the protocol version of the server
          * @param atlantisVersion the Atlantis version of the server
-         * @param tines the schema hashes of the Tines of the server, by their ID
+         * @param addons the schema hashes of the addons of the server, by their ID
          */
         public Request {
-            tines = Map.copyOf(tines);
+            addons = Map.copyOf(addons);
         }
 
         /**
-         * Writes the body. It leaves out each Tine whose ID is not valid in a hello.
+         * Writes the body. It leaves out each addon whose ID is not valid in a hello.
          *
          * @param buffer the buffer to write to
          */
         public void write(FriendlyByteBuf buffer) {
-            var tines = new HashMap<String, Long>();
-            this.tines.forEach((id, hash) -> {
-                if (Hello.isValidTineId(id)) {
-                    tines.put(id, hash);
+            var addons = new HashMap<String, Long>();
+            this.addons.forEach((id, hash) -> {
+                if (Hello.isValidAddonId(id)) {
+                    addons.put(id, hash);
                 }
             });
 
-            Hello.writeStart(buffer, this.protocol, this.atlantisVersion, tines.size());
-            tines.forEach((id, hash) -> {
+            Hello.writeStart(buffer, this.protocol, this.atlantisVersion, addons.size());
+            addons.forEach((id, hash) -> {
                 buffer.writeUtf(id, MAX_ID_LENGTH);
                 buffer.writeLong(hash);
             });
@@ -131,35 +131,35 @@ public final class Hello {
                 return new Request(protocol, atlantisVersion, Map.of());
             }
 
-            return new Request(protocol, atlantisVersion, Hello.readTines(frame, buffer -> buffer.readLong()));
+            return new Request(protocol, atlantisVersion, Hello.readAddons(frame, buffer -> buffer.readLong()));
         }
     }
 
     /**
      * The body of {@link FrameKind#HELLO}, which the client sends to the server.
      *
-     * @param info the info of the client. Its Tines are empty if its protocol version is not {@link Network#PROTOCOL}.
+     * @param info the info of the client. Its addons are empty if its protocol version is not {@link Network#PROTOCOL}.
      */
     public record Reply(ClientInfo info) {
 
         /**
-         * Writes the body. It leaves out each Tine whose ID or version is not valid in a hello.
+         * Writes the body. It leaves out each addon whose ID or version is not valid in a hello.
          *
          * @param buffer the buffer to write to
          */
         public void write(FriendlyByteBuf buffer) {
-            var tines = new HashMap<String, ClientInfo.TineInfo>();
-            this.info.tines().forEach((id, tine) -> {
-                if (Hello.isValidTineId(id) && Hello.isValidVersion(tine.version())) {
-                    tines.put(id, tine);
+            var addons = new HashMap<String, ClientInfo.AddonInfo>();
+            this.info.addons().forEach((id, addon) -> {
+                if (Hello.isValidAddonId(id) && Hello.isValidVersion(addon.version())) {
+                    addons.put(id, addon);
                 }
             });
 
-            Hello.writeStart(buffer, this.info.protocol(), this.info.atlantisVersion(), tines.size());
-            tines.forEach((id, tine) -> {
+            Hello.writeStart(buffer, this.info.protocol(), this.info.atlantisVersion(), addons.size());
+            addons.forEach((id, addon) -> {
                 buffer.writeUtf(id, MAX_ID_LENGTH);
-                buffer.writeUtf(tine.version(), MAX_VERSION_LENGTH);
-                buffer.writeLong(tine.schemaHash());
+                buffer.writeUtf(addon.version(), MAX_VERSION_LENGTH);
+                buffer.writeLong(addon.schemaHash());
             });
         }
 
@@ -177,23 +177,23 @@ public final class Hello {
                 return new Reply(new ClientInfo(atlantisVersion, protocol, Map.of()));
             }
 
-            var tines = Hello.readTines(frame, buffer -> new ClientInfo.TineInfo(Hello.requireVersion(frame, buffer.readUtf(MAX_VERSION_LENGTH)), buffer.readLong()));
-            return new Reply(new ClientInfo(atlantisVersion, protocol, tines));
+            var addons = Hello.readAddons(frame, buffer -> new ClientInfo.AddonInfo(Hello.requireVersion(frame, buffer.readUtf(MAX_VERSION_LENGTH)), buffer.readLong()));
+            return new Reply(new ClientInfo(atlantisVersion, protocol, addons));
         }
     }
 
     /**
-     * Writes the start of a body: the protocol version, the Atlantis version and the number of Tines.
+     * Writes the start of a body: the protocol version, the Atlantis version and the number of addons.
      *
      * @param buffer the buffer to write to
      * @param protocol the protocol version
      * @param atlantisVersion the Atlantis version
-     * @param tines the number of Tines
+     * @param addons the number of addons
      */
-    private static void writeStart(FriendlyByteBuf buffer, int protocol, String atlantisVersion, int tines) {
+    private static void writeStart(FriendlyByteBuf buffer, int protocol, String atlantisVersion, int addons) {
         buffer.writeVarInt(protocol);
         buffer.writeUtf(atlantisVersion, MAX_VERSION_LENGTH);
-        buffer.writeVarInt(tines);
+        buffer.writeVarInt(addons);
     }
 
     /**
@@ -238,35 +238,35 @@ public final class Hello {
     }
 
     /**
-     * Reads the Tines, which end the body.
+     * Reads the addons, which end the body.
      *
      * @param frame the frame
-     * @param value reads the value of one Tine after its ID
+     * @param value reads the value of one addon after its ID
      * @param <T> the type of the value
-     * @return the values by the ID of their Tine
-     * @throws BadFrameException if the read fails, there are too many Tines, an ID or a version is not valid, an ID
+     * @return the values by the ID of their addon
+     * @throws BadFrameException if the read fails, there are too many addons, an ID or a version is not valid, an ID
      *     occurs twice, or bytes are left
      */
-    private static <T> Map<String, T> readTines(FrameReader.Frame frame, Function<FriendlyByteBuf, T> value) {
+    private static <T> Map<String, T> readAddons(FrameReader.Frame frame, Function<FriendlyByteBuf, T> value) {
         int count = frame.read(FriendlyByteBuf::readVarInt);
-        if (count < 0 || count > MAX_TINES) {
-            throw new BadFrameException("A " + frame.kind() + " frame has " + count + " Tines, not 0 to " + MAX_TINES);
+        if (count < 0 || count > MAX_ADDONS) {
+            throw new BadFrameException("A " + frame.kind() + " frame has " + count + " addons, not 0 to " + MAX_ADDONS);
         }
 
-        var tines = new HashMap<String, T>();
+        var addons = new HashMap<String, T>();
         for (var i = 0; i < count; i++) {
             String id = frame.read(buffer -> buffer.readUtf(MAX_ID_LENGTH));
-            if (!Hello.isValidTineId(id)) {
-                throw new BadFrameException("A " + frame.kind() + " frame has a Tine ID that is not valid");
+            if (!Hello.isValidAddonId(id)) {
+                throw new BadFrameException("A " + frame.kind() + " frame has an addon ID that is not valid");
             }
 
-            var tine = frame.read(value);
-            if (tines.putIfAbsent(id, tine) != null) {
-                throw new BadFrameException("A " + frame.kind() + " frame has the Tine " + id + " twice");
+            var addon = frame.read(value);
+            if (addons.putIfAbsent(id, addon) != null) {
+                throw new BadFrameException("A " + frame.kind() + " frame has the addon " + id + " twice");
             }
         }
 
         frame.requireFullyRead();
-        return tines;
+        return addons;
     }
 }

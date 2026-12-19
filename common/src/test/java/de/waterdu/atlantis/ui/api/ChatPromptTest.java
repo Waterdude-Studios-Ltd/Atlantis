@@ -88,8 +88,8 @@ class ChatPromptTest {
     }
 
     /**
-     * Checks that a message that the Tine does not set comes from the lang file of Atlantis when it is sent, with the
-     * cancel word of the prompt, and that a message of the Tine wins, also {@code null} for no message.
+     * Checks that a message that the addon does not set comes from the lang file of Atlantis when it is sent, with the
+     * cancel word of the prompt, and that a message of the addon wins, also {@code null} for no message.
      */
     @Test
     void theDefaultMessagesComeFromTheLangFileOfAtlantis() {
@@ -219,11 +219,12 @@ class ChatPromptTest {
     }
 
     /**
-     * Checks that a reload of a Tine ends only its prompts that end on a reload, and that {@link ChatPrompt#cancelOwnedBy}
-     * ends every prompt of the Tine, each with {@link ChatPrompt.EndReason#RELOADED} and the reloaded message.
+     * Checks that a reload of an addon ends only its prompts that end on a reload, and that
+     * {@link ChatPrompt#cancelOwnedBy} ends every prompt of the addon, each with {@link ChatPrompt.EndReason#RELOADED}
+     * and the reloaded message.
      */
     @Test
-    void aReloadEndsThePromptsOfTheTine() {
+    void aReloadEndsThePromptsOfTheAddon() {
         var editor = ChatPrompt.builder().message("editor").endsOnReload().build();
         var plain = ChatPrompt.builder().message("plain").reloadedMessage("gone").build();
         var other = UUID.randomUUID();
@@ -238,7 +239,7 @@ class ChatPromptTest {
         assertThat(ChatPrompt.isWaiting(other)).as("a prompt that does not end on a reload").isTrue();
         assertThat(ChatPrompt.cancelOwnedBy("example")).isEqualTo(1);
         assertThat(ChatPrompt.isWaiting(other)).isFalse();
-        assertThat(ChatPrompt.isWaiting(third)).as("a prompt of another Tine").isTrue();
+        assertThat(ChatPrompt.isWaiting(third)).as("a prompt of another addon").isTrue();
         assertThat(this.ends).containsExactly(ChatPrompt.EndReason.RELOADED, ChatPrompt.EndReason.RELOADED);
         assertThat(this.messages).extracting(String::valueOf).containsExactly("editor", "plain", "editor", PREFIX + "The configs were read again, so the prompt ended.", "gone");
 

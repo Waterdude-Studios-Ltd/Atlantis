@@ -23,9 +23,9 @@ import de.waterdu.atlantis.level.runtime.RuntimeLevels;
 import de.waterdu.atlantis.level.runtime.StorageMode;
 import de.waterdu.atlantis.mixin.network.MixinServerCommonPacketListenerImpl;
 import de.waterdu.atlantis.mixin.registry.MixinMappedRegistry;
-import de.waterdu.atlantis.trident.TineContext;
-import de.waterdu.atlantis.trident.TineOwnership;
-import de.waterdu.atlantis.trident.TineRegistries;
+import de.waterdu.atlantis.trident.AddonContext;
+import de.waterdu.atlantis.trident.AddonOwnership;
+import de.waterdu.atlantis.trident.AddonRegistries;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
@@ -551,29 +551,29 @@ public final class RuntimeLevelGameTest {
     }
 
     /**
-     * Creates a runtime level as if a Tine called {@link RuntimeLevels#create}.
+     * Creates a runtime level as if an addon called {@link RuntimeLevels#create}.
      *
-     * @param tineId the ID of the Tine
+     * @param addonId the ID of the addon
      * @param spec the spec
      * @return the future of the creation
      */
-    private static CompletableFuture<RuntimeLevel> createAs(String tineId, RuntimeLevelSpec spec) {
-        return TineOwnership.runAs(tineId, () -> RuntimeLevels.create(spec));
+    private static CompletableFuture<RuntimeLevel> createAs(String addonId, RuntimeLevelSpec spec) {
+        return AddonOwnership.runAs(addonId, () -> RuntimeLevels.create(spec));
     }
 
     /**
-     * Tears down the context of a Tine on the server thread between two ticks, as Trident does, and records whether
+     * Tears down the context of an addon on the server thread between two ticks, as Trident does, and records whether
      * the level was gone when the teardown returned.
      *
      * @param helper the helper of the running test
-     * @param tineId the ID of the Tine
+     * @param addonId the ID of the addon
      * @param key the key of the level
      * @param goneAfterTeardown receives {@code true} if the level was gone when the teardown returned
      */
-    private static void teardownBetweenTicks(GameTestHelper helper, String tineId, ResourceKey<Level> key, AtomicReference<Boolean> goneAfterTeardown) {
+    private static void teardownBetweenTicks(GameTestHelper helper, String addonId, ResourceKey<Level> key, AtomicReference<Boolean> goneAfterTeardown) {
         var server = helper.getLevel().getServer();
         server.tell(new TickTask(server.getTickCount(), () -> {
-            var detached = TineContext.detach(tineId);
+            var detached = AddonContext.detach(addonId);
             if (detached != null) {
                 detached.teardown();
             }
@@ -583,9 +583,9 @@ public final class RuntimeLevelGameTest {
     }
 
     /**
-     * Creates the chunk generator of a level from a class that the test registers as a class of a Tine.
+     * Creates the chunk generator of a level from a class that the test registers as a class of an addon.
      */
-    public static final class TineGenerator implements Function<RegistryAccess, ChunkGenerator> {
+    public static final class AddonGenerator implements Function<RegistryAccess, ChunkGenerator> {
 
         /**
          * Creates a void superflat generator.
@@ -601,16 +601,16 @@ public final class RuntimeLevelGameTest {
     }
 
     /**
-     * Checks that a level that a Tine created is owned by the Tine and is removed before the teardown of the Tine
+     * Checks that a level that an addon created is owned by the addon and is removed before the teardown of the addon
      * returns, so that a reinit can create it again at once.
      *
      * @param helper the helper of the running test
      */
     @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
-    public static void tiedLevelIsRemovedWithItsTine(GameTestHelper helper) {
-        var tineId = "rt_tine_" + UUID.randomUUID().toString().substring(0, 8);
+    public static void tiedLevelIsRemovedWithItsAddon(GameTestHelper helper) {
+        var addonId = "rt_addon_" + UUID.randomUUID().toString().substring(0, 8);
         var spec = spec("tied").build();
-        var created = createAs(tineId, spec);
+        var created = createAs(addonId, spec);
         var player = GameTestPlayers.mock(helper);
         var gone = new AtomicReference<Boolean>();
         var again = new AtomicReference<CompletableFuture<RuntimeLevel>>();
@@ -620,16 +620,16 @@ public final class RuntimeLevelGameTest {
                 .thenWaitUntil(() -> helper.assertTrue(created.isDone(), "not created"))
                 .thenExecute(() -> {
                     var runtime = result(helper, created);
-                    helper.assertValueEqual(runtime.owner(), tineId, "owner");
-                    helper.assertValueEqual(runtime.tineOwner(), tineId, "Tine owner");
+                    helper.assertValueEqual(runtime.owner(), addonId, "owner");
+                    helper.assertValueEqual(runtime.addonOwner(), addonId, "Addon owner");
                     player.teleportTo(runtime.level(), 0.5, -59, 0.5, 0, 0);
-                    teardownBetweenTicks(helper, tineId, spec.key(), gone);
+                    teardownBetweenTicks(helper, addonId, spec.key(), gone);
                 })
                 .thenWaitUntil(() -> helper.assertTrue(gone.get() != null, "teardown did not run"))
                 .thenExecute(() -> {
                     helper.assertTrue(gone.get(), "level was still there when the teardown returned");
                     helper.assertTrue(player.level() == helper.getLevel().getServer().overworld(), "player not moved out");
-                    again.set(createAs(tineId, spec));
+                    again.set(createAs(addonId, spec));
                 })
                 .thenWaitUntil(() -> helper.assertTrue(again.get() != null && again.get().isDone(), "not created again"))
                 .thenExecute(() -> {
@@ -640,7 +640,7 @@ public final class RuntimeLevelGameTest {
                 .thenExecute(() -> {
                     result(helper, removed.get());
 
-                    var detached = TineContext.detach(tineId);
+                    var detached = AddonContext.detach(addonId);
                     if (detached != null) {
                         detached.teardown();
                     }
@@ -651,18 +651,18 @@ public final class RuntimeLevelGameTest {
     }
 
     /**
-     * Checks that an untied level stays when its Tine is torn down, and that it marks the Tine to need a restart
-     * because its generator comes from a class of the Tine.
+     * Checks that an untied level stays when its addon is torn down, and that it marks the addon to need a restart
+     * because its generator comes from a class of the addon.
      *
      * @param helper the helper of the running test
      */
     @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
-    public static void untiedLevelWithTineClassesNeedsARestart(GameTestHelper helper) {
+    public static void untiedLevelWithAddonClassesNeedsARestart(GameTestHelper helper) {
         var server = helper.getLevel().getServer();
-        var tineId = "rt_tine_" + UUID.randomUUID().toString().substring(0, 8);
-        TineOwnership.register(tineId, List.of(TineGenerator.class.getName()));
-        var spec = spec("untied").generator(new TineGenerator()).tiedToOwner(false).build();
-        var created = createAs(tineId, spec);
+        var addonId = "rt_addon_" + UUID.randomUUID().toString().substring(0, 8);
+        AddonOwnership.register(addonId, List.of(AddonGenerator.class.getName()));
+        var spec = spec("untied").generator(new AddonGenerator()).tiedToOwner(false).build();
+        var created = createAs(addonId, spec);
         var gone = new AtomicReference<Boolean>();
         var removed = new AtomicReference<CompletableFuture<Void>>();
 
@@ -670,35 +670,35 @@ public final class RuntimeLevelGameTest {
                 .thenWaitUntil(() -> helper.assertTrue(created.isDone(), "not created"))
                 .thenExecute(() -> {
                     result(helper, created);
-                    helper.assertTrue(TineRegistries.restartRequiredReason(tineId) != null, "Tine not marked to need a restart");
-                    teardownBetweenTicks(helper, tineId, spec.key(), gone);
+                    helper.assertTrue(AddonRegistries.restartRequiredReason(addonId) != null, "Addon not marked to need a restart");
+                    teardownBetweenTicks(helper, addonId, spec.key(), gone);
                 })
                 .thenWaitUntil(() -> helper.assertTrue(gone.get() != null, "teardown did not run"))
                 .thenExecute(() -> {
-                    helper.assertFalse(gone.get(), "untied level was removed with its Tine");
+                    helper.assertFalse(gone.get(), "untied level was removed with its addon");
                     helper.assertTrue(server.getLevel(spec.key()) != null, "untied level is gone");
                     removed.set(RuntimeLevels.remove(spec.key()));
                 })
                 .thenWaitUntil(() -> helper.assertTrue(removed.get() != null && removed.get().isDone(), "not removed"))
                 .thenExecute(() -> {
                     result(helper, removed.get());
-                    TineOwnership.unregister(tineId);
+                    AddonOwnership.unregister(addonId);
                 })
                 .thenSucceed();
     }
 
     /**
-     * Checks that a tied persistent level keeps its files and stored spec when its Tine is torn down, is stored to not
-     * be created again by Atlantis, and uses its folder again when the Tine creates it with the same spec.
+     * Checks that a tied persistent level keeps its files and stored spec when its addon is torn down, is stored to not
+     * be created again by Atlantis, and uses its folder again when the addon creates it with the same spec.
      *
      * @param helper the helper of the running test
      */
     @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
-    public static void tiedPersistentLevelIsUsedAgainByItsTine(GameTestHelper helper) {
-        var tineId = "rt_tine_" + UUID.randomUUID().toString().substring(0, 8);
+    public static void tiedPersistentLevelIsUsedAgainByItsAddon(GameTestHelper helper) {
+        var addonId = "rt_addon_" + UUID.randomUUID().toString().substring(0, 8);
         var spec = spec("tied_persistent").storage(StorageMode.PERSISTENT).build();
         var id = spec.key().location().toString();
-        var created = createAs(tineId, spec);
+        var created = createAs(addonId, spec);
         var gone = new AtomicReference<Boolean>();
         var again = new AtomicReference<CompletableFuture<RuntimeLevel>>();
         var removed = new AtomicReference<CompletableFuture<Void>>();
@@ -711,14 +711,14 @@ public final class RuntimeLevelGameTest {
                     directory.set(runtime.directory());
                     helper.assertFalse(definitions(helper).getAsJsonObject(id).get("auto_recreate").getAsBoolean(), "tied level would be created again by Atlantis");
                     runtime.level().setBlockAndUpdate(new BlockPos(3, -59, 3), Blocks.GOLD_BLOCK.defaultBlockState());
-                    teardownBetweenTicks(helper, tineId, spec.key(), gone);
+                    teardownBetweenTicks(helper, addonId, spec.key(), gone);
                 })
                 .thenWaitUntil(() -> helper.assertTrue(gone.get() != null, "teardown did not run"))
                 .thenExecute(() -> {
                     helper.assertTrue(gone.get(), "level was still there when the teardown returned");
                     helper.assertTrue(definitions(helper).has(id), "stored spec was removed");
                     helper.assertTrue(Files.isDirectory(directory.get().resolve("region")), "files were removed");
-                    again.set(createAs(tineId, spec));
+                    again.set(createAs(addonId, spec));
                 })
                 .thenWaitUntil(() -> helper.assertTrue(again.get() != null && again.get().isDone(), "not created again"))
                 .thenExecute(() -> {
@@ -732,7 +732,7 @@ public final class RuntimeLevelGameTest {
                     result(helper, removed.get());
                     helper.assertFalse(definitions(helper).has(id), "stored spec not removed by the requested removal");
 
-                    var detached = TineContext.detach(tineId);
+                    var detached = AddonContext.detach(addonId);
                     if (detached != null) {
                         detached.teardown();
                     }
@@ -884,7 +884,7 @@ public final class RuntimeLevelGameTest {
     }
 
     /**
-     * Checks that a tied persistent copy uses its own folder again after its Tine is torn down and creates it again,
+     * Checks that a tied persistent copy uses its own folder again after its addon is torn down and creates it again,
      * without copying, even when the source is gone.
      *
      * @param helper the helper of the running test
@@ -892,9 +892,9 @@ public final class RuntimeLevelGameTest {
     @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
     public static void persistentCopyUsesItsOwnFolderAgain(GameTestHelper helper) {
         preparedSource(helper, "reuse_source", (source, sourceDirectory) -> {
-            var tineId = "rt_tine_" + UUID.randomUUID().toString().substring(0, 8);
+            var addonId = "rt_addon_" + UUID.randomUUID().toString().substring(0, 8);
             var spec = spec("reuse").copyOf(source).storage(StorageMode.PERSISTENT).build();
-            var created = createAs(tineId, spec);
+            var created = createAs(addonId, spec);
             var gone = new AtomicReference<Boolean>();
             var again = new AtomicReference<CompletableFuture<RuntimeLevel>>();
             var removed = new AtomicReference<CompletableFuture<Void>>();
@@ -906,10 +906,10 @@ public final class RuntimeLevelGameTest {
                         directory.set(runtime.directory());
                         runtime.level().setBlockAndUpdate(new BlockPos(2, -59, 2), Blocks.DIAMOND_BLOCK.defaultBlockState());
                         delete(sourceDirectory);
-                        teardownBetweenTicks(helper, tineId, spec.key(), gone);
+                        teardownBetweenTicks(helper, addonId, spec.key(), gone);
                     })
                     .thenWaitUntil(() -> helper.assertTrue(gone.get() != null, "teardown did not run"))
-                    .thenExecute(() -> again.set(createAs(tineId, spec)))
+                    .thenExecute(() -> again.set(createAs(addonId, spec)))
                     .thenWaitUntil(() -> helper.assertTrue(again.get() != null && again.get().isDone(), "not created again"))
                     .thenExecute(() -> {
                         var level = result(helper, again.get()).level();
@@ -921,7 +921,7 @@ public final class RuntimeLevelGameTest {
                     .thenExecute(() -> {
                         result(helper, removed.get());
 
-                        var detached = TineContext.detach(tineId);
+                        var detached = AddonContext.detach(addonId);
                         if (detached != null) {
                             detached.teardown();
                         }

@@ -203,8 +203,8 @@ public final class HandshakeGameTest {
 
     /**
      * Checks that a client whose hello came too late, so that it joins without Atlantis on the server, is not counted
-     * for the messages of a Tine that the hello request advertised to it: the client turned them on when it read the
-     * request. A message of a Tine that was never advertised still counts.
+     * for the messages of an addon that the hello request advertised to it: the client turned them on when it read the
+     * request. A message of an addon that was never advertised still counts.
      *
      * @param helper the helper of the running test
      */
@@ -232,18 +232,18 @@ public final class HandshakeGameTest {
 
                         helper.assertValueEqual(player.client(), ClientInfo.NONE, "client info");
                         helper.assertTrue(state != null, "the connection has no frame state");
-                        helper.assertTrue(Handshake.advertised(state).contains(EarlyMixinGameTest.EARLY_ID), "the early fixture Tine was not advertised");
+                        helper.assertTrue(Handshake.advertised(state).contains(EarlyMixinGameTest.EARLY_ID), "the early fixture addon was not advertised");
 
                         for (var i = 0; i < BadFrames.LIMIT * 2; i++) {
                             Frames.receiveOnServer(player.connection, frames.getFirst());
                         }
 
-                        helper.assertValueEqual(state.badFrames().count(), 0, "bad frames of an advertised Tine");
+                        helper.assertValueEqual(state.badFrames().count(), 0, "bad frames of an advertised addon");
 
                         var other = FrameWriter.write(FrameKind.MESSAGE, buffer -> buffer.writeUtf("not_loaded:ping"), access, PacketFlow.SERVERBOUND);
                         Frames.receiveOnServer(player.connection, other.getFirst());
 
-                        helper.assertValueEqual(state.badFrames().count(), 1, "bad frames of a Tine that was never advertised");
+                        helper.assertValueEqual(state.badFrames().count(), 1, "bad frames of an addon that was never advertised");
                     }
                 })
                 .thenSucceed();
@@ -692,7 +692,7 @@ public final class HandshakeGameTest {
      * @return the player
      */
     private static ServerPlayer helloAndJoin(GameTestHelper helper, ConfigurationScript script, String version) {
-        var info = new ClientInfo(version, Network.PROTOCOL, Map.of("gametest", new ClientInfo.TineInfo("1.0.0", 42L)));
+        var info = new ClientInfo(version, Network.PROTOCOL, Map.of("gametest", new ClientInfo.AddonInfo("1.0.0", 42L)));
         script.hello(info);
 
         helper.assertTrue(script.helloTaskFinished(), "the hello task did not finish after the hello");

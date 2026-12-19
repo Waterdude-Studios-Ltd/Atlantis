@@ -7,7 +7,7 @@ import de.waterdu.atlantis.file.auto.BasicData;
 import de.waterdu.atlantis.file.auto.FileBackedObject;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.proxy.delegate.ModLoaderDelegate;
-import de.waterdu.atlantis.trident.TineOwnership;
+import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.trident.TridentHost;
 import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.ui.api.PageKey;
@@ -54,7 +54,7 @@ public final class Bootstrapper {
             FileBackedObject.class
     );
     private static final Map<Class<? extends Annotation>, List<AnnotatedClass>> ANNOTATED_CLASSES = new HashMap<>();
-    private static final Map<String, List<AnnotatedClass>> TINE_CLASSES = new HashMap<>();
+    private static final Map<String, List<AnnotatedClass>> ADDON_CLASSES = new HashMap<>();
     private static final List<Runnable> CHANGE_LISTENERS = new CopyOnWriteArrayList<>();
 
     private Bootstrapper() {
@@ -67,7 +67,7 @@ public final class Bootstrapper {
     @VisibleForTesting
     public static void resetForTesting() {
         ANNOTATED_CLASSES.clear();
-        TINE_CLASSES.clear();
+        ADDON_CLASSES.clear();
         BOOTSTRAPPED.set(false);
         Trident.resetForTesting();
         Bootstrapper.changed();
@@ -75,7 +75,7 @@ public final class Bootstrapper {
 
     /**
      * Adds a listener that runs each time the found classes change: after the startup scan, and when the classes of
-     * a Tine are added or removed. This happens on each Tine load, reload, reinit and unload. The listener runs on
+     * an addon are added or removed. This happens on each addon load, reload, reinit and unload. The listener runs on
      * the thread that made the change, outside of any lock of the Bootstrapper.
      *
      * @param listener the listener to run
@@ -97,18 +97,18 @@ public final class Bootstrapper {
     }
 
     /**
-     * Removes the found classes that the Tine owns, or that {@link #addTine(String, Map, ClassLoader)} added for it.
+     * Removes the found classes that the addon owns, or that {@link #addAddon(String, Map, ClassLoader)} added for it.
      *
-     * @param tineId the ID of the Tine
+     * @param addonId the ID of the addon
      * @return the number of removed entries
      */
-    public static int removeTine(String tineId) {
+    public static int removeAddon(String addonId) {
         var removed = 0;
         synchronized (ANNOTATED_CLASSES) {
-            var added = TINE_CLASSES.remove(tineId);
+            var added = ADDON_CLASSES.remove(addonId);
             for (var annotated : ANNOTATED_CLASSES.values()) {
                 var before = annotated.size();
-                annotated.removeIf(entry -> (added != null && added.contains(entry)) || tineId.equals(TineOwnership.ownerOf(entry.clazz())));
+                annotated.removeIf(entry -> (added != null && added.contains(entry)) || addonId.equals(AddonOwnership.ownerOf(entry.clazz())));
                 removed += before - annotated.size();
             }
 
@@ -120,18 +120,18 @@ public final class Bootstrapper {
     }
 
     /**
-     * Counts the found classes that the Tine owns, or that {@link #addTine(String, Map, ClassLoader)} added for it.
+     * Counts the found classes that the addon owns, or that {@link #addAddon(String, Map, ClassLoader)} added for it.
      *
-     * @param tineId the ID of the Tine
-     * @return the number of entries of the Tine
+     * @param addonId the ID of the addon
+     * @return the number of entries of the addon
      */
-    public static int countOwnedBy(String tineId) {
+    public static int countOwnedBy(String addonId) {
         synchronized (ANNOTATED_CLASSES) {
-            var added = TINE_CLASSES.getOrDefault(tineId, NO_ANNOTATED_CLASSES);
+            var added = ADDON_CLASSES.getOrDefault(addonId, NO_ANNOTATED_CLASSES);
             var count = 0;
             for (var annotated : ANNOTATED_CLASSES.values()) {
                 for (var entry : annotated) {
-                    if (added.contains(entry) || tineId.equals(TineOwnership.ownerOf(entry.clazz()))) {
+                    if (added.contains(entry) || addonId.equals(AddonOwnership.ownerOf(entry.clazz()))) {
                         count++;
                     }
                 }
@@ -141,17 +141,17 @@ public final class Bootstrapper {
     }
 
     /**
-     * Adds the annotated classes of a new generation of the Tine to the found classes. Then it calls the
+     * Adds the annotated classes of a new generation of the addon to the found classes. Then it calls the
      * {@link Entrypoint} methods of only the new {@link Bootstrapped} classes, in {@link Bootstrapped} order, as the
-     * Tine. It does not register the configs. Give {@link TineBootstrap#configClasses()} to the config finder for
+     * addon. It does not register the configs. Give {@link AddonBootstrap#configClasses()} to the config finder for
      * that.
      *
-     * @param tineId the ID of the Tine
+     * @param addonId the ID of the addon
      * @param classNames the binary names of the annotated classes of the new generation, by annotation
      * @param classLoader the class loader that loads the classes
      * @return the added classes and the failures of the entrypoints
      */
-    public static TineBootstrap addTine(String tineId, Map<Class<? extends Annotation>, ? extends Collection<String>> classNames, ClassLoader classLoader) {
+    public static AddonBootstrap addAddon(String addonId, Map<Class<? extends Annotation>, ? extends Collection<String>> classNames, ClassLoader classLoader) {
         var added = new LinkedHashMap<Class<? extends Annotation>, List<AnnotatedClass>>();
         var failures = new ArrayList<Throwable>();
         for (var entry : classNames.entrySet()) {
@@ -161,7 +161,7 @@ public final class Bootstrapper {
                 try {
                     clazz = Class.forName(className, false, classLoader);
                 } catch (ClassNotFoundException | LinkageError e) {
-                    AtlantisLogger.error("Failed to load annotated class " + className + " of Tine " + tineId, e);
+                    AtlantisLogger.error("Failed to load annotated class " + className + " of addon " + addonId, e);
                     failures.add(e);
                     continue;
                 }
@@ -174,7 +174,7 @@ public final class Bootstrapper {
         }
 
         synchronized (ANNOTATED_CLASSES) {
-            var owned = TINE_CLASSES.computeIfAbsent(tineId, k -> new ArrayList<>());
+            var owned = ADDON_CLASSES.computeIfAbsent(addonId, k -> new ArrayList<>());
             added.forEach((annotation, annotated) -> {
                 ANNOTATED_CLASSES.computeIfAbsent(annotation, k -> new ArrayList<>()).addAll(annotated);
                 owned.addAll(annotated);
@@ -190,19 +190,19 @@ public final class Bootstrapper {
 
         var entrypoints = new ArrayList<>(added.getOrDefault(Bootstrapped.class, NO_ANNOTATED_CLASSES));
         entrypoints.sort(Bootstrapper.BOOTSTRAPPED_ORDER);
-        TineOwnership.runAs(tineId, () -> {
+        AddonOwnership.runAs(addonId, () -> {
             for (var annotated : entrypoints) {
                 Bootstrapper.invokeStatic(annotated.clazz(), Entrypoint.class, failures);
             }
         });
 
-        return new TineBootstrap(added, failures);
+        return new AddonBootstrap(added, failures);
     }
 
     /**
      * Scans for annotated classes and calls every {@link Entrypoint} method, in the order of {@link #rank(Class)},
-     * then {@link Bootstrapped#value()}, then the class name. The classes of each Tine are recorded for the Tine, so
-     * that {@link #removeTine(String)} finds them after a hotswap removed their names. A Tine class that cannot be
+     * then {@link Bootstrapped#value()}, then the class name. The classes of each addon are recorded for the addon, so
+     * that {@link #removeAddon(String)} finds them after a hotswap removed their names. An addon class that cannot be
      * loaded is logged as an error. Only the first call has an effect.
      */
     public static void bootstrap(ModLoaderDelegate loader) {
@@ -210,14 +210,14 @@ public final class Bootstrapper {
             return;
         }
 
-        var discovery = Bootstrapper.discoverTines(loader);
+        var discovery = Bootstrapper.discoverAddons(loader);
         Trident.reportDeferredMixinConfigs();
 
         var classLoader = discovery.classLoader();
         var scanned = new HashMap<>(loader.scanAnnotatedClasses(ANNOTATIONS));
 
-        var tineClasses = new HashSet<String>();
-        discovery.classes().values().forEach(tineClasses::addAll);
+        var addonClasses = new HashSet<String>();
+        discovery.classes().values().forEach(addonClasses::addAll);
         discovery.classes().forEach((annotation, names) -> scanned.merge(annotation, names, (first, second) -> {
             var merged = new ArrayList<>(first);
             merged.addAll(second);
@@ -231,8 +231,8 @@ public final class Bootstrapper {
                 try {
                     clazz = Class.forName(className, false, classLoader);
                 } catch (ClassNotFoundException | LinkageError e) {
-                    if (tineClasses.contains(className)) {
-                        AtlantisLogger.error("Skipping annotated class {} of a Tine, it cannot be loaded: {}", className, e.toString());
+                    if (addonClasses.contains(className)) {
+                        AtlantisLogger.error("Skipping annotated class {} of an addon, it cannot be loaded: {}", className, e.toString());
                     } else {
                         AtlantisLogger.debug("Skipping annotated class {}: {}", className, e.toString());
                     }
@@ -245,10 +245,10 @@ public final class Bootstrapper {
                     var annotated = new AnnotatedClass(clazz, instance);
                     ANNOTATED_CLASSES.computeIfAbsent(annotation, k -> new ArrayList<>()).add(annotated);
 
-                    if (tineClasses.contains(className)) {
-                        var owner = TineOwnership.ownerOf(clazz);
+                    if (addonClasses.contains(className)) {
+                        var owner = AddonOwnership.ownerOf(clazz);
                         if (owner != null) {
-                            TINE_CLASSES.computeIfAbsent(owner, k -> new ArrayList<>()).add(annotated);
+                            ADDON_CLASSES.computeIfAbsent(owner, k -> new ArrayList<>()).add(annotated);
                         }
                     }
                 }
@@ -266,15 +266,15 @@ public final class Bootstrapper {
     }
 
     /**
-     * Only the first call discovers Tines. Later calls return the same result.
+     * Only the first call discovers addons. Later calls return the same result.
      */
-    public static Trident.Discovery discoverTines(TridentHost host) {
+    public static Trident.Discovery discoverAddons(TridentHost host) {
         return Trident.discover(host, ANNOTATIONS);
     }
 
     /**
-     * Makes a failed early discovery final for this launch: later calls of {@link #discoverTines(TridentHost)} return
-     * no Tines and do not discover again. NeoForge calls this when the discovery that Mixin's first config select
+     * Makes a failed early discovery final for this launch: later calls of {@link #discoverAddons(TridentHost)} return
+     * no addons and do not discover again. NeoForge calls this when the discovery that Mixin's first config select
      * starts throws.
      *
      * @param host the host of the failed discovery
@@ -285,8 +285,8 @@ public final class Bootstrapper {
     }
 
     /**
-     * Gives {@link Mods} the first place and {@link Trident}, which runs the barbs of the Tines, the second, so that
-     * every other entrypoint can use the mod loader and the Tines. All other classes share the third place.
+     * Gives {@link Mods} the first place and {@link Trident}, which runs the setup methods of the addons, the second,
+     * so that every other entrypoint can use the mod loader and the addons. All other classes share the third place.
      *
      * @param clazz the bootstrapped class
      * @return the rank of the class, lower runs first
@@ -356,12 +356,12 @@ public final class Bootstrapper {
     }
 
     /**
-     * Holds what {@link #addTine(String, Map, ClassLoader)} added for a new generation of a Tine.
+     * Holds what {@link #addAddon(String, Map, ClassLoader)} added for a new generation of an addon.
      *
      * @param classes the added annotated classes, by annotation
      * @param failures the exceptions of classes that did not load and of entrypoints that failed
      */
-    public record TineBootstrap(Map<Class<? extends Annotation>, List<AnnotatedClass>> classes, List<Throwable> failures) {
+    public record AddonBootstrap(Map<Class<? extends Annotation>, List<AnnotatedClass>> classes, List<Throwable> failures) {
 
         /**
          * @return the added classes that have a config annotation, without duplicates

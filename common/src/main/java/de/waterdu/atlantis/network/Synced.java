@@ -8,43 +8,44 @@ import java.util.Objects;
 import java.util.function.Consumer;
 
 /**
- * A value that the server holds and that each client with the Tine of the value gets by itself, for example for a HUD.
+ * A value that the server holds and that each client with the addon of the value gets by itself, for example for a HUD.
  * A per-player value has one value for each player, and a global value has one value for all players.
  *
  * <h2>Declaration</h2>
- * A Tine declares its synced values in its main code, for example in its {@code Tine.Barb} method, which runs on the
- * server and on each client:
+ * An addon declares its synced values in its main code, for example in its {@code Addon.Setup} method, which runs on
+ * the server and on each client:
  * <pre>{@code
  * public static Synced<Integer> points;
  *
- * static void barb() {
+ * static void setup() {
  *     points = Synced.perPlayer("example", "points", Integer.class, 0);
  * }
  * }</pre>
- * The name must be a string constant and the type a class literal, because the schema hash of the Tine reads them from
- * the code of the Tine before it runs. The types are those of {@link TineMessage} record components. A Tine declares
- * each name once. A reload or hotswap that changes the synced values of a Tine is refused, as for its messages.
+ * The name must be a string constant and the type a class literal, because the schema hash of the addon reads them from
+ * the code of the addon before it runs. The types are those of {@link AddonMessage} record components. An addon
+ * declares each name once. A reload or hotswap that changes the synced values of an addon is refused, as for its
+ * messages.
  *
  * <h2>Server</h2>
  * The server sets a value with {@link #set(ServerPlayer, Object)} or {@link #set(Object)}, on any thread. The changes
  * are sent once each server tick, at its end: the last value of each value and player, and only if the client does not
- * have it yet. A client gets the values only when it has the Tine with the same schema hash as the server. When its
+ * have it yet. A client gets the values only when it has the addon with the same schema hash as the server. When its
  * channel becomes usable, it gets every value that differs from what it has. The values of a player go when the player
  * logs out. Do not change a value after it was set: set a new value.
  *
  * <h2>Client</h2>
  * A client reads a value with {@link #get()}, which gives the default value until the first value comes from the
  * server, and listens to changes with {@link #onChange(Consumer)}. The listeners run on the client main thread, as the
- * Tine that added them.
+ * addon that added them.
  *
  * <h2>Teardown</h2>
- * The teardown of a Tine removes its values and their listeners. A value of the old code then does nothing.
+ * The teardown of an addon removes its values and their listeners. A value of the old code then does nothing.
  *
  * @param <T> the type of the value
  */
 public final class Synced<T> {
 
-    private final String tineId;
+    private final String addonId;
     private final String name;
     private final Class<T> type;
     private final Class<T> boxed;
@@ -54,14 +55,14 @@ public final class Synced<T> {
     /**
      * Creates a value.
      *
-     * @param tineId the ID of the Tine that declares the value
+     * @param addonId the ID of the addon that declares the value
      * @param name the name of the value
      * @param type the class of the value
      * @param defaultValue the value before the server sets one
      * @param perPlayer {@code true} for one value for each player
      */
-    private Synced(String tineId, String name, Class<T> type, T defaultValue, boolean perPlayer) {
-        this.tineId = Objects.requireNonNull(tineId, "tineId");
+    private Synced(String addonId, String name, Class<T> type, T defaultValue, boolean perPlayer) {
+        this.addonId = Objects.requireNonNull(addonId, "addonId");
         this.name = Objects.requireNonNull(name, "name");
         this.type = Objects.requireNonNull(type, "type");
         this.boxed = Primitives.wrap(type);
@@ -72,17 +73,17 @@ public final class Synced<T> {
     /**
      * Declares a value with one value for each player. The client of a player gets the value of that player.
      *
-     * @param tineId the ID of the Tine that declares the value, which must be the calling Tine
+     * @param addonId the ID of the addon that declares the value, which must be the calling addon
      * @param name the name of the value, a string constant that is a valid resource location path
      * @param type the class of the value, a class literal
      * @param defaultValue the value of a player before the server sets one
      * @param <T> the type of the value
      * @return the value
-     * @throws IllegalArgumentException if another Tine or no Tine makes the call, the name is not valid, the Tine
-     *     already declared the name, the type is not supported, or the schema of the Tine does not have the value
+     * @throws IllegalArgumentException if another addon or no addon makes the call, the name is not valid, the addon
+     *     already declared the name, the type is not supported, or the schema of the addon does not have the value
      */
-    public static <T> Synced<T> perPlayer(String tineId, String name, Class<T> type, T defaultValue) {
-        var synced = new Synced<>(tineId, name, type, defaultValue, true);
+    public static <T> Synced<T> perPlayer(String addonId, String name, Class<T> type, T defaultValue) {
+        var synced = new Synced<>(addonId, name, type, defaultValue, true);
         SyncedValues.declare(synced);
         return synced;
     }
@@ -90,17 +91,17 @@ public final class Synced<T> {
     /**
      * Declares a value with one value for all players.
      *
-     * @param tineId the ID of the Tine that declares the value, which must be the calling Tine
+     * @param addonId the ID of the addon that declares the value, which must be the calling addon
      * @param name the name of the value, a string constant that is a valid resource location path
      * @param type the class of the value, a class literal
      * @param defaultValue the value before the server sets one
      * @param <T> the type of the value
      * @return the value
-     * @throws IllegalArgumentException if another Tine or no Tine makes the call, the name is not valid, the Tine
-     *     already declared the name, the type is not supported, or the schema of the Tine does not have the value
+     * @throws IllegalArgumentException if another addon or no addon makes the call, the name is not valid, the addon
+     *     already declared the name, the type is not supported, or the schema of the addon does not have the value
      */
-    public static <T> Synced<T> global(String tineId, String name, Class<T> type, T defaultValue) {
-        var synced = new Synced<>(tineId, name, type, defaultValue, false);
+    public static <T> Synced<T> global(String addonId, String name, Class<T> type, T defaultValue) {
+        var synced = new Synced<>(addonId, name, type, defaultValue, false);
         SyncedValues.declare(synced);
         return synced;
     }
@@ -152,8 +153,8 @@ public final class Synced<T> {
 
     /**
      * Adds a listener that runs on the client main thread each time a new value comes from the server, as the calling
-     * Tine. An exception of the listener is logged, and the other listeners still run. The teardown of the Tine that
-     * adds it removes it, and so does the teardown of the Tine of the value.
+     * addon. An exception of the listener is logged, and the other listeners still run. The teardown of the addon that
+     * adds it removes it, and so does the teardown of the addon of the value.
      *
      * @param listener gets the new value
      */
@@ -163,10 +164,10 @@ public final class Synced<T> {
     }
 
     /**
-     * @return the ID of the Tine that declared the value
+     * @return the ID of the addon that declared the value
      */
-    public String tineId() {
-        return this.tineId;
+    public String addonId() {
+        return this.addonId;
     }
 
     /**
@@ -177,10 +178,10 @@ public final class Synced<T> {
     }
 
     /**
-     * @return the ID of the value, {@code <tine id>:<name>}
+     * @return the ID of the value, {@code <addon id>:<name>}
      */
     public String id() {
-        return this.tineId + ":" + this.name;
+        return this.addonId + ":" + this.name;
     }
 
     /**

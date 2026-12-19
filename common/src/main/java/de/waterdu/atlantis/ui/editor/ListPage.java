@@ -20,7 +20,7 @@ import java.util.function.Supplier;
 
 /**
  * Edits a list of entries: add, remove, reorder, and open the editor of an entry. Each entry is a button that the
- * Tine makes, and the page adds the rules of its clicks to the lore. Each change writes a new list through the
+ * addon makes, and the page adds the rules of its clicks to the lore. Each change writes a new list through the
  * binding and saves. A handler gets the entry, not the slot: the page finds the entry by identity, and if it is gone,
  * the page only shows the list again.
  *
@@ -29,7 +29,7 @@ import java.util.function.Supplier;
  * click does nothing.
  *
  * <p>Every chest row holds entries. The page buttons and "Go Back" are on the navigation bar below the chest, and
- * "Add" is at column 0 of the action row ({@link Navigation}). {@link #controls} puts buttons of the Tine in the other
+ * "Add" is at column 0 of the action row ({@link Navigation}). {@link #controls} puts buttons of the addon in the other
  * columns of the action row. {@link #empty} shows a message in 22 while the list has no entries.
  *
  * <pre>{@code
@@ -234,7 +234,7 @@ public final class ListPage<T> extends EditorPage {
     }
 
     /**
-     * Adds the entries on pages, the page buttons, the "Add" button and the controls of the Tine.
+     * Adds the entries on pages, the page buttons, the "Add" button and the controls of the addon.
      *
      * @param player the player who views the page
      * @param buttons the collector that receives the buttons
@@ -242,10 +242,10 @@ public final class ListPage<T> extends EditorPage {
     @Override
     protected void addPageButtons(PlayerReference player, ButtonCollector buttons) {
         var navigation = this.navigation();
-        var tineControls = this.controls;
+        var addonControls = this.controls;
         var controls = PageControls.of(buttons, collector -> {
-            if (tineControls != null) {
-                tineControls.add(this, player, collector);
+            if (addonControls != null) {
+                addonControls.add(this, player, collector);
             }
         });
 
@@ -369,7 +369,7 @@ public final class ListPage<T> extends EditorPage {
     }
 
     /**
-     * Adds buttons of a Tine to a list page.
+     * Adds buttons of an addon to a list page.
      *
      * @param <T> the type of the entries
      */

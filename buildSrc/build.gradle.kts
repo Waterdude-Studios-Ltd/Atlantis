@@ -36,5 +36,5 @@ tasks.test {
 }
 
 sourceSets.main {
-    kotlin.srcDir("../tine-gradle/src/shared/kotlin")
+    kotlin.srcDir("../addon-gradle/src/shared/kotlin")
 }

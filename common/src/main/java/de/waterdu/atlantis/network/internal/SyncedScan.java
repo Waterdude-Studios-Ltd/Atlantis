@@ -1,7 +1,7 @@
 package de.waterdu.atlantis.network.internal;
 
 import de.waterdu.atlantis.network.Synced;
-import de.waterdu.atlantis.trident.TineSource;
+import de.waterdu.atlantis.trident.AddonSource;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import net.minecraft.resources.ResourceLocation;
 import org.jspecify.annotations.Nullable;
@@ -28,20 +28,20 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 
 /**
- * Finds the synced values that the code of one generation of a Tine declares, from the bytes of its classes, without
+ * Finds the synced values that the code of one generation of an addon declares, from the bytes of its classes, without
  * loading them. A declaration is a call of {@link Synced#perPlayer} or {@link Synced#global} whose name is a string
  * constant and whose type is a class literal, such as {@code Synced.perPlayer("example", "points", Integer.class, 0)}.
- * The ID of the Tine and the default value can be any expression: the call checks the ID when it runs, and the default
+ * The ID of the addon and the default value can be any expression: the call checks the ID when it runs, and the default
  * value is not part of the schema.
  * <p>
- * The scan lets {@link TineSchemas} put the synced values of a Tine into its schema hash before the code of the Tine
- * runs, also for a generation that is not loaded, such as the next generation of a reload. A declaration that the scan
- * cannot read, or two declarations of one name with another kind or type, make the scan fail.
+ * The scan lets {@link AddonSchemas} put the synced values of an addon into its schema hash before the code of the
+ * addon runs, also for a generation that is not loaded, such as the next generation of a reload. A declaration that the
+ * scan cannot read, or two declarations of one name with another kind or type, make the scan fail.
  */
 public final class SyncedScan {
 
     /**
-     * The longest ID of a synced value, {@code <tine id>:<name>}, in characters.
+     * The longest ID of a synced value, {@code <addon id>:<name>}, in characters.
      */
     public static final int MAX_ID_LENGTH = MessageRegistry.MAX_ID_LENGTH;
 
@@ -78,7 +78,7 @@ public final class SyncedScan {
      *     a resource location, or a type that is not a class literal, if two declarations of one name differ, or if
      *     the bytes of a class cannot be read
      */
-    public static Map<String, Declaration> scan(TineSource source, Collection<String> classNames) {
+    public static Map<String, Declaration> scan(AddonSource source, Collection<String> classNames) {
         var declarations = new TreeMap<String, Located>();
         for (var className : new TreeSet<>(classNames)) {
             var bytes = source.classBytes(className);
@@ -254,7 +254,7 @@ public final class SyncedScan {
     }
 
     /**
-     * A synced value that the code of a Tine declares.
+     * A synced value that the code of an addon declares.
      *
      * @param name the name of the value
      * @param perPlayer {@code true} for {@link Synced#perPlayer}, {@code false} for {@link Synced#global}

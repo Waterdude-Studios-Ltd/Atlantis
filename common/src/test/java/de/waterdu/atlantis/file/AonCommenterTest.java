@@ -5,8 +5,8 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonParser;
 import de.waterdu.atlantis.file.datatypes.Configuration;
-import de.waterdu.atlantis.trident.TineContext;
-import de.waterdu.atlantis.trident.TineOwnership;
+import de.waterdu.atlantis.trident.AddonContext;
+import de.waterdu.atlantis.trident.AddonOwnership;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -54,22 +54,22 @@ class AonCommenterTest {
     }
 
     /**
-     * Checks that the teardown of the Tine that owns a configuration type removes the type from the caches.
+     * Checks that the teardown of the addon that owns a configuration type removes the type from the caches.
      */
     @Test
-    void aTineTeardownRemovesItsTypesFromTheCaches() {
-        TineOwnership.register("aontine", List.of(OwnedCommented.class.getName(), OwnedUncommented.class.getName()));
+    void anAddonTeardownRemovesItsTypesFromTheCaches() {
+        AddonOwnership.register("aonaddon", List.of(OwnedCommented.class.getName(), OwnedUncommented.class.getName()));
         AonCommenter.comment(this.aon, GSON.toJson(new OwnedCommented()), OwnedCommented.class);
         AonCommenter.comment(this.aon, GSON.toJson(new OwnedUncommented()), OwnedUncommented.class);
         assertThat(AonCommenter.isCached(OwnedCommented.class)).isTrue();
         assertThat(AonCommenter.isCached(OwnedUncommented.class)).isTrue();
 
-        TineContext.of("aontine").teardown();
+        AddonContext.of("aonaddon").teardown();
 
         assertThat(AonCommenter.isCached(OwnedCommented.class)).isFalse();
         assertThat(AonCommenter.isCached(OwnedUncommented.class)).isFalse();
-        TineOwnership.unregister("aontine");
-        TineContext.detach("aontine");
+        AddonOwnership.unregister("aonaddon");
+        AddonContext.detach("aonaddon");
     }
 
     /**
@@ -244,7 +244,7 @@ class AonCommenterTest {
     }
 
     /**
-     * Holds one field and a root comment. Only the Tine teardown test uses it, so that no other test caches it first.
+     * Holds one field and a root comment. Only the addon teardown test uses it, so that no other test caches it first.
      */
     @AonComment("Owned")
     static final class OwnedCommented implements Configuration {
@@ -252,7 +252,7 @@ class AonCommenterTest {
     }
 
     /**
-     * Holds one field and has no {@link AonComment}. Only the Tine teardown test uses it.
+     * Holds one field and has no {@link AonComment}. Only the addon teardown test uses it.
      */
     static final class OwnedUncommented implements Configuration {
         int value = 1;

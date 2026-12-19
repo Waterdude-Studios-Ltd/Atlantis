@@ -14,17 +14,17 @@ public enum FrameKind {
     HELLO_REQUEST(0),
 
     /**
-     * The client tells the server its Atlantis version, its protocol version and its Tines.
+     * The client tells the server its Atlantis version, its protocol version and its addons.
      */
     HELLO(1),
 
     /**
-     * A Tine message.
+     * An addon message.
      */
     MESSAGE(2),
 
     /**
-     * A Tine request, which expects a {@link #REPLY}.
+     * An addon request, which expects a {@link #REPLY}.
      */
     REQUEST(3),
 

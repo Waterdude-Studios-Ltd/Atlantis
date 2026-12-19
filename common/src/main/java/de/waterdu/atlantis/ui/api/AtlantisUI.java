@@ -8,7 +8,7 @@ import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.meta.PageEventPayload;
 import de.waterdu.atlantis.mod.proxy.delegate.ModLoaderDelegate;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
-import de.waterdu.atlantis.trident.TineOwnership;
+import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.ui.editor.EditorHistory;
 import de.waterdu.atlantis.ui.editor.EditorPage;
 import de.waterdu.atlantis.ui.internal.AtlantisContainerMenuInternal;
@@ -71,18 +71,18 @@ public final class AtlantisUI {
     }
 
     /**
-     * Closes every open page of the Tine at once, and drops the pages of the Tine that wait to open. A page belongs
-     * to the Tine if the Tine owns the page class, or a click handler, click guard or update task of one of its
-     * buttons. An editor kit page belongs to the Tine in {@link EditorPage#ownerTineId()}. Call it on the server
-     * thread, before the teardown of the Tine.
+     * Closes every open page of the addon at once, and drops the pages of the addon that wait to open. A page belongs
+     * to the addon if the addon owns the page class, or a click handler, click guard or update task of one of its
+     * buttons. An editor kit page belongs to the addon in {@link EditorPage#ownerAddonId()}. Call it on the server
+     * thread, before the teardown of the addon.
      *
-     * @param tineId the ID of the Tine
+     * @param addonId the ID of the addon
      * @return the number of closed and dropped pages
      */
-    public static int closeOwnedBy(String tineId) {
+    public static int closeOwnedBy(String addonId) {
         var count = 0;
         for (var uuid : List.copyOf(AtlantisUI.FUTURE_OPEN.keySet())) {
-            if (AtlantisUI.dropWaiting(uuid, page -> AtlantisUI.isOwnedBy(tineId, page, null))) {
+            if (AtlantisUI.dropWaiting(uuid, page -> AtlantisUI.isOwnedBy(addonId, page, null))) {
                 count++;
             }
         }
@@ -99,7 +99,7 @@ public final class AtlantisUI {
             }
 
             var inventory = container.atlantisInventory();
-            if (AtlantisUI.isOwnedBy(tineId, inventory.page(), inventory.buttons())) {
+            if (AtlantisUI.isOwnedBy(addonId, inventory.page(), inventory.buttons())) {
                 container.setCloseReason(CloseReason.FORCED);
                 player.closeContainer();
                 AtlantisUI.LOCKED.remove(player.getUUID());
@@ -111,15 +111,15 @@ public final class AtlantisUI {
     }
 
     /**
-     * Counts the open pages of the Tine and the pages of the Tine that wait to open.
+     * Counts the open pages of the addon and the pages of the addon that wait to open.
      *
-     * @param tineId the ID of the Tine
-     * @return the number of pages of the Tine
+     * @param addonId the ID of the addon
+     * @return the number of pages of the addon
      */
-    public static int countOwnedBy(String tineId) {
+    public static int countOwnedBy(String addonId) {
         var count = 0;
         for (var page : AtlantisUI.FUTURE_OPEN.values()) {
-            if (AtlantisUI.isOwnedBy(tineId, page, null)) {
+            if (AtlantisUI.isOwnedBy(addonId, page, null)) {
                 count++;
             }
         }
@@ -128,7 +128,7 @@ public final class AtlantisUI {
         if (server != null) {
             for (var player : server.getPlayerList().getPlayers()) {
                 var container = AtlantisUI.currentContainer(player);
-                if (container != null && AtlantisUI.isOwnedBy(tineId, container.atlantisInventory().page(), container.atlantisInventory().buttons())) {
+                if (container != null && AtlantisUI.isOwnedBy(addonId, container.atlantisInventory().page(), container.atlantisInventory().buttons())) {
                     count++;
                 }
             }
@@ -191,7 +191,7 @@ public final class AtlantisUI {
     }
 
     /**
-     * Checks if a page of a kind is open for the player or waits to open, for example before a Tine offers the page a
+     * Checks if a page of a kind is open for the player or waits to open, for example before an addon offers the page a
      * second time.
      *
      * <pre>{@code
@@ -272,7 +272,7 @@ public final class AtlantisUI {
     }
 
     /**
-     * Makes a page wait to open for a player in a unit test, for {@code de.waterdu.atlantis.testing.TineTesting}. A
+     * Makes a page wait to open for a player in a unit test, for {@code de.waterdu.atlantis.testing.AddonTesting}. A
      * unit test has no {@link ServerPlayer}, so {@link #open(Player, Page, boolean)} cannot make a page wait there. The
      * page never opens, because no server tick runs.
      *
@@ -303,16 +303,16 @@ public final class AtlantisUI {
     }
 
     /**
-     * Checks if the page or its buttons belong to the Tine.
+     * Checks if the page or its buttons belong to the addon.
      *
-     * @param tineId the ID of the Tine
+     * @param addonId the ID of the addon
      * @param page the page
      * @param buttons the buttons of the page, or {@code null} to check only the page
-     * @return {@code true} if the Tine owns the page class, an editor kit page, or a handler, guard or update task of
+     * @return {@code true} if the addon owns the page class, an editor kit page, or a handler, guard or update task of
      *     a button
      */
-    private static boolean isOwnedBy(String tineId, Page page, @Nullable Buttons buttons) {
-        if (AtlantisUI.isOwned(tineId, page) || page instanceof EditorPage editor && tineId.equals(editor.ownerTineId())) {
+    private static boolean isOwnedBy(String addonId, Page page, @Nullable Buttons buttons) {
+        if (AtlantisUI.isOwned(addonId, page) || page instanceof EditorPage editor && addonId.equals(editor.ownerAddonId())) {
             return true;
         }
 
@@ -324,13 +324,13 @@ public final class AtlantisUI {
         buttons.forEachButton(0, (counter, button, group, pageId) -> {
             if (button != null && !owned.get()) {
                 for (var task : button.onClickTasks()) {
-                    if (AtlantisUI.isOwned(tineId, task.handler()) || AtlantisUI.isOwned(tineId, task.guard())) {
+                    if (AtlantisUI.isOwned(addonId, task.handler()) || AtlantisUI.isOwned(addonId, task.guard())) {
                         owned.set(true);
                     }
                 }
 
                 for (var task : button.updateTasks()) {
-                    if (AtlantisUI.isOwned(tineId, task) || AtlantisUI.isOwned(tineId, task.task())) {
+                    if (AtlantisUI.isOwned(addonId, task) || AtlantisUI.isOwned(addonId, task.task())) {
                         owned.set(true);
                     }
                 }
@@ -342,12 +342,12 @@ public final class AtlantisUI {
     }
 
     /**
-     * @param tineId the ID of the Tine
+     * @param addonId the ID of the addon
      * @param object the object, or {@code null}
-     * @return {@code true} if the Tine owns the class of the object
+     * @return {@code true} if the addon owns the class of the object
      */
-    private static boolean isOwned(String tineId, @Nullable Object object) {
-        return object != null && tineId.equals(TineOwnership.ownerOfObject(object));
+    private static boolean isOwned(String addonId, @Nullable Object object) {
+        return object != null && addonId.equals(AddonOwnership.ownerOfObject(object));
     }
 
     /**

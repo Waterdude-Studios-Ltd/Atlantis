@@ -1,5 +1,5 @@
 import com.jcraft.jsch.ChannelSftp
-import de.waterdu.atlantis.tine.gradle.remote.VersionOrder
+import de.waterdu.atlantis.addon.gradle.remote.VersionOrder
 import groovy.json.JsonOutput
 import groovy.xml.XmlParser
 import org.gradle.api.logging.Logger

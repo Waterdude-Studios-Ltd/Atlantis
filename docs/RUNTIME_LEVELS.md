@@ -1,7 +1,7 @@
 # Runtime levels
 
-Atlantis can add levels (dimensions) to a running server and remove them again, without a restart. This guide is for
-mod and Tine authors and for server admins. Levels that must exist from startup still go in `config/atlantis/levels.json`.
+Atlantis can add levels (dimensions) to a running server and remove them again, without a restart. This guide is for mod
+and addon authors and for server admins. Levels that must exist from startup still go in `config/atlantis/levels.json`.
 
 ## Contents
 
@@ -12,7 +12,7 @@ mod and Tine authors and for server admins. Levels that must exist from startup 
 5. [Creating and removing](#5-creating-and-removing)
 6. [Players](#6-players)
 7. [Restarts and crashes](#7-restarts-and-crashes)
-8. [Tines](#8-tines)
+8. [addons](#8-addons)
 9. [In-memory levels](#9-in-memory-levels)
 10. [Hybrid servers](#10-hybrid-servers)
 11. [Events](#11-events)
@@ -88,7 +88,7 @@ options (default `atlantis:void`).
   on a large level. Its chunks are then read through its own file workers off the server thread. Each chunk is whole,
   but the level keeps running during the copy, so an entity that crosses a chunk border can end up in the copy twice or
   not at all. For an exact copy, copy a level that is not loaded.
-- **A persistent copy** copies only once. After a restart, or when its Tine creates it again, it uses its own folder,
+- **A persistent copy** copies only once. After a restart, or when its addon creates it again, it uses its own folder,
   even if the source is gone.
 - **An in-memory level** cannot be copied (`SOURCE_INVALID`), because its chunks are never written to disk.
 
@@ -178,8 +178,8 @@ Other spec options:
 | `expireAfter(duration)`, `expireAt(instant)` | Removes the level when the time runs out (wall-clock time, also while the server is stopped). |
 | `deleteFilesOnExpiry()` | Moves the files of a persistent level to the trash when it expires. |
 | `exit(player -> position)` | Where players go when the level is removed. Default: the world spawn. |
-| `owner(id)` | The owner shown in commands. Default: the calling Tine, or `atlantis`. |
-| `tiedToOwner(boolean)` | See [§8](#8-tines). |
+| `owner(id)` | The owner shown in commands. Default: the calling addon, or `atlantis`. |
+| `tiedToOwner(boolean)` | See [§8](#8-addons). |
 | `chunkCap(n)` | See [§9](#9-in-memory-levels). |
 | `replaceStoredSpec()` | Replaces a different stored spec of a persistent level ([§7](#7-restarts-and-crashes)). |
 | `reuseExistingFolder()` | Lets a persistent level use a dimension folder that has data but no stored spec. |
@@ -224,10 +224,10 @@ Other spec options:
   skipped with a warning; its stored spec and files are kept. A stored key that is not valid is skipped with an error
   and kept in the file.
 - **Expiry while stopped:** a persistent level that expired while the server was stopped is not created again, also
-  if a Tine owns it. Its stored spec is removed, and its files are kept (or moved to the trash with
+  if an addon owns it. Its stored spec is removed, and its files are kept (or moved to the trash with
   `deleteFilesOnExpiry()`). A later `create` with the same key then needs `reuseExistingFolder()` to use the kept
   folder (`FOLDER_IN_USE` otherwise).
-- **Expiry and the same spec:** when a Tine creates a persistent level again with a spec that matches the stored one,
+- **Expiry and the same spec:** when an addon creates a persistent level again with a spec that matches the stored one,
   the level keeps the stored expiry time, so a restart or a reload does not extend it.
 - **Pending creations** fail with `SERVER_STOPPING` when the server stops.
 - **Crash:** players who were in transient levels log in at the world spawn, and the next start cleans up.
@@ -235,20 +235,20 @@ Other spec options:
   dimension type and border (`SPEC_MISMATCH` otherwise, unless `replaceStoredSpec()`). A matching spec uses the stored
   folder.
 
-## 8. Tines
+## 8. Addons
 
-A level belongs to the Tine that calls `create`. With `tiedToOwner(true)` (the default), the level is removed when the
-Tine is torn down by reinit, reload or unload. The removal finishes inside the teardown, so the Tine can create the
-level again in its setup at once. Create levels in a `SERVER_STARTED` listener, not in `@Tine.Barb`: at startup the
-server does not exist yet when `@Tine.Barb` runs, and Trident replays `SERVER_STARTED` after a reinit or reload.
+A level belongs to the addon that calls `create`. With `tiedToOwner(true)` (the default), the level is removed when the
+addon is torn down by reinit, reload or unload. The removal finishes inside the teardown, so the addon can create the
+level again in its setup at once. Create levels in a `SERVER_STARTED` listener, not in `@Addon.Setup`: at startup the
+server does not exist yet when `@Addon.Setup` runs, and Trident replays `SERVER_STARTED` after a reinit or reload.
 
 - A tied **persistent** level keeps its files and stored spec. Atlantis does not create it again at startup; the
-  Tine's next `create` with the same spec uses its folder. Its stored spec is not marked removed at startup, so players
-  who logged out in it log in there again once the Tine creates it.
-- A creation that is still running when its Tine is torn down is cancelled and fails with `OWNER_TORN_DOWN`.
-- An untied level (`tiedToOwner(false)`) stays when its Tine is torn down. If its generator comes from a class of the
-  Tine, the Tine is marked `restartRequired`, and Trident refuses to reload or unload it.
-- Unlike levels in `levels.json`, runtime levels do not mark a Tine `restartRequired`. Registering a chunk generator
+  addon's next `create` with the same spec uses its folder. Its stored spec is not marked removed at startup, so players
+  who logged out in it log in there again once the addon creates it.
+- A creation that is still running when its addon is torn down is cancelled and fails with `OWNER_TORN_DOWN`.
+- An untied level (`tiedToOwner(false)`) stays when its addon is torn down. If its generator comes from a class of the
+  addon, the addon is marked `restartRequired`, and Trident refuses to reload or unload it.
+- Unlike levels in `levels.json`, runtime levels do not mark an addon `restartRequired`. Registering a chunk generator
   or dimension type function still does.
 
 ## 9. In-memory levels
@@ -360,7 +360,7 @@ In `config/atlantis/atlantis.aon`:
 | `ARCHIVE_INVALID` | An unsafe entry, no usable layout, or over a limit. |
 | `HEIGHT_MISMATCH`, `DATA_VERSION_NEWER` | The copied chunks do not fit the dimension type, or come from a newer game. |
 | `LOAD_FAILED`, `IO_FAILED` | Building the level, or file work, failed. Everything is rolled back, and a persistent folder is deleted only if this creation made it. |
-| `OWNER_TORN_DOWN` | The Tine that creates the level was torn down before the level was live. |
+| `OWNER_TORN_DOWN` | The addon that creates the level was torn down before the level was live. |
 
 ## 16. Known limits
 

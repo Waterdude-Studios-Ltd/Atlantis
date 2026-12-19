@@ -3,7 +3,7 @@ package de.waterdu.atlantis.ui.editor;
 import de.waterdu.atlantis.file.datatypes.PlayerData;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
-import de.waterdu.atlantis.trident.TineContext;
+import de.waterdu.atlantis.trident.AddonContext;
 import de.waterdu.atlantis.ui.api.AtlantisUI;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.util.entity.PlayerReference;
@@ -33,13 +33,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * }
  * }</pre>
  *
- * <p>A kept page is dropped when the player logs out, when a config of the Tine that owns the page is read again,
- * and at a teardown of that Tine.
+ * <p>A kept page is dropped when the player logs out, when a config of the addon that owns the page is read again,
+ * and at a teardown of that addon.
  */
 public final class EditorHistory {
 
     private static final Map<UUID, EditorPage> LAST = new ConcurrentHashMap<>();
-    private static final Set<TineContext> HOOKED = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+    private static final Set<AddonContext> HOOKED = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
     private static final AtomicBoolean REGISTERED = new AtomicBoolean();
 
     private EditorHistory() {
@@ -55,9 +55,9 @@ public final class EditorHistory {
     public static void remember(PlayerReference player, EditorPage page) {
         LAST.put(player.uuid(), page);
 
-        var owner = page.ownerTineId();
+        var owner = page.ownerAddonId();
         if (owner != null) {
-            var context = TineContext.of(owner);
+            var context = AddonContext.of(owner);
             if (HOOKED.add(context)) {
                 context.record(() -> EditorHistory.forgetOwnedBy(owner));
             }
@@ -103,16 +103,16 @@ public final class EditorHistory {
     }
 
     /**
-     * Forgets the kept pages that a Tine owns.
+     * Forgets the kept pages that an addon owns.
      *
-     * @param tineId the ID of the Tine
+     * @param addonId the ID of the addon
      * @return the number of pages that were forgotten
      */
-    public static int forgetOwnedBy(String tineId) {
+    public static int forgetOwnedBy(String addonId) {
         var count = 0;
         var iterator = LAST.values().iterator();
         while (iterator.hasNext()) {
-            if (tineId.equals(iterator.next().ownerTineId())) {
+            if (addonId.equals(iterator.next().ownerAddonId())) {
                 iterator.remove();
                 count++;
             }

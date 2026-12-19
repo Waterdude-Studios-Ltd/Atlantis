@@ -70,7 +70,7 @@ public abstract class UBattle<T> extends ModWrapper<T> {
     /**
      * Ends the battle with no winner, for the given reason: every participant gets a draw, and
      * {@code POKEMON_BATTLE_END} fires at once with the reason. Use {@link BattleEndReason#SERVER_STOP} to end a battle
-     * from a {@code SERVER_STOPPING} listener. The end event still reaches the listeners of the Tine then.
+     * from a {@code SERVER_STOPPING} listener. The end event still reaches the listeners of the addon then.
      *
      * @param reason the reason that the end event gives
      */

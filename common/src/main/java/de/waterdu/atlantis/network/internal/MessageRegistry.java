@@ -6,11 +6,11 @@ import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.AtlantisLogger.Severity;
 import de.waterdu.atlantis.mixin.network.MixinServerCommonPacketListenerImpl;
 import de.waterdu.atlantis.mod.Mods;
-import de.waterdu.atlantis.network.TineMessage;
-import de.waterdu.atlantis.network.TineRequest;
-import de.waterdu.atlantis.network.TineRequestException;
-import de.waterdu.atlantis.trident.TineContext;
-import de.waterdu.atlantis.trident.TineOwnership;
+import de.waterdu.atlantis.network.AddonMessage;
+import de.waterdu.atlantis.network.AddonRequest;
+import de.waterdu.atlantis.network.AddonRequestException;
+import de.waterdu.atlantis.trident.AddonContext;
+import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.trident.TridentLogger;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
@@ -40,7 +40,7 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
- * The message and request handlers of the Tines, and the sends and dispatch of {@link FrameKind#MESSAGE},
+ * The message and request handlers of the addons, and the sends and dispatch of {@link FrameKind#MESSAGE},
  * {@link FrameKind#REQUEST} and {@link FrameKind#REPLY} frames. {@code Network} is its public face.
  *
  * <h2>Wire format</h2>
@@ -56,25 +56,25 @@ import java.util.function.Supplier;
  * </ul>
  *
  * <h2>Checks</h2>
- * A message or request is a bad frame of the peer when its ID is of a Tine that the handshake never advertised to the
- * connection, when the Tine has no message with the ID, when its body cannot be read, or when a message comes as a
- * request or a request as a message. A message of an advertised Tine whose messages are off for the connection, such
- * as after a hello that came too late or an unload of the Tine, is dropped without counting, and such a request gets
+ * A message or request is a bad frame of the peer when its ID is of an addon that the handshake never advertised to the
+ * connection, when the addon has no message with the ID, when its body cannot be read, or when a message comes as a
+ * request or a request as a message. A message of an advertised addon whose messages are off for the connection, such
+ * as after a hello that came too late or an unload of the addon, is dropped without counting, and such a request gets
  * a failed reply at once. A message
- * whose Tine has no handler for it, such as while the Tine reloads, is dropped without counting, and such a request
+ * whose addon has no handler for it, such as while the addon reloads, is dropped without counting, and such a request
  * gets a failed reply.
  *
  * <h2>Threads and owners</h2>
  * {@link Frames} runs the dispatch on the server thread or the client main thread. Each handler runs there as its
- * Tine, with {@link TineOwnership#runAs(String, Runnable)}. A throwable of a handler, other than a
- * {@link VirtualMachineError} that is not a {@link StackOverflowError}, is the fault of its Tine, never of the peer: it
- * is logged through {@link TridentLogger#logFor} with the {@link HandlerFaults} of the connection. A failed request
+ * addon, with {@link AddonOwnership#runAs(String, Runnable)}. A throwable of a handler, other than a
+ * {@link VirtualMachineError} that is not a {@link StackOverflowError}, is the fault of its addon, never of the peer:
+ * it is logged through {@link TridentLogger#logFor} with the {@link HandlerFaults} of the connection. A failed request
  * handler sends a failed reply that names only the request, so that no detail of the server reaches the client. Only
- * the message of a {@link TineRequestException} goes to the client, as the reason that the Tine gives.
+ * the message of an {@link AddonRequestException} goes to the client, as the reason that the addon gives.
  *
  * <h2>Teardown</h2>
- * {@link #removeTine(String)} removes the handlers of a Tine, fails the requests of the Tine that wait for a reply on
- * a client, and sends a failed reply for each request of the Tine that a server handler did not answer yet.
+ * {@link #removeAddon(String)} removes the handlers of an addon, fails the requests of the addon that wait for a reply
+ * on a client, and sends a failed reply for each request of the addon that a server handler did not answer yet.
  */
 public final class MessageRegistry {
 
@@ -139,14 +139,14 @@ public final class MessageRegistry {
     }
 
     /**
-     * Gives the message type of a record class: its Tine, its ID, its codec, and for a request the codec of its reply.
-     * The type is cached until the teardown of its Tine.
+     * Gives the message type of a record class: its addon, its ID, its codec, and for a request the codec of its reply.
+     * The type is cached until the teardown of its addon.
      *
      * @param clazz the record class
      * @return the message type
-     * @throws IllegalArgumentException if the class is not a record that implements {@link TineMessage}, is not a
-     *     message record that the scan of a loaded Tine found, has an ID that is not valid or too long, has a component
-     *     type that is not supported, or is a {@link TineRequest} that does not give a supported reply type
+     * @throws IllegalArgumentException if the class is not a record that implements {@link AddonMessage}, is not a
+     *     message record that the scan of a loaded addon found, has an ID that is not valid or too long, has a
+     *     component type that is not supported, or is an {@link AddonRequest} that does not give a supported reply type
      */
     public static MessageType type(Class<?> clazz) {
         var known = TYPES.get(clazz);
@@ -154,98 +154,98 @@ public final class MessageRegistry {
             return known;
         }
 
-        if (!clazz.isRecord() || !TineMessage.class.isAssignableFrom(clazz)) {
-            throw new IllegalArgumentException(clazz.getName() + " is not a record that implements TineMessage.");
+        if (!clazz.isRecord() || !AddonMessage.class.isAssignableFrom(clazz)) {
+            throw new IllegalArgumentException(clazz.getName() + " is not a record that implements AddonMessage.");
         }
 
-        var tineId = TineOwnership.ownerOf(clazz);
-        var container = tineId == null ? null : Trident.container(tineId);
-        if (tineId == null || container == null) {
-            throw new IllegalArgumentException(clazz.getName() + " is not a class of a loaded Tine.");
+        var addonId = AddonOwnership.ownerOf(clazz);
+        var container = addonId == null ? null : Trident.container(addonId);
+        if (addonId == null || container == null) {
+            throw new IllegalArgumentException(clazz.getName() + " is not a class of a loaded addon.");
         }
 
         if (!container.messageTypes().contains(clazz.getName())) {
-            throw new IllegalArgumentException("The scan of Tine " + tineId + " did not find " + clazz.getName() + " as a message record. "
-                    + "A record must implement TineMessage itself, or through an interface of its own Tine.");
+            throw new IllegalArgumentException("The scan of addon " + addonId + " did not find " + clazz.getName() + " as a message record. "
+                    + "A record must implement AddonMessage itself, or through an interface of its own addon.");
         }
 
-        var id = MessageSchema.id(tineId, clazz.asSubclass(TineMessage.class));
+        var id = MessageSchema.id(addonId, clazz.asSubclass(AddonMessage.class));
         if (id.length() > MAX_ID_LENGTH) {
             throw new IllegalArgumentException("The ID " + id + " of " + clazz.getName() + " is longer than " + MAX_ID_LENGTH + " characters.");
         }
 
         var codec = MessageRegistry.anyCodec(RecordCodec.of(clazz.asSubclass(Record.class)));
-        var reply = TineRequest.class.isAssignableFrom(clazz) ? MessageRegistry.anyCodec(RecordCodec.ofValue(MessageRegistry.replyType(clazz))) : null;
-        var created = new MessageType(clazz, tineId, id, codec, reply);
+        var reply = AddonRequest.class.isAssignableFrom(clazz) ? MessageRegistry.anyCodec(RecordCodec.ofValue(MessageRegistry.replyType(clazz))) : null;
+        var created = new MessageType(clazz, addonId, id, codec, reply);
         var existing = TYPES.putIfAbsent(clazz, created);
         if (existing != null) {
             return existing;
         }
 
-        TineContext.recordForOwnerOf(clazz, () -> TYPES.remove(clazz, created));
+        AddonContext.recordForOwnerOf(clazz, () -> TYPES.remove(clazz, created));
         return created;
     }
 
     /**
-     * Finds the reply type of a request class, also through interfaces between the class and {@link TineRequest}, as
+     * Finds the reply type of a request class, also through interfaces between the class and {@link AddonRequest}, as
      * the annotation processor does.
      *
      * @param clazz the request class
      * @return the reply type
-     * @throws IllegalArgumentException if the class uses {@link TineRequest} as a raw type, or its reply type is a type
-     *     variable
+     * @throws IllegalArgumentException if the class uses {@link AddonRequest} as a raw type, or its reply type is a
+     *     type variable
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
     public static Type replyType(Class<?> clazz) {
-        var supertype = TypeToken.of(clazz).getSupertype((Class) TineRequest.class).getType();
+        var supertype = TypeToken.of(clazz).getSupertype((Class) AddonRequest.class).getType();
         var reply = supertype instanceof ParameterizedType parameterized ? parameterized.getActualTypeArguments()[0] : null;
         if (reply == null || reply instanceof TypeVariable<?>) {
-            throw new IllegalArgumentException("Request " + clazz.getName() + " must give the type of its reply, such as TineRequest<Integer>.");
+            throw new IllegalArgumentException("Request " + clazz.getName() + " must give the type of its reply, such as AddonRequest<Integer>.");
         }
 
         return reply;
     }
 
     /**
-     * Sets the server handler of a message or request type. The calling Tine must own the type. A second handler for
+     * Sets the server handler of a message or request type. The calling addon must own the type. A second handler for
      * the type replaces the first, and the replacement is logged.
      *
      * @param clazz the record class
      * @param handler gets the player and the message, and returns the reply of a request, or a
      *     {@link CompletionStage} of it. For a message it returns {@code null}.
      * @param request {@code true} for a request type, {@code false} for a message type
-     * @throws IllegalArgumentException if the type is not valid, the calling Tine does not own it, or it is a
+     * @throws IllegalArgumentException if the type is not valid, the calling addon does not own it, or it is a
      *     request and {@code request} is {@code false}, or the other way round
      */
     public static void onServer(Class<?> clazz, BiFunction<ServerPlayer, Object, ?> handler, boolean request) {
         var type = MessageRegistry.type(clazz);
         MessageRegistry.requireCallerOwns(type);
         if (type.isRequest() != request) {
-            throw new IllegalArgumentException(clazz.getName() + (request ? " is not a TineRequest: handle it with onServer." : " is a TineRequest: handle it with onRequest."));
+            throw new IllegalArgumentException(clazz.getName() + (request ? " is not an AddonRequest: handle it with onServer." : " is an AddonRequest: handle it with onRequest."));
         }
 
         if (SERVER.put(type.id(), new ServerHandler(type, handler)) != null) {
-            TridentLogger.warn("The server handler of {} of Tine {} replaced its handler before", type.id(), type.tineId());
+            TridentLogger.warn("The server handler of {} of addon {} replaced its handler before", type.id(), type.addonId());
         }
     }
 
     /**
-     * Sets the client handler of a message type. The calling Tine must own the type. A second handler for the type
+     * Sets the client handler of a message type. The calling addon must own the type. A second handler for the type
      * replaces the first, and the replacement is logged.
      *
      * @param clazz the record class
      * @param handler gets the message
-     * @throws IllegalArgumentException if the type is not valid, the calling Tine does not own it, or it is a request
+     * @throws IllegalArgumentException if the type is not valid, the calling addon does not own it, or it is a request
      */
     public static void onClient(Class<?> clazz, Consumer<Object> handler) {
         var type = MessageRegistry.type(clazz);
         MessageRegistry.requireCallerOwns(type);
         if (type.isRequest()) {
-            throw new IllegalArgumentException(clazz.getName() + " is a TineRequest, which only the server handles.");
+            throw new IllegalArgumentException(clazz.getName() + " is an AddonRequest, which only the server handles.");
         }
 
         if (CLIENT.put(type.id(), new ClientHandler(type, handler)) != null) {
-            TridentLogger.warn("The client handler of {} of Tine {} replaced its handler before", type.id(), type.tineId());
+            TridentLogger.warn("The client handler of {} of addon {} replaced its handler before", type.id(), type.addonId());
         }
     }
 
@@ -255,14 +255,14 @@ public final class MessageRegistry {
      * @param player the player
      * @param message the message
      * @return {@code true} if the message was sent, {@code false} if the client does not have the channel or the
-     *     messages of the Tine are off for it
+     *     messages of the addon are off for it
      * @throws IllegalArgumentException if the message type is not valid or is a request, or the message is larger
      *     than the clientbound message cap
      */
     public static boolean toClient(ServerPlayer player, Object message) {
         var type = MessageRegistry.messageType(message);
         var listener = player.connection;
-        if (listener == null || !Handshake.info(player.getUUID()).hasTine(type.tineId()) || !Frames.canSend(listener)) {
+        if (listener == null || !Handshake.info(player.getUUID()).hasAddon(type.addonId()) || !Frames.canSend(listener)) {
             return false;
         }
 
@@ -271,7 +271,7 @@ public final class MessageRegistry {
     }
 
     /**
-     * Sends a message to the client of each player for whom the messages of its Tine are on. The message is encoded
+     * Sends a message to the client of each player for whom the messages of its addon are on. The message is encoded
      * once.
      *
      * @param message the message
@@ -290,7 +290,7 @@ public final class MessageRegistry {
         var sent = 0;
         for (var player : server.getPlayerList().getPlayers()) {
             var listener = player.connection;
-            if (listener != null && Handshake.info(player.getUUID()).hasTine(type.tineId()) && Frames.send(listener, frames)) {
+            if (listener != null && Handshake.info(player.getUUID()).hasAddon(type.addonId()) && Frames.send(listener, frames)) {
                 sent++;
             }
         }
@@ -303,14 +303,14 @@ public final class MessageRegistry {
      *
      * @param message the message
      * @return {@code true} if the message was sent, {@code false} on a dedicated server, when this client is not in
-     *     the game, the server does not have the channel, or the messages of the Tine are off for the server
+     *     the game, the server does not have the channel, or the messages of the addon are off for the server
      * @throws IllegalArgumentException if the message type is not valid or is a request, or the message is larger
      *     than the serverbound message cap
      */
     public static boolean toServer(Object message) {
         var type = MessageRegistry.messageType(message);
         var peer = MessageRegistry.serverOfClient();
-        if (peer == null || !peer.isEnabled(type.tineId())) {
+        if (peer == null || !peer.isEnabled(type.addonId())) {
             return false;
         }
 
@@ -321,34 +321,34 @@ public final class MessageRegistry {
      * Sends a request from this client to its server.
      *
      * @param request the request
-     * @return the future of the reply. It fails with {@link TineRequestException} at once on a dedicated server, when
-     *     this client is not in the game or the messages of the Tine are off for the server, and later when the
+     * @return the future of the reply. It fails with {@link AddonRequestException} at once on a dedicated server, when
+     *     this client is not in the game or the messages of the addon are off for the server, and later when the
      *     handler on the server fails, the request times out after {@link Requests#TIMEOUT}, the connection closes or
-     *     the Tine is torn down.
+     *     the addon is torn down.
      * @throws IllegalArgumentException if the request type is not valid or is not a request, or the request is larger
      *     than the serverbound message cap
      */
     public static CompletableFuture<Object> request(Object request) {
         var type = MessageRegistry.type(request.getClass());
         if (!type.isRequest()) {
-            throw new IllegalArgumentException(type.type().getName() + " is not a TineRequest: send it with toServer.");
+            throw new IllegalArgumentException(type.type().getName() + " is not an AddonRequest: send it with toServer.");
         }
 
         var future = new CompletableFuture<Object>();
         var peer = MessageRegistry.serverOfClient();
-        if (peer == null || !peer.isEnabled(type.tineId())) {
-            future.completeExceptionally(new TineRequestException("The server does not have Tine " + type.tineId() + " with the messages of this client"));
+        if (peer == null || !peer.isEnabled(type.addonId())) {
+            future.completeExceptionally(new AddonRequestException("The server does not have addon " + type.addonId() + " with the messages of this client"));
             return future;
         }
 
         var frames = peer.frames();
         if (frames == null) {
-            future.completeExceptionally(new TineRequestException("The connection to the server closed"));
+            future.completeExceptionally(new AddonRequestException("The connection to the server closed"));
             return future;
         }
 
         var requests = frames.attachment(Requests.class, peer::newRequests);
-        var number = requests.add(new Requests.Pending(type.tineId(), type.id(), type.reply(), future, System.nanoTime()));
+        var number = requests.add(new Requests.Pending(type.addonId(), type.id(), type.reply(), future, System.nanoTime()));
         if (number == 0) {
             return future;
         }
@@ -393,7 +393,8 @@ public final class MessageRegistry {
 
     /**
      * Dispatches a message or request that a client sent, on the server thread. It runs the handler of the message as
-     * its Tine. For a request it sends the reply, at once or when the {@link CompletionStage} of the handler completes.
+     * its addon. For a request it sends the reply, at once or when the {@link CompletionStage} of the handler
+     * completes.
      *
      * @param player the player of the connection
      * @param connection the frame state of the connection
@@ -410,11 +411,11 @@ public final class MessageRegistry {
         }
 
         var id = frame.read(MessageRegistry::readId);
-        var tineId = MessageRegistry.namespace(id);
-        if (!MessageRegistry.isKnown(id, tineId, frame.kind(), peer)) {
-            AtlantisLogger.debug("Dropped the {} {} from {}: the messages of Tine {} are off for the connection", frame.kind(), id, peer.name(), tineId);
+        var addonId = MessageRegistry.namespace(id);
+        if (!MessageRegistry.isKnown(id, addonId, frame.kind(), peer)) {
+            AtlantisLogger.debug("Dropped the {} {} from {}: the messages of addon {} are off for the connection", frame.kind(), id, peer.name(), addonId);
             if (request) {
-                MessageRegistry.sendFailure(peer, number, "The messages of Tine " + tineId + " are off for this client");
+                MessageRegistry.sendFailure(peer, number, "The messages of addon " + addonId + " are off for this client");
             }
 
             return;
@@ -422,9 +423,9 @@ public final class MessageRegistry {
 
         var handler = SERVER.get(id);
         if (handler == null) {
-            AtlantisLogger.debug("Dropped the {} {} from {}: Tine {} has no server handler for it", frame.kind(), id, peer.name(), tineId);
+            AtlantisLogger.debug("Dropped the {} {} from {}: addon {} has no server handler for it", frame.kind(), id, peer.name(), addonId);
             if (request) {
-                MessageRegistry.sendFailure(peer, number, "Tine " + tineId + " has no handler for " + id);
+                MessageRegistry.sendFailure(peer, number, "Addon " + addonId + " has no handler for " + id);
             }
 
             return;
@@ -440,10 +441,10 @@ public final class MessageRegistry {
 
         Object result;
         try {
-            result = TineOwnership.runAs(tineId, () -> handler.function().apply(player, message));
+            result = AddonOwnership.runAs(addonId, () -> handler.function().apply(player, message));
         } catch (Throwable e) {
             Frames.rethrowIfFatal(e);
-            MessageRegistry.handlerFailed(connection, tineId, "The server handler of " + id + " failed for " + peer.name(), e);
+            MessageRegistry.handlerFailed(connection, addonId, "The server handler of " + id + " failed for " + peer.name(), e);
             if (request) {
                 MessageRegistry.sendFailure(peer, number, MessageRegistry.failureMessage(id, e));
             }
@@ -464,7 +465,7 @@ public final class MessageRegistry {
 
     /**
      * Dispatches a message or reply that the server sent, on the client main thread. It runs the handler of a message
-     * as its Tine, and completes the future of the request of a reply.
+     * as its addon, and completes the future of the request of a reply.
      *
      * @param peer the server
      * @param connection the frame state of the connection
@@ -483,15 +484,15 @@ public final class MessageRegistry {
         }
 
         var id = frame.read(MessageRegistry::readId);
-        var tineId = MessageRegistry.namespace(id);
-        if (!MessageRegistry.isKnown(id, tineId, frame.kind(), peer)) {
-            AtlantisLogger.debug("Dropped the message {} from the server: the messages of Tine {} are off for the connection", id, tineId);
+        var addonId = MessageRegistry.namespace(id);
+        if (!MessageRegistry.isKnown(id, addonId, frame.kind(), peer)) {
+            AtlantisLogger.debug("Dropped the message {} from the server: the messages of addon {} are off for the connection", id, addonId);
             return;
         }
 
         var handler = CLIENT.get(id);
         if (handler == null) {
-            AtlantisLogger.debug("Dropped the message {} from the server: Tine {} has no client handler for it", id, tineId);
+            AtlantisLogger.debug("Dropped the message {} from the server: addon {} has no client handler for it", id, addonId);
             return;
         }
 
@@ -499,45 +500,45 @@ public final class MessageRegistry {
         frame.requireFullyRead();
 
         try {
-            TineOwnership.runAs(tineId, () -> handler.function().accept(message));
+            AddonOwnership.runAs(addonId, () -> handler.function().accept(message));
         } catch (Throwable e) {
             Frames.rethrowIfFatal(e);
-            MessageRegistry.handlerFailed(connection, tineId, "The client handler of " + id + " failed", e);
+            MessageRegistry.handlerFailed(connection, addonId, "The client handler of " + id + " failed", e);
         }
     }
 
     /**
-     * Removes the handlers of a Tine, fails the requests of the Tine that wait for a reply on this client, and sends
-     * a failed reply for each request of the Tine that a server handler did not answer yet. Atlantis calls it at the
-     * teardown of the Tine.
+     * Removes the handlers of an addon, fails the requests of the addon that wait for a reply on this client, and sends
+     * a failed reply for each request of the addon that a server handler did not answer yet. Atlantis calls it at the
+     * teardown of the addon.
      *
-     * @param tineId the ID of the Tine
+     * @param addonId the ID of the addon
      * @return the number of removed handlers
      */
-    public static int removeTine(String tineId) {
-        var removed = MessageRegistry.countOwnedBy(tineId);
-        SERVER.values().removeIf(handler -> handler.type().tineId().equals(tineId));
-        CLIENT.values().removeIf(handler -> handler.type().tineId().equals(tineId));
-        TYPES.values().removeIf(type -> type.tineId().equals(tineId));
-        Requests.failTine(tineId);
-        Waiting.failTine(tineId);
+    public static int removeAddon(String addonId) {
+        var removed = MessageRegistry.countOwnedBy(addonId);
+        SERVER.values().removeIf(handler -> handler.type().addonId().equals(addonId));
+        CLIENT.values().removeIf(handler -> handler.type().addonId().equals(addonId));
+        TYPES.values().removeIf(type -> type.addonId().equals(addonId));
+        Requests.failAddon(addonId);
+        Waiting.failAddon(addonId);
         return removed;
     }
 
     /**
-     * @param tineId the ID of a Tine
-     * @return the number of handlers of the Tine
+     * @param addonId the ID of an addon
+     * @return the number of handlers of the addon
      */
-    public static int countOwnedBy(String tineId) {
+    public static int countOwnedBy(String addonId) {
         var count = 0;
         for (var handler : SERVER.values()) {
-            if (handler.type().tineId().equals(tineId)) {
+            if (handler.type().addonId().equals(addonId)) {
                 count++;
             }
         }
 
         for (var handler : CLIENT.values()) {
-            if (handler.type().tineId().equals(tineId)) {
+            if (handler.type().addonId().equals(addonId)) {
                 count++;
             }
         }
@@ -628,7 +629,7 @@ public final class MessageRegistry {
             if (status == REPLY_FAILED) {
                 var message = frame.read(buffer -> buffer.readUtf(MAX_FAILURE_LENGTH));
                 frame.requireFullyRead();
-                pending.future().completeExceptionally(new TineRequestException(message));
+                pending.future().completeExceptionally(new AddonRequestException(message));
                 return;
             }
 
@@ -639,16 +640,16 @@ public final class MessageRegistry {
             value = pending.reply().decode(frame.body(), frame.flow());
             frame.requireFullyRead();
         } catch (RuntimeException e) {
-            pending.future().completeExceptionally(new TineRequestException("The reply to " + pending.id() + " cannot be read"));
+            pending.future().completeExceptionally(new AddonRequestException("The reply to " + pending.id() + " cannot be read"));
             throw e;
         }
 
-        TineOwnership.runAs(pending.tineId(), () -> pending.future().complete(value));
+        AddonOwnership.runAs(pending.addonId(), () -> pending.future().complete(value));
     }
 
     /**
      * Sends the reply to a request when the stage of its handler completes, on the thread of the handlers. Until then
-     * the request waits in the {@link Waiting} of the connection, so that the teardown of its Tine can fail it. A
+     * the request waits in the {@link Waiting} of the connection, so that the teardown of its addon can fail it. A
      * connection with {@link #MAX_WAITING} requests that wait gets a failed reply at once. The stage keeps only the
      * {@link Answer}, which drops the connection when it is claimed or closed.
      *
@@ -694,7 +695,7 @@ public final class MessageRegistry {
             }
 
             var cause = error instanceof CompletionException && error.getCause() != null ? error.getCause() : error;
-            MessageRegistry.handlerFailed(target.connection(), target.type().tineId(), "The server handler of " + target.type().id() + " failed for " + target.peer().name(), cause);
+            MessageRegistry.handlerFailed(target.connection(), target.type().addonId(), "The server handler of " + target.type().id() + " failed for " + target.peer().name(), cause);
             MessageRegistry.sendFailure(target.peer(), target.number(), MessageRegistry.failureMessage(target.type().id(), cause));
         });
     }
@@ -724,7 +725,7 @@ public final class MessageRegistry {
             }, peer.registryAccess(), PacketFlow.CLIENTBOUND);
         } catch (Throwable e) {
             Frames.rethrowIfFatal(e);
-            MessageRegistry.handlerFailed(connection, type.tineId(), "The reply of " + type.id() + " to " + peer.name() + " cannot be sent", e);
+            MessageRegistry.handlerFailed(connection, type.addonId(), "The reply of " + type.id() + " to " + peer.name() + " cannot be sent", e);
             MessageRegistry.sendFailure(peer, number, "The server could not send the reply to " + type.id());
             return;
         }
@@ -749,7 +750,7 @@ public final class MessageRegistry {
     }
 
     /**
-     * Gives the message of a failed reply. The message of a {@link TineRequestException} is the reason that the Tine
+     * Gives the message of a failed reply. The message of an {@link AddonRequestException} is the reason that the addon
      * shows the player, so it goes as it is. Any other error can hold details of the server, such as a database host,
      * a file path or a token, so only the ID goes, and the error stays in the server log.
      *
@@ -758,31 +759,31 @@ public final class MessageRegistry {
      * @return the message of the failed reply
      */
     private static String failureMessage(String id, Throwable error) {
-        if (error instanceof TineRequestException reason && reason.getMessage() != null) {
+        if (error instanceof AddonRequestException reason && reason.getMessage() != null) {
             return reason.getMessage();
         }
         return "The handler of " + id + " failed";
     }
 
     /**
-     * Logs a fault of the handler of a Tine at the warn level, through {@link TridentLogger#logFor}, if the
+     * Logs a fault of the handler of an addon at the warn level, through {@link TridentLogger#logFor}, if the
      * {@link HandlerFaults} of the connection allow it, and otherwise at the debug level without its stack. A
-     * {@link TineRequestException} is the reason of the Tine, not a fault, so it is logged at the debug level.
+     * {@link AddonRequestException} is the reason of the addon, not a fault, so it is logged at the debug level.
      *
      * @param connection the frame state of the connection
-     * @param tineId the ID of the Tine
+     * @param addonId the ID of the addon
      * @param message what failed
      * @param error the error of the handler
      */
-    static void handlerFailed(ConnectionFrames connection, String tineId, String message, Throwable error) {
-        if (error instanceof TineRequestException) {
+    static void handlerFailed(ConnectionFrames connection, String addonId, String message, Throwable error) {
+        if (error instanceof AddonRequestException) {
             AtlantisLogger.debug("{}: {}", message, error.getMessage());
             return;
         }
 
         var skipped = connection.handlerFaults().record(System.nanoTime() / 1_000_000);
         if (skipped < 0) {
-            TridentLogger.debug("[{}] {}: {}", tineId, message, HandlerFaults.describe(error));
+            TridentLogger.debug("[{}] {}: {}", addonId, message, HandlerFaults.describe(error));
             return;
         }
 
@@ -791,32 +792,32 @@ public final class MessageRegistry {
             case 1 -> message + ". 1 more fault of handlers on this connection since the last warn line was logged only at the debug level";
             default -> message + ". " + skipped + " more faults of handlers on this connection since the last warn line were logged only at the debug level";
         };
-        TridentLogger.logFor(tineId, Severity.WARN, line, error);
+        TridentLogger.logFor(addonId, Severity.WARN, line, error);
     }
 
     /**
      * Checks the ID of a message that a peer sent.
      *
      * @param id the message ID
-     * @param tineId the ID of the Tine of the message, the namespace of the message ID
+     * @param addonId the ID of the addon of the message, the namespace of the message ID
      * @param kind the kind of the frame
      * @param peer the peer
-     * @return {@code true} if the messages of the Tine are on for the peer and the Tine has a message with the ID,
-     *     {@code false} if the messages of the Tine are off for the peer, but the handshake advertised the Tine to it,
-     *     such as after a hello that came too late or an unload of the Tine
-     * @throws BadFrameException if the handshake never advertised the Tine to the peer, or the Tine has no message
+     * @return {@code true} if the messages of the addon are on for the peer and the addon has a message with the ID,
+     *     {@code false} if the messages of the addon are off for the peer, but the handshake advertised the addon to
+     *     it, such as after a hello that came too late or an unload of the addon
+     * @throws BadFrameException if the handshake never advertised the addon to the peer, or the addon has no message
      *     with the ID
      */
-    private static boolean isKnown(String id, String tineId, FrameKind kind, Peer peer) {
-        if (!peer.isEnabled(tineId)) {
-            if (peer.wasAdvertised(tineId)) {
+    private static boolean isKnown(String id, String addonId, FrameKind kind, Peer peer) {
+        if (!peer.isEnabled(addonId)) {
+            if (peer.wasAdvertised(addonId)) {
                 return false;
             }
 
-            throw new BadFrameException(peer.name() + " sent the " + kind + " " + id + ", whose Tine is not on for the connection");
+            throw new BadFrameException(peer.name() + " sent the " + kind + " " + id + ", whose addon is not on for the connection");
         }
 
-        if (!TineSchemas.messageIds(tineId).contains(id)) {
+        if (!AddonSchemas.messageIds(addonId).contains(id)) {
             throw new BadFrameException(peer.name() + " sent the unknown " + kind + " " + id);
         }
 
@@ -825,7 +826,7 @@ public final class MessageRegistry {
 
     /**
      * @param id a message ID
-     * @return the namespace of the ID, which is the ID of its Tine, or an empty string if the ID has none
+     * @return the namespace of the ID, which is the ID of its addon, or an empty string if the ID has none
      */
     private static String namespace(String id) {
         var colon = id.indexOf(':');
@@ -850,7 +851,7 @@ public final class MessageRegistry {
     private static MessageType messageType(Object message) {
         var type = MessageRegistry.type(message.getClass());
         if (type.isRequest()) {
-            throw new IllegalArgumentException(type.type().getName() + " is a TineRequest: send it with request.");
+            throw new IllegalArgumentException(type.type().getName() + " is an AddonRequest: send it with request.");
         }
         return type;
     }
@@ -864,16 +865,16 @@ public final class MessageRegistry {
     }
 
     /**
-     * Checks that the calling Tine owns a message type.
+     * Checks that the calling addon owns a message type.
      *
      * @param type the message type
-     * @throws IllegalArgumentException if no Tine or another Tine makes the call
+     * @throws IllegalArgumentException if no addon or another addon makes the call
      */
     private static void requireCallerOwns(MessageType type) {
-        var caller = TineOwnership.callerTine();
-        if (!type.tineId().equals(caller)) {
-            var who = caller == null ? "No Tine" : "Tine " + caller;
-            throw new IllegalArgumentException(who + " cannot handle " + type.type().getName() + ", which is a message of Tine " + type.tineId() + ".");
+        var caller = AddonOwnership.callerAddon();
+        if (!type.addonId().equals(caller)) {
+            var who = caller == null ? "No addon" : "Addon " + caller;
+            throw new IllegalArgumentException(who + " cannot handle " + type.type().getName() + ", which is a message of addon " + type.addonId() + ".");
         }
     }
 
@@ -890,15 +891,15 @@ public final class MessageRegistry {
      * A message type.
      *
      * @param type the record class
-     * @param tineId the ID of the Tine that owns the record
+     * @param addonId the ID of the addon that owns the record
      * @param id the message ID
      * @param codec the codec of the record
      * @param reply the codec of the reply of a request, or {@code null} for a message
      */
-    public record MessageType(Class<?> type, String tineId, String id, RecordCodec<Object> codec, @Nullable RecordCodec<Object> reply) {
+    public record MessageType(Class<?> type, String addonId, String id, RecordCodec<Object> codec, @Nullable RecordCodec<Object> reply) {
 
         /**
-         * @return {@code true} if the type is a {@link TineRequest}
+         * @return {@code true} if the type is an {@link AddonRequest}
          */
         public boolean isRequest() {
             return this.reply != null;
@@ -951,12 +952,12 @@ public final class MessageRegistry {
         }
 
         /**
-         * @param tineId the ID of the Tine
-         * @return {@code true} if the client of the player has the Tine with the schema hash of this server
+         * @param addonId the ID of the addon
+         * @return {@code true} if the client of the player has the addon with the schema hash of this server
          */
         @Override
-        public boolean isEnabled(String tineId) {
-            return Handshake.info(this.listener.player.getUUID()).hasTine(tineId);
+        public boolean isEnabled(String addonId) {
+            return Handshake.info(this.listener.player.getUUID()).hasAddon(addonId);
         }
 
         /**
@@ -993,12 +994,12 @@ public final class MessageRegistry {
         }
 
         /**
-         * @param tineId the ID of the Tine
-         * @return {@code true} if a hello request of the connection advertised the Tine to the client
+         * @param addonId the ID of the addon
+         * @return {@code true} if a hello request of the connection advertised the addon to the client
          */
         @Override
-        public boolean wasAdvertised(String tineId) {
-            return Handshake.advertised(Frames.frames(this.listener)).contains(tineId);
+        public boolean wasAdvertised(String addonId) {
+            return Handshake.advertised(Frames.frames(this.listener)).contains(addonId);
         }
 
         /**
@@ -1041,8 +1042,8 @@ public final class MessageRegistry {
 
     /**
      * A request that a server handler answers later. The stage of the handler keeps it until the stage completes, so it
-     * gives up its {@link Target} when it is claimed: after the reply, the teardown of its Tine, its expiry or the close
-     * of the connection, nothing that the stage keeps holds the player.
+     * gives up its {@link Target} when it is claimed: after the reply, the teardown of its addon, its expiry or the
+     * close of the connection, nothing that the stage keeps holds the player.
      */
     private static final class Answer {
 
@@ -1097,22 +1098,22 @@ public final class MessageRegistry {
         }
 
         /**
-         * Sends a failed reply for each request of a Tine in each open connection.
+         * Sends a failed reply for each request of an addon in each open connection.
          *
-         * @param tineId the ID of the Tine
+         * @param addonId the ID of the addon
          */
-        static void failTine(String tineId) {
+        static void failAddon(String addonId) {
             for (var waiting : List.copyOf(OPEN)) {
                 for (var answer : List.copyOf(waiting.answers)) {
                     var target = answer.target();
-                    if (target == null || !target.type().tineId().equals(tineId)) {
+                    if (target == null || !target.type().addonId().equals(addonId)) {
                         continue;
                     }
 
                     var claimed = answer.claim();
                     waiting.answers.remove(answer);
                     if (claimed != null) {
-                        MessageRegistry.sendFailure(claimed.peer(), claimed.number(), "Tine " + tineId + " was unloaded");
+                        MessageRegistry.sendFailure(claimed.peer(), claimed.number(), "Addon " + addonId + " was unloaded");
                     }
                 }
             }

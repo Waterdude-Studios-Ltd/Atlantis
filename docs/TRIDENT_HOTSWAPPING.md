@@ -1,7 +1,7 @@
 # Trident hotswapping
 
-Trident can change the code of a loaded Tine while the server runs. This guide is for Tine authors and server admins.
-For Tine basics, read the [`tine-example`](../../tine-example) README first.
+Trident can change the code of a loaded addon while the server runs. This guide is for addon authors and server admins.
+For addon basics, read the [`tine-example`](../../tine-example) README first.
 
 ## Contents
 
@@ -10,38 +10,39 @@ For Tine basics, read the [`tine-example`](../../tine-example) README first.
 3. [The agent](#3-the-agent)
 4. [Settings](#4-settings)
 5. [Commands](#5-commands)
-6. [Writing a reloadable Tine](#6-writing-a-reloadable-tine)
+6. [Writing a reloadable addon](#6-writing-a-reloadable-addon)
 7. [Leak check](#7-leak-check)
-8. [Development with the Tine plugin](#8-development-with-the-tine-plugin)
+8. [Development with the addon plugin](#8-development-with-the-addon-plugin)
 
 ## 1. Levels
 
 | Level | What it does | Needs |
 | --- | --- | --- |
-| **hotswap** | Redefines the changed classes in place. No Tine code runs. Objects, listeners and static fields stay as they are. | The agent and hotswap turned on ([§4](#4-settings)) |
-| **reinit** | Tears the Tine down and initializes it again on the classes that are already loaded. Does not read a new jar. | `"reloadable": true` (or `--force`) |
-| **reload** | Teardown, then redefines the classes from the new Tine file or dev directories, then initializes the Tine again. | The agent, hotswap turned on and `"reloadable": true` (or `--force`) |
+| **hotswap** | Redefines the changed classes in place. No addon code runs. Objects, listeners and static fields stay as they are. | The agent and hotswap turned on ([§4](#4-settings)) |
+| **reinit** | Tears the addon down and initializes it again on the classes that are already loaded. Does not read a new jar. | `"reloadable": true` (or `--force`) |
+| **reload** | Teardown, then redefines the classes from the new addon file or dev directories, then initializes the addon again. | The agent, hotswap turned on and `"reloadable": true` (or `--force`) |
 
-Reinit and reload also act on every Tine that depends on the Tine, directly or not. Teardown runs in reverse dependency
-order and init runs in dependency order. All steps that change the game run on the server thread between ticks.
+Reinit and reload also act on every addon that depends on the addon, directly or not. Teardown runs in reverse
+dependency order and init runs in dependency order. All steps that change the game run on the server thread between
+ticks.
 
 Before Trident changes anything, it compares the new classes with the loaded ones. If one change is not allowed on this
 JVM (see [§2](#2-what-a-jvm-allows)), Trident refuses the whole change, lists the classes and members that caused it,
 and changes nothing.
 
-Hotswap, reload and a load of a Tine that was unloaded also compare the lang file, `META-INF/atlantis/lang.toml`. A
+Hotswap, reload and a load of an addon that was unloaded also compare the lang file, `META-INF/atlantis/lang.toml`. A
 text that is added or removed adds or removes a constant of the generated lang class, so Trident refuses the change,
 names the lang file and the paths of the texts, and changes nothing: restart the server. A changed default applies
 with the change. It replaces each text that the owner did not change in `config/<id>/lang.toml`. A change of the
-order of the texts changes the order of the fields of the generated class: TineDiff refuses it as a schema change on a
+order of the texts changes the order of the fields of the generated class: AddonDiff refuses it as a schema change on a
 JVM without enhanced redefinition.
 
 Trident applies a change as one transaction. Each step that ran (the class source, the class redefinitions, each mixin
 step) records how to undo it. If a step fails, Trident undoes the steps that ran, in reverse order, and initializes the
-Tine again on the old classes. If an undo step also fails, the Tine is marked `restartRequired`.
+addon again on the old classes. If an undo step also fails, the addon is marked `restartRequired`.
 
 Classes that load after a change come from the generation that Trident applied, never from newer files on disk. This
-is also true for a dev Tine (`atlantis.trident.dev`): after a refused change, classes that load later still get the
+is also true for a dev addon (`atlantis.trident.dev`): after a refused change, classes that load later still get the
 old bytes.
 
 ## 2. What a JVM allows
@@ -62,15 +63,15 @@ only. On a production server, expect body changes and reinit only.
 | Mixin: new or removed `@Accessor`/`@Invoker` mixin, new interface on the target | No (restart) | Yes |
 | Mixin: new or removed mixin class, changed `@Mixin` targets or priority | No (restart) | Yes |
 | New or removed mixin config in a hotswap or reload | No (restart) | Yes |
-| Mixin config of a new Tine (`load`) | Only for targets that are not loaded yet | Only for targets that are not loaded yet |
+| Mixin config of a new addon (`load`) | Only for targets that are not loaded yet | Only for targets that are not loaded yet |
 
 Static initializers do not run again when a class is redefined. New static fields start at `null`, `0` or `false`.
 
 Some registrations cannot be undone at runtime: registry injection, startup dimensions (`levels.json`) and item or block
-registration. A Tine that uses them is marked `restartRequired`. Trident refuses to reload or unload it. Reinit is still
-allowed, but what the Tine registered stays registered, and the registry events do not fire again, so the Tine must not
-expect to register it a second time. Levels created with `RuntimeLevels` are removed with their Tine instead; see
-[Runtime levels](RUNTIME_LEVELS.md#8-tines).
+registration. An addon that uses them is marked `restartRequired`. Trident refuses to reload or unload it. Reinit is
+still allowed, but what the addon registered stays registered, and the registry events do not fire again, so the addon
+must not expect to register it a second time. Levels created with `RuntimeLevels` are removed with their addon instead;
+see [Runtime levels](RUNTIME_LEVELS.md#8-addons).
 
 On NeoForge, permission nodes are only registered when the server starts. A node that a reload adds still works with the
 default of its check, but LuckPerms does not suggest it until the next start.
@@ -116,7 +117,7 @@ Atlantis universal jar]`, and no line for the universal jar itself.
 **Atlantis' own dev runs:** do not use the mod jar as the agent. Fabric Loader then sees Atlantis twice and can
 pick the intermediary jar, which crashes the named dev runtime. Build the agent-only jar with
 `./gradlew :fabric:1.21.1:agentJar` (or `:neoforge:1.21.1:agentJar`) and use
-`-javaagent:<loader>/versions/1.21.1/build/agent/atlantis-agent-<loader>-<version>.jar`. The Tine Gradle plugin is
+`-javaagent:<loader>/versions/1.21.1/build/agent/atlantis-agent-<loader>-<version>.jar`. The addon Gradle plugin is
 not affected, because its agent jar is the same file that the run loads as the mod.
 
 **JBR (development):** start the server with JBR 21's `java` and add `-XX:+AllowEnhancedClassRedefinition`. Do not
@@ -132,13 +133,13 @@ Set these in `config/atlantis/atlantis.aon`. A system property (`-D<name>=<value
 
 | `atlantis.aon` key | System property | Default | What it does |
 | --- | --- | --- | --- |
-| `tridentHotswapEnabled` | `atlantis.trident.hotswap.enabled` | `false` | Allows `hotswap`, `reload`, `load` and `unload`. Reinit is always available for reloadable Tines. |
+| `tridentHotswapEnabled` | `atlantis.trident.hotswap.enabled` | `false` | Allows `hotswap`, `reload`, `load` and `unload`. Reinit is always available for reloadable addons. |
 | `tridentHotswapAttach` | `atlantis.trident.hotswap.attach` | `false` | Attaches the Atlantis agent with a helper process when the server did not start with `-javaagent`. |
-| `tridentWatch` | `atlantis.trident.watch` | `AUTO` | Watches the Tine folders (the Trident directory and `mods/`) and the dev Tine paths, and acts when files change. It acts on `*.tine` and `*.jar` files; in `mods/`, a `*.jar` file must be a Tine and not a mod. Changes are debounced until writes stop. `AUTO` watches only when `atlantis.trident.dev` is set; `ON` and `OFF` (`true` and `false` as a property) always or never watch. |
+| `tridentWatch` | `atlantis.trident.watch` | `AUTO` | Watches the addon folders (the Trident directory and `mods/`) and the dev addon paths, and acts when files change. It acts on `*.addon` and `*.jar` files; in `mods/`, a `*.jar` file must be an addon and not a mod. Changes are debounced until writes stop. `AUTO` watches only when `atlantis.trident.dev` is set; `ON` and `OFF` (`true` and `false` as a property) always or never watch. |
 | `tridentWatchAction` | `atlantis.trident.watch.action` | `HOTSWAP` | What the watcher does on a change: `HOTSWAP`, `RELOAD` or `NOTIFY` (log only). |
-| `tridentReloadReplayLogins` | `atlantis.trident.reload.replayLogins` | `true` | Replays the login event of each online player to a Tine after a reinit or reload. A Tine can turn this off with `reloadReplaysLogins`. |
-| none | `atlantis.trident.dev` | none | One extra Tine, as paths joined by the path separator, for example its classes and resources directories. |
-| none | `atlantis.trident.mods` | `true` | Finds Tines in the mods folder of the loader too. Trident reads it at discovery, before `atlantis.aon` loads, so it is a system property only. |
+| `tridentReloadReplayLogins` | `atlantis.trident.reload.replayLogins` | `true` | Replays the login event of each online player to an addon after a reinit or reload. An addon can turn this off with `reloadReplaysLogins`. |
+| none | `atlantis.trident.dev` | none | One extra addon, as paths joined by the path separator, for example its classes and resources directories. |
+| none | `atlantis.trident.mods` | `true` | Finds addons in the mods folder of the loader too. Trident reads it at discovery, before `atlantis.aon` loads, so it is a system property only. |
 
 ## 5. Commands
 
@@ -147,30 +148,30 @@ Long steps run off the server thread and send progress messages.
 
 | Command | What it does |
 | --- | --- |
-| `status` | Agent, enhanced redefinition, strategies and the Tine folders. For each Tine: generation, `reloadable`, `restartRequired` and the last result. |
-| `list` | Lists the loaded Tines and the folder and file that each loads from. |
-| `hotswap <id>` | Redefines the changed classes of the Tine. |
-| `reinit <id> [--force]` | Tears the Tine down and initializes it again. |
-| `reload <id> [--force]` | Teardown, redefinition from the new Tine file or dev directories, then init. |
-| `load <file>` | Loads a new Tine file (`*.tine` or `*.jar`) from the Trident directory, or else from `mods/`. |
-| `unload <id>` | Tears the Tine down and removes it. Refused if a loaded Tine depends on it. Its classes stay defined, and on a stock JVM its mixins stay applied to loaded targets. A later `load` of the same Tine is its next generation: Trident redefines its loaded classes and keeps the mixin configs that are still registered, so the same limits as a reload apply. |
+| `status` | Agent, enhanced redefinition, strategies and the addon folders. For each addon: generation, `reloadable`, `restartRequired` and the last result. |
+| `list` | Lists the loaded addons and the folder and file that each loads from. |
+| `hotswap <id>` | Redefines the changed classes of the addon. |
+| `reinit <id> [--force]` | Tears the addon down and initializes it again. |
+| `reload <id> [--force]` | Teardown, redefinition from the new addon file or dev directories, then init. |
+| `load <file>` | Loads a new addon file (`*.addon` or `*.jar`) from the Trident directory, or else from `mods/`. |
+| `unload <id>` | Tears the addon down and removes it. Refused if a loaded addon depends on it. Its classes stay defined, and on a stock JVM its mixins stay applied to loaded targets. A later `load` of the same addon is its next generation: Trident redefines its loaded classes and keeps the mixin configs that are still registered, so the same limits as a reload apply. |
 | `result <number>` | Shows if a change is still running, finished or failed, with its messages. |
 | `gc` | Runs the leak check now. |
 
-`--force` lets Trident reinit or reload a Tine that is not `reloadable`. Use it only when you know that the Tine can
+`--force` lets Trident reinit or reload an addon that is not `reloadable`. Use it only when you know that the addon can
 be torn down safely.
 
-Hotswap and reload read the Tine file that discovery would load now: of the files with the ID of the Tine, the one
-that comes first. The Trident directory comes before `mods/`, and in one folder a `*.tine` file comes before a `*.jar`
-file. Thus, a Tine moves to a file with a new name after an update, or to a `*.tine` file next to its `*.jar` file.
+Hotswap and reload read the addon file that discovery would load now: of the files with the ID of the addon, the one
+that comes first. The Trident directory comes before `mods/`, and in one folder a `*.addon` file comes before a `*.jar`
+file. Thus, an addon moves to a file with a new name after an update, or to a `*.addon` file next to its `*.jar` file.
 
 Each change (`hotswap`, `reinit`, `reload`, `load`, `unload`) gets a number, which its first message shows. The outcome
 is sent when the change completes, on a later tick. A source that only gets the messages that a command sends while it
 runs, such as RCON, reads the outcome with `result <number>`. Atlantis keeps the results of the last 64 changes.
 
-## 6. Writing a reloadable Tine
+## 6. Writing a reloadable addon
 
-Opt in with `tine.json`:
+Opt in with `addon.json`:
 
 ```json
 {
@@ -180,60 +181,60 @@ Opt in with `tine.json`:
 ```
 
 - `reloadable` (default `false`): allows reinit and reload.
-- `reloadReplaysLogins` (default `true`): after init, Trident sends the login event to the Tine's listeners for each
+- `reloadReplaysLogins` (default `true`): after init, Trident sends the login event to the addon's listeners for each
   online player.
 - `reloadStrategy` (default `redefine`): `discard` is reserved and not implemented yet.
 
 ### Teardown
 
-Trident tracks what each Tine registers and undoes it on teardown: event listeners, commands (the command tree is sent
+Trident tracks what each addon registers and undoes it on teardown: event listeners, commands (the command tree is sent
 again to online players), configs (saved first), bootstrap entries, mod extensions, scheduler tasks and threads started
-through `TineContext`, open Atlantis UIs of the Tine, and its lang texts. Teardown runs in this order:
+through `AddonContext`, open Atlantis UIs of the addon, and its lang texts. Teardown runs in this order:
 
-1. `@Tine.Persist`
-2. Close the Tine's UIs.
-3. `@Tine.Unbarb`
+1. `@Addon.Persist`
+2. Close the addon's UIs.
+3. `@Addon.Teardown`
 4. Undo the tracked registrations.
 5. Save and unregister the configs.
 6. Remove the bootstrap entries.
 
-Then init runs `@Tine.Barb`, the `@Entrypoint` methods and config registration. Trident replays the lifecycle events
-that the Tine missed (`SERVER_STARTING`, `SERVER_STARTED`, `LOG_IN`) to the Tine's listeners only, then calls
-`@Tine.Restore`.
+Then init runs `@Addon.Setup`, the `@Entrypoint` methods and config registration. Trident replays the lifecycle events
+that the addon missed (`SERVER_STARTING`, `SERVER_STARTED`, `LOG_IN`) to the addon's listeners only, then calls
+`@Addon.Restore`.
 
 ### Rules
 
-- **Set up static state in `@Tine.Barb`, not in static initializers or field initializers.** Static initializers do not
-  run again.
-- **Release what Trident cannot see in `@Tine.Unbarb`:** static caches, external connections, open files, threads that
-  you started yourself.
-- **Do not store Tine objects in Atlantis or game data** (player data, `PlayerExt` storage, shared caches). They keep
+- **Set up static state in `@Addon.Setup`, not in static initializers or field initializers.** Static initializers do
+  not run again.
+- **Release what Trident cannot see in `@Addon.Teardown`:** static caches, external connections, open files, threads
+  that you started yourself.
+- **Do not store addon objects in Atlantis or game data** (player data, `PlayerExt` storage, shared caches). They keep
   the old code alive.
 
 ```java
-@Tine
-public final class ExampleTine {
+@Addon
+public final class ExampleAddon {
 
     private static Map<UUID, Integer> scores;
 
-    @Tine.Barb
-    static void barb() {
+    @Addon.Setup
+    static void setup() {
         scores = new ConcurrentHashMap<>();
     }
 
-    @Tine.Unbarb
-    static void unbarb() {
+    @Addon.Teardown
+    static void teardown() {
         scores = null;
     }
 
-    @Tine.Persist
+    @Addon.Persist
     static CompoundTag persist() {
         var tag = new CompoundTag();
         scores.forEach((id, score) -> tag.putInt(id.toString(), score));
         return tag;
     }
 
-    @Tine.Restore
+    @Addon.Restore
     static void restore(CompoundTag tag) {
         tag.getAllKeys().forEach(key -> scores.put(UUID.fromString(key), tag.getInt(key)));
     }
@@ -242,58 +243,58 @@ public final class ExampleTine {
 
 | Annotation | Signature | When |
 | --- | --- | --- |
-| `@Tine.Unbarb` | `static void name()` | First step of teardown after `Persist`, in reverse load order |
-| `@Tine.Persist` | `static CompoundTag name()` or `static JsonElement name()` | Before teardown |
-| `@Tine.Restore` | `static void name(CompoundTag)` or `static void name(JsonElement)`, the type that `Persist` returns | After init and lifecycle catch-up |
+| `@Addon.Teardown` | `static void name()` | First step of teardown after `Persist`, in reverse load order |
+| `@Addon.Persist` | `static CompoundTag name()` or `static JsonElement name()` | Before teardown |
+| `@Addon.Restore` | `static void name(CompoundTag)` or `static void name(JsonElement)`, the type that `Persist` returns | After init and lifecycle catch-up |
 
-The persisted state may only hold JDK, Minecraft or Atlantis types, never the Tine's own classes.
+The persisted state may only hold JDK, Minecraft or Atlantis types, never the addon's own classes.
 
-If init fails, the Tine goes into the `FAILED` state. If its `@Tine.Barb` ran, Trident calls `@Tine.Unbarb`, then
-undoes its partial registrations and logs the cause. Tines that depend on it stay torn down; Trident sets a Tine up
-only when all the Tines that it depends on are loaded.
+If init fails, the addon goes into the `FAILED` state. If its `@Addon.Setup` ran, Trident calls `@Addon.Teardown`, then
+undoes its partial registrations and logs the cause. Addons that depend on it stay torn down; Trident sets an addon up
+only when all the addons that it depends on are loaded.
 
 ## 7. Leak check
 
-After a teardown, Trident keeps a weak reference to the Tine's old `TineContext`, which holds the registrations of that
-generation. After the next garbage collection, Trident logs a warning if the context is still alive. The warning does
-not name the holder; use a heap dump to find it. `/atlantis trident gc` runs the check at once.
+After a teardown, Trident keeps a weak reference to the addon's old `AddonContext`, which holds the registrations of
+that generation. After the next garbage collection, Trident logs a warning if the context is still alive. The warning
+does not name the holder; use a heap dump to find it. `/atlantis trident gc` runs the check at once.
 
 Common holders:
 
 - player data and `PlayerExt` storage;
-- Caffeine caches with Tine keys or values;
+- Caffeine caches with addon keys or values;
 - `ThreadLocal`s;
 - Gson type adapters;
 - Brigadier command lambdas in old dispatchers;
 - scheduler tasks.
 
-## 8. Development with the Tine plugin
+## 8. Development with the addon plugin
 
-The Tine Gradle plugin sets up the **Tine Server** run for hotswap:
+The addon Gradle plugin sets up the **addon Server** run for hotswap:
 
 - `-javaagent:` with the Atlantis Fabric jar of the run;
 - `-Datlantis.trident.hotswap.enabled=true` and `-Datlantis.trident.watch=true`;
-- RCON in `run/server/server.properties`, with a generated password that `prepareTineRun` keeps.
+- RCON in `run/server/server.properties`, with a generated password that `prepareAddonRun` keeps.
 
-The run loads the Tine from its class and resource folders (`-Datlantis.trident.dev`), not from the jar or the
-`*.tine` file of `tineFile`, so a compile is enough and no archive is built.
+The run loads the addon from its class and resource folders (`-Datlantis.trident.dev`), not from the jar or the
+`*.addon` file of `addonFile`, so a compile is enough and no archive is built.
 
 Workflow:
 
-1. Start the Tine Server run (`./gradlew runServer`, or the IntelliJ run configuration, in debug mode for IDE HotSwap).
+1. Start the addon Server run (`./gradlew runServer`, or the IntelliJ run configuration, in debug mode for IDE HotSwap).
 2. Change the code, then compile: `./gradlew classes`, or Build → Recompile in IntelliJ. The watcher sees the new
    classes and applies them with its action (`hotswap` by default). With the watcher on, compiling is enough.
-3. For a full reload, run `./gradlew tineReload`. It compiles the Tine, sends `atlantis trident reload <id>` over RCON,
-   and waits for the result with `atlantis trident result <number>`. The task fails if the change fails.
+3. For a full reload, run `./gradlew addonReload`. It compiles the addon, sends `atlantis trident reload <id>` over
+   RCON, and waits for the result with `atlantis trident result <number>`. The task fails if the change fails.
    `--action=hotswap` and `--action=reinit` send those commands instead, and `--force` adds `--force`.
 
 Configure it in `build.gradle.kts`:
 
 ```kotlin
-tine {
+addon {
     hotswap {
-        enabled = true          // agent, hotswap, watcher and RCON; Gradle property tine.hotswap.enabled
-        jbr = false             // JBR 21 toolchain and enhanced redefinition; Gradle property tine.hotswap.jbr
+        enabled = true          // agent, hotswap, watcher and RCON; Gradle property addon.hotswap.enabled
+        jbr = false             // JBR 21 toolchain and enhanced redefinition; Gradle property addon.hotswap.jbr
         watch = true            // -Datlantis.trident.watch
         watchAction = "hotswap" // -Datlantis.trident.watch.action, Trident's default if not set
         rconPort = 25575

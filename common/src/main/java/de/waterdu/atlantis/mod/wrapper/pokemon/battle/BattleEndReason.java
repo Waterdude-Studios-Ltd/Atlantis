@@ -33,8 +33,8 @@ public enum BattleEndReason {
      */
     DEATH(false),
     /**
-     * A command, a mod or a Tine ended the battle with no winner, for example with {@code UBattle#end()}. When the end
-     * battle command of the mod ended it ({@code /endbattle} on Pixelmon, {@code /stopbattle} on Cobblemon),
+     * A command, a mod or an addon ended the battle with no winner, for example with {@code UBattle#end()}. When the
+     * end battle command of the mod ended it ({@code /endbattle} on Pixelmon, {@code /stopbattle} on Cobblemon),
      * {@code BattleEventPayload.End#cause()} is the UUID of the player or the entity that ran the command. That is not
      * always a participant: an operator can end the battle of another player.
      */

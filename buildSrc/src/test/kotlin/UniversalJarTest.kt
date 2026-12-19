@@ -66,7 +66,7 @@ class UniversalJarTest {
                     "atlantis.png",
                     "atlantis.accesswidener",
                     "META-INF/atlantis/permissions.json",
-                    "de/waterdu/atlantis/locator/TineJarLocator.class",
+                    "de/waterdu/atlantis/locator/AddonJarLocator.class",
                     "de/waterdu/atlantis/locator/UniversalJarLocator.class",
                     "META-INF/services/net.neoforged.neoforgespi.locating.IDependencyLocator",
                     "META-INF/services/net.neoforged.neoforgespi.locating.IModFileCandidateLocator",
@@ -267,7 +267,7 @@ class UniversalJarTest {
         val good = directory.resolve("good.jar")
         UniversalJars.write(good, fabric, neoForge, locator, spec)
 
-        val nested = rewrite(neoForge, directory.resolve("nested.jar"), setOf(), mapOf("${UniversalJars.LOCATOR_FOLDER}TineJarLocator.class" to classFile()))
+        val nested = rewrite(neoForge, directory.resolve("nested.jar"), setOf(), mapOf("${UniversalJars.LOCATOR_FOLDER}AddonJarLocator.class" to classFile()))
         val bad = rewrite(good, directory.resolve("bad.jar"), setOf("${UniversalJars.LOCATOR_FOLDER}UniversalJarLocator.class", spec.neoForgeEntry), mapOf(spec.neoForgeEntry to nested.readBytes()))
 
         val problems = UniversalJars.verify(bad, spec)
@@ -304,9 +304,9 @@ class UniversalJarTest {
         val locator = jar(directory.resolve("locator.jar"), mapOf(
             JarFile.MANIFEST_NAME to "Manifest-Version: 1.0\r\n\r\n".toByteArray(),
             "de/" to ByteArray(0),
-            "${UniversalJars.LOCATOR_FOLDER}TineJarLocator.class" to classFile(),
+            "${UniversalJars.LOCATOR_FOLDER}AddonJarLocator.class" to classFile(),
             "${UniversalJars.LOCATOR_FOLDER}UniversalJarLocator.class" to classFile(),
-            UniversalJars.LOCATOR_SERVICES[0] to "de.waterdu.atlantis.locator.TineJarLocator\n".toByteArray(),
+            UniversalJars.LOCATOR_SERVICES[0] to "de.waterdu.atlantis.locator.AddonJarLocator\n".toByteArray(),
             UniversalJars.LOCATOR_SERVICES[1] to "de.waterdu.atlantis.locator.UniversalJarLocator\n".toByteArray(),
         ))
         return Triple(fabric, neoForge, locator)

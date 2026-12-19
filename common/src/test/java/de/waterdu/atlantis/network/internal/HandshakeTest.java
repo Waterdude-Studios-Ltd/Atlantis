@@ -3,12 +3,12 @@ package de.waterdu.atlantis.network.internal;
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.network.ClientInfo;
 import de.waterdu.atlantis.network.Network;
-import de.waterdu.atlantis.network.TineMessage;
+import de.waterdu.atlantis.network.AddonMessage;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
-import de.waterdu.atlantis.trident.TineContainer;
-import de.waterdu.atlantis.trident.TineMetadata;
-import de.waterdu.atlantis.trident.TineSource;
+import de.waterdu.atlantis.trident.AddonContainer;
+import de.waterdu.atlantis.trident.AddonMetadata;
+import de.waterdu.atlantis.trident.AddonSource;
 import de.waterdu.atlantis.trident.Trident;
 import io.netty.buffer.Unpooled;
 import net.minecraft.core.RegistryAccess;
@@ -33,7 +33,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * Tests {@link Handshake}: the client info of each player, the Tines whose messages are on for a player, and the
+ * Tests {@link Handshake}: the client info of each player, the addons whose messages are on for a player, and the
  * bodies of the hello frames.
  */
 @MinecraftBootstrapped
@@ -43,25 +43,25 @@ class HandshakeTest {
     private static final Set<String> CLASSES = Set.of(HandshakeTest.class.getName());
 
     /**
-     * Removes the Tines, schemas and client infos that a test made.
+     * Removes the addons, schemas and client infos that a test made.
      */
     @AfterEach
     void clear() {
         Trident.resetForTesting();
-        TineSchemas.resetForTesting();
+        AddonSchemas.resetForTesting();
         Handshake.resetForTesting();
     }
 
     /**
-     * Checks that the messages of a Tine are on for a player only when the client has the Tine with the schema hash
-     * of the server, and that a Tine that the server lacks, or that has no messages, is never on.
+     * Checks that the messages of an addon are on for a player only when the client has the addon with the schema hash
+     * of the server, and that an addon that the server lacks, or that has no messages, is never on.
      */
     @Test
-    void enabledTinesNeedTheSameHash() {
+    void enabledAddonsNeedTheSameHash() {
         Trident.add(container("points", Points.class));
         Trident.add(container("skills", Skill.class));
         Trident.add(container("quiet"));
-        var server = TineSchemas.current();
+        var server = AddonSchemas.current();
         var player = UUID.randomUUID();
         var frames = new ConnectionFrames(PacketFlow.SERVERBOUND);
 
@@ -74,22 +74,22 @@ class HandshakeTest {
         Handshake.login(frames, player);
 
         assertThat(server).containsOnlyKeys("points", "skills");
-        assertThat(Handshake.enabledTines(player)).containsExactly("points");
-        assertThat(Handshake.info(player).hasTine("points")).isTrue();
-        assertThat(Handshake.info(player).hasTine("skills")).isFalse();
-        assertThat(Handshake.info(player).hasTine("quiet")).isFalse();
-        assertThat(Handshake.info(player).hasTine("other")).isFalse();
+        assertThat(Handshake.enabledAddons(player)).containsExactly("points");
+        assertThat(Handshake.info(player).hasAddon("points")).isTrue();
+        assertThat(Handshake.info(player).hasAddon("skills")).isFalse();
+        assertThat(Handshake.info(player).hasAddon("quiet")).isFalse();
+        assertThat(Handshake.info(player).hasAddon("other")).isFalse();
     }
 
     /**
-     * Checks that a Tine that the hello request advertised to a connection stays advertised when it is unloaded between
-     * the request and the login, while its messages are off for the player, that the hello of the client cannot add a
-     * Tine, and that the set goes with the connection.
+     * Checks that an addon that the hello request advertised to a connection stays advertised when it is unloaded
+     * between the request and the login, while its messages are off for the player, that the hello of the client cannot
+     * add a addon, and that the set goes with the connection.
      */
     @Test
-    void anUnloadBetweenTheRequestAndTheLoginKeepsTheTineAdvertised() {
+    void anUnloadBetweenTheRequestAndTheLoginKeepsTheAddonAdvertised() {
         Trident.add(container("points", Points.class));
-        var server = TineSchemas.current();
+        var server = AddonSchemas.current();
         var player = UUID.randomUUID();
         var frames = new ConnectionFrames(PacketFlow.SERVERBOUND);
         Handshake.advertise(frames, player, server.keySet());
@@ -98,7 +98,7 @@ class HandshakeTest {
         Handshake.configured(frames, player, info(Network.PROTOCOL, Map.of("points", server.get("points"), "other", 7L)));
         Handshake.login(frames, player);
 
-        assertThat(Handshake.enabledTines(player)).isEmpty();
+        assertThat(Handshake.enabledAddons(player)).isEmpty();
         assertThat(Handshake.advertised(frames)).containsExactly("points");
 
         frames.close();
@@ -107,7 +107,7 @@ class HandshakeTest {
     }
 
     /**
-     * Checks that a client with another protocol version gets no Tine messages, also for Tines with the same hash,
+     * Checks that a client with another protocol version gets no addon messages, also for addons with the same hash,
      * but still counts as a client with Atlantis.
      */
     @Test
@@ -115,15 +115,15 @@ class HandshakeTest {
         Trident.add(container("points", Points.class));
         var player = UUID.randomUUID();
         var frames = new ConnectionFrames(PacketFlow.SERVERBOUND);
-        var info = info(Network.PROTOCOL + 1, Map.of("points", TineSchemas.current().get("points")));
+        var info = info(Network.PROTOCOL + 1, Map.of("points", AddonSchemas.current().get("points")));
 
         Handshake.configured(frames, player, info);
         Handshake.login(frames, player);
 
         assertThat(Handshake.info(player)).isEqualTo(info);
         assertThat(Handshake.info(player).hasAtlantis()).isTrue();
-        assertThat(Handshake.info(player).hasTine("points")).isFalse();
-        assertThat(Handshake.enabledTines(player)).isEmpty();
+        assertThat(Handshake.info(player).hasAddon("points")).isFalse();
+        assertThat(Handshake.enabledAddons(player)).isEmpty();
     }
 
     /**
@@ -236,8 +236,8 @@ class HandshakeTest {
     void helloBodiesRoundTrip() {
         var request = new Hello.Request(Network.PROTOCOL, "10.0.0", Map.of("points", 3L, "skills", -4L));
         var reply = new Hello.Reply(new ClientInfo("10.0.0", Network.PROTOCOL, Map.of(
-                "points", new ClientInfo.TineInfo("1.2.0", 3L),
-                "skills", new ClientInfo.TineInfo("2.0.0", -4L)
+                "points", new ClientInfo.AddonInfo("1.2.0", 3L),
+                "skills", new ClientInfo.AddonInfo("2.0.0", -4L)
         )));
 
         assertThat(Hello.Request.read(frame(FrameKind.HELLO_REQUEST, write(request::write)))).isEqualTo(request);
@@ -260,13 +260,13 @@ class HandshakeTest {
     }
 
     /**
-     * Checks that a hello that is cut short, has a Tine twice, has too many Tines, has bytes left, has no Atlantis
-     * version, has no valid protocol version, or has an Atlantis version, Tine ID or Tine version that is not valid,
+     * Checks that a hello that is cut short, has an addon twice, has too many addons, has bytes left, has no Atlantis
+     * version, has no valid protocol version, or has an Atlantis version, addon ID or addon version that is not valid,
      * such as one with a line break or one that is too long, is a bad frame.
      */
     @Test
     void malformedHellosAreBadFrames() {
-        var valid = write(new Hello.Reply(new ClientInfo("10.0.0", Network.PROTOCOL, Map.of("points", new ClientInfo.TineInfo("1.0.0", 3L))))::write);
+        var valid = write(new Hello.Reply(new ClientInfo("10.0.0", Network.PROTOCOL, Map.of("points", new ClientInfo.AddonInfo("1.0.0", 3L))))::write);
         var twice = write(buffer -> {
             buffer.writeVarInt(Network.PROTOCOL);
             buffer.writeUtf("10.0.0");
@@ -280,7 +280,7 @@ class HandshakeTest {
         var tooMany = write(buffer -> {
             buffer.writeVarInt(Network.PROTOCOL);
             buffer.writeUtf("10.0.0");
-            buffer.writeVarInt(Hello.MAX_TINES + 1);
+            buffer.writeVarInt(Hello.MAX_ADDONS + 1);
         });
         var longer = Arrays.copyOf(valid, valid.length + 1);
         var noVersion = write(buffer -> {
@@ -310,28 +310,28 @@ class HandshakeTest {
     }
 
     /**
-     * Checks that a writer leaves out a Tine whose ID or version cannot be in a hello, and never throws for it.
+     * Checks that a writer leaves out an addon whose ID or version cannot be in a hello, and never throws for it.
      */
     @Test
-    void writersLeaveOutTinesThatCannotBeSent() {
+    void writersLeaveOutAddonsThatCannotBeSent() {
         var reply = new Hello.Reply(new ClientInfo("10.0.0", Network.PROTOCOL, Map.of(
-                "points", new ClientInfo.TineInfo("1.0.0", 3L),
-                "p".repeat(Hello.MAX_ID_LENGTH + 1), new ClientInfo.TineInfo("1.0.0", 4L),
-                "skills", new ClientInfo.TineInfo("1.0.0\nforged", 5L)
+                "points", new ClientInfo.AddonInfo("1.0.0", 3L),
+                "p".repeat(Hello.MAX_ID_LENGTH + 1), new ClientInfo.AddonInfo("1.0.0", 4L),
+                "skills", new ClientInfo.AddonInfo("1.0.0\nforged", 5L)
         )));
         var request = new Hello.Request(Network.PROTOCOL, "10.0.0", Map.of("points", 3L, "Bad", 4L));
 
-        assertThat(Hello.Reply.read(frame(FrameKind.HELLO, write(reply::write))).info().tines()).containsOnlyKeys("points");
-        assertThat(Hello.Request.read(frame(FrameKind.HELLO_REQUEST, write(request::write))).tines()).containsOnlyKeys("points");
+        assertThat(Hello.Reply.read(frame(FrameKind.HELLO, write(reply::write))).info().addons()).containsOnlyKeys("points");
+        assertThat(Hello.Request.read(frame(FrameKind.HELLO_REQUEST, write(request::write))).addons()).containsOnlyKeys("points");
         assertThat(Hello.isValidVersion(Atlantis.VERSION)).isTrue();
     }
 
     /**
-     * Writes a hello with one Tine, without the checks of the writer.
+     * Writes a hello with one addon, without the checks of the writer.
      *
      * @param atlantisVersion the Atlantis version
-     * @param id the ID of the Tine
-     * @param version the version of the Tine
+     * @param id the ID of the addon
+     * @param version the version of the addon
      * @return the bytes of the body
      */
     private static byte[] rawHello(String atlantisVersion, String id, String version) {
@@ -349,26 +349,26 @@ class HandshakeTest {
      * Makes the info of a client.
      *
      * @param protocol the protocol version of the client
-     * @param hashes the schema hashes of the Tines of the client, by their ID
+     * @param hashes the schema hashes of the addons of the client, by their ID
      * @return the info
      */
     private static ClientInfo info(int protocol, Map<String, Long> hashes) {
-        var tines = new HashMap<String, ClientInfo.TineInfo>();
-        hashes.forEach((id, hash) -> tines.put(id, new ClientInfo.TineInfo("1.0.0", hash)));
-        return new ClientInfo("10.0.0", protocol, tines);
+        var addons = new HashMap<String, ClientInfo.AddonInfo>();
+        hashes.forEach((id, hash) -> addons.put(id, new ClientInfo.AddonInfo("1.0.0", hash)));
+        return new ClientInfo("10.0.0", protocol, addons);
     }
 
     /**
-     * Makes a container of a loaded Tine whose classes are this test class and its nested classes.
+     * Makes a container of a loaded addon whose classes are this test class and its nested classes.
      *
-     * @param id the ID of the Tine
-     * @param messageTypes the message records of the Tine
+     * @param id the ID of the addon
+     * @param messageTypes the message records of the addon
      * @return the container
      */
-    private static TineContainer container(String id, Class<?>... messageTypes) {
-        var metadata = TineMetadata.parse("{\"id\": \"" + id + "\", \"version\": \"1.0.0\"}");
+    private static AddonContainer container(String id, Class<?>... messageTypes) {
+        var metadata = AddonMetadata.parse("{\"id\": \"" + id + "\", \"version\": \"1.0.0\"}");
         var names = Arrays.stream(messageTypes).map(Class::getName).collect(Collectors.toSet());
-        return new TineContainer(metadata, List.of(), null, TineSource.empty(1), CLASSES, Map.of(), names);
+        return new AddonContainer(metadata, List.of(), null, AddonSource.empty(1), CLASSES, Map.of(), names);
     }
 
     /**
@@ -404,18 +404,18 @@ class HandshakeTest {
     }
 
     /**
-     * A message of the Tine {@code points}.
+     * A message of the addon {@code points}.
      *
      * @param points the points
      */
-    record Points(int points) implements TineMessage {
+    record Points(int points) implements AddonMessage {
     }
 
     /**
-     * A message of the Tine {@code skills}.
+     * A message of the addon {@code skills}.
      *
      * @param name the name of the skill
      */
-    record Skill(String name) implements TineMessage {
+    record Skill(String name) implements AddonMessage {
     }
 }

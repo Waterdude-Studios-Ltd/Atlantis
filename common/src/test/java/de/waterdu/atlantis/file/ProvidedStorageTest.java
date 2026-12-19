@@ -12,7 +12,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Tests the rules for the storage that a provider config chooses, such as the storage of the player data of a Tine
+ * Tests the rules for the storage that a provider config chooses, such as the storage of the player data of an addon
  * that its settings choose.
  */
 class ProvidedStorageTest {
@@ -93,7 +93,7 @@ class ProvidedStorageTest {
     }
 
     /**
-     * A provider config, as the settings of a Tine that choose the storage of its player data.
+     * A provider config, as the settings of an addon that choose the storage of its player data.
      */
     public static final class Settings implements Configuration {
 

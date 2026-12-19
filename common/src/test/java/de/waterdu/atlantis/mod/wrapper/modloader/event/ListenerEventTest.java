@@ -3,9 +3,9 @@ package de.waterdu.atlantis.mod.wrapper.modloader.event;
 import de.waterdu.atlantis.mod.impl.common.event.Cancellable;
 import de.waterdu.atlantis.mod.impl.common.event.EventPayload;
 import de.waterdu.atlantis.test.LogCapture;
-import de.waterdu.atlantis.trident.TineContext;
-import de.waterdu.atlantis.trident.TineOwnership;
-import de.waterdu.atlantis.trident.TineRegistries;
+import de.waterdu.atlantis.trident.AddonContext;
+import de.waterdu.atlantis.trident.AddonOwnership;
+import de.waterdu.atlantis.trident.AddonRegistries;
 import de.waterdu.atlantis.util.config.Key;
 import net.minecraft.world.InteractionResult;
 import org.apache.logging.log4j.Level;
@@ -37,104 +37,105 @@ class ListenerEventTest {
     }
 
     /**
-     * Removes the Tine contexts, owners and restart marks that a test made.
+     * Removes the listeners, addon contexts, owners and restart marks that a test made.
      */
     @AfterEach
-    void clearTineState() {
-        TineContext.clearForTesting();
-        TineOwnership.clearForTesting();
-        TineRegistries.clearForTesting();
+    void clearAddonState() {
+        List.of("addon_a", "addon_b", "addon_c", "addon_r", "addon_t").forEach(ListenerEvent::unlistenAll);
+        AddonContext.clearForTesting();
+        AddonOwnership.clearForTesting();
+        AddonRegistries.clearForTesting();
     }
 
     /**
-     * Checks that {@link ListenerEvent#unlisten(String)} removes only the listeners of the Tine.
+     * Checks that {@link ListenerEvent#unlisten(String)} removes only the listeners of the addon.
      */
     @Test
-    void unlistenRemovesOnlyListenersOfTheTine() {
+    void unlistenRemovesOnlyListenersOfTheAddon() {
         Key<UEvent<Plain>> key = freshKey();
         var event = ListenerEvent.of(key);
         var order = new ArrayList<String>();
         event.listen(__ -> pass(order, "atlantis"));
-        TineOwnership.runAs("tine_a", () -> event.listen(__ -> pass(order, "a")));
-        TineOwnership.runAs("tine_b", () -> event.listen(__ -> pass(order, "b")));
+        AddonOwnership.runAs("addon_a", () -> event.listen(__ -> pass(order, "a")));
+        AddonOwnership.runAs("addon_b", () -> event.listen(__ -> pass(order, "b")));
 
-        assertThat(event.countOwnedBy("tine_a")).isEqualTo(1);
-        assertThat(event.unlisten("tine_a")).isEqualTo(1);
+        assertThat(event.countOwnedBy("addon_a")).isEqualTo(1);
+        assertThat(event.unlisten("addon_a")).isEqualTo(1);
         event.emit(new Plain(key));
 
         assertThat(order).containsExactly("atlantis", "b");
-        assertThat(event.countOwnedBy("tine_a")).isZero();
+        assertThat(event.countOwnedBy("addon_a")).isZero();
     }
 
     /**
-     * Checks that {@link ListenerEvent#emitTo(String, EventPayload)} calls only the listeners of the Tine, in priority
+     * Checks that {@link ListenerEvent#emitTo(String, EventPayload)} calls only the listeners of the addon, in priority
      * order.
      */
     @Test
-    void emitToCallsOnlyListenersOfTheTine() {
+    void emitToCallsOnlyListenersOfTheAddon() {
         Key<UEvent<Plain>> key = freshKey();
         var event = ListenerEvent.of(key);
         var order = new ArrayList<String>();
         event.listen(UEvent.Priority.HIGHEST, __ -> pass(order, "atlantis"));
-        TineOwnership.runAs("tine_a", () -> {
+        AddonOwnership.runAs("addon_a", () -> {
             event.listen(UEvent.Priority.LOW, __ -> pass(order, "a-low"));
             event.listen(UEvent.Priority.HIGH, __ -> pass(order, "a-high"));
         });
-        TineOwnership.runAs("tine_b", () -> event.listen(__ -> pass(order, "b")));
+        AddonOwnership.runAs("addon_b", () -> event.listen(__ -> pass(order, "b")));
 
-        event.emitTo("tine_a", new Plain(key));
+        event.emitTo("addon_a", new Plain(key));
 
         assertThat(order).containsExactly("a-high", "a-low");
     }
 
     /**
-     * Checks that the teardown of the {@link TineContext} of a Tine removes its listeners from every event.
+     * Checks that the teardown of the {@link AddonContext} of an addon removes its listeners from every event.
      */
     @Test
-    void teardownRemovesListenersOfTheTine() {
+    void teardownRemovesListenersOfTheAddon() {
         Key<UEvent<Plain>> first = freshKey();
         Key<UEvent<Plain>> second = freshKey();
         var order = new ArrayList<String>();
-        TineOwnership.runAs("tine_a", () -> {
+        AddonOwnership.runAs("addon_a", () -> {
             ListenerEvent.of(first).listen(__ -> pass(order, "first"));
             ListenerEvent.of(second).listen(__ -> pass(order, "second"));
         });
 
-        assertThat(ListenerEvent.countAllOwnedBy("tine_a")).isEqualTo(2);
-        assertThat(TineContext.of("tine_a").teardown()).isZero();
+        assertThat(ListenerEvent.countAllOwnedBy("addon_a")).isEqualTo(2);
+        assertThat(AddonContext.of("addon_a").teardown()).isZero();
         ListenerEvent.of(first).emit(new Plain(first));
         ListenerEvent.of(second).emit(new Plain(second));
 
         assertThat(order).isEmpty();
-        assertThat(ListenerEvent.countAllOwnedBy("tine_a")).isZero();
+        assertThat(ListenerEvent.countAllOwnedBy("addon_a")).isZero();
     }
 
     /**
-     * Checks that {@link ListenerEvent#unlistenAll(String)} removes the listeners of the Tine from every event.
+     * Checks that {@link ListenerEvent#unlistenAll(String)} removes the listeners of the addon from every event.
      */
     @Test
     void unlistenAllRemovesListenersFromEveryEvent() {
         Key<UEvent<Plain>> first = freshKey();
         Key<UEvent<Plain>> second = freshKey();
-        TineOwnership.runAs("tine_c", () -> {
+        AddonOwnership.runAs("addon_c", () -> {
             ListenerEvent.of(first).listen(__ -> InteractionResult.PASS);
             ListenerEvent.of(second).listen(__ -> InteractionResult.PASS);
         });
 
-        assertThat(ListenerEvent.unlistenAll("tine_c")).isEqualTo(2);
-        assertThat(ListenerEvent.countAllOwnedBy("tine_c")).isZero();
+        assertThat(ListenerEvent.unlistenAll("addon_c")).isEqualTo(2);
+        assertThat(ListenerEvent.countAllOwnedBy("addon_c")).isZero();
     }
 
     /**
-     * Checks that a Tine that listens to registry injection needs a restart to reload.
+     * Checks that an addon that listens to registry injection needs a restart to reload.
      */
     @Test
     void registryInjectListenerMarksRestartRequired() {
-        TineOwnership.runAs("tine_r", () -> ListenerEvent.of(UEvent.REGISTRY_INJECT).listen(__ -> InteractionResult.PASS));
+        AddonOwnership.runAs("addon_r", () -> ListenerEvent.of(UEvent.REGISTRY_INJECT).listen(__ -> InteractionResult.PASS));
 
-        assertThat(TineRegistries.restartRequiredReason("tine_r")).isNotNull();
-        assertThat(TineRegistries.restartRequiredReason("tine_other")).isNull();
-        ListenerEvent.unlistenAll("tine_r");
+        assertThat(AddonRegistries.restartRequiredReason("addon_r")).isNotNull();
+        assertThat(AddonRegistries.restartRequiredReason("addon_other")).isNull();
+        ListenerEvent.unlistenAll("addon_r");
     }
 
     /**
@@ -253,7 +254,7 @@ class ListenerEventTest {
         var event = ListenerEvent.of(key);
         var order = new ArrayList<String>();
         event.listen(UEvent.Priority.HIGH, __ -> pass(order, "first"));
-        TineOwnership.runAs("tine_t", () -> event.listen(UEvent.Priority.NORMAL, __ -> {
+        AddonOwnership.runAs("addon_t", () -> event.listen(UEvent.Priority.NORMAL, __ -> {
             order.add("thrower");
             throw new IllegalStateException("test");
         }));
@@ -267,15 +268,15 @@ class ListenerEventTest {
     }
 
     /**
-     * Checks that the exception of a listener of a Tine is logged with the prefix of the Tine, and that the message
-     * does not name the Tine a second time. A listener of Atlantis has no prefix.
+     * Checks that the exception of a listener of an addon is logged with the prefix of the addon, and that the message
+     * does not name the addon a second time. A listener of Atlantis has no prefix.
      */
     @Test
-    void aThrowingListenerOfATineIsLoggedWithItsPrefix() {
+    void aThrowingListenerOfAnAddonIsLoggedWithItsPrefix() {
         Key<UEvent<Plain>> key = freshKey();
         var event = ListenerEvent.of(key);
-        TineOwnership.runAs("tine_t", () -> event.listen(__ -> {
-            throw new IllegalStateException("tine");
+        AddonOwnership.runAs("addon_t", () -> event.listen(__ -> {
+            throw new IllegalStateException("addon");
         }));
         event.listen(__ -> {
             throw new IllegalArgumentException("atlantis");
@@ -286,13 +287,13 @@ class ListenerEventTest {
 
             var messages = log.events(Level.ERROR).stream().map(logged -> logged.getMessage().getFormattedMessage()).toList();
             assertThat(messages).hasSize(2);
-            assertThat(messages.get(0)).startsWith("♆ [tine_t] A listener (").doesNotContain("of Tine");
+            assertThat(messages.get(0)).startsWith("♆ [addon_t] A listener (").doesNotContain("of addon");
             assertThat(messages.get(1)).startsWith("A listener (");
         }
     }
 
     /**
-     * Checks that a {@link LinkageError}, such as the {@link NoClassDefFoundError} of a Tine that was torn down, does
+     * Checks that a {@link LinkageError}, such as the {@link NoClassDefFoundError} of an addon that was torn down, does
      * not stop the next listeners.
      */
     @Test

@@ -22,7 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * Checks that no public or protected signature of a public class in {@code de.waterdu.atlantis} mentions
  * {@link java.util.Optional}: a value that can be absent is {@code @Nullable}. The test reads the compiled classes of
- * {@code atlantis-common}, which is the API that Tines compile against, with ASM. It reads the generic signature as
+ * {@code atlantis-common}, which is the API that addons compile against, with ASM. It reads the generic signature as
  * well as the descriptor, so a {@code Map<String, Optional<T>>} also counts.
  */
 class NoOptionalInApiTest {

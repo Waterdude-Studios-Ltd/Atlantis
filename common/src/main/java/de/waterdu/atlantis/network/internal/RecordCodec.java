@@ -1,7 +1,7 @@
 package de.waterdu.atlantis.network.internal;
 
 import de.waterdu.atlantis.AtlantisLogger;
-import de.waterdu.atlantis.trident.TineContext;
+import de.waterdu.atlantis.trident.AddonContext;
 import de.waterdu.atlantis.util.text.Text;
 import io.netty.handler.codec.DecoderException;
 import net.minecraft.core.BlockPos;
@@ -69,7 +69,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * decode, also those in item stacks, expand to a total size of at most {@link #MIN_TEXT_SIZE} plus
  * {@link #TEXT_SIZE_PER_BYTE} for each byte it reads, where the size is the parts that a visit of the texts gives
  * plus their characters. A value that nests deeper than the stack of the decoding thread allows fails as a bad
- * value. The codec of each record class is cached until the teardown of the Tine that owns the class.
+ * value. The codec of each record class is cached until the teardown of the addon that owns the class.
  *
  * @param <T> the type of the value
  */
@@ -142,7 +142,7 @@ public final class RecordCodec<T> {
 
     /**
      * Gives the codec of a record class. The codec is built once and cached. The cache entry goes at the teardown of
-     * the Tine that owns the class. A class that no Tine owns stays cached.
+     * the addon that owns the class. A class that no addon owns stays cached.
      *
      * @param type the record class
      * @param <T> the record type
@@ -257,7 +257,7 @@ public final class RecordCodec<T> {
 
     /**
      * Logs at debug the top {@link #LOGGED_FRAMES} frames of a stack overflow in a decode. The frames show where the
-     * recursion is, so a developer can tell a fault of Tine code that the decode runs, such as a canonical
+     * recursion is, so a developer can tell a fault of addon code that the decode runs, such as a canonical
      * constructor, from a client that sent a value that nests too deep. The error is not kept.
      *
      * @param what the name of the value that the decode read
@@ -300,7 +300,7 @@ public final class RecordCodec<T> {
             return existing;
         }
 
-        TineContext.recordForOwnerOf(type, () -> CACHE.remove(type, created));
+        AddonContext.recordForOwnerOf(type, () -> CACHE.remove(type, created));
         return created;
     }
 

@@ -95,18 +95,18 @@ class PermissionRegistryTest {
     @Test
     void reloadKeepsDeclaredAndProvidedNodes() {
         var withProvider = """
-                {"format": 1, "nodes": [{"node": "tine_a.%2$s", "default": "ALL"}], "providers": [{"class": "%1$s", "method": "list", "default": "ALL"}]}""";
-        load("tine_a", withProvider.formatted(Providers.class.getName(), "old"));
-        PermissionRegistry.declare("tine_a", "tine_a.declared", PermissionDefault.ALL);
-        Providers.NODES.add("tine_a.provided");
+                {"format": 1, "nodes": [{"node": "addon_a.%2$s", "default": "ALL"}], "providers": [{"class": "%1$s", "method": "list", "default": "ALL"}]}""";
+        load("addon_a", withProvider.formatted(Providers.class.getName(), "old"));
+        PermissionRegistry.declare("addon_a", "addon_a.declared", PermissionDefault.ALL);
+        Providers.NODES.add("addon_a.provided");
         PermissionRegistry.runProviders(owner -> true, owner -> {});
 
-        load("tine_a", withProvider.formatted(Providers.class.getName(), "new"));
-        assertThat(PermissionRegistry.nodes()).extracting(PermissionRegistry.Node::node).containsExactly("tine_a.declared", "tine_a.new", "tine_a.provided");
+        load("addon_a", withProvider.formatted(Providers.class.getName(), "new"));
+        assertThat(PermissionRegistry.nodes()).extracting(PermissionRegistry.Node::node).containsExactly("addon_a.declared", "addon_a.new", "addon_a.provided");
 
-        load("tine_a", """
+        load("addon_a", """
                 {"format": 1, "nodes": []}""");
-        assertThat(PermissionRegistry.nodes()).extracting(PermissionRegistry.Node::node).containsExactly("tine_a.declared");
+        assertThat(PermissionRegistry.nodes()).extracting(PermissionRegistry.Node::node).containsExactly("addon_a.declared");
     }
 
     /**
@@ -134,14 +134,14 @@ class PermissionRegistryTest {
      */
     @Test
     void declaresAndRemovesNodes() {
-        assertThat(PermissionRegistry.declare("tine_a", "tine_a.use", PermissionDefault.MODERATOR)).isTrue();
-        assertThat(PermissionRegistry.declare("tine_a", "not valid", PermissionDefault.MODERATOR)).isFalse();
-        assertThat(PermissionRegistry.countOwnedBy("tine_a")).isEqualTo(1);
-        assertThat(Objects.requireNonNull(PermissionRegistry.find("tine_a.use")).fallback()).isEqualTo(PermissionDefault.MODERATOR);
+        assertThat(PermissionRegistry.declare("addon_a", "addon_a.use", PermissionDefault.MODERATOR)).isTrue();
+        assertThat(PermissionRegistry.declare("addon_a", "not valid", PermissionDefault.MODERATOR)).isFalse();
+        assertThat(PermissionRegistry.countOwnedBy("addon_a")).isEqualTo(1);
+        assertThat(Objects.requireNonNull(PermissionRegistry.find("addon_a.use")).fallback()).isEqualTo(PermissionDefault.MODERATOR);
 
-        assertThat(PermissionRegistry.remove("tine_a")).isEqualTo(1);
-        assertThat(PermissionRegistry.find("tine_a.use")).isNull();
-        assertThat(PermissionRegistry.remove("tine_a")).isZero();
+        assertThat(PermissionRegistry.remove("addon_a")).isEqualTo(1);
+        assertThat(PermissionRegistry.find("addon_a.use")).isNull();
+        assertThat(PermissionRegistry.remove("addon_a")).isZero();
     }
 
     /**

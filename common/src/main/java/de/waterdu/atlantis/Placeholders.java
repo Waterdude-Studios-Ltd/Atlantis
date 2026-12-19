@@ -21,7 +21,7 @@ public final class Placeholders {
      */
     public static final Placeholder DESCRIPTION = Placeholder.of("description");
     /**
-     * The name of a mod or a Tine.
+     * The name of a mod or an addon.
      */
     public static final Placeholder MOD = Placeholder.of("mod");
     /**
@@ -29,11 +29,11 @@ public final class Placeholders {
      */
     public static final Placeholder MODS = Placeholder.of("mods");
     /**
-     * The version of a mod or a Tine.
+     * The version of a mod or an addon.
      */
     public static final Placeholder VERSION = Placeholder.of("version");
     /**
-     * The authors of a mod or a Tine.
+     * The authors of a mod or an addon.
      */
     public static final Placeholder AUTHORS = Placeholder.of("authors");
     /**

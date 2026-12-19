@@ -1,9 +1,9 @@
 package de.waterdu.atlantis.test;
 
-import de.waterdu.atlantis.trident.TineContext;
-import de.waterdu.atlantis.trident.TineOwnership;
-import de.waterdu.atlantis.trident.TineRegistries;
-import de.waterdu.atlantis.trident.TineReloader;
+import de.waterdu.atlantis.trident.AddonContext;
+import de.waterdu.atlantis.trident.AddonOwnership;
+import de.waterdu.atlantis.trident.AddonRegistries;
+import de.waterdu.atlantis.trident.AddonReloader;
 import de.waterdu.atlantis.file.AtlantisConfig;
 import de.waterdu.atlantis.file.AtlantisConfigFinder;
 import de.waterdu.atlantis.file.ConfigurationHolder;
@@ -16,7 +16,7 @@ import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
 import de.waterdu.atlantis.network.internal.Handshake;
 import de.waterdu.atlantis.network.internal.MessageRegistry;
 import de.waterdu.atlantis.network.internal.SyncedValues;
-import de.waterdu.atlantis.network.internal.TineSchemas;
+import de.waterdu.atlantis.network.internal.AddonSchemas;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
 import de.waterdu.atlantis.util.config.Leaderboard;
 import de.waterdu.atlantis.util.placeholder.AtlantisPlaceholderProxy;
@@ -77,10 +77,10 @@ public final class AtlantisTestEnvironment implements BeforeEachCallback, AfterE
     public void afterEach(ExtensionContext context) {
         Mods.resetForTesting();
         Bootstrapper.resetForTesting();
-        TineReloader.resetForTesting();
-        TineContext.clearForTesting();
-        TineOwnership.clearForTesting();
-        TineRegistries.clearForTesting();
+        AddonReloader.resetForTesting();
+        AddonContext.clearForTesting();
+        AddonOwnership.clearForTesting();
+        AddonRegistries.clearForTesting();
         ListenerEvent.clearForTesting();
         Leaderboard.resetForTesting();
         AtlantisPlaceholderProxy.resetForTesting();
@@ -92,7 +92,7 @@ public final class AtlantisTestEnvironment implements BeforeEachCallback, AfterE
         Handshake.resetForTesting();
         MessageRegistry.resetForTesting();
         SyncedValues.resetForTesting();
-        TineSchemas.resetForTesting();
+        AddonSchemas.resetForTesting();
         Storage.SHUTTING_DOWN.set(false);
         var loader = context.getStore(NAMESPACE).remove(TestModLoader.class, TestModLoader.class);
         if (loader != null) {

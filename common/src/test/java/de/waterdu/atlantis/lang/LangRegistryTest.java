@@ -5,7 +5,7 @@ import de.waterdu.atlantis.file.AtlantisConfig;
 import de.waterdu.atlantis.file.Message;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.test.LogCapture;
-import de.waterdu.atlantis.testing.TineTesting;
+import de.waterdu.atlantis.testing.AddonTesting;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.core.LogEvent;
 import org.junit.jupiter.api.AfterEach;
@@ -64,7 +64,7 @@ class LangRegistryTest {
     @BeforeEach
     void bootstrap(TestInfo info) {
         Mods.resetForTesting();
-        TineTesting.bootstrap();
+        AddonTesting.bootstrap();
         this.owner = "lang_" + info.getTestMethod().orElseThrow().getName().toLowerCase();
         this.directory = Mods.modLoader().configDir().resolve(this.owner);
     }
@@ -85,7 +85,7 @@ class LangRegistryTest {
             }
         }
 
-        TineTesting.clearConfigs();
+        AddonTesting.clearConfigs();
         Mods.resetForTesting();
     }
 

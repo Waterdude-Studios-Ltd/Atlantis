@@ -13,7 +13,7 @@ import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.file.storage.Flatfile;
 import de.waterdu.atlantis.file.storage.Storage;
 import de.waterdu.atlantis.file.storage.Unavailable;
-import de.waterdu.atlantis.trident.TineOwnership;
+import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.trident.TridentLogger;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapped;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
@@ -58,7 +58,7 @@ public final class AtlantisConfigFinder {
     private static final Supplier<Storage> DEFAULT_STORAGE = Flatfile::new;
     private static final Map<String, List<ConfigurationInstance<? extends Configuration>>> INSTANCES = new HashMap<>();
     private static final Map<String, List<ConfigurationInstance<? extends Configuration>>> BACKUP_INSTANCES = new HashMap<>();
-    private static final Map<String, Set<Class<?>>> TINE_CLASSES = new ConcurrentHashMap<>();
+    private static final Map<String, Set<Class<?>>> ADDON_CLASSES = new ConcurrentHashMap<>();
     private static final AtomicBoolean FOUND = new AtomicBoolean(false);
     private static final long SAVE_TIMEOUT_SECONDS = 10L;
 
@@ -93,7 +93,7 @@ public final class AtlantisConfigFinder {
     public static void resetForTesting() {
         INSTANCES.clear();
         BACKUP_INSTANCES.clear();
-        TINE_CLASSES.clear();
+        ADDON_CLASSES.clear();
         FOUND.set(false);
     }
 
@@ -350,16 +350,16 @@ public final class AtlantisConfigFinder {
     }
 
     /**
-     * Adds the config classes of a new generation of the Tine to the found classes and to the backup. Classes without
+     * Adds the config classes of a new generation of the addon to the found classes and to the backup. Classes without
      * a config annotation or that do not implement {@link Configuration} are skipped. Before the server starts,
-     * {@link #init(boolean)} registers them with the other configs. After that, call {@link #loadTine(String)}.
+     * {@link #init(boolean)} registers them with the other configs. After that, call {@link #loadAddon(String)}.
      *
-     * @param tineId the ID of the Tine
+     * @param addonId the ID of the addon
      * @param classes the classes of the new generation to check
      * @return the number of config classes that were added
      */
-    public static synchronized int registerTine(String tineId, Collection<? extends Class<?>> classes) {
-        var registered = TINE_CLASSES.computeIfAbsent(tineId, __ -> ConcurrentHashMap.newKeySet());
+    public static synchronized int registerAddon(String addonId, Collection<? extends Class<?>> classes) {
+        var registered = ADDON_CLASSES.computeIfAbsent(addonId, __ -> ConcurrentHashMap.newKeySet());
         var count = 0;
         for (var clazz : classes) {
             if (!Configuration.class.isAssignableFrom(clazz)) {
@@ -394,20 +394,20 @@ public final class AtlantisConfigFinder {
     }
 
     /**
-     * Registers and reads the found configs of the Tine while the server runs, in load order. If the configs belong
-     * to the mod with the ID of the Tine, the mod becomes ready after that. Configs that the Tine adds to another mod
+     * Registers and reads the found configs of the addon while the server runs, in load order. If the configs belong
+     * to the mod with the ID of the addon, the mod becomes ready after that. Configs that the addon adds to another mod
      * register and read alone, without the other configs of that mod.
      *
-     * @param tineId the ID of the Tine
+     * @param addonId the ID of the addon
      * @return the number of configs that were registered
      */
-    public static synchronized int loadTine(String tineId) {
+    public static synchronized int loadAddon(String addonId) {
         var count = 0;
         for (var mod : new ArrayList<>(INSTANCES.keySet())) {
             var found = new ArrayList<>(INSTANCES.get(mod));
             var owned = new ArrayList<ConfigurationInstance<? extends Configuration>>();
             found.removeIf(instance -> {
-                if (AtlantisConfigFinder.isOwnedBy(tineId, mod, instance.clazz)) {
+                if (AtlantisConfigFinder.isOwnedBy(addonId, mod, instance.clazz)) {
                     owned.add(instance);
                     return true;
                 }
@@ -424,7 +424,7 @@ public final class AtlantisConfigFinder {
             }
 
             count += owned.size();
-            if (mod.equals(tineId)) {
+            if (mod.equals(addonId)) {
                 AtlantisConfigFinder.init0(mod, owned);
                 continue;
             }
@@ -446,14 +446,14 @@ public final class AtlantisConfigFinder {
      * Logs the player data of the removed configs that could not be saved, then releases the storages of the removed
      * configs that no registered config uses.
      *
-     * @param tineId the ID of the Tine
+     * @param addonId the ID of the addon
      * @param removed the configs that were removed
      */
-    private static void releaseStorages(String tineId, List<Config<? extends Configuration>> removed) {
+    private static void releaseStorages(String addonId, List<Config<? extends Configuration>> removed) {
         for (var config : removed) {
             var unsaved = config.queuedSaves();
             if (!unsaved.isEmpty()) {
-                TridentLogger.error("Cannot save {} instances of {} of Tine {}: {}", unsaved.size(), config.name(), tineId, unsaved);
+                TridentLogger.error("Cannot save {} instances of {} of addon {}: {}", unsaved.size(), config.name(), addonId, unsaved);
             }
         }
 
@@ -470,28 +470,28 @@ public final class AtlantisConfigFinder {
                 try {
                     config.destruct();
                 } catch (RuntimeException e) {
-                    TridentLogger.error("Cannot release the storage of " + config.name() + " of Tine " + tineId, e);
+                    TridentLogger.error("Cannot release the storage of " + config.name() + " of addon " + addonId, e);
                 }
             }
         }
     }
 
     /**
-     * Saves and removes the configs of the Tine. A config belongs to the Tine if the {@code mod} of its annotation is
-     * the ID of the Tine, or if the Tine owns its class. It writes the data and the queued player data, and waits for
+     * Saves and removes the configs of the addon. A config belongs to the addon if the {@code mod} of its annotation is
+     * the ID of the addon, or if the addon owns its class. It writes the data and the queued player data, and waits for
      * the writes, at most ten seconds. The queued player data is written at once on the calling thread, without a
      * hand-off to the server thread. It does not write plain configurations, so that changes to their files stay for
      * the next load. Then it releases the storages that no other config uses, after the writes end, and removes the
-     * configs from the found classes and from the backup. The mod with the ID of the Tine becomes not ready.
+     * configs from the found classes and from the backup. The mod with the ID of the addon becomes not ready.
      *
-     * @param tineId the ID of the Tine
+     * @param addonId the ID of the addon
      * @return the number of registered configs that were removed
      */
-    public static synchronized int unregisterTine(String tineId) {
+    public static synchronized int unregisterAddon(String addonId) {
         var removed = new ArrayList<Config<? extends Configuration>>();
         for (var parent : AtlantisConfig.allInstances()) {
             parent.configs.values().removeIf(config -> {
-                if (AtlantisConfigFinder.isOwnedBy(tineId, config.owner(), config.classes().getConfigurationClass())) {
+                if (AtlantisConfigFinder.isOwnedBy(addonId, config.owner(), config.classes().getConfigurationClass())) {
                     removed.add(config);
                     AtlantisConfig.forget(config);
                     return true;
@@ -509,7 +509,7 @@ public final class AtlantisConfigFinder {
                     saves.add(config.write());
                 }
             } catch (RuntimeException e) {
-                TridentLogger.error("Cannot save " + config.name() + " of Tine " + tineId, e);
+                TridentLogger.error("Cannot save " + config.name() + " of addon " + addonId, e);
             }
         }
 
@@ -522,20 +522,20 @@ public final class AtlantisConfigFinder {
             Thread.currentThread().interrupt();
         } catch (ExecutionException e) {
             finished = true;
-            TridentLogger.error("Cannot save all configs of Tine " + tineId, e);
+            TridentLogger.error("Cannot save all configs of addon " + addonId, e);
         } catch (TimeoutException e) {
-            TridentLogger.error("The saves of the configs of Tine " + tineId + " take longer than " + SAVE_TIMEOUT_SECONDS + " seconds. Their storages are released when the saves end.", e);
+            TridentLogger.error("The saves of the configs of addon " + addonId + " take longer than " + SAVE_TIMEOUT_SECONDS + " seconds. Their storages are released when the saves end.", e);
         }
 
         if (finished) {
-            AtlantisConfigFinder.releaseStorages(tineId, removed);
+            AtlantisConfigFinder.releaseStorages(addonId, removed);
         } else {
-            allSaves.whenComplete((done, error) -> AtlantisConfigFinder.releaseStorages(tineId, removed));
+            allSaves.whenComplete((done, error) -> AtlantisConfigFinder.releaseStorages(addonId, removed));
         }
 
-        AtlantisConfigFinder.removeFound(tineId, INSTANCES);
-        AtlantisConfigFinder.removeFound(tineId, BACKUP_INSTANCES);
-        TINE_CLASSES.remove(tineId);
+        AtlantisConfigFinder.removeFound(addonId, INSTANCES);
+        AtlantisConfigFinder.removeFound(addonId, BACKUP_INSTANCES);
+        ADDON_CLASSES.remove(addonId);
         AtlantisConfig.allInstances().stream()
                 .filter(parent -> parent.configs.isEmpty())
                 .forEach(parent -> parent.ready.set(false));
@@ -544,16 +544,16 @@ public final class AtlantisConfigFinder {
     }
 
     /**
-     * Counts the registered configs and the found configs that belong to the Tine.
+     * Counts the registered configs and the found configs that belong to the addon.
      *
-     * @param tineId the ID of the Tine
-     * @return the number of configs of the Tine
+     * @param addonId the ID of the addon
+     * @return the number of configs of the addon
      */
-    public static synchronized int countOwnedBy(String tineId) {
+    public static synchronized int countOwnedBy(String addonId) {
         var count = 0;
         for (var parent : AtlantisConfig.allInstances()) {
             for (var config : parent.configs.values()) {
-                if (AtlantisConfigFinder.isOwnedBy(tineId, config.owner(), config.classes().getConfigurationClass())) {
+                if (AtlantisConfigFinder.isOwnedBy(addonId, config.owner(), config.classes().getConfigurationClass())) {
                     count++;
                 }
             }
@@ -561,7 +561,7 @@ public final class AtlantisConfigFinder {
 
         for (var entry : INSTANCES.entrySet()) {
             for (var instance : entry.getValue()) {
-                if (AtlantisConfigFinder.isOwnedBy(tineId, entry.getKey(), instance.clazz)) {
+                if (AtlantisConfigFinder.isOwnedBy(addonId, entry.getKey(), instance.clazz)) {
                     count++;
                 }
             }
@@ -571,37 +571,37 @@ public final class AtlantisConfigFinder {
     }
 
     /**
-     * Removes the found configs of the Tine from the map.
+     * Removes the found configs of the addon from the map.
      *
-     * @param tineId the ID of the Tine
+     * @param addonId the ID of the addon
      * @param found the found configs by mod
      */
-    private static void removeFound(String tineId, Map<String, List<ConfigurationInstance<? extends Configuration>>> found) {
+    private static void removeFound(String addonId, Map<String, List<ConfigurationInstance<? extends Configuration>>> found) {
         found.entrySet().removeIf(entry -> {
-            entry.getValue().removeIf(instance -> AtlantisConfigFinder.isOwnedBy(tineId, entry.getKey(), instance.clazz));
+            entry.getValue().removeIf(instance -> AtlantisConfigFinder.isOwnedBy(addonId, entry.getKey(), instance.clazz));
             return entry.getValue().isEmpty();
         });
     }
 
     /**
-     * Checks if a config belongs to the Tine.
+     * Checks if a config belongs to the addon.
      *
-     * @param tineId the ID of the Tine
+     * @param addonId the ID of the addon
      * @param mod the mod of the config
      * @param clazz the configuration class
-     * @return {@code true} if the mod is the Tine, or if the Tine owns or registered the class
+     * @return {@code true} if the mod is the addon, or if the addon owns or registered the class
      */
-    private static boolean isOwnedBy(String tineId, String mod, Class<?> clazz) {
-        if (mod.equals(tineId)) {
+    private static boolean isOwnedBy(String addonId, String mod, Class<?> clazz) {
+        if (mod.equals(addonId)) {
             return true;
         }
 
-        var registered = TINE_CLASSES.get(tineId);
+        var registered = ADDON_CLASSES.get(addonId);
         if (registered != null && registered.contains(clazz)) {
             return true;
         }
 
-        return tineId.equals(TineOwnership.ownerOf(clazz));
+        return addonId.equals(AddonOwnership.ownerOf(clazz));
     }
 
     /**

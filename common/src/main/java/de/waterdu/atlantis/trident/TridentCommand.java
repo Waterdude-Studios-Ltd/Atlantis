@@ -30,7 +30,7 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
- * Builds the {@code /atlantis trident} command, which shows the Tines and changes them at runtime. It needs the
+ * Builds the {@code /atlantis trident} command, which shows the addons and changes them at runtime. It needs the
  * permission {@value #PERMISSION}, which operators of level 4 have by default.
  */
 public final class TridentCommand {
@@ -77,28 +77,28 @@ public final class TridentCommand {
         trident.then(Commands.literal("list").executes(TridentCommand::list));
 
         trident.then(Commands.literal("hotswap")
-                .then(Commands.argument("id", StringArgumentType.word()).suggests(TridentCommand.tineIds())
-                        .executes(context -> TridentCommand.gated(context, "hotswap", () -> TineReloader.hotswap(TridentCommand.id(context))))));
+                .then(Commands.argument("id", StringArgumentType.word()).suggests(TridentCommand.addonIds())
+                        .executes(context -> TridentCommand.gated(context, "hotswap", () -> AddonReloader.hotswap(TridentCommand.id(context))))));
 
         trident.then(Commands.literal("reinit")
-                .then(Commands.argument("id", StringArgumentType.word()).suggests(TridentCommand.tineIds())
-                        .executes(context -> TridentCommand.run(context, "reinit", () -> TineReloader.reinit(TridentCommand.id(context), false)))
+                .then(Commands.argument("id", StringArgumentType.word()).suggests(TridentCommand.addonIds())
+                        .executes(context -> TridentCommand.run(context, "reinit", () -> AddonReloader.reinit(TridentCommand.id(context), false)))
                         .then(Commands.literal(FORCE)
-                                .executes(context -> TridentCommand.run(context, "reinit", () -> TineReloader.reinit(TridentCommand.id(context), true))))));
+                                .executes(context -> TridentCommand.run(context, "reinit", () -> AddonReloader.reinit(TridentCommand.id(context), true))))));
 
         trident.then(Commands.literal("reload")
-                .then(Commands.argument("id", StringArgumentType.word()).suggests(TridentCommand.tineIds())
-                        .executes(context -> TridentCommand.gated(context, "reload", () -> TineReloader.reload(TridentCommand.id(context), false)))
+                .then(Commands.argument("id", StringArgumentType.word()).suggests(TridentCommand.addonIds())
+                        .executes(context -> TridentCommand.gated(context, "reload", () -> AddonReloader.reload(TridentCommand.id(context), false)))
                         .then(Commands.literal(FORCE)
-                                .executes(context -> TridentCommand.gated(context, "reload", () -> TineReloader.reload(TridentCommand.id(context), true))))));
+                                .executes(context -> TridentCommand.gated(context, "reload", () -> AddonReloader.reload(TridentCommand.id(context), true))))));
 
         trident.then(Commands.literal("load")
                 .then(Commands.argument("file", StringArgumentType.greedyString()).suggests(TridentCommand.jarNames())
                         .executes(TridentCommand::load)));
 
         trident.then(Commands.literal("unload")
-                .then(Commands.argument("id", StringArgumentType.word()).suggests(TridentCommand.tineIds())
-                        .executes(context -> TridentCommand.gated(context, "unload", () -> TineReloader.unload(TridentCommand.id(context))))));
+                .then(Commands.argument("id", StringArgumentType.word()).suggests(TridentCommand.addonIds())
+                        .executes(context -> TridentCommand.gated(context, "unload", () -> AddonReloader.unload(TridentCommand.id(context))))));
 
         trident.then(Commands.literal("result")
                 .then(Commands.argument("change", IntegerArgumentType.integer(1))
@@ -122,16 +122,16 @@ public final class TridentCommand {
 
     /**
      * Sends the agent, the capabilities of the JVM, the settings and the generation, reload options and restart state
-     * of each Tine to the source.
+     * of each addon to the source.
      *
      * @param context the command context
-     * @return the number of loaded Tines
+     * @return the number of loaded addons
      */
     private static int status(CommandContext<CommandSourceStack> context) {
         var source = context.getSource();
         var capabilities = TridentInstrumentation.capabilities();
         var settings = Settings.get();
-        var tines = Trident.tines();
+        var addons = Trident.addons();
 
         TridentCommand.send(source, Tags.AQUA + Tags.BOLD + "Trident status");
         TridentCommand.line(source, "Agent: " + TridentCommand.flag(capabilities.agent())
@@ -143,65 +143,65 @@ public final class TridentCommand {
                 + Tags.GRAY + " (" + Tags.WHITE + settings.getTridentWatchAction().name().toLowerCase() + Tags.GRAY + ")");
         TridentCommand.line(source, "Folders: " + Tags.WHITE + Trident.folders().stream().map(Trident::display).map(TextUtils::escape).collect(Collectors.joining(Tags.GRAY + ", " + Tags.WHITE)));
 
-        if (tines.isEmpty()) {
-            TridentCommand.line(source, "No Tines are loaded.");
+        if (addons.isEmpty()) {
+            TridentCommand.line(source, "No addons are loaded.");
             return 0;
         }
 
-        TridentCommand.line(source, "Tines (" + Tags.WHITE + tines.size() + Tags.GRAY + "):");
+        TridentCommand.line(source, "Addons (" + Tags.WHITE + addons.size() + Tags.GRAY + "):");
 
-        for (var tine : tines) {
-            var metadata = tine.metadata();
-            var restart = TineRegistries.restartRequiredReason(tine.id());
-            var text = Tags.GRAY + " - " + Tags.WHITE + TextUtils.escape(tine.id() + " " + metadata.version())
-                    + Tags.GRAY + "  generation: " + Tags.WHITE + tine.generation()
+        for (var addon : addons) {
+            var metadata = addon.metadata();
+            var restart = AddonRegistries.restartRequiredReason(addon.id());
+            var text = Tags.GRAY + " - " + Tags.WHITE + TextUtils.escape(addon.id() + " " + metadata.version())
+                    + Tags.GRAY + "  generation: " + Tags.WHITE + addon.generation()
                     + Tags.GRAY + "  reloadable: " + TridentCommand.flag(metadata.reloadable())
                     + Tags.GRAY + "  strategy: " + Tags.WHITE + metadata.reloadStrategy().name().toLowerCase()
                     + Tags.GRAY + "  restart required: " + TridentCommand.flag(restart != null)
-                    + Tags.GRAY + "  state: " + Tags.WHITE + TineReloader.state(tine.id()).name().toLowerCase();
+                    + Tags.GRAY + "  state: " + Tags.WHITE + AddonReloader.state(addon.id()).name().toLowerCase();
             MessageUtils.send(text, source);
             if (restart != null) {
                 MessageUtils.send(Tags.GRAY + "     " + Tags.RED + TextUtils.escape(restart), source);
             }
 
-            var result = TineReloader.lastResult(tine.id());
+            var result = AddonReloader.lastResult(addon.id());
             if (result != null) {
                 MessageUtils.send(Tags.GRAY + "     last change: " + (result.success() ? Tags.GREEN : Tags.RED) + TextUtils.escape(result.messages().getLast()), source);
             }
         }
 
-        return tines.size();
+        return addons.size();
     }
 
     /**
-     * Sends the ID, version, name and paths of each loaded Tine to the source.
+     * Sends the ID, version, name and paths of each loaded addon to the source.
      *
      * @param context the command context
-     * @return the number of loaded Tines
+     * @return the number of loaded addons
      */
     private static int list(CommandContext<CommandSourceStack> context) {
         var source = context.getSource();
-        var tines = Trident.tines();
-        if (tines.isEmpty()) {
-            TridentCommand.send(source, Tags.GRAY + "No Tines are loaded.");
+        var addons = Trident.addons();
+        if (addons.isEmpty()) {
+            TridentCommand.send(source, Tags.GRAY + "No addons are loaded.");
             return 0;
         }
 
-        TridentCommand.send(source, Tags.GRAY + "Tines (" + Tags.WHITE + tines.size() + Tags.GRAY + "):");
+        TridentCommand.send(source, Tags.GRAY + "Addons (" + Tags.WHITE + addons.size() + Tags.GRAY + "):");
 
-        for (var tine : tines) {
-            var paths = tine.paths().stream().map(path -> path.getFileName() == null ? path.toString() : Trident.describe(path)).toList();
-            MessageUtils.send(Tags.GRAY + " - " + Tags.WHITE + TextUtils.escape(tine.id() + " " + tine.metadata().version())
-                    + Tags.GRAY + " (" + TextUtils.escape(tine.metadata().name()) + ") from " + Tags.WHITE + TextUtils.escape(String.join(", ", paths)), source);
+        for (var addon : addons) {
+            var paths = addon.paths().stream().map(path -> path.getFileName() == null ? path.toString() : Trident.describe(path)).toList();
+            MessageUtils.send(Tags.GRAY + " - " + Tags.WHITE + TextUtils.escape(addon.id() + " " + addon.metadata().version())
+                    + Tags.GRAY + " (" + TextUtils.escape(addon.metadata().name()) + ") from " + Tags.WHITE + TextUtils.escape(String.join(", ", paths)), source);
         }
 
-        return tines.size();
+        return addons.size();
     }
 
     /**
-     * Loads a Tine file from a Tine folder. The file must be the name of a {@code *.tine} or {@code *.jar} file directly
-     * in a folder of {@link Trident#folders()}. The Trident folder is searched first. In the mods folder, the file must
-     * pass {@link Trident#isTineFile(Path, boolean)}.
+     * Loads an addon file from an addon folder. The file must be the name of a {@code *.addon} or {@code *.jar} file
+     * directly in a folder of {@link Trident#folders()}. The Trident folder is searched first. In the mods folder, the
+     * file must pass {@link Trident#isAddonFile(Path, boolean)}.
      *
      * @param context the command context
      * @return the change number if the load started, else {@code -1}
@@ -210,43 +210,44 @@ public final class TridentCommand {
         var name = StringArgumentType.getString(context, "file").trim();
         var folders = Trident.folders();
         var names = TextUtils.escape(folders.stream().map(Trident::display).collect(Collectors.joining(" or ")));
-        if (!Trident.isTineFileName(name) || Path.of(name).getNameCount() != 1) {
-            TridentCommand.send(context.getSource(), Tags.RED + "The file must be the name of a .tine or .jar file in " + names + "!");
+        if (!Trident.isAddonFileName(name) || Path.of(name).getNameCount() != 1) {
+            TridentCommand.send(context.getSource(), Tags.RED + "The file must be the name of a .addon or .jar file in " + names + "!");
             return -1;
         }
 
         for (var i = 0; i < folders.size(); i++) {
             var file = folders.get(i).resolve(name).normalize();
-            if (Files.isRegularFile(file) && Trident.isTineFile(file, i > 0)) {
-                return TridentCommand.gated(context, "load", () -> TineReloader.load(file));
+            if (Files.isRegularFile(file) && Trident.isAddonFile(file, i > 0)) {
+                return TridentCommand.gated(context, "load", () -> AddonReloader.load(file));
             }
         }
 
-        TridentCommand.send(context.getSource(), Tags.RED + "No Tine file " + TextUtils.escape(name) + " in " + names + "!");
+        TridentCommand.send(context.getSource(), Tags.RED + "No addon file " + TextUtils.escape(name) + " in " + names + "!");
         return -1;
     }
 
     /**
-     * Checks which torn down Tines are still reachable and sends the report to the source.
+     * Checks which torn down addons are still reachable and sends the report to the source.
      *
      * @param context the command context
-     * @return the number of Tines that are still reachable
+     * @return the number of addons that are still reachable
      */
     private static int gc(CommandContext<CommandSourceStack> context) {
         var source = context.getSource();
-        var report = TineLeakDetector.check();
+        var report = AddonLeakDetector.check();
         if (report.clean()) {
-            TridentCommand.send(source, Tags.GREEN + "No torn down Tine is still reachable.");
+            TridentCommand.send(source, Tags.GREEN + "No torn down addon is still reachable.");
             return 0;
         }
 
-        TridentCommand.send(source, Tags.RED + report.leakingTines().size() + " torn down Tine(s) are still reachable:");
+        var leaking = report.leakingAddons().size();
+        TridentCommand.send(source, Tags.RED + leaking + (leaking == 1 ? " torn down addon is" : " torn down addons are") + " still reachable:");
 
         for (var line : report.lines()) {
             MessageUtils.send(Tags.GRAY + " - " + Tags.WHITE + TextUtils.escape(line), source);
         }
 
-        return report.leakingTines().size();
+        return report.leakingAddons().size();
     }
 
     /**
@@ -257,7 +258,7 @@ public final class TridentCommand {
      * @param change starts the change
      * @return the change number if the change started, else {@code -1}
      */
-    private static int gated(CommandContext<CommandSourceStack> context, String name, Supplier<CompletableFuture<TineReloader.Result>> change) {
+    private static int gated(CommandContext<CommandSourceStack> context, String name, Supplier<CompletableFuture<AddonReloader.Result>> change) {
         if (!Settings.get().isTridentHotswapEnabled()) {
             TridentCommand.send(context.getSource(), Tags.RED + HOTSWAP_OFF);
             return -1;
@@ -275,14 +276,14 @@ public final class TridentCommand {
      * @param change starts the change
      * @return the change number
      */
-    private static int run(CommandContext<CommandSourceStack> context, String name, Supplier<CompletableFuture<TineReloader.Result>> change) {
+    private static int run(CommandContext<CommandSourceStack> context, String name, Supplier<CompletableFuture<AddonReloader.Result>> change) {
         var source = context.getSource();
         var server = source.getServer();
         var number = NEXT_CHANGE.getAndIncrement();
         TridentCommand.send(source, Tags.GRAY + "Running " + Tags.WHITE + name + Tags.GRAY
                 + " as change " + Tags.WHITE + "#" + number + Tags.GRAY + ".");
 
-        CompletableFuture<TineReloader.Result> future;
+        CompletableFuture<AddonReloader.Result> future;
         try {
             future = change.get();
         } catch (RuntimeException e) {
@@ -339,7 +340,7 @@ public final class TridentCommand {
      * @param result the result, or {@code null} if the change failed with an exception
      * @param err the exception, or {@code null}
      */
-    private static void report(CommandSourceStack source, String name, TineReloader.@Nullable Result result, @Nullable Throwable err) {
+    private static void report(CommandSourceStack source, String name, AddonReloader.@Nullable Result result, @Nullable Throwable err) {
         if (err != null || result == null) {
             var message = err == null ? "no result" : String.valueOf(err.getMessage());
             TridentCommand.send(source, Tags.RED + "Failed to " + name + ": " + TextUtils.escape(message));
@@ -374,25 +375,25 @@ public final class TridentCommand {
     }
 
     /**
-     * @return suggests the IDs of the loaded Tines
+     * @return suggests the IDs of the loaded addons
      */
-    private static SuggestionProvider<CommandSourceStack> tineIds() {
-        return (context, builder) -> SharedSuggestionProvider.suggest(Trident.tines().stream().map(TineContainer::id), builder);
+    private static SuggestionProvider<CommandSourceStack> addonIds() {
+        return (context, builder) -> SharedSuggestionProvider.suggest(Trident.addons().stream().map(AddonContainer::id), builder);
     }
 
     /**
-     * @return suggests the Tine files in the Tine folders that no loaded Tine loads from
+     * @return suggests the addon files in the addon folders that no loaded addon loads from
      */
     private static SuggestionProvider<CommandSourceStack> jarNames() {
         return (context, builder) -> SharedSuggestionProvider.suggest(TridentCommand.unloadedJars(), builder);
     }
 
     /**
-     * @return the names of the Tine files of {@link Trident#jars()} that no loaded Tine loads from
+     * @return the names of the addon files of {@link Trident#jars()} that no loaded addon loads from
      */
     private static List<String> unloadedJars() {
-        var loaded = Trident.tines().stream()
-                .flatMap(tine -> tine.paths().stream())
+        var loaded = Trident.addons().stream()
+                .flatMap(addon -> addon.paths().stream())
                 .map(path -> path.toAbsolutePath().normalize())
                 .collect(Collectors.toSet());
         return Trident.jars().stream()
@@ -427,7 +428,7 @@ public final class TridentCommand {
      * @param name the name of the change
      * @param future completes with the result of the change
      */
-    private record Change(String name, CompletableFuture<TineReloader.Result> future) {
+    private record Change(String name, CompletableFuture<AddonReloader.Result> future) {
     }
 
     /**
@@ -436,7 +437,7 @@ public final class TridentCommand {
      * @param result the result, or {@code null} if the change failed with an exception
      * @param err the exception, or {@code null}
      */
-    private record Outcome(TineReloader.@Nullable Result result, @Nullable Throwable err) {
+    private record Outcome(AddonReloader.@Nullable Result result, @Nullable Throwable err) {
     }
 
     /**

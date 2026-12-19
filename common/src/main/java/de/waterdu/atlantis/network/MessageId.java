@@ -6,8 +6,8 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 /**
- * Gives a {@link TineMessage} a name of its own. Without it, the name is the record name in snake case. Use it to keep
- * the ID of a message when the record gets a new name.
+ * Gives an {@link AddonMessage} a name of its own. Without it, the name is the record name in snake case. Use it to
+ * keep the ID of a message when the record gets a new name.
  */
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)

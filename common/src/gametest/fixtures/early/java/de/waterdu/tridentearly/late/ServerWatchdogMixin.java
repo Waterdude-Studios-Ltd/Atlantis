@@ -8,7 +8,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
  * Adds a handler to {@link ServerWatchdog}, a class that the GameTest server does not load by itself. Its config has
- * a parent that the Tine does not list, so the Tine locator leaves it to Trident, which adds it after the game loads.
+ * a parent that the addon does not list, so the addon locator leaves it to Trident, which adds it after the game loads.
  */
 @Mixin(ServerWatchdog.class)
 public abstract class ServerWatchdogMixin {
