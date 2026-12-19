@@ -20,11 +20,12 @@ AquaGyms, the first addon.
 8. [Permissions](#8-permissions)
 9. [Commands](#9-commands)
 10. [Events](#10-events)
-11. [Pokémon mods](#11-pokémon-mods)
-12. [Minecraft 1.21.1](#12-minecraft-1211)
-13. [Mixins](#13-mixins)
-14. [Testing](#14-testing)
-15. [Review checklist](#15-review-checklist)
+11. [Networking](#11-networking)
+12. [Pokémon mods](#12-pokémon-mods)
+13. [Minecraft 1.21.1](#13-minecraft-1211)
+14. [Mixins](#14-mixins)
+15. [Testing](#15-testing)
+16. [Review checklist](#16-review-checklist)
 
 ## 1. Limits of an addon
 
@@ -34,9 +35,10 @@ Cobblemon classes. Because of this, one jar runs on all of them, and these limit
 - **Server side only.** A client needs neither the addon nor Atlantis. All that a player sees must come from vanilla
   packets: chest menus (Atlantis pages), chat, items with vanilla data components, sounds and particles of Minecraft,
   and entities that the Pokémon mod already syncs. Atlantis on a client loads only the addons in the client's own
-  folders, for single player.
+  folders. A client with Atlantis and the addon also gets the messages and synced values of the addon (see
+  [§11](#11-networking)). Use them for extras: the addon must still work for a client without them.
 - **No access transformers or access wideners.** Use `@Accessor` and `@Invoker` mixins.
-- **No direct calls to a Pokémon mod.** Use `Mods.pokemon()` (see [§11](#11-pokémon-mods)). If a feature is missing,
+- **No direct calls to a Pokémon mod.** Use `Mods.pokemon()` (see [§12](#12-pokémon-mods)). If a feature is missing,
   add it to Atlantis (see [When a feature is missing](#when-a-feature-is-missing)).
 - **No registries.** An addon cannot register blocks, items, entities or menus, because clients do not know them.
 
@@ -49,8 +51,10 @@ Atlantis, on NeoForge and on Fabric. Atlantis and its addons must never be the r
 join, the loaders check:
 
 - **Network channels.** NeoForge refuses a client that does not have a channel that is not optional. Fabric sends on a
-  channel only if the client has it. Atlantis has no channels, and an addon adds none. Send only vanilla packets (see
-  [§10](#10-events)).
+  channel only if the client has it. Atlantis has one channel, `atlantis:main`, which is optional on both loaders: a
+  client without it joins, and Atlantis sends on it only to a client that has it. An addon adds no channel of its own:
+  it sends its messages on `atlantis:main` (see [§11](#11-networking)). Apart from these, send only vanilla packets
+  (see [§10](#10-events)).
 - **Registries.** An entry of a built-in registry (an item, block, entity, menu, argument type or data component)
   exists only on clients with the mod that adds it. An addon adds none. Data-driven registries are safe: the server
   sends their entries in full, as for a data pack, so dimension types and levels of runtime levels reach every client.
@@ -225,7 +229,7 @@ standard library to the addon. If one of these is missing, you see this:
 
 These lines change only the dev run, not the jar. If you change the Atlantis or Cobblemon version but not the version
 string, delete `.gradle/loom-cache/remapped_mods/remapped/<group>`, so that Loom remaps them again. Pixelmon is only
-on NeoForge. See [§14](#14-testing) to test on NeoForge.
+on NeoForge. See [§15](#15-testing) to test on NeoForge.
 
 ## 3. Lifecycle
 
@@ -1276,7 +1280,7 @@ kit are. Pages and messages for players use lang text (see [§7](#7-text)).
   Override `showsInventory()` only for a page where the player uses the items of their inventory: its navigation is
   then in its last chest row. A kit page belongs to the addon that makes it, so Atlantis closes it at teardown.
 - **Test each page** in a unit test with `AddonTesting.buttons(page, AddonTesting.operator())` (see
-  [Pages in unit tests](#14-testing)). A binding finds its field when the page builds, so a wrong field name fails
+  [Pages in unit tests](#15-testing)). A binding finds its field when the page builds, so a wrong field name fails
   there. `AddonTesting.fieldCounts(page, AddonTesting.operator())` gives the number of settings of the page and of each
   group page under it, by title path, so a test can keep each page at about a dozen.
   `AddonTesting.navigationInChest(page, player)` gives the navigation buttons that a page leaves in its chest rows;
@@ -1624,7 +1628,8 @@ it.
   `UEvent.CHAT`.
 - **Send only vanilla packets.** Do not send a `ClientboundCustomPayloadPacket` of your own, with `INTERCEPT_PACKET`
   or with `connection.send`. A NeoForge server throws when code sends a payload on a channel that the client did not
-  open, and a client ignores a payload that it does not know.
+  open, and a client ignores a payload that it does not know. To send data to the client part of the addon, use the
+  messages of [§11](#11-networking).
 - **Commands from all sources go through `COMMAND`,** also from the console and from command blocks. Check
   `source()`.
 - **Find a command by its root literal,** and remove the namespace, so that `/pixelmon:endbattle` and `/endbattle`
@@ -1682,7 +1687,98 @@ public final class AquaGymsEvents {
   ```
 - **Do not fire an event with `null` data.** Find the thing first, and fire nothing if it does not exist.
 
-## 11. Pokémon mods
+## 11. Networking
+
+An addon sends records between its server part and its client part with `de.waterdu.atlantis.network.Network`, on the
+channel `atlantis:main`. The messages of an addon go only between the server and a client that has Atlantis and the
+addon with the same messages and synced values. For any other client, a send returns `false` and sends nothing.
+`player.client()` gives what the client of a player told the server at the join: `hasAtlantis()` and `hasAddon(id)`.
+
+### Messages
+
+```java
+public record ClaimReward(String reward) implements AddonMessage {
+}
+
+public record RewardClaimed(String reward, Text text) implements AddonMessage {
+}
+
+@Addon.Setup
+static void setup() {
+    Network.onServer(ClaimReward.class, (player, message) -> ...);
+    Network.onClient(RewardClaimed.class, message -> ...);
+}
+```
+
+Send with `Network.toClient(player, message)`, `Network.toClients(message)` or, on a client,
+`Network.toServer(message)`.
+
+- **A message is a record that implements `AddonMessage`.** Its components are `boolean`, number types and their
+  boxes, `String`, enums, `UUID`, `Text`, `ItemStack`, `ResourceLocation`, `BlockPos`, records, and `Optional`, `List`,
+  `Set` and `Map` of these. Set elements and map keys are only boxes of `boolean` and number types, `String`, `UUID`,
+  enums or `ResourceLocation`. A component is never `null`: use `Optional`. The build checks each record.
+- **The ID of a message** is `<addon id>:<record name in snake case>`. To keep it when the record gets a new name, add
+  `@MessageId`.
+- **Set the handlers in the setup method.** A server handler runs on the server thread, and a client handler on the
+  client main thread. The teardown removes them. An exception of a handler is logged, and the message is dropped.
+- **Do not trust a message from a client.** Check that the player can do what the message asks, as for a click
+  ([§6](#clicks)). The server removes the click and hover events from each `Text` of a client, and validates each
+  `ItemStack`.
+- **Keep messages small.** A client sends at most 200 frames at once and 100 frames each second after that, and a
+  message that is larger than 32 KiB takes more than one frame. Above that rate, `toServer` returns `false`. A message
+  to the server is at most 1 MiB, and a message to a client at most 8 MiB.
+
+### Requests
+
+A request gets a reply from the server. The reply has a type that a message component can have.
+
+```java
+public record Balance(UUID account) implements AddonRequest<Long> {
+}
+
+Network.onRequest(Balance.class, (player, request) -> ...);
+Network.request(new Balance(account)).thenAccept(balance -> ...);
+```
+
+- The handler returns the reply, or a `CompletionStage` of it. A `null` reply fails the request.
+- The future completes on the client main thread. It fails with `AddonRequestException` when the handler fails, after
+  30 seconds without a reply, when the connection closes, or when the teardown of the addon runs on either side.
+- To give the player a reason, throw `AddonRequestException` in the handler. Its message goes to the client, so it must
+  hold nothing that the player may not see. Any other exception stays in the server log, and the client gets only "The
+  handler of `<id>` failed".
+
+### Synced values
+
+A synced value is a value that the server holds and that each client with the addon gets by itself, for example for a
+HUD.
+
+```java
+public static Synced.PerPlayer<Integer> points;
+
+@Addon.Setup
+static void setup() {
+    points = Synced.perPlayer("example", "points", Integer.class, 0);
+}
+```
+
+The server calls `points.set(player, 10)` and `points.get(player)`. A client calls `points.get()` and
+`points.onChange(value -> ...)`. `Synced.global(...)` gives one value for all players, with `set(value)` and `get()`.
+
+- **Declare each value in the setup method, in a static field that is not final.** A reload runs the setup method
+  again, and a handle of the old code does nothing.
+- **The name is a string constant and the type is a class literal,** each given directly or through a local variable
+  that is set once. The schema of the addon reads them from its code, and refuses a declaration that it cannot read.
+- **The types are those of message components.** A generic type goes in a record: declare the record class. Arrays
+  are not supported: use a `List` in a record.
+- **Set a new value; do not change a value after it was set.** The server sends the changes at the end of each tick,
+  and only the last value. A new connection gets every value, defaults included. The values of a player go when the
+  player logs out.
+- **Remove a listener that ends before the addon,** such as the listener of a screen: `onChange` returns a
+  `Synced.Listener` with `remove()`. The teardown removes the others.
+
+A hotswap or reload that changes the messages or the synced values of an addon is refused. Restart the server.
+
+## 12. Pokémon mods
 
 `Mods.pokemon()` returns the `PokemonDelegate` of the installed Pokémon mod. Its wrappers (`UPokemon`, `UParty`,
 `UBattle`, `UTrainer` and others) work the same on Pixelmon and Cobblemon.
@@ -1895,7 +1991,7 @@ annotated class on each loader, so a `@Bootstrapped` or config class that touche
 events of Pixelmon need the NeoForge bus API to compile. If you must do this, keep the Pixelmon code in a separate
 package with no Atlantis annotations, behind an interface, and enter it only after `Mods.isPresent("pixelmon")`.
 
-## 12. Minecraft 1.21.1
+## 13. Minecraft 1.21.1
 
 - **Items have data components, not NBT.** Use `stack.get(DataComponents.CONTAINER)` and `BUNDLE_CONTENTS`, or
   `Mods.pokemon().containedItems(stack)` for bags and boxes. Skulls use `DataComponents.PROFILE`.
@@ -1905,7 +2001,7 @@ package with no Atlantis annotations, behind an interface, and enter it only aft
   `EntityUtils.persistentData(entity)`, which works on both loaders.
 - **Nullable.** `javax.annotation.Nullable` is not on the classpath. Use `org.jspecify.annotations.Nullable`.
 
-## 13. Mixins
+## 14. Mixins
 
 Use events first. If you need a mixin:
 
@@ -1932,7 +2028,7 @@ Use events first. If you need a mixin:
 - Reflection that finds Minecraft members by name breaks on Fabric production, because only references in bytecode
   are remapped.
 
-## 14. Testing
+## 15. Testing
 
 Test on each combination that the addon supports: Fabric + Cobblemon, NeoForge + Pixelmon, NeoForge + Cobblemon. A
 addon that compiles is not tested.
@@ -2164,10 +2260,10 @@ with a client of the other loader without Atlantis, and run a command of the add
 server only. A dev client joins at start with `--quickPlayMultiplayer 127.0.0.1:<port>`, as the addon Client run of
 the addon plugin does. Use `127.0.0.1`, because `localhost` can resolve to IPv6, which the server does not listen on.
 
-## 15. Review checklist
+## 16. Review checklist
 
-- [ ] Vanilla clients and clients of each loader can join: the addon sends only vanilla packets, adds no registry
-  entries or channels, and its commands use only argument types of Brigadier and Minecraft
+- [ ] Vanilla clients and clients of each loader can join: the addon sends only vanilla packets and its own messages,
+  adds no registry entries or channels, and its commands use only argument types of Brigadier and Minecraft
   ([§1](#clients-of-every-loader)).
 - [ ] `addon.json` is correct, and constants in Java are literals. No code checks that Atlantis is installed. Logs go
   through `TridentLogger`, without the name of the addon ([§2](#2-project)).
@@ -2252,15 +2348,17 @@ the addon plugin does. Use `127.0.0.1`, because `localhost` can resolve to IPv6,
 - [ ] Chat is cancelled through `UEvent.CHAT`, never through `INTERCEPT_PACKET` ([§10](#10-events)).
 - [ ] Events of the addon have accessors for what a listener needs, and fire once, from the one path of the action,
   before its side effect, never with `null` data. A cancel has a default message ([§10](#events-of-the-addon)).
+- [ ] The addon works for a client without it. Server handlers check what a client asks. Synced values are declared
+  in the setup method, in static fields that are not final ([§11](#11-networking)).
 - [ ] No Pokémon mod classes. Features of one mod are behind `supports(...)`, config defaults suit the installed mod,
-  and data stores types of the addon, not types of the mod ([§11](#11-pokémon-mods)).
+  and data stores types of the addon, not types of the mod ([§12](#12-pokémon-mods)).
 - [ ] No ID of a Pokémon mod item is typed: items come from `PokemonItems`, and `PokemonItem.of(...)` only for an item
-  that it does not list ([§11](#11-pokémon-mods)).
-- [ ] The addon finds its battles in a map in memory, not by NBT markers ([§11](#battles)).
+  that it does not list ([§12](#12-pokémon-mods)).
+- [ ] The addon finds its battles in a map in memory, not by NBT markers ([§12](#battles)).
 - [ ] A battle start runs in phases with one state object: checks first, the fee last, a refund at each later failure,
   and a way out of each wait. The end of a battle has one cleanup path that always runs, and one tested table gives
-  the outcome ([§11](#the-flow-of-a-battle)).
+  the outcome ([§12](#the-flow-of-a-battle)).
 - [ ] Mixins are used only where no event exists, with `@Accessor` and `@Invoker` for access, and are listed in
-  `addon.json`. No reflection finds Minecraft members by name ([§13](#13-mixins)).
+  `addon.json`. No reflection finds Minecraft members by name ([§14](#14-mixins)).
 - [ ] The rules that decide something have unit tests. The addon works on each supported combination
-  ([§14](#14-testing)).
+  ([§15](#15-testing)).

@@ -215,7 +215,7 @@ Legacy mods have admin editors with one hand-written page for each kind of field
 - Port the settings page first: list every setting in `addFields`, in the old order. The kit lays them out.
 - Give each binding the name of the Java field, not the key in the file. A wrong name fails when the page builds, so
   build every page once in a unit test with `AddonTesting.buttons(page, AddonTesting.operator())` (see
-  [Testing](ADDON_STYLE_GUIDE.md#14-testing)).
+  [Testing](ADDON_STYLE_GUIDE.md#15-testing)).
 - A value in a unit other than the stored one, such as hours stored as milliseconds, becomes a `Binding.of(...)` or
   `binding.map(...)` that converts. A setting that rebuilds something, such as the command name, gets
   `.onChange(...)`.
@@ -388,7 +388,7 @@ their string keys are removed. Convert the lang classes of each mod in these ste
 9. **Tests:** replace `AddonTesting.placeholders` and `oldPlaceholders` with assertions on `LangEntry.placeholders()`,
    or delete them. Remove the lang classes from `AddonTesting.configs(...)` and `legacyCodes(...)`. A test that changed
    a text with `AddonTesting.put(langInstance)` now calls `AddonTesting.text(Strings.Group.Key, "text")` (see
-   [Testing](ADDON_STYLE_GUIDE.md#14-testing)).
+   [Testing](ADDON_STYLE_GUIDE.md#15-testing)).
 10. **Prefixes and colors:** after the test passed, choose `format`, `prefixed`, `success` or `warning` for each text
     by the rule of [Lang files](ADDON_STYLE_GUIDE.md#lang-files), and remove the color at the start of a text that its
     prefix now gives, such as the `<red>` of an error. This changes defaults, so it comes after the test.
@@ -603,7 +603,7 @@ Forge `Event` subclasses posted on a private `IEventBus` become Atlantis payload
 ## 7. Pixelmon to the Atlantis Pokémon API
 
 `Mods.pokemon()` returns the `PokemonDelegate` for whichever Pokémon mod is installed (see
-[Pokémon mods](ADDON_STYLE_GUIDE.md#11-pokémon-mods)).
+[Pokémon mods](ADDON_STYLE_GUIDE.md#12-pokémon-mods)).
 
 | Pixelmon | Atlantis |
 |---|---|
@@ -786,7 +786,7 @@ Format the code to the [code style](ADDON_STYLE_GUIDE.md#code-style). AquaGyms d
 ## 10. Mixins
 
 Most legacy mods only needed mixins for things that Atlantis events now cover. If you still need one, see
-[Mixins](ADDON_STYLE_GUIDE.md#13-mixins).
+[Mixins](ADDON_STYLE_GUIDE.md#14-mixins).
 
 ## 11. Bugs that a port carries
 
@@ -923,7 +923,7 @@ AquaGyms did the rework in this order:
    [When a feature is missing](ADDON_STYLE_GUIDE.md#when-a-feature-is-missing)). Then adopt it in the addon.
 8. **Menus, commands and editors**, on the new model and on the new Atlantis features.
 9. **Cleanup.** Remove dead code, apply the code style, and do the
-   [review checklist](ADDON_STYLE_GUIDE.md#15-review-checklist).
+   [review checklist](ADDON_STYLE_GUIDE.md#16-review-checklist).
 
 The order matters because each step is then written once, on the final shape:
 
@@ -992,7 +992,7 @@ This method held up:
 
 ## 14. Testing
 
-Test as [Testing](ADDON_STYLE_GUIDE.md#14-testing) says. A port that compiles is not a port that works: testing the
+Test as [Testing](ADDON_STYLE_GUIDE.md#15-testing) says. A port that compiles is not a port that works: testing the
 AquaGyms port found three Atlantis bugs that only show on a real server (see [§16](#16-worked-example-aquagyms)).
 
 Legacy mods have no unit tests. From Atlantis 9.4.0, an addon has JUnit 5 in `src/test/java`, and `AddonTesting` builds
@@ -1014,7 +1014,7 @@ from the list of what is not verified (see [§13](#13-working-method)). After it
 ## 15. Deployment
 
 The style guide tells where each file goes (see [Project](ADDON_STYLE_GUIDE.md#2-project) and
-[Testing](ADDON_STYLE_GUIDE.md#14-testing)). For a port, also do this:
+[Testing](ADDON_STYLE_GUIDE.md#15-testing)). For a port, also do this:
 
 1. **Publish the Atlantis that the addon needs.** The plugin version is the Atlantis version, and the build puts
    `"atlantis": ">=<version>"` in `addon.json`. An addon that uses API of an Atlantis that is not released does not
@@ -1106,7 +1106,7 @@ Atlantis 9.4.0 came from the review and rework of the port: `AddonCommand`, `Cha
   that old files do not load, or a migration exists.
 - [ ] Each change is its own commit that compiles, and a ledger lists the decisions and what is not verified
   ([§13](#13-working-method)).
-- [ ] Every item of the [review checklist](ADDON_STYLE_GUIDE.md#15-review-checklist) of the style guide is done.
+- [ ] Every item of the [review checklist](ADDON_STYLE_GUIDE.md#16-review-checklist) of the style guide is done.
 - [ ] Tested on Fabric + Cobblemon, NeoForge + Pixelmon and NeoForge + Cobblemon ([§14](#14-testing)).
 - [ ] The Atlantis version that the addon needs is published, and the addon starts on a production server of each loader
   from `mods/` ([§15](#15-deployment)).

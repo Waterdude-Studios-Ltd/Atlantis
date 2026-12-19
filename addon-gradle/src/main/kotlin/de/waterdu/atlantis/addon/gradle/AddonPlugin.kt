@@ -37,16 +37,19 @@ import java.util.jar.JarFile
 /**
  * Sets up an addon project. The plugin compiles against vanilla Minecraft with Mojang mappings and Parchment, and
  * against Atlantis' common API. It builds a Mojang-named jar. It adds a Fabric server run that loads the addon through
- * Trident, and a client run that joins this server. Addons are server-only. Thus, the client run does not load the
- * addon.
+ * Trident, and a client run that joins this server. The client run has Atlantis but does not load the addon, so the
+ * messages and synced values of the addon are off for it. To try them, put the addon jar in
+ * `run/client/config/atlantis/trident`.
  *
- * The build runs Atlantis' annotation processors, which check the addon's Atlantis annotations and message records.
+ * The build runs Atlantis' annotation processors. They check the addon's Atlantis annotations, such as an
+ * `@Addon.Setup` method that is not static, and its message records: each `AddonMessage` is a record whose components
+ * Atlantis can send, each `AddonRequest` gives a reply type that Atlantis can send, and no two messages have one ID.
  *
  * Mixins stay in Mojang names without a refmap. NeoForge runs on Mojang names, and Atlantis itself remaps addons for
  * Fabric production. Thus, the plugin turns off Loom's mixin annotation processor.
  *
  * The `addonFile` task writes `build/libs/<name>-<version>.addon`, a copy of the jar for the `mods` folder of a server,
- * where the loaders do not see it. With `addon { addonFile = true }` (or `-Ptine.addonFile`), `build` writes it too.
+ * where the loaders do not see it. With `addon { addonFile = true }` (or `-Paddon.addonFile`), `build` writes it too.
  * The jar stays the artifact that other projects and the Maven publication use.
  *
  * Versions default to the Atlantis release that this plugin was built with. You can override them with the Gradle
