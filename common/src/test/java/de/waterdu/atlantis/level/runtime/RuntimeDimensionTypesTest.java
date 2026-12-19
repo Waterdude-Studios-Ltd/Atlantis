@@ -2,6 +2,7 @@ package de.waterdu.atlantis.level.runtime;
 
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
+import io.netty.channel.embedded.EmbeddedChannel;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.world.level.Level;
@@ -10,6 +11,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
+import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -32,37 +34,21 @@ class RuntimeDimensionTypesTest {
 
     /**
      * Checks that a reconfigured player keeps its entry through the logout of the reconfiguration, and loses it with
-     * the reconfiguration when its connection closes in the configuration phase.
+     * the reconfiguration when its connection closes, which is the only event that a player who leaves during a
+     * reconfiguration fires, before or after the client acknowledged it.
      */
     @Test
-    void aDisconnectDuringAReconfigurationForgetsThePlayer() {
+    void theCloseOfTheConnectionForgetsAReconfiguredPlayer() {
         var player = UUID.randomUUID();
         var connection = new Connection(PacketFlow.SERVERBOUND);
         RuntimeDimensionTypes.login(player);
-        RuntimeDimensionTypes.markReconfiguring(player, pending(connection));
+        RuntimeDimensionTypes.markReconfiguring(player, pending(connection, System.currentTimeMillis()));
 
-        RuntimeDimensionTypes.logout(player, connection, true);
+        RuntimeDimensionTypes.logout(player, connection);
 
         assertThat(RuntimeDimensionTypes.knowsPlayer(player)).isTrue();
 
-        RuntimeDimensionTypes.onConfigurationDisconnect(player, connection);
-
-        assertThat(RuntimeDimensionTypes.knowsPlayer(player)).isFalse();
-        assertThat(RuntimeDimensionTypes.isReconfiguring(player)).isFalse();
-    }
-
-    /**
-     * Checks that a player whose connection closes before the client acknowledges the reconfiguration leaves with its
-     * reconfiguration.
-     */
-    @Test
-    void aDisconnectBeforeTheAcknowledgementForgetsThePlayer() {
-        var player = UUID.randomUUID();
-        var connection = new Connection(PacketFlow.SERVERBOUND);
-        RuntimeDimensionTypes.login(player);
-        RuntimeDimensionTypes.markReconfiguring(player, pending(connection));
-
-        RuntimeDimensionTypes.logout(player, connection, false);
+        RuntimeDimensionTypes.onConnectionClosed(connection);
 
         assertThat(RuntimeDimensionTypes.knowsPlayer(player)).isFalse();
         assertThat(RuntimeDimensionTypes.isReconfiguring(player)).isFalse();
@@ -76,22 +62,48 @@ class RuntimeDimensionTypesTest {
         var player = UUID.randomUUID();
         var connection = new Connection(PacketFlow.SERVERBOUND);
         RuntimeDimensionTypes.login(player);
-        RuntimeDimensionTypes.markReconfiguring(player, pending(connection));
-        RuntimeDimensionTypes.logout(player, connection, true);
+        RuntimeDimensionTypes.markReconfiguring(player, pending(connection, System.currentTimeMillis()));
+        RuntimeDimensionTypes.logout(player, connection);
 
-        RuntimeDimensionTypes.onConfigurationDisconnect(player, new Connection(PacketFlow.SERVERBOUND));
+        RuntimeDimensionTypes.onConnectionClosed(new Connection(PacketFlow.SERVERBOUND));
 
         assertThat(RuntimeDimensionTypes.knowsPlayer(player)).isTrue();
         assertThat(RuntimeDimensionTypes.isReconfiguring(player)).isTrue();
     }
 
     /**
+     * Checks that a reconfiguration that did not finish in time is forgotten, and its player too if its connection is
+     * closed, while the player of an open connection stays.
+     */
+    @Test
+    void anExpiredReconfigurationForgetsAPlayerWhoLeft() {
+        var left = UUID.randomUUID();
+        var staying = UUID.randomUUID();
+        var closed = new Connection(PacketFlow.SERVERBOUND);
+        var open = new Connection(PacketFlow.SERVERBOUND);
+        new EmbeddedChannel(open);
+        for (var player : List.of(left, staying)) {
+            RuntimeDimensionTypes.login(player);
+        }
+
+        RuntimeDimensionTypes.markReconfiguring(left, pending(closed, 0));
+        RuntimeDimensionTypes.markReconfiguring(staying, pending(open, 0));
+        RuntimeDimensionTypes.expire(System.currentTimeMillis());
+
+        assertThat(RuntimeDimensionTypes.isReconfiguring(left)).isFalse();
+        assertThat(RuntimeDimensionTypes.isReconfiguring(staying)).isFalse();
+        assertThat(RuntimeDimensionTypes.knowsPlayer(left)).isFalse();
+        assertThat(RuntimeDimensionTypes.knowsPlayer(staying)).isTrue();
+    }
+
+    /**
      * Makes the target of a reconfiguration.
      *
      * @param connection the connection that is reconfigured
+     * @param started the time when the reconfiguration started, in milliseconds since the epoch
      * @return the target
      */
-    private static RuntimeDimensionTypes.Pending pending(Connection connection) {
-        return new RuntimeDimensionTypes.Pending(Level.OVERWORLD, Vec3.ZERO, 0.0F, 0.0F, System.currentTimeMillis(), connection);
+    private static RuntimeDimensionTypes.Pending pending(Connection connection, long started) {
+        return new RuntimeDimensionTypes.Pending(Level.OVERWORLD, Vec3.ZERO, 0.0F, 0.0F, started, connection);
     }
 }

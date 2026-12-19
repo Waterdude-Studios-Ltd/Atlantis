@@ -304,30 +304,34 @@ public final class RuntimeDimensionTypes {
     }
 
     /**
-     * Forgets a player that left, unless it is being reconfigured on the connection that it logs out from, and that
-     * connection is still open. A player whose connection closed before the client acknowledged the reconfiguration
-     * leaves, so its reconfiguration is forgotten too.
+     * Forgets a player that left, unless it is being reconfigured on the connection that it logs out from. The
+     * reconfiguration fires this logout when the player leaves the world for the configuration; the close of the
+     * connection forgets the player later if it never comes back ({@link #onConnectionClosed}).
      *
      * @param player the player
      */
     public static void onPlayerLogout(ServerPlayer player) {
         var listener = player.connection;
         var connection = listener == null ? null : ((MixinServerCommonPacketListenerImpl) (Object) listener).atlantis$getConnection();
-        RuntimeDimensionTypes.logout(player.getUUID(), connection, connection != null && connection.isConnected());
+        RuntimeDimensionTypes.logout(player.getUUID(), connection);
     }
 
     /**
-     * Forgets what a connection that closed in the configuration phase owns: the dimension types that it got, and the
-     * reconfiguration of its player together with the player, because {@code LOG_OUT} does not fire again for a player
-     * who leaves during a reconfiguration. A connection of the same player that closes does not change what another
-     * connection owns. Atlantis calls this when a configuration listener handles its disconnect.
+     * Forgets what a server connection that closed owns: the dimension types that it got in a configuration, and the
+     * reconfiguration of its player together with the player. {@code LOG_OUT} does not fire again for a player who
+     * leaves during a reconfiguration, before or after the client acknowledged it, so the close is the only point
+     * that sees it. A connection of the same player that closes does not change what another connection owns. The
+     * connection mixin calls this when a connection handled its disconnection, in each phase.
      *
-     * @param uuid the UUID of the player
      * @param connection the connection that closed
      */
-    public static void onConfigurationDisconnect(UUID uuid, Connection connection) {
-        SENT.computeIfPresent(uuid, (key, sent) -> sent.connection() == connection ? null : sent);
-        RuntimeDimensionTypes.forgetReconfiguration(uuid, connection);
+    public static void onConnectionClosed(Connection connection) {
+        SENT.values().removeIf(sent -> sent.connection() == connection);
+        PENDING.forEach((uuid, pending) -> {
+            if (pending.connection() == connection) {
+                RuntimeDimensionTypes.forget(uuid, pending);
+            }
+        });
     }
 
     /**
@@ -346,20 +350,17 @@ public final class RuntimeDimensionTypes {
      * @param uuid the UUID of the player
      * @param connection the connection that the player logs out from, or {@code null} if the player has none, such
      *     as a player of a test
-     * @param connected {@code true} if the connection is still open
      */
-    static void logout(UUID uuid, @Nullable Connection connection, boolean connected) {
+    static void logout(UUID uuid, @Nullable Connection connection) {
         var pending = PENDING.get(uuid);
-        if (pending != null && pending.connection() == connection && connected) {
-            return;
+        if (pending == null || pending.connection() != connection) {
+            PLAYERS.remove(uuid);
         }
-
-        PLAYERS.remove(uuid);
-        RuntimeDimensionTypes.forgetReconfiguration(uuid, connection);
     }
 
     /**
-     * Starts a reconfiguration of a player without a server, as {@code reconfigure} records it.
+     * Records that a player is being reconfigured on a connection. {@code reconfigure} calls it before it sends the
+     * player into configuration.
      *
      * @param uuid the UUID of the player
      * @param pending the target of the player and its connection
@@ -379,21 +380,21 @@ public final class RuntimeDimensionTypes {
     }
 
     /**
-     * Forgets the reconfiguration of a player and the player, if the connection owns the reconfiguration.
+     * Forgets a reconfiguration, if it is still the reconfiguration of the player, and the player with it.
      *
      * @param uuid the UUID of the player
-     * @param connection the connection that closed, or {@code null} if the player has none
+     * @param pending the reconfiguration
      */
-    private static void forgetReconfiguration(UUID uuid, @Nullable Connection connection) {
-        var pending = PENDING.get(uuid);
-        if (pending != null && pending.connection() == connection && PENDING.remove(uuid, pending)) {
+    private static void forget(UUID uuid, Pending pending) {
+        if (PENDING.remove(uuid, pending)) {
             PLAYERS.remove(uuid);
             PLACED.remove(uuid);
         }
     }
 
     /**
-     * Forgets reconfigurations that did not finish in time. Atlantis calls this once per second.
+     * Forgets reconfigurations that did not finish in time. A reconfiguration whose connection is closed also forgets
+     * its player, who left. Atlantis calls this once per second.
      */
     static void expire() {
         if (PENDING.isEmpty()) {
@@ -401,12 +402,26 @@ public final class RuntimeDimensionTypes {
         }
 
         var limit = System.currentTimeMillis() - Settings.get().getRuntimeDimensionTypesConfigurationTimeoutSeconds() * 1000L;
-        PENDING.entrySet().removeIf(entry -> {
-            if (entry.getValue().started() < limit) {
-                AtlantisLogger.warn("The reconfiguration of the player {} did not finish in time. The player is placed where it was when it logs in again.", entry.getKey());
-                return true;
+        RuntimeDimensionTypes.expire(limit);
+    }
+
+    /**
+     * Forgets the reconfigurations that started before a time, as {@link #expire()} says.
+     *
+     * @param limit the time in milliseconds since the epoch before which a reconfiguration is too old
+     */
+    static void expire(long limit) {
+        PENDING.forEach((uuid, pending) -> {
+            if (pending.started() >= limit) {
+                return;
             }
-            return false;
+
+            AtlantisLogger.warn("The reconfiguration of the player {} did not finish in time. The player is placed where it was when it logs in again.", uuid);
+            if (pending.connection().isConnected()) {
+                PENDING.remove(uuid, pending);
+            } else {
+                RuntimeDimensionTypes.forget(uuid, pending);
+            }
         });
     }
 

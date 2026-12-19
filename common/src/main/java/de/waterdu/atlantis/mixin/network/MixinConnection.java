@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.mixin.network;
 
+import de.waterdu.atlantis.level.runtime.RuntimeDimensionTypes;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.network.PacketInterceptEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
@@ -63,15 +64,23 @@ public abstract class MixinConnection implements FrameConnection {
     }
 
     /**
-     * Drops the frame state after this connection handled its disconnection. This runs for a connection in each
-     * phase, also for a player who leaves in the configuration phase, where {@code LOG_OUT} does not fire.
+     * Drops the frame state after this connection handled its disconnection, and tells {@link RuntimeDimensionTypes}
+     * on a server connection, so that it forgets the reconfiguration that this connection owns. This runs for a
+     * connection in each phase, also for a player who leaves in the configuration phase, or before the client
+     * acknowledged a reconfiguration, where {@code LOG_OUT} does not fire again.
      *
      * @param ci the callback info
      */
     @Inject(method = "handleDisconnection", at = @At("RETURN"))
     private void atlantis$dropFrames(CallbackInfo ci) {
-        if (this.disconnectionHandled) {
-            this.atlantis$frameSlot.drop();
+        if (!this.disconnectionHandled) {
+            return;
+        }
+
+        this.atlantis$frameSlot.drop();
+        var connection = (Connection) (Object) this;
+        if (connection.getReceiving() == PacketFlow.SERVERBOUND) {
+            RuntimeDimensionTypes.onConnectionClosed(connection);
         }
     }
 

@@ -21,6 +21,7 @@ import net.minecraft.world.phys.Vec3;
 import java.lang.reflect.InvocationTargetException;
 import java.time.Duration;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -226,6 +227,84 @@ public final class HandshakeGameTest {
         }
 
         helper.succeed();
+    }
+
+    /**
+     * Checks that a player who disconnects during a reconfiguration, before the client acknowledged it, is forgotten:
+     * its client info, its reconfiguration and its dimension types. {@code LOG_OUT} fired when the reconfiguration
+     * started, and does not fire again at the disconnect.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void aDisconnectBeforeTheAcknowledgementForgetsThePlayer(GameTestHelper helper) {
+        UUID uuid;
+        try (var script = ConfigurationScript.start(helper)) {
+            script.joinWithTheChannel();
+            var player = HandshakeGameTest.helloAndJoin(helper, script, "10.0.0-gametest");
+            uuid = player.getUUID();
+            HandshakeGameTest.reconfigure(player);
+
+            helper.assertTrue(RuntimeDimensionTypes.isReconfiguring(uuid), "the player is not reconfigured");
+            helper.assertTrue(Handshake.info(uuid).hasAtlantis(), "the client info is gone before the disconnect");
+        }
+
+        HandshakeGameTest.assertForgotten(helper, uuid);
+        helper.succeed();
+    }
+
+    /**
+     * Checks that a player who disconnects in the configuration phase of a reconfiguration, after the client
+     * acknowledged it, is forgotten: its client info, its reconfiguration and its dimension types.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void aDisconnectDuringTheReconfigurationForgetsThePlayer(GameTestHelper helper) {
+        UUID uuid;
+        try (var script = ConfigurationScript.start(helper)) {
+            script.joinWithTheChannel();
+            var player = HandshakeGameTest.helloAndJoin(helper, script, "10.0.0-gametest");
+            uuid = player.getUUID();
+            HandshakeGameTest.reconfigure(player);
+            player.connection.handleConfigurationAcknowledged(ServerboundConfigurationAcknowledgedPacket.INSTANCE);
+            script.followReconfiguration();
+
+            helper.assertTrue(RuntimeDimensionTypes.isReconfiguring(uuid), "the player is not reconfigured");
+            helper.assertTrue(Handshake.info(uuid).hasAtlantis(), "the client info is gone before the disconnect");
+        }
+
+        HandshakeGameTest.assertForgotten(helper, uuid);
+        helper.succeed();
+    }
+
+    /**
+     * Checks that the server keeps nothing of a player who left.
+     *
+     * @param helper the helper of the running test
+     * @param uuid the UUID of the player
+     */
+    private static void assertForgotten(GameTestHelper helper, UUID uuid) {
+        helper.assertValueEqual(Handshake.info(uuid), ClientInfo.NONE, "client info after the disconnect");
+        helper.assertFalse(RuntimeDimensionTypes.isReconfiguring(uuid), "the reconfiguration stayed after the disconnect");
+        helper.assertFalse(HandshakeGameTest.knowsDimensionTypesOf(uuid), "the dimension types of the player stayed after the disconnect");
+    }
+
+    /**
+     * Checks if {@code RuntimeDimensionTypes} keeps the dimension types of a player, with its package-private
+     * {@code knowsPlayer} through reflection.
+     *
+     * @param uuid the UUID of the player
+     * @return {@code true} if it keeps them
+     */
+    private static boolean knowsDimensionTypesOf(UUID uuid) {
+        try {
+            var method = RuntimeDimensionTypes.class.getDeclaredMethod("knowsPlayer", UUID.class);
+            method.setAccessible(true);
+            return (boolean) method.invoke(null, uuid);
+        } catch (ReflectiveOperationException e) {
+            throw new GameTestAssertException("Cannot read the players of RuntimeDimensionTypes: " + e);
+        }
     }
 
     /**
