@@ -5,6 +5,7 @@ import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.Settings;
 import de.waterdu.atlantis.Strings;
 import de.waterdu.atlantis.level.level.DimensionTypeDeclarations;
+import de.waterdu.atlantis.mixin.network.MixinServerCommonPacketListenerImpl;
 import de.waterdu.atlantis.mixin.registry.MixinMappedRegistry;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.level.DimensionTypeReconfigureEventPayload;
@@ -16,6 +17,7 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.MappedRegistry;
 import net.minecraft.core.RegistrationInfo;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.network.Connection;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
@@ -45,7 +47,7 @@ public final class RuntimeDimensionTypes {
     private static final AtomicInteger GENERATION = new AtomicInteger();
     private static final Map<ResourceKey<DimensionType>, Integer> ADDED = new ConcurrentHashMap<>();
     private static final Map<UUID, Integer> PLAYERS = new ConcurrentHashMap<>();
-    private static final Map<UUID, Integer> SENT = new ConcurrentHashMap<>();
+    private static final Map<UUID, Sent> SENT = new ConcurrentHashMap<>();
     private static final Map<UUID, Pending> PENDING = new ConcurrentHashMap<>();
     private static final Map<UUID, Long> LAST_RECONFIGURATION = new ConcurrentHashMap<>();
     private static final Map<UUID, ResourceKey<Level>> PLACED = new ConcurrentHashMap<>();
@@ -62,8 +64,18 @@ public final class RuntimeDimensionTypes {
      * @param yRot the yaw
      * @param xRot the pitch
      * @param started the time when the reconfiguration started, in milliseconds since the epoch
+     * @param connection the connection that is reconfigured, which owns the reconfiguration
      */
-    record Pending(ResourceKey<Level> target, Vec3 position, float yRot, float xRot, long started) {
+    record Pending(ResourceKey<Level> target, Vec3 position, float yRot, float xRot, long started, Connection connection) {
+    }
+
+    /**
+     * The generation of the dimension types that a connection in configuration got.
+     *
+     * @param connection the connection that got them
+     * @param generation the generation
+     */
+    private record Sent(Connection connection, int generation) {
     }
 
     /**
@@ -186,7 +198,8 @@ public final class RuntimeDimensionTypes {
         }
 
         var server = player.server;
-        var pending = new Pending(target.dimension(), transition.pos(), transition.yRot(), transition.xRot(), System.currentTimeMillis());
+        var connection = ((MixinServerCommonPacketListenerImpl) (Object) player.connection).atlantis$getConnection();
+        var pending = new Pending(target.dimension(), transition.pos(), transition.yRot(), transition.xRot(), System.currentTimeMillis(), connection);
         RuntimeLevels.betweenTicks(server, () -> RuntimeDimensionTypes.reconfigure(player, pending));
         return new DimensionTransition(player.serverLevel(), player.position(), Vec3.ZERO, player.getYRot(), player.getXRot(), DimensionTransition.DO_NOTHING);
     }
@@ -237,7 +250,7 @@ public final class RuntimeDimensionTypes {
         }
 
         LevelEvacuator.prepare(player);
-        PENDING.put(uuid, pending);
+        RuntimeDimensionTypes.markReconfiguring(uuid, pending);
         LAST_RECONFIGURATION.put(uuid, System.currentTimeMillis());
         AtlantisLogger.info("Reconfiguring {} to send the dimension type of {}", player.getScoreboardName(), pending.target().location());
         player.connection.switchToConfig();
@@ -269,9 +282,10 @@ public final class RuntimeDimensionTypes {
      * registries to a player in configuration.
      *
      * @param uuid the UUID of the player
+     * @param connection the connection of the player
      */
-    public static void onRegistriesSent(UUID uuid) {
-        SENT.put(uuid, GENERATION.get());
+    public static void onRegistriesSent(UUID uuid, Connection connection) {
+        SENT.put(uuid, new Sent(connection, GENERATION.get()));
     }
 
     /**
@@ -282,8 +296,7 @@ public final class RuntimeDimensionTypes {
      * @param player the player
      */
     public static void onPlayerLogin(ServerPlayer player) {
-        var sent = SENT.remove(player.getUUID());
-        PLAYERS.put(player.getUUID(), sent != null ? sent : GENERATION.get());
+        RuntimeDimensionTypes.login(player.getUUID());
         var target = PLACED.remove(player.getUUID());
         if (target != null) {
             Mods.modLoader().event(UEvent.RUNTIME_LEVEL_RECONFIGURE_POST).emit(new DimensionTypeReconfigureEventPayload.Post(player, target));
@@ -291,13 +304,91 @@ public final class RuntimeDimensionTypes {
     }
 
     /**
-     * Forgets a player that left, unless it is being reconfigured.
+     * Forgets a player that left, unless it is being reconfigured on the connection that it logs out from, and that
+     * connection is still open. A player whose connection closed before the client acknowledged the reconfiguration
+     * leaves, so its reconfiguration is forgotten too.
      *
      * @param player the player
      */
     public static void onPlayerLogout(ServerPlayer player) {
-        if (!PENDING.containsKey(player.getUUID())) {
-            PLAYERS.remove(player.getUUID());
+        var listener = player.connection;
+        var connection = listener == null ? null : ((MixinServerCommonPacketListenerImpl) (Object) listener).atlantis$getConnection();
+        RuntimeDimensionTypes.logout(player.getUUID(), connection, connection != null && connection.isConnected());
+    }
+
+    /**
+     * Forgets what a connection that closed in the configuration phase owns: the dimension types that it got, and the
+     * reconfiguration of its player together with the player, because {@code LOG_OUT} does not fire again for a player
+     * who leaves during a reconfiguration. A connection of the same player that closes does not change what another
+     * connection owns. Atlantis calls this when a configuration listener handles its disconnect.
+     *
+     * @param uuid the UUID of the player
+     * @param connection the connection that closed
+     */
+    public static void onConfigurationDisconnect(UUID uuid, Connection connection) {
+        SENT.computeIfPresent(uuid, (key, sent) -> sent.connection() == connection ? null : sent);
+        RuntimeDimensionTypes.forgetReconfiguration(uuid, connection);
+    }
+
+    /**
+     * Records the dimension types that a player that logs in has, from the time the registries were sent to it.
+     *
+     * @param uuid the UUID of the player
+     */
+    static void login(UUID uuid) {
+        var sent = SENT.remove(uuid);
+        PLAYERS.put(uuid, sent != null ? sent.generation() : GENERATION.get());
+    }
+
+    /**
+     * Forgets a player that left, as {@link #onPlayerLogout(ServerPlayer)} says.
+     *
+     * @param uuid the UUID of the player
+     * @param connection the connection that the player logs out from, or {@code null} if the player has none, such
+     *     as a player of a test
+     * @param connected {@code true} if the connection is still open
+     */
+    static void logout(UUID uuid, @Nullable Connection connection, boolean connected) {
+        var pending = PENDING.get(uuid);
+        if (pending != null && pending.connection() == connection && connected) {
+            return;
+        }
+
+        PLAYERS.remove(uuid);
+        RuntimeDimensionTypes.forgetReconfiguration(uuid, connection);
+    }
+
+    /**
+     * Starts a reconfiguration of a player without a server, as {@code reconfigure} records it.
+     *
+     * @param uuid the UUID of the player
+     * @param pending the target of the player and its connection
+     */
+    static void markReconfiguring(UUID uuid, Pending pending) {
+        PENDING.put(uuid, pending);
+    }
+
+    /**
+     * Checks if the dimension types of a player who logged in are known.
+     *
+     * @param uuid the UUID of the player
+     * @return {@code true} if the player has an entry
+     */
+    static boolean knowsPlayer(UUID uuid) {
+        return PLAYERS.containsKey(uuid);
+    }
+
+    /**
+     * Forgets the reconfiguration of a player and the player, if the connection owns the reconfiguration.
+     *
+     * @param uuid the UUID of the player
+     * @param connection the connection that closed, or {@code null} if the player has none
+     */
+    private static void forgetReconfiguration(UUID uuid, @Nullable Connection connection) {
+        var pending = PENDING.get(uuid);
+        if (pending != null && pending.connection() == connection && PENDING.remove(uuid, pending)) {
+            PLAYERS.remove(uuid);
+            PLACED.remove(uuid);
         }
     }
 

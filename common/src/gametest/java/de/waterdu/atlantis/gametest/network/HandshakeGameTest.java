@@ -3,6 +3,7 @@ package de.waterdu.atlantis.gametest.network;
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.level.runtime.RuntimeDimensionTypes;
+import de.waterdu.atlantis.mixin.network.MixinServerCommonPacketListenerImpl;
 import de.waterdu.atlantis.network.ClientInfo;
 import de.waterdu.atlantis.network.Network;
 import de.waterdu.atlantis.network.internal.AtlantisFrame;
@@ -10,6 +11,7 @@ import de.waterdu.atlantis.network.internal.FrameKind;
 import de.waterdu.atlantis.network.internal.Handshake;
 import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.game.ServerboundConfigurationAcknowledgedPacket;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerPlayer;
@@ -294,9 +296,10 @@ public final class HandshakeGameTest {
     private static void reconfigure(ServerPlayer player) {
         try {
             var pending = Class.forName(RUNTIME_DIMENSION_TYPES + "$Pending");
-            var constructor = pending.getDeclaredConstructor(ResourceKey.class, Vec3.class, float.class, float.class, long.class);
+            var constructor = pending.getDeclaredConstructor(ResourceKey.class, Vec3.class, float.class, float.class, long.class, Connection.class);
             constructor.setAccessible(true);
-            var target = constructor.newInstance(Level.OVERWORLD, player.position(), 0.0F, 0.0F, System.currentTimeMillis());
+            var connection = ((MixinServerCommonPacketListenerImpl) (Object) player.connection).atlantis$getConnection();
+            var target = constructor.newInstance(Level.OVERWORLD, player.position(), 0.0F, 0.0F, System.currentTimeMillis(), connection);
             var method = RuntimeDimensionTypes.class.getDeclaredMethod("reconfigure", ServerPlayer.class, pending);
             method.setAccessible(true);
             method.invoke(null, player, target);
