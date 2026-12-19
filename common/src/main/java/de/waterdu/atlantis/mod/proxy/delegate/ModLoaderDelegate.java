@@ -272,7 +272,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
      * @param player the player that logged in
      */
     default void onPlayerLogin(ServerPlayer player) {
-        ServerSession.login(player.getUUID());
+        ServerSession.login(player);
         UUIDNameCache.add(player);
 
         var reference = PlayerReference.find(player);
@@ -317,12 +317,14 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
      * {@link UEvent#LOG_OUT}, then forgets its client info with {@link Handshake}, unless it is reconfigured. On both
      * loaders, it runs on the server thread at the start of {@code PlayerList.remove}, when the player is still in its
      * level. For the players that are online when the server stops, {@link #onServerStopping()} runs it. It does
-     * nothing for a player that is not logged in, so each login has one logout.
+     * nothing for a player that is not logged in, so each login has one logout. It also does nothing for an old
+     * connection of a player whose account logged in again on another connection, so that the second login stays
+     * online.
      *
      * @param player the player that logged out
      */
     default void onPlayerLogout(ServerPlayer player) {
-        if (!ServerSession.logout(player.getUUID())) {
+        if (!ServerSession.logout(player)) {
             return;
         }
 

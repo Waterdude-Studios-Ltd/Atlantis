@@ -1,19 +1,26 @@
 package de.waterdu.atlantis.gametest.network;
 
 import de.waterdu.atlantis.Atlantis;
+import de.waterdu.atlantis.Settings;
+import de.waterdu.atlantis.file.AtlantisConfig;
+import de.waterdu.atlantis.file.AtlantisData;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.level.runtime.RuntimeDimensionTypes;
 import de.waterdu.atlantis.mixin.network.MixinServerCommonPacketListenerImpl;
+import de.waterdu.atlantis.mod.Mods;
+import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.network.ClientInfo;
 import de.waterdu.atlantis.network.Network;
 import de.waterdu.atlantis.network.internal.AtlantisFrame;
 import de.waterdu.atlantis.network.internal.FrameKind;
 import de.waterdu.atlantis.network.internal.Handshake;
+import de.waterdu.atlantis.playerdata.AtlantisPlayer;
 import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.game.ServerboundConfigurationAcknowledgedPacket;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
@@ -22,6 +29,8 @@ import java.lang.reflect.InvocationTargetException;
 import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -35,6 +44,10 @@ public final class HandshakeGameTest {
     private static final Duration SHORT_TIMEOUT = Duration.ofMillis(1);
 
     private static final String RUNTIME_DIMENSION_TYPES = "de.waterdu.atlantis.level.runtime.RuntimeDimensionTypes";
+
+    private static final int SECOND_LOGIN_TIMEOUT = 100000;
+
+    private static final int EVICTION_TICKS = 20;
 
     /**
      * Prevents instantiation.
@@ -276,6 +289,88 @@ public final class HandshakeGameTest {
 
         HandshakeGameTest.assertForgotten(helper, uuid);
         helper.succeed();
+    }
+
+    /**
+     * Checks that a second login of the same account while the first connection waits for the acknowledgement of a
+     * reconfiguration stays online when the first connection closes. Vanilla lets the second login in, because the
+     * reconfiguration took the first player out of the player list. The close of the first connection removes the
+     * first player again, and that logout must not act for the second login: its client info, its dimension types and
+     * its player data stay, and {@code LOG_OUT} fires only when the second login logs out.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest(timeoutTicks = SECOND_LOGIN_TIMEOUT)
+    public static void aSecondLoginDuringAReconfigurationStaysOnlineWhenTheFirstConnectionCloses(GameTestHelper helper) {
+        var first = ConfigurationScript.start(helper);
+        first.joinWithTheChannel();
+        var firstPlayer = HandshakeGameTest.helloAndJoin(helper, first, "10.0.0-first");
+        var uuid = firstPlayer.getUUID();
+        HandshakeGameTest.reconfigure(firstPlayer);
+
+        helper.assertTrue(RuntimeDimensionTypes.isReconfiguring(uuid), "the first player is not reconfigured");
+
+        var second = ConfigurationScript.start(helper, firstPlayer.getGameProfile());
+        second.joinWithTheChannel();
+        var secondPlayer = HandshakeGameTest.helloAndJoin(helper, second, "10.0.0-second");
+        var logouts = HandshakeGameTest.countLogouts(uuid);
+        var data = new AtomicReference<AtlantisPlayer>();
+        AtlantisData.get(secondPlayer).thenAccept(data::set);
+        var writes = new AtomicReference<CompletableFuture<Boolean>>();
+
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(data.get() != null, "the second login has no player data"))
+                .thenExecute(() -> writes.set(HandshakeGameTest.closeWithEviction(first)))
+                .thenWaitUntil(() -> helper.assertTrue(writes.get().isDone(), "the player data writes did not end"))
+                .thenIdle(EVICTION_TICKS)
+                .thenExecute(() -> {
+                    helper.assertValueEqual(logouts.get(), 0, "LOG_OUT events after the first connection closed");
+                    helper.assertValueEqual(Handshake.info(uuid).atlantisVersion(), "10.0.0-second", "client info of the second login");
+                    helper.assertTrue(HandshakeGameTest.knowsDimensionTypesOf(uuid), "the dimension types of the second login are gone");
+                    helper.assertTrue(Atlantis.CONFIG.contains(AtlantisPlayer.class, uuid), "the player data of the second login was evicted");
+
+                    second.close();
+
+                    helper.assertValueEqual(logouts.get(), 1, "LOG_OUT events after the second login logged out");
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Counts the {@code LOG_OUT} events of a UUID from now on.
+     *
+     * @param uuid the UUID of the player
+     * @return the counter of the events
+     */
+    private static AtomicInteger countLogouts(UUID uuid) {
+        var count = new AtomicInteger();
+        Mods.modLoader().event(UEvent.LOG_OUT).listen(payload -> {
+            if (payload.player().getUUID().equals(uuid)) {
+                count.incrementAndGet();
+            }
+            return InteractionResult.PASS;
+        });
+        return count;
+    }
+
+    /**
+     * Closes the connection of a script while the eviction setting is {@code ALWAYS}, so that a logout evicts the
+     * player data of its UUID after the write, then sets the eviction setting back.
+     *
+     * @param script the script whose connection closes
+     * @return a future that completes when the player data writes, the writes at logout included, end
+     */
+    private static CompletableFuture<Boolean> closeWithEviction(ConfigurationScript script) {
+        var settings = Settings.get();
+        var mode = settings.getPlayerDataEvictionAlgorithm();
+        settings.setPlayerDataEvictionAlgorithm(Settings.EvictionMode.ALWAYS);
+        try {
+            script.close();
+        } finally {
+            settings.setPlayerDataEvictionAlgorithm(mode);
+        }
+
+        return AtlantisConfig.flushAll();
     }
 
     /**

@@ -97,8 +97,19 @@ final class ConfigurationScript implements AutoCloseable {
      * @return the script
      */
     static ConfigurationScript start(GameTestHelper helper) {
+        return ConfigurationScript.start(helper, new GameProfile(UUID.randomUUID(), "test-configuring"));
+    }
+
+    /**
+     * Opens a connection in the configuration phase for a given profile, as the login phase leaves it, and starts the
+     * configuration. This lets a second connection log in with the account of another one.
+     *
+     * @param helper the helper of the running test
+     * @param profile the profile of the player of the connection
+     * @return the script
+     */
+    static ConfigurationScript start(GameTestHelper helper, GameProfile profile) {
         var server = helper.getLevel().getServer();
-        var profile = new GameProfile(UUID.randomUUID(), "test-configuring");
         var connection = GameTestPlayers.connection();
         connection.setupOutboundProtocol(ConfigurationProtocols.CLIENTBOUND);
         var listener = new ServerConfigurationPacketListenerImpl(server, connection, CommonListenerCookie.createInitial(profile, false));

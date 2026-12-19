@@ -4,10 +4,12 @@ import com.google.common.annotations.VisibleForTesting;
 import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.Settings;
 import de.waterdu.atlantis.file.AtlantisConfig;
+import de.waterdu.atlantis.mixin.network.MixinServerCommonPacketListenerImpl;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import net.minecraft.server.level.ServerPlayer;
 import org.jetbrains.annotations.ApiStatus;
 
-import java.util.Set;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -18,14 +20,16 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Holds the state of the server that runs now for the hooks of {@link ModLoaderDelegate}: the players that logged in
- * and did not log out, whether the server stops, and a future that completes when the server stopped.
+ * and did not log out, whether the server stops, and a future that completes when the server stopped. Each player that
+ * is online is recorded with the connection that it logged in on, so that the logout of an old connection of the same
+ * account does not act for a newer login.
  */
 @ApiStatus.Internal
 public final class ServerSession {
 
     private static final long SHUTDOWN_HOOK_MARGIN_SECONDS = 10;
 
-    private static final Set<UUID> ONLINE = ConcurrentHashMap.newKeySet();
+    private static final Map<UUID, Object> ONLINE = new ConcurrentHashMap<>();
     private static final AtomicBoolean STOPPING = new AtomicBoolean(false);
     private static volatile CompletableFuture<Void> stopped = CompletableFuture.completedFuture(null);
 
@@ -74,22 +78,40 @@ public final class ServerSession {
     }
 
     /**
-     * Adds the player to the players that are online.
+     * Adds the player to the players that are online, with the connection that it logged in on. A login replaces an
+     * earlier login of the same UUID.
      *
-     * @param uuid the UUID of the player that logged in
+     * @param player the player that logged in
      */
-    static void login(UUID uuid) {
-        ONLINE.add(uuid);
+    static void login(ServerPlayer player) {
+        ONLINE.put(player.getUUID(), ServerSession.owner(player));
     }
 
     /**
-     * Removes the player from the players that are online.
+     * Removes the player from the players that are online, if it is the login that is recorded for its UUID. The
+     * logout of an old connection of the same account, such as a connection that a reconfiguration took out of the
+     * player list while a second login of the account joined, does not remove the second login.
      *
-     * @param uuid the UUID of the player that logs out
-     * @return {@code true} if the player was online, so its logout must run
+     * @param player the player that logs out
+     * @return {@code true} if the player was online on this connection, so its logout must run
      */
-    static boolean logout(UUID uuid) {
-        return ONLINE.remove(uuid);
+    static boolean logout(ServerPlayer player) {
+        return ONLINE.remove(player.getUUID(), ServerSession.owner(player));
+    }
+
+    /**
+     * Gets what identifies a login of a player: its network connection, which stays the same when the player respawns
+     * or changes dimension, or the player itself if it has no connection, such as a player of a test.
+     *
+     * @param player the player
+     * @return the connection of the player, or the player
+     */
+    private static Object owner(ServerPlayer player) {
+        var listener = player.connection;
+        if (listener == null) {
+            return player;
+        }
+        return ((MixinServerCommonPacketListenerImpl) (Object) listener).atlantis$getConnection();
     }
 
     /**
