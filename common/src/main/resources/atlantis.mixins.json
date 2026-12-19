@@ -25,6 +25,7 @@
     "level.MixinServerConfigurationPacketListenerImpl",
     "level.MixinServerGamePacketListenerImplReconfigure",
     "level.MixinServerLevel",
+    "level.MixinServerLoginPacketListenerImpl",
     "level.MixinServerPlayerChangeDimension",
     "network.MixinConnection",
     "network.MixinServerCommonPacketListenerImpl",

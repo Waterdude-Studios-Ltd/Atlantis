@@ -3,6 +3,7 @@ package de.waterdu.atlantis.mixin.level;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
+import com.mojang.authlib.GameProfile;
 import de.waterdu.atlantis.level.runtime.RuntimeDimensionTypes;
 import de.waterdu.atlantis.level.runtime.RuntimeLevels;
 import net.minecraft.nbt.CompoundTag;
@@ -11,13 +12,16 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.players.PlayerList;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import java.util.Optional;
 
 /**
  * Moves a player who logs in to the world spawn if the player logged out in a runtime level that has since been
  * removed. Without this, the server would place the player in the overworld at the old coordinates. Places a player
- * at its target after a reconfiguration for a runtime dimension type, and hides its "joined the game" message.
+ * at its target after a reconfiguration for a runtime dimension type, and hides its "joined the game" message. Counts
+ * a connection in such a reconfiguration as a player in the world for the duplicate check of the login.
  */
 @Mixin(PlayerList.class)
 public abstract class MixinPlayerList {
@@ -50,6 +54,22 @@ public abstract class MixinPlayerList {
     private void atlantis$hideReconfigurationJoin(PlayerList playerList, Component message, boolean overlay, Operation<Void> original, @Local(argsOnly = true) ServerPlayer player) {
         if (!RuntimeDimensionTypes.isPlacedAfterReconfiguration(player.getUUID())) {
             original.call(playerList, message, overlay);
+        }
+    }
+
+    /**
+     * Also disconnects a connection of the account that a reconfiguration took out of the world, with the duplicate
+     * login reason, and makes the login wait for it, as for a player in the world. Without this, a second login of the
+     * account joins while the first connection is open, and the close of that connection logs out and saves the old
+     * player over the new one.
+     *
+     * @param profile the profile of the account that logs in
+     * @param cir the callback info, with {@code true} if the login must wait for a duplicate to leave
+     */
+    @Inject(method = "disconnectAllPlayersWithProfile", at = @At("RETURN"), cancellable = true)
+    private void atlantis$disconnectReconfiguringDuplicates(GameProfile profile, CallbackInfoReturnable<Boolean> cir) {
+        if (RuntimeDimensionTypes.disconnectSwitched(profile.getId())) {
+            cir.setReturnValue(true);
         }
     }
 }

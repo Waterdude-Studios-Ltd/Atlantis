@@ -1,10 +1,12 @@
 package de.waterdu.atlantis.gametest.network;
 
+import com.mojang.authlib.GameProfile;
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.Settings;
 import de.waterdu.atlantis.file.AtlantisConfig;
 import de.waterdu.atlantis.file.AtlantisData;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
+import de.waterdu.atlantis.gametest.GameTestPlayers;
 import de.waterdu.atlantis.level.runtime.RuntimeDimensionTypes;
 import de.waterdu.atlantis.mixin.network.MixinServerCommonPacketListenerImpl;
 import de.waterdu.atlantis.mod.Mods;
@@ -15,13 +17,20 @@ import de.waterdu.atlantis.network.internal.AtlantisFrame;
 import de.waterdu.atlantis.network.internal.FrameKind;
 import de.waterdu.atlantis.network.internal.Handshake;
 import de.waterdu.atlantis.playerdata.AtlantisPlayer;
+import net.minecraft.core.UUIDUtil;
 import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.Connection;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.common.ClientboundDisconnectPacket;
 import net.minecraft.network.protocol.game.ServerboundConfigurationAcknowledgedPacket;
+import net.minecraft.network.protocol.login.LoginProtocols;
+import net.minecraft.network.protocol.login.ServerboundHelloPacket;
 import net.minecraft.resources.ResourceKey;
-import net.minecraft.world.InteractionResult;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.ServerLoginPacketListenerImpl;
+import net.minecraft.server.players.PlayerList;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
@@ -334,6 +343,187 @@ public final class HandshakeGameTest {
                     helper.assertValueEqual(logouts.get(), 1, "LOG_OUT events after the second login logged out");
                 })
                 .thenSucceed();
+    }
+
+    /**
+     * Checks that a second login of the same account disconnects a connection that waits for the acknowledgement of a
+     * reconfiguration, as vanilla disconnects a player in the world, and waits until that connection closed.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void aSecondLoginReplacesAConnectionBeforeTheAcknowledgement(GameTestHelper helper) {
+        var profile = HandshakeGameTest.offlineProfile();
+        var first = ConfigurationScript.start(helper, profile);
+        try {
+            first.joinWithTheChannel();
+            var player = HandshakeGameTest.helloAndJoin(helper, first, "10.0.0-first");
+            HandshakeGameTest.reconfigure(player);
+
+            HandshakeGameTest.assertTheSecondLoginReplacesTheFirst(helper, first, profile);
+        } finally {
+            if (first.connected()) {
+                first.close();
+            }
+        }
+
+        helper.succeed();
+    }
+
+    /**
+     * Checks that a second login of the same account disconnects a connection in the configuration phase of a
+     * reconfiguration, after the client acknowledged it, and waits until that connection closed.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void aSecondLoginReplacesAConnectionAfterTheAcknowledgement(GameTestHelper helper) {
+        var profile = HandshakeGameTest.offlineProfile();
+        var first = ConfigurationScript.start(helper, profile);
+        try {
+            first.joinWithTheChannel();
+            var player = HandshakeGameTest.helloAndJoin(helper, first, "10.0.0-first");
+            HandshakeGameTest.reconfigure(player);
+            player.connection.handleConfigurationAcknowledged(ServerboundConfigurationAcknowledgedPacket.INSTANCE);
+            first.followReconfiguration();
+
+            HandshakeGameTest.assertTheSecondLoginReplacesTheFirst(helper, first, profile);
+        } finally {
+            if (first.connected()) {
+                first.close();
+            }
+        }
+
+        helper.succeed();
+    }
+
+    /**
+     * Logs in the account of a connection that is in a reconfiguration a second time, through a real login listener,
+     * and checks the result. The login waits while the first connection is open. The duplicate check of the player
+     * list disconnects the first connection with the duplicate login reason and forgets its reconfiguration. The login
+     * then goes on, and the second connection joins with its own session: one player with the UUID, no
+     * reconfiguration target, its own client info and dimension types, and one {@code LOG_OUT} when it leaves. The
+     * GameTest server takes one player, so the test skips the check of the player limit and sets the login to wait
+     * for duplicates itself.
+     *
+     * @param helper the helper of the running test
+     * @param first the script of the connection in the reconfiguration
+     * @param profile the profile of the account
+     */
+    private static void assertTheSecondLoginReplacesTheFirst(GameTestHelper helper, ConfigurationScript first, GameProfile profile) {
+        var uuid = profile.getId();
+        var placements = HandshakeGameTest.countReconfigurationPlacements(uuid);
+        var connection = GameTestPlayers.connection();
+        var login = HandshakeGameTest.startLogin(helper, connection, profile);
+        HandshakeGameTest.waitForDuplicates(login);
+        login.tick();
+
+        helper.assertValueEqual(HandshakeGameTest.loginState(login), "WAITING_FOR_DUPE_DISCONNECT", "login state while the first connection is open");
+
+        var players = helper.getLevel().getServer().getPlayerList();
+        helper.assertTrue(players.disconnectAllPlayersWithProfile(profile), "the duplicate check did not find the connection in the reconfiguration");
+        helper.assertFalse(first.connected(), "the connection in the reconfiguration is still open");
+        helper.assertTrue(first.sent().stream().anyMatch(packet -> packet instanceof ClientboundDisconnectPacket disconnect && disconnect.reason().equals(PlayerList.DUPLICATE_LOGIN_DISCONNECT_MESSAGE)), "the first connection did not get the duplicate login reason");
+        helper.assertFalse(RuntimeDimensionTypes.isReconfiguring(uuid), "the reconfiguration of the first connection stayed");
+
+        login.tick();
+
+        helper.assertValueEqual(HandshakeGameTest.loginState(login), "PROTOCOL_SWITCHING", "login state after the first connection closed");
+
+        connection.disconnect(Component.literal("GameTest"));
+        connection.handleDisconnection();
+
+        try (var second = ConfigurationScript.start(helper, profile)) {
+            second.joinWithTheChannel();
+            HandshakeGameTest.helloAndJoin(helper, second, "10.0.0-second");
+            var logouts = HandshakeGameTest.countLogouts(uuid);
+
+            helper.assertValueEqual(placements.get(), 0, "placements at the reconfiguration target of the first connection");
+            helper.assertValueEqual(players.getPlayers().stream().filter(player -> player.getUUID().equals(uuid)).count(), 1L, "players with the UUID");
+            helper.assertValueEqual(Handshake.info(uuid).atlantisVersion(), "10.0.0-second", "client info of the second login");
+            helper.assertTrue(HandshakeGameTest.knowsDimensionTypesOf(uuid), "the second login has no dimension types");
+
+            second.close();
+
+            helper.assertValueEqual(logouts.get(), 1, "LOG_OUT events after the second login logged out");
+        }
+    }
+
+    /**
+     * Makes the profile that an offline server gives to a new player name, so that a login with the name gets the
+     * same UUID.
+     *
+     * @return the profile
+     */
+    private static GameProfile offlineProfile() {
+        return UUIDUtil.createOfflineProfile("dupe" + UUID.randomUUID().toString().substring(0, 8));
+    }
+
+    /**
+     * Opens a login connection for a profile and sends the hello of its client. The GameTest server is offline, so
+     * the hello verifies the profile at once.
+     *
+     * @param helper the helper of the running test
+     * @param connection the connection of the login
+     * @param profile the profile of the player
+     * @return the login listener of the connection
+     */
+    private static ServerLoginPacketListenerImpl startLogin(GameTestHelper helper, Connection connection, GameProfile profile) {
+        var listener = new ServerLoginPacketListenerImpl(helper.getLevel().getServer(), connection, false);
+        connection.setupOutboundProtocol(LoginProtocols.CLIENTBOUND);
+        connection.setupInboundProtocol(LoginProtocols.SERVERBOUND, listener);
+        listener.handleHello(new ServerboundHelloPacket(profile.getName(), profile.getId()));
+        return listener;
+    }
+
+    /**
+     * Sets a login to wait for the duplicates of its profile to leave, as the login does after its duplicate check
+     * found one. It sets the private state with reflection.
+     *
+     * @param listener the login listener
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static void waitForDuplicates(ServerLoginPacketListenerImpl listener) {
+        try {
+            var field = ServerLoginPacketListenerImpl.class.getDeclaredField("state");
+            field.setAccessible(true);
+            field.set(listener, Enum.valueOf((Class) field.getType(), "WAITING_FOR_DUPE_DISCONNECT"));
+        } catch (ReflectiveOperationException e) {
+            throw new GameTestAssertException("Cannot set the state of the login: " + e);
+        }
+    }
+
+    /**
+     * Reads the private state of a login with reflection.
+     *
+     * @param listener the login listener
+     * @return the name of the state
+     */
+    private static String loginState(ServerLoginPacketListenerImpl listener) {
+        try {
+            var field = ServerLoginPacketListenerImpl.class.getDeclaredField("state");
+            field.setAccessible(true);
+            return ((Enum<?>) field.get(listener)).name();
+        } catch (ReflectiveOperationException e) {
+            throw new GameTestAssertException("Cannot read the state of the login: " + e);
+        }
+    }
+
+    /**
+     * Counts the placements of a UUID at the target of a reconfiguration from now on.
+     *
+     * @param uuid the UUID of the player
+     * @return the counter of the placements
+     */
+    private static AtomicInteger countReconfigurationPlacements(UUID uuid) {
+        var count = new AtomicInteger();
+        Mods.modLoader().event(UEvent.RUNTIME_LEVEL_RECONFIGURE_POST).listen(payload -> {
+            if (payload.player().getUUID().equals(uuid)) {
+                count.incrementAndGet();
+            }
+            return InteractionResult.PASS;
+        });
+        return count;
     }
 
     /**

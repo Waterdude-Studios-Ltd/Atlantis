@@ -22,6 +22,8 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.ServerCommonPacketListenerImpl;
+import net.minecraft.server.players.PlayerList;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.portal.DimensionTransition;
@@ -49,6 +51,7 @@ public final class RuntimeDimensionTypes {
     private static final Map<UUID, Integer> PLAYERS = new ConcurrentHashMap<>();
     private static final Map<UUID, Sent> SENT = new ConcurrentHashMap<>();
     private static final Map<UUID, Pending> PENDING = new ConcurrentHashMap<>();
+    private static final Map<UUID, Connection> SWITCHED = new ConcurrentHashMap<>();
     private static final Map<UUID, Long> LAST_RECONFIGURATION = new ConcurrentHashMap<>();
     private static final Map<UUID, ResourceKey<Level>> PLACED = new ConcurrentHashMap<>();
 
@@ -289,14 +292,20 @@ public final class RuntimeDimensionTypes {
     }
 
     /**
-     * Records the dimension types that the client of a player has, from the time the registries were sent to it, and
-     * fires {@link UEvent#RUNTIME_LEVEL_RECONFIGURE_POST} for a player who was placed after a reconfiguration. Atlantis
-     * calls this when a player logs in, which includes the end of a reconfiguration.
+     * Records the dimension types that the client of a player has, from the time the registries were sent to it, marks
+     * its connection as back in the world, and fires {@link UEvent#RUNTIME_LEVEL_RECONFIGURE_POST} for a player who was
+     * placed after a reconfiguration. Atlantis calls this when a player logs in, which includes the end of a
+     * reconfiguration.
      *
      * @param player the player
      */
     public static void onPlayerLogin(ServerPlayer player) {
         RuntimeDimensionTypes.login(player.getUUID());
+        var connection = RuntimeDimensionTypes.connection(player);
+        if (connection != null) {
+            SWITCHED.remove(player.getUUID(), connection);
+        }
+
         var target = PLACED.remove(player.getUUID());
         if (target != null) {
             Mods.modLoader().event(UEvent.RUNTIME_LEVEL_RECONFIGURE_POST).emit(new DimensionTypeReconfigureEventPayload.Post(player, target));
@@ -311,14 +320,71 @@ public final class RuntimeDimensionTypes {
      * @param player the player
      */
     public static void onPlayerLogout(ServerPlayer player) {
-        var listener = player.connection;
-        var connection = listener == null ? null : ((MixinServerCommonPacketListenerImpl) (Object) listener).atlantis$getConnection();
-        RuntimeDimensionTypes.logout(player.getUUID(), connection);
+        RuntimeDimensionTypes.logout(player.getUUID(), RuntimeDimensionTypes.connection(player));
     }
 
     /**
-     * Forgets what a server connection that closed owns: the dimension types that it got in a configuration, and the
-     * reconfiguration of its player together with the player. {@code LOG_OUT} does not fire again for a player who
+     * Disconnects the connection of an account that a reconfiguration took out of the world, as vanilla disconnects a
+     * player in the world when the account logs in again. The duplicate check of the login calls this. The
+     * reconfiguration of the connection is forgotten at once, so that the new login cannot take its target. The new
+     * login waits until the close of the connection was handled ({@link #hasSwitchedConnection}), so that the logout
+     * and the save of the old player run before the new player loads.
+     *
+     * @param uuid the UUID of the account that logs in
+     * @return {@code true} if the account has such a connection, so that the login must wait
+     */
+    public static boolean disconnectSwitched(UUID uuid) {
+        var connection = SWITCHED.get(uuid);
+        if (connection == null) {
+            return false;
+        }
+
+        var pending = PENDING.get(uuid);
+        if (pending != null && pending.connection() == connection) {
+            RuntimeDimensionTypes.forget(uuid, pending);
+        }
+
+        if (connection.isConnected()) {
+            AtlantisLogger.info("Disconnecting the connection of {} in a reconfiguration, because the account logged in again", uuid);
+            if (connection.getPacketListener() instanceof ServerCommonPacketListenerImpl listener) {
+                listener.disconnect(PlayerList.DUPLICATE_LOGIN_DISCONNECT_MESSAGE);
+            } else {
+                connection.disconnect(PlayerList.DUPLICATE_LOGIN_DISCONNECT_MESSAGE);
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Checks if an account has a connection that a reconfiguration took out of the world: from the switch to the
+     * configuration until the connection is placed in the world again or its close was handled. Vanilla does not see
+     * such a connection in the player list, so the login of the account counts it as a player in the world.
+     *
+     * @param uuid the UUID of the account
+     * @return {@code true} if the account has such a connection
+     */
+    public static boolean hasSwitchedConnection(UUID uuid) {
+        return SWITCHED.containsKey(uuid);
+    }
+
+    /**
+     * Gets the network connection of a player.
+     *
+     * @param player the player
+     * @return the connection, or {@code null} if the player has none, such as a player of a test
+     */
+    private static @Nullable Connection connection(ServerPlayer player) {
+        var listener = player.connection;
+        if (listener == null) {
+            return null;
+        }
+        return ((MixinServerCommonPacketListenerImpl) (Object) listener).atlantis$getConnection();
+    }
+
+    /**
+     * Forgets what a server connection that closed owns: the dimension types that it got in a configuration, the
+     * reconfiguration of its player together with the player, and its place in the duplicate check of the login. {@code LOG_OUT} does not fire again for a player who
      * leaves during a reconfiguration, before or after the client acknowledged it, so the close is the only point
      * that sees it. A connection of the same player that closes does not change what another connection owns. The
      * connection mixin calls this when a connection handled its disconnection, in each phase.
@@ -327,6 +393,7 @@ public final class RuntimeDimensionTypes {
      */
     public static void onConnectionClosed(Connection connection) {
         SENT.values().removeIf(sent -> sent.connection() == connection);
+        SWITCHED.values().removeIf(switched -> switched == connection);
         PENDING.forEach((uuid, pending) -> {
             if (pending.connection() == connection) {
                 RuntimeDimensionTypes.forget(uuid, pending);
@@ -359,14 +426,15 @@ public final class RuntimeDimensionTypes {
     }
 
     /**
-     * Records that a player is being reconfigured on a connection. {@code reconfigure} calls it before it sends the
-     * player into configuration.
+     * Records that a player is being reconfigured on a connection, and that the connection is out of the world until
+     * it is placed again or closes. {@code reconfigure} calls it before it sends the player into configuration.
      *
      * @param uuid the UUID of the player
      * @param pending the target of the player and its connection
      */
     static void markReconfiguring(UUID uuid, Pending pending) {
         PENDING.put(uuid, pending);
+        SWITCHED.put(uuid, pending.connection());
     }
 
     /**
@@ -455,6 +523,7 @@ public final class RuntimeDimensionTypes {
         PLAYERS.clear();
         SENT.clear();
         PENDING.clear();
+        SWITCHED.clear();
         LAST_RECONFIGURATION.clear();
         PLACED.clear();
         GENERATION.set(0);

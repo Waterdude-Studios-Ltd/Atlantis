@@ -304,6 +304,13 @@ final class ConfigurationScript implements AutoCloseable {
     }
 
     /**
+     * @return {@code true} if the connection is still open
+     */
+    boolean connected() {
+        return this.connection.isConnected();
+    }
+
+    /**
      * @return the frame state of the connection, or {@code null} after the disconnect
      */
     @Nullable ConnectionFrames frames() {
