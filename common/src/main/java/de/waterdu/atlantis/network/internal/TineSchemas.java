@@ -131,7 +131,7 @@ public final class TineSchemas {
         var tineId = container.id();
         if (!Hello.isValidTineId(tineId) || !Hello.isValidVersion(container.metadata().version())) {
             TineSchemas.off(tineId, "the handshake cannot send its ID or its version " + container.metadata().version() + ": each has at most "
-                + Hello.MAX_ID_LENGTH + " characters, and a version has only letters, digits, '.', '+', '-' and '_'", null);
+                    + Hello.MAX_ID_LENGTH + " characters, and a version has only letters, digits, '.', '+', '-' and '_'", null);
             return new Schema(container, null);
         }
 

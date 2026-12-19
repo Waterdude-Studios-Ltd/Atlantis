@@ -92,6 +92,19 @@ class TineSchemasTest {
     }
 
     /**
+     * Checks that a Tine whose ID or version the handshake cannot carry has its messages off, and leaves the other
+     * Tines on.
+     */
+    @Test
+    void aTineThatTheHelloCannotCarryIsOff() {
+        Trident.add(container("points", 1, Points.class));
+        Trident.add(container("p".repeat(Hello.MAX_ID_LENGTH + 1), 1, Points.class));
+        Trident.add(container("long_version", "1.0.0-" + "a".repeat(Hello.MAX_VERSION_LENGTH), Points.class));
+
+        assertThat(TineSchemas.current()).containsOnlyKeys("points");
+    }
+
+    /**
      * Makes a container of a loaded Tine whose classes are this test class and its nested classes.
      *
      * @param id the ID of the Tine
@@ -103,6 +116,20 @@ class TineSchemasTest {
         var metadata = TineMetadata.parse("{\"id\": \"" + id + "\", \"version\": \"1.0.0\"}");
         var names = Arrays.stream(messageTypes).map(Class::getName).collect(Collectors.toSet());
         return new TineContainer(metadata, List.of(), null, TineSource.empty(generation), CLASSES, Map.of(), names);
+    }
+
+    /**
+     * Makes a container of a loaded Tine of the first generation with a version.
+     *
+     * @param id the ID of the Tine
+     * @param version the version of the Tine
+     * @param messageTypes the message records of the Tine
+     * @return the container
+     */
+    private static TineContainer container(String id, String version, Class<?>... messageTypes) {
+        var metadata = TineMetadata.parse("{\"id\": \"" + id + "\", \"version\": \"" + version + "\"}");
+        var names = Arrays.stream(messageTypes).map(Class::getName).collect(Collectors.toSet());
+        return new TineContainer(metadata, List.of(), null, TineSource.empty(1), CLASSES, Map.of(), names);
     }
 
     /**
