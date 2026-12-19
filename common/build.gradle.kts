@@ -297,6 +297,7 @@ val addonFixtureJars = listOf("v1", "v2", "schema", "lang").map { variant ->
 
 val compileAddonFixtureEarly = compileAddonFixture("early")
 val compileAddonFixtureRefused = compileAddonFixture("refused")
+val compileAddonFixtureJoincheck = compileAddonFixture("joincheck")
 
 val addonFixtureJarRefused = tasks.register<Jar>("addonFixtureJarRefused") {
     description = "Packs the Trident GameTest fixture addon that Trident refuses"
@@ -316,6 +317,12 @@ val addonEarlyFixture: Configuration = configurations.create("addonEarlyFixture"
 
 val addonRefusedFixture: Configuration = configurations.create("addonRefusedFixture") {
     description = "The jar of the refused fixture addon, which the GameTest runs put in config/atlantis/trident"
+    isCanBeResolved = false
+    isCanBeConsumed = true
+}
+
+val addonJoinCheckFixture: Configuration = configurations.create("addonJoinCheckFixture") {
+    description = "The class and resource folders of the join check addon, which the join checks load as the dev addon"
     isCanBeResolved = false
     isCanBeConsumed = true
 }
@@ -359,5 +366,7 @@ artifacts {
         add(addonEarlyFixture.name, compileAddonFixtureEarly.flatMap { it.destinationDirectory }) { builtBy(compileAddonFixtureEarly) }
         add(addonEarlyFixture.name, addonFixtureSources.resolve("early/resources"))
         add(addonRefusedFixture.name, addonFixtureJarRefused)
+        add(addonJoinCheckFixture.name, compileAddonFixtureJoincheck.flatMap { it.destinationDirectory }) { builtBy(compileAddonFixtureJoincheck) }
+        add(addonJoinCheckFixture.name, addonFixtureSources.resolve("joincheck/resources"))
     }
 }

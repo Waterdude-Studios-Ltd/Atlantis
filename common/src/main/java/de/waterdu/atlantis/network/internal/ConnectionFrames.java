@@ -19,9 +19,9 @@ import java.util.function.Supplier;
  * It holds the {@link PartAssembler} of the direction that this side gets, the {@link BadFrames} of the peer, the
  * {@link FrameRate} that limits the frames of the peer and the one that limits the frames that this side sends, the
  * {@link HandlerFaults} that limit the warn lines of failed handlers, the lock that keeps the frames of one message
- * together on the wire, and the attachments of the tasks that use the channel, such as the state of the handshake or
- * the requests that wait for a reply. When the connection drops it, each attachment that is {@link AutoCloseable} is
- * closed.
+ * together on the wire, the count of the frames that this side sent, and the attachments of the tasks that use the
+ * channel, such as the state of the handshake or the requests that wait for a reply. When the connection drops it,
+ * each attachment that is {@link AutoCloseable} is closed.
  */
 public final class ConnectionFrames {
 
@@ -34,6 +34,7 @@ public final class ConnectionFrames {
     private final Object attachmentLock = new Object();
     private final Map<Class<?>, Object> attachments = new HashMap<>();
     private final AtomicBoolean disconnecting = new AtomicBoolean();
+    private volatile long sentFrames;
     private volatile boolean closed;
 
     /**
@@ -95,9 +96,20 @@ public final class ConnectionFrames {
     }
 
     /**
+     * Gives the number of frames that {@link #sendAll} handed to its sender on this connection side. A frame counts
+     * when it goes to the sender, also if the sender then throws. The join checks read it to make sure that Atlantis
+     * sends nothing to a peer without the channel.
+     *
+     * @return the number of frames, {@code 0} before the first send
+     */
+    public long sentFrames() {
+        return this.sentFrames;
+    }
+
+    /**
      * Sends frames as one unit: no frame of another unit of this connection goes between them. Each loader sends the
      * packets of one connection in the order of the calls, so the parts of one message never mix with the parts of
-     * another.
+     * another. Each frame adds one to {@link #sentFrames()}.
      *
      * @param frames the data of the frames, in the order to send them
      * @param send sends the data of one frame
@@ -105,6 +117,7 @@ public final class ConnectionFrames {
     public void sendAll(List<byte[]> frames, Consumer<byte[]> send) {
         synchronized (this.sendLock) {
             for (var frame : frames) {
+                this.sentFrames++;
                 send.accept(frame);
             }
         }

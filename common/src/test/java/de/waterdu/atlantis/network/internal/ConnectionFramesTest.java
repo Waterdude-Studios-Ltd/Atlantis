@@ -3,6 +3,7 @@ package de.waterdu.atlantis.network.internal;
 import net.minecraft.network.protocol.PacketFlow;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -80,6 +81,27 @@ class ConnectionFramesTest {
         }
 
         assertThat(made).hasSize(ROUNDS * 3).allSatisfy(attachment -> assertThat(attachment.closes).hasValue(1));
+    }
+
+    /**
+     * Checks that the sent-frame count starts at 0, grows by each frame that {@code sendAll} hands to its sender, and
+     * does not change for an empty unit.
+     */
+    @Test
+    void sentFramesCountsEveryFrameHandedToTheSender() {
+        var state = new ConnectionFrames(PacketFlow.CLIENTBOUND);
+        var sink = new ArrayList<byte[]>();
+
+        assertThat(state.sentFrames()).isZero();
+
+        state.sendAll(List.of(new byte[]{1}, new byte[]{2}, new byte[]{3}), sink::add);
+
+        assertThat(state.sentFrames()).isEqualTo(3);
+        assertThat(sink).hasSize(3);
+
+        state.sendAll(List.of(), sink::add);
+
+        assertThat(state.sentFrames()).isEqualTo(3);
     }
 
     /**
