@@ -77,7 +77,8 @@ class SyncedTest {
     }
 
     /**
-     * Checks that two sets of a value in one tick send one frame with the last value.
+     * Checks that the full state of a new connection holds the default value, and that two sets of a value in one tick
+     * send one frame with the last value.
      */
     @Test
     void setTwiceInOneTickSendsOnce() {
@@ -85,14 +86,15 @@ class SyncedTest {
         this.listen(points);
         SyncedValues.flush(List.of(this.viewer));
 
-        assertThat(this.viewer.sent).isEmpty();
+        assertThat(this.viewer.sent).hasSize(1);
+        assertThat(this.calls).containsExactly("points 0");
 
         points.set(this.player, 1);
         points.set(this.player, 2);
         SyncedValues.flush(List.of(this.viewer));
 
-        assertThat(this.viewer.sent).hasSize(1);
-        assertThat(this.calls).containsExactly("points 2");
+        assertThat(this.viewer.sent).hasSize(2);
+        assertThat(this.calls).containsExactly("points 0", "points 2");
         assertThat(points.get()).isEqualTo(2);
         assertThat(points.get(this.player)).isEqualTo(2);
     }
@@ -122,9 +124,8 @@ class SyncedTest {
     }
 
     /**
-     * Checks that a client gets the values that differ from their defaults in one frame when its channel becomes
-     * usable, and nothing before, and that a client that joins later gets the global values but not the values of
-     * another player.
+     * Checks that a client gets every value in one frame when its channel becomes usable, and nothing before, and that
+     * a client that joins later gets the global values but not the values of another player.
      */
     @Test
     void joinGetsTheFullState() {
@@ -169,8 +170,8 @@ class SyncedTest {
         motd.set("Hello");
         SyncedValues.flush(List.of(this.viewer, second));
 
-        assertThat(this.viewer.sent).hasSize(1);
-        assertThat(second.sent).hasSize(1);
+        assertThat(this.viewer.sent).hasSize(2);
+        assertThat(second.sent).hasSize(2);
         assertThat(motd.get()).isEqualTo("Hello");
 
         SyncedValues.installClient(() -> second.client);
@@ -189,17 +190,20 @@ class SyncedTest {
         other.enabled = Set.of(OTHER);
         SyncedValues.flush(List.of(this.viewer, other));
 
-        motd.set("Only points");
-        SyncedValues.flush(List.of(this.viewer, other));
-
         assertThat(this.viewer.sent).hasSize(1);
-        assertThat(other.sent).isEmpty();
+        assertThat(other.sent).hasSize(1);
 
-        level.set(5);
+        motd.set("Only points");
         SyncedValues.flush(List.of(this.viewer, other));
 
         assertThat(this.viewer.sent).hasSize(2);
         assertThat(other.sent).hasSize(1);
+
+        level.set(5);
+        SyncedValues.flush(List.of(this.viewer, other));
+
+        assertThat(this.viewer.sent).hasSize(3);
+        assertThat(other.sent).hasSize(2);
 
         SyncedValues.installClient(() -> other.client);
 
@@ -223,9 +227,30 @@ class SyncedTest {
         SyncedValues.logout(this.player.getUUID(), false);
         SyncedValues.flush(List.of(this.viewer));
 
-        assertThat(this.viewer.sent).isEmpty();
+        assertThat(this.viewer.sent).hasSize(1);
         assertThat(points.get(this.player)).isZero();
         assertThat(SyncedValues.players()).isZero();
+    }
+
+    /**
+     * Checks that a player who joins again after the server dropped its values gets the default value, so that the
+     * listeners of the client see that the value of the earlier connection is gone.
+     */
+    @Test
+    void aNewConnectionGetsTheDefaultValue() {
+        var points = AddonOwnership.runAs(POINTS, PointsAddon::points);
+        this.listen(points);
+        points.set(this.player, 42);
+        SyncedValues.flush(List.of(this.viewer));
+        SyncedValues.logout(this.player.getUUID(), false);
+
+        var again = new TestViewer(this.viewer.uuid());
+        SyncedValues.installClient(() -> again.client);
+        SyncedValues.flush(List.of(again));
+
+        assertThat(again.sent).hasSize(1);
+        assertThat(this.calls).containsExactly("points 42", "points 0");
+        assertThat(points.get()).isZero();
     }
 
     /**
@@ -271,6 +296,7 @@ class SyncedTest {
         this.listen(points);
         AddonOwnership.runAs(POINTS, () -> level.onChange(value -> this.calls.add("level " + value)));
         SyncedValues.flush(List.of(this.viewer));
+        this.calls.clear();
 
         assertThat(AddonRegistries.ownedRegistrations(POINTS)).containsEntry(AddonRegistries.SYNCED, 3);
 
@@ -280,11 +306,19 @@ class SyncedTest {
         assertThat(AddonRegistries.ownedRegistrations(POINTS)).containsEntry(AddonRegistries.SYNCED, 0);
         assertThat(AddonRegistries.ownedRegistrations(OTHER)).containsEntry(AddonRegistries.SYNCED, 1);
 
-        points.set(this.player, 9);
+        try (var log = LogCapture.atlantis()) {
+            points.set(this.player, 9);
+            points.set(this.player, 10);
+            points.onChange(value -> this.calls.add("stale " + value)).remove();
+
+            assertThat(log.events(Level.WARN)).hasSize(1);
+            assertThat(log.events(Level.WARN).getFirst().getMessage().getFormattedMessage()).contains("Declare synced values in the setup method");
+        }
+
         level.set(2);
         SyncedValues.flush(List.of(this.viewer));
 
-        assertThat(this.viewer.sent).hasSize(1);
+        assertThat(this.viewer.sent).hasSize(2);
         assertThat(this.calls).isEmpty();
         assertThat(level.get()).isEqualTo(2);
 
@@ -314,19 +348,24 @@ class SyncedTest {
     }
 
     /**
-     * Checks that a value of a type that the record codec does not support is refused, and that a value that the scan
-     * of the addon did not find, such as one with a name that is not a constant, is refused.
+     * Checks that a value of a type that the record codec does not support is refused, that an array type is refused
+     * with the advice to use a list in a record, and that a value that the scan of the addon did not find, such as one
+     * with a name that is not a constant, is refused with the rule.
      */
     @Test
     void unsupportedTypeIsRefused() {
         assertThatThrownBy(() -> AddonOwnership.runAs(POINTS, () -> Synced.perPlayer(POINTS, "thread", Thread.class, Thread.currentThread())))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("java.lang.Thread");
+        assertThatThrownBy(() -> AddonOwnership.runAs(POINTS, () -> Synced.global(POINTS, "bytes", byte[].class, new byte[0])))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("arrays are not supported: use a List in a record");
 
         var name = String.valueOf("elsewhere");
         assertThatThrownBy(() -> AddonOwnership.runAs(POINTS, () -> Synced.global(POINTS, name, Integer.class, 0)))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("is not in the schema of addon points");
+                .hasMessageContaining("is not in the schema of addon points")
+                .hasMessageContaining("a name that is a string constant");
         assertThatThrownBy(() -> AddonOwnership.runAs(POINTS, () -> Synced.global(POINTS, "points", Integer.class, 0)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("is not in the schema of addon points");
@@ -352,8 +391,45 @@ class SyncedTest {
         assertThat(points.get(this.player)).isEqualTo(3);
         assertThat(points.get(new TestViewer().player())).isZero();
         assertThatThrownBy(points::get).isInstanceOf(IllegalStateException.class);
-        assertThatThrownBy(() -> points.set(5)).isInstanceOf(IllegalStateException.class);
-        assertThatThrownBy(() -> motd.set(this.player, "No")).isInstanceOf(IllegalStateException.class);
+    }
+
+    /**
+     * Checks that a value that comes before the client declared it, but that the schema of its addon has, is kept with
+     * one warning and applied at the declaration.
+     */
+    @Test
+    void aValueBeforeItsDeclarationIsKept() {
+        try (var log = LogCapture.atlantis()) {
+            this.viewer.client(SyncedTest.sync(POINTS + ":points", 11));
+            this.viewer.client(SyncedTest.sync(POINTS + ":points", 12));
+
+            assertThat(log.events(Level.WARN)).hasSize(1);
+            assertThat(log.events(Level.WARN).getFirst().getMessage().getFormattedMessage()).contains("before addon points declared it");
+        }
+
+        var points = AddonOwnership.runAs(POINTS, PointsAddon::points);
+
+        assertThat(points.get()).isEqualTo(12);
+    }
+
+    /**
+     * Checks that the handle of a listener removes only that listener.
+     */
+    @Test
+    void aListenerCanBeRemoved() {
+        var points = AddonOwnership.runAs(POINTS, PointsAddon::points);
+        var first = AddonOwnership.runAs(POINTS, () -> points.onChange(value -> this.calls.add("first " + value)));
+        AddonOwnership.runAs(POINTS, () -> points.onChange(value -> this.calls.add("second " + value)));
+
+        assertThat(AddonRegistries.ownedRegistrations(POINTS)).containsEntry(AddonRegistries.SYNCED, 3);
+
+        first.remove();
+        first.remove();
+        points.set(this.player, 3);
+        SyncedValues.flush(List.of(this.viewer));
+
+        assertThat(this.calls).containsExactly("second 3");
+        assertThat(AddonRegistries.ownedRegistrations(POINTS)).containsEntry(AddonRegistries.SYNCED, 2);
     }
 
     /**
@@ -430,7 +506,7 @@ class SyncedTest {
      *
      * @param value the value to listen to
      */
-    private void listen(Synced<Integer> value) {
+    private void listen(Synced.PerPlayer<Integer> value) {
         AddonOwnership.runAs(POINTS, () -> value.onChange(changed -> this.calls.add(AddonOwnership.callerAddon() + " " + changed)));
     }
 
@@ -494,21 +570,21 @@ class SyncedTest {
         /**
          * @return a new declaration of the per-player value {@code points}
          */
-        static Synced<Integer> points() {
+        static Synced.PerPlayer<Integer> points() {
             return Synced.perPlayer(POINTS, "points", Integer.class, 0);
         }
 
         /**
          * @return a new declaration of the global value {@code motd}
          */
-        static Synced<String> motd() {
+        static Synced.Global<String> motd() {
             return Synced.global(POINTS, "motd", String.class, "hi");
         }
 
         /**
          * @return a new declaration of the per-player value {@code score}
          */
-        static Synced<Score> score() {
+        static Synced.PerPlayer<Score> score() {
             return Synced.perPlayer(POINTS, "score", Score.class, new Score("", 0));
         }
     }
@@ -526,7 +602,7 @@ class SyncedTest {
         /**
          * @return a new declaration of the global value {@code level}
          */
-        static Synced<Integer> level() {
+        static Synced.Global<Integer> level() {
             return Synced.global(OTHER, "level", Integer.class, 1);
         }
     }
@@ -545,7 +621,7 @@ class SyncedTest {
      */
     private static final class TestViewer implements SyncedValues.Viewer {
 
-        private final UUID uuid = UUID.randomUUID();
+        private final UUID uuid;
         private final ServerPlayer player = mock(ServerPlayer.class);
         private final ConnectionFrames server = new ConnectionFrames(PacketFlow.SERVERBOUND);
         private final ConnectionFrames client = new ConnectionFrames(PacketFlow.CLIENTBOUND);
@@ -554,10 +630,20 @@ class SyncedTest {
         private Set<String> enabled = Set.of(POINTS, OTHER);
 
         /**
-         * Creates the viewer and its mock player.
+         * Creates the viewer and its mock player with a new UUID.
          */
         TestViewer() {
-            when(this.player.getUUID()).thenReturn(this.uuid);
+            this(UUID.randomUUID());
+        }
+
+        /**
+         * Creates the viewer and its mock player, such as a new connection of a player who joins again.
+         *
+         * @param uuid the UUID of the player
+         */
+        TestViewer(UUID uuid) {
+            this.uuid = uuid;
+            when(this.player.getUUID()).thenReturn(uuid);
         }
 
         /**

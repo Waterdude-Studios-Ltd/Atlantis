@@ -14,7 +14,7 @@ public final class EarlyAddon {
     /**
      * The per-player value {@code trident_early:points}, which is {@code 0} by default. The setup method sets it.
      */
-    public static @Nullable Synced<Integer> points;
+    public static Synced.@Nullable PerPlayer<Integer> points;
 
     /**
      * Prevents instantiation.

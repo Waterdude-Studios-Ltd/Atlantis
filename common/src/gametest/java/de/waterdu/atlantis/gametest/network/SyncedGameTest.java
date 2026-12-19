@@ -47,8 +47,9 @@ public final class SyncedGameTest {
     private SyncedGameTest() {}
 
     /**
-     * Checks that a per-player value that the server sets goes to the client of the player as one {@code SYNC} frame
-     * after the tick, which decodes to the value.
+     * Checks that the client of a player gets the default value when its channel becomes usable, and that a
+     * per-player value that the server sets then goes to it as one {@code SYNC} frame after the tick, which decodes to
+     * the value.
      *
      * @param helper the helper of the running test
      */
@@ -62,29 +63,42 @@ public final class SyncedGameTest {
 
         helper.startSequence()
                 .thenWaitUntil(() -> helper.assertTrue(Frames.canSend(player.connection), "the mock player does not have the channel"))
+                .thenIdle(2)
                 .thenExecute(() -> {
-                    frames.addAll(SyncedGameTest.syncFrames(player));
+                    var joined = SyncedGameTest.syncFrames(player);
+                    helper.assertValueEqual(joined.size(), 1, "SYNC frames of the full state");
+                    helper.assertValueEqual(SyncedGameTest.points(helper, joined.getFirst()), 0, "the value of the full state");
                     points.set(player, 42);
                 })
                 .thenIdle(2)
                 .thenExecute(() -> {
                     frames.addAll(SyncedGameTest.syncFrames(player));
                     helper.assertValueEqual(frames.size(), 1, "SYNC frames");
-
-                    var access = helper.getLevel().registryAccess();
-                    var frame = FrameReader.read(frames.getFirst(), access, new ConnectionFrames(PacketFlow.CLIENTBOUND).parts());
-                    helper.assertTrue(frame != null, "the frame is a part");
-                    helper.assertValueEqual(frame.kind(), FrameKind.SYNC, "kind");
-
-                    var body = frame.body();
-                    helper.assertValueEqual(VarInt.read(body), 1, "values");
-                    helper.assertValueEqual(body.readUtf(), EarlyMixinGameTest.EARLY_ID + ":points", "value ID");
-                    helper.assertValueEqual(VarInt.read(body), body.readableBytes(), "value size");
-                    helper.assertValueEqual(RecordCodec.ofValue(Integer.class).decode(body, frame.flow()), 42, "value");
-                    frame.requireFullyRead();
+                    helper.assertValueEqual(SyncedGameTest.points(helper, frames.getFirst()), 42, "value");
                     helper.assertValueEqual(points.get(player), 42, "the value on the server");
                 })
                 .thenSucceed();
+    }
+
+    /**
+     * Reads a {@code SYNC} frame that holds only the value {@code trident_early:points}.
+     *
+     * @param helper the helper of the running test
+     * @param data the data of the frame
+     * @return the value
+     */
+    private static int points(GameTestHelper helper, byte[] data) {
+        var frame = FrameReader.read(data, helper.getLevel().registryAccess(), new ConnectionFrames(PacketFlow.CLIENTBOUND).parts());
+        helper.assertTrue(frame != null, "the frame is a part");
+        helper.assertValueEqual(frame.kind(), FrameKind.SYNC, "kind");
+
+        var body = frame.body();
+        helper.assertValueEqual(VarInt.read(body), 1, "values");
+        helper.assertValueEqual(body.readUtf(), EarlyMixinGameTest.EARLY_ID + ":points", "value ID");
+        helper.assertValueEqual(VarInt.read(body), body.readableBytes(), "value size");
+        int value = RecordCodec.ofValue(Integer.class).decode(body, frame.flow());
+        frame.requireFullyRead();
+        return value;
     }
 
     /**
@@ -154,14 +168,14 @@ public final class SyncedGameTest {
      * @throws GameTestAssertException if the value cannot be read
      */
     @SuppressWarnings("unchecked")
-    private static Synced<Integer> points() {
+    private static Synced.PerPlayer<Integer> points() {
         try {
             var value = Class.forName(EARLY_ADDON, true, Trident.classLoader()).getField("points").get(null);
             if (value == null) {
                 throw new GameTestAssertException("The setup method of the early fixture addon did not declare its synced value");
             }
 
-            return (Synced<Integer>) value;
+            return (Synced.PerPlayer<Integer>) value;
         } catch (ReflectiveOperationException e) {
             throw new GameTestAssertException("Cannot read the synced value of the early fixture addon: " + e);
         }

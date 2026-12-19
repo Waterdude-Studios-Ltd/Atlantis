@@ -31,9 +31,10 @@ import java.util.TreeSet;
  * ({@code per_player} or {@code global}), {@code <addon id>:<name>} and the description of its type, separated by
  * spaces. The lines are sorted, so the order of the declarations does not change the hash. An addon whose schema cannot
  * be hashed, for example because two of its message records have the same ID, a record or a synced value has a type
- * that is not supported, a synced value cannot be read by the scan, or its ID or version cannot be sent in the
+ * that is not supported, two declarations of one synced value differ, or its ID or version cannot be sent in the
  * handshake ({@link Hello}), has its messages and synced values off: it is not listed, and the error is logged once
- * for each generation of the addon.
+ * for each generation of the addon. A declaration that the scan cannot read is logged once as a warning and left out of
+ * the hash; it fails when it runs.
  * <p>
  * The hashes are computed once for each generation of an addon, when its container is in {@link Trident}. They come
  * from the bytes of the generation, not from code that runs, so they exist before the setup method of the addon
@@ -205,9 +206,18 @@ public final class AddonSchemas {
         var addonId = container.id();
         Map<String, SyncedScan.Declaration> synced;
         try {
-            synced = SyncedScan.scan(container.source().snapshot(), container.classNames());
-        } catch (RuntimeException e) {
+            var scan = SyncedScan.scan(container.source().snapshot(), container.classNames());
+            for (var skipped : scan.skipped()) {
+                TridentLogger.warn("Addon {} has a synced value that its schema does not have, so the declaration fails when it runs: {}. {}.", addonId, skipped,
+                        SyncedScan.RULE);
+            }
+
+            synced = scan.declarations();
+        } catch (SyncedScan.ScanException e) {
             AddonSchemas.off(addonId, "the scan of its synced values failed: " + e.getMessage(), null);
+            return new Schema(container, null, Set.of(), null);
+        } catch (RuntimeException e) {
+            AddonSchemas.off(addonId, "the scan of its synced values failed: " + e, e);
             return new Schema(container, null, Set.of(), null);
         }
 

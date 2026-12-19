@@ -5,12 +5,14 @@ import de.waterdu.atlantis.network.Synced;
 import de.waterdu.atlantis.network.AddonMessage;
 import de.waterdu.atlantis.network.AddonRequest;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
+import de.waterdu.atlantis.test.LogCapture;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import de.waterdu.atlantis.test.AddonClasses;
 import de.waterdu.atlantis.trident.AddonContainer;
 import de.waterdu.atlantis.trident.AddonMetadata;
 import de.waterdu.atlantis.trident.AddonSource;
 import de.waterdu.atlantis.trident.Trident;
+import org.apache.logging.log4j.Level;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -148,19 +150,67 @@ class AddonSchemasTest {
     }
 
     /**
-     * Checks that a declaration whose name is not a constant, two declarations of one name with other types, or a
-     * declaration with a type that is not supported turn the addon off, and leave the other addons on.
+     * Checks that two declarations of one name with other types, or a declaration with a type that is not supported,
+     * turn the addon off, and leave the other addons on.
      */
     @Test
-    void aSyncedValueThatTheScanCannotReadTurnsTheAddonOff() {
+    void aSyncedValueThatCannotBeHashedTurnsTheAddonOff() {
         Trident.add(AddonClasses.container("synced", Set.of(), IntPoints.class));
-        Trident.add(AddonClasses.container("dynamic", Set.of(), DynamicName.class));
         Trident.add(AddonClasses.container("clash", Set.of(), IntPoints.class, LongPoints.class));
         Trident.add(AddonClasses.container("unsupported", Set.of(), Unsupported.class));
 
         assertThat(AddonSchemas.current()).containsOnlyKeys("synced");
-        assertThat(AddonSchemas.syncedValues("dynamic")).isNull();
+        assertThat(AddonSchemas.syncedValues("clash")).isNull();
         assertThat(AddonSchemas.syncedValues("unsupported")).isNotNull();
+    }
+
+    /**
+     * Checks that a call that the scan cannot read, such as a name that is a parameter or a type that is an array, is
+     * left out of the schema with a warning that gives the rule, and leaves the messages and the other synced values
+     * of the addon on.
+     */
+    @Test
+    void aCallThatTheScanCannotReadIsSkipped() {
+        var hash = MessageSchema.hash(List.of(
+                "mixed:points " + MessageSchema.describe(Set.of(Points.class.getName()), Points.class),
+                "synced global mixed:level " + MessageSchema.describe(Set.of(MixedPoints.class.getName()), Integer.class)
+        ));
+
+        try (var log = LogCapture.atlantis()) {
+            Trident.add(AddonClasses.container("mixed", Set.of(Points.class), MixedPoints.class, DynamicName.class, ArrayValue.class));
+
+            assertThat(AddonSchemas.current()).containsOnly(Map.entry("mixed", hash));
+            assertThat(AddonSchemas.syncedValues("mixed")).containsOnlyKeys("level");
+
+            var warnings = log.events(Level.WARN).stream().map(event -> event.getMessage().getFormattedMessage()).toList();
+            assertThat(warnings).hasSize(2);
+            assertThat(warnings).anyMatch(line -> line.contains("DynamicName.declare declares a synced value whose name is not a string constant"));
+            assertThat(warnings).anyMatch(line -> line.contains("arrays are not supported: use a List in a record"));
+            assertThat(warnings).allMatch(line -> line.contains(SyncedScan.RULE));
+        }
+    }
+
+    /**
+     * Checks that a name and a type that come through local variables that are each set once are read, as a constant
+     * and a class literal given directly.
+     */
+    @Test
+    void aNameAndTypeInLocalVariablesAreRead() {
+        var hash = AddonSchemas.hashOf(AddonClasses.container("a", Set.of(), IntPoints.class));
+
+        assertThat(AddonSchemas.hashOf(AddonClasses.container("a", Set.of(), LocalPoints.class))).isNotNull().isEqualTo(hash);
+    }
+
+    /**
+     * Checks that the advice for an array type is true: a record with an array component cannot be described for the
+     * schema hash, and a record with a list in its place can.
+     */
+    @Test
+    void aListInARecordTakesThePlaceOfAnArray() {
+        var classes = Set.of(ByteArray.class.getName(), ByteList.class.getName());
+
+        assertThatThrownBy(() -> MessageSchema.describe(classes, ByteArray.class)).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("byte[]");
+        assertThat(MessageSchema.describe(classes, ByteList.class)).contains("ByteList");
     }
 
     /**
@@ -282,6 +332,63 @@ class AddonSchemasTest {
          */
         static void declare() {
             Synced.global("mixed", "level", Integer.class, 1);
+        }
+    }
+
+    /**
+     * Declares the values of {@link IntPoints} through local variables, one of them set through another.
+     */
+    static final class LocalPoints {
+
+        /**
+         * Prevents instantiation.
+         */
+        private LocalPoints() {}
+
+        /**
+         * Declares the values.
+         */
+        static void declare() {
+            var name = "points";
+            var copy = name;
+            Class<Integer> type = Integer.class;
+            Synced.perPlayer("synced", copy, type, 0);
+            var motd = "motd";
+            Synced.global("synced", motd, String.class, "");
+        }
+    }
+
+    /**
+     * A record with an array component, which the record codec does not support.
+     *
+     * @param bytes the bytes
+     */
+    record ByteArray(byte[] bytes) {
+    }
+
+    /**
+     * A record with a list in place of an array.
+     *
+     * @param bytes the bytes
+     */
+    record ByteList(List<Byte> bytes) {
+    }
+
+    /**
+     * Declares a value of an array type.
+     */
+    static final class ArrayValue {
+
+        /**
+         * Prevents instantiation.
+         */
+        private ArrayValue() {}
+
+        /**
+         * Declares the value.
+         */
+        static void declare() {
+            Synced.global("mixed", "bytes", byte[].class, new byte[0]);
         }
     }
 

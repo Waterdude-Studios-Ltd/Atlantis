@@ -249,7 +249,9 @@ public final class MessagesGameTest {
     }
 
     /**
-     * Drains the {@code atlantis:main} frames that went to a mock player.
+     * Drains the {@code atlantis:main} frames that went to a mock player, and gives those that are not {@code SYNC}
+     * frames. A client with the early fixture addon gets the synced values of the addon when its channel becomes
+     * usable.
      *
      * @param player the mock player
      * @return the data of the frames
@@ -258,6 +260,7 @@ public final class MessagesGameTest {
         return GameTestConnections.sent(player).stream()
                 .filter(packet -> packet instanceof ClientboundCustomPayloadPacket custom && custom.payload() instanceof AtlantisFrame)
                 .map(packet -> ((AtlantisFrame) ((ClientboundCustomPayloadPacket) packet).payload()).data())
+                .filter(data -> data.length == 0 || data[0] != FrameKind.SYNC.id())
                 .toList();
     }
 }

@@ -7,6 +7,7 @@ import de.waterdu.atlantis.level.runtime.RuntimeDimensionTypes;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.network.Synced;
 import de.waterdu.atlantis.trident.AddonOwnership;
+import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.trident.TridentLogger;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import io.netty.buffer.Unpooled;
@@ -23,13 +24,17 @@ import org.jspecify.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
@@ -51,13 +56,14 @@ import java.util.function.Supplier;
  * A set marks the value, for a per-player value with the player, as changed. {@link #tick(MinecraftServer)} runs at the
  * end of each server tick and sends the changes of the tick to each player whose client has the channel and the addon
  * of the value, at most one {@code SYNC} message for each player, split only above the clientbound message cap. Each
- * connection keeps the encoded bytes of the last value that it sent for each value (a {@link Session}), and a client
- * that got nothing has the default value. A value whose bytes are the bytes that the client has is not sent, so a value
- * that changed and changed back in one tick sends nothing.
+ * connection keeps the encoded bytes of the last value that it sent for each value (a {@link Session}). A value whose
+ * bytes are the bytes that the connection sent last is not sent, so a value that changed and changed back in one tick
+ * sends nothing.
  * <p>
  * A new connection, and a connection after each {@code LOG_IN}, which a reconfiguration fires again, gets the full
  * state: on the first tick where the loader says that its client can get frames, every value of each addon that is on
- * for it that differs from what the client has. This tick is the login tick for a client that has the channel at the
+ * for it that the connection never sent, also a value that is the default value, and every value that differs from
+ * what the connection sent last. This tick is the login tick for a client that has the channel at the
  * login. A NeoForge client on a Fabric server registers the channel only in the game, so it gets the full state on the
  * first tick after its register comes. Values that the server set before then are not lost, because the full state
  * reads the values that the server holds then.
@@ -71,10 +77,12 @@ import java.util.function.Supplier;
  * <h2>Clients</h2>
  * A client keeps the values that it got as an attachment of its connection, so they go with the connection.
  * {@link #receiveOnClient} drops, at the debug level, a value that the client does not know or whose addon is off for
- * the connection, and a value that it cannot decode, and applies the others. Then it runs the listeners of the value as
- * the addon that added them. A throwable of a listener, other than a {@link VirtualMachineError} that is not a
- * {@link StackOverflowError}, is a fault of its addon: it is logged with the {@link HandlerFaults} of the connection
- * and does not count against anyone.
+ * the connection, and a value that it cannot decode, and applies the others. A value that the schema of its addon has
+ * but that the addon did not declare yet is kept until the declaration, with one warning. A set or a listener on a
+ * handle that its loaded addon does not have, such as a handle of the code before a reload, does nothing and logs one
+ * warning for the handle. Then it runs the listeners of the value as the addon that added them. A throwable of a
+ * listener, other than a {@link VirtualMachineError} that is not a {@link StackOverflowError}, is a fault of its addon:
+ * it is logged with the {@link HandlerFaults} of the connection and does not count against anyone.
  *
  * <h2>Teardown</h2>
  * {@link #removeAddon(String)} removes the values of an addon with their server state and their listeners, the
@@ -95,6 +103,8 @@ public final class SyncedValues {
     private static final Map<String, Value> VALUES = new LinkedHashMap<>();
     private static final Set<Value> GLOBAL_CHANGES = new LinkedHashSet<>();
     private static final Map<UUID, PlayerValues> PLAYERS = new HashMap<>();
+    private static final Set<String> WARNED = new HashSet<>();
+    private static final Set<Synced<?>> STALE = Collections.newSetFromMap(new WeakHashMap<>());
 
     private static volatile @Nullable Supplier<@Nullable ConnectionFrames> clientConnection;
 
@@ -127,6 +137,11 @@ public final class SyncedValues {
                     + "or the ID " + synced.id() + " is longer than " + SyncedScan.MAX_ID_LENGTH + " characters.");
         }
 
+        if (synced.type().isArray()) {
+            throw new IllegalArgumentException("The synced value " + synced.id() + " has the array type " + synced.type().getTypeName()
+                    + ": arrays are not supported: use a List in a record.");
+        }
+
         var codec = SyncedValues.anyCodec(RecordCodec.ofValue(synced.type()));
         if (!synced.boxedType().isInstance(synced.defaultValue())) {
             throw new IllegalArgumentException("The default value of the synced value " + synced.id() + " is not a " + synced.type().getName() + ".");
@@ -142,6 +157,8 @@ public final class SyncedValues {
             VALUES.put(synced.id(), value);
             GLOBAL_CHANGES.add(value);
         }
+
+        SyncedValues.applyKept(synced);
     }
 
     /**
@@ -151,14 +168,9 @@ public final class SyncedValues {
      * @param player the player
      * @param object the new value
      * @param <T> the type of the value
-     * @throws IllegalStateException if the value is global
      * @throws IllegalArgumentException if the new value is not of the type of the value
      */
-    public static <T> void set(Synced<T> synced, ServerPlayer player, T object) {
-        if (!synced.isPerPlayer()) {
-            throw new IllegalStateException("The synced value " + synced.id() + " is global: set it with set(value).");
-        }
-
+    public static <T> void set(Synced.PerPlayer<T> synced, ServerPlayer player, T object) {
         SyncedValues.requireInstance(synced, object);
         if (player.hasDisconnected()) {
             return;
@@ -168,6 +180,7 @@ public final class SyncedValues {
         synchronized (LOCK) {
             var value = SyncedValues.live(synced);
             if (value == null) {
+                SyncedValues.warnStale(synced, "set");
                 return;
             }
 
@@ -187,18 +200,14 @@ public final class SyncedValues {
      * @param synced the value
      * @param object the new value
      * @param <T> the type of the value
-     * @throws IllegalStateException if the value is per player
      * @throws IllegalArgumentException if the new value is not of the type of the value
      */
-    public static <T> void set(Synced<T> synced, T object) {
-        if (synced.isPerPlayer()) {
-            throw new IllegalStateException("The synced value " + synced.id() + " is per player: set it with set(player, value).");
-        }
-
+    public static <T> void set(Synced.Global<T> synced, T object) {
         SyncedValues.requireInstance(synced, object);
         synchronized (LOCK) {
             var value = SyncedValues.live(synced);
             if (value == null) {
+                SyncedValues.warnStale(synced, "set");
                 return;
             }
 
@@ -260,17 +269,20 @@ public final class SyncedValues {
      *
      * @param synced the value
      * @param listener gets each new value
+     * @return the handle that removes the listener
      */
-    public static void onChange(Synced<?> synced, Consumer<Object> listener) {
+    public static Synced.Listener onChange(Synced<?> synced, Consumer<Object> listener) {
         var owner = AddonOwnership.callerAddon();
         synchronized (LOCK) {
             var value = SyncedValues.live(synced);
             if (value == null) {
-                AtlantisLogger.debug("Did not add a listener to the {}, whose addon was torn down", synced);
-                return;
+                SyncedValues.warnStale(synced, "onChange");
+                return () -> {};
             }
 
-            value.listeners.add(new Listener(owner, listener));
+            var added = new Listener(value, owner, listener);
+            value.listeners.add(added);
+            return added;
         }
     }
 
@@ -281,6 +293,12 @@ public final class SyncedValues {
      * @param server the server that ticks
      */
     public static void tick(MinecraftServer server) {
+        synchronized (LOCK) {
+            if (VALUES.isEmpty()) {
+                return;
+            }
+        }
+
         var players = server.getPlayerList().getPlayers();
         var viewers = new ArrayList<PlayerViewer>(players.size());
         for (var player : players) {
@@ -453,6 +471,7 @@ public final class SyncedValues {
         var values = SyncedValues.clientValues();
         if (values != null) {
             values.values.keySet().removeIf(id -> SyncedValues.namespace(id).equals(addonId));
+            values.kept.keySet().removeIf(id -> SyncedValues.namespace(id).equals(addonId));
         }
 
         return removed;
@@ -500,6 +519,8 @@ public final class SyncedValues {
             VALUES.clear();
             GLOBAL_CHANGES.clear();
             PLAYERS.clear();
+            WARNED.clear();
+            STALE.clear();
         }
 
         clientConnection = null;
@@ -510,7 +531,7 @@ public final class SyncedValues {
      *
      * @param viewer the player and its client
      * @param global the global values that changed since the last flush
-     * @param encodings the encoded global and default values of this flush
+     * @param encodings the encoded global values of this flush
      */
     private static void flush(Viewer viewer, List<Value> global, Encodings encodings) {
         var frames = viewer.frames();
@@ -549,13 +570,15 @@ public final class SyncedValues {
     }
 
     /**
-     * Encodes the changes that differ from what a client has, and sends them in as few {@code SYNC} messages as the
-     * message cap allows. After a send that fails, the connection gets the full state again later.
+     * Encodes the changes that differ from what a client has, and sends them. A value that the connection never sent
+     * goes, also when it is the default value: the client can hold an old value of an earlier connection in a listener,
+     * or have another default. The changes go in as few {@code SYNC} messages as the message cap allows. After a send
+     * that fails, the connection gets the full state again later.
      *
      * @param viewer the player and its client
      * @param session the send state of the connection
      * @param changes the values to send, by value
-     * @param encodings the encoded global and default values of this flush
+     * @param encodings the encoded global values of this flush
      */
     private static void send(Viewer viewer, Session session, Map<Value, Object> changes, Encodings encodings) {
         var access = viewer.registryAccess();
@@ -572,11 +595,7 @@ public final class SyncedValues {
             }
 
             var known = session.sent.get(value.id());
-            if (known == null) {
-                known = encodings.defaultOf(value, access);
-            }
-
-            if (!Arrays.equals(bytes, known)) {
+            if (known == null || !Arrays.equals(bytes, known)) {
                 entries.add(new Entry(value.id(), bytes));
             }
         }
@@ -682,7 +701,7 @@ public final class SyncedValues {
         }
 
         if (value == null || !enabled.test(value.addonId())) {
-            AtlantisLogger.debug("Dropped the synced value {} from the server: this client does not have it, or its addon is off for the connection", id);
+            SyncedValues.drop(values, id, bytes, access, enabled);
             return;
         }
 
@@ -699,6 +718,7 @@ public final class SyncedValues {
         }
 
         values.values.put(id, object);
+        values.kept.remove(id);
         for (var listener : value.listeners) {
             SyncedValues.run(connection, value, listener, object);
         }
@@ -724,6 +744,79 @@ public final class SyncedValues {
             Frames.rethrowIfFatal(e);
             MessageRegistry.handlerFailed(connection, owner == null ? value.addonId() : owner, "A listener of the synced value " + value.id() + " failed", e);
         }
+    }
+
+    /**
+     * Drops a value that this client did not declare, or whose addon is off for the connection. A value that the schema
+     * of the addon has, but that the addon did not declare yet, is kept until the addon declares it, with one warning:
+     * the addon declares it too late, such as outside its setup method.
+     *
+     * @param values the values that the client got on the connection
+     * @param id the ID of the value
+     * @param bytes the encoded value
+     * @param access the registries of the connection
+     * @param enabled tells if the messages and synced values of an addon are on for the connection
+     */
+    private static void drop(ClientValues values, String id, byte[] bytes, RegistryAccess access, Predicate<String> enabled) {
+        var addonId = SyncedValues.namespace(id);
+        var scanned = enabled.test(addonId) ? AddonSchemas.syncedValues(addonId) : null;
+        if (scanned == null || !scanned.containsKey(id.substring(addonId.length() + 1))) {
+            AtlantisLogger.debug("Dropped the synced value {} from the server: this client does not have it, or its addon is off for the connection", id);
+            return;
+        }
+
+        values.kept.put(id, new Kept(bytes, access));
+        synchronized (LOCK) {
+            if (WARNED.add(id)) {
+                TridentLogger.warn("The server sent the synced value {} before addon {} declared it. It is kept until the declaration. Declare synced values in "
+                        + "the setup method, in a field that is not final", id, addonId);
+            }
+        }
+    }
+
+    /**
+     * Applies the value that this client kept for a value that was not declared yet when it came, as {@link #drop}
+     * says. Its listeners do not run, because the declaration just made the value.
+     *
+     * @param synced the value that was declared
+     */
+    private static void applyKept(Synced<?> synced) {
+        var values = SyncedValues.clientValues();
+        var kept = values == null ? null : values.kept.remove(synced.id());
+        if (kept == null) {
+            return;
+        }
+
+        Value value;
+        synchronized (LOCK) {
+            value = VALUES.get(synced.id());
+        }
+
+        var buffer = new RegistryFriendlyByteBuf(Unpooled.wrappedBuffer(kept.bytes()), kept.access());
+        try {
+            var object = Objects.requireNonNull(value).codec.decode(buffer, PacketFlow.CLIENTBOUND);
+            if (!buffer.isReadable()) {
+                values.values.put(synced.id(), object);
+            }
+        } catch (DecoderException e) {
+            AtlantisLogger.debug("Dropped the kept synced value {}: {}", synced.id(), e.getMessage());
+        }
+    }
+
+    /**
+     * Logs once for each handle that a handle of a loaded addon is not declared, such as a handle of the code before a
+     * reload, or a value that was declared outside the setup method. Call it while holding {@link #LOCK}.
+     *
+     * @param synced the handle
+     * @param action what the handle was used for
+     */
+    private static void warnStale(Synced<?> synced, String action) {
+        if (Trident.container(synced.addonId()) == null || !STALE.add(synced)) {
+            return;
+        }
+
+        TridentLogger.warn("Did nothing for {} of the {}: addon {} does not have this declaration, such as a handle of the code before a reload. "
+                + "Declare synced values in the setup method, in a field that is not final", action, synced, synced.addonId());
     }
 
     /**
@@ -781,10 +874,8 @@ public final class SyncedValues {
             return;
         }
 
-        var kind = synced.isPerPlayer() ? "perPlayer" : "global";
-        throw new IllegalArgumentException("The " + synced + " of type " + type + " is not in the schema of addon " + synced.addonId()
-                + ". Declare it in the code of the addon with a constant name and a class literal, such as Synced." + kind + "(\"" + synced.addonId()
-                + "\", \"" + synced.name() + "\", " + synced.type().getSimpleName() + ".class, ...).");
+        throw new IllegalArgumentException("The " + synced + " of type " + type + " is not in the schema of addon " + synced.addonId() + ". "
+                + SyncedScan.RULE + ".");
     }
 
     /**
@@ -1036,12 +1127,57 @@ public final class SyncedValues {
     }
 
     /**
-     * A client listener of a value.
-     *
-     * @param owner the addon that added it, or {@code null} if no addon did
-     * @param consumer gets each new value
+     * A client listener of a value, and its handle. Two listeners are never equal, so a handle removes only its own.
      */
-    private record Listener(@Nullable String owner, Consumer<Object> consumer) {
+    private static final class Listener implements Synced.Listener {
+
+        private final Value value;
+        private final @Nullable String owner;
+        private final Consumer<Object> consumer;
+
+        /**
+         * Creates a listener.
+         *
+         * @param value the value that it listens to
+         * @param owner the addon that added it, or {@code null} if no addon did
+         * @param consumer gets each new value
+         */
+        Listener(Value value, @Nullable String owner, Consumer<Object> consumer) {
+            this.value = value;
+            this.owner = owner;
+            this.consumer = consumer;
+        }
+
+        /**
+         * @return the addon that added the listener, or {@code null} if no addon did
+         */
+        @Nullable String owner() {
+            return this.owner;
+        }
+
+        /**
+         * @return the consumer of the new values
+         */
+        Consumer<Object> consumer() {
+            return this.consumer;
+        }
+
+        /**
+         * Removes the listener from its value.
+         */
+        @Override
+        public void remove() {
+            this.value.listeners.remove(this);
+        }
+    }
+
+    /**
+     * A value that came before the client declared it.
+     *
+     * @param bytes the encoded value
+     * @param access the registries of the connection
+     */
+    private record Kept(byte[] bytes, RegistryAccess access) {
     }
 
     /**
@@ -1074,12 +1210,11 @@ public final class SyncedValues {
     }
 
     /**
-     * The encoded global and default values of one flush, so that each is encoded once for all viewers.
+     * The encoded global values of one flush, so that each is encoded once for all viewers.
      */
     private static final class Encodings {
 
         private final Map<Value, byte @Nullable []> global = new HashMap<>();
-        private final Map<Value, byte @Nullable []> defaults = new HashMap<>();
 
         /**
          * @param value the declaration
@@ -1094,17 +1229,6 @@ public final class SyncedValues {
             return this.global.get(value);
         }
 
-        /**
-         * @param value the declaration
-         * @param access the registries of the connection
-         * @return the encoded default value, or {@code null} if it cannot be encoded
-         */
-        byte @Nullable [] defaultOf(Value value, RegistryAccess access) {
-            if (!this.defaults.containsKey(value)) {
-                this.defaults.put(value, SyncedValues.encode(value, value.synced.defaultValue(), access));
-            }
-            return this.defaults.get(value);
-        }
     }
 
     /**
@@ -1146,5 +1270,6 @@ public final class SyncedValues {
     static final class ClientValues {
 
         private final Map<String, Object> values = new ConcurrentHashMap<>();
+        private final Map<String, Kept> kept = new ConcurrentHashMap<>();
     }
 }
