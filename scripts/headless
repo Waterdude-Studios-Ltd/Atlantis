@@ -1,0 +1,141 @@
+#!/bin/sh
+# Run ./gradlew with the given arguments in the headless container, on a copy of the working tree in a named volume,
+# and copy build/join-checks/ back to the host. Exit with the exit code of Gradle. The container runs as linux/amd64
+# (emulated on Apple silicon), because only amd64 has the LWJGL natives of every client; set HEADLESS_PLATFORM to
+# linux/arm64 for a faster run of Fabric and server-only work.
+set -u
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+min_gib=${HEADLESS_MIN_MEMORY_GIB:-8}
+platform=${HEADLESS_PLATFORM:-linux/amd64}
+src_volume=atlantis-headless-src
+gradle_volume=atlantis-headless-gradle
+name=atlantis-headless-$$
+current=
+interrupted=0
+
+on_signal() {
+    interrupted=1
+    if [ -n "$current" ]; then
+        docker kill "$current" >/dev/null 2>&1 || true
+    fi
+}
+
+run_container() {
+    current=$1
+    shift
+    docker run --rm --init --name "$current" --label atlantis-headless "$@" &
+    pid=$!
+    status=0
+    wait "$pid" || status=$?
+    while kill -0 "$pid" 2>/dev/null; do
+        status=0
+        wait "$pid" || status=$?
+    done
+
+    if [ "$interrupted" -eq 1 ]; then
+        docker rm -f "$current" >/dev/null 2>&1 || true
+        status=130
+    fi
+
+    current=
+    return "$status"
+}
+
+copy_join_checks() {
+    copy=$name-copy
+    docker create --name "$copy" -v "$src_volume:/src" "$image" true >/dev/null || return 0
+    mkdir -p "$root/build"
+    staging=$(mktemp -d "$root/build/.join-checks.XXXXXX")
+    if docker cp "$copy:/src/build/join-checks" "$staging/" >/dev/null 2>&1; then
+        rm -rf "$root/build/join-checks"
+        mv "$staging/join-checks" "$root/build/join-checks"
+        echo "headless: copied build/join-checks/ to the host"
+    fi
+
+    rm -rf "$staging"
+    docker rm -f "$copy" >/dev/null 2>&1 || true
+}
+
+trap on_signal INT TERM HUP
+
+case $platform in
+    linux/amd64 | linux/arm64) ;;
+    *)
+        echo "headless: HEADLESS_PLATFORM must be linux/amd64 or linux/arm64, not '$platform'" >&2
+        exit 1
+        ;;
+esac
+
+case $min_gib in
+    '' | *[!0-9]*)
+        echo "headless: HEADLESS_MIN_MEMORY_GIB must be a whole number of GiB, not '$min_gib'" >&2
+        exit 1
+        ;;
+esac
+
+if ! docker info >/dev/null 2>&1; then
+    echo "headless: Docker does not respond. Start Colima (colima start) or Docker Desktop, then try again." >&2
+    exit 1
+fi
+
+mem_bytes=$(docker info --format '{{.MemTotal}}')
+mem_gib=$(((mem_bytes + 536870912) / 1073741824))
+if [ "$mem_gib" -lt "$min_gib" ]; then
+    echo "headless: the Docker host has $mem_gib GiB of memory, but at least $min_gib GiB is necessary." >&2
+    echo "headless: to give Colima more memory, run:" >&2
+    echo "    colima stop && colima start --memory $min_gib --cpu 4" >&2
+    echo "headless: for Docker Desktop, set Settings > Resources > Memory to $min_gib GB or more, then Apply & restart." >&2
+    exit 1
+fi
+
+if command -v sha256sum >/dev/null 2>&1; then
+    hash=$(cat "$root/docker/headless/Dockerfile" "$root/docker/headless/entrypoint.sh" | sha256sum | cut -c1-12)
+else
+    hash=$(cat "$root/docker/headless/Dockerfile" "$root/docker/headless/entrypoint.sh" | shasum -a 256 | cut -c1-12)
+fi
+image=atlantis-headless:$hash
+
+export DOCKER_DEFAULT_PLATFORM="$platform"
+
+if [ "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image" 2>/dev/null)" != "$platform" ]; then
+    echo "headless: building $image for $platform"
+    docker build -t "$image" "$root/docker/headless" || exit 1
+fi
+
+echo "headless: copying the working tree to the volume $src_volume"
+run_container "$name-sync" \
+    --mount "type=bind,source=$root,target=/host,readonly" \
+    -v "$src_volume:/src" \
+    --entrypoint rsync \
+    "$image" \
+    -a --delete \
+    --exclude=build/ \
+    --exclude=.gradle/ \
+    --exclude='*/versions/*/*run/' \
+    --exclude=.claude/ \
+    --exclude=.superpowers/ \
+    --exclude=.git/ \
+    /host/ /src/
+sync_status=$?
+if [ "$sync_status" -ne 0 ]; then
+    echo "headless: the copy failed with exit code $sync_status" >&2
+    exit "$sync_status"
+fi
+
+run_container "$name" \
+    --ulimit core=0 \
+    -v "$src_volume:/src" \
+    -v "$gradle_volume:/gradle" \
+    "$image" \
+    ./gradlew "$@"
+gradle_status=$?
+
+copy_join_checks
+
+if [ "$interrupted" -eq 1 ]; then
+    echo "headless: stopped" >&2
+    exit 130
+fi
+
+exit "$gradle_status"
