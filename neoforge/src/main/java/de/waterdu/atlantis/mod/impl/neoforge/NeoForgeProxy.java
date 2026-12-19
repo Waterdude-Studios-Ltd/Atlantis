@@ -185,14 +185,16 @@ public class NeoForgeProxy extends NeoForgeTridentHost implements ModLoaderDeleg
     }
 
     /**
-     * Checks if the client of a connection has the {@code atlantis:main} channel in the phase of the listener.
+     * Checks if the client of a connection has the {@code atlantis:main} channel in the phase of the listener. A
+     * connection without a Netty channel, such as the connection of a NeoForge {@code FakePlayer}, has no client:
+     * {@code hasChannel} would read the attributes of the missing channel and throw.
      *
      * @param listener the server listener of the connection
-     * @return {@code true} if NeoForge can send the channel to the client
+     * @return {@code true} if the connection is connected and NeoForge can send the channel to the client
      */
     @Override
     public boolean canReceiveFrames(ServerCommonPacketListenerImpl listener) {
-        return listener.hasChannel(AtlantisFrame.TYPE);
+        return listener.getConnection().isConnected() && listener.hasChannel(AtlantisFrame.TYPE);
     }
 
     /**

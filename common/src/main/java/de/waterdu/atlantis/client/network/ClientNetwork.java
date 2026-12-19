@@ -9,6 +9,7 @@ import de.waterdu.atlantis.network.internal.BadFrameException;
 import de.waterdu.atlantis.network.internal.ConnectionFrames;
 import de.waterdu.atlantis.network.internal.FrameConnection;
 import de.waterdu.atlantis.network.internal.FrameKind;
+import de.waterdu.atlantis.network.internal.FrameRate;
 import de.waterdu.atlantis.network.internal.FrameReader;
 import de.waterdu.atlantis.network.internal.FrameWriter;
 import de.waterdu.atlantis.network.internal.Frames;
@@ -106,7 +107,8 @@ public final class ClientNetwork {
      * @param listener the client listener of the connection
      * @param frames the data of the frames, in the order to send them
      * @return {@code true} if the frames were sent, {@code false} if the server does not have the channel, removed it
-     *     during the send, or the connection closed
+     *     during the send, the connection closed, or the frames would go above the rate of {@link FrameRate}, which
+     *     the server checks too
      */
     public static boolean send(PacketListener listener, List<byte[]> frames) {
         var channel = ClientNetwork.channel;
@@ -115,7 +117,7 @@ public final class ClientNetwork {
         }
 
         var state = ClientNetwork.frames(listener);
-        if (state == null) {
+        if (state == null || !state.sendRate().tryAcquire(frames.size(), System.nanoTime())) {
             return false;
         }
 
@@ -295,10 +297,20 @@ public final class ClientNetwork {
 
         /**
          * @param tineId the ID of the Tine
-         * @return {@code true} if the hello request of the server turned the messages of the Tine on
+         * @return {@code true} if the hello request of the server turned the messages of the Tine on, and the Tine is
+         *     still loaded on this client
          */
         @Override
         public boolean isEnabled(String tineId) {
+            return ClientNetwork.enabledTines(this.listener).contains(tineId) && TineSchemas.current().containsKey(tineId);
+        }
+
+        /**
+         * @param tineId the ID of the Tine
+         * @return {@code true} if the hello request of the server turned the messages of the Tine on
+         */
+        @Override
+        public boolean wasEnabled(String tineId) {
             return ClientNetwork.enabledTines(this.listener).contains(tineId);
         }
 
@@ -341,6 +353,15 @@ public final class ClientNetwork {
         @Override
         public @Nullable ConnectionFrames frames() {
             return ClientNetwork.frames(this.listener);
+        }
+
+        /**
+         * @return a table that keeps the connection and the client main thread, not the listener
+         */
+        @Override
+        public Requests newRequests() {
+            var connection = this.listener.getConnection();
+            return new Requests(connection::isConnected, Minecraft.getInstance());
         }
     }
 

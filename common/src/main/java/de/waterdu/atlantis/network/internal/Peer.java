@@ -26,6 +26,16 @@ public interface Peer {
     boolean isEnabled(String tineId);
 
     /**
+     * Checks if the messages of a Tine were on for the peer when the connection logged in. The handshake tells a peer
+     * its Tines only once, so the peer can still send the messages of a Tine that this side unloaded since then. Such
+     * messages are dropped, and do not count as bad frames.
+     *
+     * @param tineId the ID of the Tine
+     * @return {@code true} if the messages of the Tine were on for the peer at the login
+     */
+    boolean wasEnabled(String tineId);
+
+    /**
      * @return the registries that the frames of the connection use
      */
     RegistryAccess registryAccess();
@@ -56,4 +66,12 @@ public interface Peer {
      * @return the frame state of the connection, or {@code null} after the connection handled its disconnection
      */
     @Nullable ConnectionFrames frames();
+
+    /**
+     * Makes the table of the requests of the connection. The table keeps only the connection and the executor of the
+     * handlers, never the listener, so that it does not keep the state of an old phase.
+     *
+     * @return a new table
+     */
+    Requests newRequests();
 }

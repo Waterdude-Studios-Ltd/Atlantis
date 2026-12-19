@@ -17,11 +17,11 @@ import java.util.function.Supplier;
  * connection handles its disconnection, in each phase. Thus no global state keeps a player after they leave.
  * <p>
  * It holds the {@link PartAssembler} of the direction that this side gets, the {@link BadFrames} of the peer, the
- * {@link FrameRate} that limits the frames of the peer, the {@link HandlerFaults} that limit the warn lines of failed
- * handlers, the lock
- * that keeps the frames of one message together on the wire, and the attachments of the tasks that use the channel,
- * such as the state of the handshake or the requests that wait for a reply. When the connection drops it, each
- * attachment that is {@link AutoCloseable} is closed.
+ * {@link FrameRate} that limits the frames of the peer and the one that limits the frames that this side sends, the
+ * {@link HandlerFaults} that limit the warn lines of failed handlers, the lock that keeps the frames of one message
+ * together on the wire, and the attachments of the tasks that use the channel, such as the state of the handshake or
+ * the requests that wait for a reply. When the connection drops it, each attachment that is {@link AutoCloseable} is
+ * closed.
  */
 public final class ConnectionFrames {
 
@@ -29,6 +29,7 @@ public final class ConnectionFrames {
     private final BadFrames badFrames = new BadFrames();
     private final HandlerFaults handlerFaults = new HandlerFaults();
     private final FrameRate frameRate = new FrameRate();
+    private final FrameRate sendRate = new FrameRate();
     private final Object sendLock = new Object();
     private final Object attachmentLock = new Object();
     private final Map<Class<?>, Object> attachments = new HashMap<>();
@@ -77,6 +78,13 @@ public final class ConnectionFrames {
      */
     public FrameRate frameRate() {
         return this.frameRate;
+    }
+
+    /**
+     * @return the limit of the rate of the frames that this side sends
+     */
+    public FrameRate sendRate() {
+        return this.sendRate;
     }
 
     /**

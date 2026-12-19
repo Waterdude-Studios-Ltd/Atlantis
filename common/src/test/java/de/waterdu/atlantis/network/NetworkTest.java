@@ -27,11 +27,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
+import java.io.IOException;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.ServiceConfigurationError;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -139,6 +142,7 @@ class NetworkTest {
     void messageOfADisabledTineIsDropped() {
         TineOwnership.runAs(POINTS, () -> Network.onServer(Ping.class, (player, ping) -> this.calls.add("ping")));
         this.server.enabled = Set.of(SKILLS);
+        this.server.wasEnabled = Set.of(SKILLS);
         var frames = MessageRegistry.write(FrameKind.MESSAGE, 0, MessageRegistry.type(Ping.class), new Ping(1, ""), access(), PacketFlow.SERVERBOUND);
 
         assertThatThrownBy(() -> this.receiveOnServer(FrameKind.MESSAGE, frames)).isInstanceOf(BadFrameException.class);
@@ -186,30 +190,110 @@ class NetworkTest {
     }
 
     /**
-     * Checks that an exception of a request handler fails the future of the client with the message of the exception,
-     * and that it does not count against the client, also when it is an {@link IndexOutOfBoundsException}.
+     * Checks that an exception of a request handler fails the future of the client with a message that names only the
+     * request, so that no detail of the server reaches the client, and that it does not count against the client, also
+     * when it is an {@link IndexOutOfBoundsException}. Only a {@link TineRequestException} gives its message, also when
+     * the stage of the handler fails with it.
      */
     @Test
     void handlerExceptionFailsTheRequest() {
+        var later = new CompletableFuture<Integer>();
         TineOwnership.runAs(POINTS, () -> {
             Network.onRequest(Score.class, (player, score) -> {
-                throw new IllegalStateException("no score for " + score.name());
+                throw new IllegalStateException("jdbc:mysql://db.internal/points?password=secret");
             });
             Network.onRequest(Ask.class, (player, ask) -> {
-                throw new IndexOutOfBoundsException("Tine bug");
+                throw new TineRequestException("You have no points yet.");
             });
+            Network.onRequest(Slow.class, (player, slow) -> later);
         });
 
         var score = Network.request(new Score("Water"));
         var ask = Network.request(new Ask("ok?"));
+        var slow = Network.request(new Slow());
+        later.completeExceptionally(new TineRequestException("Try again later."));
 
         assertThatThrownBy(score::get).isInstanceOf(ExecutionException.class)
                 .cause()
                 .isInstanceOf(TineRequestException.class)
-                .hasMessage("The handler of points:score failed: no score for Water");
-        assertThatThrownBy(ask::get).cause().isInstanceOf(TineRequestException.class).hasMessageContaining("Tine bug");
+                .hasMessage("The handler of points:score failed");
+        assertThatThrownBy(ask::get).cause().isInstanceOf(TineRequestException.class).hasMessage("You have no points yet.");
+        assertThatThrownBy(slow::get).cause().isInstanceOf(TineRequestException.class).hasMessage("Try again later.");
         assertThat(this.server.connection.badFrames().count()).isZero();
         assertThat(this.server.connection.handlerFaults().logged()).isEqualTo(1);
+    }
+
+    /**
+     * Checks that a checked exception that a handler throws without declaring it, as Kotlin code can, and an error
+     * other than a {@link VirtualMachineError}, are faults of the handler: the dispatch does not throw, the request
+     * fails at once, and nothing counts against the client.
+     */
+    @Test
+    void checkedExceptionOfAHandlerIsAFault() {
+        TineOwnership.runAs(POINTS, () -> {
+            Network.onServer(Ping.class, (player, ping) -> NetworkTest.sneakyThrow(new IOException("disk")));
+            Network.onRequest(Score.class, (player, score) -> {
+                NetworkTest.sneakyThrow(new SQLException("db"));
+                return 1;
+            });
+            Network.onRequest(Ask.class, (player, ask) -> {
+                throw new ServiceConfigurationError("no service");
+            });
+        });
+
+        Network.toServer(new Ping(1, ""));
+        var score = Network.request(new Score("Water"));
+        var ask = Network.request(new Ask("ok?"));
+
+        assertThatThrownBy(score::get).cause().isInstanceOf(TineRequestException.class).hasMessage("The handler of points:score failed");
+        assertThatThrownBy(ask::get).cause().isInstanceOf(TineRequestException.class).hasMessage("The handler of points:ask failed");
+        assertThat(this.server.connection.badFrames().count()).isZero();
+    }
+
+    /**
+     * Checks that after an unload of a Tine whose messages were on when the client logged in, the messages of the
+     * client for it are dropped without counting, and its requests fail at once with a reply.
+     */
+    @Test
+    void unloadKeepsAnHonestClient() {
+        TineOwnership.runAs(POINTS, () -> {
+            Network.onServer(Ping.class, (player, ping) -> this.calls.add("ping"));
+            Network.onRequest(Score.class, (player, score) -> 1);
+        });
+        var sent = new ArrayList<FrameReader.Frame>();
+        var forward = this.client.onSend;
+        this.client.onSend = sent::add;
+        Network.toServer(new Ping(1, ""));
+        var reply = Network.request(new Score("Water"));
+        this.client.onSend = forward;
+
+        this.server.enabled = Set.of(SKILLS);
+        sent.forEach(forward);
+
+        assertThatThrownBy(reply::get).cause().isInstanceOf(TineRequestException.class).hasMessage("Tine points is not loaded");
+        assertThat(this.calls).isEmpty();
+        assertThat(this.server.connection.badFrames().count()).isZero();
+    }
+
+    /**
+     * Checks that a client gets a failed reply at once for a request past {@link MessageRegistry#MAX_WAITING} requests
+     * that a handler answers later.
+     */
+    @Test
+    void waitingRequestsHaveACap() {
+        var later = new CompletableFuture<Integer>();
+        TineOwnership.runAs(POINTS, () -> Network.onRequest(Slow.class, (player, slow) -> later));
+        var replies = new ArrayList<CompletableFuture<Integer>>();
+        for (var i = 0; i <= MessageRegistry.MAX_WAITING; i++) {
+            replies.add(Network.request(new Slow()));
+        }
+
+        assertThat(replies.subList(0, MessageRegistry.MAX_WAITING)).allMatch(reply -> !reply.isDone());
+        assertThatThrownBy(replies.getLast()::get).cause().isInstanceOf(TineRequestException.class).hasMessageContaining("too many requests");
+
+        later.complete(5);
+
+        assertThat(replies.getFirst()).isCompletedWithValue(5);
     }
 
     /**
@@ -349,6 +433,18 @@ class NetworkTest {
     }
 
     /**
+     * Throws a throwable without declaring it, as Kotlin code and some libraries do with checked exceptions.
+     *
+     * @param error the throwable
+     * @param <E> the type that the compiler sees
+     * @throws E always
+     */
+    @SuppressWarnings("unchecked")
+    private static <E extends Throwable> void sneakyThrow(Throwable error) throws E {
+        throw (E) error;
+    }
+
+    /**
      * Feeds frames to the server side.
      *
      * @param kind the kind that the frames must have
@@ -467,6 +563,7 @@ class NetworkTest {
         private final String name;
         private ConnectionFrames connection;
         private Set<String> enabled = Set.of(POINTS, SKILLS);
+        private Set<String> wasEnabled = Set.of(POINTS, SKILLS);
         private Consumer<FrameReader.Frame> onSend = frame -> {};
 
         /**
@@ -495,6 +592,15 @@ class NetworkTest {
         @Override
         public boolean isEnabled(String tineId) {
             return this.enabled.contains(tineId);
+        }
+
+        /**
+         * @param tineId the ID of a Tine
+         * @return {@code true} if the Tine is in the set of the Tines that were on at the login
+         */
+        @Override
+        public boolean wasEnabled(String tineId) {
+            return this.wasEnabled.contains(tineId);
         }
 
         /**
@@ -546,6 +652,15 @@ class NetworkTest {
         @Override
         public @Nullable ConnectionFrames frames() {
             return this.connection;
+        }
+
+        /**
+         * @return a table whose tasks run at once
+         */
+        @Override
+        public Requests newRequests() {
+            var state = this.connection;
+            return new Requests(() -> !state.closed(), Runnable::run);
         }
     }
 }

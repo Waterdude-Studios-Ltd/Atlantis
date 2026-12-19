@@ -34,7 +34,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -56,16 +56,20 @@ import java.util.function.Supplier;
  * </ul>
  *
  * <h2>Checks</h2>
- * A message or request is a bad frame of the peer when its ID is of a Tine whose messages are off for the peer, when
- * the Tine has no message with the ID, when its body cannot be read, or when a message comes as a request or a
- * request as a message. A message whose Tine has no handler for it, such as while the Tine reloads, is dropped
- * without counting. A request without a handler gets a failed reply.
+ * A message or request is a bad frame of the peer when its ID is of a Tine whose messages were never on for the
+ * connection, when the Tine has no message with the ID, when its body cannot be read, or when a message comes as a
+ * request or a request as a message. A message of a Tine whose messages were on at the login but are off now, such as
+ * after an unload of the Tine, is dropped without counting, and such a request gets a failed reply at once. A message
+ * whose Tine has no handler for it, such as while the Tine reloads, is dropped without counting, and such a request
+ * gets a failed reply.
  *
  * <h2>Threads and owners</h2>
  * {@link Frames} runs the dispatch on the server thread or the client main thread. Each handler runs there as its
- * Tine, with {@link TineOwnership#runAs(String, Runnable)}. An exception of a handler is the fault of its Tine, never
- * of the peer: it is logged through {@link TridentLogger#logFor} with the {@link HandlerFaults} of the connection, and
- * a failed request handler sends its message, without the stack trace, in a failed reply.
+ * Tine, with {@link TineOwnership#runAs(String, Runnable)}. A throwable of a handler, other than a
+ * {@link VirtualMachineError} that is not a {@link StackOverflowError}, is the fault of its Tine, never of the peer: it
+ * is logged through {@link TridentLogger#logFor} with the {@link HandlerFaults} of the connection. A failed request
+ * handler sends a failed reply that names only the request, so that no detail of the server reaches the client. Only
+ * the message of a {@link TineRequestException} goes to the client, as the reason that the Tine gives.
  *
  * <h2>Teardown</h2>
  * {@link #removeTine(String)} removes the handlers of a Tine, fails the requests of the Tine that wait for a reply on
@@ -92,6 +96,14 @@ public final class MessageRegistry {
      * The status byte of a reply that holds the message of a failure.
      */
     public static final byte REPLY_FAILED = 1;
+
+    /**
+     * The most requests of one connection that server handlers answer later at one time. A request past it gets a
+     * failed reply at once.
+     */
+    public static final int MAX_WAITING = 64;
+
+    private static final int EXPIRE_INTERVAL_TICKS = 20;
 
     private static final Map<String, ServerHandler> SERVER = new ConcurrentHashMap<>();
     private static final Map<String, ClientHandler> CLIENT = new ConcurrentHashMap<>();
@@ -249,15 +261,11 @@ public final class MessageRegistry {
     public static boolean toClient(ServerPlayer player, Object message) {
         var type = MessageRegistry.messageType(message);
         var listener = player.connection;
-        if (listener == null || !Frames.canSend(listener)) {
+        if (listener == null || !Handshake.info(player.getUUID()).hasTine(type.tineId()) || !Frames.canSend(listener)) {
             return false;
         }
 
         var peer = new PlayerPeer(listener);
-        if (!peer.isEnabled(type.tineId())) {
-            return false;
-        }
-
         return peer.send(MessageRegistry.write(FrameKind.MESSAGE, 0, type, message, peer.registryAccess(), PacketFlow.CLIENTBOUND));
     }
 
@@ -338,7 +346,7 @@ public final class MessageRegistry {
             return future;
         }
 
-        var requests = frames.attachment(Requests.class, () -> new Requests(peer::isConnected, peer::execute));
+        var requests = frames.attachment(Requests.class, peer::newRequests);
         var number = requests.add(new Requests.Pending(type.tineId(), type.id(), type.reply(), future, System.nanoTime()));
         if (number == 0) {
             return future;
@@ -353,7 +361,7 @@ public final class MessageRegistry {
         }
 
         if (!peer.send(data)) {
-            requests.fail(number, "The request could not be sent: the server does not have the channel");
+            requests.fail(number, "The request could not be sent: the server does not have the channel, or this client sent more than " + FrameRate.FRAMES_PER_SECOND + " frames each second");
         }
 
         return future;
@@ -401,7 +409,16 @@ public final class MessageRegistry {
         }
 
         var id = frame.read(MessageRegistry::readId);
-        var tineId = MessageRegistry.requireKnown(id, frame.kind(), peer);
+        var tineId = MessageRegistry.namespace(id);
+        if (!MessageRegistry.isKnown(id, tineId, frame.kind(), peer)) {
+            AtlantisLogger.debug("Dropped the {} {} from {}: Tine {} is no longer loaded", frame.kind(), id, peer.name(), tineId);
+            if (request) {
+                MessageRegistry.sendFailure(peer, number, "Tine " + tineId + " is not loaded");
+            }
+
+            return;
+        }
+
         var handler = SERVER.get(id);
         if (handler == null) {
             AtlantisLogger.debug("Dropped the {} {} from {}: Tine {} has no server handler for it", frame.kind(), id, peer.name(), tineId);
@@ -423,7 +440,8 @@ public final class MessageRegistry {
         Object result;
         try {
             result = TineOwnership.runAs(tineId, () -> handler.function().apply(player, message));
-        } catch (RuntimeException | LinkageError | AssertionError | StackOverflowError e) {
+        } catch (Throwable e) {
+            Frames.rethrowIfFatal(e);
             MessageRegistry.handlerFailed(connection, tineId, "The server handler of " + id + " failed for " + peer.name(), e);
             if (request) {
                 MessageRegistry.sendFailure(peer, number, MessageRegistry.failureMessage(id, e));
@@ -464,7 +482,12 @@ public final class MessageRegistry {
         }
 
         var id = frame.read(MessageRegistry::readId);
-        var tineId = MessageRegistry.requireKnown(id, frame.kind(), peer);
+        var tineId = MessageRegistry.namespace(id);
+        if (!MessageRegistry.isKnown(id, tineId, frame.kind(), peer)) {
+            AtlantisLogger.debug("Dropped the message {} from the server: Tine {} is no longer loaded", id, tineId);
+            return;
+        }
+
         var handler = CLIENT.get(id);
         if (handler == null) {
             AtlantisLogger.debug("Dropped the message {} from the server: Tine {} has no client handler for it", id, tineId);
@@ -476,7 +499,8 @@ public final class MessageRegistry {
 
         try {
             TineOwnership.runAs(tineId, () -> handler.function().accept(message));
-        } catch (RuntimeException | LinkageError | AssertionError | StackOverflowError e) {
+        } catch (Throwable e) {
+            Frames.rethrowIfFatal(e);
             MessageRegistry.handlerFailed(connection, tineId, "The client handler of " + id + " failed", e);
         }
     }
@@ -526,6 +550,18 @@ public final class MessageRegistry {
      */
     public static void onServerStopped() {
         Waiting.closeAll();
+    }
+
+    /**
+     * Forgets, once a second, the requests that server handlers did not answer within {@link Requests#TIMEOUT}. Their
+     * clients failed them already. The server tick calls it.
+     *
+     * @param server the server that ticks
+     */
+    public static void tick(MinecraftServer server) {
+        if (server.getTickCount() % EXPIRE_INTERVAL_TICKS == 0) {
+            Waiting.expireAll(System.nanoTime());
+        }
     }
 
     /**
@@ -611,7 +647,9 @@ public final class MessageRegistry {
 
     /**
      * Sends the reply to a request when the stage of its handler completes, on the thread of the handlers. Until then
-     * the request waits in the {@link Waiting} of the connection, so that the teardown of its Tine can fail it.
+     * the request waits in the {@link Waiting} of the connection, so that the teardown of its Tine can fail it. A
+     * connection with {@link #MAX_WAITING} requests that wait gets a failed reply at once. The stage keeps only the
+     * {@link Answer}, which drops the connection when it is claimed or closed.
      *
      * @param peer the client
      * @param connection the frame state of the connection
@@ -620,27 +658,44 @@ public final class MessageRegistry {
      * @param stage the stage of the reply
      */
     private static void replyLater(Peer peer, ConnectionFrames connection, MessageType type, int number, CompletionStage<?> stage) {
-        var answer = new Answer(peer, type, number);
         var waiting = connection.attachment(Waiting.class, Waiting::new);
+        if (waiting.isFull()) {
+            MessageRegistry.sendFailure(peer, number, "The server has too many requests of this client that wait");
+            return;
+        }
+
+        var answer = new Answer(new Target(peer, connection, waiting, type, number), System.nanoTime());
         if (!waiting.add(answer)) {
             return;
         }
 
-        stage.whenComplete((value, error) -> peer.execute(() -> {
-            if (!answer.claim()) {
-                return;
-            }
+        stage.whenComplete((value, error) -> MessageRegistry.complete(answer, value, error));
+    }
 
-            waiting.remove(answer);
+    /**
+     * Sends the reply of a request whose stage completed, on the thread of the handlers, if the request still waits.
+     *
+     * @param answer the request
+     * @param value the value of the stage, if it did not fail
+     * @param error the error of the stage, or {@code null} if it did not fail
+     */
+    private static void complete(Answer answer, @Nullable Object value, @Nullable Throwable error) {
+        var target = answer.claim();
+        if (target == null) {
+            return;
+        }
+
+        target.waiting().remove(answer);
+        target.peer().execute(() -> {
             if (error == null) {
-                MessageRegistry.reply(peer, connection, type, number, value);
+                MessageRegistry.reply(target.peer(), target.connection(), target.type(), target.number(), value);
                 return;
             }
 
             var cause = error instanceof CompletionException && error.getCause() != null ? error.getCause() : error;
-            MessageRegistry.handlerFailed(connection, type.tineId(), "The server handler of " + type.id() + " failed for " + peer.name(), cause);
-            MessageRegistry.sendFailure(peer, number, MessageRegistry.failureMessage(type.id(), cause));
-        }));
+            MessageRegistry.handlerFailed(target.connection(), target.type().tineId(), "The server handler of " + target.type().id() + " failed for " + target.peer().name(), cause);
+            MessageRegistry.sendFailure(target.peer(), target.number(), MessageRegistry.failureMessage(target.type().id(), cause));
+        });
     }
 
     /**
@@ -666,7 +721,8 @@ public final class MessageRegistry {
                 buffer.writeByte(REPLY_OK);
                 reply.encode(buffer, value);
             }, peer.registryAccess(), PacketFlow.CLIENTBOUND);
-        } catch (RuntimeException e) {
+        } catch (Throwable e) {
+            Frames.rethrowIfFatal(e);
             MessageRegistry.handlerFailed(connection, type.tineId(), "The reply of " + type.id() + " to " + peer.name() + " cannot be sent", e);
             MessageRegistry.sendFailure(peer, number, "The server could not send the reply to " + type.id());
             return;
@@ -692,18 +748,25 @@ public final class MessageRegistry {
     }
 
     /**
+     * Gives the message of a failed reply. The message of a {@link TineRequestException} is the reason that the Tine
+     * shows the player, so it goes as it is. Any other error can hold details of the server, such as a database host,
+     * a file path or a token, so only the ID goes, and the error stays in the server log.
+     *
      * @param id the message ID of the request
      * @param error the error of the handler
-     * @return the message of a failed reply: the ID and the message of the error, without its stack trace
+     * @return the message of the failed reply
      */
     private static String failureMessage(String id, Throwable error) {
-        var detail = error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
-        return "The handler of " + id + " failed: " + detail;
+        if (error instanceof TineRequestException reason && reason.getMessage() != null) {
+            return reason.getMessage();
+        }
+        return "The handler of " + id + " failed";
     }
 
     /**
      * Logs a fault of the handler of a Tine at the warn level, through {@link TridentLogger#logFor}, if the
-     * {@link HandlerFaults} of the connection allow it.
+     * {@link HandlerFaults} of the connection allow it. A {@link TineRequestException} is the reason of the Tine, not a
+     * fault, so it is logged at the debug level.
      *
      * @param connection the frame state of the connection
      * @param tineId the ID of the Tine
@@ -711,6 +774,11 @@ public final class MessageRegistry {
      * @param error the error of the handler
      */
     private static void handlerFailed(ConnectionFrames connection, String tineId, String message, Throwable error) {
+        if (error instanceof TineRequestException) {
+            AtlantisLogger.debug("{}: {}", message, error.getMessage());
+            return;
+        }
+
         var skipped = connection.handlerFaults().record(System.nanoTime() / 1_000_000);
         if (skipped < 0) {
             return;
@@ -728,16 +796,21 @@ public final class MessageRegistry {
      * Checks the ID of a message that a peer sent.
      *
      * @param id the message ID
+     * @param tineId the ID of the Tine of the message, the namespace of the message ID
      * @param kind the kind of the frame
      * @param peer the peer
-     * @return the ID of the Tine of the message
-     * @throws BadFrameException if the messages of the Tine are off for the peer, or the Tine has no message with the
-     *     ID
+     * @return {@code true} if the messages of the Tine are on for the peer and the Tine has a message with the ID,
+     *     {@code false} if the messages of the Tine are off for the peer now, but were on when it logged in, such as
+     *     after an unload of the Tine
+     * @throws BadFrameException if the messages of the Tine were never on for the peer, or the Tine has no message
+     *     with the ID
      */
-    private static String requireKnown(String id, FrameKind kind, Peer peer) {
-        var colon = id.indexOf(':');
-        var tineId = colon < 0 ? "" : id.substring(0, colon);
+    private static boolean isKnown(String id, String tineId, FrameKind kind, Peer peer) {
         if (!peer.isEnabled(tineId)) {
+            if (peer.wasEnabled(tineId)) {
+                return false;
+            }
+
             throw new BadFrameException(peer.name() + " sent the " + kind + " " + id + ", whose Tine is not on for the connection");
         }
 
@@ -745,7 +818,16 @@ public final class MessageRegistry {
             throw new BadFrameException(peer.name() + " sent the unknown " + kind + " " + id);
         }
 
-        return tineId;
+        return true;
+    }
+
+    /**
+     * @param id a message ID
+     * @return the namespace of the ID, which is the ID of its Tine, or an empty string if the ID has none
+     */
+    private static String namespace(String id) {
+        var colon = id.indexOf(':');
+        return colon < 0 ? "" : id.substring(0, colon);
     }
 
     /**
@@ -909,11 +991,30 @@ public final class MessageRegistry {
         }
 
         /**
+         * @param tineId the ID of the Tine
+         * @return {@code true} if the messages of the Tine were on for the player at the login
+         */
+        @Override
+        public boolean wasEnabled(String tineId) {
+            return Handshake.enabledAtLogin(this.listener.player.getUUID()).contains(tineId);
+        }
+
+        /**
          * @return the frame state of the connection
          */
         @Override
         public @Nullable ConnectionFrames frames() {
             return Frames.frames(this.listener);
+        }
+
+        /**
+         * @return a table that keeps the connection and the server
+         */
+        @Override
+        public Requests newRequests() {
+            var connection = ((MixinServerCommonPacketListenerImpl) (Object) this.listener).atlantis$getConnection();
+            var server = this.server();
+            return new Requests(connection::isConnected, task -> Frames.onServerThread(server, task));
         }
 
         /**
@@ -925,42 +1026,59 @@ public final class MessageRegistry {
     }
 
     /**
-     * A request that a server handler answers later.
+     * What a request that a server handler answers later needs for its reply.
+     *
+     * @param peer the client
+     * @param connection the frame state of the connection
+     * @param waiting the requests of the connection that wait
+     * @param type the request type
+     * @param number the number of the request
+     */
+    private record Target(Peer peer, ConnectionFrames connection, Waiting waiting, MessageType type, int number) {
+    }
+
+    /**
+     * A request that a server handler answers later. The stage of the handler keeps it until the stage completes, so it
+     * gives up its {@link Target} when it is claimed: after the reply, the teardown of its Tine, its expiry or the close
+     * of the connection, nothing that the stage keeps holds the player.
      */
     private static final class Answer {
 
-        private final Peer peer;
-        private final MessageType type;
-        private final int number;
-        private final AtomicBoolean claimed = new AtomicBoolean();
+        private final AtomicReference<@Nullable Target> target;
+        private final long createdNanos;
 
         /**
          * Creates the answer.
          *
-         * @param peer the client
-         * @param type the request type
-         * @param number the number of the request
+         * @param target what the reply needs
+         * @param createdNanos when the request came, in nanoseconds from the origin of {@link System#nanoTime()}
          */
-        Answer(Peer peer, MessageType type, int number) {
-            this.peer = peer;
-            this.type = type;
-            this.number = number;
+        Answer(Target target, long createdNanos) {
+            this.target = new AtomicReference<>(target);
+            this.createdNanos = createdNanos;
         }
 
         /**
-         * Claims the answer, so that it is sent once.
-         *
-         * @return {@code true} the first time
+         * @return what the reply needs, or {@code null} if the answer is claimed
          */
-        boolean claim() {
-            return this.claimed.compareAndSet(false, true);
+        @Nullable Target target() {
+            return this.target.get();
+        }
+
+        /**
+         * Claims the answer, so that it is sent once, and drops what the reply needs.
+         *
+         * @return what the reply needs the first time, {@code null} after that
+         */
+        @Nullable Target claim() {
+            return this.target.getAndSet(null);
         }
     }
 
     /**
      * The requests of one connection that server handlers answer later, an attachment of the {@link ConnectionFrames}
      * of the connection. The connection closes it when it handles its disconnection, so no request keeps a player who
-     * left.
+     * left. It holds at most {@link #MAX_WAITING} requests, and forgets a request after {@link Requests#TIMEOUT}.
      */
     static final class Waiting implements AutoCloseable {
 
@@ -984,11 +1102,29 @@ public final class MessageRegistry {
         static void failTine(String tineId) {
             for (var waiting : List.copyOf(OPEN)) {
                 for (var answer : List.copyOf(waiting.answers)) {
-                    if (answer.type.tineId().equals(tineId) && answer.claim()) {
-                        waiting.answers.remove(answer);
-                        MessageRegistry.sendFailure(answer.peer, answer.number, "Tine " + tineId + " was unloaded");
+                    var target = answer.target();
+                    if (target == null || !target.type().tineId().equals(tineId)) {
+                        continue;
+                    }
+
+                    var claimed = answer.claim();
+                    waiting.answers.remove(answer);
+                    if (claimed != null) {
+                        MessageRegistry.sendFailure(claimed.peer(), claimed.number(), "Tine " + tineId + " was unloaded");
                     }
                 }
+            }
+        }
+
+        /**
+         * Forgets each request of each open connection that waited longer than {@link Requests#TIMEOUT}. Its client
+         * failed it already, so no reply is sent.
+         *
+         * @param nowNanos the time in nanoseconds, from the origin of {@link System#nanoTime()}
+         */
+        static void expireAll(long nowNanos) {
+            for (var waiting : List.copyOf(OPEN)) {
+                waiting.answers.removeIf(answer -> nowNanos - answer.createdNanos >= Requests.TIMEOUT.toNanos() && answer.claim() != null);
             }
         }
 
@@ -1002,6 +1138,13 @@ public final class MessageRegistry {
         }
 
         /**
+         * @return {@code true} if the connection has {@link #MAX_WAITING} requests that wait
+         */
+        boolean isFull() {
+            return this.answers.size() >= MAX_WAITING;
+        }
+
+        /**
          * Adds a request.
          *
          * @param answer the request
@@ -1009,12 +1152,14 @@ public final class MessageRegistry {
          */
         boolean add(Answer answer) {
             if (this.closed) {
+                answer.claim();
                 return false;
             }
 
             this.answers.add(answer);
             if (this.closed) {
                 this.answers.remove(answer);
+                answer.claim();
                 return false;
             }
 

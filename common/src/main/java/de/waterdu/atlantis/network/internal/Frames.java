@@ -53,15 +53,18 @@ import java.util.concurrent.Executor;
  * <h2>Bad frames</h2>
  * A bad frame is dropped and logged at the debug level. On the server it counts toward the {@link BadFrames} of the
  * connection; at the limit the player is disconnected with {@code network.too_many_bad_messages}. A client only logs.
- * A frame is bad when the client sent it above the rate of {@link FrameRate}, when it cannot be read, when its kind
- * has no handler, or when its handler throws
+ * A frame is bad when it cannot be read, when its kind has no handler, or when its handler throws
  * {@link BadFrameException}, {@link DecoderException} or {@link IndexOutOfBoundsException}, or the decode overflows
  * the stack. Netty throws {@link IndexOutOfBoundsException} for a read past the end of the body, so a handler that
  * reads a truncated body without {@link FrameReader.Frame#read} still makes the frame bad. Thus a handler must not
- * throw {@link IndexOutOfBoundsException} for a fault of its own. Any other exception of a handler is a fault of the
- * handler: it does not count against the peer, and it is logged at the warn level with its stack, at most once each
- * {@link HandlerFaults#LOG_INTERVAL_MILLIS} per connection. No exception of a frame reaches the loader, no error of a
- * decode stops the main thread, and no peer can flood the log.
+ * throw {@link IndexOutOfBoundsException} for a fault of its own. Any other throwable of a handler, checked
+ * exceptions and errors included, is a fault of the handler: it does not count against the peer, and it is logged at
+ * the warn level with its stack, at most once each {@link HandlerFaults#LOG_INTERVAL_MILLIS} per connection. Only a
+ * {@link VirtualMachineError} other than a {@link StackOverflowError} goes on. No other throwable of a frame reaches
+ * the loader, no error of a decode stops the main thread, and no peer can flood the log.
+ * <p>
+ * A frame above the rate of {@link FrameRate} is dropped. At most one such frame each second counts as a bad frame,
+ * so only a client that stays above the rate is disconnected.
  *
  * <h2>Sends</h2>
  * Each send asks the loader first if the peer has the channel, and sends nothing if not. All frames of one
@@ -110,13 +113,15 @@ public final class Frames {
     }
 
     /**
-     * Checks if the client of a connection can get frames.
+     * Checks if the client of a connection can get frames. A connection that is not connected, such as the connection
+     * of a fake player, which has no Netty channel, never can.
      *
      * @param listener the server listener of the connection
-     * @return {@code true} if the loader says that the client has the channel
+     * @return {@code true} if the connection is connected and the loader says that the client has the channel
      */
     public static boolean canSend(ServerCommonPacketListenerImpl listener) {
-        return Mods.modLoader().canReceiveFrames(listener);
+        var connection = ((MixinServerCommonPacketListenerImpl) (Object) listener).atlantis$getConnection();
+        return connection.isConnected() && Mods.modLoader().canReceiveFrames(listener);
     }
 
     /**
@@ -175,8 +180,12 @@ public final class Frames {
         }
 
         var server = ((MixinServerCommonPacketListenerImpl) (Object) listener).atlantis$getServer();
-        if (!state.frameRate().tryAcquire(System.nanoTime())) {
-            Frames.badOnServer(listener, server, state, new BadFrameException("The client sent more than " + FrameRate.FRAMES_PER_SECOND + " frames each second"));
+        var rate = state.frameRate().acquire(System.nanoTime());
+        if (rate != FrameRate.Result.PASS) {
+            if (rate == FrameRate.Result.DROP_AND_COUNT) {
+                Frames.badOnServer(listener, server, state, new BadFrameException("The client sent more than " + FrameRate.FRAMES_PER_SECOND + " frames each second"));
+            }
+
             return;
         }
 
@@ -267,7 +276,8 @@ public final class Frames {
 
             try {
                 handler.handle(listener, state, frame);
-            } catch (RuntimeException | StackOverflowError e) {
+            } catch (Throwable e) {
+                Frames.rethrowIfFatal(e);
                 if (Frames.isBadFrame(e)) {
                     Frames.badOnClient(state, e);
                 } else {
@@ -346,12 +356,27 @@ public final class Frames {
 
         try {
             handler.handle(listener, state, frame);
-        } catch (RuntimeException | StackOverflowError e) {
+        } catch (Throwable e) {
+            Frames.rethrowIfFatal(e);
             if (Frames.isBadFrame(e)) {
                 Frames.badOnServer(listener, server, state, e);
             } else {
                 Frames.handlerFailed(state, "The server handler of " + frame.kind() + " frames failed for " + listener.getOwner().getName(), e);
             }
+        }
+    }
+
+    /**
+     * Throws an error that no handler may catch: a {@link VirtualMachineError} other than a
+     * {@link StackOverflowError}, such as an {@link OutOfMemoryError}. Every other throwable of a handler, checked
+     * exceptions and other errors included, is a bad frame or a fault of the handler.
+     *
+     * @param error the throwable of a handler
+     * @throws VirtualMachineError if the throwable is one, other than a {@link StackOverflowError}
+     */
+    static void rethrowIfFatal(Throwable error) {
+        if (error instanceof VirtualMachineError fatal && !(error instanceof StackOverflowError)) {
+            throw fatal;
         }
     }
 
@@ -381,7 +406,11 @@ public final class Frames {
             return;
         }
 
-        var line = skipped == 0 ? message : message + ". " + skipped + " faults of handlers on this connection since the last logged one were not logged";
+        var line = switch (skipped) {
+            case 0 -> message;
+            case 1 -> message + ". 1 more fault of handlers on this connection since the last logged one was not logged";
+            default -> message + ". " + skipped + " more faults of handlers on this connection since the last logged one were not logged";
+        };
         AtlantisLogger.warn(line, error);
     }
 

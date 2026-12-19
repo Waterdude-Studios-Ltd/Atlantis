@@ -104,6 +104,19 @@ public final class Handshake {
     }
 
     /**
+     * Gives the Tines whose messages were on for a player when the player logged in. A Tine that is unloaded later
+     * stays in the set: the client of the player still has its messages on, because the server tells a client its
+     * Tines only in the handshake, so the messages that the client sends for it are not the fault of the client.
+     *
+     * @param player the UUID of the player
+     * @return the IDs of the Tines, or none if the player is not online
+     */
+    public static Set<String> enabledAtLogin(UUID player) {
+        var entry = PLAYERS.get(player);
+        return entry == null ? Set.of() : entry.enabledAtLogin();
+    }
+
+    /**
      * Sets the server handler of {@link FrameKind#HELLO}. Atlantis calls it once at init.
      */
     public static void register() {
@@ -266,8 +279,8 @@ public final class Handshake {
     }
 
     /**
-     * Moves the info of the client of the last handshake of a connection to the map of players. The session of the
-     * connection owns the entry, so only its close removes it.
+     * Moves the info of the client of the last handshake of a connection to the map of players, with the Tines whose
+     * messages are on for it now. The session of the connection owns the entry, so only its close removes it.
      *
      * @param frames the frame state of the connection, or {@code null} if it has none
      * @param player the UUID of the player
@@ -282,7 +295,7 @@ public final class Handshake {
         session.result = null;
         session.attempt = null;
         if (result != null) {
-            PLAYERS.put(player, new Entry(session, result));
+            PLAYERS.put(player, new Entry(session, result, Handshake.enabledTines(result, TineSchemas.current())));
         }
     }
 
@@ -492,8 +505,9 @@ public final class Handshake {
      *
      * @param owner the session of the connection that the player logged in with
      * @param info the info of the client
+     * @param enabledAtLogin the Tines whose messages were on for the player at the login
      */
-    private record Entry(Session owner, ClientInfo info) {
+    private record Entry(Session owner, ClientInfo info, Set<String> enabledAtLogin) {
     }
 
     /**

@@ -11,6 +11,7 @@ import de.waterdu.atlantis.network.internal.BadFrames;
 import de.waterdu.atlantis.network.internal.ConnectionFrames;
 import de.waterdu.atlantis.network.internal.FrameConnection;
 import de.waterdu.atlantis.network.internal.FrameKind;
+import de.waterdu.atlantis.network.internal.FrameRate;
 import de.waterdu.atlantis.network.internal.FrameWriter;
 import de.waterdu.atlantis.network.internal.Frames;
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -21,8 +22,10 @@ import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
 import net.minecraft.server.level.ServerPlayer;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.ServiceConfigurationError;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -36,10 +39,24 @@ public final class FramesGameTest {
 
     private static final int HANDLER_FAULTS = 100;
 
+    private static final int FLOOD = 1000;
+
     /**
      * Prevents instantiation.
      */
     private FramesGameTest() {}
+
+    /**
+     * Throws a throwable without declaring it, as Kotlin code and some libraries do with checked exceptions.
+     *
+     * @param error the throwable
+     * @param <E> the type that the compiler sees
+     * @throws E always
+     */
+    @SuppressWarnings("unchecked")
+    private static <E extends Throwable> void sneakyThrow(Throwable error) throws E {
+        throw (E) error;
+    }
 
     /**
      * Checks that a send to a player whose client does not have the channel sends nothing, returns {@code false}, and
@@ -158,6 +175,66 @@ public final class FramesGameTest {
         helper.assertTrue(FramesGameTest.connection(player).isConnected(), "faults of the handler disconnected the player");
         helper.assertTrue(FramesGameTest.connection(player).getDisconnectionDetails() == null, "faults of the handler are to disconnect the player");
         helper.assertValueEqual(FramesGameTest.frames(player).handlerFaults().logged(), 1, "logged faults");
+        helper.succeed();
+    }
+
+    /**
+     * Checks that a checked exception that a handler throws without declaring it, and an error other than a
+     * {@link VirtualMachineError}, are faults of the handler: they do not count toward the bad frames of the player,
+     * do not reach the server thread, and only the first is logged.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void aCheckedExceptionOfAHandlerIsAFault(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var calls = new AtomicInteger();
+        var previous = Frames.handleOnServer(FrameKind.SYNC, (listener, connection, frame) -> {
+            if (calls.incrementAndGet() % 2 == 0) {
+                throw new ServiceConfigurationError("GameTest");
+            }
+
+            FramesGameTest.sneakyThrow(new IOException("GameTest"));
+        });
+
+        try {
+            for (var i = 0; i < BadFrames.LIMIT * 2; i++) {
+                Frames.receiveOnServer(player.connection, new byte[] {(byte) FrameKind.SYNC.id()});
+            }
+        } finally {
+            Frames.handleOnServer(FrameKind.SYNC, previous);
+        }
+
+        helper.assertValueEqual(calls.get(), BadFrames.LIMIT * 2, "handler calls");
+        helper.assertValueEqual(FramesGameTest.frames(player).badFrames().count(), 0, "bad frames");
+        helper.assertValueEqual(FramesGameTest.frames(player).handlerFaults().logged(), 1, "logged faults");
+        helper.assertTrue(FramesGameTest.connection(player).getDisconnectionDetails() == null, "faults of the handler are to disconnect the player");
+        helper.succeed();
+    }
+
+    /**
+     * Checks that {@value #FLOOD} frames that come at once, as after a stall of the server on Fabric, count as at most
+     * one bad frame, and that the player stays connected.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void aBurstAboveTheRateCountsOnce(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var calls = new AtomicInteger();
+        var previous = Frames.handleOnServer(FrameKind.SYNC, (listener, connection, frame) -> calls.incrementAndGet());
+
+        try {
+            for (var i = 0; i < FLOOD; i++) {
+                Frames.receiveOnServer(player.connection, new byte[] {(byte) FrameKind.SYNC.id()});
+            }
+        } finally {
+            Frames.handleOnServer(FrameKind.SYNC, previous);
+        }
+
+        helper.assertTrue(calls.get() >= FrameRate.BURST && calls.get() < FLOOD, "frames within the rate: " + calls.get());
+        helper.assertTrue(FramesGameTest.frames(player).badFrames().count() <= 1, "bad frames: " + FramesGameTest.frames(player).badFrames().count());
+        helper.assertTrue(FramesGameTest.connection(player).getDisconnectionDetails() == null, "the burst is to disconnect the player");
         helper.succeed();
     }
 

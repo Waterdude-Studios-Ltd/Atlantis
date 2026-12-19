@@ -25,8 +25,15 @@ import java.util.function.Consumer;
  * <h2>Handlers</h2>
  * A Tine handles only its own message records. A server handler runs on the server thread, and a client handler on
  * the client main thread, each as its Tine. An exception of a handler is logged for its Tine, and the message is
- * dropped. A request handler returns the reply, or a {@link CompletionStage} of it, and an exception of the handler
- * fails the request on the client with its message. The teardown of a Tine removes its handlers.
+ * dropped. A request handler returns the reply, or a {@link CompletionStage} of it. An exception of the handler fails
+ * the request on the client with a message that names only the request, because the text of an exception can hold
+ * details of the server. To give the player a reason, throw {@link TineRequestException}, or fail the stage with it:
+ * its message goes to the client. The teardown of a Tine removes its handlers.
+ *
+ * <h2>Rate</h2>
+ * A client sends at most 200 frames at once and 100 frames each second after that. A message or request that fits in
+ * one frame is one frame, and a large one is one frame for each 32 KiB. A send above the limit returns {@code false},
+ * or fails the request, and the server drops frames that come above it.
  *
  * <h2>Requests</h2>
  * A request waits up to 30 seconds for its reply. It fails with {@link TineRequestException} when the handler fails,
@@ -79,7 +86,8 @@ public final class Network {
      *
      * @param message the message, which is not a {@link TineRequest}
      * @return {@code true} if the message was sent, {@code false} if this client is not in the game, the server does
-     *     not have the channel or the Tine with the same messages, and always on a dedicated server
+     *     not have the channel or the Tine with the same messages, this client sent more than 100 frames each second
+     *     (see the class Javadoc), and always on a dedicated server
      * @throws IllegalArgumentException if the message is not a record of a loaded Tine, is a request, or is larger
      *     than 1 MiB
      */
@@ -124,7 +132,9 @@ public final class Network {
      *
      * @param type the request record class
      * @param handler gets the player who sent the request and the request, on the server thread, and returns the
-     *     reply, of type {@code R}, or a {@link CompletionStage} of it. A {@code null} reply fails the request.
+     *     reply, of type {@code R}, or a {@link CompletionStage} of it. A {@code null} reply fails the request. A
+     *     {@link TineRequestException} of the handler or the stage fails the request with its message; any other
+     *     exception fails it with a message that names only the request, and is logged on the server.
      * @param <R> the type of the reply
      * @param <T> the request type
      * @throws IllegalArgumentException if the type is not a request record of the calling Tine, or does not give a
@@ -142,7 +152,8 @@ public final class Network {
      * @param <R> the type of the reply
      * @return the future of the reply, which completes on the client main thread. It fails with
      *     {@link TineRequestException} at once if this client is not in the game, the server does not have the Tine
-     *     with the same messages, or on a dedicated server.
+     *     with the same messages, this client sent more than 100 frames each second (see the class Javadoc), or on a
+     *     dedicated server.
      * @throws IllegalArgumentException if the request is not a record of a loaded Tine, or is larger than 1 MiB
      */
     @SuppressWarnings("unchecked")

@@ -26,6 +26,7 @@ import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 
 import java.util.List;
@@ -43,6 +44,9 @@ public final class MessagesGameTest {
      * The message record of the early fixture Tine: {@code EarlyPing(int number, String text)}.
      */
     public static final String PING = "de.waterdu.tridentearly.network.EarlyPing";
+
+    private static final String NEOFORGE_FAKE_PLAYERS = "net.neoforged.neoforge.common.util.FakePlayerFactory";
+    private static final String FABRIC_FAKE_PLAYER = "net.fabricmc.fabric.api.entity.FakePlayer";
 
     /**
      * Prevents instantiation.
@@ -75,6 +79,22 @@ public final class MessagesGameTest {
                     helper.assertValueEqual(MessagesGameTest.frames(withTine).size(), 0, "frames to the client without the channel");
                 })
                 .thenSucceed();
+    }
+
+    /**
+     * Checks that a message to a fake player of the loader, whose connection has no Netty channel, sends nothing and
+     * does not throw, also when the Tine is on for its UUID.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void toClientOfAPlayerWithoutAChannelSendsNothing(GameTestHelper helper) {
+        var fake = MessagesGameTest.fakePlayer(helper);
+        MessagesGameTest.enable(fake, MessagesGameTest.earlyTine());
+
+        helper.assertFalse(Frames.canSend(fake.connection), "a connection without a channel can get frames");
+        helper.assertFalse(Network.toClient(fake, MessagesGameTest.ping(4, "fake")), "a message went to a fake player");
+        helper.succeed();
     }
 
     /**
@@ -184,6 +204,24 @@ public final class MessagesGameTest {
         }
 
         Handshake.recordForTesting(frames, player.getUUID(), new ClientInfo(Atlantis.VERSION, Network.PROTOCOL, tines));
+    }
+
+    /**
+     * Gets the fake player of the running loader: {@code FakePlayerFactory.getMinecraft} on NeoForge, and
+     * {@code FakePlayer.get} on Fabric. Its connection has no Netty channel.
+     *
+     * @param helper the helper of the running test
+     * @return the fake player
+     * @throws GameTestAssertException if the fake player cannot be made
+     */
+    private static ServerPlayer fakePlayer(GameTestHelper helper) {
+        try {
+            var factory = AtlantisGameTest.Loader.running() == AtlantisGameTest.Loader.NEOFORGE ? NEOFORGE_FAKE_PLAYERS : FABRIC_FAKE_PLAYER;
+            var method = AtlantisGameTest.Loader.running() == AtlantisGameTest.Loader.NEOFORGE ? "getMinecraft" : "get";
+            return (ServerPlayer) Class.forName(factory).getMethod(method, ServerLevel.class).invoke(null, helper.getLevel());
+        } catch (ReflectiveOperationException e) {
+            throw new GameTestAssertException("Cannot make the fake player of the loader: " + e);
+        }
     }
 
     /**

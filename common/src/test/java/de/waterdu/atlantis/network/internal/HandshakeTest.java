@@ -82,6 +82,26 @@ class HandshakeTest {
     }
 
     /**
+     * Checks that the Tines whose messages were on at the login stay known for the player after one of them is
+     * unloaded, while the Tines that are on now no longer hold it.
+     */
+    @Test
+    void loginKeepsTheTinesThatWereOn() {
+        Trident.add(container("points", Points.class));
+        Trident.add(container("skills", Skill.class));
+        var server = TineSchemas.current();
+        var player = UUID.randomUUID();
+        var frames = new ConnectionFrames(PacketFlow.SERVERBOUND);
+        Handshake.configured(frames, player, info(Network.PROTOCOL, Map.of("points", server.get("points"))));
+        Handshake.login(frames, player);
+
+        Trident.remove("points");
+
+        assertThat(Handshake.enabledTines(player)).isEmpty();
+        assertThat(Handshake.enabledAtLogin(player)).containsExactly("points");
+    }
+
+    /**
      * Checks that a client with another protocol version gets no Tine messages, also for Tines with the same hash,
      * but still counts as a client with Atlantis.
      */

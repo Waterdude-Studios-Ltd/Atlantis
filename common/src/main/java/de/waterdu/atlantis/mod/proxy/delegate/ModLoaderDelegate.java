@@ -174,7 +174,8 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     /**
      * Advances the tick counters of {@link TimeUtils}, fires {@link UEvent#SERVER_TICK_POST} at the end of a server
      * tick, then advances the runtime levels that {@link RuntimeLevels} removes, drops the message parts that waited
-     * too long with {@link Frames#tick}, and ends the handshakes that waited too long with {@link Handshake#tick}.
+     * too long with {@link Frames#tick}, ends the handshakes that waited too long with {@link Handshake#tick}, and
+     * forgets the requests that handlers did not answer in time with {@link MessageRegistry#tick}.
      *
      * @param server the server that ticks
      */
@@ -184,6 +185,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         RuntimeLevels.onServerTickPost(server);
         Frames.tick(server);
         Handshake.tick(server);
+        MessageRegistry.tick(server);
     }
 
     /**
