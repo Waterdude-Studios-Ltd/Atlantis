@@ -56,11 +56,22 @@ public final class GameTestPlayers {
                 return true;
             }
         };
-        var connection = new Connection(PacketFlow.SERVERBOUND);
-        new SynchronizedEmbeddedChannel(connection);
+        var connection = GameTestPlayers.connection();
         server.getPlayerList().placeNewPlayer(connection, player, cookie);
 
         return player;
+    }
+
+    /**
+     * Makes a server connection over an embedded channel that accepts writes from any thread. Read what the server
+     * sent with {@link GameTestConnections#sent(Connection)}.
+     *
+     * @return the connection, which is active and has no packet listener yet
+     */
+    public static Connection connection() {
+        var connection = new Connection(PacketFlow.SERVERBOUND);
+        new SynchronizedEmbeddedChannel(connection);
+        return connection;
     }
 
     /**

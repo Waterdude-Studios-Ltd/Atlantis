@@ -27,13 +27,23 @@ public final class GameTestConnections {
      * @throws IllegalStateException if the channel cannot be read
      */
     public static EmbeddedChannel channel(ServerPlayer player) {
-        var connection = ((MixinServerCommonPacketListenerImpl) (Object) player.connection).atlantis$getConnection();
+        return GameTestConnections.channel(((MixinServerCommonPacketListenerImpl) (Object) player.connection).atlantis$getConnection());
+    }
+
+    /**
+     * Gets the embedded channel of a connection through reflection.
+     *
+     * @param connection the connection, whose channel is an {@link EmbeddedChannel}
+     * @return the channel of the connection
+     * @throws IllegalStateException if the channel cannot be read
+     */
+    public static EmbeddedChannel channel(Connection connection) {
         try {
             var field = Connection.class.getDeclaredField("channel");
             field.setAccessible(true);
             return (EmbeddedChannel) field.get(connection);
         } catch (ReflectiveOperationException e) {
-            throw new IllegalStateException("Could not read the mock player's channel", e);
+            throw new IllegalStateException("Could not read the channel of the connection", e);
         }
     }
 
@@ -41,7 +51,26 @@ public final class GameTestConnections {
      * Drains the packets written to the mock player since the last call.
      */
     public static List<Packet<?>> sent(ServerPlayer player) {
-        var channel = channel(player);
+        return GameTestConnections.sent(GameTestConnections.channel(player));
+    }
+
+    /**
+     * Drains the packets written to a connection over an embedded channel since the last call.
+     *
+     * @param connection the connection
+     * @return the packets, in the order they were written
+     */
+    public static List<Packet<?>> sent(Connection connection) {
+        return GameTestConnections.sent(GameTestConnections.channel(connection));
+    }
+
+    /**
+     * Drains the packets written to an embedded channel since the last call.
+     *
+     * @param channel the channel
+     * @return the packets, in the order they were written
+     */
+    private static List<Packet<?>> sent(EmbeddedChannel channel) {
         var packets = new ArrayList<Packet<?>>();
         Object message;
         while ((message = channel.readOutbound()) != null) {

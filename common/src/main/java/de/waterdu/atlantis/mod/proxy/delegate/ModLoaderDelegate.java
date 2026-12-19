@@ -27,6 +27,9 @@ import de.waterdu.atlantis.mod.wrapper.modloader.event.UEventBus;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.BattleEndReason;
 import de.waterdu.atlantis.network.internal.Frames;
+import de.waterdu.atlantis.network.internal.Handshake;
+import de.waterdu.atlantis.network.internal.HelloTask;
+import de.waterdu.atlantis.network.internal.TineSchemas;
 import de.waterdu.atlantis.occasion.OccasionManager;
 import de.waterdu.atlantis.occasion.OccasionRecovery;
 import de.waterdu.atlantis.permission.PermissionDefault;
@@ -100,6 +103,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         AtlantisUI.register();
         AtlantisData.register();
         Audiences.register();
+        Handshake.register();
 
         Schematics.loadAll();
 
@@ -114,7 +118,8 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
 
     /**
      * Loads the configs, reads the chunks and occasion recoveries of the world, sets up the runtime levels of the world
-     * with {@link RuntimeLevels}, starts the update checks of {@link UpdateChecker}, then fires
+     * with {@link RuntimeLevels}, hashes the messages of the Tines with {@link TineSchemas}, starts the update checks
+     * of {@link UpdateChecker}, then fires
      * {@link UEvent#SERVER_STARTING}. From now on, the JVM shutdown hook waits for {@link #onServerStopped()} before it
      * releases the storages.
      */
@@ -130,6 +135,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
             RuntimeLevels.onServerStarting(server);
         }
 
+        TineSchemas.refresh();
         UpdateChecker.start();
         this.event(UEvent.SERVER_STARTING).emit(new ServerLifecycleEventPayload.Starting(this.server()));
     }
@@ -165,8 +171,8 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
 
     /**
      * Advances the tick counters of {@link TimeUtils}, fires {@link UEvent#SERVER_TICK_POST} at the end of a server
-     * tick, then advances the runtime levels that {@link RuntimeLevels} removes, and drops the message parts that
-     * waited too long with {@link Frames#tick}.
+     * tick, then advances the runtime levels that {@link RuntimeLevels} removes, drops the message parts that waited
+     * too long with {@link Frames#tick}, and ends the handshakes that waited too long with {@link Handshake#tick}.
      *
      * @param server the server that ticks
      */
@@ -175,6 +181,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         this.event(UEvent.SERVER_TICK_POST).emit(new ServerTickEventPayload.Post(server));
         RuntimeLevels.onServerTickPost(server);
         Frames.tick(server);
+        Handshake.tick(server);
     }
 
     /**
@@ -229,9 +236,10 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
 
     /**
      * Fires {@link UEvent#SERVER_STOPPED}, ends the runtime level operations and the runtime Tine changes that did not
-     * finish, forgets the occasions, the chunk tickets and the files of the world, then resets the server state of the
-     * storages for the next server start. On a dedicated server, the game ends after the stop, so the storages also
-     * release their resources. On a client, they release them when the game closes.
+     * finish, forgets the handshakes and client infos, the occasions, the chunk tickets and the files of the world,
+     * then resets the server state of the storages for the next server start. On a dedicated server, the game ends
+     * after the stop, so the storages also release their resources. On a client, they release them when the game
+     * closes.
      */
     default void onServerStopped() {
         this.event(UEvent.SERVER_STOPPED).emit(new ServerLifecycleEventPayload.Stopped(this.server()));
@@ -239,6 +247,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         TineContext.stopExecutors();
         RuntimeLevels.onServerStopped();
         TineReloader.onServerStopped();
+        Handshake.onServerStopped();
         OccasionManager.onServerStopped();
         AtlantisChunkLoader.onServerStopped();
         AtlantisChunkStorage.unload();
@@ -255,9 +264,10 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
 
     /**
      * Caches the name and address of the player, resets its {@link PlayerReference} and tells the player data storages
-     * that it joined. Sends the update notice if Atlantis is outdated, then fires {@link UEvent#LOG_IN}. On both
-     * loaders, it runs on the server thread at the end of {@code PlayerList.placeNewPlayer}, when the player is in the
-     * player list and in its level. A reconfiguration logs the player out and in again.
+     * that it joined. Sends the update notice if Atlantis is outdated, records the client info of its handshake with
+     * {@link Handshake}, then fires {@link UEvent#LOG_IN}. On both loaders, it runs on the server thread at the end of
+     * {@code PlayerList.placeNewPlayer}, when the player is in the player list and in its level. A reconfiguration logs
+     * the player out and in again.
      *
      * @param player the player that logged in
      */
@@ -274,6 +284,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         NetworkUtils.addAddress(player);
         AtlantisCommand.login(player);
         RuntimeDimensionTypes.onPlayerLogin(player);
+        Handshake.onPlayerLogin(player);
         this.event(UEvent.LOG_IN).emit(new PlayerEventPayload.LogIn(player));
     }
 
@@ -302,11 +313,11 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     }
 
     /**
-     * Tells the player data storages that the player left, clears its {@link PlayerReference}, then fires
-     * {@link UEvent#LOG_OUT}. On both loaders, it runs on the server thread at the start of
-     * {@code PlayerList.remove}, when the player is still in its level. For the players that are online when the
-     * server stops, {@link #onServerStopping()} runs it. It does nothing for a player that is not logged in, so each
-     * login has one logout.
+     * Tells the player data storages that the player left, clears its {@link PlayerReference}, fires
+     * {@link UEvent#LOG_OUT}, then forgets its client info with {@link Handshake}, unless it is reconfigured. On both
+     * loaders, it runs on the server thread at the start of {@code PlayerList.remove}, when the player is still in its
+     * level. For the players that are online when the server stops, {@link #onServerStopping()} runs it. It does
+     * nothing for a player that is not logged in, so each login has one logout.
      *
      * @param player the player that logged out
      */
@@ -324,6 +335,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
 
         RuntimeDimensionTypes.onPlayerLogout(player);
         this.event(UEvent.LOG_OUT).emit(new PlayerEventPayload.LogOut(player));
+        Handshake.onPlayerLogout(player);
     }
 
     /**
@@ -552,6 +564,12 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
      * Checks if the client of a connection can get the frames of the {@code atlantis:main} channel. {@link Frames}
      * asks before each send, because NeoForge throws for a payload that the client cannot get. NeoForge asks
      * {@code hasChannel}, Fabric asks {@code canSend} of the phase of the listener.
+     * <p>
+     * On NeoForge the answer can be {@code true} before the connection has a payload setup: a Fabric client registers
+     * the channel before it answers the first ping of the configuration, and NeoForge makes the setup only at that pong.
+     * A client that replies to a frame before the setup exists is disconnected with "No Payload Setup". Thus the server
+     * sends its first frame, the hello request, only from {@link HelloTask}, which runs after that pong, and never
+     * earlier.
      *
      * @param listener the server listener of the connection, in the configuration phase or in the game
      * @return {@code true} if the client has the channel. The default is {@code false}, for loaders without the

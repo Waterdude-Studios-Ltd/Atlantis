@@ -18,6 +18,7 @@ import de.waterdu.atlantis.gametest.level.SchematicGameTest;
 import de.waterdu.atlantis.gametest.loader.ModLoaderDelegateGameTest;
 import de.waterdu.atlantis.gametest.network.ClientCompatibilityGameTest;
 import de.waterdu.atlantis.gametest.network.FramesGameTest;
+import de.waterdu.atlantis.gametest.network.HandshakeGameTest;
 import de.waterdu.atlantis.gametest.network.UntrustedTextGameTest;
 import de.waterdu.atlantis.gametest.occasion.OccasionGameTest;
 import de.waterdu.atlantis.gametest.permission.PermissionsGameTest;
@@ -83,7 +84,8 @@ public final class AtlantisGameTests {
             EarlyMixinGameTest.class,
             ClientCompatibilityGameTest.class,
             FramesGameTest.class,
-            UntrustedTextGameTest.class
+            UntrustedTextGameTest.class,
+            HandshakeGameTest.class
     );
 
     /**
@@ -92,14 +94,15 @@ public final class AtlantisGameTests {
     private AtlantisGameTests() {}
 
     /**
-     * Registers the GameTest level once, then creates a test function for each {@link AtlantisGameTest} method. The
-     * methods of each class are sorted by name.
+     * Registers the GameTest level once, then creates a test function for each {@link AtlantisGameTest} method that
+     * runs on the running loader. The methods of each class are sorted by name.
      *
      * @param loaderClasses the test classes of the running loader, which run after the shared test classes
      * @return the test functions of all test classes
      */
     public static List<TestFunction> collect(Class<?>... loaderClasses) {
         GameTestLevels.registerOnce();
+        var loader = AtlantisGameTest.Loader.running();
         var functions = new ArrayList<TestFunction>();
         var classes = new ArrayList<Class<?>>(TEST_CLASSES);
         classes.addAll(List.of(loaderClasses));
@@ -110,7 +113,7 @@ public final class AtlantisGameTests {
 
             for (var method : methods) {
                 var test = method.getAnnotation(AtlantisGameTest.class);
-                if (test != null) {
+                if (test != null && (test.loader() == AtlantisGameTest.Loader.ANY || test.loader() == loader)) {
                     functions.add(toTestFunction(testClass, method, test));
                 }
             }

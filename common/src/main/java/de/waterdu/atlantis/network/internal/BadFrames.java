@@ -45,7 +45,7 @@ public final class BadFrames {
     /**
      * @return the number of bad frames that the counter keeps
      */
-    synchronized int count() {
+    public synchronized int count() {
         return this.times.size();
     }
 }

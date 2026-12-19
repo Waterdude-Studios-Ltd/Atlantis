@@ -37,4 +37,45 @@ public @interface AtlantisGameTest {
      * @return {@code true} if a failure of this test fails the test run
      */
     boolean required() default true;
+
+    /**
+     * @return the loader that the test runs on. A test of a pair of a server and a client that exists on one loader
+     *     only, such as a Fabric client on a NeoForge server, runs on that loader only.
+     */
+    Loader loader() default Loader.ANY;
+
+    /**
+     * The loaders that a test can run on.
+     */
+    enum Loader {
+
+        /**
+         * Both loaders.
+         */
+        ANY,
+
+        /**
+         * NeoForge only.
+         */
+        NEOFORGE,
+
+        /**
+         * Fabric only.
+         */
+        FABRIC;
+
+        /**
+         * Finds the loader that runs, from the classes that it has.
+         *
+         * @return {@link #NEOFORGE} or {@link #FABRIC}
+         */
+        public static Loader running() {
+            try {
+                Class.forName("net.neoforged.neoforge.common.NeoForge", false, AtlantisGameTest.class.getClassLoader());
+                return NEOFORGE;
+            } catch (ClassNotFoundException e) {
+                return FABRIC;
+            }
+        }
+    }
 }

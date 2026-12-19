@@ -1,0 +1,539 @@
+package de.waterdu.atlantis.network.internal;
+
+import com.google.common.annotations.VisibleForTesting;
+import de.waterdu.atlantis.Atlantis;
+import de.waterdu.atlantis.AtlantisLogger;
+import de.waterdu.atlantis.level.runtime.RuntimeDimensionTypes;
+import de.waterdu.atlantis.mixin.network.MixinServerCommonPacketListenerImpl;
+import de.waterdu.atlantis.mixin.network.MixinServerConfigurationPacketListenerImplTasks;
+import de.waterdu.atlantis.network.ClientInfo;
+import de.waterdu.atlantis.network.Network;
+import de.waterdu.atlantis.util.java.ExceptionUtils;
+import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.protocol.common.ClientboundPingPacket;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.ServerCommonPacketListenerImpl;
+import net.minecraft.server.network.ServerConfigurationPacketListenerImpl;
+import org.jspecify.annotations.Nullable;
+
+import java.time.Duration;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ThreadLocalRandom;
+
+/**
+ * The handshake of the {@code atlantis:main} channel, and the {@link ClientInfo} of each player.
+ *
+ * <h2>The handshake</h2>
+ * The server speaks first, from {@link HelloTask}, which both loaders run in the configuration phase of each
+ * connection:
+ * <ol>
+ *     <li>If the loader says that the client has the channel, the server sends a {@link FrameKind#HELLO_REQUEST}.
+ *     Otherwise it sends a barrier ping with a random ID, which is never {@code 0} (NeoForge) or {@code 0xFAB71C}
+ *     (Fabric). A NeoForge client on a Fabric server registers the channel only after the server sent its brand, and
+ *     its register comes before the pong of a later ping, so the server checks again at the barrier pong. If the client
+ *     still does not have the channel, such as a vanilla client, the task finishes with {@link ClientInfo#NONE}.</li>
+ *     <li>The client answers with a {@link FrameKind#HELLO}, which finishes the task with the info of the client. A
+ *     hello that cannot be read is a bad frame, and finishes the task with {@link ClientInfo#NONE}.</li>
+ *     <li>A task that waits longer than {@link #DEFAULT_TIMEOUT} finishes with {@link ClientInfo#NONE} and one warning.
+ *     The join goes on.</li>
+ * </ol>
+ *
+ * <h2>Threads</h2>
+ * Configuration tasks start, and pongs come, on the network thread on both loaders, or on the server thread when the
+ * task before finished there. The handshake moves each step to the server thread: the check of the channel, the
+ * sends, the hello, the timeout and the finish of the task with {@code finishCurrentTask}, which vanilla also calls on
+ * the server thread. Thus the state of a handshake changes on one thread only.
+ *
+ * <h2>State</h2>
+ * The state of a handshake is an attachment of the {@link ConnectionFrames} of the connection, so the connection drops
+ * it when it disconnects, also in the configuration phase, where {@code LOG_OUT} does not fire. At {@code LOG_IN} the
+ * info of the client moves to a map by player UUID. {@code LOG_OUT} removes it, unless the player is reconfigured for
+ * a runtime dimension type: then the configuration, and the handshake, run again on the same connection, and the next
+ * {@code LOG_IN} replaces the info. A player who disconnects during a reconfiguration loses the info with the
+ * connection.
+ */
+public final class Handshake {
+
+    /**
+     * How long the server waits for the hello of a client before the join goes on without it.
+     */
+    public static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(10);
+
+    private static final int NEOFORGE_PING = 0;
+    private static final int FABRIC_PING = 0xFAB71C;
+
+    private static final Map<UUID, ClientInfo> PLAYERS = new ConcurrentHashMap<>();
+    private static final Set<Attempt> WAITING = ConcurrentHashMap.newKeySet();
+
+    private static volatile long timeoutNanos = DEFAULT_TIMEOUT.toNanos();
+
+    /**
+     * Prevents instantiation.
+     */
+    private Handshake() {
+        ExceptionUtils.throwCannotInstantiateClassException();
+    }
+
+    /**
+     * Gives the info that the client of a player sent in its hello.
+     *
+     * @param player the UUID of the player
+     * @return the info, or {@link ClientInfo#NONE} if the player is not online, has no Atlantis or did not answer in
+     *     time
+     */
+    public static ClientInfo info(UUID player) {
+        return PLAYERS.getOrDefault(player, ClientInfo.NONE);
+    }
+
+    /**
+     * Gives the Tines whose messages are on for a player: the client of the player has the protocol version of this
+     * server, and has each Tine with the schema hash that the Tine has on this server.
+     *
+     * @param player the UUID of the player
+     * @return the IDs of the Tines
+     */
+    public static Set<String> enabledTines(UUID player) {
+        return Handshake.enabledTines(Handshake.info(player), TineSchemas.current());
+    }
+
+    /**
+     * Sets the server handler of {@link FrameKind#HELLO}. Atlantis calls it once at init.
+     */
+    public static void register() {
+        Frames.handleOnServer(FrameKind.HELLO, Handshake::onHello);
+    }
+
+    /**
+     * Moves the info of the client of a player that logs in to the map of players. Atlantis calls it at
+     * {@code LOG_IN}, on the server thread.
+     *
+     * @param player the player
+     */
+    public static void onPlayerLogin(ServerPlayer player) {
+        var connection = ((MixinServerCommonPacketListenerImpl) (Object) player.connection).atlantis$getConnection();
+        Handshake.login(((FrameConnection) connection).atlantis$existingFrames(), player.getUUID());
+    }
+
+    /**
+     * Forgets the info of the client of a player that logs out, unless the player is reconfigured. Atlantis calls it at
+     * {@code LOG_OUT}, on the server thread.
+     *
+     * @param player the player
+     */
+    public static void onPlayerLogout(ServerPlayer player) {
+        Handshake.logout(player.getUUID(), RuntimeDimensionTypes.isReconfiguring(player.getUUID()));
+    }
+
+    /**
+     * Finishes each handshake that waited longer than the timeout with {@link ClientInfo#NONE}, and forgets the
+     * handshakes of connections that closed. The server tick calls it.
+     *
+     * @param server the server that ticks
+     */
+    public static void tick(MinecraftServer server) {
+        if (WAITING.isEmpty()) {
+            return;
+        }
+
+        var now = System.nanoTime();
+        for (var attempt : WAITING) {
+            if (!attempt.listener.isAcceptingMessages()) {
+                WAITING.remove(attempt);
+            } else if (now - attempt.started > attempt.timeout) {
+                AtlantisLogger.warn("{} did not answer the Atlantis hello within {} seconds, so they join without Atlantis", attempt.listener.getOwner().getName(),
+                        Duration.ofNanos(attempt.timeout).toSeconds());
+                Handshake.finish(attempt, ClientInfo.NONE);
+            }
+        }
+    }
+
+    /**
+     * Forgets the info of every player and every handshake. Atlantis calls it when the server stopped.
+     */
+    public static void onServerStopped() {
+        PLAYERS.clear();
+        WAITING.clear();
+    }
+
+    /**
+     * Passes a pong of a client to the handshake of its connection. The pong mixin calls it on the network thread for
+     * each pong in the configuration phase. Only the pong of the barrier ping of the running handshake does something.
+     *
+     * @param listener the server listener of the connection
+     * @param id the ID of the pong
+     */
+    public static void onPong(ServerCommonPacketListenerImpl listener, int id) {
+        if (id == NEOFORGE_PING || id == FABRIC_PING || !(listener instanceof ServerConfigurationPacketListenerImpl)) {
+            return;
+        }
+
+        var connection = ((MixinServerCommonPacketListenerImpl) (Object) listener).atlantis$getConnection();
+        var frames = ((FrameConnection) connection).atlantis$existingFrames();
+        var session = frames == null ? null : frames.attached(Session.class);
+        var attempt = session == null ? null : session.attempt;
+        if (attempt == null || attempt.listener != listener || attempt.barrier != id) {
+            return;
+        }
+
+        Frames.onServerThread(attempt.server(), () -> Handshake.afterBarrier(attempt, id));
+    }
+
+    /**
+     * Forgets the info of every player and every handshake, and sets the timeout back to {@link #DEFAULT_TIMEOUT}.
+     */
+    @VisibleForTesting
+    public static void resetForTesting() {
+        PLAYERS.clear();
+        WAITING.clear();
+        timeoutNanos = DEFAULT_TIMEOUT.toNanos();
+    }
+
+    /**
+     * Sets how long the server waits for a hello, for the handshakes that start after the call. GameTests shorten it
+     * with reflection, and set it back when their handshake started.
+     *
+     * @param timeout the timeout
+     */
+    @VisibleForTesting
+    static void timeout(Duration timeout) {
+        timeoutNanos = timeout.toNanos();
+    }
+
+    /**
+     * Starts the handshake of a connection. {@link HelloTask} calls it when it starts, on the network thread or the
+     * server thread.
+     *
+     * @param listener the configuration listener of the connection
+     */
+    static void start(ServerConfigurationPacketListenerImpl listener) {
+        var frames = Frames.frames(listener);
+        if (frames == null) {
+            return;
+        }
+
+        var session = frames.attachment(Session.class, () -> new Session(listener.getOwner().getId()));
+        var attempt = new Attempt(listener, session, System.nanoTime(), timeoutNanos);
+        session.configuring = true;
+        session.result = null;
+        session.attempt = attempt;
+        WAITING.add(attempt);
+        Frames.onServerThread(attempt.server(), () -> Handshake.begin(attempt));
+    }
+
+    /**
+     * Records the info of a client at the end of a handshake, as {@link #finish} does, without a task.
+     *
+     * @param frames the frame state of the connection
+     * @param player the UUID of the player
+     * @param info the info of the client
+     */
+    static void configured(ConnectionFrames frames, UUID player, ClientInfo info) {
+        var session = frames.attachment(Session.class, () -> new Session(player));
+        session.configuring = true;
+        session.result = info;
+    }
+
+    /**
+     * Moves the info of the client of the last handshake of a connection to the map of players.
+     *
+     * @param frames the frame state of the connection, or {@code null} if it has none
+     * @param player the UUID of the player
+     */
+    static void login(@Nullable ConnectionFrames frames, UUID player) {
+        var session = frames == null ? null : frames.attached(Session.class);
+        if (session == null) {
+            return;
+        }
+
+        var result = session.result;
+        session.result = null;
+        session.attempt = null;
+        session.configuring = false;
+        if (result != null) {
+            PLAYERS.put(player, result);
+        }
+    }
+
+    /**
+     * Forgets the info of the client of a player, unless the player is reconfigured.
+     *
+     * @param player the UUID of the player
+     * @param reconfiguring {@code true} if the player is reconfigured
+     */
+    static void logout(UUID player, boolean reconfiguring) {
+        if (!reconfiguring) {
+            PLAYERS.remove(player);
+        }
+    }
+
+    /**
+     * @return the number of players that have an info
+     */
+    static int players() {
+        return PLAYERS.size();
+    }
+
+    /**
+     * Gives the Tines whose messages are on for a client.
+     *
+     * @param info the info of the client
+     * @param server the schema hashes of the Tines of this server
+     * @return the IDs of the Tines that the client has with the same hash, or none if the protocol versions differ
+     */
+    private static Set<String> enabledTines(ClientInfo info, Map<String, Long> server) {
+        if (info.protocol() != Network.PROTOCOL) {
+            return Set.of();
+        }
+
+        var enabled = new HashSet<String>();
+        server.forEach((id, hash) -> {
+            var tine = info.tines().get(id);
+            if (tine != null && tine.schemaHash() == hash) {
+                enabled.add(id);
+            }
+        });
+        return Set.copyOf(enabled);
+    }
+
+    /**
+     * Sends the hello request if the client has the channel, or the barrier ping if it does not yet.
+     *
+     * @param attempt the handshake
+     */
+    private static void begin(Attempt attempt) {
+        if (!attempt.isRunning()) {
+            return;
+        }
+
+        if (Frames.canSend(attempt.listener)) {
+            Handshake.request(attempt);
+            return;
+        }
+
+        var id = Handshake.barrierId();
+        attempt.barrier = id;
+        attempt.listener.send(new ClientboundPingPacket(id));
+    }
+
+    /**
+     * Checks the channel again after the barrier pong: sends the hello request if the client has the channel now, or
+     * finishes the handshake with {@link ClientInfo#NONE}.
+     *
+     * @param attempt the handshake
+     * @param id the ID of the pong
+     */
+    private static void afterBarrier(Attempt attempt, int id) {
+        if (!attempt.isRunning() || attempt.barrier != id) {
+            return;
+        }
+
+        attempt.barrier = 0;
+        if (Frames.canSend(attempt.listener)) {
+            Handshake.request(attempt);
+        } else {
+            Handshake.finish(attempt, ClientInfo.NONE);
+        }
+    }
+
+    /**
+     * Sends the hello request: the Atlantis version and protocol version of this server, and the schema hash of each
+     * of its Tines that have messages. If the send fails, the handshake finishes with {@link ClientInfo#NONE}.
+     *
+     * @param attempt the handshake
+     */
+    private static void request(Attempt attempt) {
+        var server = attempt.server();
+        var body = new Hello.Request(Network.PROTOCOL, Atlantis.VERSION, TineSchemas.current());
+        var frames = FrameWriter.write(FrameKind.HELLO_REQUEST, body::write, server.registryAccess(), PacketFlow.CLIENTBOUND);
+        attempt.requested = true;
+        if (!Frames.send(attempt.listener, frames)) {
+            Handshake.finish(attempt, ClientInfo.NONE);
+        }
+    }
+
+    /**
+     * Handles a hello of a client: finishes the handshake of the connection with the info of the client. A hello that
+     * no handshake waits for, or that cannot be read, is a bad frame. A hello that cannot be read also finishes the
+     * handshake with {@link ClientInfo#NONE}.
+     *
+     * @param listener the server listener of the connection
+     * @param connection the frame state of the connection
+     * @param frame the hello
+     * @throws BadFrameException if no handshake waits for the hello, or it cannot be read
+     */
+    private static void onHello(ServerCommonPacketListenerImpl listener, ConnectionFrames connection, FrameReader.Frame frame) {
+        var session = connection.attached(Session.class);
+        var attempt = session == null ? null : session.attempt;
+        if (attempt == null || attempt.listener != listener || !attempt.requested || !attempt.isRunning()) {
+            throw new BadFrameException("No handshake waits for a hello from " + listener.getOwner().getName());
+        }
+
+        ClientInfo info;
+        try {
+            info = Hello.Reply.read(frame).info();
+        } catch (BadFrameException e) {
+            Handshake.finish(attempt, ClientInfo.NONE);
+            throw e;
+        }
+
+        Handshake.finish(attempt, info);
+    }
+
+    /**
+     * Finishes a handshake once: records the info of the client for {@code LOG_IN}, logs it, and finishes the task, so
+     * that the configuration goes on.
+     *
+     * @param attempt the handshake
+     * @param info the info of the client
+     */
+    private static void finish(Attempt attempt, ClientInfo info) {
+        if (attempt.finished) {
+            return;
+        }
+
+        attempt.finished = true;
+        WAITING.remove(attempt);
+
+        var listener = attempt.listener;
+        var session = attempt.session;
+        if (session.attempt != attempt) {
+            return;
+        }
+
+        session.result = info;
+        Handshake.log(listener.getOwner().getName(), info);
+        if (!listener.isAcceptingMessages()) {
+            return;
+        }
+
+        try {
+            ((MixinServerConfigurationPacketListenerImplTasks) (Object) listener).atlantis$finishCurrentTask(HelloTask.TYPE);
+        } catch (IllegalStateException e) {
+            AtlantisLogger.warn("Could not finish the Atlantis hello of {}: {}", listener.getOwner().getName(), e.getMessage());
+        }
+    }
+
+    /**
+     * Logs the info of a client at the debug level, and one info line for each Tine whose messages are off for it
+     * because the client has another schema hash, or for all Tines if the protocol versions differ.
+     *
+     * @param name the name of the player
+     * @param info the info of the client
+     */
+    private static void log(String name, ClientInfo info) {
+        AtlantisLogger.debug("The client of {} has Atlantis {}, protocol {} and the Tines {}", name, info.atlantisVersion(), info.protocol(), info.tines());
+        if (!info.hasAtlantis()) {
+            return;
+        }
+
+        if (info.protocol() != Network.PROTOCOL) {
+            AtlantisLogger.info("The client of {} has Atlantis {} with protocol {}, not {}, so no Tine messages go to it", name, info.atlantisVersion(), info.protocol(),
+                    Network.PROTOCOL);
+            return;
+        }
+
+        TineSchemas.current().forEach((id, hash) -> {
+            var tine = info.tines().get(id);
+            if (tine != null && tine.schemaHash() != hash) {
+                AtlantisLogger.info("The client of {} has Tine {} {} with other messages than this server, so its messages are off for the player", name, id, tine.version());
+            }
+        });
+    }
+
+    /**
+     * @return a random ID for a barrier ping, never {@code 0} or {@code 0xFAB71C}
+     */
+    private static int barrierId() {
+        int id;
+        do {
+            id = ThreadLocalRandom.current().nextInt();
+        } while (id == NEOFORGE_PING || id == FABRIC_PING);
+        return id;
+    }
+
+    /**
+     * The handshake state of one connection, an attachment of its {@link ConnectionFrames}. Its fields change on the
+     * server thread, except when a task starts.
+     */
+    static final class Session implements AutoCloseable {
+
+        private final UUID player;
+        private volatile @Nullable Attempt attempt;
+        private volatile @Nullable ClientInfo result;
+        private volatile boolean configuring;
+
+        /**
+         * Creates the state of a connection.
+         *
+         * @param player the UUID of the player of the connection
+         */
+        Session(UUID player) {
+            this.player = player;
+        }
+
+        /**
+         * Forgets the handshake of the connection when it closes. If it closes during a configuration, the player
+         * never logs in with it: the player loses the info that a reconfiguration kept, because {@code LOG_OUT} does
+         * not fire again.
+         */
+        @Override
+        public void close() {
+            var attempt = this.attempt;
+            if (attempt != null) {
+                WAITING.remove(attempt);
+            }
+
+            if (this.configuring) {
+                PLAYERS.remove(this.player);
+            }
+        }
+    }
+
+    /**
+     * One handshake: the hello task of one configuration of a connection.
+     */
+    static final class Attempt {
+
+        private final ServerConfigurationPacketListenerImpl listener;
+        private final Session session;
+        private final long started;
+        private final long timeout;
+        private volatile int barrier;
+        private boolean requested;
+        private boolean finished;
+
+        /**
+         * Creates a handshake.
+         *
+         * @param listener the configuration listener of the connection
+         * @param session the handshake state of the connection
+         * @param started the time when the task started, from {@link System#nanoTime()}
+         * @param timeout how long the server waits for the hello, in nanoseconds
+         */
+        Attempt(ServerConfigurationPacketListenerImpl listener, Session session, long started, long timeout) {
+            this.listener = listener;
+            this.session = session;
+            this.started = started;
+            this.timeout = timeout;
+        }
+
+        /**
+         * @return the server of the connection
+         */
+        MinecraftServer server() {
+            return ((MixinServerCommonPacketListenerImpl) (Object) this.listener).atlantis$getServer();
+        }
+
+        /**
+         * @return {@code true} if the handshake did not finish and its connection is open
+         */
+        boolean isRunning() {
+            return !this.finished && this.listener.isAcceptingMessages();
+        }
+    }
+}

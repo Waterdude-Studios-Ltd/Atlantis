@@ -416,7 +416,7 @@ public final class Frames {
      * @param server the server
      * @param task the task
      */
-    private static void onServerThread(MinecraftServer server, Runnable task) {
+    static void onServerThread(MinecraftServer server, Runnable task) {
         if (server.isSameThread()) {
             task.run();
         } else if (!server.isStopped()) {

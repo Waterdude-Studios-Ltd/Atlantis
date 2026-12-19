@@ -11,6 +11,7 @@ import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
 import de.waterdu.atlantis.mod.version.UpdateChecker;
 import de.waterdu.atlantis.network.internal.AtlantisFrame;
 import de.waterdu.atlantis.network.internal.Frames;
+import de.waterdu.atlantis.network.internal.HelloTask;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionCheck;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionStatus;
 import de.waterdu.atlantis.trident.Trident;
@@ -26,6 +27,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerCommonPacketListenerImpl;
+import net.minecraft.server.network.ServerConfigurationPacketListenerImpl;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ForcedChunksSavedData;
@@ -53,6 +55,7 @@ import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import net.neoforged.neoforge.network.event.RegisterConfigurationTasksEvent;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 import net.neoforged.neoforge.network.registration.HandlerThread;
@@ -98,7 +101,8 @@ public class NeoForgeProxy extends NeoForgeTridentHost implements ModLoaderDeleg
 
     /**
      * Calls {@link #init} at {@link FMLCommonSetupEvent}, registers the {@code atlantis:main} channel at
-     * {@link RegisterPayloadHandlersEvent}, then runs the bootstrap.
+     * {@link RegisterPayloadHandlersEvent}, adds the {@link HelloTask} of each configuration at
+     * {@link RegisterConfigurationTasksEvent}, then runs the bootstrap.
      */
     @Override
     public void setup() {
@@ -106,6 +110,7 @@ public class NeoForgeProxy extends NeoForgeTridentHost implements ModLoaderDeleg
 
         bus.addListener(FMLCommonSetupEvent.class, it -> this.init(it, it::enqueueWork));
         bus.addListener(RegisterPayloadHandlersEvent.class, NeoForgeProxy::registerPayloads);
+        bus.addListener(RegisterConfigurationTasksEvent.class, NeoForgeProxy::registerHelloTask);
 
         ModLoaderDelegate.super.setup();
     }
@@ -151,6 +156,17 @@ public class NeoForgeProxy extends NeoForgeTridentHost implements ModLoaderDeleg
                 .optional()
                 .executesOn(HandlerThread.NETWORK)
                 .commonBidirectional(AtlantisFrame.TYPE, AtlantisFrame.STREAM_CODEC, NeoForgeProxy::receiveFrame);
+    }
+
+    /**
+     * Adds the {@link HelloTask} to a configuration. NeoForge runs the tasks of this event after its own registry sync
+     * and the vanilla one, and after the pong that made the payload setup of the connection, so the check of the
+     * channel in the task is valid.
+     *
+     * @param event the event of the mod bus
+     */
+    private static void registerHelloTask(RegisterConfigurationTasksEvent event) {
+        event.register(new HelloTask((ServerConfigurationPacketListenerImpl) event.getListener()));
     }
 
     /**

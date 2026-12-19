@@ -4,6 +4,8 @@ import com.google.common.annotations.VisibleForTesting;
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.file.FileExtensions;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
+import de.waterdu.atlantis.network.TineMessage;
+import de.waterdu.atlantis.network.TineRequest;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapped;
 import de.waterdu.atlantis.lang.LangFile;
 import de.waterdu.atlantis.lang.LangRegistry;
@@ -14,6 +16,7 @@ import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.java.version.Version;
 import de.waterdu.atlantis.util.java.version.VersionRange;
 import io.github.classgraph.ClassGraph;
+import io.github.classgraph.ClassInfo;
 import org.jspecify.annotations.Nullable;
 
 import java.io.File;
@@ -325,8 +328,7 @@ public final class Trident {
             return container;
         }
 
-        var source = container.source().withGeneration(current.generation() + 1, current.source());
-        return new TineContainer(container.metadata(), container.paths(), container.mainClass(), source, container.classNames(), container.classes());
+        return container.withSource(container.source().withGeneration(current.generation() + 1, current.source()));
     }
 
     /**
@@ -1082,7 +1084,8 @@ public final class Trident {
 
     /**
      * Scans the paths of a Tine with ClassGraph. It reads the {@value TineMetadata#FILE_NAME}, the {@link Tine}
-     * class, the names of all classes and the classes that have each annotation.
+     * class, the names of all classes, the classes that have each annotation, and the records that implement
+     * {@link TineMessage}. A record that implements it only through an interface of another Tine is not found.
      *
      * @param paths the paths to scan
      * @param origin the path that names the Tine in the log
@@ -1110,7 +1113,12 @@ public final class Trident {
                 classes.put(annotation, scan.getClassesWithAnnotation(annotation.getName()).getNames());
             }
 
-            return new Scan(metadata, mainClasses.isEmpty() ? null : mainClasses.getFirst(), Set.copyOf(scan.getAllClasses().getNames()), classes);
+            var messageTypes = new HashSet<String>();
+            for (var type : List.of(TineMessage.class, TineRequest.class)) {
+                messageTypes.addAll(scan.getClassesImplementing(type.getName()).filter(ClassInfo::isRecord).getNames());
+            }
+
+            return new Scan(metadata, mainClasses.isEmpty() ? null : mainClasses.getFirst(), Set.copyOf(scan.getAllClasses().getNames()), classes, messageTypes);
         } catch (IOException | RuntimeException e) {
             TridentLogger.error("Skipping " + origin.getFileName() + ", it could not be read", e);
             return null;
@@ -1351,8 +1359,9 @@ public final class Trident {
      * @param mainClass the name of the {@link Tine} class, or {@code null} if the Tine has none
      * @param classNames the binary names of all classes of the Tine
      * @param classes the binary names of the classes that have each annotation
+     * @param messageTypes the binary names of the records of the Tine that implement {@link TineMessage}
      */
-    private record Scan(TineMetadata metadata, @Nullable String mainClass, Set<String> classNames, Map<Class<? extends Annotation>, List<String>> classes) {
+    private record Scan(TineMetadata metadata, @Nullable String mainClass, Set<String> classNames, Map<Class<? extends Annotation>, List<String>> classes, Set<String> messageTypes) {
 
         /**
          * Creates the container of the first generation of the Tine.
@@ -1362,7 +1371,7 @@ public final class Trident {
          * @return the container
          */
         TineContainer toContainer(List<Path> paths, TineSource source) {
-            return new TineContainer(this.metadata, paths, this.mainClass, source, this.classNames, this.classes);
+            return new TineContainer(this.metadata, paths, this.mainClass, source, this.classNames, this.classes, this.messageTypes);
         }
     }
 }

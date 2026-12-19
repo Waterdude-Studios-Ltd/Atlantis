@@ -1,10 +1,20 @@
 package de.waterdu.atlantis.client.network;
 
+import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.mixin.network.MixinClientCommonPacketListenerImpl;
+import de.waterdu.atlantis.network.ClientInfo;
+import de.waterdu.atlantis.network.Network;
+import de.waterdu.atlantis.network.internal.BadFrameException;
 import de.waterdu.atlantis.network.internal.ConnectionFrames;
 import de.waterdu.atlantis.network.internal.FrameConnection;
+import de.waterdu.atlantis.network.internal.FrameKind;
+import de.waterdu.atlantis.network.internal.FrameReader;
+import de.waterdu.atlantis.network.internal.FrameWriter;
 import de.waterdu.atlantis.network.internal.Frames;
+import de.waterdu.atlantis.network.internal.Hello;
+import de.waterdu.atlantis.network.internal.TineSchemas;
+import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
@@ -12,15 +22,20 @@ import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.Connection;
 import net.minecraft.network.PacketListener;
+import net.minecraft.network.protocol.PacketFlow;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.ref.WeakReference;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * The client side of the {@code atlantis:main} channel. It reads the frames that come to the client with
  * {@link Frames}, runs their handlers on the client main thread, and sends frames to the server through the
- * {@link ClientChannel} of the loader. Only client code uses it: a dedicated server never loads it.
+ * {@link ClientChannel} of the loader. It answers the hello request of the server with the hello of this client.
+ * Only client code uses it: a dedicated server never loads it.
  */
 public final class ClientNetwork {
 
@@ -38,14 +53,28 @@ public final class ClientNetwork {
     }
 
     /**
-     * Installs the channel of the loader, and the receiver of the frames that come to the client into
-     * {@link Frames}. The client entry point of each loader calls it once.
+     * Installs the channel of the loader, the receiver of the frames that come to the client into {@link Frames}, and
+     * the client handler of {@link FrameKind#HELLO_REQUEST}. The client entry point of each loader calls it once.
      *
      * @param channel the channel of the loader
      */
     public static void install(ClientChannel channel) {
         ClientNetwork.channel = channel;
         Frames.installClient(ClientNetwork::receive);
+        Frames.handleOnClient(FrameKind.HELLO_REQUEST, ClientNetwork::onHelloRequest);
+    }
+
+    /**
+     * Gives the Tines whose messages are on for a connection: the server has the protocol version of this client, and
+     * has each Tine with the schema hash that the Tine has on this client. The hello request of the server sets them.
+     *
+     * @param listener the client listener of the connection
+     * @return the IDs of the Tines, or none before the hello request or after the connection closed
+     */
+    public static Set<String> enabledTines(PacketListener listener) {
+        var state = ClientNetwork.frames(listener);
+        var tines = state == null ? null : state.attached(ServerTines.class);
+        return tines == null ? Set.of() : tines.enabled;
     }
 
     /**
@@ -130,6 +159,45 @@ public final class ClientNetwork {
     }
 
     /**
+     * Handles the hello request of the server, on the client main thread: records the Tines whose messages are on for
+     * the connection, and replies with the hello of this client through the listener that got the request. A
+     * reconfiguration sends a new request on the same connection, which replaces the Tines.
+     *
+     * @param listener the client listener of the connection
+     * @param connection the frame state of the connection
+     * @param frame the hello request
+     * @throws BadFrameException if the request cannot be read
+     */
+    private static void onHelloRequest(PacketListener listener, ConnectionFrames connection, FrameReader.Frame frame) {
+        var request = Hello.Request.read(frame);
+        var local = TineSchemas.current();
+        var enabled = new HashSet<String>();
+        if (request.protocol() == Network.PROTOCOL) {
+            request.tines().forEach((id, hash) -> {
+                if (hash.equals(local.get(id))) {
+                    enabled.add(id);
+                }
+            });
+        }
+
+        connection.attachment(ServerTines.class, ServerTines::new).enabled = Set.copyOf(enabled);
+
+        var tines = new HashMap<String, ClientInfo.TineInfo>();
+        local.forEach((id, hash) -> {
+            var container = Trident.container(id);
+            if (container != null) {
+                tines.put(id, new ClientInfo.TineInfo(container.metadata().version(), hash));
+            }
+        });
+
+        var reply = new Hello.Reply(new ClientInfo(Atlantis.VERSION, Network.PROTOCOL, tines));
+        var frames = FrameWriter.write(FrameKind.HELLO, reply::write, ClientNetwork.registryAccess(listener), PacketFlow.SERVERBOUND);
+        if (!ClientNetwork.send(listener, frames)) {
+            AtlantisLogger.debug("Could not send the Atlantis hello to the server, which does not have the channel");
+        }
+    }
+
+    /**
      * Gets a frame on the thread that the loader delivers it on, and passes it to {@link Frames}.
      *
      * @param listener the client listener of the connection
@@ -155,5 +223,13 @@ public final class ClientNetwork {
      */
     private static Connection connection(PacketListener listener) {
         return ((MixinClientCommonPacketListenerImpl) listener).atlantis$getConnection();
+    }
+
+    /**
+     * The Tines whose messages are on for a connection, an attachment of the frame state of the connection.
+     */
+    private static final class ServerTines {
+
+        private volatile Set<String> enabled = Set.of();
     }
 }

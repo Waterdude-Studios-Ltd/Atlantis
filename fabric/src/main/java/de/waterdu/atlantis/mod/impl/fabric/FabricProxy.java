@@ -6,6 +6,7 @@ import de.waterdu.atlantis.mod.proxy.delegate.ModLoaderDelegate;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEventBus;
 import de.waterdu.atlantis.network.internal.AtlantisFrame;
 import de.waterdu.atlantis.network.internal.Frames;
+import de.waterdu.atlantis.network.internal.HelloTask;
 import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.util.bootstrap.AnnotationScanner;
 import de.waterdu.atlantis.util.server.CommandRegistry;
@@ -20,6 +21,7 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerWorldEvents;
 import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+import net.fabricmc.fabric.api.networking.v1.ServerConfigurationConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerConfigurationNetworking;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.fabricmc.loader.api.FabricLoader;
@@ -98,16 +100,20 @@ public class FabricProxy extends FabricTridentHost implements ModLoaderDelegate 
 
     /**
      * Registers the payload type of the {@code atlantis:main} channel in the four payload type registries, because both
-     * sides encode and decode it in both directions, and the server receivers for the configuration phase and the
-     * game. The receivers are what the server tells a client that it can get. The configuration receiver runs on the
-     * network thread and the game receiver on the server thread; {@link Frames} runs the handlers on the server thread.
-     * The client receivers are registered by {@code AtlantisFabricClient}.
+     * sides encode and decode it in both directions, the {@link HelloTask} of each configuration, and the server
+     * receivers for the configuration phase and the game. The task is added at
+     * {@code ServerConfigurationConnectionEvents.CONFIGURE} as a normal task, after the register of a Fabric client
+     * or the pong of a client without one, so it runs before the registry sync of vanilla. The receivers are what the
+     * server tells a client that it can get. The configuration receiver runs on the network thread and the game
+     * receiver on the server thread; {@link Frames} runs the handlers on the server thread. The client receivers are
+     * registered by {@code AtlantisFabricClient}.
      */
     private static void registerChannel() {
         PayloadTypeRegistry.configurationC2S().register(AtlantisFrame.TYPE, AtlantisFrame.STREAM_CODEC);
         PayloadTypeRegistry.configurationS2C().register(AtlantisFrame.TYPE, AtlantisFrame.STREAM_CODEC);
         PayloadTypeRegistry.playC2S().register(AtlantisFrame.TYPE, AtlantisFrame.STREAM_CODEC);
         PayloadTypeRegistry.playS2C().register(AtlantisFrame.TYPE, AtlantisFrame.STREAM_CODEC);
+        ServerConfigurationConnectionEvents.CONFIGURE.register((handler, server) -> handler.addTask(new HelloTask(handler)));
         ServerConfigurationNetworking.registerGlobalReceiver(AtlantisFrame.TYPE, (payload, context) -> Frames.receiveOnServer(context.networkHandler(), payload.data()));
         ServerPlayNetworking.registerGlobalReceiver(AtlantisFrame.TYPE, (payload, context) -> Frames.receiveOnServer(context.player().connection, payload.data()));
     }

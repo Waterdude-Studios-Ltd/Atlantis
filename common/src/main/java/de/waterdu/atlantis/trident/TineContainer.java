@@ -2,6 +2,8 @@ package de.waterdu.atlantis.trident;
 
 import de.waterdu.atlantis.mod.version.UpdateChecker;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
+import de.waterdu.atlantis.network.TineMessage;
+import de.waterdu.atlantis.network.TineRequest;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.annotation.Annotation;
@@ -22,6 +24,8 @@ import java.util.Set;
  * @param source the bytes of this generation of the Tine
  * @param classNames the binary names of all classes that the scan found
  * @param classes the binary names of the classes that have each annotation that the scan looked for
+ * @param messageTypes the binary names of the records of the Tine that the scan found to implement
+ *     {@link TineMessage}, directly or through an interface of the Tine or {@link TineRequest}
  */
 public record TineContainer(
         TineMetadata metadata,
@@ -29,7 +33,8 @@ public record TineContainer(
         @Nullable String mainClass,
         TineSource source,
         Set<String> classNames,
-        Map<Class<? extends Annotation>, List<String>> classes
+        Map<Class<? extends Annotation>, List<String>> classes,
+        Set<String> messageTypes
 ) {
 
     /**
@@ -41,6 +46,7 @@ public record TineContainer(
      * @param source the bytes of this generation of the Tine
      * @param classNames the binary names of all classes that the scan found
      * @param classes the binary names of the classes that have each annotation
+     * @param messageTypes the binary names of the message records of the Tine
      */
     public TineContainer {
         paths = List.copyOf(paths);
@@ -48,6 +54,21 @@ public record TineContainer(
         var copy = new HashMap<Class<? extends Annotation>, List<String>>();
         classes.forEach((annotation, names) -> copy.put(annotation, List.copyOf(names)));
         classes = Map.copyOf(copy);
+        messageTypes = Set.copyOf(messageTypes);
+    }
+
+    /**
+     * Creates the container of a Tine that has no message records.
+     *
+     * @param metadata the metadata from the {@code tine.json} of the Tine
+     * @param paths the jar or directories of the Tine
+     * @param mainClass the name of the {@link Tine} class, or {@code null} if the Tine has none
+     * @param source the bytes of this generation of the Tine
+     * @param classNames the binary names of all classes that the scan found
+     * @param classes the binary names of the classes that have each annotation
+     */
+    public TineContainer(TineMetadata metadata, List<Path> paths, @Nullable String mainClass, TineSource source, Set<String> classNames, Map<Class<? extends Annotation>, List<String>> classes) {
+        this(metadata, paths, mainClass, source, classNames, classes, Set.of());
     }
 
     /**
@@ -59,6 +80,16 @@ public record TineContainer(
      */
     public TineContainer(TineMetadata metadata, List<Path> paths, @Nullable String mainClass) {
         this(metadata, paths, mainClass, TineSource.empty(1), Set.of(), Map.of());
+    }
+
+    /**
+     * Gives this container with other bytes, such as the bytes of a new generation. The other values stay.
+     *
+     * @param source the bytes
+     * @return the container with the bytes
+     */
+    public TineContainer withSource(TineSource source) {
+        return new TineContainer(this.metadata, this.paths, this.mainClass, source, this.classNames, this.classes, this.messageTypes);
     }
 
     /**

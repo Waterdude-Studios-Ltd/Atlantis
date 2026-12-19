@@ -1,0 +1,322 @@
+package de.waterdu.atlantis.gametest.network;
+
+import de.waterdu.atlantis.Atlantis;
+import de.waterdu.atlantis.gametest.AtlantisGameTest;
+import de.waterdu.atlantis.level.runtime.RuntimeDimensionTypes;
+import de.waterdu.atlantis.network.ClientInfo;
+import de.waterdu.atlantis.network.Network;
+import de.waterdu.atlantis.network.internal.AtlantisFrame;
+import de.waterdu.atlantis.network.internal.FrameKind;
+import de.waterdu.atlantis.network.internal.Handshake;
+import net.minecraft.gametest.framework.GameTestAssertException;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.protocol.game.ServerboundConfigurationAcknowledgedPacket;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
+
+import java.lang.reflect.InvocationTargetException;
+import java.time.Duration;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * Tests the handshake of the {@code atlantis:main} channel in the configuration phase: a real configuration listener
+ * of the running loader, played by a {@link ConfigurationScript} for each pair of a server and a client that the
+ * loader can have. A NeoForge client on a NeoForge server is left to the manual checks, because NeoForge's own
+ * negotiation is internal.
+ */
+public final class HandshakeGameTest {
+
+    private static final Duration SHORT_TIMEOUT = Duration.ofMillis(1);
+
+    private static final String RUNTIME_DIMENSION_TYPES = "de.waterdu.atlantis.level.runtime.RuntimeDimensionTypes";
+
+    /**
+     * Prevents instantiation.
+     */
+    private HandshakeGameTest() {}
+
+    /**
+     * Checks that a vanilla client joins: the server sends one barrier ping and no hello request, the configuration
+     * finishes, and the player has no Atlantis.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void vanillaClientJoins(GameTestHelper helper) {
+        try (var script = ConfigurationScript.start(helper)) {
+            if (ConfigurationScript.loader() == AtlantisGameTest.Loader.NEOFORGE) {
+                script.pong(ConfigurationScript.NEOFORGE_PING);
+                script.knownPacks();
+                HandshakeGameTest.answerTheBarrier(helper, script);
+            } else {
+                script.pong(ConfigurationScript.FABRIC_PING);
+                HandshakeGameTest.answerTheBarrier(helper, script);
+                script.knownPacks();
+            }
+
+            helper.assertTrue(script.helloRequests().isEmpty(), "the server sent a hello request to a vanilla client");
+            helper.assertTrue(script.finished(), "the configuration of a vanilla client did not finish");
+            helper.assertValueEqual(script.barrierPings().size(), 1, "barrier pings");
+            helper.assertValueEqual(script.finishConfiguration().client(), ClientInfo.NONE, "client info");
+        }
+
+        helper.succeed();
+    }
+
+    /**
+     * Checks that a Fabric client with Atlantis on a Fabric server gets the hello request at once, without a barrier,
+     * and that its hello gives the player its client info.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest(loader = AtlantisGameTest.Loader.FABRIC)
+    public static void atlantisClientOfTheSameLoader(GameTestHelper helper) {
+        try (var script = ConfigurationScript.start(helper)) {
+            script.register(AtlantisFrame.ID);
+
+            HandshakeGameTest.assertOneRequest(helper, script);
+            helper.assertTrue(script.barrierPings().isEmpty(), "the server sent a barrier ping to a client with the channel");
+
+            script.pong(ConfigurationScript.FABRIC_PING);
+            HandshakeGameTest.helloAndJoin(helper, script);
+        }
+
+        helper.succeed();
+    }
+
+    /**
+     * Checks that a Fabric client with Atlantis on a NeoForge server, which registers the channel before it answers the
+     * first ping, gets the hello request after the registry sync, without a barrier, and that its hello gives the
+     * player its client info.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest(loader = AtlantisGameTest.Loader.NEOFORGE)
+    public static void fabricClientOnNeoForge(GameTestHelper helper) {
+        try (var script = ConfigurationScript.start(helper)) {
+            script.register(AtlantisFrame.ID);
+            script.pong(ConfigurationScript.NEOFORGE_PING);
+
+            helper.assertTrue(script.helloRequests().isEmpty(), "the server sent a hello request before the registry sync");
+
+            script.knownPacks();
+
+            HandshakeGameTest.assertOneRequest(helper, script);
+            helper.assertTrue(script.barrierPings().isEmpty(), "the server sent a barrier ping to a client with the channel");
+            HandshakeGameTest.helloAndJoin(helper, script);
+        }
+
+        helper.succeed();
+    }
+
+    /**
+     * Checks that a NeoForge client with Atlantis on a Fabric server, which registers the channel only after the
+     * server sent its brand, gets the hello request after the barrier pong, and that its hello gives the player its
+     * client info.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest(loader = AtlantisGameTest.Loader.FABRIC)
+    public static void neoForgeClientOnFabricNeedsTheBarrier(GameTestHelper helper) {
+        try (var script = ConfigurationScript.start(helper)) {
+            script.pong(ConfigurationScript.FABRIC_PING);
+            var barriers = script.barrierPings();
+
+            helper.assertValueEqual(barriers.size(), 1, "barrier pings");
+            helper.assertTrue(script.helloRequests().isEmpty(), "the server sent a hello request before the client registered the channel");
+
+            script.register(AtlantisFrame.ID);
+            script.pong(barriers.getFirst());
+
+            HandshakeGameTest.assertOneRequest(helper, script);
+            HandshakeGameTest.helloAndJoin(helper, script);
+        }
+
+        helper.succeed();
+    }
+
+    /**
+     * Checks that a client with the channel that never sends its hello joins after the timeout without Atlantis. The
+     * test shortens the timeout of its own handshake to one millisecond, which passes within the ticks of the test,
+     * however fast the GameTest server ticks. The tick checks the timeout, so the task waits at least one tick.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void silentClientTimesOut(GameTestHelper helper) {
+        var script = new AtomicReference<ConfigurationScript>();
+        HandshakeGameTest.timeout(SHORT_TIMEOUT);
+        try {
+            script.set(ConfigurationScript.start(helper));
+            script.get().joinWithTheChannel();
+        } finally {
+            HandshakeGameTest.timeout(Handshake.DEFAULT_TIMEOUT);
+        }
+
+        helper.assertValueEqual(script.get().helloRequests().size(), 1, "hello requests");
+        helper.assertFalse(script.get().helloTaskFinished(), "the hello task finished before the timeout");
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(script.get().helloTaskFinished(), "the hello task did not finish after the timeout"))
+                .thenExecute(() -> {
+                    try (var running = script.get()) {
+                        running.afterTheHelloTask();
+                        helper.assertTrue(running.finished(), "the configuration did not finish");
+                        helper.assertValueEqual(running.finishConfiguration().client(), ClientInfo.NONE, "client info");
+                    }
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Checks that a hello that cannot be read counts as a bad frame of the connection, and that the hello task still
+     * finishes, without Atlantis.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void badHelloIsDropped(GameTestHelper helper) {
+        try (var script = ConfigurationScript.start(helper)) {
+            script.joinWithTheChannel();
+            HandshakeGameTest.assertOneRequest(helper, script);
+
+            script.frame(new byte[] {(byte) FrameKind.HELLO.id(), (byte) Network.PROTOCOL, 100});
+            var frames = script.frames();
+
+            helper.assertTrue(frames != null && frames.badFrames().count() == 1, "the bad hello was not counted");
+            helper.assertTrue(script.helloTaskFinished(), "the hello task did not finish after a bad hello");
+
+            script.afterTheHelloTask();
+            helper.assertTrue(script.finished(), "the configuration did not finish");
+            helper.assertValueEqual(script.finishConfiguration().client(), ClientInfo.NONE, "client info");
+        }
+
+        helper.succeed();
+    }
+
+    /**
+     * Checks that the client info stays through a reconfiguration for a runtime dimension type, which logs the player
+     * out and in again, and that the handshake runs once in the new configuration and replaces the info.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void aReconfigurationKeepsTheClientInfo(GameTestHelper helper) {
+        try (var script = ConfigurationScript.start(helper)) {
+            script.joinWithTheChannel();
+            var first = HandshakeGameTest.helloAndJoin(helper, script, "10.0.0-first");
+            var uuid = first.getUUID();
+
+            HandshakeGameTest.reconfigure(first);
+            first.connection.handleConfigurationAcknowledged(ServerboundConfigurationAcknowledgedPacket.INSTANCE);
+            script.followReconfiguration();
+
+            helper.assertValueEqual(Handshake.info(uuid).atlantisVersion(), "10.0.0-first", "client info during the reconfiguration");
+
+            script.joinWithTheChannel();
+            HandshakeGameTest.assertOneRequest(helper, script);
+            var second = HandshakeGameTest.helloAndJoin(helper, script, "10.0.0-second");
+
+            helper.assertValueEqual(second.getUUID(), uuid, "player");
+            helper.assertValueEqual(script.helloRequests().size(), 1, "hello requests of the reconfiguration");
+        }
+
+        helper.succeed();
+    }
+
+    /**
+     * Answers the one barrier ping of the server.
+     *
+     * @param helper the helper of the running test
+     * @param script the script
+     */
+    private static void answerTheBarrier(GameTestHelper helper, ConfigurationScript script) {
+        var barriers = script.barrierPings();
+        helper.assertValueEqual(barriers.size(), 1, "barrier pings");
+        script.pong(barriers.getFirst());
+    }
+
+    /**
+     * Checks that the server sent one hello request, with its Atlantis version and protocol version.
+     *
+     * @param helper the helper of the running test
+     * @param script the script
+     */
+    private static void assertOneRequest(GameTestHelper helper, ConfigurationScript script) {
+        var requests = script.helloRequests();
+        helper.assertValueEqual(requests.size(), 1, "hello requests");
+        helper.assertValueEqual(requests.getFirst().protocol(), Network.PROTOCOL, "protocol of the request");
+        helper.assertValueEqual(requests.getFirst().atlantisVersion(), Atlantis.VERSION, "Atlantis version of the request");
+    }
+
+    /**
+     * Sends the hello of a client with Atlantis, ends the configuration, and checks that the player has the info of
+     * the hello.
+     *
+     * @param helper the helper of the running test
+     * @param script the script
+     */
+    private static void helloAndJoin(GameTestHelper helper, ConfigurationScript script) {
+        HandshakeGameTest.helloAndJoin(helper, script, "10.0.0-gametest");
+    }
+
+    /**
+     * Sends the hello of a client with Atlantis, ends the configuration, and checks that the player has the info of
+     * the hello.
+     *
+     * @param helper the helper of the running test
+     * @param script the script
+     * @param version the Atlantis version of the client
+     * @return the player
+     */
+    private static ServerPlayer helloAndJoin(GameTestHelper helper, ConfigurationScript script, String version) {
+        var info = new ClientInfo(version, Network.PROTOCOL, Map.of("gametest", new ClientInfo.TineInfo("1.0.0", 42L)));
+        script.hello(info);
+
+        helper.assertTrue(script.helloTaskFinished(), "the hello task did not finish after the hello");
+
+        script.afterTheHelloTask();
+        var player = script.finishConfiguration();
+
+        helper.assertTrue(player.client().hasAtlantis(), "the player has no Atlantis");
+        helper.assertValueEqual(player.client(), info, "client info");
+        return player;
+    }
+
+    /**
+     * Sends a player back into configuration as {@code RuntimeDimensionTypes} does for a runtime dimension type, with
+     * the overworld as its target. It calls the private {@code reconfigure} with reflection.
+     *
+     * @param player the player
+     */
+    private static void reconfigure(ServerPlayer player) {
+        try {
+            var pending = Class.forName(RUNTIME_DIMENSION_TYPES + "$Pending");
+            var constructor = pending.getDeclaredConstructor(ResourceKey.class, Vec3.class, float.class, float.class, long.class);
+            constructor.setAccessible(true);
+            var target = constructor.newInstance(Level.OVERWORLD, player.position(), 0.0F, 0.0F, System.currentTimeMillis());
+            var method = RuntimeDimensionTypes.class.getDeclaredMethod("reconfigure", ServerPlayer.class, pending);
+            method.setAccessible(true);
+            method.invoke(null, player, target);
+        } catch (ReflectiveOperationException e) {
+            throw new GameTestAssertException("Cannot reconfigure the player: " + e);
+        }
+    }
+
+    /**
+     * Sets how long the server waits for a hello, through the package-private setter of {@link Handshake}.
+     *
+     * @param timeout the timeout
+     */
+    private static void timeout(Duration timeout) {
+        try {
+            var method = Handshake.class.getDeclaredMethod("timeout", Duration.class);
+            method.setAccessible(true);
+            method.invoke(null, timeout);
+        } catch (NoSuchMethodException | IllegalAccessException | InvocationTargetException e) {
+            throw new IllegalStateException("Cannot set the timeout of the handshake", e);
+        }
+    }
+}

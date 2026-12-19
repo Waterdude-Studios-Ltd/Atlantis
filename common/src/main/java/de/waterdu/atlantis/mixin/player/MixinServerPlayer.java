@@ -2,6 +2,8 @@ package de.waterdu.atlantis.mixin.player;
 
 import com.mojang.authlib.GameProfile;
 import de.waterdu.atlantis.file.AtlantisData;
+import de.waterdu.atlantis.network.ClientInfo;
+import de.waterdu.atlantis.network.internal.Handshake;
 import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.permission.Permissions;
 import de.waterdu.atlantis.ui.api.Page;
@@ -77,6 +79,16 @@ public abstract class MixinServerPlayer extends Player {
     @Override
     public Audience audience() {
         return Audiences.player(this.uuid);
+    }
+
+    /**
+     * Gives what the client of this player told the server in its hello.
+     *
+     * @return the info of the client, from {@link Handshake#info(java.util.UUID)}
+     */
+    @Override
+    public ClientInfo client() {
+        return Handshake.info(this.uuid);
     }
 
     /**

@@ -759,6 +759,34 @@ public class TridentTest {
     }
 
     /**
+     * Checks that the scan finds the message records of a Tine: records that implement {@code TineMessage} or
+     * {@code TineRequest} directly or through an interface of the Tine, but no interface and no class that is not a
+     * record.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void findsMessageRecords(TestModLoader loader) throws IOException {
+        jar(loader, "a.jar", """
+                {"id": "a", "version": "1.0.0"}
+                """, compile(Map.of(
+                "a.Main", MAIN.formatted("a"),
+                "a.Points", "package a; public record Points(int points) implements de.waterdu.atlantis.network.TineMessage {}",
+                "a.Ask", "package a; public record Ask(String name) implements de.waterdu.atlantis.network.TineRequest<Integer> {}",
+                "a.Event", "package a; public interface Event extends de.waterdu.atlantis.network.TineMessage {}",
+                "a.Joined", "package a; public record Joined(String name) implements Event {}",
+                "a.Holder", "package a; public class Holder { public record Nested(long value) implements de.waterdu.atlantis.network.TineMessage {} }",
+                "a.Plain", "package a; public record Plain(int value) {}",
+                "a.NotARecord", "package a; public class NotARecord implements de.waterdu.atlantis.network.TineMessage {}"
+        )));
+
+        bootstrap(loader);
+
+        assertThat(Objects.requireNonNull(Trident.container("a")).messageTypes())
+                .containsExactlyInAnyOrder("a.Points", "a.Ask", "a.Joined", "a.Holder$Nested");
+    }
+
+    /**
      * Checks that {@link Trident#add}, {@link Trident#replace} and {@link Trident#remove} change the loaded Tines,
      * keep dependencies before their dependents, and update {@link TineOwnership}.
      *

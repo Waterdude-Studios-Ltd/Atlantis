@@ -14,6 +14,7 @@ import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.lang.LangFile;
 import de.waterdu.atlantis.lang.LangRegistry;
+import de.waterdu.atlantis.network.internal.TineSchemas;
 import de.waterdu.atlantis.permission.PermissionRegistry;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
@@ -415,15 +416,25 @@ public final class TineReloader {
 
     /**
      * Runs the step on the server thread between ticks, or at once if no server runs. If the server stops before the
-     * step runs, {@link #onServerStopped()} fails it.
+     * step runs, {@link #onServerStopped()} fails it. After the step, also when it fails, the schema hashes of the
+     * messages of the Tines are brought up to date with {@link TineSchemas#refresh()}, on the thread that changed the
+     * Tines.
      *
      * @param step the step
      * @return the result of the step
      */
     private static CompletableFuture<Result> onServerThread(Supplier<Result> step) {
+        Supplier<Result> refreshing = () -> {
+            try {
+                return step.get();
+            } finally {
+                TineSchemas.refresh();
+            }
+        };
+
         MinecraftServer server = Mods.modLoader().server();
         if (server == null) {
-            return CompletableFuture.completedFuture(step.get());
+            return CompletableFuture.completedFuture(refreshing.get());
         }
 
         var future = new CompletableFuture<Result>();
@@ -435,7 +446,7 @@ public final class TineReloader {
             }
 
             try {
-                future.complete(step.get());
+                future.complete(refreshing.get());
             } catch (Throwable e) {
                 future.completeExceptionally(e);
             }
@@ -1013,8 +1024,7 @@ public final class TineReloader {
      * @return the next generation
      */
     private static TineContainer rebase(TineContainer scanned, TineContainer last) {
-        var source = scanned.source().withGeneration(last.generation() + 1, last.source());
-        return new TineContainer(scanned.metadata(), scanned.paths(), scanned.mainClass(), source, scanned.classNames(), scanned.classes());
+        return scanned.withSource(scanned.source().withGeneration(last.generation() + 1, last.source()));
     }
 
     /**

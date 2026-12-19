@@ -29,6 +29,7 @@
     "network.MixinConnection",
     "network.MixinServerCommonPacketListenerImpl",
     "network.MixinServerCommonPacketListenerImplPong",
+    "network.MixinServerConfigurationPacketListenerImplTasks",
     "network.MixinServerGamePacketListenerImpl",
     "player.MixinCommands",
     "player.MixinCommandSourceStack",

@@ -1,0 +1,309 @@
+package de.waterdu.atlantis.network.internal;
+
+import de.waterdu.atlantis.network.ClientInfo;
+import de.waterdu.atlantis.network.Network;
+import de.waterdu.atlantis.network.TineMessage;
+import de.waterdu.atlantis.test.AtlantisTestEnvironment;
+import de.waterdu.atlantis.test.MinecraftBootstrapped;
+import de.waterdu.atlantis.trident.TineContainer;
+import de.waterdu.atlantis.trident.TineMetadata;
+import de.waterdu.atlantis.trident.TineSource;
+import de.waterdu.atlantis.trident.Trident;
+import io.netty.buffer.Unpooled;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.protocol.PacketFlow;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Consumer;
+import java.util.stream.Collectors;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * Tests {@link Handshake}: the client info of each player, the Tines whose messages are on for a player, and the
+ * bodies of the hello frames.
+ */
+@MinecraftBootstrapped
+@ExtendWith(AtlantisTestEnvironment.class)
+class HandshakeTest {
+
+    private static final Set<String> CLASSES = Set.of(HandshakeTest.class.getName());
+
+    /**
+     * Removes the Tines, schemas and client infos that a test made.
+     */
+    @AfterEach
+    void clear() {
+        Trident.resetForTesting();
+        TineSchemas.resetForTesting();
+        Handshake.resetForTesting();
+    }
+
+    /**
+     * Checks that the messages of a Tine are on for a player only when the client has the Tine with the schema hash
+     * of the server, and that a Tine that the server lacks, or that has no messages, is never on.
+     */
+    @Test
+    void enabledTinesNeedTheSameHash() {
+        Trident.add(container("points", Points.class));
+        Trident.add(container("skills", Skill.class));
+        Trident.add(container("quiet"));
+        var server = TineSchemas.current();
+        var player = UUID.randomUUID();
+        var frames = new ConnectionFrames(PacketFlow.SERVERBOUND);
+
+        Handshake.configured(frames, player, info(Network.PROTOCOL, Map.of(
+                "points", server.get("points"),
+                "skills", server.get("skills") + 1,
+                "quiet", 7L,
+                "other", 7L
+        )));
+        Handshake.login(frames, player);
+
+        assertThat(server).containsOnlyKeys("points", "skills");
+        assertThat(Handshake.enabledTines(player)).containsExactly("points");
+        assertThat(Handshake.info(player).hasTine("points")).isTrue();
+        assertThat(Handshake.info(player).hasTine("skills")).isFalse();
+        assertThat(Handshake.info(player).hasTine("quiet")).isFalse();
+        assertThat(Handshake.info(player).hasTine("other")).isFalse();
+    }
+
+    /**
+     * Checks that a client with another protocol version gets no Tine messages, also for Tines with the same hash,
+     * but still counts as a client with Atlantis.
+     */
+    @Test
+    void protocolMismatchEnablesNothing() {
+        Trident.add(container("points", Points.class));
+        var player = UUID.randomUUID();
+        var frames = new ConnectionFrames(PacketFlow.SERVERBOUND);
+        var info = info(Network.PROTOCOL + 1, Map.of("points", TineSchemas.current().get("points")));
+
+        Handshake.configured(frames, player, info);
+        Handshake.login(frames, player);
+
+        assertThat(Handshake.info(player)).isEqualTo(info);
+        assertThat(Handshake.info(player).hasAtlantis()).isTrue();
+        assertThat(Handshake.info(player).hasTine("points")).isFalse();
+        assertThat(Handshake.enabledTines(player)).isEmpty();
+    }
+
+    /**
+     * Checks that the client info stays through a reconfiguration, which logs the player out and in again, and that
+     * the newest handshake replaces it without a second entry.
+     */
+    @Test
+    void infoSurvivesAReconfiguration() {
+        var player = UUID.randomUUID();
+        var frames = new ConnectionFrames(PacketFlow.SERVERBOUND);
+        var first = info(Network.PROTOCOL, Map.of());
+        var second = new ClientInfo("10.0.1", Network.PROTOCOL, Map.of());
+
+        Handshake.configured(frames, player, first);
+        Handshake.login(frames, player);
+        Handshake.logout(player, true);
+
+        assertThat(Handshake.info(player)).isEqualTo(first);
+
+        Handshake.configured(frames, player, second);
+        Handshake.login(frames, player);
+
+        assertThat(Handshake.info(player)).isEqualTo(second);
+        assertThat(Handshake.players()).isEqualTo(1);
+    }
+
+    /**
+     * Checks that a logout that is not a reconfiguration forgets the client info.
+     */
+    @Test
+    void logoutForgets() {
+        var player = UUID.randomUUID();
+        var frames = new ConnectionFrames(PacketFlow.SERVERBOUND);
+
+        Handshake.configured(frames, player, info(Network.PROTOCOL, Map.of()));
+        Handshake.login(frames, player);
+        Handshake.logout(player, false);
+
+        assertThat(Handshake.info(player)).isEqualTo(ClientInfo.NONE);
+        assertThat(Handshake.players()).isZero();
+    }
+
+    /**
+     * Checks that a player who disconnects during the configuration leaves nothing behind: on the first join, and
+     * during a reconfiguration, after which {@code LOG_OUT} does not fire again.
+     */
+    @Test
+    void aDisconnectDuringTheConfigurationForgets() {
+        var player = UUID.randomUUID();
+        var joining = new ConnectionFrames(PacketFlow.SERVERBOUND);
+        Handshake.configured(joining, player, info(Network.PROTOCOL, Map.of()));
+        joining.close();
+        Handshake.login(joining, player);
+
+        assertThat(Handshake.players()).isZero();
+
+        var reconfiguring = new ConnectionFrames(PacketFlow.SERVERBOUND);
+        Handshake.configured(reconfiguring, player, info(Network.PROTOCOL, Map.of()));
+        Handshake.login(reconfiguring, player);
+        Handshake.logout(player, true);
+        Handshake.configured(reconfiguring, player, info(Network.PROTOCOL, Map.of()));
+        reconfiguring.close();
+
+        assertThat(Handshake.info(player)).isEqualTo(ClientInfo.NONE);
+        assertThat(Handshake.players()).isZero();
+    }
+
+    /**
+     * Checks that both hello bodies read back as they were written.
+     */
+    @Test
+    void helloBodiesRoundTrip() {
+        var request = new Hello.Request(Network.PROTOCOL, "10.0.0", Map.of("points", 3L, "skills", -4L));
+        var reply = new Hello.Reply(new ClientInfo("10.0.0", Network.PROTOCOL, Map.of(
+                "points", new ClientInfo.TineInfo("1.2.0", 3L),
+                "skills", new ClientInfo.TineInfo("2.0.0", -4L)
+        )));
+
+        assertThat(Hello.Request.read(frame(FrameKind.HELLO_REQUEST, write(request::write)))).isEqualTo(request);
+        assertThat(Hello.Reply.read(frame(FrameKind.HELLO, write(reply::write)))).isEqualTo(reply);
+    }
+
+    /**
+     * Checks that a hello of another protocol version keeps only its protocol and Atlantis versions, and that its
+     * rest is not read.
+     */
+    @Test
+    void helloOfAnotherProtocolKeepsOnlyItsVersions() {
+        var bytes = write(buffer -> {
+            buffer.writeVarInt(Network.PROTOCOL + 1);
+            buffer.writeUtf("11.0.0");
+            buffer.writeBytes(new byte[] {-1, -1, -1});
+        });
+
+        assertThat(Hello.Reply.read(frame(FrameKind.HELLO, bytes)).info()).isEqualTo(new ClientInfo("11.0.0", Network.PROTOCOL + 1, Map.of()));
+    }
+
+    /**
+     * Checks that a hello that is cut short, has a Tine twice, has too many Tines, has bytes left, has no Atlantis
+     * version or has no valid protocol version is a bad frame.
+     */
+    @Test
+    void malformedHellosAreBadFrames() {
+        var valid = write(new Hello.Reply(new ClientInfo("10.0.0", Network.PROTOCOL, Map.of("points", new ClientInfo.TineInfo("1.0.0", 3L))))::write);
+        var twice = write(buffer -> {
+            buffer.writeVarInt(Network.PROTOCOL);
+            buffer.writeUtf("10.0.0");
+            buffer.writeVarInt(2);
+            for (var i = 0; i < 2; i++) {
+                buffer.writeUtf("points");
+                buffer.writeUtf("1.0.0");
+                buffer.writeLong(3L);
+            }
+        });
+        var tooMany = write(buffer -> {
+            buffer.writeVarInt(Network.PROTOCOL);
+            buffer.writeUtf("10.0.0");
+            buffer.writeVarInt(Hello.MAX_TINES + 1);
+        });
+        var longer = Arrays.copyOf(valid, valid.length + 1);
+        var noVersion = write(buffer -> {
+            buffer.writeVarInt(Network.PROTOCOL);
+            buffer.writeUtf("");
+            buffer.writeVarInt(0);
+        });
+        var noProtocol = write(buffer -> {
+            buffer.writeVarInt(0);
+            buffer.writeUtf("10.0.0");
+            buffer.writeVarInt(0);
+        });
+
+        for (var bytes : List.of(Arrays.copyOf(valid, valid.length - 3), twice, tooMany, longer, noVersion, noProtocol, new byte[0])) {
+            assertThatThrownBy(() -> Hello.Reply.read(frame(FrameKind.HELLO, bytes))).isInstanceOf(BadFrameException.class);
+        }
+    }
+
+    /**
+     * Makes the info of a client.
+     *
+     * @param protocol the protocol version of the client
+     * @param hashes the schema hashes of the Tines of the client, by their ID
+     * @return the info
+     */
+    private static ClientInfo info(int protocol, Map<String, Long> hashes) {
+        var tines = new HashMap<String, ClientInfo.TineInfo>();
+        hashes.forEach((id, hash) -> tines.put(id, new ClientInfo.TineInfo("1.0.0", hash)));
+        return new ClientInfo("10.0.0", protocol, tines);
+    }
+
+    /**
+     * Makes a container of a loaded Tine whose classes are this test class and its nested classes.
+     *
+     * @param id the ID of the Tine
+     * @param messageTypes the message records of the Tine
+     * @return the container
+     */
+    private static TineContainer container(String id, Class<?>... messageTypes) {
+        var metadata = TineMetadata.parse("{\"id\": \"" + id + "\", \"version\": \"1.0.0\"}");
+        var names = Arrays.stream(messageTypes).map(Class::getName).collect(Collectors.toSet());
+        return new TineContainer(metadata, List.of(), null, TineSource.empty(1), CLASSES, Map.of(), names);
+    }
+
+    /**
+     * Writes a body.
+     *
+     * @param body writes the body
+     * @return the bytes of the body
+     */
+    private static byte[] write(Consumer<RegistryFriendlyByteBuf> body) {
+        var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), access());
+        body.accept(buffer);
+        var bytes = new byte[buffer.readableBytes()];
+        buffer.readBytes(bytes);
+        return bytes;
+    }
+
+    /**
+     * Wraps a body in a frame.
+     *
+     * @param kind the kind of the frame
+     * @param body the bytes of the body
+     * @return the frame
+     */
+    private static FrameReader.Frame frame(FrameKind kind, byte[] body) {
+        return new FrameReader.Frame(kind, kind == FrameKind.HELLO ? PacketFlow.SERVERBOUND : PacketFlow.CLIENTBOUND, new RegistryFriendlyByteBuf(Unpooled.wrappedBuffer(body), access()));
+    }
+
+    /**
+     * @return the built-in registries, which the configuration phase has
+     */
+    private static RegistryAccess access() {
+        return RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
+    }
+
+    /**
+     * A message of the Tine {@code points}.
+     *
+     * @param points the points
+     */
+    record Points(int points) implements TineMessage {
+    }
+
+    /**
+     * A message of the Tine {@code skills}.
+     *
+     * @param name the name of the skill
+     */
+    record Skill(String name) implements TineMessage {
+    }
+}
