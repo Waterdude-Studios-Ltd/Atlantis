@@ -20,20 +20,27 @@ import java.util.Set;
 import java.util.TreeSet;
 
 /**
- * Gives the schema hash of each loaded Tine that has messages. A server and a client compare these hashes in the
- * handshake: the messages of a Tine go between them only when both have the Tine with the same hash.
+ * Gives the schema hash of each loaded Tine that has messages or synced values. A server and a client compare these
+ * hashes in the handshake: the messages and synced values of a Tine go between them only when both have the Tine with
+ * the same hash.
  * <p>
  * The hash of a Tine is {@link MessageSchema#hash} of one line for each message record that the scan of the Tine
  * found ({@link TineContainer#messageTypes()}): the message ID, a space, and the description of the record from
- * {@link MessageSchema#describe(Set, java.lang.reflect.Type)} with the class names of the generation. A Tine whose
- * messages cannot be hashed, for example because two of its message records have the same ID, a record has a type
- * that is not supported, or its ID or version cannot be sent in the handshake ({@link Hello}), has its messages off:
- * it is not listed, and the error is logged once for each generation of the Tine.
+ * {@link MessageSchema#describe(Set, java.lang.reflect.Type)} with the class names of the generation; and of one line
+ * for each synced value that {@link SyncedScan} found in the bytes of the generation: {@code synced}, its kind
+ * ({@code per_player} or {@code global}), {@code <tine id>:<name>} and the description of its type, separated by
+ * spaces. The lines are sorted, so the order of the declarations does not change the hash. A Tine whose schema cannot
+ * be hashed, for example because two of its message records have the same ID, a record or a synced value has a type
+ * that is not supported, a synced value cannot be read by the scan, or its ID or version cannot be sent in the
+ * handshake ({@link Hello}), has its messages and synced values off: it is not listed, and the error is logged once
+ * for each generation of the Tine.
  * <p>
- * The hashes are computed once for each generation of a Tine, when its container is in {@link Trident}. On a server
- * Atlantis computes them on the server thread, which applies all Tine changes: when the server starts and after each
- * Tine change. {@link #current()} computes the hashes of a generation that it has not seen yet on the calling thread,
- * which on a client is the client main thread.
+ * The hashes are computed once for each generation of a Tine, when its container is in {@link Trident}. They come from
+ * the bytes of the generation, not from code that runs, so they exist before the barb of the Tine declares its synced
+ * values, and a declaration later on cannot change them: {@link #syncedValues(String)} gives the declarations that
+ * the scan found, and {@code Synced} refuses any other. On a server Atlantis computes them on the server thread when
+ * the server starts and after each Tine change. {@link #current()} computes the hashes of a generation that it has not
+ * seen yet on the calling thread, such as the thread that runs the barbs, or the client main thread.
  */
 public final class TineSchemas {
 
@@ -49,7 +56,8 @@ public final class TineSchemas {
     }
 
     /**
-     * Gives the schema hash of each loaded Tine that has at least one message type and whose messages are on.
+     * Gives the schema hash of each loaded Tine that has at least one message type or synced value and whose messages
+     * and synced values are on.
      *
      * @return the schema hashes by the ID of their Tine
      */
@@ -93,13 +101,32 @@ public final class TineSchemas {
     }
 
     /**
+     * Gives the synced values that the scan found in the code of a loaded Tine, as {@link SyncedScan} reads them.
+     *
+     * @param tineId the ID of the Tine
+     * @return the declarations by name, which are empty if the code declares none, or {@code null} if no Tine with the
+     *     ID is loaded or the scan of its code failed
+     */
+    public static @Nullable Map<String, SyncedScan.Declaration> syncedValues(String tineId) {
+        var current = snapshot;
+        if (!current.matches(Trident.tines())) {
+            current = TineSchemas.update();
+        }
+
+        var schema = current.schemas().get(tineId);
+        return schema == null ? null : schema.synced();
+    }
+
+    /**
      * Gives the schema hash of one generation of a Tine, for a change of the Tine that must not change it. For the
      * loaded generation it is the hash of {@link #current()}. For another generation, such as the next generation of a
-     * hotswap or a reload, it reads the message records from the source of the generation, in a class loader of its
-     * own that it then drops, so no class of the generation is loaded for the game.
+     * hotswap or a reload, it reads the message records and the types of the synced values from the source of the
+     * generation, in a class loader of its own that it then drops, so no class of the generation is loaded for the
+     * game, and it scans the bytes of the generation for its synced values.
      *
      * @param container the generation
-     * @return the schema hash, or {@code null} if the generation has no message records or its messages are off
+     * @return the schema hash, or {@code null} if the generation has no message records and no synced values, or its
+     *     messages and synced values are off
      */
     public static @Nullable Long hashOf(TineContainer container) {
         if (Trident.container(container.id()) == container) {
@@ -170,18 +197,27 @@ public final class TineSchemas {
      *
      * @param container the generation of the Tine
      * @param classes gives the classes of the generation
-     * @return the schema. Its hash is {@code null} if the Tine has no message records or its messages are off.
+     * @return the schema. Its hash is {@code null} if the Tine has no message records and no synced values, or its
+     *     messages and synced values are off.
      */
     private static Schema compute(TineContainer container, ClassSource classes) {
-        if (container.messageTypes().isEmpty()) {
-            return new Schema(container, null, Set.of());
+        var tineId = container.id();
+        Map<String, SyncedScan.Declaration> synced;
+        try {
+            synced = SyncedScan.scan(container.source().snapshot(), container.classNames());
+        } catch (RuntimeException e) {
+            TineSchemas.off(tineId, "the scan of its synced values failed: " + e.getMessage(), null);
+            return new Schema(container, null, Set.of(), null);
         }
 
-        var tineId = container.id();
+        if (container.messageTypes().isEmpty() && synced.isEmpty()) {
+            return new Schema(container, null, Set.of(), synced);
+        }
+
         if (!Hello.isValidTineId(tineId) || !Hello.isValidVersion(container.metadata().version())) {
             TineSchemas.off(tineId, "the handshake cannot send its ID or its version " + container.metadata().version() + ": each has at most "
                     + Hello.MAX_ID_LENGTH + " characters, and a version has only letters, digits, '.', '+', '-' and '_'", null);
-            return new Schema(container, null, Set.of());
+            return new Schema(container, null, Set.of(), synced);
         }
 
         var types = new HashMap<String, Class<?>>();
@@ -191,35 +227,40 @@ public final class TineSchemas {
                 var type = classes.load(name);
                 if (!type.isRecord() || !TineMessage.class.isAssignableFrom(type)) {
                     TineSchemas.off(tineId, "the scan found " + name + ", which is not a record that implements TineMessage", null);
-                    return new Schema(container, null, Set.of());
+                    return new Schema(container, null, Set.of(), synced);
                 }
 
                 var id = MessageSchema.id(tineId, type.asSubclass(TineMessage.class));
                 var other = types.putIfAbsent(id, type);
                 if (other != null) {
                     TineSchemas.off(tineId, "the message records " + other.getName() + " and " + type.getName() + " both have the ID " + id, null);
-                    return new Schema(container, null, Set.of());
+                    return new Schema(container, null, Set.of(), synced);
                 }
 
                 lines.add(id + " " + MessageSchema.describe(container.classNames(), type));
             }
+
+            for (var declaration : synced.values()) {
+                var type = classes.load(declaration.type());
+                lines.add("synced " + declaration.kind() + " " + tineId + ":" + declaration.name() + " " + MessageSchema.describe(container.classNames(), type));
+            }
         } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
-            TineSchemas.off(tineId, "its message records cannot be read: " + e, e);
-            return new Schema(container, null, Set.of());
+            TineSchemas.off(tineId, "its message records or synced values cannot be read: " + e, e);
+            return new Schema(container, null, Set.of(), synced);
         }
 
-        return new Schema(container, MessageSchema.hash(lines), Set.copyOf(types.keySet()));
+        return new Schema(container, MessageSchema.hash(lines), Set.copyOf(types.keySet()), synced);
     }
 
     /**
-     * Logs that the messages of a Tine are off.
+     * Logs that the messages and synced values of a Tine are off.
      *
      * @param tineId the ID of the Tine
      * @param reason why they are off
      * @param error the error that turned them off, or {@code null} if there is none
      */
     private static void off(String tineId, String reason, @Nullable Throwable error) {
-        var message = "The messages of Tine " + tineId + " are off, because " + reason;
+        var message = "The messages and synced values of Tine " + tineId + " are off, because " + reason;
         if (error == null) {
             TridentLogger.error(message);
         } else {
@@ -247,10 +288,12 @@ public final class TineSchemas {
      * The schema of one generation of a Tine.
      *
      * @param container the generation of the Tine
-     * @param hash the schema hash, or {@code null} if the Tine has no message records or its messages are off
+     * @param hash the schema hash, or {@code null} if the Tine has no message records and no synced values, or its
+     *     messages and synced values are off
      * @param ids the IDs of the message records, or none if the Tine has no message records or its messages are off
+     * @param synced the synced values that the scan found, by name, or {@code null} if the scan failed
      */
-    private record Schema(TineContainer container, @Nullable Long hash, Set<String> ids) {
+    private record Schema(TineContainer container, @Nullable Long hash, Set<String> ids, @Nullable Map<String, SyncedScan.Declaration> synced) {
     }
 
     /**

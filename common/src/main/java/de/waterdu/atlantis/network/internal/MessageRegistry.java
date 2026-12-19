@@ -774,7 +774,7 @@ public final class MessageRegistry {
      * @param message what failed
      * @param error the error of the handler
      */
-    private static void handlerFailed(ConnectionFrames connection, String tineId, String message, Throwable error) {
+    static void handlerFailed(ConnectionFrames connection, String tineId, String message, Throwable error) {
         if (error instanceof TineRequestException) {
             AtlantisLogger.debug("{}: {}", message, error.getMessage());
             return;

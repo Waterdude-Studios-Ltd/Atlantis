@@ -17,6 +17,7 @@ import de.waterdu.atlantis.network.internal.Hello;
 import de.waterdu.atlantis.network.internal.MessageRegistry;
 import de.waterdu.atlantis.network.internal.Peer;
 import de.waterdu.atlantis.network.internal.Requests;
+import de.waterdu.atlantis.network.internal.SyncedValues;
 import de.waterdu.atlantis.network.internal.TineSchemas;
 import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
@@ -39,7 +40,8 @@ import java.util.Set;
  * The client side of the {@code atlantis:main} channel. It reads the frames that come to the client with
  * {@link Frames}, runs their handlers on the client main thread, and sends frames to the server through the
  * {@link ClientChannel} of the loader. It answers the hello request of the server with the hello of this client, and
- * passes the messages and replies of the server to {@link MessageRegistry}.
+ * passes the messages and replies of the server to {@link MessageRegistry}, and its synced values to
+ * {@link SyncedValues}.
  * Only client code uses it: a dedicated server never loads it.
  */
 public final class ClientNetwork {
@@ -59,9 +61,9 @@ public final class ClientNetwork {
 
     /**
      * Installs the channel of the loader, the receiver of the frames that come to the client into {@link Frames}, the
-     * client handlers of {@link FrameKind#HELLO_REQUEST}, {@link FrameKind#MESSAGE} and {@link FrameKind#REPLY}, and
-     * the link of this client to its server into {@link MessageRegistry}. The client entry point of each loader calls
-     * it once.
+     * client handlers of {@link FrameKind#HELLO_REQUEST}, {@link FrameKind#MESSAGE}, {@link FrameKind#REPLY} and
+     * {@link FrameKind#SYNC}, and the link of this client to its server into {@link MessageRegistry} and
+     * {@link SyncedValues}. The client entry point of each loader calls it once.
      *
      * @param channel the channel of the loader
      */
@@ -71,7 +73,9 @@ public final class ClientNetwork {
         Frames.handleOnClient(FrameKind.HELLO_REQUEST, ClientNetwork::onHelloRequest);
         Frames.handleOnClient(FrameKind.MESSAGE, ClientNetwork::onMessage);
         Frames.handleOnClient(FrameKind.REPLY, ClientNetwork::onMessage);
+        Frames.handleOnClient(FrameKind.SYNC, ClientNetwork::onSync);
         MessageRegistry.installClient(ClientNetwork::server);
+        SyncedValues.installClient(ClientNetwork::gameFrames);
     }
 
     /**
@@ -211,6 +215,32 @@ public final class ClientNetwork {
         }
 
         MessageRegistry.receiveOnClient(new ServerPeer(game), connection, frame);
+    }
+
+    /**
+     * Handles the synced values of the server, on the client main thread, with {@link SyncedValues}.
+     *
+     * @param listener the client listener of the connection
+     * @param connection the frame state of the connection
+     * @param frame the {@code SYNC} frame
+     * @throws BadFrameException if the frame came in the configuration phase, or cannot be read
+     */
+    private static void onSync(PacketListener listener, ConnectionFrames connection, FrameReader.Frame frame) {
+        if (!(listener instanceof ClientPacketListener game)) {
+            throw new BadFrameException("The server sent a SYNC frame in the configuration phase");
+        }
+
+        SyncedValues.receiveOnClient(connection, frame, tineId -> new ServerPeer(game).isEnabled(tineId));
+    }
+
+    /**
+     * Gives the frame state of the connection that this client is in the game on, for the synced values that it got.
+     *
+     * @return the state, or {@code null} if this client is not in the game
+     */
+    private static @Nullable ConnectionFrames gameFrames() {
+        var listener = Minecraft.getInstance().getConnection();
+        return listener == null ? null : ClientNetwork.frames(listener);
     }
 
     /**

@@ -15,6 +15,7 @@ import de.waterdu.atlantis.mod.proxy.delegate.ModLoaderDelegate;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
 import de.waterdu.atlantis.network.internal.Handshake;
 import de.waterdu.atlantis.network.internal.MessageRegistry;
+import de.waterdu.atlantis.network.internal.SyncedValues;
 import de.waterdu.atlantis.network.internal.TineSchemas;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
 import de.waterdu.atlantis.util.config.Leaderboard;
@@ -90,6 +91,7 @@ public final class AtlantisTestEnvironment implements BeforeEachCallback, AfterE
         ServerSession.resetForTesting();
         Handshake.resetForTesting();
         MessageRegistry.resetForTesting();
+        SyncedValues.resetForTesting();
         TineSchemas.resetForTesting();
         Storage.SHUTTING_DOWN.set(false);
         var loader = context.getStore(NAMESPACE).remove(TestModLoader.class, TestModLoader.class);

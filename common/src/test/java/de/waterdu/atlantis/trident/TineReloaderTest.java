@@ -69,6 +69,23 @@ public class TineReloaderTest {
             }
             """;
 
+    private static final String SYNCED_MAIN = """
+            package a;
+
+            import de.waterdu.atlantis.network.Synced;
+            import de.waterdu.atlantis.trident.Tine;
+            import de.waterdu.atlantis.trident.TineReloaderTest;
+
+            @Tine
+            public class Main {
+                @Tine.Barb
+                static void barb() {
+                    TineReloaderTest.CALLS.add("a.barb");
+                    Synced.perPlayer("a", "points", %s.class, %s);
+                }
+            }
+            """;
+
     private static final String PING = """
             package a;
 
@@ -350,6 +367,50 @@ public class TineReloaderTest {
             assertThat(unload.success()).as(String.join("\n", unload.messages())).isTrue();
             assertThat(load.success()).isFalse();
             assertThat(load.messages().getLast()).isEqualTo("Cannot load Tine a: " + refusal);
+        } finally {
+            System.clearProperty("atlantis.trident.hotswap.enabled");
+        }
+    }
+
+    /**
+     * Checks that a hotswap, reload or load that changes the synced values of a Tine is refused before anything
+     * changes, and that a reload that keeps them declares them again after the teardown removed them.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void reloadThatChangesSyncedValuesIsRefused(TestModLoader loader) throws Exception {
+        var json = """
+                {"id": "a", "version": "1.0.0", "reloadable": true}
+                """;
+        var same = TridentTest.compile(Map.of("a.Main", SYNCED_MAIN.formatted("Integer", "0")));
+        var changed = TridentTest.compile(Map.of("a.Main", SYNCED_MAIN.formatted("Long", "0L")));
+        TridentTest.jar(loader, "a.jar", json, same);
+        TridentTest.bootstrap(loader);
+        var hash = TineSchemas.current().get("a");
+        var refusal = "the messages or synced values of a changed; restart the server";
+        TridentTest.jar(loader, "a.jar", json, changed);
+
+        System.setProperty("atlantis.trident.hotswap.enabled", "true");
+        try {
+            var hotswap = TineReloader.hotswap("a").get(30, TimeUnit.SECONDS);
+            var reload = TineReloader.reload("a", false).get(30, TimeUnit.SECONDS);
+
+            assertThat(hash).isNotNull();
+            assertThat(TineSchemas.syncedValues("a")).containsOnlyKeys("points");
+            assertThat(hotswap.success()).isFalse();
+            assertThat(hotswap.messages().getLast()).isEqualTo("Cannot hotswap Tine a: " + refusal);
+            assertThat(reload.success()).isFalse();
+            assertThat(reload.messages().getLast()).isEqualTo("Cannot reload Tine a: " + refusal);
+            assertThat(CALLS).containsExactly("a.barb");
+
+            TridentTest.jar(loader, "a.jar", json, same);
+            var unchanged = TineReloader.reload("a", false).get(30, TimeUnit.SECONDS);
+
+            assertThat(unchanged.success()).as(String.join("\n", unchanged.messages())).isTrue();
+            assertThat(CALLS).containsExactly("a.barb", "a.barb");
+            assertThat(TineSchemas.current().get("a")).isEqualTo(hash);
+            assertThat(TineRegistries.ownedRegistrations("a")).containsEntry(TineRegistries.SYNCED, 1);
         } finally {
             System.clearProperty("atlantis.trident.hotswap.enabled");
         }

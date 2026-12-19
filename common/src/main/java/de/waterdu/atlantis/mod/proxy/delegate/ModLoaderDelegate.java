@@ -29,6 +29,7 @@ import de.waterdu.atlantis.mod.wrapper.pokemon.battle.BattleEndReason;
 import de.waterdu.atlantis.network.internal.Frames;
 import de.waterdu.atlantis.network.internal.Handshake;
 import de.waterdu.atlantis.network.internal.MessageRegistry;
+import de.waterdu.atlantis.network.internal.SyncedValues;
 import de.waterdu.atlantis.network.internal.HelloTask;
 import de.waterdu.atlantis.network.internal.TineSchemas;
 import de.waterdu.atlantis.occasion.OccasionManager;
@@ -174,8 +175,9 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     /**
      * Advances the tick counters of {@link TimeUtils}, fires {@link UEvent#SERVER_TICK_POST} at the end of a server
      * tick, then advances the runtime levels that {@link RuntimeLevels} removes, drops the message parts that waited
-     * too long with {@link Frames#tick}, ends the handshakes that waited too long with {@link Handshake#tick}, and
-     * forgets the requests that handlers did not answer in time with {@link MessageRegistry#tick}.
+     * too long with {@link Frames#tick}, ends the handshakes that waited too long with {@link Handshake#tick}, forgets
+     * the requests that handlers did not answer in time with {@link MessageRegistry#tick}, and sends the synced values
+     * that changed in the tick with {@link SyncedValues#tick}.
      *
      * @param server the server that ticks
      */
@@ -186,6 +188,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         Frames.tick(server);
         Handshake.tick(server);
         MessageRegistry.tick(server);
+        SyncedValues.tick(server);
     }
 
     /**
@@ -241,9 +244,10 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     /**
      * Fires {@link UEvent#SERVER_STOPPED}, ends the runtime level operations and the runtime Tine changes that did not
      * finish, forgets the handshakes and client infos, the requests that server handlers did not answer yet, the
-     * occasions, the chunk tickets and the files of the world, then resets the server state of the storages for the
-     * next server start. On a dedicated server, the game ends after the stop, so the storages also release their
-     * resources. On a client, they release them when the game closes.
+     * synced values of the players, the occasions, the chunk tickets and the files of the world, sets the global synced
+     * values back to their defaults, then resets the server state of the storages for the next server start. On a
+     * dedicated server, the game ends after the stop, so the storages also release their resources. On a client, they
+     * release them when the game closes.
      */
     default void onServerStopped() {
         this.event(UEvent.SERVER_STOPPED).emit(new ServerLifecycleEventPayload.Stopped(this.server()));
@@ -253,6 +257,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         TineReloader.onServerStopped();
         Handshake.onServerStopped();
         MessageRegistry.onServerStopped();
+        SyncedValues.onServerStopped();
         OccasionManager.onServerStopped();
         AtlantisChunkLoader.onServerStopped();
         AtlantisChunkStorage.unload();
@@ -270,9 +275,10 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     /**
      * Caches the name and address of the player, resets its {@link PlayerReference} and tells the player data storages
      * that it joined. Sends the update notice if Atlantis is outdated, records the client info of its handshake with
-     * {@link Handshake}, then fires {@link UEvent#LOG_IN}. On both loaders, it runs on the server thread at the end of
-     * {@code PlayerList.placeNewPlayer}, when the player is in the player list and in its level. A reconfiguration logs
-     * the player out and in again.
+     * {@link Handshake}, marks with {@link SyncedValues} that its client gets the full state of the synced values, then
+     * fires {@link UEvent#LOG_IN}. On both loaders, it runs on the server thread at the end of
+     * {@code PlayerList.placeNewPlayer}, when the player is in the player list and in its level. A reconfiguration
+     * logs the player out and in again.
      *
      * @param player the player that logged in
      */
@@ -290,6 +296,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         AtlantisCommand.login(player);
         RuntimeDimensionTypes.onPlayerLogin(player);
         Handshake.onPlayerLogin(player);
+        SyncedValues.onPlayerLogin(player);
         this.event(UEvent.LOG_IN).emit(new PlayerEventPayload.LogIn(player));
     }
 
@@ -319,12 +326,12 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
 
     /**
      * Tells the player data storages that the player left, clears its {@link PlayerReference}, fires
-     * {@link UEvent#LOG_OUT}, then forgets its client info with {@link Handshake}, unless it is reconfigured. On both
-     * loaders, it runs on the server thread at the start of {@code PlayerList.remove}, when the player is still in its
-     * level. For the players that are online when the server stops, {@link #onServerStopping()} runs it. It does
-     * nothing for a player that is not logged in, so each login has one logout. It also does nothing for an old
-     * connection of a player whose account logged in again on another connection, so that the second login stays
-     * online.
+     * {@link UEvent#LOG_OUT}, then forgets its client info with {@link Handshake} and its synced values with
+     * {@link SyncedValues}, unless it is reconfigured. On both loaders, it runs on the server thread at the start of
+     * {@code PlayerList.remove}, when the player is still in its level. For the players that are online when the
+     * server stops, {@link #onServerStopping()} runs it. It does nothing for a player that is not logged in, so each
+     * login has one logout. It also does nothing for an old connection of a player whose account logged in again on
+     * another connection, so that the second login stays online.
      *
      * @param player the player that logged out
      */
@@ -343,6 +350,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         RuntimeDimensionTypes.onPlayerLogout(player);
         this.event(UEvent.LOG_OUT).emit(new PlayerEventPayload.LogOut(player));
         Handshake.onPlayerLogout(player);
+        SyncedValues.onPlayerLogout(player);
     }
 
     /**
