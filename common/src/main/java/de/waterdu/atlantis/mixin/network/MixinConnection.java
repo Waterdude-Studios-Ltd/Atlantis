@@ -1,16 +1,23 @@
 package de.waterdu.atlantis.mixin.network;
 
+import de.waterdu.atlantis.level.runtime.RuntimeDimensionTypes;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.network.PacketInterceptEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.network.CancelledPacket;
+import de.waterdu.atlantis.network.internal.ConnectionFrames;
+import de.waterdu.atlantis.network.internal.FrameConnection;
+import de.waterdu.atlantis.network.internal.FrameSlot;
 import net.minecraft.network.Connection;
 import net.minecraft.network.PacketListener;
 import net.minecraft.network.PacketSendListener;
 import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.game.ClientGamePacketListener;
 import net.minecraft.network.protocol.game.ClientboundBundlePacket;
 import net.minecraft.server.network.ServerPlayerConnection;
+import org.jspecify.annotations.Nullable;
+import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Shadow;
@@ -24,12 +31,58 @@ import java.util.ArrayList;
 
 /**
  * Emits INTERCEPT_PACKET for packets that a player connection sends or handles. Listeners can change or cancel the
- * packet.
+ * packet. It also gives each connection, on the server and on the client, the {@link FrameSlot} that holds its
+ * {@link ConnectionFrames}, and drops the frame state when the connection handles its disconnection, in each phase.
  */
 @Mixin(value = Connection.class)
-public abstract class MixinConnection {
+public abstract class MixinConnection implements FrameConnection {
 
     @Shadow private PacketListener packetListener;
+    @Shadow @Final private PacketFlow receiving;
+    @Shadow private boolean disconnectionHandled;
+
+    @Unique private final FrameSlot atlantis$frameSlot = new FrameSlot();
+
+    /**
+     * Gives the frame state of this connection, and makes it first if there is none.
+     *
+     * @return the state, or {@code null} after this connection handled its disconnection
+     */
+    @Override
+    public @Nullable ConnectionFrames atlantis$frames() {
+        return this.atlantis$frameSlot.get(this.receiving);
+    }
+
+    /**
+     * Gives the frame state of this connection, if it has one.
+     *
+     * @return the state, or {@code null} if this connection has none or handled its disconnection
+     */
+    @Override
+    public @Nullable ConnectionFrames atlantis$existingFrames() {
+        return this.atlantis$frameSlot.peek();
+    }
+
+    /**
+     * Drops the frame state after this connection handled its disconnection, and tells {@link RuntimeDimensionTypes}
+     * on a server connection, so that it forgets the reconfiguration that this connection owns. This runs for a
+     * connection in each phase, also for a player who leaves in the configuration phase, or before the client
+     * acknowledged a reconfiguration, where {@code LOG_OUT} does not fire again.
+     *
+     * @param ci the callback info
+     */
+    @Inject(method = "handleDisconnection", at = @At("RETURN"))
+    private void atlantis$dropFrames(CallbackInfo ci) {
+        if (!this.disconnectionHandled) {
+            return;
+        }
+
+        this.atlantis$frameSlot.drop();
+        var connection = (Connection) (Object) this;
+        if (connection.getReceiving() == PacketFlow.SERVERBOUND) {
+            RuntimeDimensionTypes.onConnectionClosed(connection);
+        }
+    }
 
     /**
      * @author Water

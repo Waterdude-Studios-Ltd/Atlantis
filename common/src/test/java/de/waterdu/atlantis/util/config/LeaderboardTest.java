@@ -8,8 +8,8 @@ import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import de.waterdu.atlantis.test.MockServers;
 import de.waterdu.atlantis.test.TestModLoader;
-import de.waterdu.atlantis.trident.TineContext;
-import de.waterdu.atlantis.trident.TineOwnership;
+import de.waterdu.atlantis.trident.AddonContext;
+import de.waterdu.atlantis.trident.AddonOwnership;
 import net.minecraft.world.InteractionResult;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -38,18 +38,18 @@ class LeaderboardTest {
     private static final UUID C = new UUID(0, 3);
 
     /**
-     * Checks that the teardown of the Tine that owns the data class removes the leaderboard, so that
+     * Checks that the teardown of the addon that owns the data class removes the leaderboard, so that
      * {@link Leaderboard#recalculateAll(boolean)} no longer sorts it.
      *
      * @throws NoSuchMethodException if the getter is not found
      */
     @Test
-    void aTineTeardownRemovesItsLeaderboards() throws NoSuchMethodException {
-        TineOwnership.register("leaderboardtine", List.of(Score.class.getName()));
-        var leaderboard = Leaderboard.create("leaderboardtine", Score.class, "points", Integer.class, false);
+    void anAddonTeardownRemovesItsLeaderboards() throws NoSuchMethodException {
+        AddonOwnership.register("leaderboardaddon", List.of(Score.class.getName()));
+        var leaderboard = Leaderboard.create("leaderboardaddon", Score.class, "points", Integer.class, false);
         assertThat(Leaderboard.ALL_LEADERBOARDS).containsValue(leaderboard);
 
-        TineContext.of("leaderboardtine").teardown();
+        AddonContext.of("leaderboardaddon").teardown();
 
         assertThat(Leaderboard.ALL_LEADERBOARDS).doesNotContainValue(leaderboard);
     }

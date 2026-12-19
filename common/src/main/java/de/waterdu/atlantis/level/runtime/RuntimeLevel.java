@@ -18,7 +18,7 @@ public final class RuntimeLevel {
 
     private final RuntimeLevelSpec spec;
     private final String owner;
-    private final @Nullable String tineOwner;
+    private final @Nullable String addonOwner;
     private final Instant created;
     private @Nullable Instant expiresAt;
     private volatile RuntimeLevelState state = RuntimeLevelState.PREPARING;
@@ -41,13 +41,13 @@ public final class RuntimeLevel {
      * Creates the handle in the {@link RuntimeLevelState#PREPARING} state.
      *
      * @param spec the spec of the level
-     * @param owner the ID of the mod or Tine that owns the level
-     * @param tineOwner the ID of the Tine that owns the level, or {@code null} if a mod owns it
+     * @param owner the ID of the mod or addon that owns the level
+     * @param addonOwner the ID of the addon that owns the level, or {@code null} if a mod owns it
      */
-    RuntimeLevel(RuntimeLevelSpec spec, String owner, @Nullable String tineOwner) {
+    RuntimeLevel(RuntimeLevelSpec spec, String owner, @Nullable String addonOwner) {
         this.spec = spec;
         this.owner = owner;
-        this.tineOwner = tineOwner;
+        this.addonOwner = addonOwner;
         this.created = Instant.now();
         this.expiresAt = spec.expiresAt(this.created);
     }
@@ -73,19 +73,19 @@ public final class RuntimeLevel {
     /**
      * Gets the owner of the level.
      *
-     * @return the ID of the mod or Tine that owns the level
+     * @return the ID of the mod or addon that owns the level
      */
     public String owner() {
         return this.owner;
     }
 
     /**
-     * Gets the Tine that owns the level.
+     * Gets the addon that owns the level.
      *
-     * @return the ID of the Tine, or {@code null} if a mod owns the level
+     * @return the ID of the addon, or {@code null} if a mod owns the level
      */
-    public @Nullable String tineOwner() {
-        return this.tineOwner;
+    public @Nullable String addonOwner() {
+        return this.addonOwner;
     }
 
     /**
@@ -135,7 +135,7 @@ public final class RuntimeLevel {
     }
 
     /**
-     * Checks if the teardown of the Tine that owns this level was recorded when its creation began.
+     * Checks if the teardown of the addon that owns this level was recorded when its creation began.
      *
      * @return {@code true} if the teardown is recorded
      */
@@ -144,14 +144,14 @@ public final class RuntimeLevel {
     }
 
     /**
-     * Records that the teardown of the Tine that owns this level is recorded in its context.
+     * Records that the teardown of the addon that owns this level is recorded in its context.
      */
     void markTeardownRecorded() {
         this.teardownRecorded = true;
     }
 
     /**
-     * Cancels a creation that has not finished, for example because its Tine was torn down.
+     * Cancels a creation that has not finished, for example because its addon was torn down.
      */
     void cancel() {
         this.cancelled = true;

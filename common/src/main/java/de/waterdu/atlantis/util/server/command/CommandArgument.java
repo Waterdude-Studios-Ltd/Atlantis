@@ -44,13 +44,13 @@ import java.util.regex.Pattern;
  * {@link #get(CommandContext)}. Atlantis cannot add argument types that the client does not know, so the arguments use
  * the types of Brigadier and read the value on the server. That way clients of every loader, and vanilla clients, can
  * read the command tree (see {@link VanillaArguments}). A value that is not valid throws a {@link CommandFailure}
- * with the message of the Tine. The typed text in that message is escaped with {@link TextUtils#escape(String)}.
+ * with the message of the addon. The typed text in that message is escaped with {@link TextUtils#escape(String)}.
  *
  * <pre>{@code
  * static final CommandArgument<Gym> GYM = CommandArgument.named("gym", Gyms::all, Gym::name,
  *         input -> Strings.Gym.DoesntExist.warning(Placeholders.GYM.with(input)));
  *
- * root.then(TineCommand.literal("open").then(GYM.node().executes(this.run(context -> GYM.get(context).open()))));
+ * root.then(AddonCommand.literal("open").then(GYM.node().executes(this.run(context -> GYM.get(context).open()))));
  * }</pre>
  *
  * @param <T> the type of the value
@@ -68,7 +68,7 @@ public final class CommandArgument<T> {
     /**
      * Creates an argument. Prefer the factories, which use only types that every client can read. Give a type of
      * Brigadier or Minecraft here, such as {@code StringArgumentType.word()} or {@code BlockPosArgument.blockPos()}. A
-     * type of another mod, or of the Tine itself, reaches only clients with that mod: a vanilla client or a client of
+     * type of another mod, or of the addon itself, reaches only clients with that mod: a vanilla client or a client of
      * another loader cannot join a Fabric server, and does not get the command from a NeoForge server. A type that no
      * registry knows stops the server from sending the command tree, so no player can join.
      * {@link VanillaArguments#isVanilla} tells if a type is safe, and {@code CommandRegistry} logs a warning for each
@@ -151,14 +151,14 @@ public final class CommandArgument<T> {
     /**
      * Makes an argument of the player data of a player who can be offline, by name or by UUID, with or without dashes.
      * It suggests the names of the online players. The value is a future, because the data can need a read from
-     * storage: continue with {@link TineCommand#later}, which runs on the server thread. The future fails with a
+     * storage: continue with {@link AddonCommand#later}, which runs on the server thread. The future fails with a
      * {@link CommandFailure} if no player has the name, or the player has no data. If the stored data of the player
      * cannot be read ({@link ReadFailureException}), the future fails with a {@link CommandFailure} with the text
      * {@code command.player_data_unreadable} of Atlantis' lang file, and the command logs nothing more, because the
      * storage logged the failure.
      *
      * @param name the name of the argument
-     * @param config the config proxy of the Tine
+     * @param config the config proxy of the addon
      * @param type the player data class
      * @param notFound gives the message when there is no such player or data. It gets the escaped typed text.
      * @param <D> the player data type
@@ -170,7 +170,7 @@ public final class CommandArgument<T> {
 
     /**
      * Makes an argument of the player data of a player who can be offline, as
-     * {@link #playerData(String, AtlantisConfigProxy.Impl, Class, Function)} does, with a message of the Tine for a
+     * {@link #playerData(String, AtlantisConfigProxy.Impl, Class, Function)} does, with a message of the addon for a
      * player whose stored data cannot be read.
      *
      * <pre>{@code
@@ -180,7 +180,7 @@ public final class CommandArgument<T> {
      * }</pre>
      *
      * @param name the name of the argument
-     * @param config the config proxy of the Tine
+     * @param config the config proxy of the addon
      * @param type the player data class
      * @param notFound gives the message when there is no such player or data. It gets the escaped typed text.
      * @param unreadable gives the message when the stored data of the player cannot be read. It gets the escaped
@@ -292,7 +292,7 @@ public final class CommandArgument<T> {
      * @param context the context of the command
      * @return the value
      * @throws CommandSyntaxException if the value is not valid, usually a {@link CommandFailure} with the message of
-     *     the Tine
+     *     the addon
      */
     public T get(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
         return this.resolver.resolve(context, this.name);

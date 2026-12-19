@@ -133,7 +133,7 @@ public final class RuntimeLevelSpec {
     /**
      * Gets the owner that was set on the builder.
      *
-     * @return the ID of the mod or Tine that owns the level, or {@code null} to find the owner from the caller
+     * @return the ID of the mod or addon that owns the level, or {@code null} to find the owner from the caller
      */
     public @Nullable String owner() {
         return this.owner;
@@ -189,10 +189,10 @@ public final class RuntimeLevelSpec {
     }
 
     /**
-     * Checks if the level is removed when the Tine that created it is torn down. This has no effect on levels that a
+     * Checks if the level is removed when the addon that created it is torn down. This has no effect on levels that a
      * mod created.
      *
-     * @return {@code true} if the level is removed with its Tine
+     * @return {@code true} if the level is removed with its addon
      */
     public boolean tiedToOwner() {
         return this.tiedToOwner;
@@ -378,9 +378,9 @@ public final class RuntimeLevelSpec {
         }
 
         /**
-         * Sets the owner of the level. Without this, the owner is the calling Tine, or Atlantis.
+         * Sets the owner of the level. Without this, the owner is the calling addon, or Atlantis.
          *
-         * @param owner the ID of the mod or Tine that owns the level
+         * @param owner the ID of the mod or addon that owns the level
          * @return this builder
          */
         public Builder owner(String owner) {
@@ -470,13 +470,13 @@ public final class RuntimeLevelSpec {
         }
 
         /**
-         * Sets if the level is removed when the Tine that created it is torn down. The default is {@code true}. A
+         * Sets if the level is removed when the addon that created it is torn down. The default is {@code true}. A
          * tied persistent level keeps its files and its stored spec, is not created again by Atlantis at startup, and
-         * is used again when the Tine creates it with the same spec. An untied level stays when its Tine is torn
-         * down; if it uses classes of the Tine, the Tine then needs a restart before it can be reloaded or unloaded.
+         * is used again when the addon creates it with the same spec. An untied level stays when its addon is torn
+         * down; if it uses classes of the addon, the addon then needs a restart before it can be reloaded or unloaded.
          * This has no effect on levels that a mod created.
          *
-         * @param tiedToOwner {@code true} to remove the level with its Tine
+         * @param tiedToOwner {@code true} to remove the level with its addon
          * @return this builder
          */
         public Builder tiedToOwner(boolean tiedToOwner) {

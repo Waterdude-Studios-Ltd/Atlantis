@@ -144,13 +144,13 @@ sourceSets.main {
     resources.srcDir("src/generated/resources")
 }
 
-val tineEarlyFixture = configurations.named("tineEarlyFixture")
-val tineRefusedFixture = configurations.named("tineRefusedFixture")
+val addonEarlyFixture = configurations.named("addonEarlyFixture")
+val addonRefusedFixture = configurations.named("addonRefusedFixture")
 
 tasks.withType<JavaExec>().matching { it.name == "runGameTestServer" }.configureEach {
     val runDir = layout.buildDirectory.dir("run/gameTest")
-    val earlyFixture = tineEarlyFixture.get()
-    val refusedFixture = tineRefusedFixture.get()
+    val earlyFixture = addonEarlyFixture.get()
+    val refusedFixture = addonRefusedFixture.get()
     dependsOn(earlyFixture, refusedFixture)
     jvmArgumentProviders.add(CommandLineArgumentProvider {
         listOf("-Datlantis.trident.dev=" + earlyFixture.files.joinToString(File.pathSeparator), "-Datlantis.trident.watch=false")

@@ -13,10 +13,10 @@ import de.waterdu.atlantis.level.schematic.Schematics;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.level.RuntimeLevelEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
-import de.waterdu.atlantis.trident.TineContext;
-import de.waterdu.atlantis.trident.TineLeakDetector;
-import de.waterdu.atlantis.trident.TineOwnership;
-import de.waterdu.atlantis.trident.TineRegistries;
+import de.waterdu.atlantis.trident.AddonContext;
+import de.waterdu.atlantis.trident.AddonLeakDetector;
+import de.waterdu.atlantis.trident.AddonOwnership;
+import de.waterdu.atlantis.trident.AddonRegistries;
 import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.util.config.Key;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
@@ -125,9 +125,9 @@ public final class RuntimeLevels {
      *     {@link RuntimeLevelException}
      */
     public static CompletableFuture<RuntimeLevel> create(RuntimeLevelSpec spec) {
-        var callerTine = TineOwnership.callerTine();
-        var owner = spec.owner() != null ? spec.owner() : callerTine != null ? callerTine : Atlantis.ID;
-        var tineOwner = spec.owner() != null ? RuntimeLevels.tineWithId(spec.owner()) : callerTine;
+        var callerAddon = AddonOwnership.callerAddon();
+        var owner = spec.owner() != null ? spec.owner() : callerAddon != null ? callerAddon : Atlantis.ID;
+        var addonOwner = spec.owner() != null ? RuntimeLevels.addonWithId(spec.owner()) : callerAddon;
         var future = new CompletableFuture<RuntimeLevel>();
         var server = ServerUtils.server();
         if (server == null) {
@@ -138,7 +138,7 @@ public final class RuntimeLevels {
         CREATIONS.add(future);
         future.whenComplete((level, error) -> CREATIONS.remove(future));
 
-        if (!RuntimeLevels.queue(server, () -> RuntimeLevels.beginCreate(server, spec, owner, tineOwner, future))) {
+        if (!RuntimeLevels.queue(server, () -> RuntimeLevels.beginCreate(server, spec, owner, addonOwner, future))) {
             future.completeExceptionally(new RuntimeLevelException(RuntimeLevelException.Reason.SERVER_STOPPING, "The server stops"));
         }
 
@@ -431,12 +431,12 @@ public final class RuntimeLevels {
      * @param server the server
      * @param spec the spec of the level
      * @param owner the ID of the owner
-     * @param tineOwner the ID of the Tine that owns the level, or {@code null} if a mod owns it
+     * @param addonOwner the ID of the addon that owns the level, or {@code null} if a mod owns it
      * @param future the future of the creation
      */
-    private static void beginCreate(MinecraftServer server, RuntimeLevelSpec spec, String owner, @Nullable String tineOwner, CompletableFuture<RuntimeLevel> future) {
+    private static void beginCreate(MinecraftServer server, RuntimeLevelSpec spec, String owner, @Nullable String addonOwner, CompletableFuture<RuntimeLevel> future) {
         Prepared prepared;
-        var runtime = new RuntimeLevel(spec, owner, tineOwner);
+        var runtime = new RuntimeLevel(spec, owner, addonOwner);
         try {
             prepared = RuntimeLevels.snapshotLiveSource(server, spec, RuntimeLevels.validate(server, spec));
 
@@ -451,8 +451,8 @@ public final class RuntimeLevels {
             return;
         }
 
-        if (tineOwner != null) {
-            TineContext.of(tineOwner).record(() -> RuntimeLevels.cancelForOwner(runtime));
+        if (addonOwner != null) {
+            AddonContext.of(addonOwner).record(() -> RuntimeLevels.cancelForOwner(runtime));
             runtime.markTeardownRecorded();
         }
 
@@ -736,7 +736,7 @@ public final class RuntimeLevels {
         var spec = runtime.spec();
         var generator = (LevelSource.Generator) spec.source().generatorSource();
         var expiresAt = runtime.expiresAt();
-        var autoRecreate = runtime.tineOwner() == null || !spec.tiedToOwner();
+        var autoRecreate = runtime.addonOwner() == null || !spec.tiedToOwner();
         return new RuntimeLevelStore.Definition(generator.key().toString(), generator.args(), spec.dimensionType().location().toString(), spec.worldBorderSize(), runtime.owner(), expiresAt == null ? null : expiresAt.toEpochMilli(), spec.deleteFilesOnExpiry(), autoRecreate, spec.tiedToOwner());
     }
 
@@ -775,7 +775,7 @@ public final class RuntimeLevels {
      * server thread before the first tick, so that players who log in find their level. A level whose generator or
      * dimension type is missing, or that fails for another reason, is skipped and its definition and files are kept.
      * A level that expired while the server was stopped is not created, and its definition is removed, also if its
-     * Tine creates it. A definition whose key cannot be used is logged and kept.
+     * addon creates it. A definition whose key cannot be used is logged and kept.
      *
      * @param server the server that started
      */
@@ -836,7 +836,7 @@ public final class RuntimeLevels {
      * @throws RuntimeLevelException if the level cannot be created
      */
     private static RuntimeLevel createNow(MinecraftServer server, RuntimeLevelSpec spec, String owner) throws RuntimeLevelException {
-        var runtime = new RuntimeLevel(spec, owner, RuntimeLevels.tineWithId(owner));
+        var runtime = new RuntimeLevel(spec, owner, RuntimeLevels.addonWithId(owner));
         var prepared = RuntimeLevels.snapshotLiveSource(server, spec, RuntimeLevels.validate(server, spec));
         if (LEVELS.putIfAbsent(spec.key(), runtime) != null) {
             throw new RuntimeLevelException(RuntimeLevelException.Reason.BUSY, "Another operation for " + spec.key().location() + " is in progress");
@@ -1068,7 +1068,7 @@ public final class RuntimeLevels {
             }
 
             if (runtime.isCancelled()) {
-                throw new RuntimeLevelException(RuntimeLevelException.Reason.OWNER_TORN_DOWN, "The Tine " + runtime.tineOwner() + " was torn down before " + key.location() + " was added");
+                throw new RuntimeLevelException(RuntimeLevelException.Reason.OWNER_TORN_DOWN, "The addon " + runtime.addonOwner() + " was torn down before " + key.location() + " was added");
             }
 
             if (server.getLevel(key) != null) {
@@ -1331,37 +1331,37 @@ public final class RuntimeLevels {
     }
 
     /**
-     * Records the removal of a level in the context of the Tine that owns it, if the level is tied to its owner. If
-     * an untied level uses classes of its Tine, the Tine is marked to need a restart, because the level would keep
+     * Records the removal of a level in the context of the addon that owns it, if the level is tied to its owner. If
+     * an untied level uses classes of its addon, the addon is marked to need a restart, because the level would keep
      * those classes in memory after a reload.
      *
      * @param runtime the runtime level
      * @param generator the chunk generator of the level
      */
     private static void attachToOwner(RuntimeLevel runtime, ChunkGenerator generator) {
-        var tine = runtime.tineOwner();
-        if (tine == null) {
+        var addon = runtime.addonOwner();
+        if (addon == null) {
             return;
         }
 
         if (runtime.spec().tiedToOwner()) {
             if (!runtime.teardownRecorded()) {
-                TineContext.of(tine).record(() -> RuntimeLevels.removeForOwner(runtime));
+                AddonContext.of(addon).record(() -> RuntimeLevels.removeForOwner(runtime));
             }
             return;
         }
 
-        var usesTineClasses = tine.equals(TineOwnership.ownerOfObject(generator))
-                || (runtime.spec().source() instanceof LevelSource.GeneratorSupplier supplier && tine.equals(TineOwnership.ownerOfObject(supplier.factory())));
-        if (usesTineClasses) {
-            TineRegistries.markRestartRequired(tine, "keeps the runtime level " + runtime.key().location() + ", which uses its classes");
+        var usesAddonClasses = addon.equals(AddonOwnership.ownerOfObject(generator))
+                || (runtime.spec().source() instanceof LevelSource.GeneratorSupplier supplier && addon.equals(AddonOwnership.ownerOfObject(supplier.factory())));
+        if (usesAddonClasses) {
+            AddonRegistries.markRestartRequired(addon, "keeps the runtime level " + runtime.key().location() + ", which uses its classes");
         }
     }
 
     /**
-     * Runs when the Tine that creates or owns a level is torn down. A creation that has not finished is cancelled, so
+     * Runs when the addon that creates or owns a level is torn down. A creation that has not finished is cancelled, so
      * that it fails with {@link RuntimeLevelException.Reason#OWNER_TORN_DOWN} and nothing is added. A live level that
-     * is tied to the Tine is removed with {@link #removeForOwner(RuntimeLevel)}.
+     * is tied to the addon is removed with {@link #removeForOwner(RuntimeLevel)}.
      *
      * @param runtime the runtime level
      */
@@ -1378,8 +1378,8 @@ public final class RuntimeLevels {
     }
 
     /**
-     * Removes a level because the Tine that owns it is torn down. Between two ticks, the removal finishes before this
-     * method returns, so that the Tine can create the level again when it is set up. Inside a tick, the removal is
+     * Removes a level because the addon that owns it is torn down. Between two ticks, the removal finishes before this
+     * method returns, so that the addon can create the level again when it is set up. Inside a tick, the removal is
      * queued instead, because the server iterates over its levels then.
      *
      * @param runtime the runtime level
@@ -1414,17 +1414,17 @@ public final class RuntimeLevels {
     }
 
     /**
-     * Finds the Tine with an ID.
+     * Finds the addon with an ID.
      *
-     * @param id the ID of a mod or Tine
-     * @return the ID if a Tine with it is loaded, otherwise {@code null}
+     * @param id the ID of a mod or addon
+     * @return the ID if an addon with it is loaded, otherwise {@code null}
      */
-    private static @Nullable String tineWithId(String id) {
+    private static @Nullable String addonWithId(String id) {
         return Trident.container(id) != null ? id : null;
     }
 
     /**
-     * Marks the start of a server tick, so that removals for a Tine teardown inside the tick are queued. Atlantis
+     * Marks the start of a server tick, so that removals for an addon teardown inside the tick are queued. Atlantis
      * calls this at the start of each server tick.
      *
      * @param server the server that ticks
@@ -1566,8 +1566,8 @@ public final class RuntimeLevels {
             MemoryLevels.unregister(key, level.getDataStorage());
             CLOSED.add(new WeakReference<>(level));
 
-            if (reason == RemoveReason.OWNER_TEARDOWN && runtime.tineOwner() != null) {
-                TineLeakDetector.watch(runtime.tineOwner(), List.of(), level, List.of());
+            if (reason == RemoveReason.OWNER_TEARDOWN && runtime.addonOwner() != null) {
+                AddonLeakDetector.watch(runtime.addonOwner(), List.of(), level, List.of());
             }
 
             runtime.setServerLevel(null);

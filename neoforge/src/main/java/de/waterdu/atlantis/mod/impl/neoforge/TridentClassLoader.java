@@ -2,8 +2,8 @@ package de.waterdu.atlantis.mod.impl.neoforge;
 
 import cpw.mods.cl.ModuleClassLoader;
 import cpw.mods.modlauncher.Launcher;
-import de.waterdu.atlantis.trident.TineContainer;
-import de.waterdu.atlantis.trident.TineSource;
+import de.waterdu.atlantis.trident.AddonContainer;
+import de.waterdu.atlantis.trident.AddonSource;
 import de.waterdu.atlantis.trident.TridentLogger;
 import org.jspecify.annotations.Nullable;
 
@@ -24,9 +24,9 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Loads Tine classes on NeoForge. It is a child of the class loader of Atlantis. It reads classes and resources from
- * the current {@link TineSource} of each Tine, so a Tine can get a new generation, and classes that are not loaded
- * yet then resolve to the new bytes. Tines can also be added and removed at runtime.
+ * Loads addon classes on NeoForge. It is a child of the class loader of Atlantis. It reads classes and resources from
+ * the current {@link AddonSource} of each addon, so an addon can get a new generation, and classes that are not loaded
+ * yet then resolve to the new bytes. Addons can also be added and removed at runtime.
  */
 public final class TridentClassLoader extends ClassLoader {
 
@@ -39,7 +39,7 @@ public final class TridentClassLoader extends ClassLoader {
 
     private final Object lock = new Object();
     private final Map<Path, ProtectionDomain> domains = new ConcurrentHashMap<>();
-    private volatile Map<String, TineSource> sources = Map.of();
+    private volatile Map<String, AddonSource> sources = Map.of();
     private volatile boolean fallbackInstalled;
 
     /**
@@ -62,11 +62,11 @@ public final class TridentClassLoader extends ClassLoader {
 
     /**
      * Makes the classes in the jars and directories loadable. The first call creates the loader and also sets it as
-     * the fallback of {@code parent}, so that other mods can resolve Tine classes. This only occurs if {@code parent}
+     * the fallback of {@code parent}, so that other mods can resolve addon classes. This only occurs if {@code parent}
      * is a {@link ModuleClassLoader}. Later calls add the paths to the same loader.
      *
-     * @param jars the jars and directories of the Tines. Each path is a source of its own until
-     *     {@link #update(TineContainer)} replaces it with the source of its Tine.
+     * @param jars the jars and directories of the addons. Each path is a source of its own until
+     *     {@link #update(AddonContainer)} replaces it with the source of its addon.
      * @param parent the parent class loader
      * @return the loader
      */
@@ -81,7 +81,7 @@ public final class TridentClassLoader extends ClassLoader {
                     moduleClassLoader.setFallbackClassLoader(new Fallback(loader, Launcher.class.getClassLoader()));
                     loader.fallbackInstalled = true;
                 } else {
-                    TridentLogger.warn("Atlantis was not loaded by a module classloader, other mods won't be able to resolve Tine classes");
+                    TridentLogger.warn("Atlantis was not loaded by a module classloader, other mods won't be able to resolve addon classes");
                 }
 
                 instance = loader;
@@ -93,14 +93,14 @@ public final class TridentClassLoader extends ClassLoader {
     }
 
     /**
-     * Sets the source of a Tine to its current generation. A dev Tine is served from the snapshot of its generation,
+     * Sets the source of an addon to its current generation. A dev addon is served from the snapshot of its generation,
      * so that classes that load later get the bytes that Trident checked, not newer files from disk. It also removes
-     * the sources of the paths of the source that {@link #install} added. If the Tine has no source yet, it is added
-     * after the other Tines.
+     * the sources of the paths of the source that {@link #install} added. If the addon has no source yet, it is added
+     * after the other addons.
      *
-     * @param container the Tine with its current generation
+     * @param container the addon with its current generation
      */
-    public void update(TineContainer container) {
+    public void update(AddonContainer container) {
         synchronized (this.lock) {
             var updated = new LinkedHashMap<>(this.sources);
             for (var path : container.source().paths()) {
@@ -113,9 +113,9 @@ public final class TridentClassLoader extends ClassLoader {
     }
 
     /**
-     * Removes the source of a Tine. Its classes that are loaded stay loaded.
+     * Removes the source of an addon. Its classes that are loaded stay loaded.
      *
-     * @param id the ID of the Tine
+     * @param id the ID of the addon
      */
     public void remove(String id) {
         synchronized (this.lock) {
@@ -135,7 +135,7 @@ public final class TridentClassLoader extends ClassLoader {
             var updated = new LinkedHashMap<>(this.sources);
             for (var path : paths) {
                 if (this.sources.values().stream().noneMatch(source -> source.paths().contains(path))) {
-                    updated.putIfAbsent(PATH_KEY + path, TineSource.of(List.of(path), 1));
+                    updated.putIfAbsent(PATH_KEY + path, AddonSource.of(List.of(path), 1));
                 }
             }
 
@@ -145,8 +145,8 @@ public final class TridentClassLoader extends ClassLoader {
 
     /**
      * Loads a class. When this loader is the fallback of the module class loader, it asks the module class loader
-     * without taking its own lock. The module class loader asks the fallback for Tine classes, which takes the lock of
-     * this loader, so every thread takes the locks in the same order and two threads that load the same Tine class
+     * without taking its own lock. The module class loader asks the fallback for addon classes, which takes the lock of
+     * this loader, so every thread takes the locks in the same order and two threads that load the same addon class
      * cannot deadlock.
      *
      * @param name the binary name of the class
@@ -171,7 +171,7 @@ public final class TridentClassLoader extends ClassLoader {
      */
     @Override
     protected Class<?> findClass(String name) throws ClassNotFoundException {
-        var entry = TineSource.entryName(name);
+        var entry = AddonSource.entryName(name);
         for (var source : this.sources.values()) {
             var bytes = source.read(entry);
             if (bytes != null) {
@@ -234,11 +234,11 @@ public final class TridentClassLoader extends ClassLoader {
     }
 
     /**
-     * Finds a class in the Tine sources only, without asking the parent.
+     * Finds a class in the addon sources only, without asking the parent.
      *
      * @param name the binary name of the class
      * @return the loaded class
-     * @throws ClassNotFoundException if no Tine source has the class
+     * @throws ClassNotFoundException if no addon source has the class
      */
     private Class<?> findOwnClass(String name) throws ClassNotFoundException {
         synchronized (this.getClassLoadingLock(name)) {
@@ -248,7 +248,7 @@ public final class TridentClassLoader extends ClassLoader {
     }
 
     /**
-     * Serves as the fallback of a {@link ModuleClassLoader}. It looks in the Tine sources first, then asks the
+     * Serves as the fallback of a {@link ModuleClassLoader}. It looks in the addon sources first, then asks the
      * previous fallback.
      */
     private static final class Fallback extends ClassLoader {
@@ -263,8 +263,8 @@ public final class TridentClassLoader extends ClassLoader {
         /**
          * Creates the fallback.
          *
-         * @param trident the loader of the Tine classes
-         * @param previous the loader to ask when the Tine sources do not have a class or resource
+         * @param trident the loader of the addon classes
+         * @param previous the loader to ask when the addon sources do not have a class or resource
          */
         private Fallback(TridentClassLoader trident, ClassLoader previous) {
             super("trident-fallback", null);
@@ -273,7 +273,7 @@ public final class TridentClassLoader extends ClassLoader {
         }
 
         /**
-         * Loads the class from the Tine sources, or from the previous loader if they do not have it.
+         * Loads the class from the addon sources, or from the previous loader if they do not have it.
          *
          * @param name the binary name of the class
          * @param resolve not used
@@ -290,7 +290,7 @@ public final class TridentClassLoader extends ClassLoader {
         }
 
         /**
-         * Finds the resource in the Tine sources, or in the previous loader if they do not have it.
+         * Finds the resource in the addon sources, or in the previous loader if they do not have it.
          *
          * @param name the name of the resource
          * @return the URL of the resource, or {@code null} if no loader has it
@@ -302,7 +302,7 @@ public final class TridentClassLoader extends ClassLoader {
         }
 
         /**
-         * Finds the resources in the Tine sources. Only if they have none, it asks the previous loader.
+         * Finds the resources in the addon sources. Only if they have none, it asks the previous loader.
          *
          * @param name the name of the resources
          * @return the URLs of the resources

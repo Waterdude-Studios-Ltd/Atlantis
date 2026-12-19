@@ -31,7 +31,7 @@ import java.util.regex.Pattern;
 public final class LangFile {
 
     /**
-     * The path of the lang file in the jar of a mod or a Tine.
+     * The path of the lang file in the jar of a mod or an addon.
      */
     public static final String PATH = "META-INF/atlantis/lang.toml";
     /**

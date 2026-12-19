@@ -130,7 +130,7 @@ public final class AtlantisData {
     }
 
     /**
-     * Gets the decorations of a page class. If the mapping has none, for example for a Tine that was loaded after the
+     * Gets the decorations of a page class. If the mapping has none, for example for an addon that was loaded after the
      * last mapping, the loaded decorations are searched, and a match is mapped.
      *
      * @param page the page class

@@ -34,16 +34,16 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
- * Watches the Tine folders of {@link Trident#folders()} and the paths of the dev Tine, and changes the Tines when their
- * files change. It waits until no file changed for {@value #DEBOUNCE_MILLIS} milliseconds, because a build writes many
- * files. It acts on Tine files, {@code *.tine} and {@code *.jar} ({@link Trident#isTineFile(Path, boolean)}), and on
- * the files of loaded Tines. In the mods folder, a {@code *.jar} file must be a Tine and not a mod.
+ * Watches the addon folders of {@link Trident#folders()} and the paths of the dev addon, and changes the addons when
+ * their files change. It waits until no file changed for {@value #DEBOUNCE_MILLIS} milliseconds, because a build writes
+ * many files. It acts on addon files, {@code *.addon} and {@code *.jar} ({@link Trident#isAddonFile(Path, boolean)}),
+ * and on the files of loaded addons. In the mods folder, a {@code *.jar} file must be an addon and not a mod.
  * <ul>
- *     <li>A new file in a Tine folder is loaded with {@link TineReloader#load(Path)}.</li>
- *     <li>A removed file is only logged. Use {@code /atlantis trident unload} to remove the Tine.</li>
- *     <li>A changed file or a change in the dev Tine runs the action of {@link Settings#getTridentWatchAction()}.</li>
- *     <li>A new file with the ID of a loaded Tine is ignored if the file of the loaded Tine comes first
- *     ({@link Trident#rank(List, Path)}). Else it changes the Tine, which then loads from the new file.</li>
+ *     <li>A new file in an addon folder is loaded with {@link AddonReloader#load(Path)}.</li>
+ *     <li>A removed file is only logged. Use {@code /atlantis trident unload} to remove the addon.</li>
+ *     <li>A changed file or a change in the dev addon runs the action of {@link Settings#getTridentWatchAction()}.</li>
+ *     <li>A new file with the ID of a loaded addon is ignored if the file of the loaded addon comes first
+ *     ({@link Trident#rank(List, Path)}). Else it changes the addon, which then loads from the new file.</li>
  * </ul>
  * Hotswap, reload and load also need {@link Settings#isTridentHotswapEnabled()}. If it is off, the watcher only logs
  * the change.
@@ -77,8 +77,8 @@ public final class TridentWatcher {
 
     /**
      * Starts the watcher if {@link Settings#isTridentWatch()} is on and the watcher does not run yet. It watches the
-     * Tine folders of {@link Trident#folders()} (without their subfolders) and each directory of the dev Tine with its
-     * subdirectories.
+     * addon folders of {@link Trident#folders()} (without their subfolders) and each directory of the dev addon with
+     * its subdirectories.
      *
      * @return {@code true} if the watcher runs after the call
      */
@@ -110,7 +110,7 @@ public final class TridentWatcher {
                 }
             }
         } catch (IOException | RuntimeException e) {
-            TridentLogger.error("Failed to start the Tine watcher", e);
+            TridentLogger.error("Failed to start the addon watcher", e);
             TridentWatcher.closeService();
             return false;
         }
@@ -119,7 +119,7 @@ public final class TridentWatcher {
         watcher.setDaemon(true);
         thread = watcher;
         watcher.start();
-        TridentLogger.info("Watching {} and {} dev Tine path(s) for changes (action: {})", folders.stream().map(Trident::display).collect(Collectors.joining(", ")), DEV_ROOTS.size(), Settings.get().getTridentWatchAction());
+        TridentLogger.info("Watching {} and {} dev addon path(s) for changes (action: {})", folders.stream().map(Trident::display).collect(Collectors.joining(", ")), DEV_ROOTS.size(), Settings.get().getTridentWatchAction());
 
         return true;
     }
@@ -147,7 +147,7 @@ public final class TridentWatcher {
             Thread.currentThread().interrupt();
         }
 
-        TridentLogger.info("Stopped watching Tines for changes");
+        TridentLogger.info("Stopped watching addons for changes");
     }
 
     /**
@@ -168,7 +168,7 @@ public final class TridentWatcher {
             try {
                 watchService.close();
             } catch (IOException e) {
-                TridentLogger.debug("Failed to close the Tine watch service", e);
+                TridentLogger.debug("Failed to close the addon watch service", e);
             }
         }
 
@@ -212,13 +212,13 @@ public final class TridentWatcher {
             } catch (InterruptedException | ClosedWatchServiceException e) {
                 return;
             } catch (RuntimeException e) {
-                TridentLogger.error("The Tine watcher failed to handle a change", e);
+                TridentLogger.error("The addon watcher failed to handle a change", e);
             }
         }
     }
 
     /**
-     * Records the events of the key as pending changes, and registers new directories of the dev Tine.
+     * Records the events of the key as pending changes, and registers new directories of the dev addon.
      *
      * @param key the signaled key
      */
@@ -240,7 +240,7 @@ public final class TridentWatcher {
             }
 
             if (folders.contains(directory)) {
-                if (Trident.isTineFileName(path.getFileName().toString())) {
+                if (Trident.isAddonFileName(path.getFileName().toString())) {
                     TridentWatcher.markJar(path);
                 }
             } else if (DEV_DIRECTORIES.contains(directory)) {
@@ -248,7 +248,7 @@ public final class TridentWatcher {
                     try {
                         TridentWatcher.registerTree(path);
                     } catch (IOException e) {
-                        TridentLogger.warn("Failed to watch new dev Tine directory " + path, e);
+                        TridentLogger.warn("Failed to watch new dev addon directory " + path, e);
                     }
                 }
 
@@ -310,14 +310,14 @@ public final class TridentWatcher {
                     }
                 }
             } catch (IOException e) {
-                TridentLogger.warn("Failed to watch the dev Tine folder " + normalized, e);
+                TridentLogger.warn("Failed to watch the dev addon folder " + normalized, e);
             }
         }
     }
 
     /**
-     * Handles lost events of a directory. For a Tine folder, it marks every jar as changed. For the dev Tine, it marks
-     * the dev Tine as changed.
+     * Handles lost events of a directory. For an addon folder, it marks every jar as changed. For the dev addon, it
+     * marks the dev addon as changed.
      *
      * @param directory the directory that lost events
      */
@@ -328,18 +328,18 @@ public final class TridentWatcher {
         }
 
         try (var files = Files.list(directory)) {
-            files.filter(path -> Trident.isTineFileName(path.getFileName().toString())).forEach(TridentWatcher::markJar);
+            files.filter(path -> Trident.isAddonFileName(path.getFileName().toString())).forEach(TridentWatcher::markJar);
         } catch (IOException e) {
             TridentLogger.warn("Failed to list " + directory + " after lost file events", e);
         }
 
-        for (var tine : Trident.tines()) {
-            tine.paths().stream().filter(path -> directory.equals(path.toAbsolutePath().normalize().getParent())).forEach(TridentWatcher::markJar);
+        for (var addon : Trident.addons()) {
+            addon.paths().stream().filter(path -> directory.equals(path.toAbsolutePath().normalize().getParent())).forEach(TridentWatcher::markJar);
         }
     }
 
     /**
-     * Records a changed jar of a Tine folder.
+     * Records a changed jar of an addon folder.
      *
      * @param jar the path of the jar
      */
@@ -349,7 +349,7 @@ public final class TridentWatcher {
     }
 
     /**
-     * Records a change in the dev Tine.
+     * Records a change in the dev addon.
      */
     private static synchronized void markDev() {
         devChanged = true;
@@ -383,29 +383,29 @@ public final class TridentWatcher {
             devChanged = false;
         }
 
-        var changed = new LinkedHashMap<String, TineContainer>();
+        var changed = new LinkedHashMap<String, AddonContainer>();
         var sources = new HashMap<String, String>();
         for (var jar : jars) {
-            var tine = TridentWatcher.tineOfJar(jar);
+            var addon = TridentWatcher.addonOfJar(jar);
             var exists = Files.isRegularFile(jar);
-            if (tine != null && exists) {
-                changed.put(tine.id(), tine);
-                sources.put(tine.id(), jar.getFileName().toString());
-            } else if (tine != null) {
-                var replacement = Trident.findJar(tine.id());
+            if (addon != null && exists) {
+                changed.put(addon.id(), addon);
+                sources.put(addon.id(), jar.getFileName().toString());
+            } else if (addon != null) {
+                var replacement = Trident.findJar(addon.id());
                 if (replacement != null) {
-                    changed.put(tine.id(), tine);
-                    sources.put(tine.id(), jar.getFileName() + " -> " + replacement.getFileName());
+                    changed.put(addon.id(), addon);
+                    sources.put(addon.id(), jar.getFileName() + " -> " + replacement.getFileName());
                 } else {
-                    TridentLogger.info("File {} of Tine {} was removed. Run '/atlantis trident unload {}' to remove the Tine.", jar.getFileName(), tine.id(), tine.id());
+                    TridentLogger.info("File {} of addon {} was removed. Run '/atlantis trident unload {}' to remove the addon.", jar.getFileName(), addon.id(), addon.id());
                 }
-            } else if (exists && TridentWatcher.isTineJar(jar)) {
+            } else if (exists && TridentWatcher.isAddonJar(jar)) {
                 var id = Trident.idOfJar(jar);
                 var loaded = id == null ? null : Trident.container(id);
                 if (loaded == null) {
                     TridentWatcher.added(jar);
                 } else if (Trident.rank(folders, jar) > Trident.rank(folders, loaded.paths().getFirst())) {
-                    TridentLogger.info("Ignoring {}, because Tine {} loads from {}, which comes first", Trident.describe(jar), loaded.id(), Trident.describe(loaded.paths().getFirst()));
+                    TridentLogger.info("Ignoring {}, because addon {} loads from {}, which comes first", Trident.describe(jar), loaded.id(), Trident.describe(loaded.paths().getFirst()));
                 } else {
                     changed.put(loaded.id(), loaded);
                     sources.putIfAbsent(loaded.id(), "new file " + jar.getFileName());
@@ -413,68 +413,68 @@ public final class TridentWatcher {
             }
         }
 
-        changed.forEach((id, tine) -> TridentWatcher.changed(tine, sources.get(id)));
+        changed.forEach((id, addon) -> TridentWatcher.changed(addon, sources.get(id)));
 
         if (dev) {
-            var tine = TridentWatcher.devTine();
-            if (tine != null) {
-                TridentWatcher.changed(tine, "dev Tine paths");
+            var addon = TridentWatcher.devAddon();
+            if (addon != null) {
+                TridentWatcher.changed(addon, "dev addon paths");
             } else {
-                TridentLogger.info("The dev Tine paths changed, but no loaded Tine loads from them");
+                TridentLogger.info("The dev addon paths changed, but no loaded addon loads from them");
             }
         }
     }
 
     /**
-     * Runs the watch action for a changed Tine.
+     * Runs the watch action for a changed addon.
      *
-     * @param tine the changed Tine
+     * @param addon the changed addon
      * @param source what changed, for the log
      */
-    private static void changed(TineContainer tine, String source) {
+    private static void changed(AddonContainer addon, String source) {
         var action = Settings.get().getTridentWatchAction();
         if (action == Settings.TridentWatchAction.NOTIFY) {
-            TridentLogger.info("Tine {} changed ({}). Run '/atlantis trident hotswap {}' or '/atlantis trident reload {}' to apply it.", tine.id(), source, tine.id(), tine.id());
+            TridentLogger.info("Addon {} changed ({}). Run '/atlantis trident hotswap {}' or '/atlantis trident reload {}' to apply it.", addon.id(), source, addon.id(), addon.id());
             return;
         }
 
         if (!Settings.get().isTridentHotswapEnabled()) {
-            TridentLogger.info("Tine {} changed ({}), but hotswap is off. Turn on 'tridentHotswapEnabled' to apply changes at runtime.", tine.id(), source);
+            TridentLogger.info("Addon {} changed ({}), but hotswap is off. Turn on 'tridentHotswapEnabled' to apply changes at runtime.", addon.id(), source);
             return;
         }
 
-        TridentLogger.info("Tine {} changed ({}), running {}", tine.id(), source, action.name().toLowerCase());
+        TridentLogger.info("Addon {} changed ({}), running {}", addon.id(), source, action.name().toLowerCase());
 
         if (action == Settings.TridentWatchAction.RELOAD) {
-            TridentWatcher.run(tine.id(), "reload", () -> TineReloader.reload(tine.id(), false));
+            TridentWatcher.run(addon.id(), "reload", () -> AddonReloader.reload(addon.id(), false));
         } else {
-            TridentWatcher.run(tine.id(), "hotswap", () -> TineReloader.hotswap(tine.id()));
+            TridentWatcher.run(addon.id(), "hotswap", () -> AddonReloader.hotswap(addon.id()));
         }
     }
 
     /**
-     * Loads a new jar of a Tine folder.
+     * Loads a new jar of an addon folder.
      *
      * @param jar the path of the jar
      */
     private static void added(Path jar) {
         if (!Settings.get().isTridentHotswapEnabled()) {
-            TridentLogger.info("New Tine file {}, but hotswap is off. Restart the server or turn on 'tridentHotswapEnabled' to load it.", jar.getFileName());
+            TridentLogger.info("New addon file {}, but hotswap is off. Restart the server or turn on 'tridentHotswapEnabled' to load it.", jar.getFileName());
             return;
         }
 
-        TridentLogger.info("New Tine file {}, loading it", jar.getFileName());
-        TridentWatcher.run(jar.getFileName().toString(), "load", () -> TineReloader.load(jar));
+        TridentLogger.info("New addon file {}, loading it", jar.getFileName());
+        TridentWatcher.run(jar.getFileName().toString(), "load", () -> AddonReloader.load(jar));
     }
 
     /**
      * Runs a change after the previous change of the same key completes, and logs its result.
      *
-     * @param key the Tine ID or the jar name that orders the changes
+     * @param key the addon ID or the jar name that orders the changes
      * @param name the name of the change, for the log
      * @param change starts the change
      */
-    private static void run(String key, String name, Supplier<CompletableFuture<TineReloader.Result>> change) {
+    private static void run(String key, String name, Supplier<CompletableFuture<AddonReloader.Result>> change) {
         RUNNING.compute(key, (__, previous) -> {
             var start = previous == null ? CompletableFuture.completedFuture(null) : previous.handle((result, err) -> null);
             return start.thenCompose(___ -> change.get()).whenComplete((result, err) -> TridentWatcher.log(key, name, result, err));
@@ -482,15 +482,15 @@ public final class TridentWatcher {
     }
 
     /**
-     * Logs the exception of a change, or the outcome of a change that has no messages. {@link TineReloader} logs
+     * Logs the exception of a change, or the outcome of a change that has no messages. {@link AddonReloader} logs
      * the messages of a change itself.
      *
-     * @param key the Tine ID or the jar name
+     * @param key the addon ID or the jar name
      * @param name the name of the change
      * @param result the result, or {@code null} if the change failed with an exception
      * @param err the exception, or {@code null}
      */
-    private static void log(String key, String name, TineReloader.@Nullable Result result, @Nullable Throwable err) {
+    private static void log(String key, String name, AddonReloader.@Nullable Result result, @Nullable Throwable err) {
         if (err != null) {
             TridentLogger.error("Failed to " + name + " " + key, err);
             return;
@@ -503,18 +503,18 @@ public final class TridentWatcher {
     }
 
     /**
-     * Finds the loaded Tine that loads from the jar, by path, or by file name in the same folder.
+     * Finds the loaded addon that loads from the jar, by path, or by file name in the same folder.
      *
      * @param jar the path of the jar
-     * @return the Tine, or {@code null} if no loaded Tine loads from the jar
+     * @return the addon, or {@code null} if no loaded addon loads from the jar
      */
-    private static @Nullable TineContainer tineOfJar(Path jar) {
+    private static @Nullable AddonContainer addonOfJar(Path jar) {
         var name = jar.getFileName().toString();
-        for (var tine : Trident.tines()) {
-            for (var path : tine.paths()) {
+        for (var addon : Trident.addons()) {
+            for (var path : addon.paths()) {
                 var normalized = path.toAbsolutePath().normalize();
                 if (normalized.equals(jar) || (normalized.getFileName().toString().equals(name) && Objects.equals(normalized.getParent(), jar.getParent()))) {
-                    return tine;
+                    return addon;
                 }
             }
         }
@@ -522,27 +522,27 @@ public final class TridentWatcher {
     }
 
     /**
-     * Checks if a changed file can be a Tine, with {@link Trident#isTineFile(Path, boolean)}, so that changes to mods
-     * in the mods folder are ignored.
+     * Checks if a changed file can be an addon, with {@link Trident#isAddonFile(Path, boolean)}, so that changes to
+     * mods in the mods folder are ignored.
      *
      * @param jar the absolute, normalized path of the file
      * @return {@code true} if the watcher acts on the file
      */
-    private static boolean isTineJar(Path jar) {
-        return Trident.isTineFile(jar, folders.indexOf(jar.toAbsolutePath().normalize().getParent()) != 0);
+    private static boolean isAddonJar(Path jar) {
+        return Trident.isAddonFile(jar, folders.indexOf(jar.toAbsolutePath().normalize().getParent()) != 0);
     }
 
     /**
-     * Finds the loaded Tine that loads from the paths of the {@value Trident#DEV_PROPERTY} system property.
+     * Finds the loaded addon that loads from the paths of the {@value Trident#DEV_PROPERTY} system property.
      *
-     * @return the dev Tine, or {@code null} if no loaded Tine loads from those paths
+     * @return the dev addon, or {@code null} if no loaded addon loads from those paths
      */
-    private static @Nullable TineContainer devTine() {
+    private static @Nullable AddonContainer devAddon() {
         var dev = new HashSet<>(TridentWatcher.devPaths());
-        for (var tine : Trident.tines()) {
-            for (var path : tine.paths()) {
+        for (var addon : Trident.addons()) {
+            for (var path : addon.paths()) {
                 if (dev.contains(path.toAbsolutePath().normalize())) {
-                    return tine;
+                    return addon;
                 }
             }
         }

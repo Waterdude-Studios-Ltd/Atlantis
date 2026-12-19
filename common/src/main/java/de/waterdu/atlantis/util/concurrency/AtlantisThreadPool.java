@@ -114,7 +114,7 @@ public class AtlantisThreadPool {
 
     /**
      * Logs a failure of a pool task. An {@link Error} is logged with its stack trace at error level, because it is
-     * often a missing class of an unloaded Tine or of an absent mod.
+     * often a missing class of an unloaded addon or of an absent mod.
      *
      * @param failure the failure
      */

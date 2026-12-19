@@ -2,7 +2,7 @@ package de.waterdu.atlantis.ui.editor;
 
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.permission.PermissionDefault;
-import de.waterdu.atlantis.testing.TineTesting;
+import de.waterdu.atlantis.testing.AddonTesting;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -26,7 +26,7 @@ class EditorHistoryTest {
     @BeforeEach
     void bootstrap() {
         Mods.resetForTesting();
-        TineTesting.bootstrap();
+        AddonTesting.bootstrap();
     }
 
     /**
@@ -42,7 +42,7 @@ class EditorHistoryTest {
      */
     @Test
     void aKeptPageOpensWhileThePlayerPassesItsGates() {
-        var admin = TineTesting.operator();
+        var admin = AddonTesting.operator();
         var start = SettingsPage.of("Start", null, 1, (settings, fields) -> {}).requires(START, PermissionDefault.GAMEMASTER);
         var page = this.amount(start);
         EditorHistory.remember(admin, page);
@@ -57,12 +57,12 @@ class EditorHistoryTest {
      */
     @Test
     void aRefusedPageOpensTheFirstPageAboveIt() {
-        var admin = TineTesting.operator();
+        var admin = AddonTesting.operator();
         var start = SettingsPage.of("Start", null, 1, (settings, fields) -> {}).requires(START, PermissionDefault.GAMEMASTER);
         var part = SettingsPage.of("Part", start, 1, (settings, fields) -> {}).requires(PART, PermissionDefault.GAMEMASTER);
         EditorHistory.remember(admin, this.amount(part));
 
-        TineTesting.deny(admin, PART);
+        AddonTesting.deny(admin, PART);
 
         assertThat(EditorHistory.reopen(admin)).isSameAs(start);
         assertThat(EditorHistory.last(admin.uuid())).isNull();
@@ -73,11 +73,11 @@ class EditorHistoryTest {
      */
     @Test
     void nothingOpensWhenNoPageAboveIsAllowed() {
-        var admin = TineTesting.operator();
+        var admin = AddonTesting.operator();
         var start = SettingsPage.of("Start", null, 1, (settings, fields) -> {}).requires(START, PermissionDefault.GAMEMASTER);
         EditorHistory.remember(admin, this.amount(start));
 
-        TineTesting.deny(admin, START);
+        AddonTesting.deny(admin, START);
 
         assertThat(EditorHistory.reopen(admin)).isNull();
         assertThat(EditorHistory.last(admin.uuid())).isNull();
@@ -88,7 +88,7 @@ class EditorHistoryTest {
      */
     @Test
     void nothingOpensWithoutAKeptPage() {
-        var admin = TineTesting.operator();
+        var admin = AddonTesting.operator();
 
         assertThat(EditorHistory.reopen(admin)).isNull();
     }

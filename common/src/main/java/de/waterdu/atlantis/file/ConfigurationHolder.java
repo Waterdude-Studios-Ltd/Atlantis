@@ -2,7 +2,7 @@ package de.waterdu.atlantis.file;
 
 import com.google.common.annotations.VisibleForTesting;
 import de.waterdu.atlantis.file.datatypes.Configuration;
-import de.waterdu.atlantis.trident.TineContext;
+import de.waterdu.atlantis.trident.AddonContext;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -66,7 +66,7 @@ public class ConfigurationHolder<C extends Configuration> {
             return kept;
         }
 
-        TineContext.recordForOwnerOf(type, () -> HOLDERS.remove(type, created));
+        AddonContext.recordForOwnerOf(type, () -> HOLDERS.remove(type, created));
         return created;
     }
 

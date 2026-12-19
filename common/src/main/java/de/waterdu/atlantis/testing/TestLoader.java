@@ -26,13 +26,13 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
 
 /**
- * The mod loader of {@link TineTesting}: no server, no other mods, a config directory of its own, and the permissions
+ * The mod loader of {@link AddonTesting}: no server, no other mods, a config directory of its own, and the permissions
  * of the test players.
  */
 final class TestLoader implements ModLoaderDelegate {
 
     private final Path configDir;
-    private final Function<UUID, TineTesting.@Nullable TestPlayer> players;
+    private final Function<UUID, AddonTesting.@Nullable TestPlayer> players;
 
     /**
      * Creates the loader.
@@ -40,7 +40,7 @@ final class TestLoader implements ModLoaderDelegate {
      * @param configDir the config directory
      * @param players finds the test player of a UUID, or gives {@code null}
      */
-    TestLoader(Path configDir, Function<UUID, TineTesting.@Nullable TestPlayer> players) {
+    TestLoader(Path configDir, Function<UUID, AddonTesting.@Nullable TestPlayer> players) {
         this.configDir = configDir;
         this.players = players;
     }

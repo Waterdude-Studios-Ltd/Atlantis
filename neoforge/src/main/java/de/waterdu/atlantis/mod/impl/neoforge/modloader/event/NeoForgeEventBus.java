@@ -3,8 +3,8 @@ package de.waterdu.atlantis.mod.impl.neoforge.modloader.event;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.object.ModObjectKey;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEventBus;
-import de.waterdu.atlantis.trident.TineContext;
-import de.waterdu.atlantis.trident.TineOwnership;
+import de.waterdu.atlantis.trident.AddonContext;
+import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.trident.TridentLogger;
 import net.neoforged.bus.api.Event;
 import net.neoforged.bus.api.IEventBus;
@@ -15,8 +15,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 /**
- * Wraps a NeoForge {@link IEventBus}. Listeners that a Tine adds through this wrapper stop on the teardown of the
- * Tine. Listener objects are unregistered. NeoForge cannot remove lambda listeners, so a lambda listener is wrapped,
+ * Wraps a NeoForge {@link IEventBus}. Listeners that an addon adds through this wrapper stop on the teardown of the
+ * addon. Listener objects are unregistered. NeoForge cannot remove lambda listeners, so a lambda listener is wrapped,
  * and the wrapper drops the lambda on teardown.
  */
 public class NeoForgeEventBus extends UEventBus<IEventBus, Event> {
@@ -41,7 +41,7 @@ public class NeoForgeEventBus extends UEventBus<IEventBus, Event> {
      */
     @Override
     public <E extends Event> void listen(Class<E> clazz, Consumer<E> callback) {
-        var owner = TineOwnership.callerTine();
+        var owner = AddonOwnership.callerAddon();
         if (owner == null) {
             this.dereference().addListener(clazz, callback);
             return;
@@ -56,7 +56,7 @@ public class NeoForgeEventBus extends UEventBus<IEventBus, Event> {
             }
         });
 
-        TineContext.of(owner).record(() -> live.set(null));
+        AddonContext.of(owner).record(() -> live.set(null));
     }
 
     /**
@@ -78,36 +78,36 @@ public class NeoForgeEventBus extends UEventBus<IEventBus, Event> {
     @Override
     public void register(Object listener) {
         this.dereference().register(listener);
-        var owner = TineOwnership.callerTine();
+        var owner = AddonOwnership.callerAddon();
         if (owner == null) {
             owner = NeoForgeEventBus.ownerOfListener(listener);
         }
 
         if (owner != null) {
             this.warnIfLate(owner, listener.toString());
-            TineContext.of(owner).record(() -> this.unregister(listener));
+            AddonContext.of(owner).record(() -> this.unregister(listener));
         }
     }
 
     /**
-     * Logs a warning if a Tine adds a listener to the mod bus after startup, because the mod bus posts its events
+     * Logs a warning if an addon adds a listener to the mod bus after startup, because the mod bus posts its events
      * only during startup.
      *
-     * @param tineId the ID of the Tine
+     * @param addonId the ID of the addon
      * @param listener a description of the listener
      */
-    private void warnIfLate(String tineId, String listener) {
+    private void warnIfLate(String addonId, String listener) {
         if (this.dereference() != NeoForge.EVENT_BUS && Mods.modLoader().server() != null) {
-            TridentLogger.warn("Tine {} added the listener {} to the mod event bus after startup. The mod event bus does not post events after startup", tineId, listener);
+            TridentLogger.warn("Addon {} added the listener {} to the mod event bus after startup. The mod event bus does not post events after startup", addonId, listener);
         }
     }
 
     /**
      * @param listener a listener object, or a class with static listener methods
-     * @return the ID of the Tine that owns the listener, or {@code null} if no Tine owns it
+     * @return the ID of the addon that owns the listener, or {@code null} if no addon owns it
      */
     private static @Nullable String ownerOfListener(Object listener) {
-        return listener instanceof Class<?> clazz ? TineOwnership.ownerOf(clazz) : TineOwnership.ownerOfObject(listener);
+        return listener instanceof Class<?> clazz ? AddonOwnership.ownerOf(clazz) : AddonOwnership.ownerOfObject(listener);
     }
 
     /**

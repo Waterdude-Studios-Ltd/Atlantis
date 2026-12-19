@@ -5,16 +5,16 @@ import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
 import net.fabricmc.loader.api.entrypoint.PreLaunchEntrypoint;
 
 /**
- * Discovers Tines at the {@code preLaunch} entrypoint, before Minecraft classes load, so that Tine mixins can target
+ * Discovers addons at the {@code preLaunch} entrypoint, before Minecraft classes load, so that addon mixins can target
  * nearly any class.
  */
 public class AtlantisFabricPreLaunch implements PreLaunchEntrypoint {
 
     /**
-     * Runs {@link Bootstrapper#discoverTines} with a new {@link FabricTridentHost}.
+     * Runs {@link Bootstrapper#discoverAddons} with a new {@link FabricTridentHost}.
      */
     @Override
     public void onPreLaunch() {
-        Bootstrapper.discoverTines(new FabricTridentHost());
+        Bootstrapper.discoverAddons(new FabricTridentHost());
     }
 }

@@ -28,7 +28,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Loads and holds the texts of each owner, a mod or a Tine, by their paths. Each owner has an immutable map that a
+ * Loads and holds the texts of each owner, a mod or an addon, by their paths. Each owner has an immutable map that a
  * write replaces whole, so that a reader on any thread sees one complete set of texts.
  * <p>
  * A load reads the defaults from the lang file of the owner's jar, merges them with the owner file
@@ -59,7 +59,7 @@ public final class LangRegistry {
      * does not change the owner. If the owner file is not valid TOML, keeps the texts that the owner had, or uses the
      * defaults, does not write a file, and refuses {@link #save(String)} until a {@link #reload(String)} reads the file.
      *
-     * @param owner the mod or Tine ID
+     * @param owner the mod or addon ID
      * @param defaults the content of the lang file of the jar, in UTF-8
      */
     public static synchronized void load(String owner, byte[] defaults) {
@@ -78,7 +78,7 @@ public final class LangRegistry {
     /**
      * Reads the owner file of an owner again, and merges it with the defaults that the owner has.
      *
-     * @param owner the mod or Tine ID
+     * @param owner the mod or addon ID
      * @return {@code true} if the owner file was read, {@code false} if the owner is not loaded or the owner file is
      *     not valid TOML
      */
@@ -97,7 +97,7 @@ public final class LangRegistry {
     /**
      * Checks if the texts of an owner are loaded.
      *
-     * @param owner the mod or Tine ID
+     * @param owner the mod or addon ID
      * @return {@code true} if a lang file of the owner was loaded and the owner was not removed
      */
     public static boolean isLoaded(String owner) {
@@ -107,7 +107,7 @@ public final class LangRegistry {
     /**
      * Gets the error of the last read of the owner file of an owner. A read that is successful clears it.
      *
-     * @param owner the mod or Tine ID
+     * @param owner the mod or addon ID
      * @return the error, or {@code null} if the owner is not loaded or the last read of its owner file was successful
      */
     public static @Nullable String readError(String owner) {
@@ -118,7 +118,7 @@ public final class LangRegistry {
     /**
      * Gets the loaded text of a path. Do not change the message that this method gives.
      *
-     * @param owner the mod or Tine ID
+     * @param owner the mod or addon ID
      * @param path the path of the text, such as {@code gym.doesnt_exist}
      * @return the text, or {@code null} if the owner has no loaded text at the path
      */
@@ -130,7 +130,7 @@ public final class LangRegistry {
     /**
      * Gets every text of an owner, the three prefixes included. A path that has no loaded text gives its default.
      *
-     * @param owner the mod or Tine ID
+     * @param owner the mod or addon ID
      * @return a new map of a copy of each text by path, in the order of the defaults. It is empty if the owner is not
      *     loaded.
      */
@@ -142,7 +142,7 @@ public final class LangRegistry {
     /**
      * Changes one text of an owner. The change applies at once, and {@link #save(String)} writes it to the owner file.
      *
-     * @param owner the mod or Tine ID
+     * @param owner the mod or addon ID
      * @param path the path of the text
      * @param message the new text. The registry keeps a copy.
      * @throws IllegalArgumentException if the owner is not loaded, or its defaults have no text at the path
@@ -166,7 +166,7 @@ public final class LangRegistry {
      * Writes the owner file and the defaults record of an owner from its current texts. Does not write if the last
      * read of the owner file failed, so that the broken file is not lost.
      *
-     * @param owner the mod or Tine ID
+     * @param owner the mod or addon ID
      * @return {@code true} if both files were written, {@code false} if the owner is not loaded, the last read of its
      *     owner file failed, or a write failed
      */
@@ -197,7 +197,7 @@ public final class LangRegistry {
     /**
      * Sets the texts of an owner without a lang file. The texts are also the defaults of the owner.
      *
-     * @param owner the mod or Tine ID
+     * @param owner the mod or addon ID
      * @param texts the texts by path. The registry keeps an unmodifiable copy.
      */
     static void putForTesting(String owner, Map<String, Message> texts) {
@@ -209,7 +209,7 @@ public final class LangRegistry {
      * which {@link #restoreForTesting(String)} puts back. If the owner is not loaded, it gets only this text, and its
      * other entries give their defaults.
      *
-     * @param owner the mod or Tine ID
+     * @param owner the mod or addon ID
      * @param path the path of the text
      * @param message the text to use. The registry keeps a copy.
      */
@@ -230,7 +230,7 @@ public final class LangRegistry {
      * Puts back the state of an owner from before its first {@link #setForTesting(String, String, Message)}. It does
      * nothing if no text of the owner was replaced.
      *
-     * @param owner the mod or Tine ID
+     * @param owner the mod or addon ID
      */
     @ApiStatus.Internal
     public static synchronized void restoreForTesting(String owner) {
@@ -250,7 +250,7 @@ public final class LangRegistry {
     /**
      * Gets the current texts of an owner, so that a caller can read more than one text of the same set.
      *
-     * @param owner the mod or Tine ID
+     * @param owner the mod or addon ID
      * @return the unmodifiable texts by path, or {@code null} if the owner has none. Do not change the messages.
      */
     static @Nullable Map<String, Message> texts(String owner) {
@@ -261,7 +261,7 @@ public final class LangRegistry {
     /**
      * Removes the texts and the defaults of an owner.
      *
-     * @param owner the mod or Tine ID
+     * @param owner the mod or addon ID
      * @return the number of texts that were removed
      */
     public static synchronized int remove(String owner) {
@@ -272,7 +272,7 @@ public final class LangRegistry {
     /**
      * Counts the texts of an owner.
      *
-     * @param owner the mod or Tine ID
+     * @param owner the mod or addon ID
      * @return the number of texts, or {@code 0} if the owner has none
      */
     public static int countOwnedBy(String owner) {
@@ -308,7 +308,7 @@ public final class LangRegistry {
      * Reads the owner file, merges it with the defaults, and writes the owner file and the defaults record. If the
      * owner file is not valid TOML, keeps the texts of the previous state, or uses the defaults, and writes nothing.
      *
-     * @param owner the mod or Tine ID
+     * @param owner the mod or addon ID
      * @param defaults the default of each text, in the order of the lang file
      * @param previous the current state of the owner, or {@code null} if the owner is not loaded
      * @return the new state of the owner
@@ -361,7 +361,7 @@ public final class LangRegistry {
     /**
      * Logs once for each owner that the old owner file {@code lang.json} is no longer read, if it exists.
      *
-     * @param owner the mod or Tine ID
+     * @param owner the mod or addon ID
      * @param directory the config directory of the owner
      * @param ownerFile the new owner file
      */
@@ -399,7 +399,7 @@ public final class LangRegistry {
     /**
      * Writes the owner file and then the defaults record. A failure is logged as an error.
      *
-     * @param owner the mod or Tine ID
+     * @param owner the mod or addon ID
      * @param texts the text of each path, in the order of the defaults
      * @param defaults the default of each path
      * @param changed the paths whose text the owner changed
@@ -439,7 +439,7 @@ public final class LangRegistry {
     /**
      * Gets the config directory of an owner.
      *
-     * @param owner the mod or Tine ID
+     * @param owner the mod or addon ID
      * @return the directory, which may not exist
      */
     private static Path directory(String owner) {

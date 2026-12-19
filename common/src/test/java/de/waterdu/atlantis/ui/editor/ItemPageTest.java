@@ -1,7 +1,7 @@
 package de.waterdu.atlantis.ui.editor;
 
 import de.waterdu.atlantis.mod.Mods;
-import de.waterdu.atlantis.testing.TineTesting;
+import de.waterdu.atlantis.testing.AddonTesting;
 import de.waterdu.atlantis.ui.api.Button;
 import de.waterdu.atlantis.util.item.PokemonItems;
 import de.waterdu.atlantis.util.text.TextUtils;
@@ -26,7 +26,7 @@ class ItemPageTest {
     @BeforeEach
     void bootstrap() {
         Mods.resetForTesting();
-        TineTesting.bootstrap();
+        AddonTesting.bootstrap();
     }
 
     /**
@@ -44,7 +44,7 @@ class ItemPageTest {
     void withoutAPokemonModThereIsNoPokemonAction() {
         var page = ItemPageTest.page();
 
-        assertThat(ItemPageTest.find(TineTesting.buttons(page, TineTesting.operator()), "Show Pokémon Items")).isNull();
+        assertThat(ItemPageTest.find(AddonTesting.buttons(page, AddonTesting.operator()), "Show Pokémon Items")).isNull();
     }
 
     /**
@@ -55,21 +55,21 @@ class ItemPageTest {
     void thePokemonActionListsOnlyTheNamedItems() {
         Mods.activateForTesting(Mods.COBBLEMON);
         var page = ItemPageTest.page();
-        var operator = TineTesting.operator();
-        var show = ItemPageTest.find(TineTesting.buttons(page, operator), "Show Pokémon Items");
+        var operator = AddonTesting.operator();
+        var show = ItemPageTest.find(AddonTesting.buttons(page, operator), "Show Pokémon Items");
 
         assertThat(show).isNotNull();
         assertThat(show.item().getItem()).isEqualTo(PokemonItems.POKE_BALL.item());
-        assertThat(TineTesting.click(page, operator, show)).isTrue();
+        assertThat(AddonTesting.click(page, operator, show)).isTrue();
 
-        var buttons = TineTesting.buttons(page, operator);
+        var buttons = AddonTesting.buttons(page, operator);
         var items = buttons.stream().filter(button -> button.index() < 54).map(button -> button.item().getItem()).toList();
         assertThat(items).contains(Items.SNOWBALL, Items.LIGHTNING_ROD).doesNotContain(Items.DIAMOND_SWORD).doesNotHaveDuplicates();
 
         var all = ItemPageTest.find(buttons, "Show All Items");
         assertThat(all).isNotNull();
-        TineTesting.click(page, operator, all);
-        assertThat(ItemPageTest.find(TineTesting.buttons(page, operator), "Show Pokémon Items")).isNotNull();
+        AddonTesting.click(page, operator, all);
+        assertThat(ItemPageTest.find(AddonTesting.buttons(page, operator), "Show Pokémon Items")).isNotNull();
     }
 
     /**

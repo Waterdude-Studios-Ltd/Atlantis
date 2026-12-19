@@ -1,6 +1,6 @@
 package de.waterdu.atlantis.mod.impl.fabric;
 
-import de.waterdu.atlantis.trident.TineMixinReloader;
+import de.waterdu.atlantis.trident.AddonMixinReloader;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.loader.impl.launch.FabricLauncherBase;
@@ -55,7 +55,7 @@ public final class FabricMixinTargets {
         } catch (VirtualMachineError e) {
             throw e;
         } catch (Throwable e) {
-            throw new IllegalStateException("Failed to transform " + name + " again on " + FabricMixinTargets.versions() + " (tested with " + TESTED + "), " + TineMixinReloader.RESTART_REQUIRED + ": " + e, e);
+            throw new IllegalStateException("Failed to transform " + name + " again on " + FabricMixinTargets.versions() + " (tested with " + TESTED + "), " + AddonMixinReloader.RESTART_REQUIRED + ": " + e, e);
         }
     }
 

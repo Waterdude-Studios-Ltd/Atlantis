@@ -21,7 +21,7 @@ import java.util.function.Supplier;
  * the first build of the commands, so the first build uses the fallback names. When the server has started, and after
  * each read of a config that changes the names, the commands are built again on the live dispatcher with
  * {@link CommandRegistry#refresh}, and the players get the new command tree. The registration belongs to the calling
- * Tine, like {@link CommandRegistry#register}.
+ * addon, like {@link CommandRegistry#register}.
  */
 public final class CommandRegistration {
 
@@ -109,7 +109,7 @@ public final class CommandRegistration {
      *
      * @param dispatcher the dispatcher that the command adds its names to
      * @param names the names from {@link #names(String, Collection)}, the main name first
-     * @param owner the ID of the Tine or the mod of the command, for the warning, or {@code null} if unknown
+     * @param owner the ID of the addon or the mod of the command, for the warning, or {@code null} if unknown
      * @return the names that are not empty and that no command in the dispatcher has, in order
      */
     public static List<String> free(CommandDispatcher<CommandSourceStack> dispatcher, List<String> names, @Nullable String owner) {
@@ -140,7 +140,7 @@ public final class CommandRegistration {
      * @param names all names of the command, the main name first
      * @param free the names that the command gets
      * @param taken the names that another command has
-     * @param owner the ID of the Tine or the mod of the command, or {@code null}
+     * @param owner the ID of the addon or the mod of the command, or {@code null}
      */
     private static void warnTaken(List<String> names, List<String> free, List<String> taken, @Nullable String owner) {
         var command = (owner == null ? "The command /" : owner + "'s command /") + names.getFirst();

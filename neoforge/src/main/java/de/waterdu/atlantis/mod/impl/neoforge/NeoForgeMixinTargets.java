@@ -3,7 +3,7 @@ package de.waterdu.atlantis.mod.impl.neoforge;
 import cpw.mods.cl.ModuleClassLoader;
 import cpw.mods.modlauncher.TransformingClassLoader;
 import cpw.mods.modlauncher.api.ITransformerActivity;
-import de.waterdu.atlantis.trident.TineMixinReloader;
+import de.waterdu.atlantis.trident.AddonMixinReloader;
 import de.waterdu.atlantis.trident.TridentInstrumentation;
 import de.waterdu.atlantis.trident.TridentLogger;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
@@ -74,7 +74,7 @@ public final class NeoForgeMixinTargets {
         } catch (VirtualMachineError e) {
             throw e;
         } catch (Throwable e) {
-            throw new IllegalStateException("Failed to transform " + name + " again on " + NeoForgeMixinTargets.versions() + " (tested with " + TESTED + "), " + TineMixinReloader.RESTART_REQUIRED + ": " + e, e);
+            throw new IllegalStateException("Failed to transform " + name + " again on " + NeoForgeMixinTargets.versions() + " (tested with " + TESTED + "), " + AddonMixinReloader.RESTART_REQUIRED + ": " + e, e);
         }
     }
 

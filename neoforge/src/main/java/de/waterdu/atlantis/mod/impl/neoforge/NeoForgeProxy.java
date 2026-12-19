@@ -9,6 +9,9 @@ import de.waterdu.atlantis.mod.proxy.delegate.ModLoaderDelegate;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEventBus;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
 import de.waterdu.atlantis.mod.version.UpdateChecker;
+import de.waterdu.atlantis.network.internal.AtlantisFrame;
+import de.waterdu.atlantis.network.internal.Frames;
+import de.waterdu.atlantis.network.internal.HelloTask;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionCheck;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionStatus;
 import de.waterdu.atlantis.trident.Trident;
@@ -16,9 +19,15 @@ import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.util.server.CommandRegistry;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.locale.Language;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.ComponentContents;
+import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.ServerCommonPacketListenerImpl;
+import net.minecraft.server.network.ServerConfigurationPacketListenerImpl;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ForcedChunksSavedData;
@@ -34,6 +43,7 @@ import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.common.util.BlockSnapshot;
 import net.neoforged.neoforge.common.util.FakePlayer;
+import net.neoforged.neoforge.common.util.InsertingContents;
 import net.neoforged.neoforge.common.world.chunk.ForcedChunkManager;
 import net.neoforged.neoforge.event.EventHooks;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
@@ -45,6 +55,10 @@ import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import net.neoforged.neoforge.network.event.RegisterConfigurationTasksEvent;
+import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
+import net.neoforged.neoforge.network.handling.IPayloadContext;
+import net.neoforged.neoforge.network.registration.HandlerThread;
 import net.neoforged.neoforge.server.ServerLifecycleHooks;
 import net.neoforged.neoforge.server.permission.events.PermissionGatherEvent;
 import net.neoforged.neoforgespi.language.IModInfo;
@@ -86,13 +100,17 @@ public class NeoForgeProxy extends NeoForgeTridentHost implements ModLoaderDeleg
     }
 
     /**
-     * Calls {@link #init} at {@link FMLCommonSetupEvent}, then runs the bootstrap.
+     * Calls {@link #init} at {@link FMLCommonSetupEvent}, registers the {@code atlantis:main} channel at
+     * {@link RegisterPayloadHandlersEvent}, adds the {@link HelloTask} of each configuration at
+     * {@link RegisterConfigurationTasksEvent}, then runs the bootstrap.
      */
     @Override
     public void setup() {
         var bus = this.modEventBus.dereference();
 
         bus.addListener(FMLCommonSetupEvent.class, it -> this.init(it, it::enqueueWork));
+        bus.addListener(RegisterPayloadHandlersEvent.class, NeoForgeProxy::registerPayloads);
+        bus.addListener(RegisterConfigurationTasksEvent.class, NeoForgeProxy::registerHelloTask);
 
         ModLoaderDelegate.super.setup();
     }
@@ -124,6 +142,88 @@ public class NeoForgeProxy extends NeoForgeTridentHost implements ModLoaderDeleg
         Atlantis.listeners();
 
         ModLoaderDelegate.super.init(event, enqueue);
+    }
+
+    /**
+     * Registers the {@code atlantis:main} channel: optional, so that a client without it can join, for the
+     * configuration phase and the game, in both directions, with the fixed version {@link AtlantisFrame#PAYLOAD_VERSION}.
+     * Its handler runs on the network thread, and {@link Frames} moves the work to the main thread of the side.
+     *
+     * @param event the event of the mod bus
+     */
+    private static void registerPayloads(RegisterPayloadHandlersEvent event) {
+        event.registrar(AtlantisFrame.PAYLOAD_VERSION)
+                .optional()
+                .executesOn(HandlerThread.NETWORK)
+                .commonBidirectional(AtlantisFrame.TYPE, AtlantisFrame.STREAM_CODEC, NeoForgeProxy::receiveFrame);
+    }
+
+    /**
+     * Adds the {@link HelloTask} to a configuration. NeoForge runs the tasks of this event after its own registry sync
+     * and the vanilla one, and after the pong that made the payload setup of the connection, so the check of the
+     * channel in the task is valid.
+     *
+     * @param event the event of the mod bus
+     */
+    private static void registerHelloTask(RegisterConfigurationTasksEvent event) {
+        event.register(new HelloTask((ServerConfigurationPacketListenerImpl) event.getListener()));
+    }
+
+    /**
+     * Passes a frame to {@link Frames}: a frame that the server got to the server side, and a frame that the client got
+     * to the client side.
+     *
+     * @param frame the frame
+     * @param context the context of the payload
+     */
+    private static void receiveFrame(AtlantisFrame frame, IPayloadContext context) {
+        if (context.flow() == PacketFlow.SERVERBOUND) {
+            Frames.receiveOnServer((ServerCommonPacketListenerImpl) context.listener(), frame.data());
+        } else {
+            Frames.receiveOnClient(context.listener(), frame.data());
+        }
+    }
+
+    /**
+     * Checks if the client of a connection has the {@code atlantis:main} channel in the phase of the listener. A
+     * connection without a Netty channel, such as the connection of a NeoForge {@code FakePlayer}, has no client:
+     * {@code hasChannel} would read the attributes of the missing channel and throw.
+     *
+     * @param listener the server listener of the connection
+     * @return {@code true} if the connection is connected and NeoForge can send the channel to the client
+     */
+    @Override
+    public boolean canReceiveFrames(ServerCommonPacketListenerImpl listener) {
+        return listener.getConnection().isConnected() && listener.hasChannel(AtlantisFrame.TYPE);
+    }
+
+    /**
+     * Gives the translation of a key as a text, which NeoForge keeps for a lang file entry that is an array.
+     * <p>
+     * Checked against NeoForge 21.1.265: {@code Language.getComponent} is a NeoForge patch, which vanilla does not
+     * have.
+     *
+     * @param key the translation key
+     * @return the text of {@code Language.getComponent}, or {@code null} if the translation is a string or there is
+     *     none
+     */
+    @Override
+    public @Nullable Component componentTranslation(String key) {
+        return Language.getInstance().getComponent(key);
+    }
+
+    /**
+     * Gives the index of the argument that {@link InsertingContents} insert.
+     * <p>
+     * Checked against NeoForge 21.1.265: {@link InsertingContents} is NeoForge-internal
+     * ({@code @ApiStatus.Internal}), and {@code index()} is the index of the argument that it inserts.
+     *
+     * @param contents the contents of a part of a translation text
+     * @return the index of the argument, or {@code -1} if the contents are not {@link InsertingContents}
+     */
+    @Override
+    public int insertedArgument(ComponentContents contents) {
+        return contents instanceof InsertingContents inserting ? inserting.index() : -1;
     }
 
     /**
@@ -176,10 +276,10 @@ public class NeoForgeProxy extends NeoForgeTridentHost implements ModLoaderDeleg
     }
 
     /**
-     * Checks if NeoForge has loaded the mod, or if Trident has loaded a Tine with the ID.
+     * Checks if NeoForge has loaded the mod, or if Trident has loaded an addon with the ID.
      *
-     * @param modId the ID of the mod or Tine
-     * @return {@code true} if the mod or Tine is loaded
+     * @param modId the ID of the mod or addon
+     * @return {@code true} if the mod or addon is loaded
      */
     @Override
     public boolean isModLoaded(String modId) {
@@ -187,7 +287,7 @@ public class NeoForgeProxy extends NeoForgeTridentHost implements ModLoaderDeleg
     }
 
     /**
-     * Gets the info of the NeoForge mods and the loaded Tines. The authors and the issue tracker come from the mod
+     * Gets the info of the NeoForge mods and the loaded addons. The authors and the issue tracker come from the mod
      * config.
      *
      * @return the info of the mods. Mods that declare an {@code updateJSONURL} use the result of NeoForge's version

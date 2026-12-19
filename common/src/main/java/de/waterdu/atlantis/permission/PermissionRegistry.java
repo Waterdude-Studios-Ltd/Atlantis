@@ -29,7 +29,7 @@ import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 /**
- * Holds the known permission nodes of each owner, a mod or a Tine. Nodes come from the permission manifest of a jar
+ * Holds the known permission nodes of each owner, a mod or an addon. Nodes come from the permission manifest of a jar
  * ({@link #MANIFEST}), from the {@link DynamicPermissions} providers that the manifest names, and from
  * {@link Permissions#declare}. The loaders register the known nodes where the platform needs it. A node that is not
  * known still works, with the default of the check.
@@ -42,7 +42,7 @@ public final class PermissionRegistry {
     public static final String MANIFEST = "META-INF/atlantis/permissions.json";
 
     /**
-     * The owner of nodes that {@link Permissions#declare} adds outside of a Tine.
+     * The owner of nodes that {@link Permissions#declare} adds outside of an addon.
      */
     public static final String DECLARED = "declared";
 
@@ -75,7 +75,7 @@ public final class PermissionRegistry {
      * nodes that the owner added with {@link Permissions#declare} stay, and so do the nodes of the providers that the
      * new manifest still names. A manifest that cannot be read is logged and changes nothing.
      *
-     * @param owner the mod or Tine that the manifest belongs to
+     * @param owner the mod or addon that the manifest belongs to
      * @param manifest the bytes of the manifest
      * @param classLoader loads the classes of the providers
      */
@@ -110,7 +110,7 @@ public final class PermissionRegistry {
     /**
      * Parses a permission manifest. Invalid nodes are logged and skipped.
      *
-     * @param owner the mod or Tine that the manifest belongs to
+     * @param owner the mod or addon that the manifest belongs to
      * @param json the text of the manifest
      * @param classLoader loads the classes of the providers
      * @return the nodes and providers of the manifest
@@ -196,7 +196,7 @@ public final class PermissionRegistry {
     }
 
     /**
-     * Removes all nodes and providers of the owner, for example when a Tine is torn down.
+     * Removes all nodes and providers of the owner, for example when an addon is torn down.
      *
      * @param owner the owner to remove
      * @return the number of removed nodes and providers
@@ -236,7 +236,7 @@ public final class PermissionRegistry {
     /**
      * Calls the {@link DynamicPermissions} providers of one owner, like {@link #runProviders()}.
      *
-     * @param owner the mod or Tine whose providers to call
+     * @param owner the mod or addon whose providers to call
      */
     public static void runProviders(String owner) {
         PermissionRegistry.runProviders(owner::equals, PermissionRegistry::awaitConfigs);
@@ -245,7 +245,7 @@ public final class PermissionRegistry {
     /**
      * Waits up to {@value #CONFIG_WAIT_SECONDS} seconds for the configs of the owner to be read.
      *
-     * @param owner the mod or Tine whose configs to wait for
+     * @param owner the mod or addon whose configs to wait for
      */
     private static void awaitConfigs(String owner) {
         try {
@@ -384,7 +384,7 @@ public final class PermissionRegistry {
      *
      * @param node the node
      * @param fallback the default, or {@code null} if the declaring check has none
-     * @param owner the mod or Tine that declares the node
+     * @param owner the mod or addon that declares the node
      * @param source where the declaration comes from
      * @param provider the provider of a {@link Source#PROVIDER} declaration, otherwise {@code null}
      */
@@ -395,7 +395,7 @@ public final class PermissionRegistry {
          *
          * @param node the node
          * @param fallback the default, or {@code null} if the declaring check has none
-         * @param owner the mod or Tine that declares the node
+         * @param owner the mod or addon that declares the node
          * @param source where the declaration comes from
          */
         public Declaration(String node, @Nullable PermissionDefault fallback, String owner, Source source) {
@@ -411,7 +411,7 @@ public final class PermissionRegistry {
      *     one
      * @param declared {@code true} if at least one owner gives a default
      * @param conflicting {@code true} if owners give different defaults
-     * @param owners the mods and Tines that declare the node, sorted
+     * @param owners the mods and addons that declare the node, sorted
      */
     public record Node(String node, PermissionDefault fallback, boolean declared, boolean conflicting, List<String> owners) {
 
@@ -464,7 +464,7 @@ public final class PermissionRegistry {
     /**
      * A {@link DynamicPermissions} method of an owner.
      *
-     * @param owner the mod or Tine of the method
+     * @param owner the mod or addon of the method
      * @param className the binary name of the class of the method
      * @param method the name of the method
      * @param fallback the default of each node of a returned collection

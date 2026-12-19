@@ -423,7 +423,7 @@ public final class RuntimeLevelCommand {
         RuntimeLevelCommand.send(source, Tags.AQUA + Tags.BOLD + "Runtime Level: " + Tags.close(Tags.BOLD) + Tags.WHITE + key.location());
         RuntimeLevelCommand.line(source, "State", runtime.state().name().toLowerCase(Locale.ROOT));
         RuntimeLevelCommand.line(source, "Storage", spec.storage().name().toLowerCase(Locale.ROOT));
-        RuntimeLevelCommand.line(source, "Owner", runtime.owner() + (runtime.tineOwner() == null ? "" : spec.tiedToOwner() ? " (Tine, tied)" : " (Tine, not tied)"));
+        RuntimeLevelCommand.line(source, "Owner", runtime.owner() + (runtime.addonOwner() == null ? "" : spec.tiedToOwner() ? " (addon, tied)" : " (addon, not tied)"));
         RuntimeLevelCommand.line(source, "Source", RuntimeLevelCommand.describe(spec.source()));
         RuntimeLevelCommand.line(source, "Dimension type", spec.dimensionType().location().toString());
         RuntimeLevelCommand.line(source, "World border", spec.worldBorderSize() == null ? "follows the overworld" : spec.worldBorderSize() + " blocks");

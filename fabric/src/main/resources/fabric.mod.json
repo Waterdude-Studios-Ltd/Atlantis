@@ -20,6 +20,9 @@
     ],
     "main": [
       "de.waterdu.atlantis.AtlantisFabric"
+    ],
+    "client": [
+      "de.waterdu.atlantis.client.AtlantisFabricClient"
     ]
   },
   "accessWidener": "${modId}.accesswidener",

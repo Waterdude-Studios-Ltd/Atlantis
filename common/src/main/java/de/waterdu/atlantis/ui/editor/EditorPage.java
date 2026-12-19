@@ -2,7 +2,7 @@ package de.waterdu.atlantis.ui.editor;
 
 import de.waterdu.atlantis.Strings;
 import de.waterdu.atlantis.permission.PermissionDefault;
-import de.waterdu.atlantis.trident.TineOwnership;
+import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.ui.api.AtlantisUI;
 import de.waterdu.atlantis.ui.api.Button;
 import de.waterdu.atlantis.ui.api.ButtonCollector;
@@ -26,8 +26,8 @@ import java.util.function.Consumer;
 
 /**
  * The base of each page of the editor kit: a page with a title, a parent page and a "Go Back" button. The kit pages
- * ({@link NumberPage}, {@link SettingsPage} and the others) extend it. A Tine can extend it for a page of its own that
- * looks and acts the same.
+ * ({@link NumberPage}, {@link SettingsPage} and the others) extend it. An addon can extend it for a page of its own
+ * that looks and acts the same.
  *
  * <ul>
  *     <li>The title of the menu is the path to the page, such as {@code Gyms > Fire > Battle}
@@ -36,7 +36,7 @@ import java.util.function.Consumer;
  *     middle of the navigation bar, below the chest, and the chest rows hold only the content of the page
  *     ({@link #navigation()}).</li>
  *     <li>A page shows a change with {@link #refresh(PlayerReference)}, which keeps the current pages of its lists.</li>
- *     <li>The page belongs to the Tine that makes it, or else to the Tine of its parent. A teardown of that Tine
+ *     <li>The page belongs to the addon that makes it, or else to the addon of its parent. A teardown of that addon
  *     closes it.</li>
  *     <li>A click outside the screen keeps the page in {@link EditorHistory} and closes it.</li>
  *     <li>{@link #requires} adds a permission gate, which the page and its child pages check at each build and again
@@ -110,13 +110,13 @@ public abstract class EditorPage implements Page {
     }
 
     /**
-     * Gets the ID of the Tine that owns the page: the Tine that made it, or else the owner of its parent. The page is
-     * an Atlantis class, so {@code AtlantisUI} reads this ID to close the page at a teardown of the Tine.
+     * Gets the ID of the addon that owns the page: the addon that made it, or else the owner of its parent. The page is
+     * an Atlantis class, so {@code AtlantisUI} reads this ID to close the page at a teardown of the addon.
      *
-     * @return the ID of the Tine, or {@code null} if no Tine owns the page
+     * @return the ID of the addon, or {@code null} if no addon owns the page
      */
     @ApiStatus.Internal
-    public @Nullable String ownerTineId() {
+    public @Nullable String ownerAddonId() {
         return this.owner;
     }
 
@@ -208,7 +208,7 @@ public abstract class EditorPage implements Page {
     /**
      * Adds a permission gate. The page checks it each time it builds, so a page that opens again, for example from
      * {@link EditorHistory}, checks it again, and again at each change (see {@link EditorPage}). The pages that have
-     * this page as their parent check it too. Give the node as a constant, so that the permission manifest of the Tine
+     * this page as their parent check it too. Give the node as a constant, so that the permission manifest of the addon
      * lists it.
      *
      * @param node the permission node
@@ -266,7 +266,7 @@ public abstract class EditorPage implements Page {
     /**
      * Checks the gates of the page again before a change that does not come from a click on the page, such as the
      * answer to a chat prompt or the last step of an add that takes more than one step. The kit calls it for its own
-     * changes. Call it in code of the Tine that changes something later on behalf of the player. On a refusal, the
+     * changes. Call it in code of the addon that changes something later on behalf of the player. On a refusal, the
      * player gets one message and the page goes back to the first page above it that the player may still see, or
      * closes.
      *
@@ -395,7 +395,7 @@ public abstract class EditorPage implements Page {
      * Closes the page, asks the player in chat, and opens the page again after the answer. The answer is used only if
      * the player still passes the gates of the page ({@link #allowsChange}). If the player cancels or the time runs
      * out, the page opens again without a change. If another page opens, another prompt asks, the player
-     * logs out, or a config of the Tine is read again, the page does not open again. The prompt belongs to the Tine
+     * logs out, or a config of the addon is read again, the page does not open again. The prompt belongs to the addon
      * that owns the page. Code outside the page can call it too, for example the "Add" action of a {@link ListPage}.
      *
      * @param player the player
@@ -424,7 +424,7 @@ public abstract class EditorPage implements Page {
     }
 
     /**
-     * Closes the page and asks the player in chat, as the Tine that owns the page.
+     * Closes the page and asks the player in chat, as the addon that owns the page.
      *
      * @param player the player
      * @param prompt the prompt
@@ -456,27 +456,27 @@ public abstract class EditorPage implements Page {
         if (this.owner == null) {
             ask.run();
         } else {
-            TineOwnership.runAs(this.owner, ask);
+            AddonOwnership.runAs(this.owner, ask);
         }
     }
 
     /**
-     * Finds the owner of a new page: the calling Tine, or else the owner of the parent page.
+     * Finds the owner of a new page: the calling addon, or else the owner of the parent page.
      *
      * @param parent the parent page, or {@code null}
-     * @return the ID of the owning Tine, or {@code null}
+     * @return the ID of the owning addon, or {@code null}
      */
     private static @Nullable String ownerOf(@Nullable Page parent) {
-        var caller = TineOwnership.callerTine();
+        var caller = AddonOwnership.callerAddon();
         if (caller != null) {
             return caller;
         }
 
-        if (parent instanceof EditorPage editor && editor.ownerTineId() != null) {
-            return editor.ownerTineId();
+        if (parent instanceof EditorPage editor && editor.ownerAddonId() != null) {
+            return editor.ownerAddonId();
         }
 
-        return parent == null ? null : TineOwnership.ownerOfObject(parent);
+        return parent == null ? null : AddonOwnership.ownerOfObject(parent);
     }
 
     /**

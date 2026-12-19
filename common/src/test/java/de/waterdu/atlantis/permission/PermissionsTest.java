@@ -14,13 +14,13 @@ import static org.mockito.Mockito.mock;
 
 /**
  * Tests {@link Permissions#check(CommandSourceStack, String, PermissionDefault)} for sources that are not players, and
- * the reflective read of the source that the unit tests of a Tine use.
+ * the reflective read of the source that the unit tests of an addon use.
  */
 @MinecraftBootstrapped
 class PermissionsTest {
 
     /**
-     * Checks that the source of a stack is read by reflection, as in the unit tests of a Tine, where the field is not
+     * Checks that the source of a stack is read by reflection, as in the unit tests of an addon, where the field is not
      * public.
      */
     @Test

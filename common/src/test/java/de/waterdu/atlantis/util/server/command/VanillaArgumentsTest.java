@@ -30,7 +30,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
 /**
- * Tests that the command trees of Tines reach every client: the factories of {@link CommandArgument} and the
+ * Tests that the command trees of addons reach every client: the factories of {@link CommandArgument} and the
  * argument types of Minecraft are vanilla, other types are not.
  */
 @MinecraftBootstrapped
@@ -38,8 +38,8 @@ import static org.mockito.Mockito.mock;
 class VanillaArgumentsTest {
 
     /**
-     * Checks that a {@link TineCommand} with an argument of every factory sends only types that every client can read.
-     * A new factory must be added to {@link FactoryCommand}.
+     * Checks that an {@link AddonCommand} with an argument of every factory sends only types that every client can
+     * read. A new factory must be added to {@link FactoryCommand}.
      */
     @Test
     void everyFactoryGivesATypeThatEveryClientCanRead() {
@@ -71,14 +71,14 @@ class VanillaArgumentsTest {
     @Test
     void otherTypesAreNotVanilla() {
         var tree = Commands.literal("gym")
-                .then(Commands.literal("open").then(Commands.argument("gym", new TineArgument())))
+                .then(Commands.literal("open").then(Commands.argument("gym", new AddonArgument())))
                 .then(Commands.argument("test", TestFunctionArgument.testFunctionArgument()))
                 .build();
 
-        assertThat(VanillaArguments.isVanilla(new TineArgument())).isFalse();
+        assertThat(VanillaArguments.isVanilla(new AddonArgument())).isFalse();
         assertThat(VanillaArguments.isVanilla(TestFunctionArgument.testFunctionArgument())).isFalse();
         assertThat(VanillaArguments.nonVanilla(tree)).containsExactlyInAnyOrder(
-                "gym open <gym>: " + TineArgument.class.getName(),
+                "gym open <gym>: " + AddonArgument.class.getName(),
                 "gym <test>: " + TestFunctionArgument.class.getName()
         );
     }
@@ -89,7 +89,7 @@ class VanillaArgumentsTest {
     @Test
     void aTypeThatIsNotVanillaStillRegisters() {
         var name = "atlantis_test_" + UUID.randomUUID().toString().substring(0, 8);
-        CommandRegistry.register(dispatcher -> dispatcher.register(Commands.literal(name).then(Commands.argument("gym", new TineArgument()))));
+        CommandRegistry.register(dispatcher -> dispatcher.register(Commands.literal(name).then(Commands.argument("gym", new AddonArgument()))));
         var dispatcher = new CommandDispatcher<CommandSourceStack>();
         CommandRegistry.registerAll(dispatcher);
 
@@ -115,9 +115,9 @@ class VanillaArgumentsTest {
     }
 
     /**
-     * Is an argument type of a Tine, which no registry knows.
+     * Is an argument type of an addon, which no registry knows.
      */
-    private static final class TineArgument implements ArgumentType<String> {
+    private static final class AddonArgument implements ArgumentType<String> {
 
         /**
          * Reads one word.
@@ -134,7 +134,7 @@ class VanillaArgumentsTest {
     /**
      * Is a command with an argument of every factory of {@link CommandArgument}.
      */
-    private static final class FactoryCommand extends TineCommand {
+    private static final class FactoryCommand extends AddonCommand {
 
         private final String name = "atlantis_test_" + UUID.randomUUID().toString().substring(0, 8);
 
@@ -166,7 +166,7 @@ class VanillaArgumentsTest {
             );
 
             for (var argument : arguments) {
-                root.then(TineCommand.literal(argument.name()).then(TineCommand.argument(argument).executes(context -> 1)));
+                root.then(AddonCommand.literal(argument.name()).then(AddonCommand.argument(argument).executes(context -> 1)));
             }
         }
     }

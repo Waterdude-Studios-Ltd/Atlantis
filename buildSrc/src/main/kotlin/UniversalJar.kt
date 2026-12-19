@@ -33,7 +33,7 @@ import java.util.zip.ZipOutputStream
  *   resources. Its `fabric.mod.json` is a library entry of the kind that Loom makes for a nested jar that is not a mod,
  *   so mod lists hide it. The files that Fabric Loader and Atlantis read from the mod itself move to the root.
  * - NeoForge finds the FML locators at the root (`de/waterdu/atlantis/locator/` and their `META-INF/services` files),
- *   so it puts the jar in its service layer. The locators keep Tine jars in the mods folder away from FML, and load
+ *   so it puts the jar in its service layer. The locators keep addon jars in the mods folder away from FML, and load
  *   the nested NeoForge jar, which is unchanged, from `META-INF/jarjar/metadata.json`. The manifest keeps
  *   `FMLModType: LIBRARY`, so FML reads the jar as a library without mods when the locators ask it to.
  *

@@ -1,7 +1,7 @@
 package de.waterdu.atlantis.ui.editor;
 
 import de.waterdu.atlantis.mod.Mods;
-import de.waterdu.atlantis.testing.TineTesting;
+import de.waterdu.atlantis.testing.AddonTesting;
 import de.waterdu.atlantis.ui.api.Button;
 import de.waterdu.atlantis.ui.api.ChatPrompt;
 import de.waterdu.atlantis.ui.api.Navigation;
@@ -27,7 +27,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * Builds kit pages with {@link TineTesting}, as the unit tests of a Tine do, and checks their buttons.
+ * Builds kit pages with {@link AddonTesting}, as the unit tests of an addon do, and checks their buttons.
  */
 class KitPagesTest {
 
@@ -37,7 +37,7 @@ class KitPagesTest {
     @BeforeEach
     void bootstrap() {
         Mods.resetForTesting();
-        TineTesting.bootstrap();
+        AddonTesting.bootstrap();
     }
 
     /**
@@ -73,12 +73,12 @@ class KitPagesTest {
     }
 
     /**
-     * Checks that a slot page with the bar shows the navigation bar of the menu where the menu has it, stores a column as
-     * a bar slot, has the choices of the Tine in the action row with "Go Back" in its middle, and that its field shows
-     * the name of a choice or the bar slot.
+     * Checks that a slot page with the bar shows the navigation bar of the menu where the menu has it, stores a column
+     * as a bar slot, has the choices of the addon in the action row with "Go Back" in its middle, and that its field
+     * shows the name of a choice or the bar slot.
      */
     @Test
-    void aSlotPagePicksTheBarAndTheChoicesOfTheTine() {
+    void aSlotPagePicksTheBarAndTheChoicesOfTheAddon() {
         var stored = new java.util.concurrent.atomic.AtomicReference<@Nullable Integer>();
         var binding = Binding.of(Integer.class, stored::get, stored::set, () -> {});
         Consumer<SlotPage> options = page -> page.bar()
@@ -100,7 +100,7 @@ class KitPagesTest {
         assertThat(KitPagesTest.name(KitPagesTest.at(buttons, navigation.action(1)))).isEqualTo("Hidden");
         assertThat(KitPagesTest.at(buttons, navigation.action(1)).hasEffect()).isFalse();
         assertThat(KitPagesTest.name(KitPagesTest.at(buttons, navigation.action(4)))).isEqualTo("Go Back");
-        assertThat(TineTesting.navigationInChest(page, TineTesting.operator())).isEmpty();
+        assertThat(AddonTesting.navigationInChest(page, AddonTesting.operator())).isEmpty();
         assertThat(page.describe()).isEqualTo("<gray>Standard Place");
 
         stored.set(Navigation.barSlot(4));
@@ -207,20 +207,20 @@ class KitPagesTest {
 
         var buttons = KitPagesTest.buttons(page);
 
-        assertThat(page.options(TineTesting.operator()).rows()).isEqualTo(2);
+        assertThat(page.options(AddonTesting.operator()).rows()).isEqualTo(2);
         assertThat(buttons).extracting(KitPagesTest::name).containsExactlyInAnyOrder("Slot", "Text", "Go Back");
         assertThat(parents).containsExactly(page);
-        assertThat(SettingsPage.of("Group", null, 1, (settings, fields) -> {}).options(TineTesting.operator()).rows()).isEqualTo(1);
+        assertThat(SettingsPage.of("Group", null, 1, (settings, fields) -> {}).options(AddonTesting.operator()).rows()).isEqualTo(1);
         assertThatThrownBy(() -> SettingsPage.of("Group", null, 0, (settings, fields) -> {})).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> SettingsPage.of("Group", null, 7, (settings, fields) -> {})).isInstanceOf(IllegalArgumentException.class);
     }
 
     /**
-     * Checks that a list page adds the controls of the Tine at each build, with the page, and shows the removal rule
-     * for a removal of the Tine.
+     * Checks that a list page adds the controls of the addon at each build, with the page, and shows the removal rule
+     * for a removal of the addon.
      */
     @Test
-    void aListPageAddsTheControlsOfTheTine() {
+    void aListPageAddsTheControlsOfTheAddon() {
         var values = new Values();
         List<ListPage<String>> pages = new ArrayList<>();
         var page = new ListPage<>("Names", Binding.<List<String>>field(values, "names", () -> {}), name -> Button.builder().name(name).item(Items.PAPER), null)
@@ -275,7 +275,7 @@ class KitPagesTest {
         var two = new NumberPage<>("Number", binding, null).steps(1, 5);
         var three = new NumberPage<>("Number", binding, null).unit("second", "seconds");
 
-        assertThat(one.options(TineTesting.operator()).rows()).isEqualTo(1);
+        assertThat(one.options(AddonTesting.operator()).rows()).isEqualTo(1);
         assertThat(KitPagesTest.chest(one)).extracting(KitPagesTest::name).containsExactly("-1", "3", "+1");
         assertThat(KitPagesTest.chest(one)).extracting(Button::index).containsExactly(3, 4, 5);
         assertThat(KitPagesTest.chest(two)).extracting(Button::index).containsExactly(2, 3, 4, 5, 6);
@@ -285,7 +285,7 @@ class KitPagesTest {
 
     /**
      * Checks that a text page has one row, with the value in the middle and "Clear" two slots to its right only when
-     * the page is clearable, also with a prompt of the Tine.
+     * the page is clearable, also with a prompt of the addon.
      */
     @Test
     void aTextPageHasItsValueAndClearInOneRow() {
@@ -294,7 +294,7 @@ class KitPagesTest {
         var plain = new TextPage("Text", Binding.field(values, "text", () -> {}), null);
         var clearable = new TextPage("Text", Binding.field(values, "text", () -> {}), null).clearable().prompt(ChatPrompt.builder().message("custom").build());
 
-        assertThat(plain.options(TineTesting.operator()).rows()).isEqualTo(1);
+        assertThat(plain.options(AddonTesting.operator()).rows()).isEqualTo(1);
         assertThat(KitPagesTest.chest(plain)).extracting(Button::index).containsExactly(4);
         assertThat(KitPagesTest.at(KitPagesTest.chest(plain), 4).lore()).hasSize(2);
         assertThat(KitPagesTest.chest(clearable)).extracting(KitPagesTest::name).containsExactly("Hello", "Clear");
@@ -313,7 +313,7 @@ class KitPagesTest {
         var dyes = new ColorPage("Dye", Binding.field(values, "dye", () -> {}), null);
         var slots = List.of(0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17);
 
-        assertThat(tags.options(TineTesting.operator()).rows()).isEqualTo(2);
+        assertThat(tags.options(AddonTesting.operator()).rows()).isEqualTo(2);
         assertThat(KitPagesTest.chest(tags)).extracting(Button::index).containsExactlyElementsOf(slots);
         assertThat(KitPagesTest.chest(dyes)).extracting(Button::index).containsExactlyElementsOf(slots);
         assertThat(KitPagesTest.name(KitPagesTest.at(KitPagesTest.chest(tags), 1))).isEqualTo("Dark Blue");
@@ -332,7 +332,7 @@ class KitPagesTest {
         var set = new LocationPage("Location", Binding.field(values, "location", () -> {}), null).clearable();
         var unset = new LocationPage("Level Location", Binding.field(values, "levelLocation", () -> {}), null).clearable();
 
-        assertThat(set.options(TineTesting.operator()).rows()).isEqualTo(1);
+        assertThat(set.options(AddonTesting.operator()).rows()).isEqualTo(1);
         assertThat(KitPagesTest.chest(set)).extracting(KitPagesTest::name)
                 .containsExactly("Set to Where You Stand", "Set to the Block Center", "Current Location", "Teleport There", "Clear");
         assertThat(KitPagesTest.chest(set)).extracting(Button::index).containsExactly(2, 3, 4, 5, 6);
@@ -360,7 +360,7 @@ class KitPagesTest {
      * @return the buttons
      */
     static List<Button> buttons(Page page) {
-        return TineTesting.buttons(page, TineTesting.operator());
+        return AddonTesting.buttons(page, AddonTesting.operator());
     }
 
     /**

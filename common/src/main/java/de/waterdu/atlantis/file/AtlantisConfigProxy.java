@@ -50,7 +50,7 @@ public final class AtlantisConfigProxy {
 
     /**
      * Reads, writes and changes the configs of one mod. It looks up the config registry of the mod on each call, so
-     * it keeps working after a Tine reload replaces the registry.
+     * it keeps working after an addon reload replaces the registry.
      *
      * @param modId the mod ID
      */

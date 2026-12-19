@@ -820,4 +820,62 @@ public class Text implements Serializable, Comparable<Text>, CharSequence, Compo
             }
         }
     }
+
+    /**
+     * Holds a component that is already compiled, for example a text that came from the network. {@link #compile()}
+     * gives a copy of the component, so its styling stays. The value is the plain text of the component. Thus,
+     * methods that make another text keep only the plain text.
+     */
+    @NullMarked
+    public static final class Compiled extends Immutable {
+
+        private final Component component;
+
+        /**
+         * Creates a compiled text.
+         *
+         * @param component the compiled component
+         */
+        private Compiled(Component component) {
+            super(component.getString());
+            this.component = component;
+        }
+
+        /**
+         * @param component the compiled component
+         * @return a new {@link Compiled} that holds the component
+         */
+        public static Compiled of(Component component) {
+            return new Compiled(component);
+        }
+
+        /**
+         * @return the compiled component that this text holds
+         */
+        public Component component() {
+            return this.component;
+        }
+
+        /**
+         * @return this text, because it is already immutable
+         */
+        @Override
+        public Immutable immutable() {
+            return this;
+        }
+
+        /**
+         * Gives a copy of the held component. The flags of {@link Text} do not apply.
+         *
+         * @param ifEmptyAddSpace whether a component without text becomes a single space
+         * @return a new component
+         */
+        @Override
+        public MutableComponent compile(boolean ifEmptyAddSpace) {
+            if (ifEmptyAddSpace && this.isEmpty()) {
+                return Component.literal(" ");
+            }
+            return this.component.copy();
+        }
+    }
 }

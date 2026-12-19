@@ -5,8 +5,8 @@ import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.gametest.GameTestPlayers;
 import de.waterdu.atlantis.mod.impl.common.battle.BattleEnds;
-import de.waterdu.atlantis.trident.TineContext;
-import de.waterdu.atlantis.trident.TineOwnership;
+import de.waterdu.atlantis.trident.AddonContext;
+import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.ui.api.PageRegistry;
 import de.waterdu.atlantis.util.server.CommandRegistration;
 import de.waterdu.atlantis.util.server.CommandRegistry;
@@ -182,24 +182,24 @@ public final class AtlantisCommandGameTest {
     }
 
     /**
-     * Checks that a command of a Tine is built again on the live dispatcher after another command was added: its name is
-     * free for the new build (so no "does not use the name" warning is logged), the old node is gone and the new one
-     * answers. Then checks that the teardown of the Tine removes the node, also after one more command was added.
+     * Checks that a command of an addon is built again on the live dispatcher after another command was added: its name
+     * is free for the new build (so no "does not use the name" warning is logged), the old node is gone and the new one
+     * answers. Then checks that the teardown of the addon removes the node, also after one more command was added.
      *
      * @param helper the helper of the running test
      * @throws CommandSyntaxException if the command cannot run
      */
     @AtlantisGameTest
-    public static void aTineCommandIsBuiltAgainAfterOtherCommands(GameTestHelper helper) throws CommandSyntaxException {
+    public static void anAddonCommandIsBuiltAgainAfterOtherCommands(GameTestHelper helper) throws CommandSyntaxException {
         var server = helper.getLevel().getServer();
         var dispatcher = server.getCommands().getDispatcher();
-        var tine = "atlantis_test_rebuild_tine";
+        var addon = "atlantis_test_rebuild_addon";
         var name = "atlantis_test_rebuilt_command";
         var others = List.of("atlantis_test_other_command", "atlantis_test_another_command");
         var generation = new AtomicInteger(1);
         var taken = new ArrayList<String>();
         Consumer<CommandDispatcher<CommandSourceStack>> registrant = target -> {
-            var free = CommandRegistration.free(target, List.of(name), tine);
+            var free = CommandRegistration.free(target, List.of(name), addon);
             if (!free.contains(name)) {
                 taken.add(name);
             }
@@ -209,7 +209,7 @@ public final class AtlantisCommandGameTest {
         };
 
         try {
-            TineOwnership.runAs(tine, () -> CommandRegistry.register(registrant));
+            AddonOwnership.runAs(addon, () -> CommandRegistry.register(registrant));
             var first = dispatcher.getRoot().getChild(name);
             dispatcher.register(Commands.literal(others.getFirst()).executes(context -> 0));
             generation.set(2);
@@ -220,11 +220,11 @@ public final class AtlantisCommandGameTest {
             helper.assertValueEqual(dispatcher.execute(name, server.createCommandSourceStack()), 2, "result of /" + name);
 
             dispatcher.register(Commands.literal(others.getLast()).executes(context -> 0));
-            TineContext.of(tine).teardown();
+            AddonContext.of(addon).teardown();
 
             helper.assertTrue(dispatcher.getRoot().getChild(name) == null, "/" + name + " is still there after the teardown");
         } finally {
-            TineContext.of(tine).teardown();
+            AddonContext.of(addon).teardown();
             CommandRegistry.removeNodes(dispatcher, others);
         }
 

@@ -11,12 +11,12 @@ import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionCheck;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionStatus;
-import de.waterdu.atlantis.testing.TineTesting;
+import de.waterdu.atlantis.testing.AddonTesting;
 import de.waterdu.atlantis.ui.api.Button;
 import de.waterdu.atlantis.ui.api.ChatPrompt;
 import de.waterdu.atlantis.ui.api.ConfirmedButtons;
 import de.waterdu.atlantis.ui.editor.EditorButtons;
-import de.waterdu.atlantis.util.server.command.TineCommand;
+import de.waterdu.atlantis.util.server.command.AddonCommand;
 import de.waterdu.atlantis.util.text.ShownText;
 import de.waterdu.atlantis.util.text.Tags;
 import de.waterdu.atlantis.util.text.Text;
@@ -59,7 +59,7 @@ class TextPinsTest {
     @BeforeEach
     void bootstrap() {
         Mods.resetForTesting();
-        TineTesting.bootstrap();
+        AddonTesting.bootstrap();
         AtlantisLangTesting.load();
     }
 
@@ -212,7 +212,7 @@ class TextPinsTest {
      */
     @Test
     void theButtonsKeepTheirNamesAndLore() {
-        var player = TineTesting.player();
+        var player = AddonTesting.player();
         var brush = Button.builder().item(Items.STONE)
                 .name(Text.of(Tags.WHITE + TextUtils.escape("Stone")))
                 .lore(List.of(Text.of(Tags.GRAY + "Left click to select brush"), Text.of(Tags.RED + "Right click to unpin brush")))
@@ -238,7 +238,7 @@ class TextPinsTest {
     }
 
     /**
-     * Pins the default replies of a {@link TineCommand} and of a chat prompt. The errors have the warning prefix, and
+     * Pins the default replies of an {@link AddonCommand} and of a chat prompt. The errors have the warning prefix, and
      * the question of the prompt has the prefix.
      */
     @Test
@@ -272,7 +272,7 @@ class TextPinsTest {
         LangRegistry.set(Atlantis.ID, "command.about_version", Message.of("%mod% %version%"));
         LangRegistry.set(Atlantis.ID, "format.unknown_version", Message.of("?"));
 
-        var player = TineTesting.player();
+        var player = AddonTesting.player();
         var command = new PinnedCommand();
         var confirmed = ConfirmedButtons.confirmed(Button.builder().item(Items.BARRIER).name("Delete"), click -> {}).build();
         var shift = ConfirmedButtons.shiftConfirmed(Button.builder().item(Items.BARRIER).name("Delete"), click -> {}).build();
@@ -331,9 +331,9 @@ class TextPinsTest {
     }
 
     /**
-     * Is a command that shows the default replies of {@link TineCommand}.
+     * Is a command that shows the default replies of {@link AddonCommand}.
      */
-    private static final class PinnedCommand extends TineCommand {
+    private static final class PinnedCommand extends AddonCommand {
 
         /**
          * @return the name

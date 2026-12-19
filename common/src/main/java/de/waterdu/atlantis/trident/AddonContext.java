@@ -1,0 +1,411 @@
+package de.waterdu.atlantis.trident;
+
+import com.google.common.annotations.VisibleForTesting;
+import de.waterdu.atlantis.Atlantis;
+import de.waterdu.atlantis.mod.Mods;
+import org.jspecify.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * Holds the registrations of one generation of a loaded addon as undo actions, and runs them in reverse order when the
+ * addon is torn down. Registries record an undo action for each registration that an addon makes, with
+ * {@link #recordForCaller(Runnable)}. Addons can add their own actions with {@link #onTeardown(Runnable)}, and can
+ * use {@link #scheduler()}, {@link #serverExecutor()}, {@link #executor(String, int)} and
+ * {@link #thread(String, Runnable)} for work that must stop on teardown.
+ */
+public final class AddonContext {
+
+    private static final long THREAD_JOIN_MILLIS = 5000L;
+    private static final Map<String, AddonContext> CONTEXTS = new ConcurrentHashMap<>();
+
+    private final String addonId;
+    private final List<Runnable> undo = new ArrayList<>();
+    private final List<Future<?>> futures = new ArrayList<>();
+    private final List<Thread> threads = new ArrayList<>();
+    private final List<ExecutorService> executors = new ArrayList<>();
+    private final Scheduler scheduler = new Scheduler();
+    private volatile boolean live = true;
+
+    /**
+     * Creates a live context with no undo actions.
+     *
+     * @param addonId the ID of the addon
+     */
+    private AddonContext(String addonId) {
+        this.addonId = addonId;
+    }
+
+    /**
+     * Gets the live context of the addon, and creates it if it does not exist.
+     *
+     * @param addonId the ID of the addon
+     * @return the live context of the addon
+     */
+    public static AddonContext of(String addonId) {
+        return CONTEXTS.computeIfAbsent(addonId, AddonContext::new);
+    }
+
+    /**
+     * @param addonId the ID of the addon
+     * @return the live context of the addon, or {@code null} if the addon has none
+     */
+    public static @Nullable AddonContext find(String addonId) {
+        return CONTEXTS.get(addonId);
+    }
+
+    /**
+     * Removes the live context of the addon, so that the next {@link #of(String)} creates a new one. It does not tear
+     * the context down.
+     *
+     * @param addonId the ID of the addon
+     * @return the removed context, or {@code null} if the addon had none
+     */
+    public static @Nullable AddonContext detach(String addonId) {
+        return CONTEXTS.remove(addonId);
+    }
+
+    /**
+     * Removes all contexts without tearing them down. Use only in tests.
+     */
+    @VisibleForTesting
+    public static void clearForTesting() {
+        CONTEXTS.clear();
+    }
+
+    /**
+     * Records the undo action in the context of the calling addon. It does nothing if no addon makes the call.
+     *
+     * @param undo the action that undoes the registration
+     * @return the ID of the calling addon, or {@code null} if no addon makes the call
+     */
+    public static @Nullable String recordForCaller(Runnable undo) {
+        var owner = AddonOwnership.callerAddon();
+        if (owner != null) {
+            AddonContext.of(owner).record(undo);
+        }
+
+        return owner;
+    }
+
+    /**
+     * Records the undo action in the context of the addon that owns the class. It does nothing if no addon owns the
+     * class. Use it for caches keyed by a class, so that a teardown removes the classes of the addon.
+     *
+     * @param clazz the class whose owner gets the undo action
+     * @param undo the action that undoes the registration
+     * @return the ID of the owning addon, or {@code null} if no addon owns the class
+     */
+    public static @Nullable String recordForOwnerOf(Class<?> clazz, Runnable undo) {
+        var owner = AddonOwnership.ownerOf(clazz);
+        if (owner != null) {
+            AddonContext.of(owner).record(undo);
+        }
+
+        return owner;
+    }
+
+    /**
+     * @return the ID of the addon
+     */
+    public String addonId() {
+        return this.addonId;
+    }
+
+    /**
+     * @return {@code true} until the context is torn down
+     */
+    public boolean isLive() {
+        return this.live;
+    }
+
+    /**
+     * @return the number of recorded undo actions
+     */
+    public synchronized int size() {
+        return this.undo.size();
+    }
+
+    /**
+     * Records the undo action of a registration. If the context is already torn down, it runs the action at once.
+     *
+     * @param undo the action that undoes the registration
+     */
+    public void record(Runnable undo) {
+        synchronized (this) {
+            if (this.live) {
+                this.undo.add(undo);
+                return;
+            }
+        }
+
+        this.runSafely(undo);
+    }
+
+    /**
+     * Records an action to run on teardown.
+     *
+     * @param action the action
+     */
+    public void onTeardown(Runnable action) {
+        this.record(action);
+    }
+
+    /**
+     * @return a scheduler over {@link Atlantis#THREAD_POOL} whose tasks are cancelled on teardown
+     */
+    public Scheduler scheduler() {
+        return this.scheduler;
+    }
+
+    /**
+     * @return an executor that runs tasks on the server thread. It drops a task if the context is torn down before
+     *     the task runs.
+     */
+    public Executor serverExecutor() {
+        return task -> {
+            var server = Mods.modLoader().server();
+            if (server == null || !this.live) {
+                return;
+            }
+
+            server.execute(() -> {
+                if (this.live) {
+                    task.run();
+                }
+            });
+        };
+    }
+
+    /**
+     * Creates a thread pool that the addon owns. Its threads are daemon threads named {@code <name>-<n>}. On teardown,
+     * and when the server stopped (after {@code SERVER_STOPPED}), the pool takes no new tasks, gets up to five seconds
+     * to finish the tasks it has, and then is stopped. Create it in the {@code @Addon.Setup}, not in a static
+     * initializer, so that each setup of the addon gets a new pool.
+     *
+     * @param name the prefix of the thread names
+     * @param threads the number of threads, at least 1
+     * @return the thread pool
+     * @throws IllegalStateException if the context is torn down
+     */
+    public ExecutorService executor(String name, int threads) {
+        var count = new AtomicInteger();
+        var executor = Executors.newFixedThreadPool(Math.max(1, threads), task -> {
+            var thread = new Thread(task, name + "-" + count.incrementAndGet());
+            thread.setDaemon(true);
+            return thread;
+        });
+        synchronized (this) {
+            if (!this.live) {
+                executor.shutdownNow();
+                throw new IllegalStateException("Addon " + this.addonId + " is torn down");
+            }
+
+            this.executors.add(executor);
+        }
+        return executor;
+    }
+
+    /**
+     * Stops the thread pools of every addon, as on teardown. The other teardown actions do not run. Atlantis calls it
+     * when the server stopped.
+     */
+    public static void stopExecutors() {
+        for (var context : CONTEXTS.values()) {
+            List<ExecutorService> executors;
+            synchronized (context) {
+                executors = new ArrayList<>(context.executors);
+                context.executors.clear();
+            }
+            executors.forEach(context::stop);
+        }
+    }
+
+    /**
+     * Stops the thread pool: it takes no new tasks, gets {@link #THREAD_JOIN_MILLIS} to finish its tasks, and then is
+     * interrupted.
+     *
+     * @param executor the thread pool
+     */
+    private void stop(ExecutorService executor) {
+        executor.shutdown();
+        try {
+            if (!executor.awaitTermination(THREAD_JOIN_MILLIS, TimeUnit.MILLISECONDS)) {
+                TridentLogger.warn("A thread pool of addon {} did not finish its tasks after {} ms, so it is interrupted", this.addonId, THREAD_JOIN_MILLIS);
+                executor.shutdownNow();
+            }
+        } catch (InterruptedException e) {
+            executor.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
+     * Creates and starts a daemon thread that is interrupted and joined on teardown.
+     *
+     * @param name the name of the thread
+     * @param task the task of the thread
+     * @return the started thread
+     */
+    public Thread thread(String name, Runnable task) {
+        var thread = new Thread(task, name);
+        thread.setDaemon(true);
+
+        synchronized (this) {
+            if (!this.live) {
+                throw new IllegalStateException("Addon " + this.addonId + " is torn down");
+            }
+
+            this.threads.add(thread);
+        }
+
+        thread.start();
+        return thread;
+    }
+
+    /**
+     * Tears the context down. It cancels the scheduled tasks, interrupts and joins the threads, then runs the undo
+     * actions in reverse order. It logs and skips actions that throw. Only the first call has an effect.
+     *
+     * @return the number of undo actions that failed
+     */
+    public int teardown() {
+        List<Runnable> actions;
+        List<Future<?>> pending;
+        List<Thread> running;
+        List<ExecutorService> pools;
+        synchronized (this) {
+            if (!this.live) {
+                return 0;
+            }
+
+            this.live = false;
+            actions = new ArrayList<>(this.undo);
+            pending = new ArrayList<>(this.futures);
+            running = new ArrayList<>(this.threads);
+            pools = new ArrayList<>(this.executors);
+            this.undo.clear();
+            this.futures.clear();
+            this.threads.clear();
+            this.executors.clear();
+        }
+
+        pending.forEach(future -> future.cancel(true));
+        pools.forEach(this::stop);
+        running.forEach(Thread::interrupt);
+
+        for (var thread : running) {
+            try {
+                thread.join(THREAD_JOIN_MILLIS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+
+            if (thread.isAlive()) {
+                TridentLogger.warn("Thread {} of addon {} did not stop after {} ms", thread.getName(), this.addonId, THREAD_JOIN_MILLIS);
+            }
+        }
+
+        var failures = 0;
+        for (var i = actions.size() - 1; i >= 0; i--) {
+            if (!this.runSafely(actions.get(i))) {
+                failures++;
+            }
+        }
+
+        return failures;
+    }
+
+    /**
+     * Runs the action and logs what it throws.
+     *
+     * @param action the action
+     * @return {@code true} if the action did not throw
+     */
+    private boolean runSafely(Runnable action) {
+        try {
+            action.run();
+            return true;
+        } catch (RuntimeException | LinkageError e) {
+            TridentLogger.error("A teardown action of addon " + this.addonId + " failed", e);
+            return false;
+        }
+    }
+
+    /**
+     * Tracks the future so that teardown cancels it.
+     *
+     * @param future the future
+     * @param <F> the type of the future
+     * @return the same future
+     */
+    private <F extends Future<?>> F track(F future) {
+        synchronized (this) {
+            if (this.live) {
+                this.futures.removeIf(Future::isDone);
+                this.futures.add(future);
+                return future;
+            }
+        }
+
+        future.cancel(true);
+        return future;
+    }
+
+    /**
+     * Schedules tasks on {@link Atlantis#THREAD_POOL} and cancels them when the context is torn down.
+     */
+    public final class Scheduler {
+
+        /**
+         * Creates the scheduler of the outer context.
+         */
+        private Scheduler() {}
+
+        /**
+         * Runs the task as soon as possible.
+         *
+         * @param task the task
+         * @return the future of the task
+         */
+        public ScheduledFuture<?> submit(Runnable task) {
+            return AddonContext.this.track(Atlantis.THREAD_POOL.submit(task));
+        }
+
+        /**
+         * Runs the task after the delay.
+         *
+         * @param task the task
+         * @param delay the delay
+         * @param unit the unit of the delay
+         * @return the future of the task
+         */
+        public ScheduledFuture<?> schedule(Runnable task, long delay, TimeUnit unit) {
+            return AddonContext.this.track(Atlantis.THREAD_POOL.schedule(task, delay, unit));
+        }
+
+        /**
+         * Runs the task after the delay, then again after each period.
+         *
+         * @param task the task
+         * @param delay the delay before the first run
+         * @param period the time between runs
+         * @param unit the unit of the delay and the period
+         * @return the future of the task
+         */
+        public ScheduledFuture<?> scheduleAtFixedRate(Runnable task, long delay, long period, TimeUnit unit) {
+            return AddonContext.this.track(Atlantis.THREAD_POOL.scheduleAtFixedRate(task, delay, period, unit));
+        }
+    }
+}

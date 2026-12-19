@@ -13,7 +13,7 @@ import java.util.Map;
 import java.util.function.BiConsumer;
 
 /**
- * A page with one button for each setting. A Tine adds each setting in one line in {@link #addFields}, and the page
+ * A page with one button for each setting. An addon adds each setting in one line in {@link #addFields}, and the page
  * lays the buttons out in order, with {@link EditorFields#gap()}, {@link EditorFields#newRow()} and
  * {@link EditorFields#row}. A click on a setting opens the kit page that edits it, and "Go Back" on that page returns
  * to the same page of the settings.
@@ -161,7 +161,7 @@ public abstract class SettingsPage extends EditorPage {
 
     /**
      * Counts the settings that this page and each page of its groups show to a player. Tests use it through
-     * {@code TineTesting.fieldCounts} to keep each page at about a dozen settings.
+     * {@code AddonTesting.fieldCounts} to keep each page at about a dozen settings.
      *
      * @param player the player who views the page
      * @return the number of settings, with the barriers of gated settings, for the plain title path of each page,

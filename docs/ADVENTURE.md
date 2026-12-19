@@ -1,7 +1,7 @@
 # Adventure
 
 Atlantis supports [Kyori Adventure](https://docs.advntr.dev/) on NeoForge and Fabric. It bundles Adventure 4.17.0,
-so mods and Tines can send Adventure components, titles, sounds, boss bars and books without a platform mod or a
+so mods and addons can send Adventure components, titles, sounds, boss bars and books without a platform mod or a
 Bukkit layer.
 
 ## 1. Setup
@@ -15,7 +15,7 @@ Nothing to install. Both loader jars carry the Adventure libraries:
 | `adventure-text-serializer-gson`, `-json`, `-legacy`, `-plain` | JSON, legacy and plain text |
 
 The POMs of `atlantis-common`, `atlantis-neoforge` and `atlantis-fabric` declare these libraries as compile
-dependencies, so a Tine or a mod that depends on Atlantis compiles against them.
+dependencies, so an addon or a mod that depends on Atlantis compiles against them.
 
 Other mods often bundle Adventure too, for example Impactor. Both loaders load only the highest version of a bundled
 library, so all mods share one copy. Atlantis uses 4.17.0, the release of Paper 1.21.1, and only APIs that newer
@@ -64,7 +64,7 @@ Audiences.permission("mymod.notify", PermissionDefault.GAMEMASTER).sendActionBar
 
 `Text` works with Adventure too:
 
-- MiniMessage is the one format for text (see [Text](TINE_STYLE_GUIDE.md#7-text)). Text understands the MiniMessage
+- MiniMessage is the one format for text (see [Text](ADDON_STYLE_GUIDE.md#7-text)). Text understands the MiniMessage
   formatting tags: `Text.of("<gold>Rank: <bold><#ff5555>Admin")`. These are the color and decoration tags,
   `gradient`, `rainbow`, `transition`, `reset`, `font` and `newline`. Other tags, such as `click` and `hover`, stay
   text, so text from players cannot add events.
@@ -77,7 +77,7 @@ Audiences.permission("mymod.notify", PermissionDefault.GAMEMASTER).sendActionBar
 - `Colors` works with colors stored as tags such as `<light_purple>`: `named()` lists the 16 named colors, and
   `friendlyName`, `next` and `wool` give the name, the next named color and the wool that shows a color.
 - `Tags` holds the color and decoration tags and `<reset>` as constants for code, such as `Tags.GOLD + "Rank"`, with
-  `Tags.close(tag)` and `Tags.hex(rgb)`. See [Text](TINE_STYLE_GUIDE.md#7-text).
+  `Tags.close(tag)` and `Tags.hex(rgb)`. See [Text](ADDON_STYLE_GUIDE.md#7-text).
 - `TextUtils.escape` makes legacy codes and formatting tags literal. Use it for names and other text that players can
   change. `\<red>` is a literal `<red>`.
 - `Text.of("<click:run_command:/spawn>Spawn").miniMessage()` compiles with every MiniMessage tag and ignores color

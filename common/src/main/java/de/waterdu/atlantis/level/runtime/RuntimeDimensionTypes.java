@@ -5,6 +5,7 @@ import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.Settings;
 import de.waterdu.atlantis.Strings;
 import de.waterdu.atlantis.level.level.DimensionTypeDeclarations;
+import de.waterdu.atlantis.mixin.network.MixinServerCommonPacketListenerImpl;
 import de.waterdu.atlantis.mixin.registry.MixinMappedRegistry;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.level.DimensionTypeReconfigureEventPayload;
@@ -16,10 +17,13 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.MappedRegistry;
 import net.minecraft.core.RegistrationInfo;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.network.Connection;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.ServerCommonPacketListenerImpl;
+import net.minecraft.server.players.PlayerList;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.portal.DimensionTransition;
@@ -45,8 +49,9 @@ public final class RuntimeDimensionTypes {
     private static final AtomicInteger GENERATION = new AtomicInteger();
     private static final Map<ResourceKey<DimensionType>, Integer> ADDED = new ConcurrentHashMap<>();
     private static final Map<UUID, Integer> PLAYERS = new ConcurrentHashMap<>();
-    private static final Map<UUID, Integer> SENT = new ConcurrentHashMap<>();
+    private static final Map<UUID, Sent> SENT = new ConcurrentHashMap<>();
     private static final Map<UUID, Pending> PENDING = new ConcurrentHashMap<>();
+    private static final Map<UUID, Connection> SWITCHED = new ConcurrentHashMap<>();
     private static final Map<UUID, Long> LAST_RECONFIGURATION = new ConcurrentHashMap<>();
     private static final Map<UUID, ResourceKey<Level>> PLACED = new ConcurrentHashMap<>();
 
@@ -62,8 +67,18 @@ public final class RuntimeDimensionTypes {
      * @param yRot the yaw
      * @param xRot the pitch
      * @param started the time when the reconfiguration started, in milliseconds since the epoch
+     * @param connection the connection that is reconfigured, which owns the reconfiguration
      */
-    record Pending(ResourceKey<Level> target, Vec3 position, float yRot, float xRot, long started) {
+    record Pending(ResourceKey<Level> target, Vec3 position, float yRot, float xRot, long started, Connection connection) {
+    }
+
+    /**
+     * The generation of the dimension types that a connection in configuration got.
+     *
+     * @param connection the connection that got them
+     * @param generation the generation
+     */
+    private record Sent(Connection connection, int generation) {
     }
 
     /**
@@ -186,7 +201,8 @@ public final class RuntimeDimensionTypes {
         }
 
         var server = player.server;
-        var pending = new Pending(target.dimension(), transition.pos(), transition.yRot(), transition.xRot(), System.currentTimeMillis());
+        var connection = ((MixinServerCommonPacketListenerImpl) (Object) player.connection).atlantis$getConnection();
+        var pending = new Pending(target.dimension(), transition.pos(), transition.yRot(), transition.xRot(), System.currentTimeMillis(), connection);
         RuntimeLevels.betweenTicks(server, () -> RuntimeDimensionTypes.reconfigure(player, pending));
         return new DimensionTransition(player.serverLevel(), player.position(), Vec3.ZERO, player.getYRot(), player.getXRot(), DimensionTransition.DO_NOTHING);
     }
@@ -237,7 +253,7 @@ public final class RuntimeDimensionTypes {
         }
 
         LevelEvacuator.prepare(player);
-        PENDING.put(uuid, pending);
+        RuntimeDimensionTypes.markReconfiguring(uuid, pending);
         LAST_RECONFIGURATION.put(uuid, System.currentTimeMillis());
         AtlantisLogger.info("Reconfiguring {} to send the dimension type of {}", player.getScoreboardName(), pending.target().location());
         player.connection.switchToConfig();
@@ -269,21 +285,27 @@ public final class RuntimeDimensionTypes {
      * registries to a player in configuration.
      *
      * @param uuid the UUID of the player
+     * @param connection the connection of the player
      */
-    public static void onRegistriesSent(UUID uuid) {
-        SENT.put(uuid, GENERATION.get());
+    public static void onRegistriesSent(UUID uuid, Connection connection) {
+        SENT.put(uuid, new Sent(connection, GENERATION.get()));
     }
 
     /**
-     * Records the dimension types that the client of a player has, from the time the registries were sent to it, and
-     * fires {@link UEvent#RUNTIME_LEVEL_RECONFIGURE_POST} for a player who was placed after a reconfiguration. Atlantis
-     * calls this when a player logs in, which includes the end of a reconfiguration.
+     * Records the dimension types that the client of a player has, from the time the registries were sent to it, marks
+     * its connection as back in the world, and fires {@link UEvent#RUNTIME_LEVEL_RECONFIGURE_POST} for a player who was
+     * placed after a reconfiguration. Atlantis calls this when a player logs in, which includes the end of a
+     * reconfiguration.
      *
      * @param player the player
      */
     public static void onPlayerLogin(ServerPlayer player) {
-        var sent = SENT.remove(player.getUUID());
-        PLAYERS.put(player.getUUID(), sent != null ? sent : GENERATION.get());
+        RuntimeDimensionTypes.login(player.getUUID());
+        var connection = RuntimeDimensionTypes.connection(player);
+        if (connection != null) {
+            SWITCHED.remove(player.getUUID(), connection);
+        }
+
         var target = PLACED.remove(player.getUUID());
         if (target != null) {
             Mods.modLoader().event(UEvent.RUNTIME_LEVEL_RECONFIGURE_POST).emit(new DimensionTypeReconfigureEventPayload.Post(player, target));
@@ -291,18 +313,156 @@ public final class RuntimeDimensionTypes {
     }
 
     /**
-     * Forgets a player that left, unless it is being reconfigured.
+     * Forgets a player that left, unless it is being reconfigured on the connection that it logs out from. The
+     * reconfiguration fires this logout when the player leaves the world for the configuration; the close of the
+     * connection forgets the player later if it never comes back ({@link #onConnectionClosed}).
      *
      * @param player the player
      */
     public static void onPlayerLogout(ServerPlayer player) {
-        if (!PENDING.containsKey(player.getUUID())) {
-            PLAYERS.remove(player.getUUID());
+        RuntimeDimensionTypes.logout(player.getUUID(), RuntimeDimensionTypes.connection(player));
+    }
+
+    /**
+     * Disconnects the connection of an account that a reconfiguration took out of the world, as vanilla disconnects a
+     * player in the world when the account logs in again. The duplicate check of the login calls this. The
+     * reconfiguration of the connection is forgotten at once, so that the new login cannot take its target. The new
+     * login waits until the close of the connection was handled ({@link #hasSwitchedConnection}), so that the logout
+     * and the save of the old player run before the new player loads.
+     *
+     * @param uuid the UUID of the account that logs in
+     * @return {@code true} if the account has such a connection, so that the login must wait
+     */
+    public static boolean disconnectSwitched(UUID uuid) {
+        var connection = SWITCHED.get(uuid);
+        if (connection == null) {
+            return false;
+        }
+
+        var pending = PENDING.get(uuid);
+        if (pending != null && pending.connection() == connection) {
+            RuntimeDimensionTypes.forget(uuid, pending);
+        }
+
+        if (connection.isConnected()) {
+            AtlantisLogger.info("Disconnecting the connection of {} in a reconfiguration, because the account logged in again", uuid);
+            if (connection.getPacketListener() instanceof ServerCommonPacketListenerImpl listener) {
+                listener.disconnect(PlayerList.DUPLICATE_LOGIN_DISCONNECT_MESSAGE);
+            } else {
+                connection.disconnect(PlayerList.DUPLICATE_LOGIN_DISCONNECT_MESSAGE);
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Checks if an account has a connection that a reconfiguration took out of the world: from the switch to the
+     * configuration until the connection is placed in the world again or its close was handled. Vanilla does not see
+     * such a connection in the player list, so the login of the account counts it as a player in the world.
+     *
+     * @param uuid the UUID of the account
+     * @return {@code true} if the account has such a connection
+     */
+    public static boolean hasSwitchedConnection(UUID uuid) {
+        return SWITCHED.containsKey(uuid);
+    }
+
+    /**
+     * Gets the network connection of a player.
+     *
+     * @param player the player
+     * @return the connection, or {@code null} if the player has none, such as a player of a test
+     */
+    private static @Nullable Connection connection(ServerPlayer player) {
+        var listener = player.connection;
+        if (listener == null) {
+            return null;
+        }
+        return ((MixinServerCommonPacketListenerImpl) (Object) listener).atlantis$getConnection();
+    }
+
+    /**
+     * Forgets what a server connection that closed owns: the dimension types that it got in a configuration, the
+     * reconfiguration of its player together with the player, and its place in the duplicate check of the login. {@code LOG_OUT} does not fire again for a player who
+     * leaves during a reconfiguration, before or after the client acknowledged it, so the close is the only point
+     * that sees it. A connection of the same player that closes does not change what another connection owns. The
+     * connection mixin calls this when a connection handled its disconnection, in each phase.
+     *
+     * @param connection the connection that closed
+     */
+    public static void onConnectionClosed(Connection connection) {
+        SENT.values().removeIf(sent -> sent.connection() == connection);
+        SWITCHED.values().removeIf(switched -> switched == connection);
+        PENDING.forEach((uuid, pending) -> {
+            if (pending.connection() == connection) {
+                RuntimeDimensionTypes.forget(uuid, pending);
+            }
+        });
+    }
+
+    /**
+     * Records the dimension types that a player that logs in has, from the time the registries were sent to it.
+     *
+     * @param uuid the UUID of the player
+     */
+    static void login(UUID uuid) {
+        var sent = SENT.remove(uuid);
+        PLAYERS.put(uuid, sent != null ? sent.generation() : GENERATION.get());
+    }
+
+    /**
+     * Forgets a player that left, as {@link #onPlayerLogout(ServerPlayer)} says.
+     *
+     * @param uuid the UUID of the player
+     * @param connection the connection that the player logs out from, or {@code null} if the player has none, such
+     *     as a player of a test
+     */
+    static void logout(UUID uuid, @Nullable Connection connection) {
+        var pending = PENDING.get(uuid);
+        if (pending == null || pending.connection() != connection) {
+            PLAYERS.remove(uuid);
         }
     }
 
     /**
-     * Forgets reconfigurations that did not finish in time. Atlantis calls this once per second.
+     * Records that a player is being reconfigured on a connection, and that the connection is out of the world until
+     * it is placed again or closes. {@code reconfigure} calls it before it sends the player into configuration.
+     *
+     * @param uuid the UUID of the player
+     * @param pending the target of the player and its connection
+     */
+    static void markReconfiguring(UUID uuid, Pending pending) {
+        PENDING.put(uuid, pending);
+        SWITCHED.put(uuid, pending.connection());
+    }
+
+    /**
+     * Checks if the dimension types of a player who logged in are known.
+     *
+     * @param uuid the UUID of the player
+     * @return {@code true} if the player has an entry
+     */
+    static boolean knowsPlayer(UUID uuid) {
+        return PLAYERS.containsKey(uuid);
+    }
+
+    /**
+     * Forgets a reconfiguration, if it is still the reconfiguration of the player, and the player with it.
+     *
+     * @param uuid the UUID of the player
+     * @param pending the reconfiguration
+     */
+    private static void forget(UUID uuid, Pending pending) {
+        if (PENDING.remove(uuid, pending)) {
+            PLAYERS.remove(uuid);
+            PLACED.remove(uuid);
+        }
+    }
+
+    /**
+     * Forgets reconfigurations that did not finish in time. A reconfiguration whose connection is closed also forgets
+     * its player, who left. Atlantis calls this once per second.
      */
     static void expire() {
         if (PENDING.isEmpty()) {
@@ -310,12 +470,26 @@ public final class RuntimeDimensionTypes {
         }
 
         var limit = System.currentTimeMillis() - Settings.get().getRuntimeDimensionTypesConfigurationTimeoutSeconds() * 1000L;
-        PENDING.entrySet().removeIf(entry -> {
-            if (entry.getValue().started() < limit) {
-                AtlantisLogger.warn("The reconfiguration of the player {} did not finish in time. The player is placed where it was when it logs in again.", entry.getKey());
-                return true;
+        RuntimeDimensionTypes.expire(limit);
+    }
+
+    /**
+     * Forgets the reconfigurations that started before a time, as {@link #expire()} says.
+     *
+     * @param limit the time in milliseconds since the epoch before which a reconfiguration is too old
+     */
+    static void expire(long limit) {
+        PENDING.forEach((uuid, pending) -> {
+            if (pending.started() >= limit) {
+                return;
             }
-            return false;
+
+            AtlantisLogger.warn("The reconfiguration of the player {} did not finish in time. The player is placed where it was when it logs in again.", uuid);
+            if (pending.connection().isConnected()) {
+                PENDING.remove(uuid, pending);
+            } else {
+                RuntimeDimensionTypes.forget(uuid, pending);
+            }
         });
     }
 
@@ -349,6 +523,7 @@ public final class RuntimeDimensionTypes {
         PLAYERS.clear();
         SENT.clear();
         PENDING.clear();
+        SWITCHED.clear();
         LAST_RECONFIGURATION.clear();
         PLACED.clear();
         GENERATION.set(0);

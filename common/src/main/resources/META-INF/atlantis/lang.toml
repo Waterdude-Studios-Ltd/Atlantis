@@ -52,3 +52,7 @@ no_permission_to_change = "You do not have permission to change this!"
 [level]
 wait_to_enter = "Please wait a moment before you enter this level!"
 removed = "The level you were in was removed. Join again to continue at the spawn."
+
+[network]
+too_many_bad_messages = "Your client sent too many bad messages!"
+join_failed = "The server could not finish your join!"

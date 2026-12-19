@@ -18,7 +18,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * Atlantis does not know with {@link #of(String, String, String)}.
  *
  * <p>The item is found again on each call, so a constant works in a static field and in a config default, before the
- * registries are ready, with either mod, with neither, and in the unit tests of a Tine. The id of a mod counts when
+ * registries are ready, with either mod, with neither, and in the unit tests of an addon. The id of a mod counts when
  * that mod is installed: Pixelmon first, then Cobblemon. When the registry has items of the mod but not this id, for
  * example after a mod update renamed the item, the fallback takes its place, and Atlantis logs a warning once.
  *
@@ -216,7 +216,7 @@ public final class PokemonItem {
             return true;
         }
 
-        PokemonItem.warnOnce(id, "The item {} is not registered, so the fallback takes its place. Update Atlantis, or the Tine that names the item.", id);
+        PokemonItem.warnOnce(id, "The item {} is not registered, so the fallback takes its place. Update Atlantis, or the addon that names the item.", id);
         return false;
     }
 

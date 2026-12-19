@@ -1159,7 +1159,7 @@ public class Config<T extends Configuration> {
     /**
      * Writes the queued player data now, without a delay between writes and without a hand-off to the server thread.
      * Each instance is serialized on the calling thread, and the storage writes it on its own threads. Use it when the
-     * server thread waits for the result, for example while a Tine is torn down. Data whose write fails is queued
+     * server thread waits for the result, for example while an addon is torn down. Data whose write fails is queued
      * again.
      *
      * @return a future that completes after every write ends, with {@code true} if every write was successful

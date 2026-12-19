@@ -376,7 +376,7 @@ public class AtlantisCommand {
      * Sends the known permission nodes with their defaults and owners.
      *
      * @param source the source to send the nodes to
-     * @param owner the mod or Tine whose nodes to send, or {@code null} for all nodes
+     * @param owner the mod or addon whose nodes to send, or {@code null} for all nodes
      * @return the number of nodes sent
      */
     private static int listPermissions(CommandSourceStack source, @Nullable String owner) {

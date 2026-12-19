@@ -124,7 +124,7 @@ public final class EditorGameTest {
 
     /**
      * Checks that a slot page with the bar stores a click on the navigation bar of the menu as a bar slot, that a
-     * choice of the Tine sets its value, and that "Go Back" is in the middle of the action row.
+     * choice of the addon sets its value, and that "Go Back" is in the middle of the action row.
      *
      * @param helper the GameTest helper
      */
@@ -266,7 +266,7 @@ public final class EditorGameTest {
     }
 
     /**
-     * Checks that a button of the Tine in a settings page keeps the page of the settings, so that "Go Back" from the
+     * Checks that a button of the addon in a settings page keeps the page of the settings, so that "Go Back" from the
      * page that it opens returns to that page.
      *
      * @param helper the GameTest helper
@@ -322,13 +322,13 @@ public final class EditorGameTest {
     }
 
     /**
-     * Checks that confirmed buttons show the texts that a Tine gives: the lore line and the armed name of a confirmed
+     * Checks that confirmed buttons show the texts that an addon gives: the lore line and the armed name of a confirmed
      * button, and the lore line of a shift confirmed button, which runs only on a shift click.
      *
      * @param helper the GameTest helper
      */
     @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
-    public static void confirmedButtonsShowTheTextsOfTheTine(GameTestHelper helper) {
+    public static void confirmedButtonsShowTheTextsOfTheAddon(GameTestHelper helper) {
         var player = GameTestPlayers.mock(helper);
         var runs = new AtomicInteger();
         var shiftRuns = new AtomicInteger();
@@ -390,13 +390,13 @@ public final class EditorGameTest {
     }
 
     /**
-     * Checks that a shift click on an entry of a list page runs the removal of the Tine, and that a control of the
-     * Tine in the last row runs its click.
+     * Checks that a shift click on an entry of a list page runs the removal of the addon, and that a control of the
+     * addon in the last row runs its click.
      *
      * @param helper the GameTest helper
      */
     @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
-    public static void aListPageRunsTheRemovalAndControlsOfTheTine(GameTestHelper helper) {
+    public static void aListPageRunsTheRemovalAndControlsOfTheAddon(GameTestHelper helper) {
         var player = GameTestPlayers.mock(helper);
         var values = new Values();
         Binding<List<String>> names = Binding.field(values, "names", () -> {});
@@ -422,7 +422,7 @@ public final class EditorGameTest {
                 .thenWaitUntil(() -> EditorGameTest.unlocked(player))
                 .thenExecute(() -> helper.assertValueEqual(EditorGameTest.name(player, 46), "Clear", "control"))
                 .thenExecute(() -> EditorGameTest.click(player, 0, 0, ClickType.QUICK_MOVE))
-                .thenWaitUntil(() -> helper.assertValueEqual(removed, List.of("a"), "removed by the Tine"))
+                .thenWaitUntil(() -> helper.assertValueEqual(removed, List.of("a"), "removed by the addon"))
                 .thenWaitUntil(() -> helper.assertValueEqual(EditorGameTest.name(player, 0), "b", "first entry after the removal"))
                 .thenWaitUntil(() -> EditorGameTest.unlocked(player))
                 .thenExecute(() -> EditorGameTest.click(player, 46))
@@ -803,7 +803,7 @@ public final class EditorGameTest {
         }
 
         /**
-         * Adds a button of the Tine after the number, which opens a number page with the settings as its parent.
+         * Adds a button of the addon after the number, which opens a number page with the settings as its parent.
          *
          * @return this page
          */

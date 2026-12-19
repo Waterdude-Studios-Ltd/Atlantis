@@ -1,4 +1,4 @@
-import de.waterdu.atlantis.tine.gradle.lang.registerLangClass
+import de.waterdu.atlantis.addon.gradle.lang.registerLangClass
 
 repositories {
     maven("https://libraries.minecraft.net")
@@ -109,6 +109,7 @@ dependencies {
         compileOnly("io.github.classgraph:classgraph:4.8.197")
         compileOnly("org.apache.maven:maven-artifact:3.8.5")
         compileOnly("org.ow2.asm:asm-tree:9.6")
+        compileOnly("org.ow2.asm:asm-analysis:9.6")
 
         compileOnly("org.spigotmc:spigot-api:${commonMod.mc}-R0.1-SNAPSHOT")
 
@@ -131,6 +132,7 @@ dependencies {
         testImplementation("org.spigotmc:spigot-api:${commonMod.mc}-R0.1-SNAPSHOT") { isTransitive = false }
         testImplementation("org.spongepowered:mixin:0.8.5")
         testImplementation("org.ow2.asm:asm-tree:9.6")
+        testImplementation("org.ow2.asm:asm-analysis:9.6")
         testImplementation("io.github.llamalad7:mixinextras-common:0.4.1")
         testImplementation("com.google.testing.compile:compile-testing:0.21.0")
         testImplementation(platform("org.testcontainers:testcontainers-bom:1.20.4"))
@@ -212,7 +214,7 @@ tasks.named<Test>("test") {
 }
 
 tasks.register<Test>("agentTest") {
-    description = "Runs tests tagged 'agent' with the Atlantis agent loaded, to compare TineDiff with real class redefinition."
+    description = "Runs tests tagged 'agent' with the Atlantis agent loaded, to compare AddonDiff with real class redefinition."
     group = "verification"
     val test = tasks.named<Test>("test").get()
     testClassesDirs = test.testClassesDirs
@@ -266,54 +268,54 @@ val gametest: SourceSet = sourceSets.create("gametest") {
     runtimeClasspath += main.runtimeClasspath + main.output
 }
 
-val tineFixtureSources = rootProject.file("common/src/gametest/fixtures")
-val tineFixtureResources = layout.buildDirectory.dir("generated/tineFixtures")
+val addonFixtureSources = rootProject.file("common/src/gametest/fixtures")
+val addonFixtureResources = layout.buildDirectory.dir("generated/addonFixtures")
 
-fun compileTineFixture(variant: String, javaVariant: String = variant) = tasks.register<JavaCompile>("compileTineFixture${variant.replaceFirstChar { it.uppercase() }}") {
-    description = "Compiles the $variant variant of the Trident GameTest fixture Tine"
-    source(tineFixtureSources.resolve("$javaVariant/java"))
+fun compileAddonFixture(variant: String, javaVariant: String = variant) = tasks.register<JavaCompile>("compileAddonFixture${variant.replaceFirstChar { it.uppercase() }}") {
+    description = "Compiles the $variant variant of the Trident GameTest fixture addon"
+    source(addonFixtureSources.resolve("$javaVariant/java"))
     classpath = sourceSets.main.get().compileClasspath + sourceSets.main.get().output
-    destinationDirectory = layout.buildDirectory.dir("tineFixtures/classes/$variant")
+    destinationDirectory = layout.buildDirectory.dir("addonFixtures/classes/$variant")
     options.release = 21
     options.annotationProcessorPath = files()
     options.compilerArgs.add("-proc:none")
 }
 
-val tineFixtureJars = listOf("v1", "v2", "schema", "lang").map { variant ->
+val addonFixtureJars = listOf("v1", "v2", "schema", "lang").map { variant ->
     val taskSuffix = variant.replaceFirstChar { it.uppercase() }
-    val compileFixture = compileTineFixture(variant, if (variant == "lang") "v1" else variant)
-    tasks.register<Jar>("tineFixtureJar$taskSuffix") {
-        description = "Packs the $variant variant of the Trident GameTest fixture Tine"
+    val compileFixture = compileAddonFixture(variant, if (variant == "lang") "v1" else variant)
+    tasks.register<Jar>("addonFixtureJar$taskSuffix") {
+        description = "Packs the $variant variant of the Trident GameTest fixture addon"
         from(compileFixture.flatMap { it.destinationDirectory })
-        from(tineFixtureSources.resolve("$variant/resources"))
+        from(addonFixtureSources.resolve("$variant/resources"))
         archiveFileName = "trident-fixture-$variant.jar"
-        destinationDirectory = tineFixtureResources.map { it.dir("trident-fixtures") }
+        destinationDirectory = addonFixtureResources.map { it.dir("trident-fixtures") }
         isPreserveFileTimestamps = false
         isReproducibleFileOrder = true
     }
 }
 
-val compileTineFixtureEarly = compileTineFixture("early")
-val compileTineFixtureRefused = compileTineFixture("refused")
+val compileAddonFixtureEarly = compileAddonFixture("early")
+val compileAddonFixtureRefused = compileAddonFixture("refused")
 
-val tineFixtureJarRefused = tasks.register<Jar>("tineFixtureJarRefused") {
-    description = "Packs the Trident GameTest fixture Tine that Trident refuses"
-    from(compileTineFixtureRefused.flatMap { it.destinationDirectory })
-    from(tineFixtureSources.resolve("refused/resources"))
+val addonFixtureJarRefused = tasks.register<Jar>("addonFixtureJarRefused") {
+    description = "Packs the Trident GameTest fixture addon that Trident refuses"
+    from(compileAddonFixtureRefused.flatMap { it.destinationDirectory })
+    from(addonFixtureSources.resolve("refused/resources"))
     archiveFileName = "trident-fixture-refused.jar"
-    destinationDirectory = layout.buildDirectory.dir("tineFixtures/jars")
+    destinationDirectory = layout.buildDirectory.dir("addonFixtures/jars")
     isPreserveFileTimestamps = false
     isReproducibleFileOrder = true
 }
 
-val tineEarlyFixture: Configuration = configurations.create("tineEarlyFixture") {
-    description = "The class and resource folders of the early fixture Tine, which the GameTest runs load as the dev Tine"
+val addonEarlyFixture: Configuration = configurations.create("addonEarlyFixture") {
+    description = "The class and resource folders of the early fixture addon, which the GameTest runs load as the dev addon"
     isCanBeResolved = false
     isCanBeConsumed = true
 }
 
-val tineRefusedFixture: Configuration = configurations.create("tineRefusedFixture") {
-    description = "The jar of the refused fixture Tine, which the GameTest runs put in config/atlantis/trident"
+val addonRefusedFixture: Configuration = configurations.create("addonRefusedFixture") {
+    description = "The jar of the refused fixture addon, which the GameTest runs put in config/atlantis/trident"
     isCanBeResolved = false
     isCanBeConsumed = true
 }
@@ -353,9 +355,9 @@ artifacts {
         gametest.resources.sourceDirectories.files.forEach {
             add(commonGametestResources.name, it)
         }
-        add(commonGametestResources.name, tineFixtureResources) { builtBy(tineFixtureJars) }
-        add(tineEarlyFixture.name, compileTineFixtureEarly.flatMap { it.destinationDirectory }) { builtBy(compileTineFixtureEarly) }
-        add(tineEarlyFixture.name, tineFixtureSources.resolve("early/resources"))
-        add(tineRefusedFixture.name, tineFixtureJarRefused)
+        add(commonGametestResources.name, addonFixtureResources) { builtBy(addonFixtureJars) }
+        add(addonEarlyFixture.name, compileAddonFixtureEarly.flatMap { it.destinationDirectory }) { builtBy(compileAddonFixtureEarly) }
+        add(addonEarlyFixture.name, addonFixtureSources.resolve("early/resources"))
+        add(addonRefusedFixture.name, addonFixtureJarRefused)
     }
 }

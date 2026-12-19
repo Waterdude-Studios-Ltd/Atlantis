@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * The mixin config plugin of the early fixture Tine. It marks that Mixin, or the gate of Atlantis on NeoForge, gave it
+ * The mixin config plugin of the early fixture addon. It marks that Mixin, or the gate of Atlantis on NeoForge, gave it
  * the calls of its config.
  */
 public final class EarlyFixturePlugin implements IMixinConfigPlugin {

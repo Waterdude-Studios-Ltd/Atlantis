@@ -74,7 +74,7 @@ public final class TextPage extends EditorPage {
     }
 
     /**
-     * Sets the prompt that asks for the value in chat, for example with a message of the Tine, a hint about
+     * Sets the prompt that asks for the value in chat, for example with a message of the addon, a hint about
      * {@code /atlantis prompt append} for a long text, or {@link ChatPrompt.Builder#keepWhiteSpace()} for a text that
      * ends with a space. The validator of the page also applies, after the validator of the prompt.
      *

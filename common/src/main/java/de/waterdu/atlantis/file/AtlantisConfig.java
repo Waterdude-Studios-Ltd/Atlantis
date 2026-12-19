@@ -22,7 +22,7 @@ import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.meta.ConfigEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.meta.GatherTypeAdaptersEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
-import de.waterdu.atlantis.trident.TineOwnership;
+import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.ui.api.Layout;
 import de.waterdu.atlantis.ui.api.LayoutGroup;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapped;
@@ -196,32 +196,32 @@ public final class AtlantisConfig {
     }
 
     /**
-     * Gathers the type adapters of a new generation of the Tine from its {@link UEvent#GATHER_TYPE_ADAPTERS}
+     * Gathers the type adapters of a new generation of the addon from its {@link UEvent#GATHER_TYPE_ADAPTERS}
      * listeners, then rebuilds the {@link GsonBuilder} and the {@link Gson} of each instance. Configs that are already
      * registered keep their old {@link Gson}.
      *
-     * @param tineId the ID of the Tine
+     * @param addonId the ID of the addon
      */
-    public static synchronized void gatherTineTypeAdapters(String tineId) {
-        GatherTypeAdaptersEventPayload.retrieveFor(tineId, TYPE_ADAPTERS, TYPE_ADAPTER_OWNERS);
+    public static synchronized void gatherAddonTypeAdapters(String addonId) {
+        GatherTypeAdaptersEventPayload.retrieveFor(addonId, TYPE_ADAPTERS, TYPE_ADAPTER_OWNERS);
         AtlantisConfig.rebuildBuilders();
     }
 
     /**
-     * Removes the type adapters and the builder changes of the Tine, then rebuilds the {@link GsonBuilder} and the
-     * {@link Gson} of each instance, so that no {@link Gson} holds an adapter of the Tine. It removes the instance of
-     * the mod with the ID of the Tine if it has no configs. Configs that are still registered keep their old
+     * Removes the type adapters and the builder changes of the addon, then rebuilds the {@link GsonBuilder} and the
+     * {@link Gson} of each instance, so that no {@link Gson} holds an adapter of the addon. It removes the instance of
+     * the mod with the ID of the addon if it has no configs. Configs that are still registered keep their old
      * {@link Gson}.
      *
-     * @param tineId the ID of the Tine
+     * @param addonId the ID of the addon
      * @return the number of removed type adapters and builder changes
      */
-    public static synchronized int invalidateTine(String tineId) {
+    public static synchronized int invalidateAddon(String addonId) {
         var removed = 0;
         var iterator = TYPE_ADAPTERS.entrySet().iterator();
         while (iterator.hasNext()) {
             var entry = iterator.next();
-            if (AtlantisConfig.isAdapterOwnedBy(tineId, entry.getKey(), entry.getValue())) {
+            if (AtlantisConfig.isAdapterOwnedBy(addonId, entry.getKey(), entry.getValue())) {
                 iterator.remove();
                 TYPE_ADAPTER_OWNERS.remove(entry.getKey());
                 removed++;
@@ -230,13 +230,13 @@ public final class AtlantisConfig {
 
         for (var instance : INSTANCES.values()) {
             var before = instance.customizers.size();
-            instance.customizers.removeIf(customizer -> tineId.equals(customizer.owner()) || tineId.equals(TineOwnership.ownerOfObject(customizer.consumer())));
+            instance.customizers.removeIf(customizer -> addonId.equals(customizer.owner()) || addonId.equals(AddonOwnership.ownerOfObject(customizer.consumer())));
             removed += before - instance.customizers.size();
         }
 
-        var own = INSTANCES.get(tineId);
+        var own = INSTANCES.get(addonId);
         if (own != null && own.configs.isEmpty()) {
-            INSTANCES.remove(tineId);
+            INSTANCES.remove(addonId);
         }
 
         if (removed > 0) {
@@ -247,22 +247,22 @@ public final class AtlantisConfig {
     }
 
     /**
-     * Counts the type adapters and builder changes of the Tine.
+     * Counts the type adapters and builder changes of the addon.
      *
-     * @param tineId the ID of the Tine
-     * @return the number of type adapters and builder changes of the Tine
+     * @param addonId the ID of the addon
+     * @return the number of type adapters and builder changes of the addon
      */
-    public static synchronized int countTypeAdaptersOwnedBy(String tineId) {
+    public static synchronized int countTypeAdaptersOwnedBy(String addonId) {
         var count = 0;
         for (var entry : TYPE_ADAPTERS.entrySet()) {
-            if (AtlantisConfig.isAdapterOwnedBy(tineId, entry.getKey(), entry.getValue())) {
+            if (AtlantisConfig.isAdapterOwnedBy(addonId, entry.getKey(), entry.getValue())) {
                 count++;
             }
         }
 
         for (var instance : INSTANCES.values()) {
             for (var customizer : instance.customizers) {
-                if (tineId.equals(customizer.owner())) {
+                if (addonId.equals(customizer.owner())) {
                     count++;
                 }
             }
@@ -272,18 +272,18 @@ public final class AtlantisConfig {
     }
 
     /**
-     * Checks if the type adapter belongs to the Tine.
+     * Checks if the type adapter belongs to the addon.
      *
-     * @param tineId the ID of the Tine
+     * @param addonId the ID of the addon
      * @param type the type of the adapter
      * @param adapter the adapter
-     * @return {@code true} if the Tine added the adapter, or owns the adapter or its type
+     * @return {@code true} if the addon added the adapter, or owns the adapter or its type
      */
-    private static boolean isAdapterOwnedBy(String tineId, Type type, Object adapter) {
-        if (tineId.equals(TYPE_ADAPTER_OWNERS.get(type)) || tineId.equals(TineOwnership.ownerOfObject(adapter))) {
+    private static boolean isAdapterOwnedBy(String addonId, Type type, Object adapter) {
+        if (addonId.equals(TYPE_ADAPTER_OWNERS.get(type)) || addonId.equals(AddonOwnership.ownerOfObject(adapter))) {
             return true;
         }
-        return type instanceof Class<?> clazz && tineId.equals(TineOwnership.ownerOf(clazz));
+        return type instanceof Class<?> clazz && addonId.equals(AddonOwnership.ownerOf(clazz));
     }
 
     /**
@@ -352,7 +352,7 @@ public final class AtlantisConfig {
      * register.
      */
     public void registerTypeAdapters(Consumer<GsonBuilder> consumer) {
-        this.customizers.add(new Customizer(TineOwnership.callerTine(), consumer));
+        this.customizers.add(new Customizer(AddonOwnership.callerAddon(), consumer));
         this.gsonBuilder(consumer);
     }
 
@@ -1149,7 +1149,7 @@ public final class AtlantisConfig {
     /**
      * Holds a change to the {@link GsonBuilder} of an instance, so that it can be applied again to a new builder.
      *
-     * @param owner the ID of the Tine that made the change, or {@code null} if no Tine made it
+     * @param owner the ID of the addon that made the change, or {@code null} if no addon made it
      * @param consumer the change
      */
     private record Customizer(@Nullable String owner, Consumer<GsonBuilder> consumer) {}

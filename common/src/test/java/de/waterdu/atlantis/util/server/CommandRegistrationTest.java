@@ -11,8 +11,8 @@ import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.LogCapture;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import de.waterdu.atlantis.test.TestModLoader;
-import de.waterdu.atlantis.trident.TineContext;
-import de.waterdu.atlantis.trident.TineOwnership;
+import de.waterdu.atlantis.trident.AddonContext;
+import de.waterdu.atlantis.trident.AddonOwnership;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.server.MinecraftServer;
@@ -118,8 +118,8 @@ class CommandRegistrationTest {
         var dispatcher = new CommandDispatcher<CommandSourceStack>();
         var server = CommandRegistrationTest.server(dispatcher);
         loader.server(server);
-        var command = new TineStyleCommand(CommandRegistrationTest.freshName());
-        TineOwnership.runAs("tine_rebuild", () -> CommandRegistration.register(() -> List.of(command.name), command::register));
+        var command = new AddonStyleCommand(CommandRegistrationTest.freshName());
+        AddonOwnership.runAs("addon_rebuild", () -> CommandRegistration.register(() -> List.of(command.name), command::register));
         Mods.modLoader().event(UEvent.SERVER_STARTED).emit(new ServerLifecycleEventPayload.Started(server));
         var first = dispatcher.getRoot().getChild(command.name);
         dispatcher.register(LiteralArgumentBuilder.<CommandSourceStack>literal(CommandRegistrationTest.freshName()).executes(context -> 0));
@@ -137,7 +137,7 @@ class CommandRegistrationTest {
     }
 
     /**
-     * Checks that the teardown of a Tine removes the nodes of its command also after other commands were added.
+     * Checks that the teardown of an addon removes the nodes of its command also after other commands were added.
      *
      * @param loader the test mod loader that gets the mock server
      */
@@ -145,11 +145,11 @@ class CommandRegistrationTest {
     void aTeardownAfterOtherCommandsRemovesTheNodes(TestModLoader loader) {
         var dispatcher = new CommandDispatcher<CommandSourceStack>();
         loader.server(CommandRegistrationTest.server(dispatcher));
-        var command = new TineStyleCommand(CommandRegistrationTest.freshName());
-        TineOwnership.runAs("tine_teardown", () -> CommandRegistry.register(command::register));
+        var command = new AddonStyleCommand(CommandRegistrationTest.freshName());
+        AddonOwnership.runAs("addon_teardown", () -> CommandRegistry.register(command::register));
         dispatcher.register(LiteralArgumentBuilder.<CommandSourceStack>literal(CommandRegistrationTest.freshName()).executes(context -> 0));
 
-        TineContext.of("tine_teardown").teardown();
+        AddonContext.of("addon_teardown").teardown();
 
         assertThat(dispatcher.getRoot().getChild(command.name)).isNull();
     }
@@ -186,10 +186,10 @@ class CommandRegistrationTest {
     }
 
     /**
-     * A command that registers as a {@code TineCommand} does: it takes only the free names, and runs the generation of
-     * its build.
+     * A command that registers as an {@code AddonCommand} does: it takes only the free names, and runs the generation
+     * of its build.
      */
-    private static final class TineStyleCommand {
+    private static final class AddonStyleCommand {
 
         private final String name;
         private final AtomicInteger generation = new AtomicInteger(1);
@@ -200,7 +200,7 @@ class CommandRegistrationTest {
          *
          * @param name the name of the command
          */
-        private TineStyleCommand(String name) {
+        private AddonStyleCommand(String name) {
             this.name = name;
         }
 
@@ -210,7 +210,7 @@ class CommandRegistrationTest {
          * @param dispatcher the dispatcher
          */
         private void register(CommandDispatcher<CommandSourceStack> dispatcher) {
-            var free = CommandRegistration.free(dispatcher, List.of(this.name), "tine");
+            var free = CommandRegistration.free(dispatcher, List.of(this.name), "addon");
             if (!free.contains(this.name)) {
                 this.taken.add(this.name);
             }

@@ -243,10 +243,10 @@ public final class EditorButtons {
     }
 
     /**
-     * Adds page buttons of the Tine at their places on the navigation bar: a previous page button on each page but the
+     * Adds page buttons of the addon at their places on the navigation bar: a previous page button on each page but the
      * first, and a next page button on each page but the last. Use it when the buttons have the names and items of the
-     * Tine, from its lang file. The buttons of {@link #pageButtons(ButtonCollector, int, Navigation)} have the names of
-     * the lang file of Atlantis.
+     * addon, from its lang file. The buttons of {@link #pageButtons(ButtonCollector, int, Navigation)} have the names
+     * of the lang file of Atlantis.
      *
      * <pre>{@code
      * EditorButtons.pageButtons(buttons, pages, navigation,

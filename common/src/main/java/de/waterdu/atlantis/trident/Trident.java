@@ -4,6 +4,8 @@ import com.google.common.annotations.VisibleForTesting;
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.file.FileExtensions;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
+import de.waterdu.atlantis.network.AddonMessage;
+import de.waterdu.atlantis.network.AddonRequest;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapped;
 import de.waterdu.atlantis.lang.LangFile;
 import de.waterdu.atlantis.lang.LangRegistry;
@@ -14,6 +16,7 @@ import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.java.version.Version;
 import de.waterdu.atlantis.util.java.version.VersionRange;
 import io.github.classgraph.ClassGraph;
+import io.github.classgraph.ClassInfo;
 import org.jspecify.annotations.Nullable;
 
 import java.io.File;
@@ -54,30 +57,28 @@ import java.util.zip.ZipFile;
  * Atlantis has NeoForge and Fabric proxies. Thus, mods that depend on Atlantis do not strictly need to know about
  * either launcher.
  * For this reason, Atlantis manages the loading of these mods itself.
- * This loading system is called "Trident", and an individual mod is called a "Tine".
- * Put these files in "./config/atlantis/trident" or in the mods folder of the loader. A Tine file is a JAR, named
- * {@code *.tine} or {@code *.jar} (see {@link #isTineFileName(String)}). The loaders only look at {@code *.jar} files
- * in their mods folder, so a {@code *.tine} file there is silent on every loader. Each file describes itself with a
- * {@value TineMetadata#FILE_NAME}. In the mods folder, a {@code *.jar} file is a Tine only if it is not also a mod of
- * the loader (see {@link #isTineFile(Path, boolean)}). For the same ID, the Trident folder wins over the mods folder,
- * and in one folder a {@code *.tine} file wins over a {@code *.jar} file (see {@link #rank(List, Path)}).
- * The system property {@value #MODS_PROPERTY} set to {@code false} turns the search in the mods folder off.
- * Trident loads them before anything else. Thus, they can still register lifecycle listeners through loader proxies
- * and set up everything they need. Their {@link Bootstrapped} and config classes are discovered together with the
- * classes of Atlantis.
- * Where the mod loader allows it (Fabric), Trident loads them onto the classloader of Atlantis. Otherwise (NeoForge),
- * Trident loads them onto a shared child classloader. Atlantis and other mods can still resolve classes from that
- * classloader. Tines can access one another.
- * When the jar of a Tine is on the classpath, Trident registers the mixin configs that its
- * {@value TineMetadata#FILE_NAME} lists.
- * Fabric discovers Tines at preLaunch, so their mixins can target nearly any class. NeoForge can only discover them
- * during mod construction, after much of the game has loaded.
- * During development, Trident can load one more Tine from the paths in the {@value #DEV_PROPERTY} system property.
- * The paths are joined by {@link File#pathSeparator}. The Tine Gradle plugin sets this property on its runs.
- * Trident never reads a Tine file after its scan. It copies each file to {@value #LIVE}/&lt;session&gt;/&lt;id&gt;/ as a
+ * This loading system is called "Trident", and an individual mod is called a "addon".
+ * Put these files in "./config/atlantis/trident" or in the mods folder of the loader. An addon file is a JAR, named
+ * {@code *.addon} or {@code *.jar} (see {@link #isAddonFileName(String)}). The loaders only look at {@code *.jar} files
+ * in their mods folder, so a {@code *.addon} file there is silent on every loader. Each file describes itself with a
+ * {@value AddonMetadata#FILE_NAME}. In the mods folder, a {@code *.jar} file is an addon only if it is not also a mod
+ * of the loader (see {@link #isAddonFile(Path, boolean)}). For the same ID, the Trident folder wins over the mods
+ * folder, and in one folder a {@code *.addon} file wins over a {@code *.jar} file (see {@link #rank(List, Path)}). The
+ * system property {@value #MODS_PROPERTY} set to {@code false} turns the search in the mods folder off. Trident loads
+ * them before anything else. Thus, they can still register lifecycle listeners through loader proxies and set up
+ * everything they need. Their {@link Bootstrapped} and config classes are discovered together with the classes of
+ * Atlantis. Where the mod loader allows it (Fabric), Trident loads them onto the classloader of Atlantis. Otherwise
+ * (NeoForge), Trident loads them onto a shared child classloader. Atlantis and other mods can still resolve classes
+ * from that classloader. Addons can access one another. When the jar of an addon is on the classpath, Trident registers
+ * the mixin configs that its {@value AddonMetadata#FILE_NAME} lists. Fabric discovers addons at preLaunch, so their
+ * mixins can target nearly any class. NeoForge can only discover them during mod construction, after much of the game
+ * has loaded. During development, Trident can load one more addon from the paths in the {@value #DEV_PROPERTY} system
+ * property. The paths are joined by {@link File#pathSeparator}. The addon Gradle plugin sets this property on its runs.
+ * Trident never reads an addon file after its scan. It copies each file to {@value #LIVE}/&lt;session&gt;/&lt;id&gt;/
+ * as a
  * {@code *.jar} and loads the classes from that copy, so the file in its folder can be replaced while the server runs.
  * The scan, the remapper and the class loaders only read copies named {@code *.jar}, whatever the extension of the
- * file. The set of loaded Tines can change at runtime through {@link #add}, {@link #replace} and {@link #remove}.
+ * file. The set of loaded addons can change at runtime through {@link #add}, {@link #replace} and {@link #remove}.
  */
 @Bootstrapped(Bootstrapped.Priority.VERY_HIGH)
 public final class Trident {
@@ -98,7 +99,7 @@ public final class Trident {
     private static final int SHADOW_HASH_LENGTH = 16;
     private static final Object LOCK = new Object();
 
-    private static volatile Map<String, TineContainer> tines = Map.of();
+    private static volatile Map<String, AddonContainer> addons = Map.of();
     private static volatile ClassLoader classLoader = Trident.class.getClassLoader();
     private static volatile @Nullable Discovery discovery;
     private static volatile @Nullable TridentHost host;
@@ -109,49 +110,49 @@ public final class Trident {
     }
 
     /**
-     * Clears the loaded Tines, the class loader, the discovery result and the mixin configs kept for later, so that
+     * Clears the loaded addons, the class loader, the discovery result and the mixin configs kept for later, so that
      * discovery can run again.
      */
     @VisibleForTesting
     public static void resetForTesting() {
         synchronized (LOCK) {
-            tines.keySet().forEach(TineOwnership::unregister);
-            tines = Map.of();
+            addons.keySet().forEach(AddonOwnership::unregister);
+            addons = Map.of();
             classLoader = Trident.class.getClassLoader();
             discovery = null;
             host = null;
             annotations = List.of();
         }
 
-        TineMixins.clearDeferred();
+        AddonMixins.clearDeferred();
     }
 
     /**
-     * Checks if a Tine with the ID is loaded.
+     * Checks if an addon with the ID is loaded.
      *
-     * @param id the ID of the Tine
-     * @return {@code true} if the Tine is loaded
+     * @param id the ID of the addon
+     * @return {@code true} if the addon is loaded
      */
     public static boolean isLoaded(String id) {
-        return tines.containsKey(id);
+        return addons.containsKey(id);
     }
 
     /**
-     * @return the loaded Tines in load order. This is empty before {@link #discover(TridentHost, Collection)}.
+     * @return the loaded addons in load order. This is empty before {@link #discover(TridentHost, Collection)}.
      */
-    public static Collection<TineContainer> tines() {
-        return tines.values();
+    public static Collection<AddonContainer> addons() {
+        return addons.values();
     }
 
     /**
-     * @return the mod info of the loaded Tines in load order
+     * @return the mod info of the loaded addons in load order
      */
     public static List<ModInfo> mods() {
-        return tines.values().stream().map(TineContainer::toModInfo).toList();
+        return addons.values().stream().map(AddonContainer::toModInfo).toList();
     }
 
     /**
-     * The class loader that loads Tine classes. Before discovery, or if no Tines load, this is the class loader of
+     * The class loader that loads addon classes. Before discovery, or if no addons load, this is the class loader of
      * Atlantis.
      */
     public static ClassLoader classLoader() {
@@ -159,13 +160,13 @@ public final class Trident {
     }
 
     /**
-     * Finds the loaded Tine with the ID.
+     * Finds the loaded addon with the ID.
      *
-     * @param id the ID of the Tine
-     * @return the container of the current generation of the Tine, or {@code null} if it is not loaded
+     * @param id the ID of the addon
+     * @return the container of the current generation of the addon, or {@code null} if it is not loaded
      */
-    public static @Nullable TineContainer container(String id) {
-        return tines.get(id);
+    public static @Nullable AddonContainer container(String id) {
+        return addons.get(id);
     }
 
     /**
@@ -176,21 +177,21 @@ public final class Trident {
     }
 
     /**
-     * Gets the context of a Tine, which records its registrations so that they can be undone on teardown.
+     * Gets the context of an addon, which records its registrations so that they can be undone on teardown.
      *
-     * @param id the ID of the Tine
-     * @return the context of the Tine. It is created if it does not exist.
+     * @param id the ID of the addon
+     * @return the context of the addon. It is created if it does not exist.
      */
-    public static TineContext context(String id) {
-        return TineContext.of(id);
+    public static AddonContext context(String id) {
+        return AddonContext.of(id);
     }
 
     /**
-     * Finds the directory that holds the shadow copies and the extracted classes of a Tine. Each server process has its
-     * own session folder, so that servers that share a config folder do not change each other's files.
+     * Finds the directory that holds the shadow copies and the extracted classes of an addon. Each server process has
+     * its own session folder, so that servers that share a config folder do not change each other's files.
      *
      * @param configDir the config directory of the mod loader
-     * @param id the ID of the Tine
+     * @param id the ID of the addon
      * @return the directory {@value #LIVE}/&lt;session&gt;/&lt;id&gt; in the config directory
      */
     public static Path liveDirectory(Path configDir, String id) {
@@ -226,7 +227,7 @@ public final class Trident {
                 }
             }
         } catch (IOException | RuntimeException e) {
-            TridentLogger.warn("Failed to prepare the live Tine folder {}: {}", live, e.toString());
+            TridentLogger.warn("Failed to prepare the live addon folder {}: {}", live, e.toString());
         }
     }
 
@@ -255,13 +256,13 @@ public final class Trident {
     }
 
     /**
-     * Finds, validates and orders the Tines, adds them to the class path and registers their mixin configs. Only the
+     * Finds, validates and orders the addons, adds them to the class path and registers their mixin configs. Only the
      * first call does this. Later calls return the first result and ignore their arguments. If the first call ran
      * while Mixin selected configs, as on NeoForge, a later call adds the mixin configs that Mixin could not take then.
      *
      * @param host the host that gives the config directory, the loaded mods and the class path
-     * @param annotations the annotations to look for on the Tine classes
-     * @return the class loader and the names of the Tine classes that have each annotation
+     * @param annotations the annotations to look for on the addon classes
+     * @return the class loader and the names of the addon classes that have each annotation
      */
     public static synchronized Discovery discover(TridentHost host, Collection<Class<? extends Annotation>> annotations) {
         if (discovery == null) {
@@ -270,81 +271,80 @@ public final class Trident {
             discovery = Trident.find(host, annotations);
         }
 
-        TineMixins.registerDeferred();
+        AddonMixins.registerDeferred();
         return discovery;
     }
 
     /**
-     * Logs an error that names each Tine mixin config that the discovery kept for later and that was never given to
+     * Logs an error that names each addon mixin config that the discovery kept for later and that was never given to
      * Mixin. The bootstrap calls this after its discovery.
      */
     public static void reportDeferredMixinConfigs() {
-        TineMixins.reportDeferred();
+        AddonMixins.reportDeferred();
     }
 
     /**
-     * Records that the first discovery failed, so that Tines are off for this launch. Later calls of
-     * {@link #discover(TridentHost, Collection)} return no Tines and do not discover again. It drops the Tines that the
-     * failed discovery recorded and the mixin configs that it kept for later, and logs one error.
+     * Records that the first discovery failed, so that addons are off for this launch. Later calls of
+     * {@link #discover(TridentHost, Collection)} return no addons and do not discover again. It drops the addons that
+     * the failed discovery recorded and the mixin configs that it kept for later, and logs one error.
      *
      * @param host the host of the failed discovery
-     * @param annotations the annotations to look for on the Tine classes
+     * @param annotations the annotations to look for on the addon classes
      * @param error the error of the discovery
      */
     public static synchronized void discoveryFailed(TridentHost host, Collection<Class<? extends Annotation>> annotations, Throwable error) {
         synchronized (LOCK) {
-            tines.keySet().forEach(TineOwnership::unregister);
-            tines = Map.of();
+            addons.keySet().forEach(AddonOwnership::unregister);
+            addons = Map.of();
         }
 
         Trident.host = host;
         Trident.annotations = List.copyOf(annotations);
         discovery = new Discovery(classLoader, Map.of());
-        TineMixins.clearDeferred();
-        TridentLogger.error("Tines are off for this launch, because the early Tine discovery failed", error);
+        AddonMixins.clearDeferred();
+        TridentLogger.error("Addons are off for this launch, because the early addon discovery failed", error);
     }
 
     /**
-     * Reads and scans one Tine jar or dev Tine directory, but does not load it. A jar is copied to the live directory
-     * of its Tine and prepared with {@link TridentHost#prepare} first. If a Tine with the same ID is loaded, the result
-     * is its next generation, and it keeps the current generation as its previous one.
+     * Reads and scans one addon jar or dev addon directory, but does not load it. A jar is copied to the live directory
+     * of its addon and prepared with {@link TridentHost#prepare} first. If an addon with the same ID is loaded, the
+     * result is its next generation, and it keeps the current generation as its previous one.
      *
-     * @param paths the jar, or the directories of a dev Tine
-     * @return the container of the Tine, or {@code null} if the paths are not a valid Tine. The cause is logged.
-     * @throws IllegalStateException if Trident has not discovered Tines yet
+     * @param paths the jar, or the directories of a dev addon
+     * @return the container of the addon, or {@code null} if the paths are not a valid addon. The cause is logged.
+     * @throws IllegalStateException if Trident has not discovered addons yet
      */
-    public static @Nullable TineContainer scanTine(List<Path> paths) {
+    public static @Nullable AddonContainer scanAddon(List<Path> paths) {
         var host = Trident.requireHost();
         var container = Trident.scan(host, paths, annotations);
         if (container == null) {
             return null;
         }
 
-        var current = tines.get(container.id());
+        var current = addons.get(container.id());
         if (current == null) {
             return container;
         }
 
-        var source = container.source().withGeneration(current.generation() + 1, current.source());
-        return new TineContainer(container.metadata(), container.paths(), container.mainClass(), source, container.classNames(), container.classes());
+        return container.withSource(container.source().withGeneration(current.generation() + 1, current.source()));
     }
 
     /**
-     * Checks that a new generation of a loaded Tine can replace the current one: its ID is loaded, it supports this
-     * Atlantis version, its dependencies are met by the other loaded Tines and mods, it does not depend on its own
-     * dependents, and the loaded Tines that depend on it accept its new version.
+     * Checks that a new generation of a loaded addon can replace the current one: its ID is loaded, it supports this
+     * Atlantis version, its dependencies are met by the other loaded addons and mods, it does not depend on its own
+     * dependents, and the loaded addons that depend on it accept its new version.
      *
      * @param metadata the metadata of the new generation
      * @return the problems, or an empty list if the replacement is valid
-     * @throws IllegalStateException if Trident has not discovered Tines yet
+     * @throws IllegalStateException if Trident has not discovered addons yet
      */
-    public static List<String> validateReplacement(TineMetadata metadata) {
+    public static List<String> validateReplacement(AddonMetadata metadata) {
         var host = Trident.requireHost();
         var id = metadata.id();
         var problems = new ArrayList<String>();
-        var current = tines;
+        var current = addons;
         if (!current.containsKey(id)) {
-            problems.add("Tine " + id + " is not loaded");
+            problems.add("Addon " + id + " is not loaded");
             return problems;
         }
 
@@ -352,7 +352,7 @@ public final class Trident {
             problems.add("it requires Atlantis " + metadata.atlantis() + " but " + Atlantis.VERSION + " is installed");
         }
 
-        var others = new LinkedHashMap<String, TineMetadata>();
+        var others = new LinkedHashMap<String, AddonMetadata>();
         current.forEach((other, container) -> {
             if (!other.equals(id)) {
                 others.put(other, container.metadata());
@@ -374,7 +374,7 @@ public final class Trident {
         for (var dependent : dependents) {
             var range = current.get(dependent).metadata().depends().get(id);
             if (range != null && !VersionRange.parse(range).test(metadata.version())) {
-                problems.add("Tine " + dependent + " depends on " + id + " " + range + " but the new version is " + metadata.version());
+                problems.add("Addon " + dependent + " depends on " + id + " " + range + " but the new version is " + metadata.version());
             }
         }
 
@@ -382,20 +382,20 @@ public final class Trident {
     }
 
     /**
-     * Checks that a Tine that is not loaded can be added at runtime: no Tine or mod has its ID, it supports this
-     * Atlantis version, and its dependencies are met by the loaded Tines and mods.
+     * Checks that an addon that is not loaded can be added at runtime: no addon or mod has its ID, it supports this
+     * Atlantis version, and its dependencies are met by the loaded addons and mods.
      *
-     * @param metadata the metadata of the Tine
-     * @return the problems, or an empty list if the Tine can be added
-     * @throws IllegalStateException if Trident has not discovered Tines yet
+     * @param metadata the metadata of the addon
+     * @return the problems, or an empty list if the addon can be added
+     * @throws IllegalStateException if Trident has not discovered addons yet
      */
-    public static List<String> validateAddition(TineMetadata metadata) {
+    public static List<String> validateAddition(AddonMetadata metadata) {
         var host = Trident.requireHost();
         var id = metadata.id();
         var problems = new ArrayList<String>();
-        var current = tines;
+        var current = addons;
         if (current.containsKey(id)) {
-            problems.add("Tine " + id + " is already loaded");
+            problems.add("Addon " + id + " is already loaded");
             return problems;
         }
 
@@ -407,7 +407,7 @@ public final class Trident {
             problems.add("it requires Atlantis " + metadata.atlantis() + " but " + Atlantis.VERSION + " is installed");
         }
 
-        var others = new LinkedHashMap<String, TineMetadata>();
+        var others = new LinkedHashMap<String, AddonMetadata>();
         current.forEach((other, container) -> others.put(other, container.metadata()));
         var problem = Trident.findUnmetDependency(host, metadata, others, Trident.versions(host));
         if (problem != null) {
@@ -418,10 +418,10 @@ public final class Trident {
     }
 
     /**
-     * Finds the loaded Tines that depend on a Tine, directly or through other Tines.
+     * Finds the loaded addons that depend on an addon, directly or through other addons.
      *
-     * @param id the ID of the Tine
-     * @return the IDs of the dependents in load order, so each dependent comes after its dependencies. The Tine itself
+     * @param id the ID of the addon
+     * @return the IDs of the dependents in load order, so each dependent comes after its dependencies. The addon itself
      *     is left out.
      */
     public static List<String> dependentsOf(String id) {
@@ -429,7 +429,7 @@ public final class Trident {
         var reached = new HashSet<String>();
         reached.add(id);
 
-        for (var container : tines.values()) {
+        for (var container : addons.values()) {
             if (container.id().equals(id)) {
                 continue;
             }
@@ -447,80 +447,80 @@ public final class Trident {
     }
 
     /**
-     * Adds a Tine to the loaded Tines and registers its classes with {@link TineOwnership}. Its dependencies are
-     * loaded already, so it comes after them in load order. This does not change the class path or run the Tine.
+     * Adds an addon to the loaded addons and registers its classes with {@link AddonOwnership}. Its dependencies are
+     * loaded already, so it comes after them in load order. This does not change the class path or run the addon.
      *
-     * @param container the Tine to add
-     * @throws IllegalStateException if a Tine with the same ID is loaded
+     * @param container the addon to add
+     * @throws IllegalStateException if an addon with the same ID is loaded
      */
-    public static void add(TineContainer container) {
+    public static void add(AddonContainer container) {
         synchronized (LOCK) {
-            if (tines.containsKey(container.id())) {
-                throw new IllegalStateException("Tine " + container.id() + " is already loaded");
+            if (addons.containsKey(container.id())) {
+                throw new IllegalStateException("Addon " + container.id() + " is already loaded");
             }
 
-            var updated = new ArrayList<>(tines.values());
+            var updated = new ArrayList<>(addons.values());
             updated.add(container);
-            tines = Trident.order(updated);
-            TineOwnership.register(container.id(), container.classNames());
+            addons = Trident.order(updated);
+            AddonOwnership.register(container.id(), container.classNames());
         }
     }
 
     /**
-     * Replaces the current generation of a loaded Tine and registers the classes of the new generation with
-     * {@link TineOwnership}. The Tine keeps its place in load order, unless a new dependency makes it move after that
-     * dependency. This does not change the class source or run the Tine.
+     * Replaces the current generation of a loaded addon and registers the classes of the new generation with
+     * {@link AddonOwnership}. The addon keeps its place in load order, unless a new dependency makes it move after that
+     * dependency. This does not change the class source or run the addon.
      *
-     * @param container the new generation of the Tine
-     * @throws IllegalStateException if no Tine with the same ID is loaded
+     * @param container the new generation of the addon
+     * @throws IllegalStateException if no addon with the same ID is loaded
      */
-    public static void replace(TineContainer container) {
+    public static void replace(AddonContainer container) {
         synchronized (LOCK) {
-            if (!tines.containsKey(container.id())) {
-                throw new IllegalStateException("Tine " + container.id() + " is not loaded");
+            if (!addons.containsKey(container.id())) {
+                throw new IllegalStateException("Addon " + container.id() + " is not loaded");
             }
 
-            var updated = new ArrayList<TineContainer>();
-            for (var current : tines.values()) {
+            var updated = new ArrayList<AddonContainer>();
+            for (var current : addons.values()) {
                 updated.add(current.id().equals(container.id()) ? container : current);
             }
 
-            tines = Trident.order(updated);
-            TineOwnership.register(container.id(), container.classNames());
+            addons = Trident.order(updated);
+            AddonOwnership.register(container.id(), container.classNames());
         }
     }
 
     /**
-     * Removes a Tine from the loaded Tines and removes its classes from {@link TineOwnership}. Its classes stay
-     * defined. This does not tear the Tine down.
+     * Removes an addon from the loaded addons and removes its classes from {@link AddonOwnership}. Its classes stay
+     * defined. This does not tear the addon down.
      *
-     * @param id the ID of the Tine
-     * @return the removed container, or {@code null} if the Tine was not loaded
+     * @param id the ID of the addon
+     * @return the removed container, or {@code null} if the addon was not loaded
      */
-    public static @Nullable TineContainer remove(String id) {
+    public static @Nullable AddonContainer remove(String id) {
         synchronized (LOCK) {
-            var current = tines.get(id);
+            var current = addons.get(id);
             if (current == null) {
                 return null;
             }
 
-            var updated = new LinkedHashMap<>(tines);
+            var updated = new LinkedHashMap<>(addons);
             updated.remove(id);
-            tines = Collections.unmodifiableMap(updated);
-            TineOwnership.unregister(id);
+            addons = Collections.unmodifiableMap(updated);
+            AddonOwnership.unregister(id);
             return current;
         }
     }
 
     /**
-     * Makes the classes of a Tine that was not loaded at discovery loadable. It adds the paths of its source to the
+     * Makes the classes of an addon that was not loaded at discovery loadable. It adds the paths of its source to the
      * class path with {@link TridentHost#addToClassPath}, then calls {@link TridentHost#updateClassSource}.
      *
-     * @param container the Tine
-     * @return the class loader that loads the Tine classes
-     * @throws IllegalStateException if Trident has not discovered Tines yet
+     * @param container the addon
+     * @return the class loader that loads the addon classes
+     * @throws IllegalStateException if Trident has not discovered addons yet
      */
-    public static ClassLoader addToClassPath(TineContainer container) {
+    public static ClassLoader addToClassPath(AddonContainer container) {
         var host = Trident.requireHost();
         synchronized (LOCK) {
             classLoader = host.addToClassPath(container.source().paths());
@@ -530,29 +530,29 @@ public final class Trident {
     }
 
     /**
-     * Reads the Tine jars and the dev Tine, orders them, adds them to the class path and registers their mixin
-     * configs. If no Tine loads or the class path change fails, the result has no classes.
+     * Reads the addon jars and the dev addon, orders them, adds them to the class path and registers their mixin
+     * configs. If no addon loads or the class path change fails, the result has no classes.
      *
      * @param loader the host that gives the config directory, the loaded mods and the class path
-     * @param annotations the annotations to look for on the Tine classes
-     * @return the class loader and the names of the Tine classes that have each annotation
+     * @param annotations the annotations to look for on the addon classes
+     * @return the class loader and the names of the addon classes that have each annotation
      */
     private static Discovery find(TridentHost loader, Collection<Class<? extends Annotation>> annotations) {
         var folders = Trident.folders(loader);
-        TridentLogger.info("Starting Tine discovery in {}", folders.stream().map(Trident::display).collect(Collectors.joining(" and ")));
+        TridentLogger.info("Starting addon discovery in {}", folders.stream().map(Trident::display).collect(Collectors.joining(" and ")));
 
         Trident.openLiveSession(loader.configDir());
         var sources = new ArrayList<List<Path>>();
         Trident.select(Trident.filesByRank(folders), true).forEach(file -> sources.add(List.of(file)));
-        var devTine = Trident.devTine();
-        if (devTine != null) {
-            sources.add(devTine);
+        var devAddon = Trident.devAddon();
+        if (devAddon != null) {
+            sources.add(devAddon);
         }
 
         var candidates = Trident.read(loader, sources, annotations);
         var ordered = Trident.resolve(loader, candidates);
         if (ordered.isEmpty()) {
-            TridentLogger.info("No Tines found");
+            TridentLogger.info("No addons found");
             return new Discovery(classLoader, Map.of());
         }
 
@@ -560,11 +560,11 @@ public final class Trident {
             classLoader = loader.addToClassPath(ordered.stream().flatMap(container -> container.source().paths().stream()).toList());
             ordered.forEach(loader::updateClassSource);
         } catch (RuntimeException e) {
-            TridentLogger.error("Failed to add Tines to the classpath", e);
+            TridentLogger.error("Failed to add addons to the classpath", e);
             return new Discovery(classLoader, Map.of());
         }
 
-        var containers = new LinkedHashMap<String, TineContainer>();
+        var containers = new LinkedHashMap<String, AddonContainer>();
         var classes = new HashMap<Class<? extends Annotation>, List<String>>();
         for (var container : ordered) {
             containers.put(container.id(), container);
@@ -572,13 +572,13 @@ public final class Trident {
         }
 
         synchronized (LOCK) {
-            tines = Collections.unmodifiableMap(containers);
-            containers.values().forEach(container -> TineOwnership.register(container.id(), container.classNames()));
+            addons = Collections.unmodifiableMap(containers);
+            containers.values().forEach(container -> AddonOwnership.register(container.id(), container.classNames()));
         }
 
-        TineMixins.register(containers.values());
+        AddonMixins.register(containers.values());
 
-        TridentLogger.info("Loaded {} Tine(s): {}", containers.size(), containers.values().stream()
+        TridentLogger.info("Loaded {} {}: {}", containers.size(), containers.size() == 1 ? "addon" : "addons", containers.values().stream()
                 .map(container -> container.id() + " " + container.metadata().version())
                 .collect(Collectors.joining(", ")));
 
@@ -586,49 +586,49 @@ public final class Trident {
     }
 
     /**
-     * Calls the {@link Tine.Barb} method of the main class of each loaded Tine, in load order, as that Tine for
-     * {@link TineOwnership}. Before the barb of a Tine, it loads the permission manifest and the lang file of the
-     * Tine. It logs an error if a main class cannot be loaded.
+     * Calls the {@link Addon.Setup} method of the main class of each loaded addon, in load order, as that addon for
+     * {@link AddonOwnership}. Before the setup method of an addon, it loads the permission manifest and the lang file
+     * of the addon. It logs an error if a main class cannot be loaded.
      */
     @Entrypoint
     public static void load() {
-        TridentLogger.info("Loading {} Tine(s)", tines.size());
+        TridentLogger.info("Loading {} {}", addons.size(), addons.size() == 1 ? "addon" : "addons");
 
-        for (var tine : tines.values()) {
-            var manifest = tine.source().read(PermissionRegistry.MANIFEST);
+        for (var addon : addons.values()) {
+            var manifest = addon.source().read(PermissionRegistry.MANIFEST);
             if (manifest != null) {
-                PermissionRegistry.load(tine.id(), manifest, classLoader);
+                PermissionRegistry.load(addon.id(), manifest, classLoader);
             }
 
-            var lang = tine.source().snapshot().read(LangFile.PATH);
+            var lang = addon.source().snapshot().read(LangFile.PATH);
             if (lang != null) {
-                LangRegistry.load(tine.id(), lang);
+                LangRegistry.load(addon.id(), lang);
             }
 
-            var mainClass = tine.mainClass();
+            var mainClass = addon.mainClass();
             if (mainClass == null) {
                 continue;
             }
 
-            TineOwnership.runAs(tine.id(), () -> {
+            AddonOwnership.runAs(addon.id(), () -> {
                 try {
-                    Bootstrapper.invokeStatic(Class.forName(mainClass, false, classLoader), Tine.Barb.class);
+                    Bootstrapper.invokeStatic(Class.forName(mainClass, false, classLoader), Addon.Setup.class);
                 } catch (ClassNotFoundException | LinkageError e) {
-                    TridentLogger.error("Failed to load main class " + mainClass + " of Tine " + tine.id(), e);
+                    TridentLogger.error("Failed to load main class " + mainClass + " of addon " + addon.id(), e);
                 }
             });
         }
     }
 
     /**
-     * Reads the bundled resources of a Tine whose names start with the prefix, from its current generation. This works
-     * the same on both loaders. Walking the resources of a Tine as a {@link Path}, for example from
+     * Reads the bundled resources of an addon whose names start with the prefix, from its current generation. This
+     * works the same on both loaders. Walking the resources of an addon as a {@link Path}, for example from
      * {@code getResource("data/")}, is not supported: Fabric serves them from an extracted folder, and NeoForge from
      * memory, where folders have no URL.
      *
-     * @param id the ID of the Tine
+     * @param id the ID of the addon
      * @param prefix the start of the resource names, such as {@code data/example/}
-     * @return the bytes of each resource, by name, or an empty map if the Tine is not loaded
+     * @return the bytes of each resource, by name, or an empty map if the addon is not loaded
      */
     public static Map<String, byte[]> resources(String id, String prefix) {
         var container = Trident.container(id);
@@ -636,11 +636,11 @@ public final class Trident {
     }
 
     /**
-     * Finds the Tine file whose {@code tine.json} has the ID, for example after the file of a loaded Tine was replaced
-     * by a file with another name. It looks at the files in the order of {@link #rank(List, Path)}, and stops at the
-     * first rank that has a file with the ID. This is the file that discovery loads for the ID.
+     * Finds the addon file whose {@code addon.json} has the ID, for example after the file of a loaded addon was
+     * replaced by a file with another name. It looks at the files in the order of {@link #rank(List, Path)}, and stops
+     * at the first rank that has a file with the ID. This is the file that discovery loads for the ID.
      *
-     * @param id the ID of the Tine
+     * @param id the ID of the addon
      * @return the file, or {@code null} if no file has the ID, or if the first rank with the ID has more than one such
      *     file
      */
@@ -662,70 +662,71 @@ public final class Trident {
     }
 
     /**
-     * Lists the folders where Trident finds Tine files, in the order in which they win: the Trident folder
+     * Lists the folders where Trident finds addon files, in the order in which they win: the Trident folder
      * {@code <configDir>/}{@value #DIRECTORY}, then the mods folder of the loader, unless {@link #isModsFolderEnabled()}
      * is {@code false} or the loader has none.
      *
      * @return the absolute, normalized folders
-     * @throws IllegalStateException if Trident has not discovered Tines yet
+     * @throws IllegalStateException if Trident has not discovered addons yet
      */
     public static List<Path> folders() {
         return Trident.folders(Trident.requireHost());
     }
 
     /**
-     * Lists the Tine files of every folder of {@link #folders()}, {@code *.tine} and {@code *.jar}. A file is left out
-     * if a file of a lower {@link #rank(List, Path)} has the same ID. Files with the same ID and the same rank all stay,
-     * so that discovery can report them.
+     * Lists the addon files of every folder of {@link #folders()}, {@code *.addon} and {@code *.jar}. A file is left
+     * out if a file of a lower {@link #rank(List, Path)} has the same ID. Files with the same ID and the same rank all
+     * stay, so that discovery can report them.
      *
      * @return the files in the order of their rank, each rank sorted by path
-     * @throws IllegalStateException if Trident has not discovered Tines yet
+     * @throws IllegalStateException if Trident has not discovered addons yet
      */
     public static List<Path> jars() {
         return Trident.select(Trident.filesByRank(Trident.folders(Trident.requireHost())), false);
     }
 
     /**
-     * Checks if a file name is the name of a Tine file: it ends with {@value FileExtensions#TINE} or
+     * Checks if a file name is the name of an addon file: it ends with {@value FileExtensions#ADDON} or
      * {@value FileExtensions#JAR}. Both are JAR files. The loaders only look at {@code *.jar} files in their mods
-     * folder, so they ignore a {@code *.tine} file. Every part of Trident that finds Tine files by name uses this test.
+     * folder, so they ignore a {@code *.addon} file. Every part of Trident that finds addon files by name uses this
+     * test.
      *
      * @param name the file name
-     * @return {@code true} if the name ends with {@code .tine} or {@code .jar}
+     * @return {@code true} if the name ends with {@code .addon} or {@code .jar}
      */
-    public static boolean isTineFileName(String name) {
-        return name.endsWith(FileExtensions.TINE) || name.endsWith(FileExtensions.JAR);
+    public static boolean isAddonFileName(String name) {
+        return name.endsWith(FileExtensions.ADDON) || name.endsWith(FileExtensions.JAR);
     }
 
     /**
-     * Checks if a file in a Tine folder counts as a Tine file. In the Trident folder, every file with a name of
-     * {@link #isTineFileName(String)} counts. In the mods folder, every {@code *.tine} file counts, because the loaders
-     * ignore it, and a {@code *.jar} file counts only if it passes {@link #isModsFolderTine(Path)}. A file that counts
-     * but has no {@value TineMetadata#FILE_NAME} is reported and skipped by the scan.
+     * Checks if a file in an addon folder counts as an addon file. In the Trident folder, every file with a name of
+     * {@link #isAddonFileName(String)} counts. In the mods folder, every {@code *.addon} file counts, because the
+     * loaders ignore it, and a {@code *.jar} file counts only if it passes {@link #isModsFolderAddon(Path)}. A file
+     * that counts but has no {@value AddonMetadata#FILE_NAME} is reported and skipped by the scan.
      *
      * @param file the file
      * @param modsFolder {@code true} if the file is in the mods folder of the loader
-     * @return {@code true} if Trident takes the file as a Tine file
+     * @return {@code true} if Trident takes the file as an addon file
      */
-    public static boolean isTineFile(Path file, boolean modsFolder) {
+    public static boolean isAddonFile(Path file, boolean modsFolder) {
         var name = file.getFileName() == null ? "" : file.getFileName().toString();
-        if (!Trident.isTineFileName(name)) {
+        if (!Trident.isAddonFileName(name)) {
             return false;
         }
 
-        return !modsFolder || name.endsWith(FileExtensions.TINE) || Trident.isModsFolderTine(file);
+        return !modsFolder || name.endsWith(FileExtensions.ADDON) || Trident.isModsFolderAddon(file);
     }
 
     /**
-     * Gives the rank of a Tine file. For the same Tine ID, the file of the lowest rank wins, and Trident skips the
-     * others with a warning that names both files. The folder counts first, in the order of {@link #folders()}, then the
-     * extension: in one folder, a {@code *.tine} file comes before a {@code *.jar} file. Two files with the same ID and
-     * the same rank are both skipped with an error.
+     * Gives the rank of an addon file. For the same addon ID, the file of the lowest rank wins, and Trident skips the
+     * others with a warning that names both files. The folder counts first, in the order of {@link #folders()}, then
+     * the extension: in one folder, a {@code *.addon} file comes before a {@code *.jar} file. Two files with the same
+     * ID and the same rank are both skipped with an error.
      *
      * @param folders the absolute, normalized folders, in the order in which they win
      * @param file the file
-     * @return twice the index of the folder of the file, plus one for a file that is not a {@code *.tine} file, or twice
-     *     the number of folders if the file is in none of them
+     * @return twice the index of the folder of the file, plus one for a file that is not a {@code *.addon} file, or
+     *     twice the number of folders if the file is in none of them
      */
     public static int rank(List<Path> folders, Path file) {
         var index = folders.indexOf(file.toAbsolutePath().normalize().getParent());
@@ -733,14 +734,14 @@ public final class Trident {
             return folders.size() * 2;
         }
 
-        return index * 2 + (Trident.hasTineExtension(file) ? 0 : 1);
+        return index * 2 + (Trident.hasAddonExtension(file) ? 0 : 1);
     }
 
     /**
      * Checks the system property {@value #MODS_PROPERTY}. A missing or blank value means {@code true}. The FML
      * locator of the universal jar reads the same property.
      *
-     * @return {@code true} if Trident finds Tines in the mods folder of the loader
+     * @return {@code true} if Trident finds addons in the mods folder of the loader
      */
     public static boolean isModsFolderEnabled() {
         var value = System.getProperty(MODS_PROPERTY);
@@ -748,24 +749,24 @@ public final class Trident {
     }
 
     /**
-     * Checks if a file in the mods folder is a Tine and not a mod of the loader: it has a
-     * {@value TineMetadata#FILE_NAME} at its root. A {@code *.jar} file must also have no {@code neoforge.mods.toml},
-     * {@code mods.toml} or {@code fabric.mod.json}, and its manifest must have no {@value #MOD_TYPE}. A {@code *.tine}
+     * Checks if a file in the mods folder is an addon and not a mod of the loader: it has a
+     * {@value AddonMetadata#FILE_NAME} at its root. A {@code *.jar} file must also have no {@code neoforge.mods.toml},
+     * {@code mods.toml} or {@code fabric.mod.json}, and its manifest must have no {@value #MOD_TYPE}. A {@code *.addon}
      * file needs no such check, because the loaders ignore it. It reads only the zip directory, and the manifest of a
-     * jar that has a {@value TineMetadata#FILE_NAME}, so it skips other mods quickly. For {@code *.jar} files, the FML
+     * jar that has a {@value AddonMetadata#FILE_NAME}, so it skips other mods quickly. For {@code *.jar} files, the FML
      * locator of the universal jar uses the same test.
      *
      * @param jar the file
-     * @return {@code true} if the file is a Tine. A file that cannot be read is not a Tine; the loader reports a
+     * @return {@code true} if the file is an addon. A file that cannot be read is not an addon; the loader reports a
      *     {@code *.jar} file.
      */
-    public static boolean isModsFolderTine(Path jar) {
+    public static boolean isModsFolderAddon(Path jar) {
         try (var file = new JarFile(jar.toFile(), false)) {
-            if (file.getEntry(TineMetadata.FILE_NAME) == null) {
+            if (file.getEntry(AddonMetadata.FILE_NAME) == null) {
                 return false;
             }
 
-            if (Trident.hasTineExtension(jar)) {
+            if (Trident.hasAddonExtension(jar)) {
                 return true;
             }
 
@@ -784,7 +785,7 @@ public final class Trident {
     }
 
     /**
-     * Names a Tine file by its folder and file name for the log, such as {@code mods/example-1.0.0.tine}.
+     * Names an addon file by its folder and file name for the log, such as {@code mods/example-1.0.0.addon}.
      *
      * @param jar the file
      * @return the name of the folder and the file
@@ -807,7 +808,7 @@ public final class Trident {
     }
 
     /**
-     * Lists the folders where Trident finds Tine jars for the host.
+     * Lists the folders where Trident finds addon jars for the host.
      *
      * @param host the host that gives the config directory and the mods folder
      * @return the absolute, normalized folders, the Trident folder first
@@ -822,8 +823,8 @@ public final class Trident {
     }
 
     /**
-     * Lists the Tine files of each folder, grouped by {@link #rank(List, Path)}: for each folder, its {@code *.tine}
-     * files, then its {@code *.jar} files. Only files that pass {@link #isTineFile(Path, boolean)} count. The first
+     * Lists the addon files of each folder, grouped by {@link #rank(List, Path)}: for each folder, its {@code *.addon}
+     * files, then its {@code *.jar} files. Only files that pass {@link #isAddonFile(Path, boolean)} count. The first
      * folder is the Trident folder.
      *
      * @param folders the folders from {@link #folders(TridentHost)}
@@ -833,9 +834,9 @@ public final class Trident {
         var result = new ArrayList<List<Path>>();
         for (var i = 0; i < folders.size(); i++) {
             var modsFolder = i > 0;
-            var files = Trident.files(folders.get(i)).stream().filter(file -> Trident.isTineFile(file, modsFolder)).toList();
-            result.add(files.stream().filter(Trident::hasTineExtension).toList());
-            result.add(files.stream().filter(file -> !Trident.hasTineExtension(file)).toList());
+            var files = Trident.files(folders.get(i)).stream().filter(file -> Trident.isAddonFile(file, modsFolder)).toList();
+            result.add(files.stream().filter(Trident::hasAddonExtension).toList());
+            result.add(files.stream().filter(file -> !Trident.hasAddonExtension(file)).toList());
         }
         return result;
     }
@@ -859,7 +860,7 @@ public final class Trident {
                 var winner = id == null ? null : winners.get(id);
                 if (winner != null) {
                     if (log) {
-                        TridentLogger.warn("Skipping {}, because {} has Tine {} too, and {}", Trident.describe(file), Trident.describe(winner), id, Trident.whyFirst(winner, file));
+                        TridentLogger.warn("Skipping {}, because {} has addon {} too, and {}", Trident.describe(file), Trident.describe(winner), id, Trident.whyFirst(winner, file));
                     }
                     continue;
                 }
@@ -877,7 +878,7 @@ public final class Trident {
     }
 
     /**
-     * Tells why a Tine file wins over another file with the same ID, for the log.
+     * Tells why an addon file wins over another file with the same ID, for the log.
      *
      * @param winner the file that wins
      * @param loser the file that is skipped
@@ -885,32 +886,32 @@ public final class Trident {
      */
     private static String whyFirst(Path winner, Path loser) {
         var sameFolder = Objects.equals(winner.toAbsolutePath().normalize().getParent(), loser.toAbsolutePath().normalize().getParent());
-        return sameFolder ? "a .tine file comes before a .jar file in one folder" : "the Trident folder comes first";
+        return sameFolder ? "a .addon file comes before a .jar file in one folder" : "the Trident folder comes first";
     }
 
     /**
      * @param file the file
-     * @return {@code true} if the name of the file ends with {@value FileExtensions#TINE}
+     * @return {@code true} if the name of the file ends with {@value FileExtensions#ADDON}
      */
-    static boolean hasTineExtension(Path file) {
-        return file.getFileName() != null && file.getFileName().toString().endsWith(FileExtensions.TINE);
+    static boolean hasAddonExtension(Path file) {
+        return file.getFileName() != null && file.getFileName().toString().endsWith(FileExtensions.ADDON);
     }
 
     /**
-     * Reads the ID from the {@code tine.json} of a jar, without scanning or loading it.
+     * Reads the ID from the {@code addon.json} of a jar, without scanning or loading it.
      *
      * @param jar the jar
-     * @return the ID, or {@code null} if the jar has no valid {@code tine.json}
+     * @return the ID, or {@code null} if the jar has no valid {@code addon.json}
      */
     public static @Nullable String idOfJar(Path jar) {
         try (var zip = new ZipFile(jar.toFile())) {
-            var entry = zip.getEntry(TineMetadata.FILE_NAME);
+            var entry = zip.getEntry(AddonMetadata.FILE_NAME);
             if (entry == null) {
                 return null;
             }
 
             try (var input = zip.getInputStream(entry)) {
-                return TineMetadata.parse(new String(input.readAllBytes(), StandardCharsets.UTF_8)).id();
+                return AddonMetadata.parse(new String(input.readAllBytes(), StandardCharsets.UTF_8)).id();
             }
         } catch (IOException | RuntimeException e) {
             TridentLogger.debug("Failed to read the ID of {}: {}", jar.getFileName(), e.toString());
@@ -919,8 +920,8 @@ public final class Trident {
     }
 
     /**
-     * Lists the files in the directory whose names pass {@link #isTineFileName(String)}, sorted by path. It creates the
-     * directory if it does not exist.
+     * Lists the files in the directory whose names pass {@link #isAddonFileName(String)}, sorted by path. It creates
+     * the directory if it does not exist.
      *
      * @param directory the directory to list
      * @return the files, or an empty list if the directory cannot be read
@@ -930,21 +931,21 @@ public final class Trident {
             Files.createDirectories(directory);
 
             try (var files = Files.list(directory)) {
-                return files.filter(path -> Files.isRegularFile(path) && Trident.isTineFileName(path.getFileName().toString())).sorted().toList();
+                return files.filter(path -> Files.isRegularFile(path) && Trident.isAddonFileName(path.getFileName().toString())).sorted().toList();
             }
         } catch (IOException e) {
-            TridentLogger.error("Failed to list Tines in " + directory, e);
+            TridentLogger.error("Failed to list addons in " + directory, e);
             return List.of();
         }
     }
 
     /**
-     * Gets the paths of the dev Tine from the {@value #DEV_PROPERTY} system property. Paths that do not exist are
+     * Gets the paths of the dev addon from the {@value #DEV_PROPERTY} system property. Paths that do not exist are
      * left out.
      *
      * @return the paths, or {@code null} if the property is not set or no path exists
      */
-    private static @Nullable List<Path> devTine() {
+    private static @Nullable List<Path> devAddon() {
         var property = System.getProperty(DEV_PROPERTY);
         if (property == null || property.isBlank()) {
             return null;
@@ -978,16 +979,16 @@ public final class Trident {
     }
 
     /**
-     * Scans each source and keeps the valid Tines. It skips a Tine if a mod with its ID is loaded, if it does not
+     * Scans each source and keeps the valid addons. It skips an addon if a mod with its ID is loaded, if it does not
      * support this Atlantis version, or if more than one source declares its ID.
      *
      * @param loader the host that tells which mods are loaded
-     * @param sources the paths of each Tine. The first path names the Tine in the log.
-     * @param annotations the annotations to look for on the Tine classes
-     * @return the candidates by Tine ID, in source order
+     * @param sources the paths of each addon. The first path names the addon in the log.
+     * @param annotations the annotations to look for on the addon classes
+     * @return the candidates by addon ID, in source order
      */
-    private static Map<String, TineContainer> read(TridentHost loader, List<List<Path>> sources, Collection<Class<? extends Annotation>> annotations) {
-        var candidates = new LinkedHashMap<String, TineContainer>();
+    private static Map<String, AddonContainer> read(TridentHost loader, List<List<Path>> sources, Collection<Class<? extends Annotation>> annotations) {
+        var candidates = new LinkedHashMap<String, AddonContainer>();
         var files = new HashMap<String, List<String>>();
 
         for (var paths : sources) {
@@ -999,9 +1000,9 @@ public final class Trident {
 
             var metadata = candidate.metadata();
             if (loader.isModLoaded(metadata.id())) {
-                TridentLogger.error("Skipping Tine {} ({}), a mod with that ID is already loaded", metadata.id(), jar.getFileName());
+                TridentLogger.error("Skipping addon {} ({}), a mod with that ID is already loaded", metadata.id(), jar.getFileName());
             } else if (!metadata.atlantisRange().test(Atlantis.VERSION)) {
-                TridentLogger.error("Skipping Tine {} ({}), it requires Atlantis {} but {} is installed", metadata.id(), jar.getFileName(), metadata.atlantis(), Atlantis.VERSION);
+                TridentLogger.error("Skipping addon {} ({}), it requires Atlantis {} but {} is installed", metadata.id(), jar.getFileName(), metadata.atlantis(), Atlantis.VERSION);
             } else {
                 candidates.putIfAbsent(metadata.id(), candidate);
                 files.computeIfAbsent(metadata.id(), __ -> new ArrayList<>()).add(Trident.describe(jar));
@@ -1011,7 +1012,7 @@ public final class Trident {
         files.forEach((id, names) -> {
             if (names.size() > 1) {
                 candidates.remove(id);
-                TridentLogger.error("Skipping Tine {}, more than one file declares that ID: {}", id, String.join(", ", names));
+                TridentLogger.error("Skipping addon {}, more than one file declares that ID: {}", id, String.join(", ", names));
             }
         });
 
@@ -1019,16 +1020,16 @@ public final class Trident {
     }
 
     /**
-     * Reads a Tine and scans it. A jar is copied to a staging file, prepared with {@link TridentHost#prepare}, scanned,
-     * and then moved to the live directory of its Tine, named by its hash. Its source is read into memory from there.
-     * Directories are scanned and read where they are.
+     * Reads an addon and scans it. A jar is copied to a staging file, prepared with {@link TridentHost#prepare},
+     * scanned, and then moved to the live directory of its addon, named by its hash. Its source is read into memory
+     * from there. Directories are scanned and read where they are.
      *
      * @param host the host that gives the config directory and prepares jars
-     * @param paths the jar, or the directories of a dev Tine
+     * @param paths the jar, or the directories of a dev addon
      * @param annotations the annotations to look for
-     * @return the container of the first generation of the Tine, or {@code null} if the paths are not a valid Tine
+     * @return the container of the first generation of the addon, or {@code null} if the paths are not a valid addon
      */
-    private static @Nullable TineContainer scan(TridentHost host, List<Path> paths, Collection<Class<? extends Annotation>> annotations) {
+    private static @Nullable AddonContainer scan(TridentHost host, List<Path> paths, Collection<Class<? extends Annotation>> annotations) {
         var first = paths.getFirst();
         if (paths.size() != 1 || !Files.isRegularFile(first)) {
             var scan = Trident.scanPaths(paths, first, annotations);
@@ -1037,7 +1038,7 @@ public final class Trident {
             }
 
             try {
-                return scan.toContainer(paths, TineSource.of(paths, 1));
+                return scan.toContainer(paths, AddonSource.of(paths, 1));
             } catch (RuntimeException e) {
                 TridentLogger.error("Skipping " + first.getFileName() + ", it could not be read", e);
                 return null;
@@ -1047,7 +1048,7 @@ public final class Trident {
         Path staged = null;
         try {
             var staging = Files.createDirectories(host.configDir().resolve(STAGING));
-            staged = Files.createTempFile(staging, "tine", ".jar");
+            staged = Files.createTempFile(staging, "addon", ".jar");
             Files.copy(first, staged, StandardCopyOption.REPLACE_EXISTING);
             var prepared = host.prepare(staged);
             if (!prepared.equals(staged)) {
@@ -1060,12 +1061,12 @@ public final class Trident {
             }
 
             var directory = Files.createDirectories(Trident.liveDirectory(host.configDir(), scan.metadata().id()));
-            var shadow = directory.resolve(TineDiff.hash(Files.readAllBytes(staged)).substring(0, SHADOW_HASH_LENGTH) + ".jar");
+            var shadow = directory.resolve(AddonDiff.hash(Files.readAllBytes(staged)).substring(0, SHADOW_HASH_LENGTH) + ".jar");
             if (!Files.isRegularFile(shadow)) {
                 Files.move(staged, shadow, StandardCopyOption.REPLACE_EXISTING);
             }
 
-            return scan.toContainer(paths, TineSource.of(List.of(shadow), 1));
+            return scan.toContainer(paths, AddonSource.of(List.of(shadow), 1));
         } catch (IOException | RuntimeException e) {
             TridentLogger.error("Skipping " + first.getFileName() + ", it could not be read", e);
             return null;
@@ -1081,27 +1082,28 @@ public final class Trident {
     }
 
     /**
-     * Scans the paths of a Tine with ClassGraph. It reads the {@value TineMetadata#FILE_NAME}, the {@link Tine}
-     * class, the names of all classes and the classes that have each annotation.
+     * Scans the paths of an addon with ClassGraph. It reads the {@value AddonMetadata#FILE_NAME}, the {@link Addon}
+     * class, the names of all classes, the classes that have each annotation, and the records that implement
+     * {@link AddonMessage}. A record that implements it only through an interface of another addon is not found.
      *
      * @param paths the paths to scan
-     * @param origin the path that names the Tine in the log
+     * @param origin the path that names the addon in the log
      * @param annotations the annotations to look for
-     * @return the scan result, or {@code null} if the paths have no {@value TineMetadata#FILE_NAME}, more than one
-     *     {@link Tine} class, or cannot be read
+     * @return the scan result, or {@code null} if the paths have no {@value AddonMetadata#FILE_NAME}, more than one
+     *     {@link Addon} class, or cannot be read
      */
     private static @Nullable Scan scanPaths(List<Path> paths, Path origin, Collection<Class<? extends Annotation>> annotations) {
         try (var scan = new ClassGraph().overrideClasspath(paths).enableClassInfo().enableAnnotationInfo().ignoreClassVisibility().scan()) {
-            var resources = scan.getResourcesWithPath(TineMetadata.FILE_NAME);
+            var resources = scan.getResourcesWithPath(AddonMetadata.FILE_NAME);
             if (resources.isEmpty()) {
-                TridentLogger.warn("Skipping {}, it has no {}", origin.getFileName(), TineMetadata.FILE_NAME);
+                TridentLogger.warn("Skipping {}, it has no {}", origin.getFileName(), AddonMetadata.FILE_NAME);
                 return null;
             }
 
-            var metadata = TineMetadata.parse(resources.getFirst().getContentAsString());
-            var mainClasses = scan.getClassesWithAnnotation(Tine.class.getName()).getNames();
+            var metadata = AddonMetadata.parse(resources.getFirst().getContentAsString());
+            var mainClasses = scan.getClassesWithAnnotation(Addon.class.getName()).getNames();
             if (mainClasses.size() > 1) {
-                TridentLogger.error("Skipping Tine {} ({}), it has more than one @Tine class: {}", metadata.id(), origin.getFileName(), mainClasses);
+                TridentLogger.error("Skipping addon {} ({}), it has more than one @Addon class: {}", metadata.id(), origin.getFileName(), mainClasses);
                 return null;
             }
 
@@ -1110,7 +1112,12 @@ public final class Trident {
                 classes.put(annotation, scan.getClassesWithAnnotation(annotation.getName()).getNames());
             }
 
-            return new Scan(metadata, mainClasses.isEmpty() ? null : mainClasses.getFirst(), Set.copyOf(scan.getAllClasses().getNames()), classes);
+            var messageTypes = new HashSet<String>();
+            for (var type : List.of(AddonMessage.class, AddonRequest.class)) {
+                messageTypes.addAll(scan.getClassesImplementing(type.getName()).filter(ClassInfo::isRecord).getNames());
+            }
+
+            return new Scan(metadata, mainClasses.isEmpty() ? null : mainClasses.getFirst(), Set.copyOf(scan.getAllClasses().getNames()), classes, messageTypes);
         } catch (IOException | RuntimeException e) {
             TridentLogger.error("Skipping " + origin.getFileName() + ", it could not be read", e);
             return null;
@@ -1118,14 +1125,15 @@ public final class Trident {
     }
 
     /**
-     * Removes candidates with unmet dependencies until all remaining dependencies are met, then orders the rest. Dependencies come
-     * first, then lower {@link TineMetadata#order()}, then the ID. It skips candidates in a dependency cycle.
+     * Removes candidates with unmet dependencies until all remaining dependencies are met, then orders the rest.
+     * Dependencies come first, then lower {@link AddonMetadata#order()}, then the ID. It skips candidates in a
+     * dependency cycle.
      *
      * @param loader the host that gives the loaded mods
-     * @param candidates the candidates by Tine ID
+     * @param candidates the candidates by addon ID
      * @return the candidates in load order
      */
-    private static List<TineContainer> resolve(TridentHost loader, Map<String, TineContainer> candidates) {
+    private static List<AddonContainer> resolve(TridentHost loader, Map<String, AddonContainer> candidates) {
         if (candidates.isEmpty()) {
             return List.of();
         }
@@ -1138,11 +1146,11 @@ public final class Trident {
 
             for (var iterator = remaining.values().iterator(); iterator.hasNext(); ) {
                 var metadata = iterator.next().metadata();
-                var others = new HashMap<String, TineMetadata>();
+                var others = new HashMap<String, AddonMetadata>();
                 remaining.forEach((id, candidate) -> others.put(id, candidate.metadata()));
                 var problem = Trident.findUnmetDependency(loader, metadata, others, versions);
                 if (problem != null) {
-                    TridentLogger.error("Skipping Tine {}, {}", metadata.id(), problem);
+                    TridentLogger.error("Skipping addon {}, {}", metadata.id(), problem);
                     iterator.remove();
                     changed = true;
                 }
@@ -1152,8 +1160,8 @@ public final class Trident {
         var waitingOn = new HashMap<String, Integer>();
         var dependents = new HashMap<String, List<String>>();
         var ready = new PriorityQueue<>(Comparator
-                .comparingInt((TineContainer candidate) -> candidate.metadata().order())
-                .thenComparing(TineContainer::id));
+                .comparingInt((AddonContainer candidate) -> candidate.metadata().order())
+                .thenComparing(AddonContainer::id));
         for (var candidate : remaining.values()) {
             var id = candidate.id();
             var count = 0;
@@ -1171,7 +1179,7 @@ public final class Trident {
             }
         }
 
-        var ordered = new ArrayList<TineContainer>();
+        var ordered = new ArrayList<AddonContainer>();
         while (!ready.isEmpty()) {
             var candidate = ready.poll();
             ordered.add(candidate);
@@ -1186,7 +1194,7 @@ public final class Trident {
         if (ordered.size() < remaining.size()) {
             for (var id : remaining.keySet()) {
                 if (waitingOn.get(id) > 0) {
-                    TridentLogger.error("Skipping Tine {}, it is part of or depends on a dependency cycle", id);
+                    TridentLogger.error("Skipping addon {}, it is part of or depends on a dependency cycle", id);
                 }
             }
         }
@@ -1195,21 +1203,21 @@ public final class Trident {
     }
 
     /**
-     * Finds the first dependency of the Tine that is not installed or has a version outside its range. A loader mod
+     * Finds the first dependency of the addon that is not installed or has a version outside its range. A loader mod
      * with no known version meets a dependency only if the range accepts any version.
      *
      * @param loader the host that tells which mods are loaded
-     * @param metadata the metadata of the Tine
-     * @param tines the metadata of the other Tines by Tine ID
+     * @param metadata the metadata of the addon
+     * @param addons the metadata of the other addons by addon ID
      * @param versions the versions of the loaded mods by mod ID
      * @return a description of the problem, or {@code null} if all dependencies are met
      */
-    private static @Nullable String findUnmetDependency(TridentHost loader, TineMetadata metadata, Map<String, TineMetadata> tines, Map<String, String> versions) {
+    private static @Nullable String findUnmetDependency(TridentHost loader, AddonMetadata metadata, Map<String, AddonMetadata> addons, Map<String, String> versions) {
         for (var dependency : metadata.depends().entrySet()) {
             var id = dependency.getKey();
             var range = VersionRange.parse(dependency.getValue());
-            var tine = tines.get(id);
-            var version = tine != null ? tine.version() : versions.containsKey(id) ? versions.get(id) : loader.modVersion(id);
+            var addon = addons.get(id);
+            var version = addon != null ? addon.version() : versions.containsKey(id) ? versions.get(id) : loader.modVersion(id);
             if (version == null) {
                 if (range.isAny() && loader.isModLoaded(id)) {
                     continue;
@@ -1241,10 +1249,10 @@ public final class Trident {
     }
 
     /**
-     * Holds the result of Tine discovery.
+     * Holds the result of addon discovery.
      *
-     * @param classLoader the class loader that loads the Tine classes
-     * @param classes the names of the Tine classes that have each annotation
+     * @param classLoader the class loader that loads the addon classes
+     * @param classes the names of the addon classes that have each annotation
      */
     public record Discovery(ClassLoader classLoader, Map<Class<? extends Annotation>, List<String>> classes) {}
 
@@ -1263,21 +1271,21 @@ public final class Trident {
     }
 
     /**
-     * Orders Tines so that each one comes after its loaded dependencies. Otherwise the Tines keep their order. Tines
+     * Orders addons so that each one comes after its loaded dependencies. Otherwise the addons keep their order. Addons
      * in a dependency cycle keep their order at the end.
      *
-     * @param containers the Tines in their current order
-     * @return the Tines by ID, in the new order
+     * @param containers the addons in their current order
+     * @return the addons by ID, in the new order
      */
-    private static Map<String, TineContainer> order(List<TineContainer> containers) {
+    private static Map<String, AddonContainer> order(List<AddonContainer> containers) {
         var index = new HashMap<String, Integer>();
         for (var i = 0; i < containers.size(); i++) {
             index.put(containers.get(i).id(), i);
         }
 
         var waitingOn = new HashMap<String, Integer>();
-        var dependents = new HashMap<String, List<TineContainer>>();
-        var ready = new PriorityQueue<TineContainer>(Comparator.comparingInt(container -> index.get(container.id())));
+        var dependents = new HashMap<String, List<AddonContainer>>();
+        var ready = new PriorityQueue<AddonContainer>(Comparator.comparingInt(container -> index.get(container.id())));
         for (var container : containers) {
             var count = 0;
             for (var dependency : container.metadata().depends().keySet()) {
@@ -1294,7 +1302,7 @@ public final class Trident {
             }
         }
 
-        var ordered = new LinkedHashMap<String, TineContainer>();
+        var ordered = new LinkedHashMap<String, AddonContainer>();
         while (!ready.isEmpty()) {
             var container = ready.poll();
             ordered.put(container.id(), container);
@@ -1315,12 +1323,12 @@ public final class Trident {
 
     /**
      * @return the host that Trident used for discovery
-     * @throws IllegalStateException if Trident has not discovered Tines yet
+     * @throws IllegalStateException if Trident has not discovered addons yet
      */
     static TridentHost requireHost() {
         var current = host;
         if (current == null) {
-            throw new IllegalStateException("Trident has not discovered Tines yet");
+            throw new IllegalStateException("Trident has not discovered addons yet");
         }
         return current;
     }
@@ -1345,24 +1353,25 @@ public final class Trident {
     }
 
     /**
-     * Holds the result of the ClassGraph scan of a Tine.
+     * Holds the result of the ClassGraph scan of an addon.
      *
-     * @param metadata the metadata of the Tine
-     * @param mainClass the name of the {@link Tine} class, or {@code null} if the Tine has none
-     * @param classNames the binary names of all classes of the Tine
+     * @param metadata the metadata of the addon
+     * @param mainClass the name of the {@link Addon} class, or {@code null} if the addon has none
+     * @param classNames the binary names of all classes of the addon
      * @param classes the binary names of the classes that have each annotation
+     * @param messageTypes the binary names of the records of the addon that implement {@link AddonMessage}
      */
-    private record Scan(TineMetadata metadata, @Nullable String mainClass, Set<String> classNames, Map<Class<? extends Annotation>, List<String>> classes) {
+    private record Scan(AddonMetadata metadata, @Nullable String mainClass, Set<String> classNames, Map<Class<? extends Annotation>, List<String>> classes, Set<String> messageTypes) {
 
         /**
-         * Creates the container of the first generation of the Tine.
+         * Creates the container of the first generation of the addon.
          *
-         * @param paths the jar or directories where Trident found the Tine
-         * @param source the bytes of the Tine
+         * @param paths the jar or directories where Trident found the addon
+         * @param source the bytes of the addon
          * @return the container
          */
-        TineContainer toContainer(List<Path> paths, TineSource source) {
-            return new TineContainer(this.metadata, paths, this.mainClass, source, this.classNames, this.classes);
+        AddonContainer toContainer(List<Path> paths, AddonSource source) {
+            return new AddonContainer(this.metadata, paths, this.mainClass, source, this.classNames, this.classes, this.messageTypes);
         }
     }
 }

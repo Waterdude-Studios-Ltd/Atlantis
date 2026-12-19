@@ -47,7 +47,7 @@ class ServerStopTest {
         config.put(new LogoutChangingData(uuid));
         var player = player(uuid);
         var logouts = countLogouts(loader);
-        ServerSession.login(uuid);
+        ServerSession.login(player);
         stopping(loader, player);
 
         loader.onServerStopping();

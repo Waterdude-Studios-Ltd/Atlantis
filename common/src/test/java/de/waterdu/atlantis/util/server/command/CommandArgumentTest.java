@@ -85,11 +85,11 @@ class CommandArgumentTest {
     }
 
     /**
-     * Checks that an unknown name throws a {@link CommandFailure} with the message of the Tine, and that text that a
+     * Checks that an unknown name throws a {@link CommandFailure} with the message of the addon, and that text that a
      * word cannot hold does not parse.
      */
     @Test
-    void unknownNameThrowsTheMessageOfTheTine() {
+    void unknownNameThrowsTheMessageOfTheAddon() {
         var dispatcher = CommandArgumentTest.dispatcher(new ArrayList<>());
 
         assertThatThrownBy(() -> dispatcher.execute("test <b>", null)).isInstanceOf(CommandSyntaxException.class).isNotInstanceOf(CommandFailure.class);

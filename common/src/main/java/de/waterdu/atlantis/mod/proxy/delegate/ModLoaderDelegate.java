@@ -26,14 +26,20 @@ import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEventBus;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.BattleEndReason;
+import de.waterdu.atlantis.network.internal.Frames;
+import de.waterdu.atlantis.network.internal.Handshake;
+import de.waterdu.atlantis.network.internal.MessageRegistry;
+import de.waterdu.atlantis.network.internal.SyncedValues;
+import de.waterdu.atlantis.network.internal.HelloTask;
+import de.waterdu.atlantis.network.internal.AddonSchemas;
 import de.waterdu.atlantis.occasion.OccasionManager;
 import de.waterdu.atlantis.occasion.OccasionRecovery;
 import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.permission.PermissionRegistry;
 import de.waterdu.atlantis.playerdata.UUIDNameCache;
 import de.waterdu.atlantis.self.AtlantisCommand;
-import de.waterdu.atlantis.trident.TineContext;
-import de.waterdu.atlantis.trident.TineReloader;
+import de.waterdu.atlantis.trident.AddonContext;
+import de.waterdu.atlantis.trident.AddonReloader;
 import de.waterdu.atlantis.trident.TridentHost;
 import de.waterdu.atlantis.ui.api.AtlantisUI;
 import de.waterdu.atlantis.ui.api.PageOptions;
@@ -45,9 +51,12 @@ import de.waterdu.atlantis.util.network.NetworkUtils;
 import de.waterdu.atlantis.util.server.ServerUtils;
 import de.waterdu.atlantis.util.text.adventure.Audiences;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.ComponentContents;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.ServerCommonPacketListenerImpl;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ForcedChunksSavedData;
@@ -96,6 +105,8 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         AtlantisUI.register();
         AtlantisData.register();
         Audiences.register();
+        Handshake.register();
+        MessageRegistry.register();
 
         Schematics.loadAll();
 
@@ -110,13 +121,14 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
 
     /**
      * Loads the configs, reads the chunks and occasion recoveries of the world, sets up the runtime levels of the world
-     * with {@link RuntimeLevels}, starts the update checks of {@link UpdateChecker}, then fires
+     * with {@link RuntimeLevels}, hashes the messages of the addons with {@link AddonSchemas}, starts the update checks
+     * of {@link UpdateChecker}, then fires
      * {@link UEvent#SERVER_STARTING}. From now on, the JVM shutdown hook waits for {@link #onServerStopped()} before it
      * releases the storages.
      */
     default void onServerStarting() {
         ServerSession.markStarting();
-        TineReloader.onServerStarting();
+        AddonReloader.onServerStarting();
         AtlantisConfigFinder.init(true);
         PermissionRegistry.runProviders();
         var server = this.server();
@@ -126,6 +138,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
             RuntimeLevels.onServerStarting(server);
         }
 
+        AddonSchemas.refresh();
         UpdateChecker.start();
         this.event(UEvent.SERVER_STARTING).emit(new ServerLifecycleEventPayload.Starting(this.server()));
     }
@@ -133,7 +146,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     /**
      * Creates the persistent runtime levels again with {@link RuntimeLevels}, sets up the chunk loader, starts packet
      * logging, queues the version check of {@link AtlantisCommand}, fires
-     * {@link UEvent#SERVER_STARTED}, then starts the runtime Tine changes of {@link TineReloader}.
+     * {@link UEvent#SERVER_STARTED}, then starts the runtime addon changes of {@link AddonReloader}.
      */
     default void onServerStarted() {
         var server = this.server();
@@ -145,7 +158,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         Atlantis.listeners().startLoggingPackets();
         AtlantisCommand.scheduleVersionCheck();
         this.event(UEvent.SERVER_STARTED).emit(new ServerLifecycleEventPayload.Started(this.server()));
-        TineReloader.onServerStarted();
+        AddonReloader.onServerStarted();
     }
 
     /**
@@ -161,7 +174,10 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
 
     /**
      * Advances the tick counters of {@link TimeUtils}, fires {@link UEvent#SERVER_TICK_POST} at the end of a server
-     * tick, then advances the runtime levels that {@link RuntimeLevels} removes.
+     * tick, then advances the runtime levels that {@link RuntimeLevels} removes, drops the message parts that waited
+     * too long with {@link Frames#tick}, ends the handshakes that waited too long with {@link Handshake#tick}, forgets
+     * the requests that handlers did not answer in time with {@link MessageRegistry#tick}, and sends the synced values
+     * that changed in the tick with {@link SyncedValues#tick}.
      *
      * @param server the server that ticks
      */
@@ -169,12 +185,16 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         TimeUtils.tick();
         this.event(UEvent.SERVER_TICK_POST).emit(new ServerTickEventPayload.Post(server));
         RuntimeLevels.onServerTickPost(server);
+        Frames.tick(server);
+        Handshake.tick(server);
+        MessageRegistry.tick(server);
+        SyncedValues.tick(server);
     }
 
     /**
-     * Runs once when the server stops, before the levels and the players are saved. It stops the runtime Tine changes
-     * of {@link TineReloader}, fires {@link UEvent#SERVER_STOPPING}, ends each Pokémon battle that still runs with
-     * {@link BattleEndReason#SERVER_STOP} (so that the end event reaches the Tines while the data of the players is in
+     * Runs once when the server stops, before the levels and the players are saved. It stops the runtime addon changes
+     * of {@link AddonReloader}, fires {@link UEvent#SERVER_STOPPING}, ends each Pokémon battle that still runs with
+     * {@link BattleEndReason#SERVER_STOP} (so that the end event reaches the addons while the data of the players is in
      * memory), and runs {@link #onPlayerLogout(ServerPlayer)} for each player that is still online, so that the logout
      * callbacks and writes run before the storages close.
      * Then it removes the runtime levels that are not persistent with {@link RuntimeLevels}, and writes the queued
@@ -187,7 +207,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
             return;
         }
 
-        TineReloader.onServerStopping();
+        AddonReloader.onServerStopping();
         var stoppingServer = this.server();
         this.event(UEvent.SERVER_STOPPING).emit(new ServerLifecycleEventPayload.Stopping(stoppingServer));
         ActiveBattles.end(battle -> true, BattleEndReason.SERVER_STOP);
@@ -222,17 +242,22 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     }
 
     /**
-     * Fires {@link UEvent#SERVER_STOPPED}, ends the runtime level operations and the runtime Tine changes that did not
-     * finish, forgets the occasions, the chunk tickets and the files of the world, then resets the server state of the
-     * storages for the next server start. On a dedicated server, the game ends after the stop, so the storages also
-     * release their resources. On a client, they release them when the game closes.
+     * Fires {@link UEvent#SERVER_STOPPED}, ends the runtime level operations and the runtime addon changes that did not
+     * finish, forgets the handshakes and client infos, the requests that server handlers did not answer yet, the
+     * synced values of the players, the occasions, the chunk tickets and the files of the world, sets the global synced
+     * values back to their defaults, then resets the server state of the storages for the next server start. On a
+     * dedicated server, the game ends after the stop, so the storages also release their resources. On a client, they
+     * release them when the game closes.
      */
     default void onServerStopped() {
         this.event(UEvent.SERVER_STOPPED).emit(new ServerLifecycleEventPayload.Stopped(this.server()));
         ActiveBattles.clear();
-        TineContext.stopExecutors();
+        AddonContext.stopExecutors();
         RuntimeLevels.onServerStopped();
-        TineReloader.onServerStopped();
+        AddonReloader.onServerStopped();
+        Handshake.onServerStopped();
+        MessageRegistry.onServerStopped();
+        SyncedValues.onServerStopped();
         OccasionManager.onServerStopped();
         AtlantisChunkLoader.onServerStopped();
         AtlantisChunkStorage.unload();
@@ -249,14 +274,16 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
 
     /**
      * Caches the name and address of the player, resets its {@link PlayerReference} and tells the player data storages
-     * that it joined. Sends the update notice if Atlantis is outdated, then fires {@link UEvent#LOG_IN}. On both
-     * loaders, it runs on the server thread at the end of {@code PlayerList.placeNewPlayer}, when the player is in the
-     * player list and in its level. A reconfiguration logs the player out and in again.
+     * that it joined. Sends the update notice if Atlantis is outdated, records the client info of its handshake with
+     * {@link Handshake}, marks with {@link SyncedValues} that its client gets the full state of the synced values, then
+     * fires {@link UEvent#LOG_IN}. On both loaders, it runs on the server thread at the end of
+     * {@code PlayerList.placeNewPlayer}, when the player is in the player list and in its level. A reconfiguration
+     * logs the player out and in again.
      *
      * @param player the player that logged in
      */
     default void onPlayerLogin(ServerPlayer player) {
-        ServerSession.login(player.getUUID());
+        ServerSession.login(player);
         UUIDNameCache.add(player);
 
         var reference = PlayerReference.find(player);
@@ -268,6 +295,8 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         NetworkUtils.addAddress(player);
         AtlantisCommand.login(player);
         RuntimeDimensionTypes.onPlayerLogin(player);
+        Handshake.onPlayerLogin(player);
+        SyncedValues.onPlayerLogin(player);
         this.event(UEvent.LOG_IN).emit(new PlayerEventPayload.LogIn(player));
     }
 
@@ -296,16 +325,18 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     }
 
     /**
-     * Tells the player data storages that the player left, clears its {@link PlayerReference}, then fires
-     * {@link UEvent#LOG_OUT}. On both loaders, it runs on the server thread at the start of
+     * Tells the player data storages that the player left, clears its {@link PlayerReference}, fires
+     * {@link UEvent#LOG_OUT}, then forgets its client info with {@link Handshake} and its synced values with
+     * {@link SyncedValues}, unless it is reconfigured. On both loaders, it runs on the server thread at the start of
      * {@code PlayerList.remove}, when the player is still in its level. For the players that are online when the
      * server stops, {@link #onServerStopping()} runs it. It does nothing for a player that is not logged in, so each
-     * login has one logout.
+     * login has one logout. It also does nothing for an old connection of a player whose account logged in again on
+     * another connection, so that the second login stays online.
      *
      * @param player the player that logged out
      */
     default void onPlayerLogout(ServerPlayer player) {
-        if (!ServerSession.logout(player.getUUID())) {
+        if (!ServerSession.logout(player)) {
             return;
         }
 
@@ -318,6 +349,8 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
 
         RuntimeDimensionTypes.onPlayerLogout(player);
         this.event(UEvent.LOG_OUT).emit(new PlayerEventPayload.LogOut(player));
+        Handshake.onPlayerLogout(player);
+        SyncedValues.onPlayerLogout(player);
     }
 
     /**
@@ -360,7 +393,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     boolean isDedicatedServer();
 
     /**
-     * Checks if a mod or a Tine with the ID is loaded.
+     * Checks if a mod or an addon with the ID is loaded.
      *
      * @param modId the ID of the mod
      * @return {@code true} if the mod is loaded
@@ -369,7 +402,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     boolean isModLoaded(String modId);
 
     /**
-     * @return the information of every loaded mod, including Tines
+     * @return the information of every loaded mod, including addons
      */
     @Override
     List<ModInfo> mods();
@@ -486,7 +519,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     /**
      * Checks a permission node at once for a player who has no player object on this server, for example a player who
      * is offline. {@link de.waterdu.atlantis.permission.Permissions#check(PlayerReference, String, PermissionDefault)}
-     * calls it. The loaders give {@code false}. The loader of {@code TineTesting} gives the permissions of its test
+     * calls it. The loaders give {@code false}. The loader of {@code AddonTesting} gives the permissions of its test
      * players.
      *
      * @param uuid the UUID of the player
@@ -500,7 +533,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     }
 
     /**
-     * Reads a resource from the jar of each loaded mod. Tines are not included.
+     * Reads a resource from the jar of each loaded mod. Addons are not included.
      *
      * @param path the path of the resource in the jar
      * @return the bytes of the resource by the ID of each mod that has it. A jar with more than one mod uses the ID of
@@ -541,6 +574,52 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
      * @param data the forced chunk data of the level
      */
     void reinstateLoaderForcedChunks(ServerLevel level, ForcedChunksSavedData data);
+
+    /**
+     * Checks if the client of a connection can get the frames of the {@code atlantis:main} channel. {@link Frames}
+     * asks before each send, because NeoForge throws for a payload that the client cannot get. NeoForge asks
+     * {@code hasChannel}, Fabric asks {@code canSend} of the phase of the listener.
+     * <p>
+     * On NeoForge the answer can be {@code true} before the connection has a payload setup: a Fabric client registers
+     * the channel before it answers the first ping of the configuration, and NeoForge makes the setup only at that
+     * pong. A client that replies to a frame before the setup exists is disconnected with "No Payload Setup". Thus the
+     * server sends its first frame, the hello request, only from {@link HelloTask}, which runs after that pong, and
+     * never earlier.
+     *
+     * @param listener the server listener of the connection, in the configuration phase or in the game
+     * @return {@code true} if the client has the channel. The default is {@code false}, for loaders without the
+     *     channel, such as the test loaders.
+     */
+    default boolean canReceiveFrames(ServerCommonPacketListenerImpl listener) {
+        return false;
+    }
+
+    /**
+     * Gives the translation of a key in the current language as a text, for a loader that keeps translations as texts.
+     * NeoForge keeps a translation as a text when its lang file gives it as an array, and a translatable text then
+     * shows that text and not the string form. The text rule of serverbound texts reads it to count how often a
+     * translation uses its arguments.
+     *
+     * @param key the translation key
+     * @return the text, or {@code null} if the translation is a string or there is none. The default is
+     *     {@code null}.
+     */
+    @ApiStatus.Internal
+    default @Nullable Component componentTranslation(String key) {
+        return null;
+    }
+
+    /**
+     * Gives the index of the argument that the contents of a translation text insert. NeoForge gives the index of its
+     * {@code neoforge:inserting} contents, which show an argument of the translatable text that is visited.
+     *
+     * @param contents the contents of a part of a translation text
+     * @return the index of the argument, or {@code -1} if the contents insert no argument. The default is {@code -1}.
+     */
+    @ApiStatus.Internal
+    default int insertedArgument(ComponentContents contents) {
+        return -1;
+    }
 
     /**
      * Checks if the server is a hybrid server that also runs Bukkit plugins, such as Arclight or Mohist.

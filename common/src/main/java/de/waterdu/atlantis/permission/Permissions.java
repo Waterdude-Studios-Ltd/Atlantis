@@ -1,7 +1,7 @@
 package de.waterdu.atlantis.permission;
 
 import de.waterdu.atlantis.mod.Mods;
-import de.waterdu.atlantis.trident.TineOwnership;
+import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.server.ServerUtils;
@@ -94,7 +94,7 @@ public final class Permissions {
 
     /**
      * Reads the {@link CommandSource} of a command source stack. The access widener and the access transformer of
-     * Atlantis make the field public, so a server reads it directly. The unit tests of a Tine run Minecraft without
+     * Atlantis make the field public, so a server reads it directly. The unit tests of an addon run Minecraft without
      * them, and the direct read throws {@link IllegalAccessError}. From then on the field is read by reflection.
      *
      * @param stack the command source stack
@@ -169,7 +169,7 @@ public final class Permissions {
      * @param node the permission node
      * @param fallback the value when no permission mod sets the node
      * @return {@code true} if the player has the node. {@code false} when the player is offline, except for a test
-     *     player of {@code TineTesting}.
+     *     player of {@code AddonTesting}.
      */
     public static boolean check(PlayerReference player, String node, PermissionDefault fallback) {
         var entity = player.entity();
@@ -260,16 +260,16 @@ public final class Permissions {
     }
 
     /**
-     * Adds a node that is not known at compile time, for example from a config. A node that is added before the
-     * server starts is registered on NeoForge, so that permission mods can list it. A node of a Tine is removed when the
-     * Tine is torn down.
+     * Adds a node that is not known at compile time, for example from a config. A node that is added before the server
+     * starts is registered on NeoForge, so that permission mods can list it. A node of an addon is removed when the
+     * addon is torn down.
      *
      * @param node the permission node
      * @param fallback the default of the node
      * @return {@code true} if the node was added. {@code false} if it is not valid.
      */
     public static boolean declare(String node, PermissionDefault fallback) {
-        return PermissionRegistry.declare(Objects.requireNonNullElse(TineOwnership.callerTine(), PermissionRegistry.DECLARED), node, fallback);
+        return PermissionRegistry.declare(Objects.requireNonNullElse(AddonOwnership.callerAddon(), PermissionRegistry.DECLARED), node, fallback);
     }
 
     /**

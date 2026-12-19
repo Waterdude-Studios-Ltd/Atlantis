@@ -7,7 +7,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Marks that the mixin of the refused fixture Tine applied to {@link Bootstrap}. Trident refuses the Tine, so this
+ * Marks that the mixin of the refused fixture addon applied to {@link Bootstrap}. Trident refuses the addon, so this
  * mixin must never apply.
  */
 @Mixin(Bootstrap.class)

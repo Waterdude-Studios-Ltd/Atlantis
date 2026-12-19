@@ -1,7 +1,7 @@
 package de.waterdu.atlantis.ui.editor;
 
 import de.waterdu.atlantis.mod.Mods;
-import de.waterdu.atlantis.testing.TineTesting;
+import de.waterdu.atlantis.testing.AddonTesting;
 import de.waterdu.atlantis.ui.api.Button;
 import de.waterdu.atlantis.ui.api.ButtonCollector;
 import de.waterdu.atlantis.ui.api.Navigation;
@@ -37,7 +37,7 @@ class KitNavigationTest {
     @BeforeEach
     void bootstrap() {
         Mods.resetForTesting();
-        TineTesting.bootstrap();
+        AddonTesting.bootstrap();
     }
 
     /**
@@ -80,11 +80,11 @@ class KitNavigationTest {
             pages.add(new SlotListPage("Slots", target.field("slots"), rows, 0, null));
         }
 
-        var player = TineTesting.operator();
+        var player = AddonTesting.operator();
         for (var page : pages) {
             var navigation = page.navigation();
-            var buttons = TineTesting.buttons(page, player);
-            assertThat(TineTesting.navigationInChest(page, player)).as("navigation in the chest of %s", page.getClass().getSimpleName()).isEmpty();
+            var buttons = AddonTesting.buttons(page, player);
+            assertThat(AddonTesting.navigationInChest(page, player)).as("navigation in the chest of %s", page.getClass().getSimpleName()).isEmpty();
             assertThat(page.options(player).isInventoryHidden()).as("inventory of %s", page.getClass().getSimpleName()).isTrue();
             assertThat(buttons).as("Go Back of %s", page.getClass().getSimpleName())
                     .anyMatch(button -> button.index() == navigation.back() && button.isNavigation() && KitPagesTest.name(button).equals("Go Back"));
@@ -127,11 +127,11 @@ class KitNavigationTest {
             pages.add(new SlotListPage("Slots", target.field("slots"), rows, 0, null));
         }
 
-        var player = TineTesting.operator();
+        var player = AddonTesting.operator();
         for (var page : pages) {
             var navigation = page.navigation();
             var rows = page.options(player).rows();
-            var filled = TineTesting.buttons(page, player).stream()
+            var filled = AddonTesting.buttons(page, player).stream()
                     .filter(button -> button.page() <= 0 && navigation.isInChest(button.index()))
                     .map(button -> button.index() / Navigation.COLUMNS)
                     .distinct()
@@ -158,7 +158,7 @@ class KitNavigationTest {
         });
         var navigation = Navigation.of(rows);
 
-        var buttons = TineTesting.buttons(page, TineTesting.operator());
+        var buttons = AddonTesting.buttons(page, AddonTesting.operator());
 
         assertThat(buttons).filteredOn(button -> button.page() == 0 && navigation.isInChest(button.index())).hasSize(size);
         assertThat(buttons).filteredOn(button -> button.page() == 1 && navigation.isInChest(button.index())).hasSize(1);
@@ -167,14 +167,14 @@ class KitNavigationTest {
     }
 
     /**
-     * Checks that a control of the Tine in the action row leaves every chest row to the settings.
+     * Checks that a control of the addon in the action row leaves every chest row to the settings.
      */
     @Test
-    void aControlOfTheTineInTheActionRowLeavesTheChestToTheSettings() {
+    void aControlOfTheAddonInTheActionRowLeavesTheChestToTheSettings() {
         var values = new Values();
         var placed = new Controlled(Binding.target(values, () -> {}), Navigation.of(6).action(8));
 
-        var placedButtons = TineTesting.buttons(placed, TineTesting.operator());
+        var placedButtons = AddonTesting.buttons(placed, AddonTesting.operator());
 
         assertThat(KitPagesTest.name(KitPagesTest.at(placedButtons, Navigation.of(6).action(8)))).isEqualTo("Delete");
         assertThat(placedButtons).filteredOn(button -> button.page() == 0 && button.index() < 54).hasSize(54);
@@ -189,7 +189,7 @@ class KitNavigationTest {
         values.names = new ArrayList<>(IntStream.range(0, 60).mapToObj(Integer::toString).toList());
         var page = new ListPage<>("List", Binding.<List<String>>field(values, "names", () -> {}), name -> Button.builder().name(name).item(Items.PAPER), null).adds(() -> "new");
 
-        var buttons = TineTesting.buttons(page, TineTesting.operator());
+        var buttons = AddonTesting.buttons(page, AddonTesting.operator());
 
         assertThat(KitPagesTest.name(KitPagesTest.at(buttons, Navigation.of(6).action(0)))).isEqualTo("Add");
         assertThat(buttons).filteredOn(button -> button.page() == 0 && button.index() < 54).hasSize(54);
@@ -202,21 +202,21 @@ class KitNavigationTest {
     @Test
     void aPageThatShowsTheInventoryKeepsItsNavigationInTheLastRow() {
         var page = new Shown();
-        var player = TineTesting.operator();
+        var player = AddonTesting.operator();
 
         assertThat(page.options(player).isInventoryHidden()).isFalse();
         assertThat(page.navigation()).isEqualTo(Navigation.withInventory(3));
-        assertThat(TineTesting.navigationInChest(page, player)).extracting(Button::index).containsExactly(22);
+        assertThat(AddonTesting.navigationInChest(page, player)).extracting(Button::index).containsExactly(22);
     }
 
     /**
-     * Checks that a page for players puts page buttons with the name and the item of the Tine on the navigation bar: a
+     * Checks that a page for players puts page buttons with the name and the item of the addon on the navigation bar: a
      * next page button on each page but the last, and a previous page button on each page but the first.
      */
     @Test
-    void pageButtonsOfTheTineGoOnTheBar() {
+    void pageButtonsOfTheAddonGoOnTheBar() {
         var navigation = Navigation.of(3);
-        var buttons = TineTesting.buttons(new Players(navigation, 60), TineTesting.player());
+        var buttons = AddonTesting.buttons(new Players(navigation, 60), AddonTesting.player());
 
         var next = buttons.stream().filter(button -> button.index() == navigation.nextPage()).toList();
         var previous = buttons.stream().filter(button -> button.index() == navigation.previousPage()).toList();
@@ -232,7 +232,7 @@ class KitNavigationTest {
             assertThat(KitPagesTest.name(button)).isEqualTo("Zurück");
             assertThat(button.isNavigation()).isTrue();
         });
-        assertThat(TineTesting.navigationInChest(new Players(navigation, 60), TineTesting.player())).isEmpty();
+        assertThat(AddonTesting.navigationInChest(new Players(navigation, 60), AddonTesting.player())).isEmpty();
     }
 
     /**
@@ -303,7 +303,7 @@ class KitNavigationTest {
     }
 
     /**
-     * A list of players on a page for players, with page buttons whose names come from the lang text of a Tine.
+     * A list of players on a page for players, with page buttons whose names come from the lang text of an addon.
      */
     private static final class Players implements Page {
 

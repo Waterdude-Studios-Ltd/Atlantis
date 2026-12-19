@@ -2,7 +2,7 @@ package de.waterdu.atlantis.mod.impl.neoforge;
 
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionCheck;
-import de.waterdu.atlantis.trident.TineContainer;
+import de.waterdu.atlantis.trident.AddonContainer;
 import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.trident.TridentHost;
 import net.neoforged.fml.loading.FMLLoader;
@@ -16,7 +16,7 @@ import java.util.function.Supplier;
 
 /**
  * Gives {@link Trident} the parts of NeoForge that it needs. It touches no Minecraft classes and does not use
- * {@code ModList}, so Trident can discover Tines before Minecraft classes load.
+ * {@code ModList}, so Trident can discover addons before Minecraft classes load.
  */
 public class NeoForgeTridentHost implements TridentHost {
 
@@ -40,10 +40,10 @@ public class NeoForgeTridentHost implements TridentHost {
     }
 
     /**
-     * Checks if the loading mod list of FML has the mod, or if Trident has loaded a Tine with the ID.
+     * Checks if the loading mod list of FML has the mod, or if Trident has loaded an addon with the ID.
      *
-     * @param modId the ID of the mod or Tine
-     * @return {@code true} if the mod or Tine is loaded
+     * @param modId the ID of the mod or addon
+     * @return {@code true} if the mod or addon is loaded
      */
     @Override
     public boolean isModLoaded(String modId) {
@@ -51,7 +51,7 @@ public class NeoForgeTridentHost implements TridentHost {
     }
 
     /**
-     * Gets the info of the mods in the loading mod list of FML and of the loaded Tines. The authors and the issue
+     * Gets the info of the mods in the loading mod list of FML and of the loaded addons. The authors and the issue
      * tracker come from the mod config.
      *
      * @return the info of the mods. The mods of FML have no version check.
@@ -70,7 +70,7 @@ public class NeoForgeTridentHost implements TridentHost {
     /**
      * Installs a {@link TridentClassLoader} as a child of the class loader of Atlantis.
      *
-     * @param jars the jars and directories of the Tines
+     * @param jars the jars and directories of the addons
      * @return the new class loader
      */
     @Override
@@ -79,13 +79,13 @@ public class NeoForgeTridentHost implements TridentHost {
     }
 
     /**
-     * Sets the source of the Tine in the {@link TridentClassLoader} to its current generation. It does nothing if the
+     * Sets the source of the addon in the {@link TridentClassLoader} to its current generation. It does nothing if the
      * loader is not installed.
      *
-     * @param container the Tine with its new generation
+     * @param container the addon with its new generation
      */
     @Override
-    public void updateClassSource(TineContainer container) {
+    public void updateClassSource(AddonContainer container) {
         var loader = TridentClassLoader.instance();
         if (loader != null) {
             loader.update(container);
@@ -93,16 +93,16 @@ public class NeoForgeTridentHost implements TridentHost {
     }
 
     /**
-     * Removes the source of the Tine from the {@link TridentClassLoader}. It does nothing if the loader is not
+     * Removes the source of the addon from the {@link TridentClassLoader}. It does nothing if the loader is not
      * installed.
      *
-     * @param tineId the ID of the Tine
+     * @param addonId the ID of the addon
      */
     @Override
-    public void removeClassSource(String tineId) {
+    public void removeClassSource(String addonId) {
         var loader = TridentClassLoader.instance();
         if (loader != null) {
-            loader.remove(tineId);
+            loader.remove(addonId);
         }
     }
 

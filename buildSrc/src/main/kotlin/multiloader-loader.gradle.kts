@@ -18,10 +18,10 @@ val commonGametestResources: Configuration = configurations.create("commonGamete
     isCanBeResolved = true
 }
 
-val tineEarlyFixture: Configuration = configurations.create("tineEarlyFixture") {
+val addonEarlyFixture: Configuration = configurations.create("addonEarlyFixture") {
     isCanBeResolved = true
 }
-val tineRefusedFixture: Configuration = configurations.create("tineRefusedFixture") {
+val addonRefusedFixture: Configuration = configurations.create("addonRefusedFixture") {
     isCanBeResolved = true
 }
 
@@ -50,8 +50,8 @@ dependencies {
     commonResources(project(path = commonPath, configuration = "commonResources"))
     commonGametestJava(project(path = commonPath, configuration = "commonGametestJava"))
     commonGametestResources(project(path = commonPath, configuration = "commonGametestResources"))
-    tineEarlyFixture(project(path = commonPath, configuration = "tineEarlyFixture"))
-    tineRefusedFixture(project(path = commonPath, configuration = "tineRefusedFixture"))
+    addonEarlyFixture(project(path = commonPath, configuration = "addonEarlyFixture"))
+    addonRefusedFixture(project(path = commonPath, configuration = "addonRefusedFixture"))
 
     "compileOnly"("org.jspecify:jspecify:1.0.0")
     "annotationProcessor"("org.jspecify:jspecify:1.0.0")

@@ -4,8 +4,8 @@ import com.google.common.collect.Lists;
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.level.level.impl.AtlantisChunkGenerator;
 import de.waterdu.atlantis.level.level.impl.VoidStructureGridChunkGenerator;
-import de.waterdu.atlantis.trident.TineOwnership;
-import de.waterdu.atlantis.trident.TineRegistries;
+import de.waterdu.atlantis.trident.AddonOwnership;
+import de.waterdu.atlantis.trident.AddonRegistries;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapped;
 import de.waterdu.atlantis.util.bootstrap.Entrypoint;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
@@ -126,8 +126,8 @@ public final class AtlantisLevelRegistry {
     }
 
     /**
-     * Adds a chunk generator function without crediting it to the calling Tine. The static initializer uses this for
-     * the built-in generators, because a Tine can be the first code that loads this class.
+     * Adds a chunk generator function without crediting it to the calling addon. The static initializer uses this for
+     * the built-in generators, because an addon can be the first code that loads this class.
      *
      * @param namespace the namespace of the key
      * @param path the path of the key
@@ -141,8 +141,8 @@ public final class AtlantisLevelRegistry {
     }
 
     /**
-     * Adds a dimension type function without crediting it to the calling Tine. The static initializer uses this for
-     * the built-in dimension types, because a Tine can be the first code that loads this class.
+     * Adds a dimension type function without crediting it to the calling addon. The static initializer uses this for
+     * the built-in dimension types, because an addon can be the first code that loads this class.
      *
      * @param namespace the namespace of the key
      * @param path the path of the key
@@ -166,9 +166,9 @@ public final class AtlantisLevelRegistry {
      */
     public static ResourceLocation registerChunkGenerator(String namespace, String path, ChunkGeneratorFunction chunkGenerator) {
         var key = AtlantisLevelRegistry.putChunkGenerator(namespace, path, chunkGenerator);
-        var owner = TineOwnership.callerTine();
+        var owner = AddonOwnership.callerAddon();
         if (owner != null) {
-            TineRegistries.markRestartRequired(owner, "registered the chunk generator " + key);
+            AddonRegistries.markRestartRequired(owner, "registered the chunk generator " + key);
         }
 
         return key;
@@ -221,9 +221,9 @@ public final class AtlantisLevelRegistry {
      */
     public static ResourceLocation registerDimensionType(String namespace, String path, LevelElementFunction<DimensionType> dimensionType) {
         var key = AtlantisLevelRegistry.putDimensionType(namespace, path, dimensionType);
-        var owner = TineOwnership.callerTine();
+        var owner = AddonOwnership.callerAddon();
         if (owner != null) {
-            TineRegistries.markRestartRequired(owner, "registered the dimension type " + key);
+            AddonRegistries.markRestartRequired(owner, "registered the dimension type " + key);
         }
 
         return key;

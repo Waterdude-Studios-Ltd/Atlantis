@@ -2,6 +2,7 @@ package de.waterdu.atlantis.mixin.level;
 
 import com.mojang.authlib.GameProfile;
 import de.waterdu.atlantis.level.runtime.RuntimeDimensionTypes;
+import de.waterdu.atlantis.mixin.network.MixinServerCommonPacketListenerImpl;
 import net.minecraft.network.protocol.configuration.ServerboundSelectKnownPacks;
 import net.minecraft.server.network.ServerConfigurationPacketListenerImpl;
 import org.spongepowered.asm.mixin.Final;
@@ -31,6 +32,6 @@ public abstract class MixinServerConfigurationPacketListenerImpl {
      */
     @Inject(method = "handleSelectKnownPacks", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/network/config/SynchronizeRegistriesTask;handleResponse(Ljava/util/List;Ljava/util/function/Consumer;)V"))
     private void atlantis$recordSentDimensionTypes(ServerboundSelectKnownPacks packet, CallbackInfo ci) {
-        RuntimeDimensionTypes.onRegistriesSent(this.gameProfile.getId());
+        RuntimeDimensionTypes.onRegistriesSent(this.gameProfile.getId(), ((MixinServerCommonPacketListenerImpl) (Object) this).atlantis$getConnection());
     }
 }

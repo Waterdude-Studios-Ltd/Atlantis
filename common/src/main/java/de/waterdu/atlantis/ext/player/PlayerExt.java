@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.ext.player;
 
+import de.waterdu.atlantis.network.ClientInfo;
 import de.waterdu.atlantis.ui.api.Page;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import net.kyori.adventure.audience.Audience;
@@ -9,7 +10,7 @@ import org.jspecify.annotations.Nullable;
 
 
 /**
- * Adds player reference, UI, container and Adventure helpers to {@link net.minecraft.world.entity.player.Player}. The
+ * Adds player reference, UI, container, Adventure and client info helpers to {@link net.minecraft.world.entity.player.Player}. The
  * interface is injected into the player class.
  */
 public interface PlayerExt {
@@ -29,6 +30,17 @@ public interface PlayerExt {
      */
     default Audience audience() {
         return Audience.empty();
+    }
+
+    /**
+     * Gives what the client of this player told the server in its hello when the player joined: its Atlantis version,
+     * its protocol version and its addons.
+     *
+     * @return the info of the client of the server player. {@link ClientInfo#NONE} for a client without Atlantis, a
+     *     client that did not answer in time, and other players.
+     */
+    default ClientInfo client() {
+        return ClientInfo.NONE;
     }
 
     /**

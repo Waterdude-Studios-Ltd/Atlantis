@@ -7,7 +7,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Marks that the mixin of the early fixture Tine applied to {@link Bootstrap}, a class that loads before mods are
+ * Marks that the mixin of the early fixture addon applied to {@link Bootstrap}, a class that loads before mods are
  * constructed.
  */
 @Mixin(Bootstrap.class)

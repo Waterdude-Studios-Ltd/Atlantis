@@ -1,0 +1,417 @@
+package de.waterdu.atlantis.client.network;
+
+import de.waterdu.atlantis.Atlantis;
+import de.waterdu.atlantis.AtlantisLogger;
+import de.waterdu.atlantis.mixin.network.MixinClientCommonPacketListenerImpl;
+import de.waterdu.atlantis.network.ClientInfo;
+import de.waterdu.atlantis.network.Network;
+import de.waterdu.atlantis.network.internal.BadFrameException;
+import de.waterdu.atlantis.network.internal.ConnectionFrames;
+import de.waterdu.atlantis.network.internal.FrameConnection;
+import de.waterdu.atlantis.network.internal.FrameKind;
+import de.waterdu.atlantis.network.internal.FrameRate;
+import de.waterdu.atlantis.network.internal.FrameReader;
+import de.waterdu.atlantis.network.internal.FrameWriter;
+import de.waterdu.atlantis.network.internal.Frames;
+import de.waterdu.atlantis.network.internal.Hello;
+import de.waterdu.atlantis.network.internal.MessageRegistry;
+import de.waterdu.atlantis.network.internal.Peer;
+import de.waterdu.atlantis.network.internal.Requests;
+import de.waterdu.atlantis.network.internal.SyncedValues;
+import de.waterdu.atlantis.network.internal.AddonSchemas;
+import de.waterdu.atlantis.trident.Trident;
+import de.waterdu.atlantis.util.java.ExceptionUtils;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.Connection;
+import net.minecraft.network.PacketListener;
+import net.minecraft.network.protocol.PacketFlow;
+import org.jspecify.annotations.Nullable;
+
+import java.lang.ref.WeakReference;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * The client side of the {@code atlantis:main} channel. It reads the frames that come to the client with
+ * {@link Frames}, runs their handlers on the client main thread, and sends frames to the server through the
+ * {@link ClientChannel} of the loader. It answers the hello request of the server with the hello of this client, and
+ * passes the messages and replies of the server to {@link MessageRegistry}, and its synced values to
+ * {@link SyncedValues}.
+ * Only client code uses it: a dedicated server never loads it.
+ */
+public final class ClientNetwork {
+
+    private static final int EXPIRE_INTERVAL_TICKS = 20;
+
+    private static volatile @Nullable ClientChannel channel;
+    private static volatile WeakReference<Connection> lastConnection = new WeakReference<>(null);
+    private static int ticks;
+
+    /**
+     * Prevents instantiation.
+     */
+    private ClientNetwork() {
+        ExceptionUtils.throwCannotInstantiateClassException();
+    }
+
+    /**
+     * Installs the channel of the loader, the receiver of the frames that come to the client into {@link Frames}, the
+     * client handlers of {@link FrameKind#HELLO_REQUEST}, {@link FrameKind#MESSAGE}, {@link FrameKind#REPLY} and
+     * {@link FrameKind#SYNC}, and the link of this client to its server into {@link MessageRegistry} and
+     * {@link SyncedValues}. The client entry point of each loader calls it once.
+     *
+     * @param channel the channel of the loader
+     */
+    public static void install(ClientChannel channel) {
+        ClientNetwork.channel = channel;
+        Frames.installClient(ClientNetwork::receive);
+        Frames.handleOnClient(FrameKind.HELLO_REQUEST, ClientNetwork::onHelloRequest);
+        Frames.handleOnClient(FrameKind.MESSAGE, ClientNetwork::onMessage);
+        Frames.handleOnClient(FrameKind.REPLY, ClientNetwork::onMessage);
+        Frames.handleOnClient(FrameKind.SYNC, ClientNetwork::onSync);
+        MessageRegistry.installClient(ClientNetwork::server);
+        SyncedValues.installClient(ClientNetwork::gameFrames, ClientNetwork::isEnabledInGame);
+    }
+
+    /**
+     * Gives the addons whose messages are on for a connection: the server has the protocol version of this client, and
+     * has each addon with the schema hash that the addon has on this client. The hello request of the server sets them.
+     *
+     * @param listener the client listener of the connection
+     * @return the IDs of the addons, or none before the hello request or after the connection closed
+     */
+    public static Set<String> enabledAddons(PacketListener listener) {
+        var state = ClientNetwork.frames(listener);
+        var addons = state == null ? null : state.attached(ServerAddons.class);
+        return addons == null ? Set.of() : addons.enabled;
+    }
+
+    /**
+     * Checks if the server of a connection can get frames.
+     *
+     * @param listener the client listener of the connection
+     * @return {@code true} if a channel is installed and the loader says that the server has it
+     */
+    public static boolean canSend(PacketListener listener) {
+        var channel = ClientNetwork.channel;
+        return channel != null && channel.canSend(listener);
+    }
+
+    /**
+     * Sends frames to the server as one unit, such as all the frames of one {@code FrameWriter.write} result. It never
+     * throws for a server without the channel. On NeoForge the server can remove the channel between the check and the
+     * send, or between two frames of the unit, and NeoForge then refuses the send: the frames that are left are not
+     * sent.
+     *
+     * @param listener the client listener of the connection
+     * @param frames the data of the frames, in the order to send them
+     * @return {@code true} if the frames were sent, {@code false} if the server does not have the channel, removed it
+     *     during the send, the connection closed, or the frames would go above the rate of {@link FrameRate}, which
+     *     the server checks too
+     */
+    public static boolean send(PacketListener listener, List<byte[]> frames) {
+        var channel = ClientNetwork.channel;
+        if (channel == null || !channel.canSend(listener)) {
+            return false;
+        }
+
+        var state = ClientNetwork.frames(listener);
+        if (state == null || !state.sendRate().tryAcquire(frames.size(), System.nanoTime())) {
+            return false;
+        }
+
+        try {
+            state.sendAll(frames, frame -> channel.send(listener, frame));
+            return true;
+        } catch (UnsupportedOperationException e) {
+            AtlantisLogger.debug("Did not send frames to the server, which removed the channel: {}", e.toString());
+            return false;
+        }
+    }
+
+    /**
+     * Forgets the addons whose messages were on for a connection, when a configuration of the connection starts. The
+     * server decides them again with its hello request. A server that does not send one, such as a server without
+     * Atlantis behind a proxy, or one whose hello timed out, leaves none on.
+     *
+     * @param connection the connection
+     */
+    public static void onConfigurationStart(Connection connection) {
+        var state = ((FrameConnection) connection).atlantis$existingFrames();
+        var addons = state == null ? null : state.attached(ServerAddons.class);
+        if (addons != null) {
+            addons.enabled = Set.of();
+        }
+    }
+
+    /**
+     * Gives the registries that frames of a connection use. In the game these are the registries of the connection. In
+     * the configuration phase the client has only the built-in registries.
+     *
+     * @param listener the client listener of the connection
+     * @return the registries
+     */
+    public static RegistryAccess registryAccess(PacketListener listener) {
+        if (listener instanceof ClientPacketListener game) {
+            return game.registryAccess();
+        }
+        return RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
+    }
+
+    /**
+     * Gives the frame state of the connection of a client listener.
+     *
+     * @param listener the client listener
+     * @return the state, or {@code null} after the connection handled its disconnection
+     */
+    public static @Nullable ConnectionFrames frames(PacketListener listener) {
+        return ((FrameConnection) ClientNetwork.connection(listener)).atlantis$frames();
+    }
+
+    /**
+     * Once a second, drops the message parts of the last connection that got a frame when they waited too long, and
+     * fails the requests that waited too long for their reply with {@link Requests#expireAll(long)}. The client tick of
+     * each loader calls it.
+     */
+    public static void tick() {
+        if (++ticks % EXPIRE_INTERVAL_TICKS != 0) {
+            return;
+        }
+
+        var connection = lastConnection.get();
+        if (connection != null) {
+            Frames.expire(((FrameConnection) connection).atlantis$existingFrames());
+        }
+
+        Requests.expireAll(System.nanoTime());
+    }
+
+    /**
+     * Gives the server that this client is in the game on.
+     *
+     * @return the server, or {@code null} if this client is not in the game
+     */
+    private static @Nullable Peer server() {
+        var listener = Minecraft.getInstance().getConnection();
+        return listener == null ? null : new ServerPeer(listener);
+    }
+
+    /**
+     * Handles a message or reply of the server, on the client main thread, with {@link MessageRegistry}.
+     *
+     * @param listener the client listener of the connection
+     * @param connection the frame state of the connection
+     * @param frame the message or reply
+     * @throws BadFrameException if the frame came in the configuration phase, or is bad
+     */
+    private static void onMessage(PacketListener listener, ConnectionFrames connection, FrameReader.Frame frame) {
+        if (!(listener instanceof ClientPacketListener game)) {
+            throw new BadFrameException("The server sent a " + frame.kind() + " frame in the configuration phase");
+        }
+
+        MessageRegistry.receiveOnClient(new ServerPeer(game), connection, frame);
+    }
+
+    /**
+     * Handles the synced values of the server, on the client main thread, with {@link SyncedValues}.
+     *
+     * @param listener the client listener of the connection
+     * @param connection the frame state of the connection
+     * @param frame the {@code SYNC} frame
+     * @throws BadFrameException if the frame came in the configuration phase, or cannot be read
+     */
+    private static void onSync(PacketListener listener, ConnectionFrames connection, FrameReader.Frame frame) {
+        if (!(listener instanceof ClientPacketListener game)) {
+            throw new BadFrameException("The server sent a SYNC frame in the configuration phase");
+        }
+
+        SyncedValues.receiveOnClient(connection, frame, addonId -> new ServerPeer(game).isEnabled(addonId));
+    }
+
+    /**
+     * Gives the frame state of the connection that this client is in the game on, for the synced values that it got.
+     *
+     * @return the state, or {@code null} if this client is not in the game
+     */
+    private static @Nullable ConnectionFrames gameFrames() {
+        var listener = Minecraft.getInstance().getConnection();
+        return listener == null ? null : ClientNetwork.frames(listener);
+    }
+
+    /**
+     * Checks if the messages and synced values of an addon are on for the connection that this client is in the game
+     * on.
+     *
+     * @param addonId the ID of the addon
+     * @return {@code true} if this client is in the game and the addon is on for its connection
+     */
+    private static boolean isEnabledInGame(String addonId) {
+        var listener = Minecraft.getInstance().getConnection();
+        return listener != null && new ServerPeer(listener).isEnabled(addonId);
+    }
+
+    /**
+     * Handles the hello request of the server, on the client main thread: records the addons whose messages are on for
+     * the connection, and replies with the hello of this client through the listener that got the request. A
+     * reconfiguration sends a new request on the same connection, which replaces the addons.
+     *
+     * @param listener the client listener of the connection
+     * @param connection the frame state of the connection
+     * @param frame the hello request
+     * @throws BadFrameException if the request cannot be read
+     */
+    private static void onHelloRequest(PacketListener listener, ConnectionFrames connection, FrameReader.Frame frame) {
+        var request = Hello.Request.read(frame);
+        var local = AddonSchemas.current();
+        var enabled = new HashSet<String>();
+        if (request.protocol() == Network.PROTOCOL) {
+            request.addons().forEach((id, hash) -> {
+                if (hash.equals(local.get(id))) {
+                    enabled.add(id);
+                }
+            });
+        }
+
+        connection.attachment(ServerAddons.class, ServerAddons::new).enabled = Set.copyOf(enabled);
+
+        var addons = new HashMap<String, ClientInfo.AddonInfo>();
+        local.forEach((id, hash) -> {
+            var container = Trident.container(id);
+            if (container != null) {
+                addons.put(id, new ClientInfo.AddonInfo(container.metadata().version(), hash));
+            }
+        });
+
+        var reply = new Hello.Reply(new ClientInfo(Atlantis.VERSION, Network.PROTOCOL, addons));
+        var frames = FrameWriter.write(FrameKind.HELLO, reply::write, ClientNetwork.registryAccess(listener), PacketFlow.SERVERBOUND);
+        if (!ClientNetwork.send(listener, frames)) {
+            AtlantisLogger.debug("Could not send the Atlantis hello to the server, which does not have the channel");
+        }
+    }
+
+    /**
+     * Gets a frame on the thread that the loader delivers it on, and passes it to {@link Frames}.
+     *
+     * @param listener the client listener of the connection
+     * @param data the bytes of the frame
+     */
+    private static void receive(PacketListener listener, byte[] data) {
+        var connection = ClientNetwork.connection(listener);
+        var state = ((FrameConnection) connection).atlantis$frames();
+        if (state == null) {
+            return;
+        }
+
+        if (lastConnection.get() != connection) {
+            lastConnection = new WeakReference<>(connection);
+        }
+
+        Frames.acceptOnClient(listener, state, ClientNetwork.registryAccess(listener), data, Minecraft.getInstance());
+    }
+
+    /**
+     * @param listener a client listener
+     * @return the connection of the listener
+     */
+    private static Connection connection(PacketListener listener) {
+        return ((MixinClientCommonPacketListenerImpl) listener).atlantis$getConnection();
+    }
+
+    /**
+     * The server of a client in the game.
+     *
+     * @param listener the game listener of the client
+     */
+    private record ServerPeer(ClientPacketListener listener) implements Peer {
+
+        /**
+         * @return {@code "the server"}
+         */
+        @Override
+        public String name() {
+            return "the server";
+        }
+
+        /**
+         * @param addonId the ID of the addon
+         * @return {@code true} if the hello request of the server turned the messages of the addon on, and the addon is
+         *     still loaded on this client
+         */
+        @Override
+        public boolean isEnabled(String addonId) {
+            return ClientNetwork.enabledAddons(this.listener).contains(addonId) && AddonSchemas.current().containsKey(addonId);
+        }
+
+        /**
+         * @param addonId the ID of the addon
+         * @return {@code true} if the hello request of the server turned the messages of the addon on
+         */
+        @Override
+        public boolean wasAdvertised(String addonId) {
+            return ClientNetwork.enabledAddons(this.listener).contains(addonId);
+        }
+
+        /**
+         * @return the registries of the connection
+         */
+        @Override
+        public RegistryAccess registryAccess() {
+            return this.listener.registryAccess();
+        }
+
+        /**
+         * @param frames the data of the frames
+         * @return {@code true} if the frames were sent
+         */
+        @Override
+        public boolean send(List<byte[]> frames) {
+            return ClientNetwork.send(this.listener, frames);
+        }
+
+        /**
+         * @param task the task to run on the client main thread
+         */
+        @Override
+        public void execute(Runnable task) {
+            Minecraft.getInstance().execute(task);
+        }
+
+        /**
+         * @return {@code true} while the connection is connected
+         */
+        @Override
+        public boolean isConnected() {
+            return this.listener.getConnection().isConnected();
+        }
+
+        /**
+         * @return the frame state of the connection
+         */
+        @Override
+        public @Nullable ConnectionFrames frames() {
+            return ClientNetwork.frames(this.listener);
+        }
+
+        /**
+         * @return a table that keeps the connection and the client main thread, not the listener
+         */
+        @Override
+        public Requests newRequests() {
+            var connection = this.listener.getConnection();
+            return new Requests(connection::isConnected, Minecraft.getInstance());
+        }
+    }
+
+    /**
+     * The addons whose messages are on for a connection, an attachment of the frame state of the connection.
+     */
+    private static final class ServerAddons {
+
+        private volatile Set<String> enabled = Set.of();
+    }
+}

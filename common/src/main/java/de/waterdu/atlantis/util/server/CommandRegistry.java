@@ -5,8 +5,8 @@ import com.mojang.brigadier.tree.CommandNode;
 import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.proxy.delegate.ModLoaderDelegate;
-import de.waterdu.atlantis.trident.TineContext;
-import de.waterdu.atlantis.trident.TineOwnership;
+import de.waterdu.atlantis.trident.AddonContext;
+import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.trident.TridentLogger;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.server.command.VanillaArguments;
@@ -30,8 +30,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 
 /**
- * Holds the command registrants that the loaders run on each command dispatcher. A registrant that a Tine registers
- * belongs to the Tine. The teardown of the Tine removes the registrant and the top-level command nodes that it added.
+ * Holds the command registrants that the loaders run on each command dispatcher. A registrant that an addon registers
+ * belongs to the addon. The teardown of the addon removes the registrant and the top-level command nodes that it added.
  */
 public final class CommandRegistry {
 
@@ -45,13 +45,13 @@ public final class CommandRegistry {
     }
 
     /**
-     * The loaders run the registrant for each dispatcher that they build, so it can run more than once. If a Tine
+     * The loaders run the registrant for each dispatcher that they build, so it can run more than once. If an addon
      * registers the registrant while a server runs, the registrant also runs on the live dispatcher at once.
      *
      * @param registrant the registrant that adds commands to a dispatcher
      */
     public static void register(Consumer<CommandDispatcher<CommandSourceStack>> registrant) {
-        var owner = TineOwnership.callerTine();
+        var owner = AddonOwnership.callerAddon();
         var entry = new Registrant(owner, registrant, ConcurrentHashMap.newKeySet(), new ArrayList<>());
         REGISTRANTS.add(entry);
 
@@ -59,7 +59,7 @@ public final class CommandRegistry {
             return;
         }
 
-        TineContext.of(owner).record(() -> CommandRegistry.remove(entry));
+        AddonContext.of(owner).record(() -> CommandRegistry.remove(entry));
         var server = CommandRegistry.server();
         if (server != null) {
             CommandRegistry.run(entry, server.getCommands().getDispatcher());
@@ -78,10 +78,10 @@ public final class CommandRegistry {
     }
 
     /**
-     * Removes the registrants of the Tine and every command node they added, also below existing commands, from the
+     * Removes the registrants of the addon and every command node they added, also below existing commands, from the
      * live dispatcher, then sends the new command tree to the online players.
      *
-     * @param owner the ID of the Tine
+     * @param owner the ID of the addon
      * @return the number of removed registrants
      */
     public static int unregisterAll(String owner) {
@@ -103,8 +103,8 @@ public final class CommandRegistry {
     }
 
     /**
-     * @param owner the ID of the Tine
-     * @return the number of registrants of the Tine
+     * @param owner the ID of the addon
+     * @return the number of registrants of the addon
      */
     public static int countOwnedBy(String owner) {
         var count = 0;
@@ -117,9 +117,9 @@ public final class CommandRegistry {
     }
 
     /**
-     * @param owner the ID of the Tine
-     * @return the names of the command nodes that the registrants of the Tine added. A node below an existing
-     *     command is named by its path, such as {@code atlantis mytine}.
+     * @param owner the ID of the addon
+     * @return the names of the command nodes that the registrants of the addon added. A node below an existing
+     *     command is named by its path, such as {@code atlantis myaddon}.
      */
     public static Set<String> nodesOwnedBy(String owner) {
         var names = new HashSet<String>();
@@ -321,7 +321,7 @@ public final class CommandRegistry {
                     if (registrant.owner() == null) {
                         AtlantisLogger.warn("The command node /{} has an argument type that only clients with its mod can read. Vanilla clients and clients of another loader cannot join a Fabric server, and do not get the command from a NeoForge server.", path);
                     } else {
-                        TridentLogger.warn("Tine {} adds the command node /{}, whose argument type only clients with its mod can read. Vanilla clients and clients of another loader cannot join a Fabric server, and do not get the command from a NeoForge server. Use a CommandArgument factory or an argument type of Minecraft.", registrant.owner(), path);
+                        TridentLogger.warn("Addon {} adds the command node /{}, whose argument type only clients with its mod can read. Vanilla clients and clients of another loader cannot join a Fabric server, and do not get the command from a NeoForge server. Use a CommandArgument factory or an argument type of Minecraft.", registrant.owner(), path);
                     }
                 }
             }
@@ -394,7 +394,7 @@ public final class CommandRegistry {
     /**
      * Holds one registrant.
      *
-     * @param owner the ID of the Tine that registered it, or {@code null} if no Tine registered it
+     * @param owner the ID of the addon that registered it, or {@code null} if no addon registered it
      * @param registrant the registrant
      * @param nodes the paths of the nodes that the registrant added to a dispatcher
      * @param edges the nodes that the registrant added, with their parents, for each dispatcher. Use

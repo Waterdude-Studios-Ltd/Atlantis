@@ -9,7 +9,7 @@ import java.nio.file.Path;
 import java.util.List;
 
 /**
- * Gives {@link Trident} the parts of the mod loader that it needs to discover and load Tines.
+ * Gives {@link Trident} the parts of the mod loader that it needs to discover and load addons.
  */
 public interface TridentHost {
 
@@ -19,8 +19,8 @@ public interface TridentHost {
     Path configDir();
 
     /**
-     * Gives the folder where the mod loader finds mod jars. Trident also finds Tine jars there. By default, this
-     * returns {@code null}, and Trident finds Tines only in its own folder.
+     * Gives the folder where the mod loader finds mod jars. Trident also finds addon jars there. By default, this
+     * returns {@code null}, and Trident finds addons only in its own folder.
      *
      * @return the mods folder of the mod loader, or {@code null} if the loader has none
      */
@@ -61,17 +61,17 @@ public interface TridentHost {
      * Makes the classes in the jars and directories loadable. By default, this creates a new class loader whose parent
      * is the class loader of Atlantis.
      *
-     * @return the class loader to load the Tine classes with
+     * @return the class loader to load the addon classes with
      */
     default ClassLoader addToClassPath(List<Path> jars) {
         return new URLClassLoader("trident", Trident.jarsToURLs(jars), TridentHost.class.getClassLoader());
     }
 
     /**
-     * Prepares a Tine jar before Trident reads its classes, for example by remapping it to the names of the runtime.
+     * Prepares an addon jar before Trident reads its classes, for example by remapping it to the names of the runtime.
      * By default, this returns the jar unchanged.
      *
-     * @param jar the jar of the Tine
+     * @param jar the jar of the addon
      * @return the jar to read the classes from
      */
     default Path prepare(Path jar) {
@@ -79,35 +79,35 @@ public interface TridentHost {
     }
 
     /**
-     * Makes classes of the Tine that are not loaded yet resolve to the bytes of its current generation. By default,
+     * Makes classes of the addon that are not loaded yet resolve to the bytes of its current generation. By default,
      * this does nothing, so only classes of the first generation can load.
      *
-     * @param container the Tine with its new generation
+     * @param container the addon with its new generation
      */
-    default void updateClassSource(TineContainer container) {
+    default void updateClassSource(AddonContainer container) {
         // noop
     }
 
     /**
-     * Stops class lookups from the source of an unloaded Tine. Classes that are loaded already stay loaded. By
+     * Stops class lookups from the source of an unloaded addon. Classes that are loaded already stay loaded. By
      * default, this does nothing.
      *
-     * @param tineId the ID of the Tine
+     * @param addonId the ID of the addon
      */
-    default void removeClassSource(String tineId) {
+    default void removeClassSource(String addonId) {
         // noop
     }
 
     /**
-     * Makes a resource of a Tine loadable under a new name, such as a mixin config under its generation name
+     * Makes a resource of an addon loadable under a new name, such as a mixin config under its generation name
      * {@code example.mixins.json@3}. By default, this does nothing, because the class loader of Trident serves the
-     * generation names from the {@link TineSource} of the Tine.
+     * generation names from the {@link AddonSource} of the addon.
      *
-     * @param tineId the ID of the Tine
+     * @param addonId the ID of the addon
      * @param name the new name of the resource
      * @param bytes the content of the resource
      */
-    default void publishResource(String tineId, String name, byte[] bytes) {
+    default void publishResource(String addonId, String name, byte[] bytes) {
         // noop
     }
 

@@ -11,8 +11,8 @@ import de.waterdu.atlantis.file.datatypes.PlayerData;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.permission.PermissionDefault;
-import de.waterdu.atlantis.trident.TineContext;
-import de.waterdu.atlantis.trident.TineOwnership;
+import de.waterdu.atlantis.trident.AddonContext;
+import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.server.CommandUtils;
 import de.waterdu.atlantis.util.server.ServerUtils;
@@ -42,8 +42,8 @@ import java.util.function.Supplier;
 /**
  * Asks a player to type a line in chat, for example a new value for an editor page. The line that answers the prompt
  * is not broadcast. A player has at most one prompt: a new prompt, a page that opens for the player, a logout and the
- * teardown of the Tine that asked end the old prompt. A prompt that {@link Builder#endsOnReload() ends on a reload}
- * also ends when a config of the Tine that asked is read again. The callbacks run on the server thread.
+ * teardown of the addon that asked end the old prompt. A prompt that {@link Builder#endsOnReload() ends on a reload}
+ * also ends when a config of the addon that asked is read again. The callbacks run on the server thread.
  *
  * <pre>{@code
  * static final ChatPrompt NAME = ChatPrompt.builder()
@@ -66,7 +66,7 @@ import java.util.function.Supplier;
 public final class ChatPrompt {
 
     private static final Map<UUID, Pending> PENDING = new ConcurrentHashMap<>();
-    private static final Set<TineContext> HOOKED = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+    private static final Set<AddonContext> HOOKED = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
     private static final AtomicBoolean REGISTERED = new AtomicBoolean(false);
     private static final String TEXT = "text";
 
@@ -175,7 +175,7 @@ public final class ChatPrompt {
     }
 
     /**
-     * Checks if the prompt ends when a config of its Tine is read again. See {@link Builder#endsOnReload()}.
+     * Checks if the prompt ends when a config of its addon is read again. See {@link Builder#endsOnReload()}.
      *
      * @return {@code true} if the prompt ends on a reload
      */
@@ -221,7 +221,7 @@ public final class ChatPrompt {
      */
     public void ask(ServerPlayer player, Consumer<String> onAnswer, Consumer<EndReason> onEnd) {
         var reference = PlayerReference.get(player);
-        this.ask(player.getUUID(), message -> MessageUtils.send(message, reference), TineOwnership.callerTine(), onAnswer, onEnd);
+        this.ask(player.getUUID(), message -> MessageUtils.send(message, reference), AddonOwnership.callerAddon(), onAnswer, onEnd);
     }
 
     /**
@@ -234,7 +234,7 @@ public final class ChatPrompt {
      */
     public static void askAll(ServerPlayer player, List<ChatPrompt> prompts, Consumer<List<String>> onAnswers, Consumer<EndReason> onEnd) {
         var reference = PlayerReference.get(player);
-        ChatPrompt.askFrom(player.getUUID(), message -> MessageUtils.send(message, reference), TineOwnership.callerTine(), List.copyOf(prompts), new ArrayList<>(), onAnswers, onEnd);
+        ChatPrompt.askFrom(player.getUUID(), message -> MessageUtils.send(message, reference), AddonOwnership.callerAddon(), List.copyOf(prompts), new ArrayList<>(), onAnswers, onEnd);
     }
 
     /**
@@ -336,31 +336,31 @@ public final class ChatPrompt {
     }
 
     /**
-     * Ends each prompt that a Tine asked, with {@link EndReason#RELOADED} and the reloaded message of the prompt.
+     * Ends each prompt that an addon asked, with {@link EndReason#RELOADED} and the reloaded message of the prompt.
      * Call it when an answer would change objects that are no longer in use, for example in a reload of your own. The
-     * prompts of editor pages end by themselves when a config of the Tine is read again, and every prompt of a Tine
+     * prompts of editor pages end by themselves when a config of the addon is read again, and every prompt of an addon
      * ends without a callback at its teardown.
      *
-     * @param tineId the ID of the Tine
+     * @param addonId the ID of the addon
      * @return the number of prompts that ended
      */
-    public static int cancelOwnedBy(String tineId) {
-        return ChatPrompt.endOwnedBy(tineId, false);
+    public static int cancelOwnedBy(String addonId) {
+        return ChatPrompt.endOwnedBy(addonId, false);
     }
 
     /**
-     * Ends the prompts that a Tine asked, with {@link EndReason#RELOADED}.
+     * Ends the prompts that an addon asked, with {@link EndReason#RELOADED}.
      *
-     * @param tineId the ID of the Tine
+     * @param addonId the ID of the addon
      * @param reloadOnly {@code true} to end only the prompts that end on a reload
      * @return the number of prompts that ended
      */
     @VisibleForTesting
-    static int endOwnedBy(String tineId, boolean reloadOnly) {
+    static int endOwnedBy(String addonId, boolean reloadOnly) {
         var count = 0;
         for (var entry : PENDING.entrySet()) {
             var pending = entry.getValue();
-            if (tineId.equals(pending.owner) && (!reloadOnly || pending.prompt.endsOnReload) && ChatPrompt.end(entry.getKey(), pending, EndReason.RELOADED, pending.prompt.reloadedMessage.get())) {
+            if (addonId.equals(pending.owner) && (!reloadOnly || pending.prompt.endsOnReload) && ChatPrompt.end(entry.getKey(), pending, EndReason.RELOADED, pending.prompt.reloadedMessage.get())) {
                 count++;
             }
         }
@@ -405,10 +405,10 @@ public final class ChatPrompt {
     }
 
     /**
-     * Ends the prompts of a Tine that end on a reload, after a read of a config of the Tine. A read of player data is
-     * no reload, so it ends none.
+     * Ends the prompts of an addon that end on a reload, after a read of a config of the addon. A read of player data
+     * is no reload, so it ends none.
      *
-     * @param owner the ID of the mod or Tine that owns the config
+     * @param owner the ID of the mod or addon that owns the config
      * @param type the class of the config
      * @return the number of prompts that ended
      */
@@ -484,7 +484,7 @@ public final class ChatPrompt {
      *
      * @param player the UUID of the player
      * @param reply sends a message to the player
-     * @param owner the ID of the Tine that asks, or {@code null}
+     * @param owner the ID of the addon that asks, or {@code null}
      * @param onAnswer gets the valid answer
      * @param onEnd runs when the prompt ends without an answer
      */
@@ -497,7 +497,7 @@ public final class ChatPrompt {
         }
 
         if (owner != null) {
-            var context = TineContext.of(owner);
+            var context = AddonContext.of(owner);
             if (HOOKED.add(context)) {
                 context.record(() -> PENDING.values().removeIf(it -> owner.equals(it.owner)));
             }
@@ -511,7 +511,7 @@ public final class ChatPrompt {
      *
      * @param player the UUID of the player
      * @param reply sends a message to the player
-     * @param owner the ID of the Tine that asks, or {@code null}
+     * @param owner the ID of the addon that asks, or {@code null}
      * @param prompts the prompts
      * @param answers the answers so far
      * @param onAnswers gets all answers
@@ -632,7 +632,7 @@ public final class ChatPrompt {
          */
         LOGGED_OUT,
         /**
-         * A config of the Tine that asked was read again, for a prompt that ends on a reload, or the Tine called
+         * A config of the addon that asked was read again, for a prompt that ends on a reload, or the addon called
          * {@link #cancelOwnedBy(String)}. The answer would change objects that are no longer in use, so do not open
          * the old page again.
          */
@@ -640,7 +640,7 @@ public final class ChatPrompt {
     }
 
     /**
-     * Builds a {@link ChatPrompt}. A message that the Tine does not set is a text of the lang file of Atlantis, read
+     * Builds a {@link ChatPrompt}. A message that the addon does not set is a text of the lang file of Atlantis, read
      * when the prompt sends it: {@code prompt.ask}, {@code prompt.cancelled}, {@code prompt.timed_out},
      * {@code prompt.empty} and {@code prompt.reloaded}.
      */
@@ -663,7 +663,7 @@ public final class ChatPrompt {
         private Builder() {}
 
         /**
-         * Ends the prompt with {@link EndReason#RELOADED} when a config of the Tine that asks is read again, for
+         * Ends the prompt with {@link EndReason#RELOADED} when a config of the addon that asks is read again, for
          * example at a reload. Use it when the answer changes an object of a config. The prompts of editor pages
          * always end on a reload.
          *
@@ -807,7 +807,7 @@ public final class ChatPrompt {
          *
          * @param prompt the prompt
          * @param reply sends a message to the player
-         * @param owner the ID of the Tine that asks, or {@code null}
+         * @param owner the ID of the addon that asks, or {@code null}
          * @param onAnswer gets the valid answer
          * @param onEnd runs when the prompt ends without an answer
          */

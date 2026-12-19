@@ -3,7 +3,7 @@ package de.waterdu.atlantis.util.item;
 import com.google.gson.GsonBuilder;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.test.LogCapture;
-import de.waterdu.atlantis.testing.TineTesting;
+import de.waterdu.atlantis.testing.AddonTesting;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Items;
@@ -33,7 +33,7 @@ class PokemonItemsTest {
     @BeforeEach
     void bootstrap() {
         Mods.resetForTesting();
-        TineTesting.bootstrap();
+        AddonTesting.bootstrap();
     }
 
     /**

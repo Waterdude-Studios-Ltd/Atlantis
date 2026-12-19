@@ -2,8 +2,8 @@ package de.waterdu.atlantis.util.placeholder;
 
 import com.google.common.annotations.VisibleForTesting;
 import de.waterdu.atlantis.mod.Mods;
-import de.waterdu.atlantis.trident.TineContext;
-import de.waterdu.atlantis.trident.TineOwnership;
+import de.waterdu.atlantis.trident.AddonContext;
+import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapped;
 import de.waterdu.atlantis.util.bootstrap.Entrypoint;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
@@ -67,13 +67,13 @@ public final class AtlantisPlaceholderProxy {
 
     /**
      * Atlantis uses only the first provider. It selects the provider at bootstrap, so add providers before that. The
-     * calling Tine owns the provider, and its teardown removes the provider.
+     * calling addon owns the provider, and its teardown removes the provider.
      *
      * @param provider the provider to add
      */
     public static void addPlaceholderProvider(PlaceholderProvider provider) {
         AtlantisPlaceholderProxy.PROVIDERS.add(provider);
-        TineContext.recordForCaller(() -> AtlantisPlaceholderProxy.removeProvider(provider));
+        AddonContext.recordForCaller(() -> AtlantisPlaceholderProxy.removeProvider(provider));
     }
 
     /**
@@ -91,8 +91,8 @@ public final class AtlantisPlaceholderProxy {
     }
 
     /**
-     * Listeners of the placeholder provider event can replace the provider. The extensions that were registered
-     * before are registered with the new provider too, so extensions that Tines register in their barbs, before the
+     * Listeners of the placeholder provider event can replace the provider. The extensions that were registered before
+     * are registered with the new provider too, so extensions that addons register in their setup methods, before the
      * provider is selected, are kept.
      *
      * @param provider the provider to select
@@ -102,13 +102,13 @@ public final class AtlantisPlaceholderProxy {
         var previous = AtlantisPlaceholderProxy.PROVIDER.getAndSet(selected);
         AtlantisPlaceholderProxy.replayRegistrations(selected);
 
-        var owner = TineOwnership.ownerOfObject(selected);
+        var owner = AddonOwnership.ownerOfObject(selected);
         if (owner == null) {
-            owner = TineOwnership.callerTine();
+            owner = AddonOwnership.callerAddon();
         }
 
         if (owner != null) {
-            TineContext.of(owner).record(() -> {
+            AddonContext.of(owner).record(() -> {
                 if (AtlantisPlaceholderProxy.PROVIDER.compareAndSet(selected, previous)) {
                     AtlantisPlaceholderProxy.replayRegistrations(previous);
                 }
@@ -138,9 +138,9 @@ public final class AtlantisPlaceholderProxy {
      * @param type the class of the context object
      */
     public static <T> void register(String id, String name, AtlantisPlaceholderExtension<T> extension, Class<T> type) {
-        var owner = TineOwnership.callerTine();
+        var owner = AddonOwnership.callerAddon();
         if (owner == null && extension != null) {
-            owner = TineOwnership.ownerOfObject(extension);
+            owner = AddonOwnership.ownerOfObject(extension);
         }
 
         if (owner == null) {
@@ -150,11 +150,11 @@ public final class AtlantisPlaceholderProxy {
             return;
         }
 
-        var bound = new TineBoundExtension<>(extension);
+        var bound = new AddonBoundExtension<>(extension);
         var registration = new Registration<>(id, name, bound, type);
         AtlantisPlaceholderProxy.REGISTRATIONS.add(registration);
         registration.registerWith(AtlantisPlaceholderProxy.PROVIDER.get());
-        TineContext.of(owner).record(() -> {
+        AddonContext.of(owner).record(() -> {
             bound.release();
             AtlantisPlaceholderProxy.REGISTRATIONS.remove(registration);
         });
@@ -224,12 +224,12 @@ public final class AtlantisPlaceholderProxy {
     }
 
     /**
-     * Wraps the placeholder extension of a Tine. Placeholder mods cannot remove extensions, so the teardown of the
-     * Tine releases the wrapped extension, and then the wrapper matches no placeholder.
+     * Wraps the placeholder extension of an addon. Placeholder mods cannot remove extensions, so the teardown of the
+     * addon releases the wrapped extension, and then the wrapper matches no placeholder.
      *
      * @param <T> the type of the context object
      */
-    private static final class TineBoundExtension<T> implements AtlantisPlaceholderExtension<T> {
+    private static final class AddonBoundExtension<T> implements AtlantisPlaceholderExtension<T> {
 
         private final String name;
         private final int priority;
@@ -240,9 +240,9 @@ public final class AtlantisPlaceholderProxy {
         /**
          * Creates the wrapper and copies the fixed values of the extension.
          *
-         * @param delegate the extension of the Tine
+         * @param delegate the extension of the addon
          */
-        private TineBoundExtension(AtlantisPlaceholderExtension<T> delegate) {
+        private AddonBoundExtension(AtlantisPlaceholderExtension<T> delegate) {
             this.name = delegate.name();
             this.priority = delegate.priority();
             this.description = List.copyOf(delegate.description());

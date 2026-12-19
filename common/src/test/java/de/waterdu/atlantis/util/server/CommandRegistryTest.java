@@ -3,8 +3,8 @@ package de.waterdu.atlantis.util.server;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
-import de.waterdu.atlantis.trident.TineContext;
-import de.waterdu.atlantis.trident.TineOwnership;
+import de.waterdu.atlantis.trident.AddonContext;
+import de.waterdu.atlantis.trident.AddonOwnership;
 import net.minecraft.commands.CommandSourceStack;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -22,12 +22,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class CommandRegistryTest {
 
     /**
-     * Removes the Tine contexts and owners that a test made.
+     * Removes the addon contexts and owners that a test made.
      */
     @AfterEach
-    void clearTineState() {
-        TineContext.clearForTesting();
-        TineOwnership.clearForTesting();
+    void clearAddonState() {
+        AddonContext.clearForTesting();
+        AddonOwnership.clearForTesting();
     }
 
     /**
@@ -61,21 +61,21 @@ class CommandRegistryTest {
     }
 
     /**
-     * Checks that a registrant of a Tine records the top-level nodes that it adds, and that
+     * Checks that a registrant of an addon records the top-level nodes that it adds, and that
      * {@link CommandRegistry#unregisterAll(String)} removes the registrant, so that new dispatchers do not get its
      * commands.
      */
     @Test
-    void unregisterAllRemovesRegistrantsOfTheTine() {
+    void unregisterAllRemovesRegistrantsOfTheAddon() {
         var name = freshName();
-        TineOwnership.runAs("tine_a", () -> CommandRegistry.register(dispatcher -> dispatcher.register(LiteralArgumentBuilder.<CommandSourceStack>literal(name).executes(context -> 1))));
+        AddonOwnership.runAs("addon_a", () -> CommandRegistry.register(dispatcher -> dispatcher.register(LiteralArgumentBuilder.<CommandSourceStack>literal(name).executes(context -> 1))));
         var first = new CommandDispatcher<CommandSourceStack>();
         CommandRegistry.registerAll(first);
 
-        assertThat(CommandRegistry.countOwnedBy("tine_a")).isEqualTo(1);
-        assertThat(CommandRegistry.nodesOwnedBy("tine_a")).containsExactly(name);
-        assertThat(CommandRegistry.unregisterAll("tine_a")).isEqualTo(1);
-        assertThat(CommandRegistry.countOwnedBy("tine_a")).isZero();
+        assertThat(CommandRegistry.countOwnedBy("addon_a")).isEqualTo(1);
+        assertThat(CommandRegistry.nodesOwnedBy("addon_a")).containsExactly(name);
+        assertThat(CommandRegistry.unregisterAll("addon_a")).isEqualTo(1);
+        assertThat(CommandRegistry.countOwnedBy("addon_a")).isZero();
         assertThat(CommandRegistry.removeNodes(first, List.of(name))).isEqualTo(1);
 
         var second = new CommandDispatcher<CommandSourceStack>();
@@ -84,19 +84,19 @@ class CommandRegistryTest {
     }
 
     /**
-     * Checks that the teardown of the {@link TineContext} of a Tine removes its registrants.
+     * Checks that the teardown of the {@link AddonContext} of an addon removes its registrants.
      */
     @Test
-    void teardownRemovesRegistrantsOfTheTine() {
+    void teardownRemovesRegistrantsOfTheAddon() {
         var name = freshName();
-        TineOwnership.runAs("tine_b", () -> CommandRegistry.register(dispatcher -> dispatcher.register(LiteralArgumentBuilder.<CommandSourceStack>literal(name).executes(context -> 1))));
+        AddonOwnership.runAs("addon_b", () -> CommandRegistry.register(dispatcher -> dispatcher.register(LiteralArgumentBuilder.<CommandSourceStack>literal(name).executes(context -> 1))));
 
-        assertThat(TineContext.of("tine_b").teardown()).isZero();
+        assertThat(AddonContext.of("addon_b").teardown()).isZero();
 
         var dispatcher = new CommandDispatcher<CommandSourceStack>();
         CommandRegistry.registerAll(dispatcher);
         assertThat(dispatcher.getRoot().getChild(name)).isNull();
-        assertThat(CommandRegistry.countOwnedBy("tine_b")).isZero();
+        assertThat(CommandRegistry.countOwnedBy("addon_b")).isZero();
     }
 
     /**
@@ -136,7 +136,7 @@ class CommandRegistryTest {
     }
 
     /**
-     * Checks that a registrant of a Tine that adds a subcommand under an existing command records that subcommand,
+     * Checks that a registrant of an addon that adds a subcommand under an existing command records that subcommand,
      * and not the existing command.
      */
     @Test
@@ -145,11 +145,11 @@ class CommandRegistryTest {
         var child = freshName();
         var dispatcher = new CommandDispatcher<CommandSourceStack>();
         dispatcher.register(LiteralArgumentBuilder.<CommandSourceStack>literal(parent).executes(context -> 1));
-        TineOwnership.runAs("tine_c", () -> CommandRegistry.register(d -> d.register(LiteralArgumentBuilder.<CommandSourceStack>literal(parent).then(LiteralArgumentBuilder.<CommandSourceStack>literal(child).executes(context -> 2)))));
+        AddonOwnership.runAs("addon_c", () -> CommandRegistry.register(d -> d.register(LiteralArgumentBuilder.<CommandSourceStack>literal(parent).then(LiteralArgumentBuilder.<CommandSourceStack>literal(child).executes(context -> 2)))));
 
         CommandRegistry.registerAll(dispatcher);
 
-        assertThat(CommandRegistry.nodesOwnedBy("tine_c")).containsExactly(parent + " " + child);
-        CommandRegistry.unregisterAll("tine_c");
+        assertThat(CommandRegistry.nodesOwnedBy("addon_c")).containsExactly(parent + " " + child);
+        CommandRegistry.unregisterAll("addon_c");
     }
 }

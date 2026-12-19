@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://waterdu.de/atlantis/schemas/addon.schema.json",
+  "title": "Addon",
+  "description": "Metadata of an addon, a mod loaded by Atlantis' Trident loader from config/atlantis/trident or the mods folder. Placed at the root of the addon's jar as addon.json.",
+  "type": "object",
+  "required": ["id", "version"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "id": {
+      "description": "Unique mod ID. Must not clash with any other addon or modloader mod.",
+      "type": "string",
+      "pattern": "^[a-z0-9_][a-z0-9_.-]*$"
+    },
+    "version": {
+      "description": "Semantic version of the addon, e.g. 1.0.0 or 1.2.0-beta.1.",
+      "type": "string",
+      "pattern": "^v?\\d+(\\.\\d+){0,2}(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$"
+    },
+    "name": {
+      "description": "Display name. Defaults to the ID.",
+      "type": "string"
+    },
+    "authors": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "issues": {
+      "description": "Issue tracker URL.",
+      "type": "string",
+      "format": "uri"
+    },
+    "updates_url": {
+      "description": "URL of an update file in NeoForge's format (homepage, promos, per-Minecraft-version changelogs). Used by /atlantis to tell if the addon is outdated.",
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https?://"
+    },
+    "atlantis": {
+      "$ref": "#/$defs/range",
+      "description": "Atlantis versions this addon supports.",
+      "default": "*"
+    },
+    "order": {
+      "description": "Load order among addons that don't depend on each other. Lower loads earlier.",
+      "type": "integer",
+      "default": 0
+    },
+    "depends": {
+      "description": "Required addons or modloader mods, by ID, with the versions they must match. Addon dependencies always load first.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/range"
+      },
+      "default": {}
+    },
+    "mixins": {
+      "description": "Mixin configs in the jar, by resource path, e.g. example.mixins.json. Mixins are written against Mojang names and need no refmap. Targets that the game loaded before addons were discovered can't be mixed into.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "\\.json$"
+      },
+      "uniqueItems": true,
+      "default": []
+    },
+    "reloadable": {
+      "description": "Allows /atlantis trident reinit and reload to tear this addon down and set it up again at runtime. The addon must undo its own static state in its @Addon.Teardown method.",
+      "type": "boolean",
+      "default": false
+    },
+    "reloadStrategy": {
+      "description": "How a reload replaces the classes of this addon. redefine changes the loaded classes in place and works with mixins. discard loads each version in a new class loader and only works for addons without mixins.",
+      "enum": ["redefine", "discard"],
+      "default": "redefine"
+    },
+    "reloadReplaysLogins": {
+      "description": "Replays the login event for each online player to this addon after a reinit or reload.",
+      "type": "boolean",
+      "default": true
+    }
+  },
+  "$defs": {
+    "range": {
+      "description": "Space-separated constraints that must all match, with || between alternatives. Constraints are *, a bare version (exact), or a version prefixed by =, >, >=, <, <=, ~ (same minor) or ^ (same major).",
+      "type": "string",
+      "examples": ["*", ">=9.0.1", "^1.2.0", ">=1.0.0 <2.0.0 || ^3.0.0"]
+    }
+  }
+}

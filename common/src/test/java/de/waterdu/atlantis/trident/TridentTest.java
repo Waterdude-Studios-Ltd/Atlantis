@@ -39,7 +39,7 @@ import static com.google.testing.compile.Compiler.javac;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Tests that {@link Trident} discovers, validates, orders and loads Tine jars.
+ * Tests that {@link Trident} discovers, validates, orders and loads addon jars.
  */
 @ExtendWith(AtlantisTestEnvironment.class)
 public class TridentTest {
@@ -49,10 +49,10 @@ public class TridentTest {
     private static final String MAIN = """
             package %1$s;
 
-            @de.waterdu.atlantis.trident.Tine
+            @de.waterdu.atlantis.trident.Addon
             public class Main {
-                @de.waterdu.atlantis.trident.Tine.Barb
-                static void barb() {
+                @de.waterdu.atlantis.trident.Addon.Setup
+                static void setup() {
                     de.waterdu.atlantis.trident.TridentTest.CALLS.add("%1$s");
                 }
             }
@@ -67,12 +67,12 @@ public class TridentTest {
     }
 
     /**
-     * Checks that the barb of a Tine runs before the other entrypoints of the Tine.
+     * Checks that the setup method of an addon runs before the other entrypoints of the addon.
      *
      * @param loader the test loader
      */
     @Test
-    void runsBarbsBeforeOtherEntrypoints(TestModLoader loader) throws IOException {
+    void runsSetupsBeforeOtherEntrypoints(TestModLoader loader) throws IOException {
         jar(loader, "a.jar", """
                 {"id": "a", "version": "1.0.0"}
                 """, compile(Map.of(
@@ -118,10 +118,10 @@ public class TridentTest {
                 "b.Main", """
                         package b;
 
-                        @de.waterdu.atlantis.trident.Tine
+                        @de.waterdu.atlantis.trident.Addon
                         public class Main {
-                            @de.waterdu.atlantis.trident.Tine.Barb
-                            static void barb() {
+                            @de.waterdu.atlantis.trident.Addon.Setup
+                            static void setup() {
                                 de.waterdu.atlantis.trident.TridentTest.CALLS.add(a.Api.greet());
                             }
                         }
@@ -137,16 +137,16 @@ public class TridentTest {
         bootstrap(loader);
 
         assertThat(CALLS).containsExactly("a", "hello from a");
-        assertThat(Trident.tines()).extracting(TineContainer::id).containsExactly("a", "b");
+        assertThat(Trident.addons()).extracting(AddonContainer::id).containsExactly("a", "b");
     }
 
     /**
-     * Checks that Tines without dependencies load in order of their {@code order} value.
+     * Checks that addons without dependencies load in order of their {@code order} value.
      *
      * @param loader the test loader
      */
     @Test
-    void ordersIndependentTinesByOrderThenId(TestModLoader loader) throws IOException {
+    void ordersIndependentAddonsByOrderThenId(TestModLoader loader) throws IOException {
         var classes = compile(Map.of("a.Main", MAIN.formatted("a"), "b.Main", MAIN.formatted("b"), "c.Main", MAIN.formatted("c")));
         jar(loader, "a.jar", """
                 {"id": "a", "version": "1.0.0", "order": 5}
@@ -164,12 +164,12 @@ public class TridentTest {
     }
 
     /**
-     * Checks that a Tine whose {@code atlantis} range does not match the Atlantis version does not load.
+     * Checks that an addon whose {@code atlantis} range does not match the Atlantis version does not load.
      *
      * @param loader the test loader
      */
     @Test
-    void skipsTinesForOtherAtlantisVersions(TestModLoader loader) throws IOException {
+    void skipsAddonsForOtherAtlantisVersions(TestModLoader loader) throws IOException {
         jar(loader, "a.jar", """
                 {"id": "a", "version": "1.0.0", "atlantis": "<1.0.0"}
                 """, compile(Map.of("a.Main", MAIN.formatted("a"))));
@@ -182,12 +182,12 @@ public class TridentTest {
 
     /**
      * Checks that a failed early discovery is final: the bootstrap at mod construction does not discover again, so no
-     * Tine loads and no barb runs.
+     * addon loads and no setup method runs.
      *
      * @param loader the test loader
      */
     @Test
-    void aFailedEarlyDiscoveryTurnsTinesOff(TestModLoader loader) throws IOException {
+    void aFailedEarlyDiscoveryTurnsAddonsOff(TestModLoader loader) throws IOException {
         jar(loader, "a.jar", """
                 {"id": "a", "version": "1.0.0"}
                 """, compile(Map.of("a.Main", MAIN.formatted("a"))));
@@ -197,12 +197,12 @@ public class TridentTest {
 
         assertThat(CALLS).isEmpty();
         assertThat(Trident.isLoaded("a")).isFalse();
-        assertThat(Trident.tines()).isEmpty();
+        assertThat(Trident.addons()).isEmpty();
         assertThat(Trident.host()).isSameAs(loader);
     }
 
     /**
-     * Checks that Tines with a missing or out-of-range dependency do not load, and neither do the Tines that depend
+     * Checks that addons with a missing or out-of-range dependency do not load, and neither do the addons that depend
      * on them.
      *
      * @param loader the test loader
@@ -224,11 +224,11 @@ public class TridentTest {
 
         bootstrap(loader);
 
-        assertThat(Trident.tines()).extracting(TineContainer::id).containsExactly("a");
+        assertThat(Trident.addons()).extracting(AddonContainer::id).containsExactly("a");
     }
 
     /**
-     * Checks that Tines that depend on each other do not load, and that other Tines still load.
+     * Checks that addons that depend on each other do not load, and that other addons still load.
      *
      * @param loader the test loader
      */
@@ -246,7 +246,7 @@ public class TridentTest {
 
         bootstrap(loader);
 
-        assertThat(Trident.tines()).extracting(TineContainer::id).containsExactly("c");
+        assertThat(Trident.addons()).extracting(AddonContainer::id).containsExactly("c");
     }
 
     /**
@@ -267,11 +267,11 @@ public class TridentTest {
 
         bootstrap(loader);
 
-        assertThat(Trident.tines()).extracting(TineContainer::id).containsExactly("a");
+        assertThat(Trident.addons()).extracting(AddonContainer::id).containsExactly("a");
     }
 
     /**
-     * Checks that Tines with the same ID, or with the ID of a loaded mod, do not load.
+     * Checks that addons with the same ID, or with the ID of a loaded mod, do not load.
      *
      * @param loader the test loader
      */
@@ -289,16 +289,16 @@ public class TridentTest {
 
         bootstrap(loader);
 
-        assertThat(Trident.tines()).isEmpty();
+        assertThat(Trident.addons()).isEmpty();
     }
 
     /**
-     * Checks that a Tine jar in the mods folder loads, next to a mod jar, and that it loads from that jar.
+     * Checks that an addon jar in the mods folder loads, next to a mod jar, and that it loads from that jar.
      *
      * @param loader the test loader
      */
     @Test
-    void loadsTinesFromTheModsFolder(TestModLoader loader) throws IOException {
+    void loadsAddonsFromTheModsFolder(TestModLoader loader) throws IOException {
         var jar = jar(loader.modsDirectory(), "a.jar", """
                 {"id": "a", "version": "1.0.0"}
                 """, compile(Map.of("a.Main", MAIN.formatted("a"))));
@@ -307,7 +307,7 @@ public class TridentTest {
         bootstrap(loader);
 
         assertThat(Trident.isLoaded("a")).isTrue();
-        assertThat(Trident.container("a")).isNotNull().satisfies(tine -> assertThat(tine.paths()).containsExactly(jar));
+        assertThat(Trident.container("a")).isNotNull().satisfies(addon -> assertThat(addon.paths()).containsExactly(jar));
         assertThat(CALLS).containsExactly("a");
         assertThat(Trident.folders()).containsExactly(
                 loader.configDir().resolve(Trident.DIRECTORY).toAbsolutePath().normalize(),
@@ -316,8 +316,8 @@ public class TridentTest {
     }
 
     /**
-     * Checks that jars in the mods folder that a loader loads as mods are never Tines, even with a {@code tine.json},
-     * and that a jar that cannot be read is skipped without an error.
+     * Checks that jars in the mods folder that a loader loads as mods are never addons, even with an
+     * {@code addon.json}, and that a jar that cannot be read is skipped without an error.
      *
      * @param loader the test loader
      */
@@ -326,20 +326,20 @@ public class TridentTest {
         var metadata = """
                 {"id": "%s", "version": "1.0.0"}
                 """;
-        var fabric = file(loader.modsDirectory(), "fabric.jar", Map.of("tine.json", metadata.formatted("fabric"), "fabric.mod.json", "{}"), null);
-        var neoForge = file(loader.modsDirectory(), "neoforge.jar", Map.of("tine.json", metadata.formatted("neoforge"), "META-INF/neoforge.mods.toml", ""), null);
-        var forge = file(loader.modsDirectory(), "forge.jar", Map.of("tine.json", metadata.formatted("forge"), "META-INF/mods.toml", ""), null);
-        var library = file(loader.modsDirectory(), "library.jar", Map.of("tine.json", metadata.formatted("library")), "LIBRARY");
+        var fabric = file(loader.modsDirectory(), "fabric.jar", Map.of("addon.json", metadata.formatted("fabric"), "fabric.mod.json", "{}"), null);
+        var neoForge = file(loader.modsDirectory(), "neoforge.jar", Map.of("addon.json", metadata.formatted("neoforge"), "META-INF/neoforge.mods.toml", ""), null);
+        var forge = file(loader.modsDirectory(), "forge.jar", Map.of("addon.json", metadata.formatted("forge"), "META-INF/mods.toml", ""), null);
+        var library = file(loader.modsDirectory(), "library.jar", Map.of("addon.json", metadata.formatted("library")), "LIBRARY");
         var plain = file(loader.modsDirectory(), "plain.jar", Map.of("a.txt", "a"), null);
         var broken = loader.modsDirectory().resolve("broken.jar");
         Files.writeString(broken, "not a zip");
-        var tine = file(loader.modsDirectory(), "tine.jar", Map.of("tine.json", metadata.formatted("tine")), null);
+        var addon = file(loader.modsDirectory(), "addon.jar", Map.of("addon.json", metadata.formatted("addon")), null);
 
         bootstrap(loader);
 
-        assertThat(List.of(fabric, neoForge, forge, library, plain, broken)).noneMatch(Trident::isModsFolderTine);
-        assertThat(Trident.isModsFolderTine(tine)).isTrue();
-        assertThat(Trident.tines()).extracting(TineContainer::id).containsExactly("tine");
+        assertThat(List.of(fabric, neoForge, forge, library, plain, broken)).noneMatch(Trident::isModsFolderAddon);
+        assertThat(Trident.isModsFolderAddon(addon)).isTrue();
+        assertThat(Trident.addons()).extracting(AddonContainer::id).containsExactly("addon");
     }
 
     /**
@@ -359,9 +359,9 @@ public class TridentTest {
 
         bootstrap(loader);
 
-        assertThat(Trident.container("a")).isNotNull().satisfies(tine -> {
-            assertThat(tine.metadata().version()).isEqualTo("1.0.0");
-            assertThat(tine.paths()).containsExactly(trident);
+        assertThat(Trident.container("a")).isNotNull().satisfies(addon -> {
+            assertThat(addon.metadata().version()).isEqualTo("1.0.0");
+            assertThat(addon.paths()).containsExactly(trident);
         });
         assertThat(Trident.findJar("a")).isEqualTo(trident);
         assertThat(Trident.jars()).contains(trident).doesNotContain(mods);
@@ -383,7 +383,7 @@ public class TridentTest {
 
         bootstrap(loader);
 
-        assertThat(Trident.tines()).isEmpty();
+        assertThat(Trident.addons()).isEmpty();
         assertThat(Trident.findJar("dup")).isNull();
     }
 
@@ -402,7 +402,7 @@ public class TridentTest {
         try {
             bootstrap(loader);
 
-            assertThat(Trident.tines()).isEmpty();
+            assertThat(Trident.addons()).isEmpty();
             assertThat(Trident.folders()).containsExactly(loader.configDir().resolve(Trident.DIRECTORY).toAbsolutePath().normalize());
         } finally {
             System.clearProperty(Trident.MODS_PROPERTY);
@@ -410,134 +410,134 @@ public class TridentTest {
     }
 
     /**
-     * Checks that only names that end with {@code .tine} or {@code .jar} are names of Tine files.
+     * Checks that only names that end with {@code .addon} or {@code .jar} are names of addon files.
      */
     @Test
-    void tineFileNamesEndWithTineOrJar() {
-        assertThat(List.of("a.tine", "a.jar", "a-1.0.0+1.21.1.tine")).allMatch(Trident::isTineFileName);
-        assertThat(List.of("a.zip", "a.tine.disabled", "a.jar.txt", "tine", "a.TINE", "a.JAR")).noneMatch(Trident::isTineFileName);
+    void addonFileNamesEndWithAddonOrJar() {
+        assertThat(List.of("a.addon", "a.jar", "a-1.0.0+1.21.1.addon")).allMatch(Trident::isAddonFileName);
+        assertThat(List.of("a.zip", "a.addon.disabled", "a.jar.txt", "addon", "a.ADDON", "a.JAR")).noneMatch(Trident::isAddonFileName);
     }
 
     /**
-     * Checks that {@code *.tine} files load from both folders. In the mods folder, a {@code *.tine} file needs no check
-     * against loader metadata, because the loaders ignore it, but it still needs a {@code tine.json}.
+     * Checks that {@code *.addon} files load from both folders. In the mods folder, a {@code *.addon} file needs no
+     * check against loader metadata, because the loaders ignore it, but it still needs an {@code addon.json}.
      *
      * @param loader the test loader
      */
     @Test
-    void loadsTineFilesFromBothFolders(TestModLoader loader) throws IOException {
-        var trident = jar(loader, "a-1.0.0.tine", """
+    void loadsAddonFilesFromBothFolders(TestModLoader loader) throws IOException {
+        var trident = jar(loader, "a-1.0.0.addon", """
                 {"id": "a", "version": "1.0.0"}
                 """, compile(Map.of("a.Main", MAIN.formatted("a"))));
-        var mods = file(loader.modsDirectory(), "b-1.0.0.tine", Map.of("tine.json", "{\"id\": \"b\", \"version\": \"1.0.0\"}", "fabric.mod.json", "{}"), "MOD");
-        var noMetadata = file(loader.modsDirectory(), "c.tine", Map.of("a.txt", "a"), null);
-        file(loader.modsDirectory(), "d.zip", Map.of("tine.json", "{\"id\": \"d\", \"version\": \"1.0.0\"}"), null);
+        var mods = file(loader.modsDirectory(), "b-1.0.0.addon", Map.of("addon.json", "{\"id\": \"b\", \"version\": \"1.0.0\"}", "fabric.mod.json", "{}"), "MOD");
+        var noMetadata = file(loader.modsDirectory(), "c.addon", Map.of("a.txt", "a"), null);
+        file(loader.modsDirectory(), "d.zip", Map.of("addon.json", "{\"id\": \"d\", \"version\": \"1.0.0\"}"), null);
 
         bootstrap(loader);
 
-        assertThat(Trident.tines()).extracting(TineContainer::id).containsExactlyInAnyOrder("a", "b");
-        assertThat(Trident.container("a")).isNotNull().satisfies(tine -> assertThat(tine.paths()).containsExactly(trident));
-        assertThat(Trident.container("b")).isNotNull().satisfies(tine -> assertThat(tine.paths()).containsExactly(mods));
+        assertThat(Trident.addons()).extracting(AddonContainer::id).containsExactlyInAnyOrder("a", "b");
+        assertThat(Trident.container("a")).isNotNull().satisfies(addon -> assertThat(addon.paths()).containsExactly(trident));
+        assertThat(Trident.container("b")).isNotNull().satisfies(addon -> assertThat(addon.paths()).containsExactly(mods));
         assertThat(CALLS).containsExactly("a");
-        assertThat(Trident.isModsFolderTine(mods)).isTrue();
-        assertThat(Trident.isModsFolderTine(noMetadata)).isFalse();
-        assertThat(Trident.isTineFile(noMetadata, true)).isTrue();
+        assertThat(Trident.isModsFolderAddon(mods)).isTrue();
+        assertThat(Trident.isModsFolderAddon(noMetadata)).isFalse();
+        assertThat(Trident.isAddonFile(noMetadata, true)).isTrue();
         assertThat(Trident.jars()).containsExactly(trident, mods, noMetadata);
     }
 
     /**
-     * Checks the ranks of Tine files with the same ID: the Trident folder wins over the mods folder, and in one folder
-     * a {@code *.tine} file wins over a {@code *.jar} file. Discovery, {@link Trident#findJar} and
+     * Checks the ranks of addon files with the same ID: the Trident folder wins over the mods folder, and in one folder
+     * a {@code *.addon} file wins over a {@code *.jar} file. Discovery, {@link Trident#findJar} and
      * {@link Trident#jars()} follow the same ranks.
      *
      * @param loader the test loader
      */
     @Test
-    void aTineFileWinsOverAJarInOneFolder(TestModLoader loader) throws IOException {
+    void anAddonFileWinsOverAJarInOneFolder(TestModLoader loader) throws IOException {
         var metadata = """
                 {"id": "%s", "version": "%s"}
                 """;
         var tridentJar = jar(loader, "a.jar", metadata.formatted("a", "1.0.0"), Map.of());
-        var tridentTine = jar(loader, "a.tine", metadata.formatted("a", "2.0.0"), Map.of());
+        var tridentAddon = jar(loader, "a.addon", metadata.formatted("a", "2.0.0"), Map.of());
         var modsJar = jar(loader.modsDirectory(), "b.jar", metadata.formatted("b", "1.0.0"), Map.of());
-        var modsTine = jar(loader.modsDirectory(), "b.tine", metadata.formatted("b", "2.0.0"), Map.of());
+        var modsAddon = jar(loader.modsDirectory(), "b.addon", metadata.formatted("b", "2.0.0"), Map.of());
         var tridentFolderJar = jar(loader, "c.jar", metadata.formatted("c", "1.0.0"), Map.of());
-        jar(loader.modsDirectory(), "c.tine", metadata.formatted("c", "2.0.0"), Map.of());
+        jar(loader.modsDirectory(), "c.addon", metadata.formatted("c", "2.0.0"), Map.of());
 
         bootstrap(loader);
 
-        assertThat(Trident.container("a")).isNotNull().satisfies(tine -> assertThat(tine.paths()).containsExactly(tridentTine));
-        assertThat(Trident.container("b")).isNotNull().satisfies(tine -> assertThat(tine.paths()).containsExactly(modsTine));
-        assertThat(Trident.container("c")).isNotNull().satisfies(tine -> assertThat(tine.paths()).containsExactly(tridentFolderJar));
-        assertThat(Trident.findJar("a")).isEqualTo(tridentTine);
-        assertThat(Trident.findJar("b")).isEqualTo(modsTine);
+        assertThat(Trident.container("a")).isNotNull().satisfies(addon -> assertThat(addon.paths()).containsExactly(tridentAddon));
+        assertThat(Trident.container("b")).isNotNull().satisfies(addon -> assertThat(addon.paths()).containsExactly(modsAddon));
+        assertThat(Trident.container("c")).isNotNull().satisfies(addon -> assertThat(addon.paths()).containsExactly(tridentFolderJar));
+        assertThat(Trident.findJar("a")).isEqualTo(tridentAddon);
+        assertThat(Trident.findJar("b")).isEqualTo(modsAddon);
         assertThat(Trident.findJar("c")).isEqualTo(tridentFolderJar);
-        assertThat(Trident.jars()).containsExactly(tridentTine, tridentFolderJar, modsTine);
+        assertThat(Trident.jars()).containsExactly(tridentAddon, tridentFolderJar, modsAddon);
 
         var folders = Trident.folders();
-        assertThat(List.of(tridentTine, tridentJar, modsTine, modsJar)).extracting(file -> Trident.rank(folders, file)).containsExactly(0, 1, 2, 3);
+        assertThat(List.of(tridentAddon, tridentJar, modsAddon, modsJar)).extracting(file -> Trident.rank(folders, file)).containsExactly(0, 1, 2, 3);
     }
 
     /**
-     * Checks that two {@code *.tine} files with the same ID in one folder are both skipped, and that a {@code *.jar}
+     * Checks that two {@code *.addon} files with the same ID in one folder are both skipped, and that a {@code *.jar}
      * file with that ID in the same folder does not load in their place.
      *
      * @param loader the test loader
      */
     @Test
-    void skipsDuplicateIdsInTineFiles(TestModLoader loader) throws IOException {
+    void skipsDuplicateIdsInAddonFiles(TestModLoader loader) throws IOException {
         var metadata = """
                 {"id": "dup", "version": "1.0.0"}
                 """;
-        jar(loader.modsDirectory(), "a.tine", metadata, Map.of());
-        jar(loader.modsDirectory(), "b.tine", metadata, Map.of());
+        jar(loader.modsDirectory(), "a.addon", metadata, Map.of());
+        jar(loader.modsDirectory(), "b.addon", metadata, Map.of());
         jar(loader.modsDirectory(), "c.jar", metadata, Map.of());
 
         bootstrap(loader);
 
-        assertThat(Trident.tines()).isEmpty();
+        assertThat(Trident.addons()).isEmpty();
         assertThat(Trident.findJar("dup")).isNull();
     }
 
     /**
-     * Checks that a {@code *.tine} file works where Java and ClassGraph take a jar: as a class path entry of a
+     * Checks that a {@code *.addon} file works where Java and ClassGraph take a jar: as a class path entry of a
      * {@link URLClassLoader}, as the root of a {@code jar:} URL, as a zip file system, and as a ClassGraph class path
-     * entry. Trident itself gives only {@code *.jar} copies to class loaders, but Tine code and other mods can see the
-     * path of a Tine file.
+     * entry. Trident itself gives only {@code *.jar} copies to class loaders, but addon code and other mods can see the
+     * path of an addon file.
      *
      * @param directory a temporary directory
      */
     @Test
-    void aTineFileOpensAsAJar(@TempDir Path directory) throws Exception {
-        var tine = jar(directory, "hello world.tine", """
+    void anAddonFileOpensAsAJar(@TempDir Path directory) throws Exception {
+        var addon = jar(directory, "hello world.addon", """
                 {"id": "hello", "version": "1.0.0"}
                 """, compile(Map.of("x.Hello", "package x; public class Hello { public static String hello() { return \"hello\"; } }")));
 
-        try (var classLoader = new URLClassLoader(new URL[]{tine.toUri().toURL()}, null)) {
+        try (var classLoader = new URLClassLoader(new URL[]{addon.toUri().toURL()}, null)) {
             assertThat(classLoader.loadClass("x.Hello").getMethod("hello").invoke(null)).isEqualTo("hello");
-            var resource = classLoader.getResource(TineMetadata.FILE_NAME);
+            var resource = classLoader.getResource(AddonMetadata.FILE_NAME);
             assertThat(resource).isNotNull();
-            assertThat(resource.toString()).startsWith("jar:file:").endsWith(".tine!/" + TineMetadata.FILE_NAME);
+            assertThat(resource.toString()).startsWith("jar:file:").endsWith(".addon!/" + AddonMetadata.FILE_NAME);
         }
 
-        try (var input = URI.create("jar:" + tine.toUri() + "!/" + TineMetadata.FILE_NAME).toURL().openStream()) {
+        try (var input = URI.create("jar:" + addon.toUri() + "!/" + AddonMetadata.FILE_NAME).toURL().openStream()) {
             assertThat(new String(input.readAllBytes(), StandardCharsets.UTF_8)).contains("\"hello\"");
         }
 
-        try (var zip = FileSystems.newFileSystem(tine)) {
+        try (var zip = FileSystems.newFileSystem(addon)) {
             assertThat(zip.getPath("x/Hello.class")).isRegularFile();
         }
 
-        try (var scan = new ClassGraph().overrideClasspath(List.of(tine)).enableClassInfo().scan()) {
-            assertThat(scan.getResourcesWithPath(TineMetadata.FILE_NAME)).hasSize(1);
+        try (var scan = new ClassGraph().overrideClasspath(List.of(addon)).enableClassInfo().scan()) {
+            assertThat(scan.getResourcesWithPath(AddonMetadata.FILE_NAME)).hasSize(1);
             assertThat(scan.getClassInfo("x.Hello")).isNotNull();
         }
 
-        assertThat(Trident.idOfJar(tine)).isEqualTo("hello");
+        assertThat(Trident.idOfJar(addon)).isEqualTo("hello");
     }
 
     /**
-     * Checks that a jar in the Trident folder that cannot be read is skipped, and that the other Tines still load.
+     * Checks that a jar in the Trident folder that cannot be read is skipped, and that the other addons still load.
      *
      * @param loader the test loader
      */
@@ -550,7 +550,7 @@ public class TridentTest {
 
         bootstrap(loader);
 
-        assertThat(Trident.tines()).extracting(TineContainer::id).containsExactly("b");
+        assertThat(Trident.addons()).extracting(AddonContainer::id).containsExactly("b");
     }
 
     /**
@@ -570,16 +570,16 @@ public class TridentTest {
 
         bootstrap(loader);
 
-        assertThat(Trident.tines()).isEmpty();
+        assertThat(Trident.addons()).isEmpty();
     }
 
     /**
-     * Checks that {@link Trident#mods()} reports a loaded Tine with the values from its metadata.
+     * Checks that {@link Trident#mods()} reports a loaded addon with the values from its metadata.
      *
      * @param loader the test loader
      */
     @Test
-    void exposesTinesAsMods(TestModLoader loader) throws IOException {
+    void exposesAddonsAsMods(TestModLoader loader) throws IOException {
         jar(loader, "a.jar", """
                 {"id": "a", "version": "1.0.0", "name": "Alpha", "authors": ["Waterdude"], "issues": "https://example.org"}
                 """, Map.of());
@@ -596,13 +596,13 @@ public class TridentTest {
     }
 
     /**
-     * Checks that {@link Trident#DEV_PROPERTY} loads a Tine from separate classes and resources directories.
+     * Checks that {@link Trident#DEV_PROPERTY} loads an addon from separate classes and resources directories.
      *
      * @param loader the test loader
      */
     @Test
-    void loadsDevTineFromSplitDirectories(TestModLoader loader) throws IOException {
-        var root = loader.configDir().resolve("dev-tine");
+    void loadsDevAddonFromSplitDirectories(TestModLoader loader) throws IOException {
+        var root = loader.configDir().resolve("dev-addon");
         var classes = Files.createDirectories(root.resolve("classes"));
         var resources = Files.createDirectories(root.resolve("resources"));
         for (var entry : compile(Map.of("dev.Main", MAIN.formatted("dev"))).entrySet()) {
@@ -611,7 +611,7 @@ public class TridentTest {
             Files.write(file, entry.getValue());
         }
 
-        Files.writeString(resources.resolve(TineMetadata.FILE_NAME), """
+        Files.writeString(resources.resolve(AddonMetadata.FILE_NAME), """
                 {"id": "dev", "version": "1.0.0"}
                 """);
 
@@ -623,12 +623,12 @@ public class TridentTest {
         }
 
         assertThat(CALLS).containsExactly("dev");
-        assertThat(Trident.tines()).singleElement().satisfies(tine -> assertThat(tine.paths()).containsExactly(classes, resources));
+        assertThat(Trident.addons()).singleElement().satisfies(addon -> assertThat(addon.paths()).containsExactly(classes, resources));
     }
 
     /**
-     * Checks that Trident loads a jar from a shadow copy in the live directory, registers the classes of the Tine
-     * with {@link TineOwnership}, and does not need the original jar after discovery.
+     * Checks that Trident loads a jar from a shadow copy in the live directory, registers the classes of the addon
+     * with {@link AddonOwnership}, and does not need the original jar after discovery.
      *
      * @param loader the test loader
      */
@@ -641,14 +641,14 @@ public class TridentTest {
         bootstrap(loader);
         Files.delete(jar);
 
-        var tine = Objects.requireNonNull(Trident.container("a"));
-        assertThat(tine.paths()).containsExactly(jar);
-        assertThat(tine.generation()).isEqualTo(1);
-        assertThat(tine.source().paths()).singleElement().satisfies(path -> assertThat(path.getParent()).isEqualTo(Trident.liveDirectory(loader.configDir(), "a")));
-        assertThat(tine.source().classNames()).containsExactly("a.Main");
-        assertThat(tine.classNames()).containsExactly("a.Main");
-        assertThat(tine.source().read(TineMetadata.FILE_NAME)).isNotNull();
-        assertThat(TineOwnership.classesOf("a")).containsExactly("a.Main");
+        var addon = Objects.requireNonNull(Trident.container("a"));
+        assertThat(addon.paths()).containsExactly(jar);
+        assertThat(addon.generation()).isEqualTo(1);
+        assertThat(addon.source().paths()).singleElement().satisfies(path -> assertThat(path.getParent()).isEqualTo(Trident.liveDirectory(loader.configDir(), "a")));
+        assertThat(addon.source().classNames()).containsExactly("a.Main");
+        assertThat(addon.classNames()).containsExactly("a.Main");
+        assertThat(addon.source().read(AddonMetadata.FILE_NAME)).isNotNull();
+        assertThat(AddonOwnership.classesOf("a")).containsExactly("a.Main");
         assertThat(Trident.host()).isSameAs(loader);
     }
 
@@ -680,8 +680,8 @@ public class TridentTest {
     }
 
     /**
-     * Checks that {@link Trident#validateReplacement(TineMetadata)} accepts a compatible version and reports
-     * unmet ranges of dependents, unmet dependencies, dependency cycles and Tines that are not loaded.
+     * Checks that {@link Trident#validateReplacement(AddonMetadata)} accepts a compatible version and reports
+     * unmet ranges of dependents, unmet dependencies, dependency cycles and addons that are not loaded.
      *
      * @param loader the test loader
      */
@@ -696,34 +696,34 @@ public class TridentTest {
 
         bootstrap(loader);
 
-        assertThat(Trident.validateReplacement(TineMetadata.parse("""
+        assertThat(Trident.validateReplacement(AddonMetadata.parse("""
                 {"id": "a", "version": "1.5.0"}
                 """))).isEmpty();
-        assertThat(Trident.validateReplacement(TineMetadata.parse("""
+        assertThat(Trident.validateReplacement(AddonMetadata.parse("""
                 {"id": "a", "version": "2.0.0"}
-                """))).singleElement().asString().contains("Tine b depends on a ^1.0.0");
-        assertThat(Trident.validateReplacement(TineMetadata.parse("""
+                """))).singleElement().asString().contains("Addon b depends on a ^1.0.0");
+        assertThat(Trident.validateReplacement(AddonMetadata.parse("""
                 {"id": "a", "version": "1.1.0", "depends": {"missing": "*"}}
                 """))).singleElement().asString().contains("missing");
-        assertThat(Trident.validateReplacement(TineMetadata.parse("""
+        assertThat(Trident.validateReplacement(AddonMetadata.parse("""
                 {"id": "a", "version": "1.1.0", "depends": {"b": "*"}}
                 """))).singleElement().asString().contains("which depends on it");
-        assertThat(Trident.validateReplacement(TineMetadata.parse("""
+        assertThat(Trident.validateReplacement(AddonMetadata.parse("""
                 {"id": "a", "version": "1.1.0", "atlantis": "<1.0.0"}
                 """))).singleElement().asString().contains("requires Atlantis");
-        assertThat(Trident.validateReplacement(TineMetadata.parse("""
+        assertThat(Trident.validateReplacement(AddonMetadata.parse("""
                 {"id": "other", "version": "1.0.0"}
                 """))).singleElement().asString().contains("not loaded");
-        assertThat(Trident.validateAddition(TineMetadata.parse("""
+        assertThat(Trident.validateAddition(AddonMetadata.parse("""
                 {"id": "c", "version": "1.0.0", "depends": {"b": "*"}}
                 """))).isEmpty();
-        assertThat(Trident.validateAddition(TineMetadata.parse("""
+        assertThat(Trident.validateAddition(AddonMetadata.parse("""
                 {"id": "a", "version": "1.0.0"}
                 """))).singleElement().asString().contains("already loaded");
     }
 
     /**
-     * Checks that {@link Trident#scanTine(List)} reads a new jar of a loaded Tine as its next generation, which keeps
+     * Checks that {@link Trident#scanAddon(List)} reads a new jar of a loaded addon as its next generation, which keeps
      * the current generation as its previous one, and that a jar without metadata gives nothing.
      *
      * @param loader the test loader
@@ -741,7 +741,7 @@ public class TridentTest {
         var next = jar(update, "a-1.1.0.jar", """
                 {"id": "a", "version": "1.1.0"}
                 """, classes);
-        var scanned = Objects.requireNonNull(Trident.scanTine(List.of(next)));
+        var scanned = Objects.requireNonNull(Trident.scanAddon(List.of(next)));
         Files.delete(next);
 
         assertThat(scanned.metadata().version()).isEqualTo("1.1.0");
@@ -755,17 +755,45 @@ public class TridentTest {
         assertThat(Objects.requireNonNull(Trident.container("a")).generation()).isEqualTo(1);
 
         var invalid = jar(update, "invalid.jar", null, Map.of());
-        assertThat(Trident.scanTine(List.of(invalid))).isNull();
+        assertThat(Trident.scanAddon(List.of(invalid))).isNull();
     }
 
     /**
-     * Checks that {@link Trident#add}, {@link Trident#replace} and {@link Trident#remove} change the loaded Tines,
-     * keep dependencies before their dependents, and update {@link TineOwnership}.
+     * Checks that the scan finds the message records of an addon: records that implement {@code AddonMessage} or
+     * {@code AddonRequest} directly or through an interface of the addon, but no interface and no class that is not a
+     * record.
      *
      * @param loader the test loader
      */
     @Test
-    void addsReplacesAndRemovesTines(TestModLoader loader) throws IOException {
+    void findsMessageRecords(TestModLoader loader) throws IOException {
+        jar(loader, "a.jar", """
+                {"id": "a", "version": "1.0.0"}
+                """, compile(Map.of(
+                "a.Main", MAIN.formatted("a"),
+                "a.Points", "package a; public record Points(int points) implements de.waterdu.atlantis.network.AddonMessage {}",
+                "a.Ask", "package a; public record Ask(String name) implements de.waterdu.atlantis.network.AddonRequest<Integer> {}",
+                "a.Event", "package a; public interface Event extends de.waterdu.atlantis.network.AddonMessage {}",
+                "a.Joined", "package a; public record Joined(String name) implements Event {}",
+                "a.Holder", "package a; public class Holder { public record Nested(long value) implements de.waterdu.atlantis.network.AddonMessage {} }",
+                "a.Plain", "package a; public record Plain(int value) {}",
+                "a.NotARecord", "package a; public class NotARecord implements de.waterdu.atlantis.network.AddonMessage {}"
+        )));
+
+        bootstrap(loader);
+
+        assertThat(Objects.requireNonNull(Trident.container("a")).messageTypes())
+                .containsExactlyInAnyOrder("a.Points", "a.Ask", "a.Joined", "a.Holder$Nested");
+    }
+
+    /**
+     * Checks that {@link Trident#add}, {@link Trident#replace} and {@link Trident#remove} change the loaded addons,
+     * keep dependencies before their dependents, and update {@link AddonOwnership}.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void addsReplacesAndRemovesAddons(TestModLoader loader) throws IOException {
         jar(loader, "a.jar", """
                 {"id": "a", "version": "1.0.0"}
                 """, Map.of());
@@ -775,26 +803,26 @@ public class TridentTest {
 
         bootstrap(loader);
 
-        var c = new TineContainer(TineMetadata.parse("""
+        var c = new AddonContainer(AddonMetadata.parse("""
                 {"id": "c", "version": "1.0.0", "depends": {"b": "*"}}
-                """), List.of(), null, TineSource.empty(1), Set.of("c.Main"), Map.of());
+                """), List.of(), null, AddonSource.empty(1), Set.of("c.Main"), Map.of());
         Trident.add(c);
-        assertThat(Trident.tines()).extracting(TineContainer::id).containsExactly("a", "b", "c");
-        assertThat(TineOwnership.ownerOf("c.Main")).isEqualTo("c");
+        assertThat(Trident.addons()).extracting(AddonContainer::id).containsExactly("a", "b", "c");
+        assertThat(AddonOwnership.ownerOf("c.Main")).isEqualTo("c");
         assertThat(Trident.isLoaded("c")).isTrue();
 
-        var a = new TineContainer(TineMetadata.parse("""
+        var a = new AddonContainer(AddonMetadata.parse("""
                 {"id": "a", "version": "1.1.0", "depends": {"c": "*"}}
-                """), List.of(), null, TineSource.empty(2), Set.of("a.Main"), Map.of());
+                """), List.of(), null, AddonSource.empty(2), Set.of("a.Main"), Map.of());
         Trident.replace(a);
-        assertThat(Trident.tines()).extracting(TineContainer::id).containsExactly("b", "c", "a");
+        assertThat(Trident.addons()).extracting(AddonContainer::id).containsExactly("b", "c", "a");
         assertThat(Objects.requireNonNull(Trident.container("a")).generation()).isEqualTo(2);
-        assertThat(TineOwnership.ownerOf("a.Main")).isEqualTo("a");
+        assertThat(AddonOwnership.ownerOf("a.Main")).isEqualTo("a");
 
         assertThat(Trident.remove("c")).isNotNull();
         assertThat(Trident.remove("c")).isNull();
         assertThat(Trident.isLoaded("c")).isFalse();
-        assertThat(TineOwnership.ownerOf("c.Main")).isNull();
+        assertThat(AddonOwnership.ownerOf("c.Main")).isNull();
     }
 
     /**
@@ -853,7 +881,7 @@ public class TridentTest {
      *
      * @param loader the test loader
      * @param name the file name of the jar
-     * @param metadata the content of the {@code tine.json} file, or {@code null} to leave it out
+     * @param metadata the content of the {@code addon.json} file, or {@code null} to leave it out
      * @param classes a map from each class file path to its bytes
      * @return the path of the jar
      */
@@ -866,7 +894,7 @@ public class TridentTest {
      *
      * @param directory the directory to write the jar to. It is created if it does not exist.
      * @param name the file name of the jar
-     * @param metadata the content of the {@code tine.json} file, or {@code null} to leave it out
+     * @param metadata the content of the {@code addon.json} file, or {@code null} to leave it out
      * @param classes a map from each class file path to its bytes
      * @return the path of the jar
      */
@@ -875,7 +903,7 @@ public class TridentTest {
         var jar = directory.resolve(name);
         try (var output = new JarOutputStream(Files.newOutputStream(jar))) {
             if (metadata != null) {
-                output.putNextEntry(new JarEntry(TineMetadata.FILE_NAME));
+                output.putNextEntry(new JarEntry(AddonMetadata.FILE_NAME));
                 output.write(metadata.getBytes(StandardCharsets.UTF_8));
                 output.closeEntry();
             }

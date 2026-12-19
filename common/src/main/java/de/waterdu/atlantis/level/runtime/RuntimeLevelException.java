@@ -137,7 +137,7 @@ public class RuntimeLevelException extends Exception {
          */
         LOAD_FAILED,
         /**
-         * The Tine that creates the level was torn down before the level was added.
+         * The addon that creates the level was torn down before the level was added.
          */
         OWNER_TORN_DOWN,
         /**

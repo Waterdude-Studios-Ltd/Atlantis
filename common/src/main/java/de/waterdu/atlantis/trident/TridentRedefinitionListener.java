@@ -8,7 +8,7 @@ import java.security.ProtectionDomain;
 import java.util.function.Consumer;
 
 /**
- * Notices redefinitions of Tine classes, such as the HotSwap of an IDE debugger over JDWP or Trident's own
+ * Notices redefinitions of addon classes, such as the HotSwap of an IDE debugger over JDWP or Trident's own
  * redefinitions, and gives them to a callback. It never changes the bytes of a class.
  */
 public final class TridentRedefinitionListener implements ClassFileTransformer {
@@ -64,7 +64,8 @@ public final class TridentRedefinitionListener implements ClassFileTransformer {
     }
 
     /**
-     * Sets the callback that receives each redefinition of a Tine class. It replaces the callback that was set before.
+     * Sets the callback that receives each redefinition of an addon class. It replaces the callback that was set
+     * before.
      *
      * @param consumer the callback, or {@code null} to remove it
      */
@@ -73,7 +74,7 @@ public final class TridentRedefinitionListener implements ClassFileTransformer {
     }
 
     /**
-     * Gives a redefinition of a Tine class to the callback. It never throws and never changes the bytes.
+     * Gives a redefinition of an addon class to the callback. It never throws and never changes the bytes.
      *
      * @param loader the class loader of the class
      * @param className the internal name of the class, with {@code /} as separator
@@ -93,7 +94,7 @@ public final class TridentRedefinitionListener implements ClassFileTransformer {
             }
 
             var name = className.replace('/', '.');
-            var owner = TineOwnership.ownerOf(name);
+            var owner = AddonOwnership.ownerOf(name);
             if (owner != null) {
                 consumer.accept(new Redefinition(name, owner, classfileBuffer.clone(),
                         !TridentInstrumentation.isRedefining()));
@@ -109,10 +110,10 @@ public final class TridentRedefinitionListener implements ClassFileTransformer {
     }
 
     /**
-     * Holds a redefinition of a Tine class.
+     * Holds a redefinition of an addon class.
      *
      * @param className the binary name of the class
-     * @param owner the ID of the Tine that owns the class
+     * @param owner the ID of the addon that owns the class
      * @param newBytes a copy of the new bytes of the class
      * @param external {@code true} if the redefinition does not come from
      *     {@link TridentInstrumentation#redefine(java.util.Map)}, for example from an IDE debugger

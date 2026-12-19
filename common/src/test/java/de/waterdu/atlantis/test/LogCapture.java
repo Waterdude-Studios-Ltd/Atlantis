@@ -12,7 +12,7 @@ import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
- * Records the log events of the Atlantis logger while it is open. Close it after the test.
+ * Records the log events of a logger while it is open. Close it after the test.
  */
 public final class LogCapture implements AutoCloseable {
 
@@ -21,10 +21,12 @@ public final class LogCapture implements AutoCloseable {
     private final AbstractAppender appender;
 
     /**
-     * Starts to record the events of the Atlantis logger.
+     * Starts to record the events of a logger.
+     *
+     * @param name the name of the logger
      */
-    private LogCapture() {
-        this.logger = (Logger) LogManager.getLogger("Atlantis");
+    private LogCapture(String name) {
+        this.logger = (Logger) LogManager.getLogger(name);
         this.appender = new AbstractAppender("LogCapture-" + UUID.randomUUID(), null, null, true, Property.EMPTY_ARRAY) {
             @Override
             public void append(LogEvent event) {
@@ -42,7 +44,17 @@ public final class LogCapture implements AutoCloseable {
      * @return the capture
      */
     public static LogCapture atlantis() {
-        return new LogCapture();
+        return new LogCapture("Atlantis");
+    }
+
+    /**
+     * Starts to record the events of the logger of a class, such as a logger from {@code LogUtils.getLogger()}.
+     *
+     * @param type the class whose name is the name of the logger
+     * @return the capture
+     */
+    public static LogCapture of(Class<?> type) {
+        return new LogCapture(type.getName());
     }
 
     /**

@@ -196,7 +196,7 @@ public record Command(String value) {
         }
 
         /**
-         * Fills placeholders of the Tine, such as {@code %gym%}. A later value replaces an earlier value of the same
+         * Fills placeholders of the addon, such as {@code %gym%}. A later value replaces an earlier value of the same
          * name. {@link #player(String)} and {@link #position(LevelPosition)} win over a value of their names.
          *
          * @param values the value of each placeholder, made with {@link Placeholder#with(Object)}
@@ -297,7 +297,7 @@ public record Command(String value) {
         /**
          * Collects the text of each placeholder of this context, by name.
          *
-         * @return the values of the placeholders of the Tine, then of the player and the position
+         * @return the values of the placeholders of the addon, then of the player and the position
          */
         private Map<String, String> values() {
             var values = new HashMap<>(this.placeholders);

@@ -5,7 +5,7 @@ import de.waterdu.atlantis.mod.impl.common.event.EventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.mod.wrapper.pokemon.pokemon.properties.stats.UEVs;
-import de.waterdu.atlantis.trident.TineOwnership;
+import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.util.config.Key;
 
 import java.lang.reflect.Type;
@@ -35,7 +35,7 @@ public class GatherTypeAdaptersEventPayload implements EventPayload {
     public void addTypeAdapter(Type adapterType, Object adapter) {
         this.typeAdapters.put(adapterType, adapter);
 
-        var owner = TineOwnership.callerTine();
+        var owner = AddonOwnership.callerAddon();
         if (owner == null) {
             this.owners.remove(adapterType);
         } else {
@@ -67,11 +67,11 @@ public class GatherTypeAdaptersEventPayload implements EventPayload {
     }
 
     /**
-     * Fires the event, puts the gathered adapters into {@code dest}, and puts the Tine that added each adapter into
-     * {@code owners}. Adapters that no Tine added have no owner.
+     * Fires the event, puts the gathered adapters into {@code dest}, and puts the addon that added each adapter into
+     * {@code owners}. Adapters that no addon added have no owner.
      *
      * @param dest receives the adapters by type
-     * @param owners receives the ID of the Tine that added the adapter, by type
+     * @param owners receives the ID of the addon that added the adapter, by type
      */
     public static void retrieve(Map<Type, Object> dest, Map<Type, String> owners) {
         var payload = Mods.modLoader().event(UEvent.GATHER_TYPE_ADAPTERS).emit(new GatherTypeAdaptersEventPayload());
@@ -81,15 +81,15 @@ public class GatherTypeAdaptersEventPayload implements EventPayload {
     }
 
     /**
-     * Fires the event only to the listeners of the Tine, for example after a reinitialize, and puts the gathered
+     * Fires the event only to the listeners of the addon, for example after a reinitialize, and puts the gathered
      * adapters into {@code dest} and the owner of each adapter into {@code owners}.
      *
-     * @param tineId the ID of the Tine
+     * @param addonId the ID of the addon
      * @param dest receives the adapters by type
-     * @param owners receives the ID of the Tine that added the adapter, by type
+     * @param owners receives the ID of the addon that added the adapter, by type
      */
-    public static void retrieveFor(String tineId, Map<Type, Object> dest, Map<Type, String> owners) {
-        var payload = TineOwnership.runAs(tineId, () -> ListenerEvent.of(UEvent.GATHER_TYPE_ADAPTERS).emitTo(tineId, new GatherTypeAdaptersEventPayload()));
+    public static void retrieveFor(String addonId, Map<Type, Object> dest, Map<Type, String> owners) {
+        var payload = AddonOwnership.runAs(addonId, () -> ListenerEvent.of(UEvent.GATHER_TYPE_ADAPTERS).emitTo(addonId, new GatherTypeAdaptersEventPayload()));
         dest.putAll(payload.typeAdapters);
         payload.typeAdapters.keySet().forEach(owners::remove);
         owners.putAll(payload.owners);

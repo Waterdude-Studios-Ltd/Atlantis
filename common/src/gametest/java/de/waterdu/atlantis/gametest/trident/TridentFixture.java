@@ -3,8 +3,8 @@ package de.waterdu.atlantis.gametest.trident;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
-import de.waterdu.atlantis.trident.TineLeakDetector;
-import de.waterdu.atlantis.trident.TineReloader;
+import de.waterdu.atlantis.trident.AddonLeakDetector;
+import de.waterdu.atlantis.trident.AddonReloader;
 import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.util.server.CommandRegistry;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -26,8 +26,8 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
- * Gives the Trident GameTests the fixture Tine and steps that wait for a {@link TineReloader} change. The build packs
- * the fixture Tine in four variants into the {@value #RESOURCE_DIRECTORY} resource directory:
+ * Gives the Trident GameTests the fixture addon and steps that wait for an {@link AddonReloader} change. The build
+ * packs the fixture addon in four variants into the {@value #RESOURCE_DIRECTORY} resource directory:
  * <ul>
  *     <li>{@code v1}: {@link #version()} returns 1, and the text {@value #GREETING} is {@code Hello.}</li>
  *     <li>{@code v2}: {@link #version()} returns 2, and the text {@value #GREETING} is {@code Hello again.} Only a
@@ -41,32 +41,32 @@ import java.util.function.Supplier;
 public final class TridentFixture {
 
     /**
-     * The ID of the fixture Tine.
+     * The ID of the fixture addon.
      */
     public static final String ID = "trident_fixture";
 
     /**
-     * The name of the command of the fixture Tine.
+     * The name of the command of the fixture addon.
      */
     public static final String COMMAND = "tridentfixture";
 
     /**
-     * The name of the main class of the fixture Tine.
+     * The name of the main class of the fixture addon.
      */
-    public static final String MAIN_CLASS = "de.waterdu.tridentfixture.TridentFixtureTine";
+    public static final String MAIN_CLASS = "de.waterdu.tridentfixture.TridentFixtureAddon";
 
     /**
-     * The path of a text in the lang file of the fixture Tine.
+     * The path of a text in the lang file of the fixture addon.
      */
     public static final String GREETING = "greeting";
 
     /**
-     * The number of listeners that the fixture Tine registers.
+     * The number of listeners that the fixture addon registers.
      */
     public static final int LISTENERS = 2;
 
     /**
-     * The number of command registrants that the fixture Tine registers.
+     * The number of command registrants that the fixture addon registers.
      */
     public static final int COMMANDS = 1;
 
@@ -125,14 +125,14 @@ public final class TridentFixture {
     }
 
     /**
-     * @return the jar path of the fixture Tine. A reload reads the Tine from this path again.
+     * @return the jar path of the fixture addon. A reload reads the addon from this path again.
      */
     public Path jar() {
         return this.jar;
     }
 
     /**
-     * Copies a variant of the fixture Tine to {@link #jar()}.
+     * Copies a variant of the fixture addon to {@link #jar()}.
      *
      * @param variant the variant: {@code v1}, {@code v2}, {@code schema} or {@code lang}
      */
@@ -151,15 +151,15 @@ public final class TridentFixture {
     }
 
     /**
-     * Adds steps that unload the fixture Tine if an earlier test left it loaded.
+     * Adds steps that unload the fixture addon if an earlier test left it loaded.
      *
      * @param sequence the sequence of the test
      * @return the sequence
      */
     public GameTestSequence unloadLeftover(GameTestSequence sequence) {
-        return this.change(sequence, "unload of a leftover fixture Tine", () -> Trident.isLoaded(ID) ? TineReloader.unload(ID) : CompletableFuture.completedFuture(TineReloader.Result.success("Not loaded")), result -> {
-            this.helper.assertTrue(result.success(), "the leftover fixture Tine did not unload: " + result.messages());
-            this.helper.assertFalse(Trident.isLoaded(ID), "the leftover fixture Tine is still loaded");
+        return this.change(sequence, "unload of a leftover fixture addon", () -> Trident.isLoaded(ID) ? AddonReloader.unload(ID) : CompletableFuture.completedFuture(AddonReloader.Result.success("Not loaded")), result -> {
+            this.helper.assertTrue(result.success(), "the leftover fixture addon did not unload: " + result.messages());
+            this.helper.assertFalse(Trident.isLoaded(ID), "the leftover fixture addon is still loaded");
         });
     }
 
@@ -173,18 +173,18 @@ public final class TridentFixture {
     public GameTestSequence load(GameTestSequence sequence, String variant) {
         return this.change(sequence, "load of " + variant, () -> {
             this.install(variant);
-            return TineReloader.load(this.jar);
+            return AddonReloader.load(this.jar);
         }, result -> this.helper.assertTrue(result.success(), "the load of " + variant + " failed: " + result.messages()));
     }
 
     /**
-     * Adds steps that unload the fixture Tine, and checks that the unload succeeds.
+     * Adds steps that unload the fixture addon, and checks that the unload succeeds.
      *
      * @param sequence the sequence of the test
      * @return the sequence
      */
     public GameTestSequence unload(GameTestSequence sequence) {
-        return this.change(sequence, "unload", () -> TineReloader.unload(ID), result -> this.helper.assertTrue(result.success(), "the unload failed: " + result.messages()));
+        return this.change(sequence, "unload", () -> AddonReloader.unload(ID), result -> this.helper.assertTrue(result.success(), "the unload failed: " + result.messages()));
     }
 
     /**
@@ -198,8 +198,8 @@ public final class TridentFixture {
      * @param check checks the result
      * @return the sequence
      */
-    public GameTestSequence change(GameTestSequence sequence, String description, Supplier<CompletableFuture<TineReloader.Result>> change, Consumer<TineReloader.Result> check) {
-        var future = new AtomicReference<CompletableFuture<TineReloader.Result>>();
+    public GameTestSequence change(GameTestSequence sequence, String description, Supplier<CompletableFuture<AddonReloader.Result>> change, Consumer<AddonReloader.Result> check) {
+        var future = new AtomicReference<CompletableFuture<AddonReloader.Result>>();
         var deadline = new AtomicLong();
         return sequence
                 .thenExecute(() -> {
@@ -214,14 +214,14 @@ public final class TridentFixture {
     }
 
     /**
-     * Adds steps that run {@link TineLeakDetector#check()} about twice a second until no torn down Tine is reachable,
+     * Adds steps that run {@link AddonLeakDetector#check()} about twice a second until no torn down addon is reachable,
      * and fails if one is still reachable after {@link #WAIT_LIMIT}.
      *
      * @param sequence the sequence of the test
      * @return the sequence
      */
     public GameTestSequence awaitNoLeaks(GameTestSequence sequence) {
-        var report = new AtomicReference<TineLeakDetector.Report>();
+        var report = new AtomicReference<AddonLeakDetector.Report>();
         var deadline = new AtomicLong();
         var nextCheck = new AtomicLong();
         return sequence
@@ -230,42 +230,42 @@ public final class TridentFixture {
                     var now = System.nanoTime();
                     this.helper.assertTrue(now >= nextCheck.get(), "waiting for the next leak check");
                     nextCheck.set(now + LEAK_CHECK_INTERVAL.toNanos());
-                    report.set(TineLeakDetector.check());
+                    report.set(AddonLeakDetector.check());
                     this.helper.assertTrue(report.get().clean() || now > deadline.get(), "torn down generations are still reachable: " + report.get().lines());
                 })
                 .thenExecute(() -> this.helper.assertTrue(report.get().clean(), "torn down generations are still reachable after " + WAIT_LIMIT.toSeconds() + " seconds: " + report.get().lines()));
     }
 
     /**
-     * Checks that the fixture Tine is set up with all of its listeners and commands, and that its command and
+     * Checks that the fixture addon is set up with all of its listeners and commands, and that its command and
      * {@link #version()} return the version.
      *
      * @param version the version that the code must have
      */
     public void assertRunning(int version) {
-        this.helper.assertTrue(Trident.isLoaded(ID), "the fixture Tine is not loaded");
-        this.helper.assertTrue(TineReloader.state(ID) == TineReloader.State.LOADED, "the fixture Tine is " + TineReloader.state(ID));
-        this.helper.assertTrue(ListenerEvent.countAllOwnedBy(ID) == LISTENERS, "the fixture Tine has " + ListenerEvent.countAllOwnedBy(ID) + " listener(s), expected " + LISTENERS);
-        this.helper.assertTrue(CommandRegistry.countOwnedBy(ID) == COMMANDS, "the fixture Tine has " + CommandRegistry.countOwnedBy(ID) + " command registrant(s), expected " + COMMANDS);
+        this.helper.assertTrue(Trident.isLoaded(ID), "the fixture addon is not loaded");
+        this.helper.assertTrue(AddonReloader.state(ID) == AddonReloader.State.LOADED, "the fixture addon is " + AddonReloader.state(ID));
+        this.helper.assertTrue(ListenerEvent.countAllOwnedBy(ID) == LISTENERS, "the fixture addon has " + ListenerEvent.countAllOwnedBy(ID) + " listener(s), expected " + LISTENERS);
+        this.helper.assertTrue(CommandRegistry.countOwnedBy(ID) == COMMANDS, "the fixture addon has " + CommandRegistry.countOwnedBy(ID) + " command registrant(s), expected " + COMMANDS);
         this.helper.assertTrue(this.version() == version, "version() returns " + this.version() + ", expected " + version);
         this.helper.assertTrue(this.runCommand() == version, "/" + COMMAND + " returns " + this.runCommand() + ", expected " + version);
     }
 
     /**
-     * Checks that the fixture Tine is gone: Trident and the loader do not report it, and it has no listeners, command
+     * Checks that the fixture addon is gone: Trident and the loader do not report it, and it has no listeners, command
      * registrants or command node.
      */
     public void assertGone() {
-        this.helper.assertFalse(Trident.isLoaded(ID), "Trident still reports the fixture Tine as loaded");
-        this.helper.assertFalse(Mods.modLoader().isModLoaded(ID), "the loader still reports the fixture Tine as loaded");
-        this.helper.assertTrue(TineReloader.state(ID) == TineReloader.State.UNLOADED, "the fixture Tine is " + TineReloader.state(ID));
-        this.helper.assertTrue(ListenerEvent.countAllOwnedBy(ID) == 0, "the fixture Tine still has " + ListenerEvent.countAllOwnedBy(ID) + " listener(s)");
-        this.helper.assertTrue(CommandRegistry.countOwnedBy(ID) == 0, "the fixture Tine still has " + CommandRegistry.countOwnedBy(ID) + " command registrant(s)");
+        this.helper.assertFalse(Trident.isLoaded(ID), "Trident still reports the fixture addon as loaded");
+        this.helper.assertFalse(Mods.modLoader().isModLoaded(ID), "the loader still reports the fixture addon as loaded");
+        this.helper.assertTrue(AddonReloader.state(ID) == AddonReloader.State.UNLOADED, "the fixture addon is " + AddonReloader.state(ID));
+        this.helper.assertTrue(ListenerEvent.countAllOwnedBy(ID) == 0, "the fixture addon still has " + ListenerEvent.countAllOwnedBy(ID) + " listener(s)");
+        this.helper.assertTrue(CommandRegistry.countOwnedBy(ID) == 0, "the fixture addon still has " + CommandRegistry.countOwnedBy(ID) + " command registrant(s)");
         this.helper.assertTrue(this.commandNode().isEmpty(), "/" + COMMAND + " is still registered");
     }
 
     /**
-     * Calls {@code version()} of the loaded main class of the fixture Tine.
+     * Calls {@code version()} of the loaded main class of the fixture addon.
      *
      * @return the version of the code that runs
      */
@@ -282,7 +282,7 @@ public final class TridentFixture {
     }
 
     /**
-     * Runs the command of the fixture Tine as the server.
+     * Runs the command of the fixture addon as the server.
      *
      * @return the result of the command
      */
@@ -297,7 +297,7 @@ public final class TridentFixture {
     }
 
     /**
-     * @return the top-level node of the command of the fixture Tine in the live dispatcher, or an empty optional if
+     * @return the top-level node of the command of the fixture addon in the live dispatcher, or an empty optional if
      *     it is not registered
      */
     public Optional<?> commandNode() {

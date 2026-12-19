@@ -75,7 +75,7 @@ class RuntimeLevelDefinitionTest {
     @Test
     void anUntiedDefinitionStaysUntied(@TempDir Path dir) {
         var file = dir.resolve(RuntimeLevelStore.FILE_NAME);
-        var untied = new RuntimeLevelStore.Definition("atlantis:superflat", List.of(), "minecraft:overworld", null, "tine", null, false, true, false);
+        var untied = new RuntimeLevelStore.Definition("atlantis:superflat", List.of(), "minecraft:overworld", null, "addon", null, false, true, false);
         RuntimeLevelStore.load(file).putDefinition("test:untied", untied);
 
         var loaded = RuntimeLevelStore.load(file).definition("test:untied");
@@ -97,8 +97,8 @@ class RuntimeLevelDefinitionTest {
         var file = dir.resolve(RuntimeLevelStore.FILE_NAME);
         Files.writeString(file, """
                 {"live": {}, "removed": {}, "persistent": {
-                  "test:tied": {"generator": "atlantis:superflat", "args": [], "dimension_type": "minecraft:overworld", "owner": "tine", "auto_recreate": false},
-                  "test:untied": {"generator": "atlantis:superflat", "args": [], "dimension_type": "minecraft:overworld", "owner": "tine", "auto_recreate": true}
+                  "test:tied": {"generator": "atlantis:superflat", "args": [], "dimension_type": "minecraft:overworld", "owner": "addon", "auto_recreate": false},
+                  "test:untied": {"generator": "atlantis:superflat", "args": [], "dimension_type": "minecraft:overworld", "owner": "addon", "auto_recreate": true}
                 }}
                 """);
 

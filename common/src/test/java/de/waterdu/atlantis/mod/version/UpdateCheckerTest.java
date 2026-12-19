@@ -204,7 +204,7 @@ class UpdateCheckerTest {
     }
 
     /**
-     * Checks that a mod registered again with a new version, as a Tine after a reload, is checked again with that
+     * Checks that a mod registered again with a new version, as an addon after a reload, is checked again with that
      * version.
      *
      * @throws Exception if the wait fails

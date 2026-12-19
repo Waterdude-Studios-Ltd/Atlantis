@@ -7,8 +7,8 @@ import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.network.chat.Component;
 
 /**
- * Stops a command and replies with a message, such as a lang message of the Tine. Throw it from a handler of
- * {@link TineCommand}, from a {@link CommandArgument} or from a handler of {@link TineCommand#later}: the source gets
+ * Stops a command and replies with a message, such as a lang message of the addon. Throw it from a handler of
+ * {@link AddonCommand}, from a {@link CommandArgument} or from a handler of {@link AddonCommand#later}: the source gets
  * the message as it is, and the command gives {@code 0}. Thrown from a plain Brigadier handler, Minecraft shows the
  * message in red.
  *

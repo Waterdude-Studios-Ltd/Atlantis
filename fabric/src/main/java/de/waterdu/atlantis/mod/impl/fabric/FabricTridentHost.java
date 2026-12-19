@@ -2,8 +2,8 @@ package de.waterdu.atlantis.mod.impl.fabric;
 
 import de.waterdu.atlantis.mod.version.UpdateChecker;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
-import de.waterdu.atlantis.trident.TineContainer;
-import de.waterdu.atlantis.trident.TineSource;
+import de.waterdu.atlantis.trident.AddonContainer;
+import de.waterdu.atlantis.trident.AddonSource;
 import de.waterdu.atlantis.trident.TridentHost;
 import de.waterdu.atlantis.trident.Trident;
 import net.fabricmc.loader.api.FabricLoader;
@@ -63,10 +63,10 @@ public class FabricTridentHost implements TridentHost {
     }
 
     /**
-     * Checks if Fabric Loader has loaded the mod, or if Trident has loaded a Tine with the ID.
+     * Checks if Fabric Loader has loaded the mod, or if Trident has loaded an addon with the ID.
      *
-     * @param modId the ID of the mod or Tine
-     * @return {@code true} if the mod or Tine is loaded
+     * @param modId the ID of the mod or addon
+     * @return {@code true} if the mod or addon is loaded
      */
     @Override
     public boolean isModLoaded(String modId) {
@@ -74,7 +74,7 @@ public class FabricTridentHost implements TridentHost {
     }
 
     /**
-     * Gets the info of the Fabric mods and the loaded Tines. Built-in mods, nested mods and Fabric API modules are
+     * Gets the info of the Fabric mods and the loaded addons. Built-in mods, nested mods and Fabric API modules are
      * left out, so the nested jar of the universal jar of Atlantis is left out too.
      *
      * @return the info of the mods. Each Fabric mod is registered with {@link UpdateChecker}, with the URL from
@@ -116,14 +116,14 @@ public class FabricTridentHost implements TridentHost {
     }
 
     /**
-     * Adds the Tines to the Knot class path. Knot can only add paths and the first path wins, so each jar is extracted
+     * Adds the addons to the Knot class path. Knot can only add paths and the first path wins, so each jar is extracted
      * to the {@value Trident#LIVE_CLASSES} directory next to it, and that directory is added instead. Trident passes
-     * jars that are already prepared and copied to the live directory of their Tine. Directories, such as those of
-     * the dev Tine, are not added: {@link #updateClassSource} copies the snapshot of their generation to the live
-     * directory of the Tine, so that Knot never reads newer files than Trident checked. A path is added only once.
+     * jars that are already prepared and copied to the live directory of their addon. Directories, such as those of
+     * the dev addon, are not added: {@link #updateClassSource} copies the snapshot of their generation to the live
+     * directory of the addon, so that Knot never reads newer files than Trident checked. A path is added only once.
      *
-     * @param jars the jars and directories of the Tines
-     * @return the class loader of Atlantis, which now also loads the Tine classes
+     * @param jars the jars and directories of the addons
+     * @return the class loader of Atlantis, which now also loads the addon classes
      */
     @Override
     public ClassLoader addToClassPath(List<Path> jars) {
@@ -134,7 +134,7 @@ public class FabricTridentHost implements TridentHost {
             }
 
             var entry = path.resolveSibling(Trident.LIVE_CLASSES);
-            TineSource.of(List.of(path), 1).syncTo(entry);
+            AddonSource.of(List.of(path), 1).syncTo(entry);
 
             if (CLASS_PATH.add(entry.toAbsolutePath().normalize())) {
                 launcher.addToClassPath(entry);
@@ -144,25 +144,25 @@ public class FabricTridentHost implements TridentHost {
     }
 
     /**
-     * Remaps the jar to intermediary with {@link TineRemapper} if the runtime uses intermediary names.
+     * Remaps the jar to intermediary with {@link AddonRemapper} if the runtime uses intermediary names.
      *
-     * @param jar the jar of the Tine
+     * @param jar the jar of the addon
      * @return the remapped jar, or the jar unchanged in a named runtime
      */
     @Override
     public Path prepare(Path jar) {
-        return TineRemapper.remap(jar, this.configDir());
+        return AddonRemapper.remap(jar, this.configDir());
     }
 
     /**
-     * Rewrites the {@value Trident#LIVE_CLASSES} directory of the Tine with the bytes of its current generation, so
-     * Knot loads the new bytes for classes that are not loaded yet. Files of removed entries are deleted. A dev Tine
+     * Rewrites the {@value Trident#LIVE_CLASSES} directory of the addon with the bytes of its current generation, so
+     * Knot loads the new bytes for classes that are not loaded yet. Files of removed entries are deleted. A dev addon
      * is written from the snapshot of its generation, and its directory is added to Knot the first time.
      *
-     * @param container the Tine with its new generation
+     * @param container the addon with its new generation
      */
     @Override
-    public void updateClassSource(TineContainer container) {
+    public void updateClassSource(AddonContainer container) {
         var directory = Trident.liveDirectory(this.configDir(), container.id()).resolve(Trident.LIVE_CLASSES);
         container.source().snapshot().syncTo(directory);
 
@@ -172,32 +172,32 @@ public class FabricTridentHost implements TridentHost {
     }
 
     /**
-     * Empties the {@value Trident#LIVE_CLASSES} directory of the Tine, so that Knot no longer finds its classes that
+     * Empties the {@value Trident#LIVE_CLASSES} directory of the addon, so that Knot no longer finds its classes that
      * are not loaded. The directory stays on the Knot class path, because Knot cannot remove a path.
      *
-     * @param tineId the ID of the Tine
+     * @param addonId the ID of the addon
      */
     @Override
-    public void removeClassSource(String tineId) {
-        TineSource.empty(1).syncTo(Trident.liveDirectory(this.configDir(), tineId).resolve(Trident.LIVE_CLASSES));
+    public void removeClassSource(String addonId) {
+        AddonSource.empty(1).syncTo(Trident.liveDirectory(this.configDir(), addonId).resolve(Trident.LIVE_CLASSES));
     }
 
     /**
-     * Writes the resource to the {@value #ALIASES} directory of the Tine, and adds that directory to Knot the first
+     * Writes the resource to the {@value #ALIASES} directory of the addon, and adds that directory to Knot the first
      * time. Each update of the {@value Trident#LIVE_CLASSES} directory deletes the files that are not entries of the
      * source, so a generation name cannot go there.
      *
-     * @param tineId the ID of the Tine
+     * @param addonId the ID of the addon
      * @param name the new name of the resource
      * @param bytes the content of the resource
      */
     @Override
-    public void publishResource(String tineId, String name, byte[] bytes) {
-        var directory = Trident.liveDirectory(this.configDir(), tineId).resolve(ALIASES);
+    public void publishResource(String addonId, String name, byte[] bytes) {
+        var directory = Trident.liveDirectory(this.configDir(), addonId).resolve(ALIASES);
         try {
-            TineSource.writeAtomically(TineSource.resolveContained(directory, name), bytes);
+            AddonSource.writeAtomically(AddonSource.resolveContained(directory, name), bytes);
         } catch (IOException e) {
-            throw new UncheckedIOException("Failed to write resource " + name + " of Tine " + tineId, e);
+            throw new UncheckedIOException("Failed to write resource " + name + " of addon " + addonId, e);
         }
 
         if (CLASS_PATH.add(directory.toAbsolutePath().normalize())) {

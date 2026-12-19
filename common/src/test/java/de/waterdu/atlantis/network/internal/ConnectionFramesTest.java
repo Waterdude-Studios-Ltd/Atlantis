@@ -1,0 +1,131 @@
+package de.waterdu.atlantis.network.internal;
+
+import net.minecraft.network.protocol.PacketFlow;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * Tests the attachments of {@link ConnectionFrames} and their close.
+ */
+class ConnectionFramesTest {
+
+    private static final int ROUNDS = 2_000;
+
+    /**
+     * Checks that the close closes each attachment once, removes them, and that a second close does nothing.
+     */
+    @Test
+    void theCloseClosesEachAttachmentOnce() {
+        var state = new ConnectionFrames(PacketFlow.SERVERBOUND);
+        var first = state.attachment(First.class, First::new);
+        var second = state.attachment(Second.class, Second::new);
+
+        state.close();
+        state.close();
+
+        assertThat(first.closes).hasValue(1);
+        assertThat(second.closes).hasValue(1);
+        assertThat(state.closed()).isTrue();
+        assertThat(state.attached(First.class)).isNull();
+    }
+
+    /**
+     * Checks that an attachment asked for after the close is made, closed at once and not kept.
+     */
+    @Test
+    void anAttachmentAfterTheCloseIsClosedAtOnceAndNotKept() {
+        var state = new ConnectionFrames(PacketFlow.SERVERBOUND);
+        state.close();
+
+        var late = state.attachment(First.class, First::new);
+
+        assertThat(late.closes).hasValue(1);
+        assertThat(state.attached(First.class)).isNull();
+    }
+
+    /**
+     * Checks that attachments that another thread adds while the state closes are all closed: none is added after
+     * the close and left open.
+     *
+     * @throws InterruptedException if the test thread is interrupted
+     */
+    @Test
+    void attachmentsAddedDuringTheCloseAreAllClosed() throws InterruptedException {
+        var made = new CopyOnWriteArrayList<Counting>();
+        List<Function<ConnectionFrames, Counting>> adds = List.of(
+                it -> it.attachment(First.class, First::new),
+                it -> it.attachment(Second.class, Second::new),
+                it -> it.attachment(Third.class, Third::new)
+        );
+        for (var round = 0; round < ROUNDS; round++) {
+            var state = new ConnectionFrames(PacketFlow.SERVERBOUND);
+            var start = new CountDownLatch(1);
+            var adder = new Thread(() -> {
+                ConnectionFramesTest.await(start);
+                for (var add : adds) {
+                    made.add(add.apply(state));
+                }
+            });
+            adder.start();
+            start.countDown();
+            state.close();
+            adder.join();
+        }
+
+        assertThat(made).hasSize(ROUNDS * 3).allSatisfy(attachment -> assertThat(attachment.closes).hasValue(1));
+    }
+
+    /**
+     * Waits for a latch.
+     *
+     * @param latch the latch
+     */
+    private static void await(CountDownLatch latch) {
+        try {
+            latch.await();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
+     * An attachment that counts its closes.
+     */
+    private abstract static class Counting implements AutoCloseable {
+
+        final AtomicInteger closes = new AtomicInteger();
+
+        /**
+         * Counts the close.
+         */
+        @Override
+        public void close() {
+            this.closes.incrementAndGet();
+        }
+    }
+
+    /**
+     * The first attachment type.
+     */
+    private static final class First extends Counting {
+    }
+
+    /**
+     * The second attachment type.
+     */
+    private static final class Second extends Counting {
+    }
+
+    /**
+     * The third attachment type.
+     */
+    private static final class Third extends Counting {
+    }
+}

@@ -9,7 +9,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 /**
- * Holds the buttons that a Tine adds to a settings page or a list page, such as a "Delete" button in the action row,
+ * Holds the buttons that an addon adds to a settings page or a list page, such as a "Delete" button in the action row,
  * and gives them to the page after its own buttons.
  */
 final class PageControls {
@@ -27,11 +27,11 @@ final class PageControls {
     }
 
     /**
-     * Collects the buttons of the Tine, but holds them back until {@link #release()}. A button that the Tine collects
+     * Collects the buttons of the addon, but holds them back until {@link #release()}. A button that the addon collects
      * later goes to the page when it is ready.
      *
      * @param target the collector of the page
-     * @param adder adds the buttons of the Tine
+     * @param adder adds the buttons of the addon
      * @return the controls
      */
     static PageControls of(ButtonCollector target, Consumer<ButtonCollector> adder) {
@@ -51,7 +51,7 @@ final class PageControls {
     }
 
     /**
-     * Gives the buttons of the Tine to the page, after its own buttons, so that they win where they share a slot.
+     * Gives the buttons of the addon to the page, after its own buttons, so that they win where they share a slot.
      */
     void release() {
         this.target.collect(this.buttons);

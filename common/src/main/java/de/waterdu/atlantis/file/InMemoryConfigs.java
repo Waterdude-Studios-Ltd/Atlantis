@@ -14,7 +14,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * Registers configs whose instances stay in memory, for {@code de.waterdu.atlantis.testing.TineTesting}. A config of
+ * Registers configs whose instances stay in memory, for {@code de.waterdu.atlantis.testing.AddonTesting}. A config of
  * this class has {@link Volatile} storage: it reads and writes no file, and it has the instances that a test puts.
  * Each method uses the same steps as the registration at server start: {@link AtlantisConfig#register} and
  * {@link AtlantisConfig#postRegistration(String)}. {@link #snapshot(String)} and

@@ -21,7 +21,7 @@ import java.util.List;
 
 /**
  * Sets a location to where the player stands. A {@link LevelPosition} value stores the position, the rotation and the
- * level together. A {@link LocalPosition} value stores the position and the rotation, and the Tine keeps the level
+ * level together. A {@link LocalPosition} value stores the position and the rotation, and the addon keeps the level
  * itself. Each change saves at once.
  *
  * <p>The page has one row: 2 "Set to Where You Stand", 3 "Set to the Block Center" (the center of the block the
