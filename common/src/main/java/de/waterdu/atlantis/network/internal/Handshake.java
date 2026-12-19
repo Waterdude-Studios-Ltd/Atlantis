@@ -3,6 +3,7 @@ package de.waterdu.atlantis.network.internal;
 import com.google.common.annotations.VisibleForTesting;
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.AtlantisLogger;
+import de.waterdu.atlantis.Strings;
 import de.waterdu.atlantis.level.runtime.RuntimeDimensionTypes;
 import de.waterdu.atlantis.mixin.network.MixinServerCommonPacketListenerImpl;
 import de.waterdu.atlantis.mixin.network.MixinServerConfigurationPacketListenerImplTasks;
@@ -39,8 +40,8 @@ import java.util.concurrent.ThreadLocalRandom;
  *     still does not have the channel, such as a vanilla client, the task finishes with {@link ClientInfo#NONE}.</li>
  *     <li>The client answers with a {@link FrameKind#HELLO}, which finishes the task with the info of the client. A
  *     hello that cannot be read is a bad frame, and finishes the task with {@link ClientInfo#NONE}.</li>
- *     <li>A task that waits longer than {@link #DEFAULT_TIMEOUT} finishes with {@link ClientInfo#NONE} and one warning.
- *     The join goes on.</li>
+ *     <li>A client that does not answer the ping or the request within {@link #DEFAULT_TIMEOUT} of its send finishes
+ *     the task with {@link ClientInfo#NONE} and one warning. The join goes on.</li>
  * </ol>
  *
  * <h2>Threads</h2>
@@ -67,7 +68,7 @@ public final class Handshake {
     private static final int NEOFORGE_PING = 0;
     private static final int FABRIC_PING = 0xFAB71C;
 
-    private static final Map<UUID, ClientInfo> PLAYERS = new ConcurrentHashMap<>();
+    private static final Map<UUID, Entry> PLAYERS = new ConcurrentHashMap<>();
     private static final Set<Attempt> WAITING = ConcurrentHashMap.newKeySet();
 
     private static volatile long timeoutNanos = DEFAULT_TIMEOUT.toNanos();
@@ -87,7 +88,8 @@ public final class Handshake {
      *     time
      */
     public static ClientInfo info(UUID player) {
-        return PLAYERS.getOrDefault(player, ClientInfo.NONE);
+        var entry = PLAYERS.get(player);
+        return entry == null ? ClientInfo.NONE : entry.info();
     }
 
     /**
@@ -130,8 +132,9 @@ public final class Handshake {
     }
 
     /**
-     * Finishes each handshake that waited longer than the timeout with {@link ClientInfo#NONE}, and forgets the
-     * handshakes of connections that closed. The server tick calls it.
+     * Finishes each handshake whose client did not answer its barrier ping or its hello request within the timeout
+     * with {@link ClientInfo#NONE}, and forgets the handshakes of connections that closed. The clock of a handshake
+     * starts when the server sends the ping or the request. The server tick calls it.
      *
      * @param server the server that ticks
      */
@@ -144,11 +147,23 @@ public final class Handshake {
         for (var attempt : WAITING) {
             if (!attempt.listener.isAcceptingMessages()) {
                 WAITING.remove(attempt);
-            } else if (now - attempt.started > attempt.timeout) {
-                AtlantisLogger.warn("{} did not answer the Atlantis hello within {} seconds, so they join without Atlantis", attempt.listener.getOwner().getName(),
-                        Duration.ofNanos(attempt.timeout).toSeconds());
-                Handshake.finish(attempt, ClientInfo.NONE);
+                continue;
             }
+
+            var stage = attempt.stage;
+            if (stage == Stage.STARTING || now - attempt.sentAt <= attempt.timeout) {
+                continue;
+            }
+
+            var name = attempt.listener.getOwner().getName();
+            var seconds = Duration.ofNanos(attempt.timeout).toSeconds();
+            if (stage == Stage.PING) {
+                AtlantisLogger.warn("{} did not answer the ping of the Atlantis handshake within {} seconds, so they join without Atlantis", name, seconds);
+            } else {
+                AtlantisLogger.warn("{} did not answer the Atlantis hello within {} seconds, so they join without Atlantis", name, seconds);
+            }
+
+            Handshake.finish(attempt, ClientInfo.NONE);
         }
     }
 
@@ -217,8 +232,7 @@ public final class Handshake {
         }
 
         var session = frames.attachment(Session.class, () -> new Session(listener.getOwner().getId()));
-        var attempt = new Attempt(listener, session, System.nanoTime(), timeoutNanos);
-        session.configuring = true;
+        var attempt = new Attempt(listener, session, timeoutNanos);
         session.result = null;
         session.attempt = attempt;
         WAITING.add(attempt);
@@ -234,12 +248,12 @@ public final class Handshake {
      */
     static void configured(ConnectionFrames frames, UUID player, ClientInfo info) {
         var session = frames.attachment(Session.class, () -> new Session(player));
-        session.configuring = true;
         session.result = info;
     }
 
     /**
-     * Moves the info of the client of the last handshake of a connection to the map of players.
+     * Moves the info of the client of the last handshake of a connection to the map of players. The session of the
+     * connection owns the entry, so only its close removes it.
      *
      * @param frames the frame state of the connection, or {@code null} if it has none
      * @param player the UUID of the player
@@ -253,9 +267,8 @@ public final class Handshake {
         var result = session.result;
         session.result = null;
         session.attempt = null;
-        session.configuring = false;
         if (result != null) {
-            PLAYERS.put(player, result);
+            PLAYERS.put(player, new Entry(session, result));
         }
     }
 
@@ -317,6 +330,7 @@ public final class Handshake {
 
         var id = Handshake.barrierId();
         attempt.barrier = id;
+        attempt.sent(Stage.PING);
         attempt.listener.send(new ClientboundPingPacket(id));
     }
 
@@ -351,6 +365,7 @@ public final class Handshake {
         var body = new Hello.Request(Network.PROTOCOL, Atlantis.VERSION, TineSchemas.current());
         var frames = FrameWriter.write(FrameKind.HELLO_REQUEST, body::write, server.registryAccess(), PacketFlow.CLIENTBOUND);
         attempt.requested = true;
+        attempt.sent(Stage.HELLO);
         if (!Frames.send(attempt.listener, frames)) {
             Handshake.finish(attempt, ClientInfo.NONE);
         }
@@ -386,7 +401,8 @@ public final class Handshake {
 
     /**
      * Finishes a handshake once: records the info of the client for {@code LOG_IN}, logs it, and finishes the task, so
-     * that the configuration goes on.
+     * that the configuration goes on. The finish starts the next task, which can be the task of another mod: if it
+     * throws, the error is logged and the client is disconnected, so that no error reaches the server tick.
      *
      * @param attempt the handshake
      * @param info the info of the client
@@ -413,8 +429,9 @@ public final class Handshake {
 
         try {
             ((MixinServerConfigurationPacketListenerImplTasks) (Object) listener).atlantis$finishCurrentTask(HelloTask.TYPE);
-        } catch (IllegalStateException e) {
-            AtlantisLogger.warn("Could not finish the Atlantis hello of {}: {}", listener.getOwner().getName(), e.getMessage());
+        } catch (RuntimeException e) {
+            AtlantisLogger.error("The configuration of " + listener.getOwner().getName() + " failed when the Atlantis hello finished", e);
+            listener.disconnect(Strings.Network.JoinFailed.format().compile());
         }
     }
 
@@ -457,6 +474,36 @@ public final class Handshake {
     }
 
     /**
+     * The info of the client of a player that logged in, and the session of the connection that owns it.
+     *
+     * @param owner the session of the connection that the player logged in with
+     * @param info the info of the client
+     */
+    private record Entry(Session owner, ClientInfo info) {
+    }
+
+    /**
+     * The stage of a handshake, for its timeout.
+     */
+    private enum Stage {
+
+        /**
+         * The server sent nothing yet.
+         */
+        STARTING,
+
+        /**
+         * The server sent the barrier ping and waits for its pong.
+         */
+        PING,
+
+        /**
+         * The server sent the hello request and waits for the hello.
+         */
+        HELLO
+    }
+
+    /**
      * The handshake state of one connection, an attachment of its {@link ConnectionFrames}. Its fields change on the
      * server thread, except when a task starts.
      */
@@ -465,7 +512,6 @@ public final class Handshake {
         private final UUID player;
         private volatile @Nullable Attempt attempt;
         private volatile @Nullable ClientInfo result;
-        private volatile boolean configuring;
 
         /**
          * Creates the state of a connection.
@@ -477,9 +523,11 @@ public final class Handshake {
         }
 
         /**
-         * Forgets the handshake of the connection when it closes. If it closes during a configuration, the player
-         * never logs in with it: the player loses the info that a reconfiguration kept, because {@code LOG_OUT} does
-         * not fire again.
+         * Forgets the handshake of the connection when it closes, and the info of its player if this connection owns
+         * it. A player who disconnects during a reconfiguration thus loses the info that the reconfiguration kept,
+         * because {@code LOG_OUT} does not fire again, while the close of another connection of the same player, such
+         * as one that died in its configuration, never removes the info of the connection that the player is online
+         * with.
          */
         @Override
         public void close() {
@@ -488,9 +536,7 @@ public final class Handshake {
                 WAITING.remove(attempt);
             }
 
-            if (this.configuring) {
-                PLAYERS.remove(this.player);
-            }
+            PLAYERS.computeIfPresent(this.player, (uuid, entry) -> entry.owner() == this ? null : entry);
         }
     }
 
@@ -501,8 +547,9 @@ public final class Handshake {
 
         private final ServerConfigurationPacketListenerImpl listener;
         private final Session session;
-        private final long started;
         private final long timeout;
+        private volatile Stage stage = Stage.STARTING;
+        private volatile long sentAt;
         private volatile int barrier;
         private boolean requested;
         private boolean finished;
@@ -512,14 +559,23 @@ public final class Handshake {
          *
          * @param listener the configuration listener of the connection
          * @param session the handshake state of the connection
-         * @param started the time when the task started, from {@link System#nanoTime()}
-         * @param timeout how long the server waits for the hello, in nanoseconds
+         * @param timeout how long the server waits for an answer, in nanoseconds
          */
-        Attempt(ServerConfigurationPacketListenerImpl listener, Session session, long started, long timeout) {
+        Attempt(ServerConfigurationPacketListenerImpl listener, Session session, long timeout) {
             this.listener = listener;
             this.session = session;
-            this.started = started;
             this.timeout = timeout;
+        }
+
+        /**
+         * Records that the server sent the barrier ping or the hello request now, which starts the clock of the
+         * timeout.
+         *
+         * @param stage the stage that the send starts
+         */
+        void sent(Stage stage) {
+            this.sentAt = System.nanoTime();
+            this.stage = stage;
         }
 
         /**

@@ -2,12 +2,14 @@ package de.waterdu.atlantis.network.internal;
 
 import de.waterdu.atlantis.network.ClientInfo;
 import de.waterdu.atlantis.network.Network;
+import de.waterdu.atlantis.trident.TineMetadata;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import net.minecraft.network.FriendlyByteBuf;
 
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 
 /**
  * The bodies of the {@link FrameKind#HELLO_REQUEST} and {@link FrameKind#HELLO} frames. They are sent in the
@@ -16,12 +18,16 @@ import java.util.function.Function;
  * protocol version is {@link Network#PROTOCOL}. The layout of protocol 1:
  * <ol>
  *     <li>the protocol version (VarInt), at least {@code 1};</li>
- *     <li>the Atlantis version (string), not empty;</li>
+ *     <li>the Atlantis version (string), a valid version;</li>
  *     <li>the number of Tines (VarInt), at most {@link #MAX_TINES};</li>
  *     <li>for each Tine, its ID (string), its version (string, only in {@link FrameKind#HELLO}) and the schema hash
  *     of its messages (long).</li>
  * </ol>
- * Each string is at most {@link #MAX_STRING_LENGTH} characters long. A Tine ID occurs once.
+ * A valid version has 1 to {@link #MAX_VERSION_LENGTH} letters, digits, {@code .}, {@code +}, {@code -} and
+ * {@code _}, as semantic versions do. A Tine ID is a valid Tine ID of at most {@link #MAX_ID_LENGTH} characters, and
+ * occurs once. The reader refuses other strings, so no control character or line break of a client reaches the log or
+ * {@link ClientInfo}. The writers leave out each Tine whose ID or version is not valid, so a write never fails;
+ * {@link TineSchemas} turns the messages of such a Tine off.
  */
 public final class Hello {
 
@@ -31,15 +37,43 @@ public final class Hello {
     static final int MAX_TINES = 4096;
 
     /**
-     * The longest string in a hello, in characters.
+     * The longest Tine ID in a hello, in characters.
      */
-    static final int MAX_STRING_LENGTH = 256;
+    static final int MAX_ID_LENGTH = 64;
+
+    /**
+     * The longest version in a hello, in characters.
+     */
+    static final int MAX_VERSION_LENGTH = 64;
+
+    private static final Pattern VERSION = Pattern.compile("[0-9A-Za-z.+_-]{1," + MAX_VERSION_LENGTH + "}");
 
     /**
      * Prevents instantiation.
      */
     private Hello() {
         ExceptionUtils.throwCannotInstantiateClassException();
+    }
+
+    /**
+     * Checks if a Tine ID can be in a hello.
+     *
+     * @param id the ID
+     * @return {@code true} if the ID is a valid Tine ID of at most {@link #MAX_ID_LENGTH} characters
+     */
+    public static boolean isValidTineId(String id) {
+        return id.length() <= MAX_ID_LENGTH && TineMetadata.isValidId(id);
+    }
+
+    /**
+     * Checks if a version can be in a hello.
+     *
+     * @param version the version
+     * @return {@code true} if the version has 1 to {@link #MAX_VERSION_LENGTH} letters, digits, {@code .}, {@code +},
+     *     {@code -} and {@code _}
+     */
+    public static boolean isValidVersion(String version) {
+        return VERSION.matcher(version).matches();
     }
 
     /**
@@ -64,14 +98,21 @@ public final class Hello {
         }
 
         /**
-         * Writes the body.
+         * Writes the body. It leaves out each Tine whose ID is not valid in a hello.
          *
          * @param buffer the buffer to write to
          */
         public void write(FriendlyByteBuf buffer) {
-            Hello.writeStart(buffer, this.protocol, this.atlantisVersion, this.tines.size());
+            var tines = new HashMap<String, Long>();
             this.tines.forEach((id, hash) -> {
-                buffer.writeUtf(id, MAX_STRING_LENGTH);
+                if (Hello.isValidTineId(id)) {
+                    tines.put(id, hash);
+                }
+            });
+
+            Hello.writeStart(buffer, this.protocol, this.atlantisVersion, tines.size());
+            tines.forEach((id, hash) -> {
+                buffer.writeUtf(id, MAX_ID_LENGTH);
                 buffer.writeLong(hash);
             });
         }
@@ -102,15 +143,22 @@ public final class Hello {
     public record Reply(ClientInfo info) {
 
         /**
-         * Writes the body.
+         * Writes the body. It leaves out each Tine whose ID or version is not valid in a hello.
          *
          * @param buffer the buffer to write to
          */
         public void write(FriendlyByteBuf buffer) {
-            Hello.writeStart(buffer, this.info.protocol(), this.info.atlantisVersion(), this.info.tines().size());
+            var tines = new HashMap<String, ClientInfo.TineInfo>();
             this.info.tines().forEach((id, tine) -> {
-                buffer.writeUtf(id, MAX_STRING_LENGTH);
-                buffer.writeUtf(tine.version(), MAX_STRING_LENGTH);
+                if (Hello.isValidTineId(id) && Hello.isValidVersion(tine.version())) {
+                    tines.put(id, tine);
+                }
+            });
+
+            Hello.writeStart(buffer, this.info.protocol(), this.info.atlantisVersion(), tines.size());
+            tines.forEach((id, tine) -> {
+                buffer.writeUtf(id, MAX_ID_LENGTH);
+                buffer.writeUtf(tine.version(), MAX_VERSION_LENGTH);
                 buffer.writeLong(tine.schemaHash());
             });
         }
@@ -129,7 +177,7 @@ public final class Hello {
                 return new Reply(new ClientInfo(atlantisVersion, protocol, Map.of()));
             }
 
-            var tines = Hello.readTines(frame, buffer -> new ClientInfo.TineInfo(buffer.readUtf(MAX_STRING_LENGTH), buffer.readLong()));
+            var tines = Hello.readTines(frame, buffer -> new ClientInfo.TineInfo(Hello.requireVersion(frame, buffer.readUtf(MAX_VERSION_LENGTH)), buffer.readLong()));
             return new Reply(new ClientInfo(atlantisVersion, protocol, tines));
         }
     }
@@ -144,7 +192,7 @@ public final class Hello {
      */
     private static void writeStart(FriendlyByteBuf buffer, int protocol, String atlantisVersion, int tines) {
         buffer.writeVarInt(protocol);
-        buffer.writeUtf(atlantisVersion, MAX_STRING_LENGTH);
+        buffer.writeUtf(atlantisVersion, MAX_VERSION_LENGTH);
         buffer.writeVarInt(tines);
     }
 
@@ -167,13 +215,24 @@ public final class Hello {
      * Reads the Atlantis version.
      *
      * @param frame the frame
-     * @return the Atlantis version, not empty
-     * @throws BadFrameException if the read fails or the version is empty
+     * @return the Atlantis version, a valid version
+     * @throws BadFrameException if the read fails or the version is not valid
      */
     private static String readVersion(FrameReader.Frame frame) {
-        String version = frame.read(buffer -> buffer.readUtf(MAX_STRING_LENGTH));
-        if (version.isEmpty()) {
-            throw new BadFrameException("A " + frame.kind() + " frame has no Atlantis version");
+        return Hello.requireVersion(frame, frame.read(buffer -> buffer.readUtf(MAX_VERSION_LENGTH)));
+    }
+
+    /**
+     * Checks a version that a frame holds.
+     *
+     * @param frame the frame
+     * @param version the version
+     * @return the version
+     * @throws BadFrameException if the version is not valid in a hello
+     */
+    private static String requireVersion(FrameReader.Frame frame, String version) {
+        if (!Hello.isValidVersion(version)) {
+            throw new BadFrameException("A " + frame.kind() + " frame has a version that is not valid");
         }
         return version;
     }
@@ -185,7 +244,8 @@ public final class Hello {
      * @param value reads the value of one Tine after its ID
      * @param <T> the type of the value
      * @return the values by the ID of their Tine
-     * @throws BadFrameException if the read fails, there are too many Tines, an ID occurs twice, or bytes are left
+     * @throws BadFrameException if the read fails, there are too many Tines, an ID or a version is not valid, an ID
+     *     occurs twice, or bytes are left
      */
     private static <T> Map<String, T> readTines(FrameReader.Frame frame, Function<FriendlyByteBuf, T> value) {
         int count = frame.read(FriendlyByteBuf::readVarInt);
@@ -195,7 +255,11 @@ public final class Hello {
 
         var tines = new HashMap<String, T>();
         for (var i = 0; i < count; i++) {
-            String id = frame.read(buffer -> buffer.readUtf(MAX_STRING_LENGTH));
+            String id = frame.read(buffer -> buffer.readUtf(MAX_ID_LENGTH));
+            if (!Hello.isValidTineId(id)) {
+                throw new BadFrameException("A " + frame.kind() + " frame has a Tine ID that is not valid");
+            }
+
             var tine = frame.read(value);
             if (tines.putIfAbsent(id, tine) != null) {
                 throw new BadFrameException("A " + frame.kind() + " frame has the Tine " + id + " twice");

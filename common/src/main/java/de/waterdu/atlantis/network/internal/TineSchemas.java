@@ -24,8 +24,9 @@ import java.util.TreeSet;
  * The hash of a Tine is {@link MessageSchema#hash} of one line for each message record that the scan of the Tine
  * found ({@link TineContainer#messageTypes()}): the message ID, a space, and the description of the record from
  * {@link MessageSchema#describe(String, java.lang.reflect.Type)}. A Tine whose messages cannot be hashed, for example
- * because two of its message records have the same ID or a record has a type that is not supported, has its messages
- * off: it is not listed, and the error is logged once for each generation of the Tine.
+ * because two of its message records have the same ID, a record has a type that is not supported, or its ID or
+ * version cannot be sent in the handshake ({@link Hello}), has its messages off: it is not listed, and the error is
+ * logged once for each generation of the Tine.
  * <p>
  * The hashes are computed once for each generation of a Tine, when its container is in {@link Trident}. On a server
  * Atlantis computes them on the server thread, which applies all Tine changes: when the server starts and after each
@@ -128,6 +129,12 @@ public final class TineSchemas {
         }
 
         var tineId = container.id();
+        if (!Hello.isValidTineId(tineId) || !Hello.isValidVersion(container.metadata().version())) {
+            TineSchemas.off(tineId, "the handshake cannot send its ID or its version " + container.metadata().version() + ": each has at most "
+                + Hello.MAX_ID_LENGTH + " characters, and a version has only letters, digits, '.', '+', '-' and '_'", null);
+            return new Schema(container, null);
+        }
+
         var types = new HashMap<String, Class<?>>();
         var lines = new ArrayList<String>();
         try {

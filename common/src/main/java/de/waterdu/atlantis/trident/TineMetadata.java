@@ -52,6 +52,17 @@ public record TineMetadata(
     private static final Pattern ID = Pattern.compile("[a-z0-9_][a-z0-9_.-]*");
 
     /**
+     * Checks if a text is a valid Tine ID: lowercase letters, digits, {@code _}, {@code .} and {@code -}, and not
+     * starting with {@code .} or {@code -}.
+     *
+     * @param id the text
+     * @return {@code true} if the text is a valid Tine ID
+     */
+    public static boolean isValidId(String id) {
+        return ID.matcher(id).matches();
+    }
+
+    /**
      * Creates the metadata. It validates the ID, version and version ranges, and replaces missing values with
      * defaults.
      *

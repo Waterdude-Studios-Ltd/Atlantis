@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.network.internal;
 
+import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.network.ClientInfo;
 import de.waterdu.atlantis.network.Network;
 import de.waterdu.atlantis.network.TineMessage;
@@ -18,6 +19,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -165,6 +167,44 @@ class HandshakeTest {
     }
 
     /**
+     * Checks that a player who disconnects during a reconfiguration loses the client info, also when the connection
+     * closes before the new handshake starts.
+     */
+    @Test
+    void aDisconnectBeforeTheNewHandshakeForgets() {
+        var player = UUID.randomUUID();
+        var frames = new ConnectionFrames(PacketFlow.SERVERBOUND);
+
+        Handshake.configured(frames, player, info(Network.PROTOCOL, Map.of()));
+        Handshake.login(frames, player);
+        Handshake.logout(player, true);
+        frames.close();
+
+        assertThat(Handshake.info(player)).isEqualTo(ClientInfo.NONE);
+        assertThat(Handshake.players()).isZero();
+    }
+
+    /**
+     * Checks that the close of a connection that never logged in, such as one that died in its configuration, keeps
+     * the client info of the connection that the same player is online with.
+     */
+    @Test
+    void anotherConnectionOfThePlayerKeepsTheInfo() {
+        var player = UUID.randomUUID();
+        var zombie = new ConnectionFrames(PacketFlow.SERVERBOUND);
+        var live = new ConnectionFrames(PacketFlow.SERVERBOUND);
+        var info = new ClientInfo("10.0.1", Network.PROTOCOL, Map.of());
+
+        Handshake.configured(zombie, player, info(Network.PROTOCOL, Map.of()));
+        Handshake.configured(live, player, info);
+        Handshake.login(live, player);
+        zombie.close();
+
+        assertThat(Handshake.info(player)).isEqualTo(info);
+        assertThat(Handshake.players()).isEqualTo(1);
+    }
+
+    /**
      * Checks that both hello bodies read back as they were written.
      */
     @Test
@@ -196,7 +236,8 @@ class HandshakeTest {
 
     /**
      * Checks that a hello that is cut short, has a Tine twice, has too many Tines, has bytes left, has no Atlantis
-     * version or has no valid protocol version is a bad frame.
+     * version, has no valid protocol version, or has an Atlantis version, Tine ID or Tine version that is not valid,
+     * such as one with a line break or one that is too long, is a bad frame.
      */
     @Test
     void malformedHellosAreBadFrames() {
@@ -228,9 +269,55 @@ class HandshakeTest {
             buffer.writeVarInt(0);
         });
 
-        for (var bytes : List.of(Arrays.copyOf(valid, valid.length - 3), twice, tooMany, longer, noVersion, noProtocol, new byte[0])) {
+        var invalid = new ArrayList<byte[]>(List.of(Arrays.copyOf(valid, valid.length - 3), twice, tooMany, longer, noVersion, noProtocol, new byte[0]));
+        for (var version : List.of("10.0.0\n[Server] forged", "10.0.0 beta", "a".repeat(Hello.MAX_VERSION_LENGTH + 1), "10.0.0\u0007")) {
+            invalid.add(rawHello(version, "points", "1.0.0"));
+            invalid.add(rawHello("10.0.0", "points", version));
+        }
+
+        for (var id : List.of("Points", "-points", "points\n", "p".repeat(Hello.MAX_ID_LENGTH + 1))) {
+            invalid.add(rawHello("10.0.0", id, "1.0.0"));
+        }
+
+        for (var bytes : invalid) {
             assertThatThrownBy(() -> Hello.Reply.read(frame(FrameKind.HELLO, bytes))).isInstanceOf(BadFrameException.class);
         }
+    }
+
+    /**
+     * Checks that a writer leaves out a Tine whose ID or version cannot be in a hello, and never throws for it.
+     */
+    @Test
+    void writersLeaveOutTinesThatCannotBeSent() {
+        var reply = new Hello.Reply(new ClientInfo("10.0.0", Network.PROTOCOL, Map.of(
+                "points", new ClientInfo.TineInfo("1.0.0", 3L),
+                "p".repeat(Hello.MAX_ID_LENGTH + 1), new ClientInfo.TineInfo("1.0.0", 4L),
+                "skills", new ClientInfo.TineInfo("1.0.0\nforged", 5L)
+        )));
+        var request = new Hello.Request(Network.PROTOCOL, "10.0.0", Map.of("points", 3L, "Bad", 4L));
+
+        assertThat(Hello.Reply.read(frame(FrameKind.HELLO, write(reply::write))).info().tines()).containsOnlyKeys("points");
+        assertThat(Hello.Request.read(frame(FrameKind.HELLO_REQUEST, write(request::write))).tines()).containsOnlyKeys("points");
+        assertThat(Hello.isValidVersion(Atlantis.VERSION)).isTrue();
+    }
+
+    /**
+     * Writes a hello with one Tine, without the checks of the writer.
+     *
+     * @param atlantisVersion the Atlantis version
+     * @param id the ID of the Tine
+     * @param version the version of the Tine
+     * @return the bytes of the body
+     */
+    private static byte[] rawHello(String atlantisVersion, String id, String version) {
+        return write(buffer -> {
+            buffer.writeVarInt(Network.PROTOCOL);
+            buffer.writeUtf(atlantisVersion);
+            buffer.writeVarInt(1);
+            buffer.writeUtf(id);
+            buffer.writeUtf(version);
+            buffer.writeLong(3L);
+        });
     }
 
     /**

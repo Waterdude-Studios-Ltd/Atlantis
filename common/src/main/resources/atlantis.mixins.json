@@ -41,6 +41,7 @@
   ],
   "client": [
     "network.MixinClientCommonPacketListenerImpl",
+    "network.MixinClientConfigurationPacketListenerImpl",
     "player.MixinLocalPlayer"
   ],
   "server": [],

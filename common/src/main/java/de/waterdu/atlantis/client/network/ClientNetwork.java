@@ -120,6 +120,21 @@ public final class ClientNetwork {
     }
 
     /**
+     * Forgets the Tines whose messages were on for a connection, when a configuration of the connection starts. The
+     * server decides them again with its hello request. A server that does not send one, such as a server without
+     * Atlantis behind a proxy, or one whose hello timed out, leaves none on.
+     *
+     * @param connection the connection
+     */
+    public static void onConfigurationStart(Connection connection) {
+        var state = ((FrameConnection) connection).atlantis$existingFrames();
+        var tines = state == null ? null : state.attached(ServerTines.class);
+        if (tines != null) {
+            tines.enabled = Set.of();
+        }
+    }
+
+    /**
      * Gives the registries that frames of a connection use. In the game these are the registries of the connection. In
      * the configuration phase the client has only the built-in registries.
      *
