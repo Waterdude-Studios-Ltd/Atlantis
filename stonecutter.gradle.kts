@@ -2,6 +2,9 @@ import de.waterdu.atlantis.addon.gradle.remote.GenerateUpdateJson
 import de.waterdu.atlantis.addon.gradle.remote.SftpTask
 import de.waterdu.atlantis.addon.gradle.remote.UpdateJson
 import de.waterdu.atlantis.addon.gradle.remote.UploadUpdateJson
+import joincheck.JoinCheck
+import joincheck.Side
+import joincheck.VanillaFiles
 
 plugins {
     id("dev.kikugie.stonecutter")
@@ -173,4 +176,19 @@ tasks.register<UpdateMavenIndex>("updateMavenIndex") {
     mavenPath = providers.gradleProperty("waterdude.sftp.mavenPath")
     repositoryUrl = providers.gradleProperty("waterdude.maven.url")
     output = mavenIndex
+}
+
+tasks.register<JoinCheck>("joinCheck") {
+    group = "verification"
+    description = "Runs the headless join checks: real clients join real servers, and each cell reports PASS or FAIL. Run it through scripts/headless."
+    cells = providers.gradleProperty("cells").orElse("")
+    timeoutSeconds = providers.gradleProperty("joincheck.timeout").map { value ->
+        value.toLongOrNull()?.takeIf { it > 0 } ?: throw GradleException("joincheck.timeout must be a whole number of seconds above 0, not '$value'")
+    }.orElse(JoinCheck.DEFAULT_TIMEOUT_SECONDS)
+    outputDirectory = layout.buildDirectory.dir("join-checks")
+    fixture.from(project(":fabric:${VanillaFiles.VERSION}").configurations.named("addonJoinCheckFixture"))
+    mapOf(Side.NEOFORGE to "neoforge", Side.FABRIC to "fabric").forEach { (side, name) ->
+        val loader = project(":$name:${VanillaFiles.VERSION}")
+        loader(side, loader.tasks.named<JavaExec>("runClient"), loader.tasks.named<JavaExec>("runServer"))
+    }
 }
