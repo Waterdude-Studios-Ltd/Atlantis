@@ -1,0 +1,185 @@
+# Join checks
+
+A join check starts real dev clients and dev servers with no display, in a Linux container, and each cell reports PASS
+or FAIL by itself. It proves that a client can join a server on each pair of loaders, and that Atlantis never stops a
+vanilla peer from joining. The server GameTests do not cover this, because a mock player has no connection.
+
+## What a cell is
+
+A cell is a client and a server. Its name is `<client>-<server>`. The check addon `atlantis_joincheck`
+(`common/src/gametest/fixtures/joincheck`) is the dev addon of every Atlantis process. Each side writes a verdict file.
+Vanilla is Mojang's 1.21.1 server jar or client, started with no Atlantis, so only the Atlantis side judges.
+
+| Cell | Client | Server | Verdicts |
+|---|---|---|---|
+| `neoforge-neoforge` | NeoForge + Atlantis | NeoForge + Atlantis | both |
+| `fabric-fabric` | Fabric + Atlantis | Fabric + Atlantis | both |
+| `fabric-neoforge` | Fabric + Atlantis | NeoForge + Atlantis | both |
+| `neoforge-fabric` | NeoForge + Atlantis | Fabric + Atlantis | both |
+| `vanilla-neoforge` | vanilla | NeoForge + Atlantis | server |
+| `vanilla-fabric` | vanilla | Fabric + Atlantis | server |
+| `neoforge-vanilla` | NeoForge + Atlantis | vanilla | client |
+| `fabric-vanilla` | Fabric + Atlantis | vanilla | client |
+| `neoforge-single` | NeoForge single player | integrated | both, one process |
+| `fabric-single` | Fabric single player | integrated | both, one process |
+| `neoforge-reconfigure` | NeoForge + Atlantis | NeoForge + Atlantis | both |
+| `fabric-reconfigure` | Fabric + Atlantis | Fabric + Atlantis | both |
+
+## What each cell proves
+
+The processes start as the loaders' run tasks start them, with the check's own additions. Clients run offline, and
+servers run with `online-mode=false`.
+
+**Atlantis on both sides** (the pairs, the single-player cells and the reconfigure cells):
+
+| Side | Step | Passes when |
+|---|---|---|
+| server | `handshake` | the client has the addon, with the protocol and addon list of the handshake |
+| client | `synced_default` | the per-player synced value has its default when the first message arrives |
+| client | `to_client` | the message of the server arrives |
+| server | `to_server` | the answer message arrives, with the same nonce |
+| server | `request` | the request of the client arrives |
+| client | `request_reply` | the reply arrives, and it belongs to the nonce |
+| server | `synced_set` | the server sets the value, and it reads back |
+| client | `synced_value` | the new value arrives |
+
+The `*-reconfigure` cells add steps. The server creates a runtime level with a runtime dimension type and moves the
+player into it, which reconfigures the connection. Then these steps run:
+
+| Side | Step | Passes when |
+|---|---|---|
+| server | `reconfigure` | the player is in the new level |
+| server | `client_kept` | `player.client()` still gives the client information |
+| server and client | `synced_after_reconfigure` | the synced value is still current |
+
+**A vanilla peer.** Atlantis sends nothing on `atlantis:main` to a peer without the channel, and the join does not fail.
+
+| Side | Step | Passes when |
+|---|---|---|
+| server | `vanilla_joined` | the vanilla player joined and is on the player list |
+| client | `joined` | the client is in the game, on a server with the brand `vanilla` |
+| both | `nothing_sent` | Atlantis sent no frame on the connection |
+| both | `held` | the peer stayed connected for the hold time (10 seconds) |
+
+## Run a cell on the Mac
+
+`scripts/headless` runs Gradle in the container. It builds the image when it is missing or changed, copies the working
+tree to a volume, runs Gradle there, and copies `build/join-checks/` back.
+
+```sh
+scripts/headless joinCheck -Pcells=fabric-neoforge     # one cell
+scripts/headless joinCheck -Pcells=fabric-fabric,fabric-single   # some cells
+scripts/headless joinCheck                              # all 12 cells
+```
+
+`joinCheck` refuses to run outside the container, because it downloads about 0.9 GB of vanilla files into the Gradle
+home and starts games on the desktop. CI runs the same image.
+
+- The first run builds the image and downloads the dependencies and the vanilla files into the volume
+  `atlantis-headless-gradle`. Later runs reuse them.
+- A cell takes about 1 minute. All 12 cells take about 13 minutes on an M-series Mac.
+- `-Pjoincheck.timeout=<seconds>` sets the time a cell has before it times out (default 900, plus the hold time).
+- On the host, the script changes only `build/join-checks/`, which it replaces. It does not touch your dev run folders,
+  your Gradle home or the Colima VM.
+- Ctrl-C stops the container and every game in it.
+
+### The container is amd64
+
+The script runs the image as `linux/amd64`, which Apple silicon emulates. The NeoForge client of Minecraft 1.21.1 has no
+`linux-arm64` LWJGL natives, so it cannot start on `linux/arm64`. Set `HEADLESS_PLATFORM=linux/arm64` to run the
+Fabric cells, the vanilla cells and the server work faster. A NeoForge client cell then fails.
+
+QEMU emulation is slow. Rosetta makes the amd64 runs much faster. Colima needs the `vz` VM type for it. A VM that
+uses another type cannot change it, so delete the VM and create it again (this removes its images and volumes):
+
+```sh
+colima delete && colima start --vm-type vz --vz-rosetta --memory 8 --cpu 4
+```
+
+If the VM already uses `vz`, `colima stop && colima start --vz-rosetta` is enough.
+
+### Too little memory
+
+A client and a server with software rendering need about 8 GiB. When the Docker host has less, the script stops before
+it builds or copies anything and prints the command to raise it:
+
+```sh
+colima stop && colima start --memory 8 --cpu 4
+```
+
+For Docker Desktop, set Settings > Resources > Memory to 8 GB or more. `HEADLESS_MIN_MEMORY_GIB` changes the limit.
+
+## Run in CI
+
+The jobs run for a push whose commit message contains `[test]`.
+
+- `joincheck-prepare` builds the image (with the GitHub Actions layer cache) and runs `./gradlew joinCheckPrepare` in it.
+  That task resolves the dependencies of both loaders and downloads the vanilla files. When the job succeeds, it saves
+  the Gradle home as one cache entry. Its key comes from the hashes of the Gradle files and `gradle.properties` files,
+  so a change to them makes a new entry. The entry holds about 4 GB.
+- `joincheck` has one matrix entry for each cell, so a failed job names its cell. Each entry waits for the prepare job,
+  restores the cache entry (it never saves one), runs `./gradlew joinCheck -Pcells=<cell>` in the image, and uploads
+  `build/join-checks/<cell>/` as the artifact `joincheck-<cell>`.
+- The containers get `CI=true`, so Gradle turns off the build cache, parallel execution and configure on demand, as in
+  the other jobs. The cache entry leaves out the folder of the Gradle version, which Gradle makes again.
+
+## Results
+
+Everything of a run is in `build/join-checks/`.
+
+```
+build/join-checks/
+  summary.txt                  one line for each cell
+  <cell>/
+    server/                    the game folder of the server
+      joincheck/server.json    the verdict of the server
+      console.log              the output of the process
+      logs/                    latest.log and debug.log of the game
+      crash-reports/           only after a crash
+    client/                    the same for the client
+      joincheck/client.json
+```
+
+A single-player cell has only `client/`, and its one process writes `client.json` and `server.json`.
+A vanilla process writes no verdict. For its logs, look at its `console.log` and `logs/`.
+
+### The summary
+
+`summary.txt` has one line for each cell, for example:
+
+```
+PASS fabric-fabric in 63 s.
+FAIL fabric-neoforge after 905 s: timed out: the server waits for to_server; the client passed.
+FAIL neoforge-fabric after 12 s: the server exited with exit code 1 before the cell ended (no crash report).
+```
+
+A failed line gives the time and the reason. A step that failed gives its detail. A step that was still waiting when the
+cell timed out is named. A process that exits before its verdict fails the cell at once, with the exit code and the
+newest crash report or `hs_err` file. The task fails when a cell failed.
+
+### A verdict file
+
+```json
+{
+  "cell": "fabric-fabric",
+  "side": "server",
+  "state": "pass",
+  "waiting": null,
+  "steps": [
+    { "name": "handshake", "pass": true, "millis": 47991, "detail": "The client has the addon (...)" }
+  ]
+}
+```
+
+- `state` is `running`, `pass` or `fail`. A side that is still `running` names the step it waits for in `waiting`.
+- Each step has its `name`, whether it passed, the time in milliseconds from the start of the side, and a `detail` that
+  says what the side found.
+- A side passes when all of its steps pass. The first step with `"pass": false` is the reason for a failure.
+- A verdict from an earlier run is deleted before a cell starts, so a verdict file is always from this run.
+
+## Add a cell
+
+1. Add the cell to `JoinCell` (`buildSrc/src/main/kotlin/joincheck/JoinCell.kt`) and the steps of its sides to the
+   check addon.
+2. Add its name to the matrix of the job `joincheck`.
+3. Add its row to the tables of this file.

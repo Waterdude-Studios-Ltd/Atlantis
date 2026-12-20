@@ -24,4 +24,5 @@ done
 
 export DISPLAY=:99
 export LIBGL_ALWAYS_SOFTWARE=1
+export ATLANTIS_HEADLESS=1
 exec "$@"

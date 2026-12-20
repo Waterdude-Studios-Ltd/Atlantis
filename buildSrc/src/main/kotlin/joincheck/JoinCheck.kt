@@ -19,6 +19,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.channels.ClosedByInterruptException
 import java.util.Properties
 import java.util.concurrent.TimeUnit
 
@@ -107,6 +108,7 @@ abstract class JoinCheck : DefaultTask() {
      */
     @TaskAction
     fun check() {
+        requireHeadless(System.getenv(HEADLESS_VARIABLE))
         val chosen = JoinCell.parse(cells.get())
         val unsupported = chosen.filter { (it.client != Side.VANILLA && it.client !in loaders) || (it.server in loaderSides && it.server !in loaders) }
         if (unsupported.isNotEmpty()) {
@@ -130,13 +132,7 @@ abstract class JoinCheck : DefaultTask() {
         for (cell in chosen) {
             logger.lifecycle("Join check: the cell ${cell.name} starts.")
             val dir = File(output, cell.name)
-            val result = try {
-                runner.run(cell, dir, launches(cell, dir, read))
-            } catch (e: InterruptedException) {
-                throw e
-            } catch (e: Exception) {
-                CellResult(cell.name, false, "FAIL ${cell.name} after 0 s: the cell could not start (${e.javaClass.simpleName}: ${e.message}).")
-            }
+            val result = runGuarded(cell) { runner.run(cell, dir, launches(cell, dir, read)) }
             logger.lifecycle(result.summary)
             results += result
             summary.writeText(results.joinToString("\n", postfix = "\n") { it.summary })
@@ -272,9 +268,50 @@ abstract class JoinCheck : DefaultTask() {
         /** The default hold time in seconds, the same as the check addon's default. */
         const val DEFAULT_HOLD_SECONDS = 10
 
+        /** The environment variable that the image's entry point sets to `1`. */
+        const val HEADLESS_VARIABLE = "ATLANTIS_HEADLESS"
+
         private const val NOGUI = "nogui"
 
         private val loaderSides = setOf(Side.NEOFORGE, Side.FABRIC)
+
+        /**
+         * Refuses to run outside the headless image, where the task would fill the Gradle home of the host with game
+         * files and start games on its desktop.
+         *
+         * @param value the value of [HEADLESS_VARIABLE], or `null` if it is not set
+         * @throws GradleException if the value is not `1`
+         */
+        fun requireHeadless(value: String?) {
+            if (value != "1") {
+                throw GradleException(
+                    "joinCheck runs only in the headless container. Run it with scripts/headless, for example " +
+                        "scripts/headless joinCheck -Pcells=fabric-fabric. CI does this itself.",
+                )
+            }
+        }
+
+        /**
+         * Runs a cell and turns an error that belongs to the cell into a failed result. An interrupt or a cancel ends
+         * the run: the error is thrown again.
+         *
+         * @param cell the cell
+         * @param block runs the cell
+         * @return the result of the cell
+         * @throws InterruptedException if the thread was interrupted
+         * @throws ClosedByInterruptException if an interrupt closed a channel, as in a download
+         */
+        fun runGuarded(cell: JoinCell, block: () -> CellResult): CellResult = try {
+            block()
+        } catch (e: InterruptedException) {
+            throw e
+        } catch (e: Exception) {
+            if (Thread.currentThread().isInterrupted || e is ClosedByInterruptException) {
+                throw e
+            }
+
+            CellResult(cell.name, false, "FAIL ${cell.name} after 0 s: the cell could not start (${e.javaClass.simpleName}: ${e.message}).")
+        }
     }
 }
 
@@ -497,5 +534,50 @@ class GameProcess(
             val body = ByteArray(length).also { input.readFully(it) }
             return ByteBuffer.wrap(body).order(ByteOrder.LITTLE_ENDIAN).int
         }
+    }
+}
+
+/**
+ * Fills the Gradle home for the join checks: the run tasks of both loaders (through the dependencies of the task) and
+ * the vanilla server jar, client files and assets. CI runs it once, so that every cell finds a complete Gradle home. Like
+ * [JoinCheck], it runs only in the headless container.
+ */
+abstract class JoinCheckPrepare : DefaultTask() {
+
+    /** The cache folder of the vanilla server and client files, below the Gradle user home by default. */
+    @get:Internal
+    abstract val vanillaCache: DirectoryProperty
+
+    /** The assets folder whose objects the vanilla client copies instead of downloads: Loom's, by default. */
+    @get:Internal
+    abstract val reuseAssets: DirectoryProperty
+
+    /** A folder for the throwaway game folder of the vanilla client. */
+    @get:Internal
+    abstract val scratch: DirectoryProperty
+
+    init {
+        val gradleHome = project.gradle.gradleUserHomeDir
+        vanillaCache.convention(project.layout.dir(project.provider { File(gradleHome, "caches/atlantis-joincheck/vanilla-${VanillaFiles.VERSION}") }))
+        reuseAssets.convention(project.layout.dir(project.provider { File(gradleHome, "caches/fabric-loom/assets") }))
+    }
+
+    /**
+     * Downloads the vanilla files for the architecture of the build JVM.
+     */
+    @TaskAction
+    fun prepare() {
+        JoinCheck.requireHeadless(System.getenv(JoinCheck.HEADLESS_VARIABLE))
+        val cache = vanillaCache.get().asFile
+        val gameDir = scratch.get().asFile
+        gameDir.deleteRecursively()
+        try {
+            VanillaFiles.serverJar(cache)
+            VanillaFiles.clientLaunch(cache, gameDir, System.getProperty("os.arch"), reuseAssets.get().asFile.takeIf { it.isDirectory })
+        } finally {
+            gameDir.deleteRecursively()
+        }
+
+        logger.lifecycle("Join check: the vanilla files are in $cache.")
     }
 }

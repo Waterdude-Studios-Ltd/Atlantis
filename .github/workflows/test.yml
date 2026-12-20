@@ -106,3 +106,121 @@ jobs:
         with:
           name: gametest-logs-${{ matrix.name }}
           path: "*/versions/1.21.1/build/run/gameTest/logs/"
+
+  joincheck-prepare:
+    name: Join check files
+    if: contains(github.event.head_commit.message, '[test]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      key: ${{ steps.gradle-home.outputs.cache-primary-key }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the headless image
+        uses: docker/build-push-action@v6
+        with:
+          context: docker/headless
+          load: true
+          push: false
+          tags: atlantis-headless:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Create the Gradle home
+        run: |
+          mkdir -p "$RUNNER_TEMP/joincheck-gradle-home"
+          echo "GRADLE_HOME_DIR=$RUNNER_TEMP/joincheck-gradle-home" >> "$GITHUB_ENV"
+      - name: Restore the Gradle home
+        id: gradle-home
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ runner.temp }}/joincheck-gradle-home/caches
+            !${{ runner.temp }}/joincheck-gradle-home/caches/[0-9]*
+            ${{ runner.temp }}/joincheck-gradle-home/wrapper
+          key: joincheck-gradle-${{ hashFiles('**/*.gradle.kts', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: joincheck-gradle-
+      - name: Download the dependencies and the vanilla files
+        run: >
+          docker run --rm --init --ulimit core=0 -e CI=true
+          -v "$GITHUB_WORKSPACE:/src"
+          -v "$GRADLE_HOME_DIR:/gradle"
+          atlantis-headless:ci
+          ./gradlew joinCheckPrepare
+      - name: Take back the files of the container
+        if: always()
+        run: sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE" "$GRADLE_HOME_DIR"
+      - name: Save the Gradle home
+        if: success() && steps.gradle-home.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ runner.temp }}/joincheck-gradle-home/caches
+            !${{ runner.temp }}/joincheck-gradle-home/caches/[0-9]*
+            ${{ runner.temp }}/joincheck-gradle-home/wrapper
+          key: ${{ steps.gradle-home.outputs.cache-primary-key }}
+
+  joincheck:
+    name: Join check (${{ matrix.cell }})
+    needs: joincheck-prepare
+    if: contains(github.event.head_commit.message, '[test]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        cell:
+          - neoforge-neoforge
+          - fabric-fabric
+          - fabric-neoforge
+          - neoforge-fabric
+          - vanilla-neoforge
+          - vanilla-fabric
+          - neoforge-vanilla
+          - fabric-vanilla
+          - neoforge-single
+          - fabric-single
+          - neoforge-reconfigure
+          - fabric-reconfigure
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the headless image
+        uses: docker/build-push-action@v6
+        with:
+          context: docker/headless
+          load: true
+          push: false
+          tags: atlantis-headless:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Create the Gradle home
+        run: |
+          mkdir -p "$RUNNER_TEMP/joincheck-gradle-home"
+          echo "GRADLE_HOME_DIR=$RUNNER_TEMP/joincheck-gradle-home" >> "$GITHUB_ENV"
+      - name: Restore the Gradle home
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ runner.temp }}/joincheck-gradle-home/caches
+            !${{ runner.temp }}/joincheck-gradle-home/caches/[0-9]*
+            ${{ runner.temp }}/joincheck-gradle-home/wrapper
+          key: ${{ needs.joincheck-prepare.outputs.key }}
+          fail-on-cache-miss: true
+      - name: Run the join check
+        run: >
+          docker run --rm --init --ulimit core=0 -e CI=true
+          -v "$GITHUB_WORKSPACE:/src"
+          -v "$GRADLE_HOME_DIR:/gradle"
+          atlantis-headless:ci
+          ./gradlew joinCheck -Pcells=${{ matrix.cell }}
+      - name: Take back the files of the container
+        if: always()
+        run: sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE" "$GRADLE_HOME_DIR"
+      - name: Upload the join check results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: joincheck-${{ matrix.cell }}
+          path: build/join-checks/${{ matrix.cell }}/
+          if-no-files-found: warn

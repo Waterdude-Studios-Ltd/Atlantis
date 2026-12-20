@@ -3,6 +3,7 @@ import de.waterdu.atlantis.addon.gradle.remote.SftpTask
 import de.waterdu.atlantis.addon.gradle.remote.UpdateJson
 import de.waterdu.atlantis.addon.gradle.remote.UploadUpdateJson
 import joincheck.JoinCheck
+import joincheck.JoinCheckPrepare
 import joincheck.Side
 import joincheck.VanillaFiles
 
@@ -190,5 +191,18 @@ tasks.register<JoinCheck>("joinCheck") {
     mapOf(Side.NEOFORGE to "neoforge", Side.FABRIC to "fabric").forEach { (side, name) ->
         val loader = project(":$name:${VanillaFiles.VERSION}")
         loader(side, loader.tasks.named<JavaExec>("runClient"), loader.tasks.named<JavaExec>("runServer"))
+    }
+}
+
+tasks.register<JoinCheckPrepare>("joinCheckPrepare") {
+    group = "verification"
+    description = "Resolves the dependencies of every join check cell and downloads the vanilla files. Run it through scripts/headless."
+    scratch = layout.buildDirectory.dir("join-check-prepare")
+    dependsOn(project(":fabric:${VanillaFiles.VERSION}").configurations.named("addonJoinCheckFixture"))
+    listOf("neoforge", "fabric").forEach { name ->
+        val loader = project(":$name:${VanillaFiles.VERSION}")
+        listOf("runClient", "runServer").forEach { run ->
+            dependsOn(provider { loader.tasks.named<JavaExec>(run).get().let { listOf(it.taskDependencies, it.inputs.files) } })
+        }
     }
 }

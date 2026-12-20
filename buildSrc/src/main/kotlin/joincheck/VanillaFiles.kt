@@ -336,7 +336,7 @@ object VanillaFiles {
             }
             pool.invokeAll(tasks).forEach { it.get() }
         } finally {
-            pool.shutdown()
+            pool.shutdownNow()
         }
     }
 
