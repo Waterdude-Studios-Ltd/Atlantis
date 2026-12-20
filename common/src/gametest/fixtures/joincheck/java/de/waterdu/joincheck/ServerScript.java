@@ -17,6 +17,7 @@ import de.waterdu.atlantis.network.ClientInfo;
 import de.waterdu.atlantis.network.Network;
 import de.waterdu.atlantis.network.Synced;
 import de.waterdu.atlantis.network.internal.FrameConnection;
+import de.waterdu.atlantis.network.internal.Frames;
 import de.waterdu.atlantis.trident.AddonContext;
 import de.waterdu.atlantis.trident.TridentLogger;
 import de.waterdu.atlantis.util.server.ServerUtils;
@@ -24,6 +25,7 @@ import de.waterdu.joincheck.network.JoinDone;
 import de.waterdu.joincheck.network.JoinEcho;
 import de.waterdu.joincheck.network.JoinPing;
 import de.waterdu.joincheck.network.JoinPong;
+import de.waterdu.joincheck.network.JoinReconfigured;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.Connection;
 import net.minecraft.resources.ResourceKey;
@@ -46,12 +48,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * The server side of a join check. It follows the first player who logs in, and drives the steps of the cell:
  * <ul>
- *     <li>For a client with Atlantis: waits up to the hold time until the client has the addon and the server can send
- *     {@link JoinPing} ({@code handshake}), records {@link JoinPong} ({@code to_server}) and answers {@link JoinEcho}
- *     with the nonce plus 1 ({@code request}), then sets the synced value to 7 ({@code synced_set}). For a
- *     reconfigure cell, it then adds a dimension type and a transient level with it, moves the player there
+ *     <li>For a client with Atlantis: waits up to the hold time until the client has the addon and can get frames,
+ *     then one whole tick more, so that the synced values of the join go to the client first, and sends
+ *     {@link JoinPing} ({@code handshake}). It records {@link JoinPong} ({@code to_server}) and answers
+ *     {@link JoinEcho} with the nonce plus 1 ({@code request}), then sets the synced value to 7 ({@code synced_set}).
+ *     For a reconfigure cell, it then adds a dimension type and a transient level with it, moves the player there
  *     ({@code reconfigure}), and at the next login checks the client info ({@code client_kept}) and the synced value,
- *     which it then sets to 9 ({@code synced_after_reconfigure}). At the end it sends {@link JoinDone}.</li>
+ *     sends {@link JoinReconfigured}, and sets the value to 9 ({@code synced_after_reconfigure}). At the end it sends
+ *     {@link JoinDone} and checks that the player stays connected for the hold time ({@code held}).</li>
  *     <li>For a vanilla client: records the join ({@code vanilla_joined}), and after the hold time checks that
  *     Atlantis sent no frame to the client ({@code nothing_sent}) and that the client is still connected
  *     ({@code held}).</li>
@@ -174,8 +178,9 @@ final class ServerScript {
     }
 
     /**
-     * Checks once if the client of the player has the addon, and sends the ping when it has. Fails
-     * {@code handshake} when the hold time passed without it.
+     * Checks once if the client of the player has the addon and can get frames. When it can, sends the ping after the
+     * next whole tick, whose end sends the synced values of the join. Fails {@code handshake} when the hold time passed
+     * without it.
      */
     private void handshake() {
         var player = this.player();
@@ -185,16 +190,31 @@ final class ServerScript {
         }
 
         var info = player.client();
-        if (info.hasAddon(JoinCheck.ID) && Network.toClient(player, new JoinPing(this.nonce))) {
+        if (info.hasAddon(JoinCheck.ID) && Frames.canSend(player.connection)) {
             this.cancelPoll();
-            this.verdict.record(Steps.HANDSHAKE, true, "The client has the addon (" + ServerScript.describe(info) + "), and the ping went out " + this.millisSinceLogIn() + " ms after the login");
+            this.afterNextTick(player.server, this::sendPing);
             return;
         }
 
         if (this.millisSinceLogIn() >= this.properties.holdMillis()) {
             this.cancelPoll();
-            this.verdict.record(Steps.HANDSHAKE, false, "After " + this.properties.holdSeconds() + " s the client info is " + ServerScript.describe(info) + ", and the ping could not go out");
+            this.verdict.record(Steps.HANDSHAKE, false, "After " + this.properties.holdSeconds() + " s the client info is " + ServerScript.describe(info) + ", and the client cannot get frames");
         }
+    }
+
+    /**
+     * Sends the ping and records {@code handshake}. Runs on the server thread.
+     */
+    private void sendPing() {
+        var player = this.player();
+        if (player == null || !this.verdict.isRunning()) {
+            return;
+        }
+
+        var info = player.client();
+        var sent = Network.toClient(player, new JoinPing(this.nonce));
+        var detail = sent ? "The client has the addon (" + ServerScript.describe(info) + "), and the ping went out " + this.millisSinceLogIn() + " ms after the login" : "The ping could not go out to the client, whose info is " + ServerScript.describe(info);
+        this.verdict.record(Steps.HANDSHAKE, sent, detail);
     }
 
     /**
@@ -319,8 +339,15 @@ final class ServerScript {
             return;
         }
 
-        player.teleportTo(serverLevel, 0.5, serverLevel.getMinBuildHeight() + 5, 0.5, player.getYRot(), player.getXRot());
-        TridentLogger.info("The join check moves the player into {}, which reconfigures it", serverLevel.dimension().location());
+        try {
+            player.teleportTo(serverLevel, 0.5, serverLevel.getMinBuildHeight() + 5, 0.5, player.getYRot(), player.getXRot());
+        } catch (RuntimeException e) {
+            TridentLogger.error("The join check could not move the player into " + serverLevel.dimension().location(), e);
+            this.verdict.record(Steps.RECONFIGURE, false, "The move into " + serverLevel.dimension().location() + " failed: " + e);
+            return;
+        }
+
+        TridentLogger.info("The join check moved the player into {}, which reconfigures it", serverLevel.dimension().location());
     }
 
     /**
@@ -342,7 +369,8 @@ final class ServerScript {
 
     /**
      * Checks the player after its reconfiguration: the client info still has the addon, and the synced value is still
-     * 7. Then sets the value to 9 and continues with the end after the next tick.
+     * 7. Then sends {@link JoinReconfigured}, so that the client reads its value before 9 comes, sets the value to 9,
+     * and continues with the end after the next tick.
      *
      * @param player the player after its reconfiguration
      */
@@ -367,6 +395,11 @@ final class ServerScript {
             return;
         }
 
+        if (!Network.toClient(player, new JoinReconfigured())) {
+            this.verdict.record(Steps.SYNCED_AFTER_RECONFIGURE, false, "After the reconfiguration JoinReconfigured could not go out to the client");
+            return;
+        }
+
         this.value.set(player, JoinCheck.RECONFIGURED_VALUE);
 
         var now = this.value.get(player);
@@ -376,7 +409,7 @@ final class ServerScript {
     }
 
     /**
-     * Sends {@link JoinDone} to the client and ends the server side. Runs on the server thread.
+     * Sends {@link JoinDone} to the client and starts the hold. Runs on the server thread.
      */
     private void finish() {
         var player = this.player();
@@ -388,7 +421,7 @@ final class ServerScript {
             TridentLogger.warn("The join check could not send JoinDone to the client");
         }
 
-        this.verdict.finish();
+        this.hold();
     }
 
     /**
@@ -398,33 +431,46 @@ final class ServerScript {
      */
     private void onVanillaJoined(ServerPlayer player) {
         var info = player.client();
-        if (!this.verdict.record(Steps.VANILLA_JOINED, !info.hasAtlantis(), "A player joined, with the client info " + ServerScript.describe(info))) {
-            return;
+        if (this.verdict.record(Steps.VANILLA_JOINED, !info.hasAtlantis(), "A player joined, with the client info " + ServerScript.describe(info))) {
+            this.hold();
         }
-
-        this.verdict.waitFor(Steps.HELD);
-        this.context.scheduler().schedule(() -> this.context.serverExecutor().execute(this::onVanillaHeld), this.properties.holdSeconds(), TimeUnit.SECONDS);
     }
 
     /**
-     * Checks that Atlantis sent no frame to the vanilla client during the hold time, and that the client is still
-     * connected. Runs on the server thread.
+     * Waits for {@code held}, and checks the player again after the hold time. A logout during the hold fails
+     * {@code held}.
      */
-    private void onVanillaHeld() {
+    private void hold() {
+        this.verdict.waitFor(Steps.HELD);
+        this.context.scheduler().schedule(() -> this.context.serverExecutor().execute(this::onHeld), this.properties.holdSeconds(), TimeUnit.SECONDS);
+    }
+
+    /**
+     * Checks that the player is still connected after the hold time, and for a vanilla client that Atlantis sent no
+     * frame to it. Then ends the server side. Runs on the server thread.
+     */
+    private void onHeld() {
+        if (!this.verdict.isRunning()) {
+            return;
+        }
+
         var player = this.player();
         var connection = this.connection;
-        if (player == null || connection == null || !this.verdict.isRunning()) {
+        if (player == null || connection == null || !connection.isConnected()) {
+            this.verdict.failWaiting("The player is not connected " + this.millisSinceLogIn() + " ms after the login");
             return;
         }
 
-        var frames = ((FrameConnection) connection).atlantis$existingFrames();
-        var sent = frames == null ? 0L : frames.sentFrames();
-        var detail = frames == null ? "The connection has no Atlantis frame state" : "Atlantis sent " + sent + " frames on the connection";
-        if (!this.verdict.record(Steps.NOTHING_SENT, sent == 0L, detail)) {
-            return;
+        if (this.kind == CellKind.VANILLA_CLIENT) {
+            var frames = ((FrameConnection) connection).atlantis$existingFrames();
+            var sent = frames == null ? 0L : frames.sentFrames();
+            var detail = frames == null ? "The connection has no Atlantis frame state" : "Atlantis sent " + sent + " frames on the connection";
+            if (!this.verdict.record(Steps.NOTHING_SENT, sent == 0L, detail)) {
+                return;
+            }
         }
 
-        this.verdict.record(Steps.HELD, connection.isConnected(), "The player stayed " + this.millisSinceLogIn() + " ms after the login");
+        this.verdict.record(Steps.HELD, true, "The player stayed connected for the hold time, " + this.millisSinceLogIn() + " ms after the login");
         this.verdict.finish();
     }
 

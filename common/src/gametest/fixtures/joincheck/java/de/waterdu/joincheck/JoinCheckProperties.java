@@ -6,7 +6,7 @@ import org.jspecify.annotations.Nullable;
  * The system properties that the join check runner gives to each process of a cell.
  *
  * @param cell the name of the cell, from {@code atlantis.joincheck.cell}
- * @param holdSeconds the time in seconds that a peer without Atlantis must stay connected, and the longest wait for
+ * @param holdSeconds the time in seconds that the peer must stay connected ({@code held}), and the longest wait for
  *     the handshake, from {@code atlantis.joincheck.hold}: 10 by default, and at least 1
  * @param breakStep the step that fails on purpose, from {@code atlantis.joincheck.break}, or {@code null} for none
  */

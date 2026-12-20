@@ -136,7 +136,6 @@ jobs:
         with:
           path: |
             ${{ runner.temp }}/joincheck-gradle-home/caches
-            !${{ runner.temp }}/joincheck-gradle-home/caches/[0-9]*
             ${{ runner.temp }}/joincheck-gradle-home/wrapper
           key: joincheck-gradle-${{ hashFiles('**/*.gradle.kts', '**/gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: joincheck-gradle-
@@ -156,7 +155,6 @@ jobs:
         with:
           path: |
             ${{ runner.temp }}/joincheck-gradle-home/caches
-            !${{ runner.temp }}/joincheck-gradle-home/caches/[0-9]*
             ${{ runner.temp }}/joincheck-gradle-home/wrapper
           key: ${{ steps.gradle-home.outputs.cache-primary-key }}
 
@@ -193,7 +191,6 @@ jobs:
           push: false
           tags: atlantis-headless:ci
           cache-from: type=gha
-          cache-to: type=gha,mode=max
       - name: Create the Gradle home
         run: |
           mkdir -p "$RUNNER_TEMP/joincheck-gradle-home"
@@ -203,7 +200,6 @@ jobs:
         with:
           path: |
             ${{ runner.temp }}/joincheck-gradle-home/caches
-            !${{ runner.temp }}/joincheck-gradle-home/caches/[0-9]*
             ${{ runner.temp }}/joincheck-gradle-home/wrapper
           key: ${{ needs.joincheck-prepare.outputs.key }}
           fail-on-cache-miss: true
@@ -222,5 +218,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: joincheck-${{ matrix.cell }}
-          path: build/join-checks/${{ matrix.cell }}/
+          path: |
+            build/join-checks/summary.txt
+            build/join-checks/${{ matrix.cell }}/
           if-no-files-found: warn

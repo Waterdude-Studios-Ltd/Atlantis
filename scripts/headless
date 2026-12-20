@@ -1,6 +1,6 @@
 #!/bin/sh
 # Run ./gradlew with the given arguments in the headless container, on a copy of the working tree in a named volume,
-# and copy build/join-checks/ back to the host. Exit with the exit code of Gradle. The container runs as linux/amd64
+# and copy build/join-checks/ of this run back to the host. A run that makes none removes the host copy. Exit with the exit code of Gradle. The container runs as linux/amd64
 # (emulated on Apple silicon), because only amd64 has the LWJGL natives of every client; set HEADLESS_PLATFORM to
 # linux/arm64 for a faster run of Fabric and server-only work.
 set -u
@@ -44,13 +44,30 @@ run_container() {
 
 copy_join_checks() {
     copy=$name-copy
-    docker create --name "$copy" -v "$src_volume:/src" "$image" true >/dev/null || return 0
-    mkdir -p "$root/build"
-    staging=$(mktemp -d "$root/build/.join-checks.XXXXXX")
-    if docker cp "$copy:/src/build/join-checks" "$staging/" >/dev/null 2>&1; then
+    if ! docker create --name "$copy" -v "$src_volume:/src" "$image" true >/dev/null; then
         rm -rf "$root/build/join-checks"
+        echo "headless: cannot read the volume $src_volume, so the host has no build/join-checks/ of this run" >&2
+        return 0
+    fi
+
+    staging=
+    if mkdir -p "$root/build"; then
+        staging=$(mktemp -d "$root/build/.join-checks.XXXXXX") || staging=
+    fi
+
+    if [ -z "$staging" ] || [ ! -d "$staging" ]; then
+        docker rm -f "$copy" >/dev/null 2>&1 || true
+        rm -rf "$root/build/join-checks"
+        echo "headless: cannot make a temporary folder in $root/build, so the host has no build/join-checks/ of this run" >&2
+        return 0
+    fi
+
+    rm -rf "$root/build/join-checks"
+    if docker cp "$copy:/src/build/join-checks" "$staging/" >/dev/null 2>&1 && [ -d "$staging/join-checks" ]; then
         mv "$staging/join-checks" "$root/build/join-checks"
         echo "headless: copied build/join-checks/ to the host"
+    else
+        echo "headless: this run made no build/join-checks/, so the host has none"
     fi
 
     rm -rf "$staging"
@@ -121,6 +138,17 @@ sync_status=$?
 if [ "$sync_status" -ne 0 ]; then
     echo "headless: the copy failed with exit code $sync_status" >&2
     exit "$sync_status"
+fi
+
+run_container "$name-clean" \
+    -v "$src_volume:/src" \
+    --entrypoint rm \
+    "$image" \
+    -rf /src/build/join-checks
+clean_status=$?
+if [ "$clean_status" -ne 0 ]; then
+    echo "headless: the removal of the old build/join-checks/ in the volume failed with exit code $clean_status" >&2
+    exit "$clean_status"
 fi
 
 run_container "$name" \

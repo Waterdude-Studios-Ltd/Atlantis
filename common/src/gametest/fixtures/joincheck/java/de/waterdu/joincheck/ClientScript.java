@@ -9,6 +9,7 @@ import de.waterdu.joincheck.network.JoinDone;
 import de.waterdu.joincheck.network.JoinEcho;
 import de.waterdu.joincheck.network.JoinPing;
 import de.waterdu.joincheck.network.JoinPong;
+import de.waterdu.joincheck.network.JoinReconfigured;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.DisconnectedScreen;
 import net.minecraft.client.gui.screens.TitleScreen;
@@ -33,15 +34,18 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * The client side of a join check. It is the only class of the addon that uses client classes, and only
  * {@link JoinCheck} on a client calls it, so a dedicated server never loads it.
  * <ul>
- *     <li>On a server with Atlantis: on {@link JoinPing} it checks that the synced value is still 0
- *     ({@code synced_default}) and records the ping ({@code to_client}), sends {@link JoinPong}, and checks that the
- *     reply to {@link JoinEcho} is the nonce plus 1 ({@code request_reply}). Its value listener records 7
- *     ({@code synced_value}) and, in a reconfigure cell, 9 ({@code synced_after_reconfigure}). It passes when each of
- *     its steps passed and {@link JoinDone} came.</li>
+ *     <li>On a server with Atlantis: its value listener checks that the first value from the server is 0
+ *     ({@code synced_default}), and then records 7 ({@code synced_value}). On {@link JoinPing} it checks that 0 came
+ *     first and records the ping ({@code to_client}), sends {@link JoinPong}, and checks that the reply to
+ *     {@link JoinEcho} is the nonce plus 1 ({@code request_reply}). In a reconfigure cell it reads 7 when
+ *     {@link JoinReconfigured} comes, and 9 must come after that ({@code synced_after_reconfigure}). When each other
+ *     step passed and {@link JoinDone} came, it checks that the client stays in the game for the hold time
+ *     ({@code held}).</li>
  *     <li>In single player: first waits until the title screen is open, and creates and opens the flat world
  *     {@code joincheck}. Its integrated server runs the server side.</li>
- *     <li>On a vanilla server: records the join ({@code joined}), and after the hold time checks that Atlantis sent no
- *     frame to the server ({@code nothing_sent}) and that the client is still connected ({@code held}).</li>
+ *     <li>On a vanilla server: records the join on a server with the brand {@code vanilla} ({@code joined}), and after
+ *     the hold time checks that Atlantis sent no frame to the server ({@code nothing_sent}) and that the client is
+ *     still connected ({@code held}).</li>
  * </ul>
  * A disconnected screen fails the step that the client waits for. All its state changes on the client main thread.
  * Its poll runs on the scheduler of the addon and continues on the client main thread.
@@ -50,6 +54,7 @@ final class ClientScript {
 
     private static final long POLL_MILLIS = 250L;
     private static final String WORLD_NAME = "joincheck";
+    private static final String VANILLA_BRAND = "vanilla";
 
     private final CellKind kind;
     private final JoinCheckProperties properties;
@@ -58,8 +63,9 @@ final class ClientScript {
     private final AtomicBoolean tickQueued = new AtomicBoolean();
     private volatile @Nullable ScheduledFuture<?> poll;
     private @Nullable Long nonce;
-    private @Nullable ClientPacketListener joinedListener;
-    private long joinedAt;
+    private @Nullable Integer keptAfterReconfiguration;
+    private @Nullable ClientPacketListener heldListener;
+    private long holdStartedAt;
     private boolean worldCreated;
     private boolean done;
 
@@ -97,6 +103,10 @@ final class ClientScript {
             value.onChange(script::onValue);
         }
 
+        if (kind == CellKind.RECONFIGURE) {
+            Network.onClient(JoinReconfigured.class, script::onReconfigured);
+        }
+
         script.poll = AddonContext.of(JoinCheck.ID).scheduler().scheduleAtFixedRate(script::pollOnClient, POLL_MILLIS, POLL_MILLIS, TimeUnit.MILLISECONDS);
     }
 
@@ -117,8 +127,8 @@ final class ClientScript {
     }
 
     /**
-     * Checks the screen of the client once: fails on a disconnected screen, opens the world in single player, and
-     * follows the join on a vanilla server.
+     * Checks the screen of the client once: fails on a disconnected screen, follows the hold, opens the world in single
+     * player, and records the join on a vanilla server.
      */
     private void tick() {
         if (!this.verdict.isRunning()) {
@@ -133,9 +143,15 @@ final class ClientScript {
             return;
         }
 
+        var held = this.heldListener;
+        if (held != null) {
+            this.followHold(minecraft, held);
+            return;
+        }
+
         switch (this.kind) {
             case SINGLE -> this.openWorldWhenReady(minecraft);
-            case VANILLA_SERVER -> this.followVanillaJoin(minecraft);
+            case VANILLA_SERVER -> this.recordVanillaJoin(minecraft);
             default -> {
             }
         }
@@ -165,54 +181,73 @@ final class ClientScript {
     }
 
     /**
-     * Records the join on a vanilla server, and after the hold time checks the frames and the connection.
+     * Records the join on a vanilla server once the client is in the game, checks the brand of the server, and starts
+     * the hold.
      *
      * @param minecraft the client
      */
-    private void followVanillaJoin(Minecraft minecraft) {
+    private void recordVanillaJoin(Minecraft minecraft) {
         var listener = minecraft.getConnection();
-        var joined = this.joinedListener;
-        if (joined == null) {
-            if (listener == null || minecraft.player == null || minecraft.level == null) {
-                return;
-            }
-
-            this.joinedListener = listener;
-            this.joinedAt = System.nanoTime();
-            if (this.verdict.record(Steps.JOINED, true, "The client is in the game on a server with the brand " + listener.serverBrand() + ", " + this.verdict.millis() + " ms after the start")) {
-                this.verdict.waitFor(Steps.HELD);
-            }
-
+        if (listener == null || minecraft.player == null || minecraft.level == null) {
             return;
         }
 
-        var connection = joined.getConnection();
-        if (listener != joined || !connection.isConnected()) {
+        var brand = listener.serverBrand();
+        if (this.verdict.record(Steps.JOINED, VANILLA_BRAND.equals(brand), "The client is in the game on a server with the brand " + brand + ", " + this.verdict.millis() + " ms after the start")) {
+            this.startHold(listener);
+        } else {
             this.cancelPoll();
-            this.verdict.failWaiting("The client left the game " + this.millisSinceJoin() + " ms after the join");
+        }
+    }
+
+    /**
+     * Starts the hold: from now, the client must stay in the game with the same connection for the hold time.
+     *
+     * @param listener the client listener of the connection that must stay
+     */
+    private void startHold(ClientPacketListener listener) {
+        this.heldListener = listener;
+        this.holdStartedAt = System.nanoTime();
+        this.verdict.waitFor(Steps.HELD);
+    }
+
+    /**
+     * Fails {@code held} when the client left the game during the hold. After the hold time, checks on a vanilla server
+     * that Atlantis sent no frame to the server, records {@code held} and ends the client side.
+     *
+     * @param minecraft the client
+     * @param held the client listener of the connection that must stay
+     */
+    private void followHold(Minecraft minecraft, ClientPacketListener held) {
+        var connection = held.getConnection();
+        if (minecraft.getConnection() != held || !connection.isConnected()) {
+            this.cancelPoll();
+            this.verdict.failWaiting("The client left the game " + this.millisHeld() + " ms after " + this.holdStart());
             return;
         }
 
-        if (this.millisSinceJoin() < this.properties.holdMillis()) {
+        if (this.millisHeld() < this.properties.holdMillis()) {
             return;
         }
 
         this.cancelPoll();
 
-        var frames = ((FrameConnection) connection).atlantis$existingFrames();
-        var sent = frames == null ? 0L : frames.sentFrames();
-        var detail = frames == null ? "The connection has no Atlantis frame state" : "Atlantis sent " + sent + " frames on the connection";
-        if (!this.verdict.record(Steps.NOTHING_SENT, sent == 0L, detail)) {
-            return;
+        if (this.kind == CellKind.VANILLA_SERVER) {
+            var frames = ((FrameConnection) connection).atlantis$existingFrames();
+            var sent = frames == null ? 0L : frames.sentFrames();
+            var detail = frames == null ? "The connection has no Atlantis frame state" : "Atlantis sent " + sent + " frames on the connection";
+            if (!this.verdict.record(Steps.NOTHING_SENT, sent == 0L, detail)) {
+                return;
+            }
         }
 
-        this.verdict.record(Steps.HELD, true, "The client stayed " + this.millisSinceJoin() + " ms after the join");
+        this.verdict.record(Steps.HELD, true, "The client stayed in the game " + this.millisHeld() + " ms after " + this.holdStart());
         this.verdict.finish();
     }
 
     /**
-     * Records the ping and the synced value at that time, answers with the pong, and sends the echo request. Only the
-     * first ping counts.
+     * Records the ping, answers with the pong, and sends the echo request. Fails {@code synced_default} if no value
+     * came from the server before the ping. Only the first ping counts.
      *
      * @param ping the ping
      */
@@ -224,8 +259,11 @@ final class ClientScript {
         var nonce = ping.nonce();
         this.nonce = nonce;
 
-        var current = this.value.get();
-        this.verdict.record(Steps.SYNCED_DEFAULT, current == JoinCheck.DEFAULT_VALUE, "The value is " + current + " when the ping comes");
+        if (!this.verdict.recorded(Steps.SYNCED_DEFAULT)) {
+            this.verdict.record(Steps.SYNCED_DEFAULT, false, "The ping came before the first value from the server; the client reads " + this.value.get());
+            return;
+        }
+
         if (!this.verdict.record(Steps.TO_CLIENT, true, "The ping came with nonce " + nonce)) {
             return;
         }
@@ -256,7 +294,8 @@ final class ClientScript {
     }
 
     /**
-     * Records the values that the server sets: 7, and 9 after a reconfiguration.
+     * Records the values that come from the server: the first must be the default 0, which the server sends at the
+     * join. Then it records 7, and 9 after the reconfiguration.
      *
      * @param newValue the new value
      */
@@ -265,13 +304,40 @@ final class ClientScript {
             return;
         }
 
+        if (!this.verdict.recorded(Steps.SYNCED_DEFAULT)) {
+            this.verdict.record(Steps.SYNCED_DEFAULT, newValue == JoinCheck.DEFAULT_VALUE, "The first value from the server is " + newValue + ", and the ping did not come yet");
+            return;
+        }
+
         if (newValue == JoinCheck.SET_VALUE && !this.verdict.recorded(Steps.SYNCED_VALUE)) {
             this.verdict.record(Steps.SYNCED_VALUE, true, "The value " + newValue + " came from the server");
         } else if (newValue == JoinCheck.RECONFIGURED_VALUE && this.kind == CellKind.RECONFIGURE && !this.verdict.recorded(Steps.SYNCED_AFTER_RECONFIGURE)) {
-            this.verdict.record(Steps.SYNCED_AFTER_RECONFIGURE, true, "The value " + newValue + " came from the server after the reconfiguration");
+            var kept = this.keptAfterReconfiguration;
+            var detail = kept == null
+                    ? "The value " + newValue + " came from the server before JoinReconfigured"
+                    : "The client read " + kept + " after the reconfiguration, and then the value " + newValue + " came from the server";
+            this.verdict.record(Steps.SYNCED_AFTER_RECONFIGURE, kept != null, detail);
         }
 
         this.finishWhenDone();
+    }
+
+    /**
+     * Reads the synced value that the client kept through the reconfiguration. It must still be 7, because the server
+     * sends this message before it sets 9. Only the first message counts.
+     *
+     * @param message the message
+     */
+    private void onReconfigured(JoinReconfigured message) {
+        if (!this.verdict.isRunning() || this.keptAfterReconfiguration != null) {
+            return;
+        }
+
+        var kept = this.value.get();
+        this.keptAfterReconfiguration = kept;
+        if (kept != JoinCheck.SET_VALUE) {
+            this.verdict.record(Steps.SYNCED_AFTER_RECONFIGURE, false, "After the reconfiguration the client reads " + kept + ", not " + JoinCheck.SET_VALUE);
+        }
     }
 
     /**
@@ -285,11 +351,11 @@ final class ClientScript {
     }
 
     /**
-     * Ends the client side with {@code pass} when each of its steps passed and {@link JoinDone} came, or waits for
+     * Starts the hold when each step before {@code held} passed and {@link JoinDone} came, or waits for
      * {@link JoinDone} when only that is left.
      */
     private void finishWhenDone() {
-        if (!this.verdict.isRunning() || !this.verdict.allPassed()) {
+        if (!this.verdict.isRunning() || this.heldListener != null || !this.verdict.allPassedExcept(Steps.HELD)) {
             return;
         }
 
@@ -298,8 +364,14 @@ final class ClientScript {
             return;
         }
 
-        this.cancelPoll();
-        this.verdict.finish();
+        var listener = Minecraft.getInstance().getConnection();
+        if (listener == null) {
+            this.cancelPoll();
+            this.verdict.failWaiting("The client is not in the game when JoinDone comes");
+            return;
+        }
+
+        this.startHold(listener);
     }
 
     /**
@@ -314,9 +386,16 @@ final class ClientScript {
     }
 
     /**
-     * @return the time from the join on a vanilla server, in milliseconds
+     * @return the time from the start of the hold, in milliseconds
      */
-    private long millisSinceJoin() {
-        return (System.nanoTime() - this.joinedAt) / 1_000_000L;
+    private long millisHeld() {
+        return (System.nanoTime() - this.holdStartedAt) / 1_000_000L;
+    }
+
+    /**
+     * @return what started the hold, for a detail: the join on a vanilla server, else {@link JoinDone}
+     */
+    private String holdStart() {
+        return this.kind == CellKind.VANILLA_SERVER ? "the join" : "JoinDone";
     }
 }

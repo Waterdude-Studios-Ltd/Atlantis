@@ -14,8 +14,8 @@ public enum CellKind {
      * A client with Atlantis on a dedicated server with Atlantis, of the same loader or of the other loader.
      */
     PAIR(
-            List.of(Steps.HANDSHAKE, Steps.TO_SERVER, Steps.REQUEST, Steps.SYNCED_SET),
-            List.of(Steps.TO_CLIENT, Steps.REQUEST_REPLY, Steps.SYNCED_DEFAULT, Steps.SYNCED_VALUE)
+            List.of(Steps.HANDSHAKE, Steps.TO_SERVER, Steps.REQUEST, Steps.SYNCED_SET, Steps.HELD),
+            List.of(Steps.SYNCED_DEFAULT, Steps.TO_CLIENT, Steps.REQUEST_REPLY, Steps.SYNCED_VALUE, Steps.HELD)
     ),
 
     /**
@@ -23,8 +23,8 @@ public enum CellKind {
      * which reconfigures the player.
      */
     RECONFIGURE(
-            List.of(Steps.HANDSHAKE, Steps.TO_SERVER, Steps.REQUEST, Steps.SYNCED_SET, Steps.RECONFIGURE, Steps.CLIENT_KEPT, Steps.SYNCED_AFTER_RECONFIGURE),
-            List.of(Steps.TO_CLIENT, Steps.REQUEST_REPLY, Steps.SYNCED_DEFAULT, Steps.SYNCED_VALUE, Steps.SYNCED_AFTER_RECONFIGURE)
+            List.of(Steps.HANDSHAKE, Steps.TO_SERVER, Steps.REQUEST, Steps.SYNCED_SET, Steps.RECONFIGURE, Steps.CLIENT_KEPT, Steps.SYNCED_AFTER_RECONFIGURE, Steps.HELD),
+            List.of(Steps.SYNCED_DEFAULT, Steps.TO_CLIENT, Steps.REQUEST_REPLY, Steps.SYNCED_VALUE, Steps.SYNCED_AFTER_RECONFIGURE, Steps.HELD)
     ),
 
     /**

@@ -171,6 +171,28 @@ class VanillaFilesTest {
         assertFalse(cached.exists())
     }
 
+    /** Checks that index entries with the same hash make one object, which is downloaded once, and the counts. */
+    @Test
+    fun entriesWithTheSameHashMakeOneObject() {
+        val asset = File(dir, "asset").apply { writeText("asset") }
+        val hash = VanillaFiles.sha1(asset)
+        val relative = "${hash.substring(0, 2)}/$hash"
+        val assetsBase = File(dir, "remote-assets")
+        asset.copyTo(File(assetsBase, relative))
+        val entry = mapOf("hash" to hash, "size" to 5)
+        val index = File(dir, "index.json").apply { writeText(JsonOutput.toJson(mapOf("objects" to mapOf("a/one" to entry, "b/two" to entry)))) }
+        val assetsDir = File(dir, "assets")
+        val base = assetsBase.toURI().toString().trimEnd('/')
+
+        assertEquals(AssetCounts(0, 0, 1), VanillaFiles.downloadAssets(index, assetsDir, base, null))
+        assertEquals("asset", File(assetsDir, "objects/$relative").readText())
+        assertFalse(File(assetsDir, "objects/$relative.part").exists())
+        assertEquals(AssetCounts(1, 0, 0), VanillaFiles.downloadAssets(index, assetsDir, base, null))
+
+        val reuse = File(dir, "reuse").apply { File(this, "objects/$relative").apply { parentFile.mkdirs(); writeText("asset") } }
+        assertEquals(AssetCounts(0, 1, 0), VanillaFiles.downloadAssets(index, File(dir, "assets-copy"), base, reuse))
+    }
+
     /** Checks that each connection of a download has a connect and a read timeout. */
     @Test
     fun downloadsHaveTimeouts() {

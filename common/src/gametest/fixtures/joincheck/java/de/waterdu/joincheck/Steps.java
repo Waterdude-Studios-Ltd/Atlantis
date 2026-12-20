@@ -38,7 +38,8 @@ public final class Steps {
     public static final String CLIENT_KEPT = "client_kept";
 
     /**
-     * Server: the synced value kept 7 through the reconfiguration, and the server set it to 9. Client: 9 came.
+     * Server: the synced value kept 7 through the reconfiguration, and the server set it to 9. Client: the client read 7
+     * when {@code JoinReconfigured} came after the reconfiguration, and then 9 came.
      */
     public static final String SYNCED_AFTER_RECONFIGURE = "synced_after_reconfigure";
 
@@ -48,7 +49,7 @@ public final class Steps {
     public static final String VANILLA_JOINED = "vanilla_joined";
 
     /**
-     * Client: this client is in the game on a server without Atlantis.
+     * Client: this client is in the game on a server with the brand {@code vanilla}.
      */
     public static final String JOINED = "joined";
 
@@ -58,7 +59,8 @@ public final class Steps {
     public static final String NOTHING_SENT = "nothing_sent";
 
     /**
-     * Server and client: the peer without Atlantis stayed connected for the hold time.
+     * Server and client: the peer stayed connected for the hold time, from the join for a peer without Atlantis, and
+     * from {@code JoinDone} for a peer with Atlantis.
      */
     public static final String HELD = "held";
 
@@ -73,7 +75,7 @@ public final class Steps {
     public static final String REQUEST_REPLY = "request_reply";
 
     /**
-     * Client: the synced value was 0 when the ping came.
+     * Client: the first synced value from the server is 0, and it came before the ping.
      */
     public static final String SYNCED_DEFAULT = "synced_default";
 
@@ -88,8 +90,8 @@ public final class Steps {
     public static final String CELL = "cell";
 
     /**
-     * Client: the waiting value of a client that passed all its steps and waits for {@code JoinDone}. It is not a
-     * step.
+     * Client: the waiting value of a client that passed all its steps before {@link #HELD} and waits for
+     * {@code JoinDone}. It is not a step.
      */
     public static final String JOIN_DONE = "join_done";
 

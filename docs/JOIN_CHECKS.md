@@ -35,22 +35,24 @@ servers run with `online-mode=false`.
 | Side | Step | Passes when |
 |---|---|---|
 | server | `handshake` | the client has the addon, with the protocol and addon list of the handshake |
-| client | `synced_default` | the per-player synced value has its default when the first message arrives |
+| client | `synced_default` | the first value of the per-player synced value from the server is its default, and it arrives before the first message |
 | client | `to_client` | the message of the server arrives |
 | server | `to_server` | the answer message arrives, with the same nonce |
 | server | `request` | the request of the client arrives |
 | client | `request_reply` | the reply arrives, and it belongs to the nonce |
 | server | `synced_set` | the server sets the value, and it reads back |
 | client | `synced_value` | the new value arrives |
+| both | `held` | after `JoinDone`, the player stays connected for the hold time (10 seconds) |
 
-The `*-reconfigure` cells add steps. The server creates a runtime level with a runtime dimension type and moves the
-player into it, which reconfigures the connection. Then these steps run:
+The `*-reconfigure` cells add steps before `held`. The server creates a runtime level with a runtime dimension type and
+moves the player into it, which reconfigures the connection. Then these steps run:
 
 | Side | Step | Passes when |
 |---|---|---|
 | server | `reconfigure` | the player is in the new level |
 | server | `client_kept` | `player.client()` still gives the client information |
-| server and client | `synced_after_reconfigure` | the synced value is still current |
+| server | `synced_after_reconfigure` | the value of the player is still 7, `JoinReconfigured` goes out, and the server sets 9 |
+| client | `synced_after_reconfigure` | the client still reads 7 when `JoinReconfigured` arrives, and then 9 arrives |
 
 **A vanilla peer.** Atlantis sends nothing on `atlantis:main` to a peer without the channel, and the join does not fail.
 
@@ -64,7 +66,7 @@ player into it, which reconfigures the connection. Then these steps run:
 ## Run a cell on the Mac
 
 `scripts/headless` runs Gradle in the container. It builds the image when it is missing or changed, copies the working
-tree to a volume, runs Gradle there, and copies `build/join-checks/` back.
+tree to a volume, runs Gradle there, and copies `build/join-checks/` of that run back.
 
 ```sh
 scripts/headless joinCheck -Pcells=fabric-neoforge     # one cell
@@ -77,10 +79,12 @@ home and starts games on the desktop. CI runs the same image.
 
 - The first run builds the image and downloads the dependencies and the vanilla files into the volume
   `atlantis-headless-gradle`. Later runs reuse them.
-- A cell takes about 1 minute. All 12 cells take about 13 minutes on an M-series Mac.
+- A cell takes 1 to 1.5 minutes, and all 12 cells take about 17 minutes, on an M-series Mac with Rosetta (see below).
+  Without Rosetta they take much longer.
 - `-Pjoincheck.timeout=<seconds>` sets the time a cell has before it times out (default 900, plus the hold time).
-- On the host, the script changes only `build/join-checks/`, which it replaces. It does not touch your dev run folders,
-  your Gradle home or the Colima VM.
+- On the host, the script changes only `build/join-checks/`. It replaces it with the results of the run, or removes it
+  when the run made none, such as after a compile error. It does not touch your dev run folders, your Gradle home or
+  the Colima VM.
 - Ctrl-C stops the container and every game in it.
 
 ### The container is amd64
@@ -119,9 +123,10 @@ The jobs run for a push whose commit message contains `[test]`.
   so a change to them makes a new entry. The entry holds about 4 GB.
 - `joincheck` has one matrix entry for each cell, so a failed job names its cell. Each entry waits for the prepare job,
   restores the cache entry (it never saves one), runs `./gradlew joinCheck -Pcells=<cell>` in the image, and uploads
-  `build/join-checks/<cell>/` as the artifact `joincheck-<cell>`.
+  `build/join-checks/<cell>/` and `summary.txt` as the artifact `joincheck-<cell>`. Only the prepare job writes the
+  layer cache of the image.
 - The containers get `CI=true`, so Gradle turns off the build cache, parallel execution and configure on demand, as in
-  the other jobs. The cache entry leaves out the folder of the Gradle version, which Gradle makes again.
+  the other jobs.
 
 ## Results
 
@@ -149,7 +154,7 @@ A vanilla process writes no verdict. For its logs, look at its `console.log` and
 
 ```
 PASS fabric-fabric in 63 s.
-FAIL fabric-neoforge after 905 s: timed out: the server waits for to_server; the client passed.
+FAIL fabric-neoforge after 910 s: timed out: the server waits for to_server; the client waits for synced_value.
 FAIL neoforge-fabric after 12 s: the server exited with exit code 1 before the cell ended (no crash report).
 ```
 

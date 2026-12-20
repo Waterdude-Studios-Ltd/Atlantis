@@ -179,6 +179,16 @@ public final class Verdict {
     }
 
     /**
+     * Checks if each expected step, except one, passed.
+     *
+     * @param step the name of the step that does not count
+     * @return {@code true} if each other expected step passed
+     */
+    public synchronized boolean allPassedExcept(String step) {
+        return this.expected.stream().filter(name -> !name.equals(step)).allMatch(this::passed);
+    }
+
+    /**
      * @return the time from the start of this side, in milliseconds
      */
     public long millis() {

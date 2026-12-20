@@ -2,6 +2,7 @@ package joincheck
 
 import groovy.json.JsonSlurper
 import org.gradle.api.GradleException
+import org.gradle.api.logging.Logging
 import java.io.File
 import java.net.URI
 import java.net.URLConnection
@@ -10,6 +11,7 @@ import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Where [VanillaFiles] downloads from. Tests replace the addresses with local files.
@@ -33,6 +35,15 @@ internal data class VanillaSources(
  * @property sha1 the SHA-1 of the file, or `null` if the file `<url>.sha1` holds it
  */
 internal data class LibraryFile(val name: String, val url: String, val path: String, val sha1: String?)
+
+/**
+ * What [VanillaFiles] did with the asset objects of an index. Each distinct hash counts once.
+ *
+ * @property present the objects that were already in the assets folder
+ * @property copied the objects that were copied from the reuse folder
+ * @property downloaded the objects that were downloaded
+ */
+internal data class AssetCounts(val present: Int, val copied: Int, val downloaded: Int)
 
 /**
  * The vanilla server jar and client files of Minecraft 1.21.1, from Mojang's version metadata. Every download is
@@ -63,6 +74,7 @@ object VanillaFiles {
     private const val ASSET_THREADS = 8
     private const val CONNECT_TIMEOUT_MILLIS = 30_000
     private const val READ_TIMEOUT_MILLIS = 60_000
+    private val LOGGER = Logging.getLogger(VanillaFiles::class.java)
 
     /**
      * Downloads the vanilla server jar.
@@ -129,7 +141,11 @@ object VanillaFiles {
         val index = map(version["assetIndex"])
         val indexId = index["id"] as String
         val indexFile = download(index["url"] as String, File(assetsDir, "indexes/$indexId.json"), index["sha1"] as String)
-        downloadAssets(indexFile, assetsDir, sources.assetsBase, reuseAssets)
+        val counts = downloadAssets(indexFile, assetsDir, sources.assetsBase, reuseAssets)
+        LOGGER.lifecycle(
+            "Join check: asset objects: {} distinct, {} present, {} copied from {}, {} downloaded.",
+            counts.present + counts.copied + counts.downloaded, counts.present, counts.copied, reuseAssets ?: "no reuse folder", counts.downloaded,
+        )
 
         val natives = File(cacheDir, "natives-$arch").also { it.mkdirs() }
         gameDir.mkdirs()
@@ -299,26 +315,31 @@ object VanillaFiles {
     }
 
     /**
-     * Downloads the asset objects of an index. An object that is present is kept only if its size matches the index.
-     * A copy from [reuseAssets] is checked against the hash and moved into place from a temporary file.
+     * Downloads the asset objects of an index. Entries with the same hash share one object, so each hash makes one
+     * task, and no two threads write the same file. An object that is present is kept only if its size matches the
+     * index. A copy from [reuseAssets] is checked against the hash and moved into place from a temporary file.
      *
      * @param indexFile the asset index
      * @param assetsDir the assets folder
      * @param assetsBase the address of the asset objects
      * @param reuseAssets a folder with asset objects to reuse, or `null`
+     * @return the counts of the objects that were present, copied and downloaded
      */
-    private fun downloadAssets(indexFile: File, assetsDir: File, assetsBase: String, reuseAssets: File?) {
+    internal fun downloadAssets(indexFile: File, assetsDir: File, assetsBase: String, reuseAssets: File?): AssetCounts {
         val objects = map(map(JsonSlurper().parse(indexFile))["objects"])
+        val present = AtomicInteger()
+        val copied = AtomicInteger()
+        val downloaded = AtomicInteger()
         val pool = Executors.newFixedThreadPool(ASSET_THREADS)
         try {
-            val tasks = objects.values.map { value ->
-                val entry = map(value)
+            val tasks = objects.values.map { map(it) }.distinctBy { it["hash"] as String }.map { entry ->
                 val hash = entry["hash"] as String
                 val size = (entry["size"] as? Number)?.toLong()
                 val relative = "objects/${hash.substring(0, 2)}/$hash"
                 Callable {
                     val dest = File(assetsDir, relative)
                     if (dest.isFile && (if (size != null) dest.length() == size else sha1(dest) == hash)) {
+                        present.incrementAndGet()
                         return@Callable
                     }
 
@@ -329,8 +350,10 @@ object VanillaFiles {
                         val part = File(dest.path + ".part")
                         Files.copy(other.toPath(), part.toPath(), StandardCopyOption.REPLACE_EXISTING)
                         Files.move(part.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                        copied.incrementAndGet()
                     } else {
                         download("$assetsBase/${hash.substring(0, 2)}/$hash", dest, hash)
+                        downloaded.incrementAndGet()
                     }
                 }
             }
@@ -338,6 +361,8 @@ object VanillaFiles {
         } finally {
             pool.shutdownNow()
         }
+
+        return AssetCounts(present.get(), copied.get(), downloaded.get())
     }
 
     /**
