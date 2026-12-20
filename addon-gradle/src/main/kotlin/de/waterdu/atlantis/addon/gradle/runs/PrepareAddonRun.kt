@@ -12,7 +12,6 @@ import org.gradle.api.artifacts.Configuration
 import org.gradle.api.artifacts.Dependency
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
-import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.MapProperty
 import org.gradle.api.provider.Property
@@ -38,7 +37,7 @@ import java.util.HexFormat
  * plugins into `plugins` and the addons that this addon depends on into `config/atlantis/trident`. In the client folder
  * it installs the client's mods and sets the first-run options in `options.txt`, so that no onboarding screen blocks
  * quick play. Each game folder lists what the task installed in its `.atlantis-managed`, so the next prepare removes
- * only those files. At the end it records the cell as the active run, which `addonReload` and `addonStop` use.
+ * only those files. It never changes the active run: only a server run does that, through [RecordActiveRun].
  *
  * Each game folder is written under its lock ([ManagedInstall.withLock]), so prepares of two cells that share a client
  * folder, in one build or in two, do not mix their writes. In one build, the prepare tasks also run one after the other,
@@ -141,12 +140,6 @@ abstract class PrepareAddonRun : DefaultTask() {
     @get:Input
     abstract val linkFiles: Property<Boolean>
 
-    /**
-     * The file that records the active cell.
-     */
-    @get:Internal
-    abstract val activeRun: RegularFileProperty
-
     init {
         downloads.convention(emptyList())
         fabricLoaderOverride.convention(false)
@@ -204,9 +197,6 @@ abstract class PrepareAddonRun : DefaultTask() {
             writeClientOptions(client)
         }
 
-        val active = activeRun.get().asFile
-        active.parentFile.mkdirs()
-        active.writeText("${cellId.get()}\n")
         logger.info("Prepared the cell ${cellId.get()} in ${server.path} and ${client.path}")
     }
 
@@ -286,7 +276,7 @@ abstract class PrepareAddonRun : DefaultTask() {
                 return listOf(configuration) + local
             }
 
-            return project.tasks.register("prepareAddonRun${cell.taskSuffix}", PrepareAddonRun::class.java) {
+            return project.tasks.register(RunNames.prepareTask(cell), PrepareAddonRun::class.java) {
                 group = "addon"
                 description = "Prepares the server and client folders of the cell ${cell.displayName}: EULA, ports, RCON, mods and plugins."
                 cellId.set(cell.id)
@@ -301,7 +291,6 @@ abstract class PrepareAddonRun : DefaultTask() {
                 this.downloads.set(downloads)
                 downloadCache.set(project.gradle.gradleUserHomeDir.resolve(DOWNLOAD_CACHE))
                 fabricLoaderOverride.set(IntegrationArtifacts.needsFabricLoaderOverride(cell))
-                activeRun.set(project.layout.buildDirectory.file(RunFolders.ACTIVE_RUN))
 
                 if (pixelmonJar != null && cell.integration == Integration.PIXELMON) {
                     overrides.put(IntegrationArtifacts.PIXELMON_JAR_PROPERTY, pixelmonJar)

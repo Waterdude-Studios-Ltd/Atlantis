@@ -163,7 +163,7 @@ class AddonSettingsPluginTest {
 
     private companion object {
         const val HIDDEN_PROJECT = "Project ':addon-runs-neoforge'"
-        val TODAYS_TASKS = listOf("runServer", "runClient", "prepareAddonRun", "addonReload")
+        val TODAYS_TASKS = listOf("runAddonServerFabricNone", "runAddonClientFabricNone", "prepareAddonRunFabricNone", "addonReload", "addonStop")
 
         const val NEOFORGE_IMPORTS = """
             import de.waterdu.atlantis.addon.gradle.runs.Integration

@@ -148,15 +148,19 @@ class PrepareAddonRunTest {
     }
 
     /**
-     * Checks that the prepare records its cell as the active run.
+     * Checks that a prepare does not change the active run, and that [RecordActiveRun] records its cell.
      */
     @Test
-    fun prepareRecordsTheActiveRun() {
-        val cell = Cell(Platform.ARCLIGHT_NEOFORGE, Integration.PIXELMON)
+    fun onlyTheRecordTaskChangesTheActiveRun() {
+        val activeRun = dir.resolve("build/addon/active-run")
+        activeRun.parentFile.mkdirs()
+        activeRun.writeText("fabric-cobblemon\n")
 
-        prepare(cell)
+        prepare(Cell(Platform.ARCLIGHT_NEOFORGE, Integration.PIXELMON))
+        assertEquals("fabric-cobblemon", activeRun.readText().trim(), "a prepare keeps the active run")
 
-        assertEquals("arclight-neoforge-pixelmon", dir.resolve("build/addon/active-run").readText().trim())
+        RecordActiveRun.register(project, Cell(Platform.ARCLIGHT_NEOFORGE, Integration.PIXELMON)).get().record()
+        assertEquals("arclight-neoforge-pixelmon", activeRun.readText().trim(), "the record task writes its cell")
     }
 
     /**
@@ -229,7 +233,6 @@ class PrepareAddonRunTest {
         task.serverPort.set(RunFolders.serverPort(cell))
         task.rconPort.set(RunFolders.rconPort(cell))
         task.downloadCache.set(dir.resolve("cache"))
-        task.activeRun.set(dir.resolve("build/addon/active-run"))
         task.configure()
         task.prepare()
     }

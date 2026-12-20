@@ -1,6 +1,7 @@
 package de.waterdu.atlantis.addon.gradle.runs
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -12,8 +13,8 @@ class AddonRunTasksTest {
 
     /**
      * Checks that `addonStop` stops the server of the active cell and no other, that `--cell` names another cell, that
-     * a reused configuration cache still reads the active cell when the task runs, and that the task passes when no
-     * server runs.
+     * a reused configuration cache still reads the active cell when the task runs, and that the task passes when the
+     * server of the active cell does not run.
      */
     @Test
     fun addonStopReachesTheActiveCell() {
@@ -46,7 +47,29 @@ class AddonRunTasksTest {
 
         val output = build.runAgain("addonStop").output
         assertTrue("Nothing to stop: the server of the cell Arclight Fabric, None is not running." in output, "a stop without a server passes: $output")
-        assertTrue("Nothing to stop:" in twoCells("stop-nothing").run("addonStop").output, "a stop before any run passes")
+    }
+
+    /**
+     * Checks that `addonReload` and `addonStop` no longer reach the addon Server run of the plugin before cells: with two
+     * selected cells and none active, both fail and name `--cell` and the cells, even if `run/server` has RCON set up.
+     * The old `prepareAddonRun` task is gone too.
+     */
+    @Test
+    fun theRunBeforeCellsIsNoLongerATarget() {
+        FakeRcon().use { legacy ->
+            val build = twoCells("no-legacy")
+            build.files["src/main/resources/addon.json"] = """{"id": "functional", "version": "1.0.0"}"""
+            build.files["run/server/server.properties"] = legacy.serverProperties()
+
+            val reload = build.fail("addonReload").output
+            val stop = build.fail("addonStop").output
+            val tasks = build.run("tasks", "--all").output
+
+            assertTrue(NO_ACTIVE_CELL in reload, reload)
+            assertTrue(NO_ACTIVE_CELL in stop, stop)
+            assertEquals(emptyList<String>(), legacy.commands, "the run before cells gets nothing")
+            assertFalse("\nprepareAddonRun - " in tasks, "the old prepare task is gone")
+        }
     }
 
     /**
@@ -87,7 +110,8 @@ class AddonRunTasksTest {
      * Checks that the prepare task of a cell installs the cell's mods from their repositories, with a reused
      * configuration cache too, that an extra mod already on the addon's run class path does not reach the Fabric dev
      * run, and that the addon's dependencies reach Trident's folder of the server. The two prepares share a client
-     * folder and run one after the other in matrix order, whatever the order on the command line.
+     * folder and run one after the other in matrix order, whatever the order on the command line. A prepare does not
+     * record the active run.
      */
     @Test
     fun prepareInstallsTheModsOfTheCell() {
@@ -118,8 +142,31 @@ class AddonRunTasksTest {
         assertEquals(emptyList<String>(), build.dir.resolve("run/$FABRIC/server/mods").list()?.toList().orEmpty(), "Fabric API is on the class path of the Fabric dev run")
         assertEquals(emptyList<String>(), build.dir.resolve("run/$FABRIC/client/mods").list()?.toList().orEmpty())
         assertTrue("onboardAccessibility:false" in build.dir.resolve("run/$FABRIC/client/options.txt").readLines())
-        assertEquals(ARCLIGHT, build.dir.resolve(ACTIVE_RUN).readText().trim(), "the prepares run in matrix order, so the last cell is the active run")
+        assertTrue(reused.indexOf(":prepareAddonRunFabricNone") in 0 until reused.indexOf(":prepareAddonRunArclightFabricNone"), "the prepares run in matrix order: $reused")
+        assertFalse(build.dir.resolve(ACTIVE_RUN).exists(), "a prepare does not record the active run")
         assertTrue(build.dir.resolve("run/$FABRIC/server/config/atlantis/trident/other-addon-1.0.0.jar").isFile, "every server gets the addon's dependencies")
+    }
+
+    /**
+     * Checks that only the start of a server run changes the active cell: building the run source set and preparing a
+     * cell keep it, the client run does not record its cell, and the server run records its cell before it starts.
+     */
+    @Test
+    fun onlyAServerRunChangesTheActiveCell() {
+        val build = twoCells("active-run")
+        build.files["src/main/resources/addon.json"] = """{"id": "functional", "version": "1.0.0"}"""
+        build.files[ACTIVE_RUN] = "$ARCLIGHT\n"
+
+        build.run("addonRunClasses", "prepareAddonRunFabricNone")
+        assertEquals(ARCLIGHT, build.dir.resolve(ACTIVE_RUN).readText().trim(), "a build of the run source set and a prepare keep the active cell")
+
+        val client = build.runAgain("runAddonClientFabricNone", "--dry-run").output
+        assertFalse(":recordActiveRun" in client, "the client run records no cell: $client")
+        val server = build.runAgain("runAddonServerFabricNone", "--dry-run").output
+        assertTrue(":recordActiveRunFabricNone SKIPPED" in server, "the server run records its cell first: $server")
+
+        build.runAgain("recordActiveRunFabricNone")
+        assertEquals(FABRIC, build.dir.resolve(ACTIVE_RUN).readText().trim(), "the record task of the server run sets the active cell")
     }
 
     /**
@@ -144,6 +191,7 @@ class AddonRunTasksTest {
         const val FABRIC_PROPERTIES = "run/$FABRIC/server/server.properties"
         const val ARCLIGHT_PROPERTIES = "run/$ARCLIGHT/server/server.properties"
         const val ACTIVE_RUN = "build/addon/active-run"
+        const val NO_ACTIVE_CELL = "No cell is active, and several are selected. Name one with --cell: fabric-none, arclight-fabric-none."
         const val IMPORTS = """
             import de.waterdu.atlantis.addon.gradle.runs.Integration
             import de.waterdu.atlantis.addon.gradle.runs.Platform

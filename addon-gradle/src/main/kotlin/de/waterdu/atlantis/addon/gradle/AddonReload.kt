@@ -31,12 +31,6 @@ abstract class AddonReload : DefaultTask() {
     abstract val metadata: RegularFileProperty
 
     /**
-     * The `server.properties` of the addon Server run before cells. The task uses it when no cell is named or active.
-     */
-    @get:Internal
-    abstract val serverProperties: RegularFileProperty
-
-    /**
      * The folder of the addon project.
      */
     @get:Internal
@@ -88,8 +82,8 @@ abstract class AddonReload : DefaultTask() {
     /**
      * Sends the command, logs the server's response, and waits for the result of the change.
      *
-     * @throws GradleException if the action is invalid, RCON is not set up, the server cannot be reached, or the change
-     *     does not start, fails or does not complete in time
+     * @throws GradleException if the action is invalid, the target cell is not clear, RCON is not set up, the server
+     *     cannot be reached, or the change does not start, fails or does not complete in time
      */
     @TaskAction
     fun reload() {
@@ -99,8 +93,7 @@ abstract class AddonReload : DefaultTask() {
         }
 
         val id = (JsonSlurper().parse(metadata.get().asFile) as Map<*, *>)["id"] as String
-        val target = RunTarget.resolve(projectDirectory.get().asFile, cell.orNull, activeRun.get().asFile, cells.get(), serverProperties.orNull?.asFile)
-            ?: throw GradleException("No addon run is active. Start the server of a cell, or name one with --cell: ${cells.get().joinToString()}.")
+        val target = RunTarget.resolve(projectDirectory.get().asFile, cell.orNull, activeRun.get().asFile, cells.get())
         val rcon = target.rcon()
             ?: throw GradleException("RCON isn't set up in ${target.serverProperties.path}. Start ${target.description} first.")
 
@@ -163,7 +156,6 @@ abstract class AddonReload : DefaultTask() {
         const val ENABLE_RCON = RunTarget.ENABLE_RCON
         const val RCON_PORT = RunTarget.RCON_PORT
         const val RCON_PASSWORD = RunTarget.RCON_PASSWORD
-        const val DEFAULT_RCON_PORT = RunTarget.DEFAULT_RCON_PORT
 
         /**
          * The default of [timeoutSeconds].

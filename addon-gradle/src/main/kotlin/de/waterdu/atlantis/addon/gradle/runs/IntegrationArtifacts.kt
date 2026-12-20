@@ -175,7 +175,7 @@ object IntegrationArtifacts {
         val integration = if (side == Side.CLIENT) cell.client.integration else cell.integration
         val mods = mutableListOf<RunArtifact>()
         if (runtime != RunRuntime.FABRIC_DEV) {
-            mods += RunArtifact.Module("${versions.group}:atlantis:${versions.atlantisArtifact}")
+            mods += RunArtifact.Module("${versions.group}:$UNIVERSAL_ARTIFACT:${versions.atlantisArtifact}")
             if (loader == Platform.FABRIC) {
                 mods += RunArtifact.Module("net.fabricmc.fabric-api:fabric-api:${versions.fabricApi}+${versions.minecraft}")
             }
@@ -201,6 +201,14 @@ object IntegrationArtifacts {
         val skipped = if (runtime.usesAddonClassPath) classPathModules else emptySet()
         return CellArtifacts(distinct(mods, skipped), distinct(plugins, emptySet()))
     }
+
+    /**
+     * Gives the file name of the universal Atlantis jar in a `mods` folder, as Gradle names the file of its module.
+     *
+     * @param versions the versions of the runs
+     * @return the file name, for example `atlantis-10.0.0+1.21.1.jar`
+     */
+    fun universalJarName(versions: AddonVersions): String = "$UNIVERSAL_ARTIFACT-${versions.atlantisArtifact}.jar"
 
     /**
      * Gives the URL of the Pixelmon jar.
@@ -283,4 +291,6 @@ object IntegrationArtifacts {
         val seen = skipped.toMutableSet()
         return artifacts.filter { artifact -> moduleOf(artifact)?.let(seen::add) ?: true }
     }
+
+    private const val UNIVERSAL_ARTIFACT = "atlantis"
 }

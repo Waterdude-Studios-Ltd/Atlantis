@@ -3,7 +3,6 @@ package de.waterdu.atlantis.addon.gradle.runs
 import org.gradle.api.GradleException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -42,8 +41,9 @@ class RunFoldersTest {
     }
 
     /**
-     * Checks that a named cell wins over the active run, that the active run wins over the run of the plugin before
-     * cells, which counts only if its `server.properties` exists, and that a single selected cell needs neither.
+     * Checks that a named cell wins over the active run, that a single selected cell needs neither, and that several
+     * selected cells with none active fail with a message that names `--cell` and the cells. The addon Server run of the
+     * plugin before cells is never a target.
      */
     @Test
     fun theTargetIsTheNamedCellThenTheActiveRun(@TempDir dir: File) {
@@ -52,23 +52,22 @@ class RunFoldersTest {
         val cells = setOf(fabric.id, arclight.id)
         val activeRun = dir.resolve("build/addon/active-run")
         val legacy = dir.resolve("run/server/server.properties")
-
-        assertNull(RunTarget.resolve(dir, null, activeRun, cells, null), "nothing is active")
-        assertNull(RunTarget.resolve(dir, null, activeRun, cells, legacy), "the run before cells has no server.properties")
         legacy.parentFile.mkdirs()
         legacy.writeText("enable-rcon=true\n")
-        assertEquals(legacy, RunTarget.resolve(dir, null, activeRun, cells, legacy)?.serverProperties)
-        assertEquals(dir.resolve("run/fabric-none/server/server.properties"), RunTarget.resolve(dir, null, activeRun, setOf(fabric.id), null)?.serverProperties)
+
+        val noneActive = assertThrows(GradleException::class.java) { RunTarget.resolve(dir, null, activeRun, cells) }
+        assertEquals("No cell is active, and several are selected. Name one with --cell: fabric-none, arclight-fabric-none.", noneActive.message)
+        assertEquals(dir.resolve("run/fabric-none/server/server.properties"), RunTarget.resolve(dir, null, activeRun, setOf(fabric.id)).serverProperties)
 
         activeRun.parentFile.mkdirs()
         activeRun.writeText("${arclight.id}\n")
-        val active = RunTarget.resolve(dir, null, activeRun, cells, legacy)
-        assertEquals(dir.resolve("run/arclight-fabric-none/server/server.properties"), active?.serverProperties)
-        assertEquals(RunFolders.rconPort(arclight), active?.defaultRconPort)
-        assertTrue(active?.description.orEmpty().contains("Arclight Fabric, None"))
+        val active = RunTarget.resolve(dir, null, activeRun, cells)
+        assertEquals(dir.resolve("run/arclight-fabric-none/server/server.properties"), active.serverProperties)
+        assertEquals(RunFolders.rconPort(arclight), active.defaultRconPort)
+        assertTrue(active.description.contains("Arclight Fabric, None"))
 
-        assertEquals(dir.resolve("run/fabric-none/server/server.properties"), RunTarget.resolve(dir, fabric.id, activeRun, cells, legacy)?.serverProperties)
-        val unknown = assertThrows(GradleException::class.java) { RunTarget.resolve(dir, "neoforge-none", activeRun, cells, legacy) }
+        assertEquals(dir.resolve("run/fabric-none/server/server.properties"), RunTarget.resolve(dir, fabric.id, activeRun, cells).serverProperties)
+        val unknown = assertThrows(GradleException::class.java) { RunTarget.resolve(dir, "neoforge-none", activeRun, cells) }
         assertEquals("The cell neoforge-none is not selected. The selected cells are fabric-none, arclight-fabric-none.", unknown.message)
     }
 

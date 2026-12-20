@@ -21,7 +21,8 @@ object RunFolders {
     const val ROOT = "run"
 
     /**
-     * The file that names the active cell, relative to the build folder. The prepare task of a cell writes its ID.
+     * The file that names the active cell, relative to the build folder. [RecordActiveRun] writes the ID of a cell
+     * before its server starts.
      */
     const val ACTIVE_RUN = "addon/active-run"
 
@@ -120,24 +121,18 @@ data class RunTarget(val description: String, val serverProperties: File, val de
         const val RCON_PASSWORD = "rcon.password"
 
         /**
-         * The RCON port of Minecraft, which the addon Server run of the plugin before cells uses.
-         */
-        const val DEFAULT_RCON_PORT = 25575
-
-        /**
          * Finds the server to talk to. The order is: the cell named with `--cell`, the active cell that the last prepare
-         * recorded, the addon Server run of the plugin before cells if its `server.properties` exists, and the only
-         * selected cell.
+         * recorded, and the only selected cell.
          *
          * @param projectDir the folder of the addon project
          * @param requested the ID of the cell named with `--cell`, or `null`
          * @param activeRun the file that names the active cell
          * @param cells the IDs of the selected cells
-         * @param legacy the `server.properties` of the addon Server run before cells, or `null` if the build has none
-         * @return the server, or `null` if none is active and the build selects more than one cell
-         * @throws GradleException if [requested] is not a selected cell
+         * @return the server
+         * @throws GradleException if [requested] is not a selected cell, or if no selected cell is active and more than
+         *     one is selected
          */
-        fun resolve(projectDir: File, requested: String?, activeRun: File, cells: Set<String>, legacy: File?): RunTarget? {
+        fun resolve(projectDir: File, requested: String?, activeRun: File, cells: Set<String>): RunTarget {
             if (requested != null) {
                 if (requested !in cells) {
                     throw GradleException("The cell $requested is not selected. The selected cells are ${cells.joinToString()}.")
@@ -149,9 +144,8 @@ data class RunTarget(val description: String, val serverProperties: File, val de
             val active = if (activeRun.isFile) activeRun.readText().trim() else null
             return when {
                 active != null && active in cells -> of(projectDir, active)
-                legacy != null && legacy.isFile -> RunTarget("the addon Server run", legacy, DEFAULT_RCON_PORT)
                 cells.size == 1 -> of(projectDir, cells.single())
-                else -> null
+                else -> throw GradleException("No cell is active, and several are selected. Name one with --cell: ${cells.joinToString()}.")
             }
         }
 

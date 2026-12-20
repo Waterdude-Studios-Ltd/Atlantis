@@ -16,8 +16,8 @@ import java.io.IOException
 
 /**
  * Stops the server of the active cell, or of the cell named with `--cell`, over RCON. It sends `stop`, so the server
- * saves its worlds, and waits until the server closes the RCON connection. If no server runs, the task passes and says
- * so. [RunTarget.resolve] gives the order in which the task finds the server.
+ * saves its worlds, and waits until the server closes the RCON connection. If the server of the cell does not run, the
+ * task passes and says so. [RunTarget.resolve] gives the order in which the task finds the cell.
  */
 @UntrackedTask(because = "it talks to a running server")
 abstract class AddonStop : DefaultTask() {
@@ -41,12 +41,6 @@ abstract class AddonStop : DefaultTask() {
     abstract val activeRun: RegularFileProperty
 
     /**
-     * The `server.properties` of the addon Server run before cells, if the build has that run.
-     */
-    @get:Internal
-    abstract val legacyServerProperties: RegularFileProperty
-
-    /**
      * The ID of the cell to stop, in place of the active cell.
      */
     @get:Internal
@@ -66,17 +60,12 @@ abstract class AddonStop : DefaultTask() {
     /**
      * Sends `stop` and waits for the server to close the connection.
      *
-     * @throws GradleException if the cell is not selected, the server refuses the RCON password, or the server does
-     *     not stop in time
+     * @throws GradleException if the cell is not selected, no cell is active and several are selected, the server
+     *     refuses the RCON password, or the server does not stop in time
      */
     @TaskAction
     fun stop() {
-        val target = RunTarget.resolve(projectDirectory.get().asFile, cell.orNull, activeRun.get().asFile, cells.get(), legacyServerProperties.orNull?.asFile)
-        if (target == null) {
-            logger.lifecycle("Nothing to stop: no addon run is active. Name a cell with --cell.")
-            return
-        }
-
+        val target = RunTarget.resolve(projectDirectory.get().asFile, cell.orNull, activeRun.get().asFile, cells.get())
         val rcon = target.rcon()
         if (rcon == null) {
             logger.lifecycle("Nothing to stop: ${target.description} is not running.")
