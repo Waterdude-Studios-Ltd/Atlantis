@@ -16,7 +16,9 @@ class AddonRunTasksTest {
     /**
      * Checks that `addonStop` stops the server of the active cell and no other, that `--cell` names another cell, that
      * a reused configuration cache still reads the active cell when the task runs, and that the task passes when the
-     * server of the active cell does not run.
+     * server of the active cell does not run. The first run does not use the configuration cache, because Loom writes
+     * the Minecraft jars of a new Loom cache while it configures, and that makes the next run calculate the task graph
+     * again.
      */
     @Test
     fun addonStopReachesTheActiveCell() {
@@ -27,7 +29,8 @@ class AddonRunTasksTest {
                 build.files[ARCLIGHT_PROPERTIES] = arclight.serverProperties()
                 build.files[ACTIVE_RUN] = "$ARCLIGHT\n"
 
-                build.run("addonStop", "--configuration-cache")
+                build.run("help")
+                build.runAgain("addonStop", "--configuration-cache")
                 assertEquals(listOf("stop"), arclight.commands, "the active cell stops")
                 assertEquals(emptyList<String>(), fabric.commands, "the other cell keeps running")
 

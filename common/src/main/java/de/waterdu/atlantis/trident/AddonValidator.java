@@ -3,6 +3,7 @@ package de.waterdu.atlantis.trident;
 import javax.annotation.processing.AbstractProcessor;
 import javax.annotation.processing.RoundEnvironment;
 import javax.annotation.processing.SupportedAnnotationTypes;
+import javax.annotation.processing.SupportedOptions;
 import javax.annotation.processing.SupportedSourceVersion;
 import javax.lang.model.SourceVersion;
 import javax.lang.model.element.Element;
@@ -14,6 +15,7 @@ import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.tools.Diagnostic;
 import java.lang.annotation.Annotation;
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -26,7 +28,8 @@ import java.util.Set;
  *     parameter, of the type that {@link Addon.Persist} returns if the class has both.</li>
  * </ul>
  * All of these must be declared in an {@link Addon} class, and an {@link Addon} class must have at most one method with
- * each annotation.
+ * each annotation. In the {@code client} source set of an addon (see {@link AddonSourceSets}), each of these annotations
+ * is an error, because Trident finds and calls them only in {@code main}.
  */
 @SupportedAnnotationTypes({
         "de.waterdu.atlantis.trident.Addon",
@@ -35,11 +38,16 @@ import java.util.Set;
         "de.waterdu.atlantis.trident.Addon.Persist",
         "de.waterdu.atlantis.trident.Addon.Restore"
 })
+@SupportedOptions(AddonSourceSets.OPTION)
 @SupportedSourceVersion(SourceVersion.RELEASE_21)
 public final class AddonValidator extends AbstractProcessor {
 
     private static final String COMPOUND_TAG = "net.minecraft.nbt.CompoundTag";
     private static final String JSON_ELEMENT = "com.google.gson.JsonElement";
+
+    private static final List<Class<? extends Annotation>> ANNOTATIONS = List.of(
+            Addon.class, Addon.Setup.class, Addon.Teardown.class, Addon.Persist.class, Addon.Restore.class
+    );
 
     /**
      * Creates the processor.
@@ -50,7 +58,8 @@ public final class AddonValidator extends AbstractProcessor {
 
     /**
      * Reports an error for each annotated method that is not valid and for each {@link Addon} class with more than
-     * one method with the same annotation. It reports a warning for each {@link Addon} class with no setup method.
+     * one method with the same annotation. It reports a warning for each {@link Addon} class with no setup method. In
+     * the {@code client} source set, it reports an error for each annotated element instead.
      *
      * @param annotations the annotation types to process
      * @param roundEnv the environment of the current round
@@ -58,6 +67,11 @@ public final class AddonValidator extends AbstractProcessor {
      */
     @Override
     public boolean process(Set<? extends TypeElement> annotations, RoundEnvironment roundEnv) {
+        if (AddonSourceSets.isClient(this.processingEnv)) {
+            this.refuseClientElements(roundEnv);
+            return true;
+        }
+
         for (var element : roundEnv.getElementsAnnotatedWith(Addon.Setup.class)) {
             this.checkVoidMethod((ExecutableElement) element, "setup");
         }
@@ -108,6 +122,22 @@ public final class AddonValidator extends AbstractProcessor {
         }
 
         return true;
+    }
+
+    /**
+     * Reports an error for each element of the round with an annotation of {@link Addon}, because the element is in the
+     * {@code client} source set.
+     *
+     * @param roundEnv the environment of the current round
+     */
+    private void refuseClientElements(RoundEnvironment roundEnv) {
+        for (var annotation : ANNOTATIONS) {
+            var label = "@" + annotation.getCanonicalName().substring(Addon.class.getPackageName().length() + 1);
+            for (var element : roundEnv.getElementsAnnotatedWith(annotation)) {
+                var kind = element instanceof ExecutableElement ? " method " : " class ";
+                this.error(label + kind + AddonValidator.qualifiedName(element) + " is in the client source set. It must be in main.", element);
+            }
+        }
     }
 
     /**
@@ -177,6 +207,20 @@ public final class AddonValidator extends AbstractProcessor {
      */
     private void error(String message, Element element) {
         this.processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR, message, element);
+    }
+
+    /**
+     * Gets the name of a class or a method for a message.
+     *
+     * @param element the class or the method
+     * @return the qualified name of a class, or the qualified name of the class of a method, a dot and the name of the
+     *     method
+     */
+    private static String qualifiedName(Element element) {
+        if (element instanceof TypeElement type) {
+            return type.getQualifiedName().toString();
+        }
+        return AddonValidator.qualifiedName(element.getEnclosingElement()) + "." + element.getSimpleName();
     }
 
     /**

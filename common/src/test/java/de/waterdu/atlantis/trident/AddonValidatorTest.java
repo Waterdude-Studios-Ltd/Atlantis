@@ -2,6 +2,7 @@ package de.waterdu.atlantis.trident;
 
 import com.google.testing.compile.Compilation;
 import com.google.testing.compile.JavaFileObjects;
+import de.waterdu.atlantis.network.internal.AddonMessageValidator;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -24,6 +25,25 @@ class AddonValidatorTest {
     private static Compilation compile(String body) {
         return javac()
                 .withProcessors(new AddonValidator())
+                .compile(JavaFileObjects.forSourceString("test.Sample", """
+                        package test;
+
+                        import de.waterdu.atlantis.trident.Addon;
+
+                        """ + body));
+    }
+
+    /**
+     * Compiles the class {@code test.Sample} with {@link AddonValidator} as a class of the {@code client} source set of
+     * an addon. The source imports {@link Addon}.
+     *
+     * @param body the source of the class, after the package and import lines
+     * @return the result of the compilation
+     */
+    private static Compilation compileClient(String body) {
+        return javac()
+                .withProcessors(new AddonValidator())
+                .withOptions("-A" + AddonSourceSets.OPTION + "=" + AddonSourceSets.CLIENT)
                 .compile(JavaFileObjects.forSourceString("test.Sample", """
                         package test;
 
@@ -319,5 +339,82 @@ class AddonValidatorTest {
         assertThat(compilation).hadErrorCount(2);
         assertThat(compilation).hadErrorContaining("persist must be declared in an @Addon class");
         assertThat(compilation).hadErrorContaining("restore must be declared in an @Addon class");
+    }
+
+    /**
+     * Checks that an {@link Addon} class and each of its annotated methods in the {@code client} source set cause one
+     * error each, which names the element and says that it must be in {@code main}.
+     */
+    @Test
+    void refusesAddonElementsInTheClientSourceSet() {
+        var compilation = compileClient("""
+                @Addon
+                public class Sample {
+                    @Addon.Setup
+                    static void setup() {}
+
+                    @Addon.Teardown
+                    static void teardown() {}
+
+                    @Addon.Persist
+                    static com.google.gson.JsonElement persist() { return null; }
+
+                    @Addon.Restore
+                    static void restore(com.google.gson.JsonElement state) {}
+                }
+                """);
+
+        assertThat(compilation).hadErrorCount(5);
+        assertThat(compilation).hadErrorContaining("@Addon class test.Sample is in the client source set. It must be in main.");
+        assertThat(compilation).hadErrorContaining("@Addon.Setup method test.Sample.setup is in the client source set. It must be in main.");
+        assertThat(compilation).hadErrorContaining("@Addon.Teardown method test.Sample.teardown is in the client source set. It must be in main.");
+        assertThat(compilation).hadErrorContaining("@Addon.Persist method test.Sample.persist is in the client source set. It must be in main.");
+        assertThat(compilation).hadErrorContaining("@Addon.Restore method test.Sample.restore is in the client source set. It must be in main.")
+                .inFile(compilation.sourceFiles().getFirst()).onLineContaining("restore(");
+    }
+
+    /**
+     * Checks that a class without Atlantis annotations compiles without warnings in the {@code client} source set. The
+     * compilation also runs {@link AddonMessageValidator}, as an addon build does, because javac warns about an option
+     * that no processor that ran declares, and {@link AddonValidator} does not run without its annotations.
+     */
+    @Test
+    void acceptsOtherClassesInTheClientSourceSet() {
+        var compilation = javac()
+                .withProcessors(new AddonMessageValidator(), new AddonValidator())
+                .withOptions("-A" + AddonSourceSets.OPTION + "=" + AddonSourceSets.CLIENT)
+                .compile(JavaFileObjects.forSourceString("test.Sample", """
+                        package test;
+
+                        public class Sample {
+                            static void setup() {}
+                        }
+                        """));
+
+        assertThat(compilation).succeededWithoutWarnings();
+    }
+
+    /**
+     * Checks that the {@code main} source set, named with the option, keeps the checks of the methods.
+     */
+    @Test
+    void checksMethodsInTheMainSourceSet() {
+        var compilation = javac()
+                .withProcessors(new AddonValidator())
+                .withOptions("-A" + AddonSourceSets.OPTION + "=main")
+                .compile(JavaFileObjects.forSourceString("test.Sample", """
+                        package test;
+
+                        import de.waterdu.atlantis.trident.Addon;
+
+                        @Addon
+                        public class Sample {
+                            @Addon.Setup
+                            void setup() {}
+                        }
+                        """));
+
+        assertThat(compilation).hadErrorCount(1);
+        assertThat(compilation).hadErrorContaining("setup must be a static ()V method");
     }
 }

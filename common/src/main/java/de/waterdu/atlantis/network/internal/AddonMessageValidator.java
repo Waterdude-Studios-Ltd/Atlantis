@@ -1,12 +1,14 @@
 package de.waterdu.atlantis.network.internal;
 
 import de.waterdu.atlantis.network.MessageId;
+import de.waterdu.atlantis.trident.AddonSourceSets;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
 import javax.annotation.processing.AbstractProcessor;
 import javax.annotation.processing.RoundEnvironment;
 import javax.annotation.processing.SupportedAnnotationTypes;
+import javax.annotation.processing.SupportedOptions;
 import javax.annotation.processing.SupportedSourceVersion;
 import javax.lang.model.SourceVersion;
 import javax.lang.model.element.Element;
@@ -37,6 +39,9 @@ import java.util.Set;
  *     <li>two messages of one compilation must not have the same name, which is the record name in snake case or the
  *     value of {@link MessageId}, and the name must be a valid resource location path.</li>
  * </ul>
+ * In the {@code client} source set of an addon (see {@link AddonSourceSets}), each message is an error instead, because
+ * a dedicated server does not have the classes of that source set, and the schema hash of the addon reads only the
+ * messages of {@code main}.
  * It reads the root types of each round and the types they declare, and claims no annotation, so other processors
  * still get them. It must come first in the service file, because javac stops calling processors in a round when the
  * processors before them claim all of its annotations. It uses no class of Minecraft, because the processor path of a
@@ -49,6 +54,7 @@ import java.util.Set;
  */
 @NullMarked
 @SupportedAnnotationTypes("*")
+@SupportedOptions(AddonSourceSets.OPTION)
 @SupportedSourceVersion(SourceVersion.RELEASE_21)
 public final class AddonMessageValidator extends AbstractProcessor {
 
@@ -103,20 +109,23 @@ public final class AddonMessageValidator extends AbstractProcessor {
         }
 
         var messageType = this.processingEnv.getTypeUtils().erasure(message.asType());
+        var client = AddonSourceSets.isClient(this.processingEnv);
         for (var element : roundEnv.getRootElements()) {
-            this.checkTypes(element, messageType);
+            this.checkTypes(element, messageType, client);
         }
 
         return false;
     }
 
     /**
-     * Checks the type if it is a message, and the types that it declares.
+     * Checks the type if it is a message, and the types that it declares. In the {@code client} source set, a message
+     * is an error.
      *
      * @param element a root element or a member of one
      * @param messageType the erasure of {@code AddonMessage}
+     * @param client whether javac compiles the {@code client} source set of an addon
      */
-    private void checkTypes(Element element, TypeMirror messageType) {
+    private void checkTypes(Element element, TypeMirror messageType, boolean client) {
         if (!(element instanceof TypeElement type)) {
             return;
         }
@@ -124,11 +133,15 @@ public final class AddonMessageValidator extends AbstractProcessor {
         var kind = type.getKind();
         var types = this.processingEnv.getTypeUtils();
         if (kind != ElementKind.INTERFACE && kind != ElementKind.ANNOTATION_TYPE && types.isAssignable(types.erasure(type.asType()), messageType)) {
-            this.checkMessage(type);
+            if (client) {
+                this.error("message " + type.getQualifiedName() + " is in the client source set. Messages must be in main.", type);
+            } else {
+                this.checkMessage(type);
+            }
         }
 
         for (var enclosed : type.getEnclosedElements()) {
-            this.checkTypes(enclosed, messageType);
+            this.checkTypes(enclosed, messageType, client);
         }
     }
 

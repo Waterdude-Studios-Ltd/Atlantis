@@ -51,6 +51,14 @@ import java.net.URI
  * `@Addon.Setup` method that is not static, and its message records: each `AddonMessage` is a record whose components
  * Atlantis can send, each `AddonRequest` gives a reply type that Atlantis can send, and no two messages have one ID.
  *
+ * Every addon has two source sets, as Loom's split source sets make them: `main`, which compiles against the classes of
+ * the server only, and `client`, which also sees the client classes of Minecraft and the classes of `main`. The jar holds
+ * both. `generateClientClasses` writes the list of the client classes, `META-INF/atlantis/client-classes.txt`, into the
+ * jar, so that a dedicated server leaves them out. It writes no list for an addon without client classes, fails if
+ * `addon.json` has `"client": "none"` (the default) and the source set has classes, and fails if a client class
+ * declares a synced value. In the `client` source set, Atlantis' processors refuse `@Addon` classes and their methods
+ * and message records, which must be in `main`.
+ *
  * Mixins stay in Mojang names without a refmap. NeoForge runs on Mojang names, and Atlantis itself remaps addons for
  * Fabric production. Thus, the plugin turns off Loom's mixin annotation processor.
  *
@@ -102,6 +110,8 @@ class AddonPlugin : Plugin<Project> {
     override fun apply(project: Project) = with(project) {
         pluginManager.apply("java")
         pluginManager.apply("fabric-loom")
+        val loom = extensions.getByType<LoomGradleExtensionAPI>()
+        loom.splitEnvironmentSourceSets()
         pluginManager.apply(PermissionsPlugin::class.java)
 
         val versions = AddonVersions.load { findProperty(it)?.toString() }
@@ -150,7 +160,6 @@ class AddonPlugin : Plugin<Project> {
             options.release.set(versions.java)
         }
 
-        val loom = extensions.getByType<LoomGradleExtensionAPI>()
         loom.mixin.useLegacyMixinAp.set(false)
         dependencies.apply {
             add("minecraft", "com.mojang:minecraft:${versions.minecraft}")
@@ -170,6 +179,7 @@ class AddonPlugin : Plugin<Project> {
         AddonFile.configure(this, addon.addonFile)
         configureLang(addon.lang)
         configureArtifact(versions, updates)
+        configureClient()
         val addonRun = configureRuns()
         configureCells(cells, versions, network, runs)
         val ideaRuns = GenerateAddonIdeaRuns.register(this)
@@ -281,6 +291,32 @@ class AddonPlugin : Plugin<Project> {
 
         tasks.matching { it.name == "remapJar" || it.name == "remapSourcesJar" }.configureEach {
             enabled = false
+        }
+    }
+
+    /**
+     * Sets up the `client` source set that Loom's split source sets add: passes the processor option
+     * `atlantis.sourceSet=client` to its Java compilation, so that Atlantis' processors refuse code that must be in
+     * `main`, and adds `generateClientClasses`, whose list of the client classes goes into the jar.
+     */
+    private fun Project.configureClient() {
+        val client = extensions.getByType<SourceSetContainer>().getByName(CLIENT_SOURCE_SET)
+        tasks.named<JavaCompile>(client.compileJavaTaskName) {
+            options.compilerArgs.add("-A$SOURCE_SET_OPTION=$CLIENT_SOURCE_SET")
+        }
+
+        val processResources = tasks.named<ProcessResources>("processResources")
+        val generate = tasks.register<GenerateClientClasses>(GENERATE_CLIENT_CLASSES) {
+            group = "addon"
+            description = "Writes the list of the classes of the client source set, which a dedicated server leaves out."
+            dependsOn(processResources)
+            classes.from(client.output.classesDirs)
+            metadata.set(layout.file(processResources.map { it.destinationDir.resolve(ADDON_JSON) }))
+            outputDirectory.set(layout.buildDirectory.dir(CLIENT_CLASSES_DIR))
+        }
+
+        tasks.named<Jar>("jar") {
+            from(generate)
         }
     }
 
@@ -495,6 +531,10 @@ class AddonPlugin : Plugin<Project> {
         const val UPDATES_DIR = "addon/updates"
         const val ADDON_RUN = "addonRun"
         const val ADDON_RUNTIME = "addonRuntime"
+        const val CLIENT_SOURCE_SET = "client"
+        const val SOURCE_SET_OPTION = "atlantis.sourceSet"
+        const val GENERATE_CLIENT_CLASSES = "generateClientClasses"
+        const val CLIENT_CLASSES_DIR = "generated/atlantis/clientClasses"
         val MOD_CONFIGURATION = Regex("(addonRunM|m)od(Implementation|Api|RuntimeOnly|LocalRuntime)")
         val ID = Regex("[a-z0-9_.-]+")
         val HTTP_SCHEMES = setOf("http", "https")
