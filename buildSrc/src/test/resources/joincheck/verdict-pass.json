@@ -1,0 +1,10 @@
+{
+  "cell": "fabric-neoforge",
+  "side": "client",
+  "state": "pass",
+  "waiting": null,
+  "steps": [
+    {"name": "join", "pass": true, "millis": 4210, "detail": "joined"},
+    {"name": "request", "pass": true, "millis": 4390, "detail": "echo"}
+  ]
+}

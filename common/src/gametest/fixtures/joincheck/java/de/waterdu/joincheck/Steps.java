@@ -1,0 +1,104 @@
+package de.waterdu.joincheck;
+
+import de.waterdu.atlantis.util.java.ExceptionUtils;
+
+/**
+ * The names of the steps in the verdict files. The join check runner reads them, so they never change.
+ */
+public final class Steps {
+
+    /**
+     * Server: the client has the addon, and the server sent {@code JoinPing} to it.
+     */
+    public static final String HANDSHAKE = "handshake";
+
+    /**
+     * Server: {@code JoinPong} came from the client with the nonce of the ping.
+     */
+    public static final String TO_SERVER = "to_server";
+
+    /**
+     * Server: {@code JoinEcho} came from the client with the nonce of the ping, and the server replied.
+     */
+    public static final String REQUEST = "request";
+
+    /**
+     * Server: the server set the synced value to 7.
+     */
+    public static final String SYNCED_SET = "synced_set";
+
+    /**
+     * Server: the reconfiguration put the player into the runtime level.
+     */
+    public static final String RECONFIGURE = "reconfigure";
+
+    /**
+     * Server: after the reconfiguration, the client info of the player still has the addon.
+     */
+    public static final String CLIENT_KEPT = "client_kept";
+
+    /**
+     * Server: the synced value kept 7 through the reconfiguration, and the server set it to 9. Client: the client read 7
+     * when {@code JoinReconfigured} came after the reconfiguration, and then 9 came.
+     */
+    public static final String SYNCED_AFTER_RECONFIGURE = "synced_after_reconfigure";
+
+    /**
+     * Server: a client without Atlantis joined.
+     */
+    public static final String VANILLA_JOINED = "vanilla_joined";
+
+    /**
+     * Client: this client is in the game on a server with the brand {@code vanilla}.
+     */
+    public static final String JOINED = "joined";
+
+    /**
+     * Server and client: Atlantis sent no frame to the peer without Atlantis.
+     */
+    public static final String NOTHING_SENT = "nothing_sent";
+
+    /**
+     * Server and client: the peer stayed connected for the hold time, from the join for a peer without Atlantis, and
+     * from {@code JoinDone} for a peer with Atlantis.
+     */
+    public static final String HELD = "held";
+
+    /**
+     * Client: {@code JoinPing} came from the server.
+     */
+    public static final String TO_CLIENT = "to_client";
+
+    /**
+     * Client: the reply to {@code JoinEcho} is the nonce plus 1.
+     */
+    public static final String REQUEST_REPLY = "request_reply";
+
+    /**
+     * Client: the first synced value from the server is 0, and it came before the ping.
+     */
+    public static final String SYNCED_DEFAULT = "synced_default";
+
+    /**
+     * Client: the synced value 7 came from the server.
+     */
+    public static final String SYNCED_VALUE = "synced_value";
+
+    /**
+     * Server and client: the cell name is not valid, or this process cannot run its side.
+     */
+    public static final String CELL = "cell";
+
+    /**
+     * Client: the waiting value of a client that passed all its steps before {@link #HELD} and waits for
+     * {@code JoinDone}. It is not a step.
+     */
+    public static final String JOIN_DONE = "join_done";
+
+    /**
+     * Prevents instantiation.
+     */
+    private Steps() {
+        ExceptionUtils.throwCannotInstantiateClassException();
+    }
+}

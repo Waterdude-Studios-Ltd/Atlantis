@@ -1,0 +1,19 @@
+{
+  "id": "1.21.1",
+  "mainClass": "net.minecraft.client.main.Main",
+  "assetIndex": {"id": "17", "sha1": "0000000000000000000000000000000000000001", "url": "https://example.invalid/17.json"},
+  "downloads": {
+    "client": {"sha1": "0000000000000000000000000000000000000002", "url": "https://example.invalid/client.jar"},
+    "server": {"sha1": "0000000000000000000000000000000000000003", "url": "https://example.invalid/server.jar"}
+  },
+  "libraries": [
+    {"name": "com.mojang:brigadier:1.3.10", "downloads": {"artifact": {"path": "com/mojang/brigadier/1.3.10/brigadier-1.3.10.jar", "sha1": "1000000000000000000000000000000000000001", "url": "https://libraries.example.invalid/com/mojang/brigadier/1.3.10/brigadier-1.3.10.jar"}}},
+    {"name": "org.lwjgl:lwjgl:3.3.3", "downloads": {"artifact": {"path": "org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3.jar", "sha1": "1000000000000000000000000000000000000002", "url": "https://libraries.example.invalid/org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3.jar"}}},
+    {"name": "org.lwjgl:lwjgl:3.3.3:natives-linux", "downloads": {"artifact": {"path": "org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-linux.jar", "sha1": "1000000000000000000000000000000000000003", "url": "https://libraries.example.invalid/org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-linux.jar"}}, "rules": [{"action": "allow", "os": {"name": "linux"}}]},
+    {"name": "org.lwjgl:lwjgl:3.3.3:natives-macos", "downloads": {"artifact": {"path": "org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-macos.jar", "sha1": "1000000000000000000000000000000000000004", "url": "https://libraries.example.invalid/org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-macos.jar"}}, "rules": [{"action": "allow", "os": {"name": "osx"}}]},
+    {"name": "org.lwjgl:lwjgl:3.3.3:natives-windows-arm64", "downloads": {"artifact": {"path": "org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-windows-arm64.jar", "sha1": "1000000000000000000000000000000000000005", "url": "https://libraries.example.invalid/org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-windows-arm64.jar"}}, "rules": [{"action": "allow", "os": {"name": "windows", "arch": "arm64"}}]},
+    {"name": "org.lwjgl:lwjgl:3.3.3:natives-windows-x86", "downloads": {"artifact": {"path": "org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-windows-x86.jar", "sha1": "1000000000000000000000000000000000000006", "url": "https://libraries.example.invalid/org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-windows-x86.jar"}}, "rules": [{"action": "allow", "os": {"name": "windows"}}]},
+    {"name": "net.example:not-on-osx:1.0", "downloads": {"artifact": {"path": "net/example/not-on-osx/1.0/not-on-osx-1.0.jar", "sha1": "1000000000000000000000000000000000000007", "url": "https://libraries.example.invalid/net/example/not-on-osx/1.0/not-on-osx-1.0.jar"}}, "rules": [{"action": "allow"}, {"action": "disallow", "os": {"name": "osx"}}]},
+    {"name": "net.example:only-with-feature:1.0", "downloads": {"artifact": {"path": "net/example/only-with-feature/1.0/only-with-feature-1.0.jar", "sha1": "1000000000000000000000000000000000000008", "url": "https://libraries.example.invalid/net/example/only-with-feature/1.0/only-with-feature-1.0.jar"}}, "rules": [{"action": "allow", "features": {"is_demo_user": true}}]}
+  ]
+}
