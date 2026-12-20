@@ -26,6 +26,7 @@ import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -155,6 +156,146 @@ class CommandRegistrationTest {
     }
 
     /**
+     * Checks that a refresh on a live dispatcher that holds copies of the nodes of the first build, as Arclight makes
+     * them, does not see the command's own node as another command. The node of the first build is removed from the
+     * live dispatcher, which gets the new node. The first dispatcher is neither live nor the target of the refresh, so
+     * it keeps its node.
+     *
+     * @param loader the test mod loader that gets the mock server
+     * @throws CommandSyntaxException if the command cannot run
+     */
+    @Test
+    void aRefreshOnACopiedDispatcherReplacesTheNodeOfTheFirstBuild(TestModLoader loader) throws CommandSyntaxException {
+        var first = new CommandDispatcher<CommandSourceStack>();
+        var command = new AddonStyleCommand(CommandRegistrationTest.freshName());
+        AddonOwnership.runAs("addon_copied", () -> CommandRegistration.register(() -> List.of(command.name), command::register));
+        CommandRegistry.registerAll(first);
+        var old = first.getRoot().getChild(command.name);
+        var live = CommandRegistrationTest.copyOf(first);
+        var server = CommandRegistrationTest.server(live);
+        loader.server(server);
+
+        command.generation.set(2);
+        try (var log = LogCapture.atlantis()) {
+            Mods.modLoader().event(UEvent.SERVER_STARTED).emit(new ServerLifecycleEventPayload.Started(server));
+
+            assertThat(log.events(Level.WARN)).noneMatch(event -> event.getMessage().getFormattedMessage().contains("does not use the name"));
+        }
+
+        assertThat(command.taken).isEmpty();
+        assertThat(first.getRoot().getChild(command.name)).isSameAs(old);
+        assertThat(live.getRoot().getChild(command.name)).isNotNull().isNotSameAs(old);
+        assertThat(live.execute(command.name, null)).isEqualTo(2);
+    }
+
+    /**
+     * Checks that a refresh keeps the nodes of a dispatcher that is not live yet, such as the dispatcher that a
+     * {@code /reload} builds on a worker thread. The registrant already ran on it, and it becomes live later.
+     *
+     * @param loader the test mod loader that gets the mock server
+     */
+    @Test
+    void aRefreshKeepsTheNodesOfADispatcherThatIsNotLiveYet(TestModLoader loader) {
+        var live = new CommandDispatcher<CommandSourceStack>();
+        var command = new AddonStyleCommand(CommandRegistrationTest.freshName());
+        AddonOwnership.runAs("addon_pending", () -> CommandRegistration.register(() -> List.of(command.name), command::register));
+        CommandRegistry.registerAll(live);
+        var server = CommandRegistrationTest.server(live);
+        loader.server(server);
+        var pending = new CommandDispatcher<CommandSourceStack>();
+        CommandRegistry.registerAll(pending);
+        var pendingNode = pending.getRoot().getChild(command.name);
+
+        Mods.modLoader().event(UEvent.SERVER_STARTED).emit(new ServerLifecycleEventPayload.Started(server));
+
+        assertThat(pending.getRoot().getChild(command.name)).isNotNull().isSameAs(pendingNode);
+        assertThat(live.getRoot().getChild(command.name)).isNotNull().isNotSameAs(pendingNode);
+    }
+
+    /**
+     * Checks that the teardown of an addon removes the node of its command from the dispatcher that it ran on and from
+     * a live dispatcher that holds a copy of that node.
+     *
+     * @param loader the test mod loader that gets the mock server
+     */
+    @Test
+    void aTeardownRemovesTheNodeFromEveryDispatcherThatHoldsIt(TestModLoader loader) {
+        var first = new CommandDispatcher<CommandSourceStack>();
+        var command = new AddonStyleCommand(CommandRegistrationTest.freshName());
+        AddonOwnership.runAs("addon_copied_teardown", () -> CommandRegistration.register(() -> List.of(command.name), command::register));
+        CommandRegistry.registerAll(first);
+        var live = CommandRegistrationTest.copyOf(first);
+        loader.server(CommandRegistrationTest.server(live));
+
+        AddonContext.of("addon_copied_teardown").teardown();
+
+        assertThat(first.getRoot().getChild(command.name)).isNull();
+        assertThat(live.getRoot().getChild(command.name)).isNull();
+    }
+
+    /**
+     * Checks that a node of an earlier build that comes back into a new live dispatcher, as Arclight puts it back from
+     * its command map, is still the command's own node: a refresh removes it without a warning.
+     *
+     * @param loader the test mod loader that gets the mock server
+     * @throws CommandSyntaxException if the command cannot run
+     */
+    @Test
+    void aNodeOfAnEarlierBuildThatComesBackIsRemoved(TestModLoader loader) throws CommandSyntaxException {
+        var first = new CommandDispatcher<CommandSourceStack>();
+        var command = new AddonStyleCommand(CommandRegistrationTest.freshName());
+        AddonOwnership.runAs("addon_comes_back", () -> CommandRegistration.register(() -> List.of(command.name), command::register));
+        CommandRegistry.registerAll(first);
+        var old = first.getRoot().getChild(command.name);
+        var live = new AtomicReference<>(CommandRegistrationTest.copyOf(first));
+        var server = CommandRegistrationTest.server(live::get);
+        loader.server(server);
+        Mods.modLoader().event(UEvent.SERVER_STARTED).emit(new ServerLifecycleEventPayload.Started(server));
+        var rebuilt = new CommandDispatcher<CommandSourceStack>();
+        rebuilt.getRoot().addChild(old);
+        live.set(rebuilt);
+
+        command.generation.set(3);
+        try (var log = LogCapture.atlantis()) {
+            Mods.modLoader().event(UEvent.SERVER_STARTED).emit(new ServerLifecycleEventPayload.Started(server));
+
+            assertThat(log.events(Level.WARN)).noneMatch(event -> event.getMessage().getFormattedMessage().contains("does not use the name"));
+        }
+
+        assertThat(rebuilt.getRoot().getChild(command.name)).isNotNull().isNotSameAs(old);
+        assertThat(rebuilt.execute(command.name, null)).isEqualTo(3);
+    }
+
+    /**
+     * Checks that a node that another command put under the same name in the live dispatcher stays, and that the
+     * command still warns that it does not get that name.
+     *
+     * @param loader the test mod loader that gets the mock server
+     * @throws CommandSyntaxException if the command cannot run
+     */
+    @Test
+    void aNodeOfAnotherCommandUnderTheSameNameStays(TestModLoader loader) throws CommandSyntaxException {
+        var first = new CommandDispatcher<CommandSourceStack>();
+        var command = new AddonStyleCommand(CommandRegistrationTest.freshName());
+        AddonOwnership.runAs("addon_foreign", () -> CommandRegistration.register(() -> List.of(command.name), command::register));
+        CommandRegistry.registerAll(first);
+        var live = new CommandDispatcher<CommandSourceStack>();
+        live.register(LiteralArgumentBuilder.<CommandSourceStack>literal(command.name).executes(context -> 7));
+        var foreign = live.getRoot().getChild(command.name);
+        var server = CommandRegistrationTest.server(live);
+        loader.server(server);
+
+        try (var log = LogCapture.atlantis()) {
+            Mods.modLoader().event(UEvent.SERVER_STARTED).emit(new ServerLifecycleEventPayload.Started(server));
+
+            assertThat(log.events(Level.WARN)).anyMatch(event -> event.getMessage().getFormattedMessage().contains("does not use the name"));
+        }
+
+        assertThat(live.getRoot().getChild(command.name)).isSameAs(foreign);
+        assertThat(live.execute(command.name, null)).isEqualTo(7);
+    }
+
+    /**
      * Creates a random command name, so that each test gets its own commands.
      *
      * @return a new command name
@@ -164,16 +305,42 @@ class CommandRegistrationTest {
     }
 
     /**
+     * Creates a dispatcher that holds the same top-level node objects as another dispatcher, as Arclight builds its
+     * live dispatcher.
+     *
+     * @param source the dispatcher to copy
+     * @return the new dispatcher
+     */
+    static CommandDispatcher<CommandSourceStack> copyOf(CommandDispatcher<CommandSourceStack> source) {
+        var copy = new CommandDispatcher<CommandSourceStack>();
+        for (var child : source.getRoot().getChildren()) {
+            copy.getRoot().addChild(child);
+        }
+        return copy;
+    }
+
+    /**
      * Creates a mock server whose commands use the dispatcher, with no players, that runs tasks at once.
      *
      * @param dispatcher the dispatcher of the server
      * @return the mock server
      */
     private static MinecraftServer server(CommandDispatcher<CommandSourceStack> dispatcher) {
+        return CommandRegistrationTest.server(() -> dispatcher);
+    }
+
+    /**
+     * Creates a mock server whose commands use the current dispatcher of the supplier, with no players, that runs
+     * tasks at once.
+     *
+     * @param dispatcher gives the live dispatcher of the server
+     * @return the mock server
+     */
+    static MinecraftServer server(Supplier<CommandDispatcher<CommandSourceStack>> dispatcher) {
         var server = mock(MinecraftServer.class);
         var commands = mock(Commands.class);
         var players = mock(PlayerList.class);
-        when(commands.getDispatcher()).thenReturn(dispatcher);
+        when(commands.getDispatcher()).thenAnswer(invocation -> dispatcher.get());
         when(players.getPlayers()).thenReturn(List.of());
         when(server.getCommands()).thenReturn(commands);
         when(server.getPlayerList()).thenReturn(players);

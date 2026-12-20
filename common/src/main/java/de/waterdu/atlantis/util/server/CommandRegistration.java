@@ -19,9 +19,9 @@ import java.util.function.Supplier;
 /**
  * Registers commands whose names come from a config, and builds them again when the names change. Configs load after
  * the first build of the commands, so the first build uses the fallback names. When the server has started, and after
- * each read of a config that changes the names, the commands are built again on the live dispatcher with
- * {@link CommandRegistry#refresh}, and the players get the new command tree. The registration belongs to the calling
- * addon, like {@link CommandRegistry#register}.
+ * each read of a config that changes the names, the commands are built again with {@link CommandRegistry#refresh}: on
+ * the live dispatcher, or on Arclight on the source dispatcher of its command map. The players get the new command
+ * tree. The registration belongs to the calling addon, like {@link CommandRegistry#register}.
  */
 public final class CommandRegistration {
 
@@ -99,7 +99,9 @@ public final class CommandRegistration {
      * Gives the names that no other command has in the dispatcher, and logs a warning for each other name. Brigadier
      * merges a command into another command with the same name and replaces its action, and a teardown or a refresh
      * removes only the added nodes, so the other command would stay broken. Call it just before the command adds its
-     * names: a refresh removes the nodes of the command first, so its own names are free.
+     * names: a refresh removes the nodes of the command first, so its own names are free. A node that the running
+     * registrant added in an earlier build, which a hybrid server can copy into a new dispatcher, is not another
+     * command.
      *
      * <pre>{@code
      * for (var name : CommandRegistration.free(dispatcher, CommandRegistration.names(this.name(), this.aliases()), owner)) {
@@ -120,7 +122,8 @@ public final class CommandRegistration {
                 continue;
             }
 
-            if (dispatcher.getRoot().getChild(name) == null) {
+            var node = dispatcher.getRoot().getChild(name);
+            if (node == null || CommandRegistry.isOwnNode(node)) {
                 free.add(name);
             } else {
                 taken.add(name);
@@ -155,9 +158,9 @@ public final class CommandRegistration {
     }
 
     /**
-     * Builds the commands again on the live dispatcher, on the server thread, and sends the new command tree to the
-     * players. Call it after code changes the names without a read of the config, for example an editor page. Does
-     * nothing if no server runs.
+     * Builds the commands again with {@link CommandRegistry#refresh}, on the server thread, and sends the new command
+     * tree to the players. Call it after code changes the names without a read of the config, for example an editor
+     * page. Does nothing if no server runs.
      */
     public void refresh() {
         var server = ServerUtils.server();

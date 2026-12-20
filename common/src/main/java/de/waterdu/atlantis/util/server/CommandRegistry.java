@@ -3,6 +3,7 @@ package de.waterdu.atlantis.util.server;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.tree.CommandNode;
 import de.waterdu.atlantis.AtlantisLogger;
+import de.waterdu.atlantis.level.runtime.HybridLevels;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.proxy.delegate.ModLoaderDelegate;
 import de.waterdu.atlantis.trident.AddonContext;
@@ -27,18 +28,32 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /**
  * Holds the command registrants that the loaders run on each command dispatcher. A registrant that an addon registers
  * belongs to the addon. The teardown of the addon removes the registrant and the top-level command nodes that it added.
+ * <p>
+ * A registrant records the nodes that it added to each dispatcher, and the top-level node objects of all its builds. A
+ * refresh or a teardown removes these nodes, by identity, from every dispatcher that holds them: the dispatchers that
+ * the registrant ran on and the live dispatcher. A refresh keeps the nodes of every dispatcher that is neither live nor
+ * the target, such as the one that a {@code /reload} builds. A hybrid server such as Arclight copies the top-level nodes of its source
+ * dispatcher into a new live dispatcher, so a node can be in a dispatcher that the registrant never ran on. On
+ * Arclight, the registrants run on the source dispatcher, and {@link HybridCommands} puts the change into the command
+ * map and builds the live dispatcher again.
  */
 public final class CommandRegistry {
 
     private static final List<Registrant> REGISTRANTS = new CopyOnWriteArrayList<>();
     private static final String[] NODE_MAPS = {"children", "literals", "arguments"};
     private static final Set<String> WARNED_ARGUMENTS = ConcurrentHashMap.newKeySet();
+    private static final ThreadLocal<@Nullable Registrant> RUNNING = new ThreadLocal<>();
     private static @Nullable List<MethodHandle> nodeMapGetters;
+    private static final AtomicBoolean HYBRID_WARNED = new AtomicBoolean();
+    private static volatile @Nullable HybridCommands hybrid;
+    private static volatile boolean mapFailed;
 
     private CommandRegistry() {
         ExceptionUtils.throwCannotInstantiateClassException();
@@ -46,13 +61,14 @@ public final class CommandRegistry {
 
     /**
      * The loaders run the registrant for each dispatcher that they build, so it can run more than once. If an addon
-     * registers the registrant while a server runs, the registrant also runs on the live dispatcher at once.
+     * registers the registrant while a server runs, the registrant also runs at once: on the live dispatcher, or on
+     * Arclight on the source dispatcher of its command map, which then builds the live dispatcher again.
      *
      * @param registrant the registrant that adds commands to a dispatcher
      */
     public static void register(Consumer<CommandDispatcher<CommandSourceStack>> registrant) {
         var owner = AddonOwnership.callerAddon();
-        var entry = new Registrant(owner, registrant, ConcurrentHashMap.newKeySet(), new ArrayList<>());
+        var entry = new Registrant(owner, registrant, ConcurrentHashMap.newKeySet(), new ArrayList<>(), new ArrayList<>());
         REGISTRANTS.add(entry);
 
         if (owner == null) {
@@ -62,7 +78,7 @@ public final class CommandRegistry {
         AddonContext.of(owner).record(() -> CommandRegistry.remove(entry));
         var server = CommandRegistry.server();
         if (server != null) {
-            CommandRegistry.run(entry, server.getCommands().getDispatcher());
+            CommandRegistry.update(server, List.of(entry), true, false);
         }
     }
 
@@ -79,7 +95,8 @@ public final class CommandRegistry {
 
     /**
      * Removes the registrants of the addon and every command node they added, also below existing commands, from the
-     * live dispatcher, then sends the new command tree to the online players.
+     * live dispatcher and from each other dispatcher that holds them, then sends the new command tree to the online
+     * players.
      *
      * @param owner the ID of the addon
      * @return the number of removed registrants
@@ -97,7 +114,7 @@ public final class CommandRegistry {
         }
 
         REGISTRANTS.removeAll(removed);
-        CommandRegistry.removeFromLiveDispatcher(removed);
+        CommandRegistry.removeFromDispatchers(removed);
 
         return removed.size();
     }
@@ -189,20 +206,22 @@ public final class CommandRegistry {
     }
 
     /**
-     * Removes the registrant and its command nodes from the live dispatcher.
+     * Removes the registrant and its command nodes from every dispatcher that holds them.
      *
      * @param registrant the registrant
      */
     private static void remove(Registrant registrant) {
         if (REGISTRANTS.remove(registrant)) {
-            CommandRegistry.removeFromLiveDispatcher(List.of(registrant));
+            CommandRegistry.removeFromDispatchers(List.of(registrant));
         }
     }
 
     /**
-     * Runs the registrant again on the live dispatcher: the nodes that it added before are removed, then it adds its
-     * nodes again, and the players get the new tree. Use it when the commands of a registrant change, for example
-     * after the config that names them loaded. Does nothing if no server runs or the registrant is not registered.
+     * Runs the registrant again: the nodes that it added before are removed from the live dispatcher, then it adds its
+     * nodes again, and the players get the new tree. On Arclight, the nodes are also removed from the source dispatcher
+     * of its command map, the registrant runs there, and the live dispatcher is built again from the map. Use it when
+     * the commands of a registrant change, for example after the config that names them loaded. Does nothing if no
+     * server runs or the registrant is not registered.
      *
      * @param registrant the registrant that {@link #register(Consumer)} got
      */
@@ -212,92 +231,380 @@ public final class CommandRegistry {
             return;
         }
 
-        var dispatcher = server.getCommands().getDispatcher();
+        var entries = new ArrayList<Registrant>();
         for (var entry : REGISTRANTS) {
             if (entry.registrant() == registrant) {
-                CommandRegistry.removeEdges(dispatcher, entry);
-                CommandRegistry.run(entry, dispatcher);
+                entries.add(entry);
             }
         }
 
-        CommandRegistry.resendCommands();
+        CommandRegistry.update(server, entries, true, true);
     }
 
     /**
-     * Removes the command nodes of the registrants from the dispatcher of the live server and sends the new tree to
-     * the players.
+     * Sets the connection to the command map of a hybrid server, for tests.
+     *
+     * @param value the connection, or {@code null} to find it again from the server
+     */
+    static void hybridForTesting(@Nullable HybridCommands value) {
+        hybrid = value;
+        mapFailed = false;
+        HYBRID_WARNED.set(false);
+    }
+
+    /**
+     * Checks if a node is a top-level node that the registrant that runs now added in one of its builds. While a
+     * registrant runs, {@link CommandRegistration#free} does not count such a node as another command.
+     *
+     * @param node the node
+     * @return {@code true} if the running registrant added the node
+     */
+    static boolean isOwnNode(CommandNode<CommandSourceStack> node) {
+        var registrant = RUNNING.get();
+        return registrant != null && registrant.owns(node);
+    }
+
+    /**
+     * Removes the command nodes of the registrants from every dispatcher that holds them and sends the new tree to the
+     * players.
      *
      * @param registrants the registrants
      */
-    private static void removeFromLiveDispatcher(Collection<Registrant> registrants) {
+    private static void removeFromDispatchers(Collection<Registrant> registrants) {
         var server = CommandRegistry.server();
         if (server == null || registrants.isEmpty()) {
             return;
         }
 
-        var dispatcher = server.getCommands().getDispatcher();
-        for (var registrant : registrants) {
-            CommandRegistry.removeEdges(dispatcher, registrant);
-        }
-
-        CommandRegistry.resendCommands();
+        CommandRegistry.update(server, registrants, false, true);
     }
 
     /**
-     * Removes the command nodes that the registrant added to the dispatcher. A node is removed only if its parent
-     * still holds that same node, so a node that another mod put in its place stays.
+     * Removes the nodes of the registrants, runs the registrants again if asked, and gives the players the change.
+     * <ul>
+     *     <li>A teardown ({@code rerun} is {@code false}) removes the nodes from every dispatcher that holds them.</li>
+     *     <li>A rerun removes them only from the live dispatcher and the target dispatcher, and keeps them in other
+     *     dispatchers, such as the one that a {@code /reload} builds on a worker thread.</li>
+     * </ul>
+     * On Arclight, after it has built its own live dispatcher, the target is its source dispatcher, and
+     * {@link #publish} updates the command map and builds the live dispatcher again. Elsewhere, the target is the live
+     * dispatcher.
      *
-     * @param dispatcher the dispatcher
-     * @param registrant the registrant
+     * @param server the server
+     * @param registrants the registrants
+     * @param rerun {@code true} to run the registrants again after the removal
+     * @param resend {@code true} to send the command tree to the players when no hybrid publish sends it
      */
-    private static void removeEdges(CommandDispatcher<CommandSourceStack> dispatcher, Registrant registrant) {
-        var root = dispatcher.getRoot();
-        var edges = registrant.removeEdgesOf(root);
-        if (edges == null) {
+    private static void update(MinecraftServer server, Collection<Registrant> registrants, boolean rerun, boolean resend) {
+        var connection = CommandRegistry.hybrid();
+        var live = server.getCommands().getDispatcher();
+        var source = CommandRegistry.source(connection, server, live);
+        var target = source == null ? live : source;
+        var roots = List.<CommandNode<CommandSourceStack>>of(live.getRoot(), target.getRoot());
+        var changed = false;
+        for (var registrant : registrants) {
+            changed |= CommandRegistry.detach(registrant, roots, !rerun);
+        }
+
+        var added = new ArrayList<CommandNode<CommandSourceStack>>();
+        if (rerun) {
+            for (var registrant : registrants) {
+                for (var edge : CommandRegistry.run(registrant, target)) {
+                    changed = true;
+                    if (edge.parent() == null) {
+                        added.add(edge.child());
+                    }
+                }
+            }
+        }
+
+        if (source != null && changed) {
+            CommandRegistry.publish(connection, server, registrants, added);
             return;
         }
 
-        try {
-            for (var edge : edges) {
-                var parent = edge.parent() == null ? root : edge.parent();
-                var name = edge.child().getName();
-                if (parent.getChild(name) != edge.child()) {
-                    continue;
-                }
+        if (resend) {
+            CommandRegistry.resendCommands();
+        }
+    }
 
-                for (var getter : CommandRegistry.nodeMapGetters()) {
-                    @SuppressWarnings("unchecked")
-                    var map = (Map<String, ?>) getter.invoke(parent);
-                    if (map.get(name) == edge.child()) {
-                        map.remove(name);
+    /**
+     * Gives the command change to the players of Arclight, on the server thread: the command map gets the added nodes
+     * in place of the old nodes of the registrants, and the live dispatcher is built again. A name that the map refuses
+     * is logged. If the map fails, it logs one warning and stops the use of the map. Then, and after an earlier
+     * failure, the new nodes go into the live dispatcher too, and the players get it.
+     *
+     * @param connection the connection to the command map
+     * @param server the server
+     * @param registrants the registrants whose nodes changed
+     * @param added the top-level nodes that the registrants added to the source dispatcher
+     */
+    private static void publish(HybridCommands connection, MinecraftServer server, Collection<Registrant> registrants, List<CommandNode<CommandSourceStack>> added) {
+        var current = Collections.newSetFromMap(new IdentityHashMap<CommandNode<CommandSourceStack>, Boolean>());
+        current.addAll(added);
+        Predicate<CommandNode<CommandSourceStack>> stale = node -> !current.contains(node) && CommandRegistry.ownedByAny(registrants, node);
+        Runnable task = () -> {
+            if (!mapFailed) {
+                try {
+                    for (var name : connection.publish(server, stale, added)) {
+                        CommandRegistry.warnRefused(registrants, added, name);
+                    }
+
+                    return;
+                } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                    mapFailed = true;
+                    CommandRegistry.warnHybridFailure(e);
+                }
+            }
+
+            CommandRegistry.mirror(server, added);
+            CommandRegistry.resendCommands();
+        };
+
+        if (server.isSameThread()) {
+            task.run();
+        } else {
+            server.execute(task);
+        }
+    }
+
+    /**
+     * Adds the nodes to the live dispatcher, each only if no command has its name there.
+     *
+     * @param server the server
+     * @param added the top-level nodes
+     */
+    private static void mirror(MinecraftServer server, List<CommandNode<CommandSourceStack>> added) {
+        var root = server.getCommands().getDispatcher().getRoot();
+        for (var node : added) {
+            if (root.getChild(node.getName()) == null) {
+                root.addChild(node);
+            }
+        }
+    }
+
+    /**
+     * Logs that a plugin command has a name of a command, so that players can use the command under that name only
+     * through {@code /minecraft:<name>}.
+     *
+     * @param registrants the registrants whose nodes changed
+     * @param added the top-level nodes that the registrants added
+     * @param name the name that the command map refused
+     */
+    private static void warnRefused(Collection<Registrant> registrants, List<CommandNode<CommandSourceStack>> added, String name) {
+        String owner = null;
+        for (var node : added) {
+            if (!node.getName().equals(name)) {
+                continue;
+            }
+
+            for (var registrant : registrants) {
+                if (registrant.owns(node)) {
+                    owner = registrant.owner();
+                }
+            }
+        }
+
+        var command = (owner == null ? "The command /" : owner + "'s command /") + name;
+        AtlantisLogger.warn("{} does not use the name /{}, because a plugin command already has that name. Players can use it only through /minecraft:{}. Choose another name.", command, name, name);
+    }
+
+    /**
+     * Checks if one of the registrants added a top-level node in one of its builds.
+     *
+     * @param registrants the registrants
+     * @param node the node
+     * @return {@code true} if a registrant added the node
+     */
+    private static boolean ownedByAny(Collection<Registrant> registrants, CommandNode<CommandSourceStack> node) {
+        for (var registrant : registrants) {
+            if (registrant.owns(node)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Gets the source dispatcher of Arclight, if it is not the live dispatcher. It stays in use after the command map
+     * fails, so that the console, whose commands Arclight parses on the source dispatcher, keeps the changes.
+     *
+     * @param connection the connection to the command map
+     * @param server the server
+     * @param live the live dispatcher
+     * @return the source dispatcher, or {@code null} if the server is not Arclight, Arclight has not built its own live
+     *     dispatcher yet, or the source dispatcher cannot be read
+     */
+    private static @Nullable CommandDispatcher<CommandSourceStack> source(HybridCommands connection, MinecraftServer server, CommandDispatcher<CommandSourceStack> live) {
+        if (connection == HybridCommands.NONE) {
+            return null;
+        }
+
+        try {
+            var source = connection.source(server);
+            return source == null || source.getRoot() == live.getRoot() ? null : source;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            hybrid = HybridCommands.NONE;
+            CommandRegistry.warnHybridFailure(e);
+            return null;
+        }
+    }
+
+    /**
+     * Gets the connection to the command map of the server. It is {@link HybridCommands#NONE} if the server is not
+     * Arclight, the only hybrid that Atlantis supports (see {@link HybridLevels#isSupportedHybrid()}): other hybrids
+     * get only the changes to the dispatchers, not to the command map. On Arclight, it is found only after the Bukkit
+     * server exists.
+     *
+     * @return the connection
+     */
+    private static HybridCommands hybrid() {
+        var value = hybrid;
+        if (value != null) {
+            return value;
+        }
+
+        if (!Mods.modLoader().isHybrid() || !HybridLevels.isSupportedHybrid()) {
+            hybrid = HybridCommands.NONE;
+            return HybridCommands.NONE;
+        }
+
+        if (!BukkitCommands.isServerPresent()) {
+            return HybridCommands.NONE;
+        }
+
+        value = new BukkitCommands();
+        hybrid = value;
+        return value;
+    }
+
+    /**
+     * Logs one warning, the first time that the command map or the source dispatcher of Arclight fails.
+     *
+     * @param error the error
+     */
+    private static void warnHybridFailure(Throwable error) {
+        if (!HYBRID_WARNED.compareAndSet(false, true)) {
+            return;
+        }
+        AtlantisLogger.warn("Atlantis cannot update the command map of this hybrid server, so command changes do not go into the map. After the server builds its commands again from the map, for example at /reload, players can get the old versions of changed addon commands until a restart.", error);
+    }
+
+    /**
+     * Removes the command nodes that the registrant added. Each top-level node of one of its builds is removed from
+     * the given root nodes, such as the live dispatcher, which can hold a copy of the node. Each node that the
+     * registrant recorded is removed from its parent in the dispatcher that it was added to: for a teardown in every
+     * dispatcher, else only in the given ones, and the records of the other dispatchers stay. A node is removed only if
+     * its parent still holds that same node object, so a node that another mod put in its place stays.
+     *
+     * @param registrant the registrant
+     * @param roots the root nodes of the live and the target dispatcher
+     * @param everyDispatcher {@code true} for a teardown, to remove the nodes from every dispatcher
+     * @return {@code true} if a node was removed
+     */
+    private static boolean detach(Registrant registrant, List<CommandNode<CommandSourceStack>> roots, boolean everyDispatcher) {
+        var changed = false;
+        try {
+            for (var entry : registrant.takeEdges(root -> everyDispatcher || CommandRegistry.containsSame(roots, root))) {
+                var root = entry.root().get();
+                for (var edge : entry.edges()) {
+                    var parent = edge.parent() == null ? root : edge.parent();
+                    if (parent != null) {
+                        changed |= CommandRegistry.removeChild(parent, edge.child());
+                    }
+                }
+            }
+
+            for (var root : roots) {
+                for (var child : List.copyOf(root.getChildren())) {
+                    if (registrant.owns(child)) {
+                        changed |= CommandRegistry.removeChild(root, child);
                     }
                 }
             }
         } catch (Throwable e) {
             TridentLogger.error("Cannot remove commands " + registrant.nodes() + " from the command dispatcher", e);
         }
+
+        return changed;
+    }
+
+    /**
+     * Checks if a list holds an object, by identity.
+     *
+     * @param roots the list
+     * @param root the object
+     * @return {@code true} if the list holds the same object
+     */
+    private static boolean containsSame(List<CommandNode<CommandSourceStack>> roots, CommandNode<CommandSourceStack> root) {
+        for (var candidate : roots) {
+            if (candidate == root) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Removes a node from its parent, if the parent holds that same node object under the name of the node.
+     *
+     * @param parent the parent node
+     * @param child the node to remove
+     * @return {@code true} if the node was removed
+     * @throws Throwable if the node maps cannot be read
+     */
+    private static boolean removeChild(CommandNode<CommandSourceStack> parent, CommandNode<CommandSourceStack> child) throws Throwable {
+        var name = child.getName();
+        if (parent.getChild(name) != child) {
+            return false;
+        }
+
+        for (var getter : CommandRegistry.nodeMapGetters()) {
+            @SuppressWarnings("unchecked")
+            var map = (Map<String, ?>) getter.invoke(parent);
+            if (map.get(name) == child) {
+                map.remove(name);
+            }
+        }
+        return true;
     }
 
     /**
      * Runs the registrant on the dispatcher and records each node that it added, with its parent, also below an
-     * existing command.
+     * existing command. While it runs, {@link #isOwnNode} knows the registrant.
      *
      * @param registrant the registrant
      * @param dispatcher the dispatcher
+     * @return the added nodes, with their parents
      */
-    private static void run(Registrant registrant, CommandDispatcher<CommandSourceStack> dispatcher) {
+    private static List<NodeEdge> run(Registrant registrant, CommandDispatcher<CommandSourceStack> dispatcher) {
         var before = Collections.newSetFromMap(new IdentityHashMap<CommandNode<CommandSourceStack>, Boolean>());
         CommandRegistry.collect(dispatcher.getRoot(), before);
-        registrant.registrant().accept(dispatcher);
+        var previous = RUNNING.get();
+        RUNNING.set(registrant);
+        try {
+            registrant.registrant().accept(dispatcher);
+        } finally {
+            if (previous == null) {
+                RUNNING.remove();
+            } else {
+                RUNNING.set(previous);
+            }
+        }
+
         var added = new ArrayList<NodeEdge>();
         CommandRegistry.findAdded(dispatcher.getRoot(), "", before, added);
         registrant.edgesOf(dispatcher.getRoot()).addAll(added);
 
         for (var edge : added) {
             registrant.nodes().add(edge.path());
+            if (edge.parent() == null) {
+                registrant.remember(edge.child());
+            }
         }
 
         CommandRegistry.warnAboutArgumentTypes(registrant, added);
+        return added;
     }
 
     /**
@@ -398,13 +705,16 @@ public final class CommandRegistry {
      * @param registrant the registrant
      * @param nodes the paths of the nodes that the registrant added to a dispatcher
      * @param edges the nodes that the registrant added, with their parents, for each dispatcher. Use
-     *     {@link #edgesOf(CommandNode)} and {@link #removeEdgesOf(CommandNode)}.
+     *     {@link #edgesOf(CommandNode)} and {@link #takeEdges(Predicate)}.
+     * @param history the top-level nodes of all builds of the registrant, held weakly. Use {@link #remember} and
+     *     {@link #owns}.
      */
     private record Registrant(
             @Nullable String owner,
             Consumer<CommandDispatcher<CommandSourceStack>> registrant,
             Set<String> nodes,
-            List<DispatcherEdges> edges
+            List<DispatcherEdges> edges,
+            List<WeakReference<CommandNode<CommandSourceStack>>> history
     ) {
 
         /**
@@ -431,21 +741,52 @@ public final class CommandRegistry {
         }
 
         /**
-         * Removes the edges of a dispatcher, found by the identity of its root node.
+         * Removes the edges of the dispatchers that are gone and of the dispatchers that the filter accepts.
          *
-         * @param root the root node of the dispatcher
-         * @return the edges, or {@code null} if the registrant added no nodes to the dispatcher
+         * @param filter accepts the root nodes of the dispatchers whose edges to take
+         * @return the taken edges of each dispatcher
          */
-        @Nullable List<NodeEdge> removeEdgesOf(CommandNode<CommandSourceStack> root) {
+        List<DispatcherEdges> takeEdges(Predicate<CommandNode<CommandSourceStack>> filter) {
             synchronized (this.edges) {
+                var taken = new ArrayList<DispatcherEdges>();
                 for (var iterator = this.edges.iterator(); iterator.hasNext(); ) {
                     var entry = iterator.next();
-                    if (entry.root().get() == root) {
+                    var root = entry.root().get();
+                    if (root == null || filter.test(root)) {
                         iterator.remove();
-                        return entry.edges();
+                        taken.add(entry);
                     }
                 }
-                return null;
+                return taken;
+            }
+        }
+
+        /**
+         * Records a top-level node of a build. Removes the entries of the nodes that are gone.
+         *
+         * @param node the node
+         */
+        void remember(CommandNode<CommandSourceStack> node) {
+            synchronized (this.history) {
+                this.history.removeIf(reference -> reference.get() == null);
+                this.history.add(new WeakReference<>(node));
+            }
+        }
+
+        /**
+         * Checks if the node is a top-level node of one of the builds, by identity.
+         *
+         * @param node the node
+         * @return {@code true} if the registrant added the node
+         */
+        boolean owns(CommandNode<CommandSourceStack> node) {
+            synchronized (this.history) {
+                for (var reference : this.history) {
+                    if (reference.get() == node) {
+                        return true;
+                    }
+                }
+                return false;
             }
         }
 
