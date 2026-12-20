@@ -20,6 +20,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -93,7 +94,7 @@ public final class TridentCommand {
                                 .executes(context -> TridentCommand.gated(context, "reload", () -> AddonReloader.reload(TridentCommand.id(context), true))))));
 
         trident.then(Commands.literal("load")
-                .then(Commands.argument("file", StringArgumentType.greedyString()).suggests(TridentCommand.jarNames())
+                .then(Commands.argument("addon", StringArgumentType.greedyString()).suggests(TridentCommand.loadable())
                         .executes(TridentCommand::load)));
 
         trident.then(Commands.literal("unload")
@@ -199,19 +200,24 @@ public final class TridentCommand {
     }
 
     /**
-     * Loads an addon file from an addon folder. The file must be the name of a {@code *.addon} or {@code *.jar} file
-     * directly in a folder of {@link Trident#folders()}. The Trident folder is searched first. In the mods folder, the
-     * file must pass {@link Trident#isAddonFile(Path, boolean)}.
+     * Loads an addon file from an addon folder, or a dev addon that was unloaded. The argument is the ID of an
+     * unloaded dev addon (see {@link AddonReloader#unloadedDevAddons()}), or the name of a {@code *.addon} or
+     * {@code *.jar} file directly in a folder of {@link Trident#folders()}. The Trident folder is searched first. In
+     * the mods folder, the file must pass {@link Trident#isAddonFile(Path, boolean)}.
      *
      * @param context the command context
      * @return the change number if the load started, else {@code -1}
      */
     private static int load(CommandContext<CommandSourceStack> context) {
-        var name = StringArgumentType.getString(context, "file").trim();
+        var name = StringArgumentType.getString(context, "addon").trim();
+        if (AddonReloader.unloadedDevAddons().contains(name)) {
+            return TridentCommand.gated(context, "load", () -> AddonReloader.loadDev(name));
+        }
+
         var folders = Trident.folders();
         var names = TextUtils.escape(folders.stream().map(Trident::display).collect(Collectors.joining(" or ")));
         if (!Trident.isAddonFileName(name) || Path.of(name).getNameCount() != 1) {
-            TridentCommand.send(context.getSource(), Tags.RED + "The file must be the name of a .addon or .jar file in " + names + "!");
+            TridentCommand.send(context.getSource(), Tags.RED + "Give the ID of an unloaded dev addon, or the name of a .addon or .jar file in " + names + "!");
             return -1;
         }
 
@@ -382,10 +388,15 @@ public final class TridentCommand {
     }
 
     /**
-     * @return suggests the addon files in the addon folders that no loaded addon loads from
+     * @return suggests the IDs of the unloaded dev addons, and the addon files in the addon folders that no loaded
+     *     addon loads from
      */
-    private static SuggestionProvider<CommandSourceStack> jarNames() {
-        return (context, builder) -> SharedSuggestionProvider.suggest(TridentCommand.unloadedJars(), builder);
+    private static SuggestionProvider<CommandSourceStack> loadable() {
+        return (context, builder) -> {
+            var names = new ArrayList<>(AddonReloader.unloadedDevAddons());
+            names.addAll(TridentCommand.unloadedJars());
+            return SharedSuggestionProvider.suggest(names, builder);
+        };
     }
 
     /**

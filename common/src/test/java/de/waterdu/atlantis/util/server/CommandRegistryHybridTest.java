@@ -44,10 +44,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 class CommandRegistryHybridTest {
 
     /**
-     * Removes the hybrid double.
+     * Removes the hybrid double and the test gate.
      */
     @AfterEach
     void resetHybrid() {
+        CommandRegistry.gateForTesting(null, null);
         CommandRegistry.hybridForTesting(null);
     }
 
@@ -183,6 +184,176 @@ class CommandRegistryHybridTest {
     }
 
     /**
+     * Checks that the changes of several registrants in one batch, as in one apply step of a reinit, update the
+     * command map and build the live dispatcher once.
+     *
+     * @param loader the test mod loader that gets the mock server
+     * @throws CommandSyntaxException if a command cannot run
+     */
+    @Test
+    void oneBatchWithSeveralRegistrantsPublishesOnce(TestModLoader loader) throws CommandSyntaxException {
+        var hybrid = new FakeHybrid();
+        CommandRegistry.hybridForTesting(hybrid);
+        var first = CommandRegistryHybridTest.freshName();
+        var second = CommandRegistryHybridTest.freshName();
+        var generation = new AtomicInteger(1);
+        Runnable setup = () -> {
+            CommandRegistration.register(() -> List.of(first), dispatcher -> CommandRegistryHybridTest.build(dispatcher, first, generation.get()));
+            CommandRegistration.register(() -> List.of(second), dispatcher -> CommandRegistryHybridTest.build(dispatcher, second, generation.get()));
+        };
+        AddonOwnership.runAs("addon_hybrid_batch", setup);
+        var server = hybrid.start(loader);
+        var old = hybrid.source.getRoot().getChild(first);
+        var before = hybrid.syncs.get();
+
+        generation.set(2);
+        CommandRegistry.batch(() -> {
+            CommandRegistryHybridTest.teardown("addon_hybrid_batch");
+            AddonOwnership.runAs("addon_hybrid_batch", setup);
+            return Mods.modLoader().event(UEvent.SERVER_STARTED).emit(new ServerLifecycleEventPayload.Started(server));
+        });
+
+        assertThat(hybrid.syncs.get() - before).isEqualTo(1);
+        assertThat(hybrid.map.get(first)).isNotSameAs(old).isSameAs(hybrid.source.getRoot().getChild(first));
+        assertThat(hybrid.map.get(second)).isSameAs(hybrid.source.getRoot().getChild(second));
+        assertThat(hybrid.live.get().execute(first, null)).isEqualTo(2);
+        assertThat(hybrid.live.get().execute(second, null)).isEqualTo(2);
+    }
+
+    /**
+     * Checks that the start of the server, whose {@link UEvent#SERVER_STARTED} listeners build several registrations
+     * again, updates the command map and builds the live dispatcher once.
+     *
+     * @param loader the test mod loader that gets the mock server
+     * @throws CommandSyntaxException if a command cannot run
+     */
+    @Test
+    void theServerStartedEventPublishesOnce(TestModLoader loader) throws CommandSyntaxException {
+        var hybrid = new FakeHybrid();
+        CommandRegistry.hybridForTesting(hybrid);
+        var first = CommandRegistryHybridTest.freshName();
+        var second = CommandRegistryHybridTest.freshName();
+        var generation = new AtomicInteger(1);
+        AddonOwnership.runAs("addon_hybrid_started", () -> {
+            CommandRegistration.register(() -> List.of(first), dispatcher -> CommandRegistryHybridTest.build(dispatcher, first, generation.get()));
+            CommandRegistration.register(() -> List.of(second), dispatcher -> CommandRegistryHybridTest.build(dispatcher, second, generation.get()));
+        });
+        hybrid.start(loader);
+        var before = hybrid.syncs.get();
+
+        generation.set(2);
+        loader.fireServerStarted();
+
+        assertThat(hybrid.syncs.get() - before).isEqualTo(1);
+        assertThat(hybrid.live.get().execute(first, null)).isEqualTo(2);
+        assertThat(hybrid.live.get().execute(second, null)).isEqualTo(2);
+    }
+
+    /**
+     * Checks that a hybrid server that is not Arclight gets only the changes to the live dispatcher: the command map
+     * and the source dispatcher keep the node of the first build.
+     *
+     * @param loader the test mod loader that gets the mock server
+     * @throws CommandSyntaxException if the command cannot run
+     */
+    @Test
+    void aHybridThatIsNotArclightChangesOnlyTheLiveDispatcher(TestModLoader loader) throws CommandSyntaxException {
+        var hybrid = new FakeHybrid();
+        CommandRegistry.gateForTesting(() -> false, () -> hybrid);
+        var name = CommandRegistryHybridTest.freshName();
+        var generation = new AtomicInteger(1);
+        AddonOwnership.runAs("addon_hybrid_other", () -> CommandRegistration.register(() -> List.of(name), dispatcher -> CommandRegistryHybridTest.build(dispatcher, name, generation.get())));
+        var server = hybrid.start(loader);
+        var old = hybrid.source.getRoot().getChild(name);
+
+        generation.set(2);
+        Mods.modLoader().event(UEvent.SERVER_STARTED).emit(new ServerLifecycleEventPayload.Started(server));
+
+        assertThat(hybrid.syncs.get()).isEqualTo(1);
+        assertThat(hybrid.map.get(name)).isSameAs(old);
+        assertThat(hybrid.source.getRoot().getChild(name)).isSameAs(old);
+        assertThat(hybrid.live.get().execute(name, null)).isEqualTo(2);
+    }
+
+    /**
+     * Checks that Arclight gets the changes through the command map: the source dispatcher and the map get the new
+     * node, and the live dispatcher is built again.
+     *
+     * @param loader the test mod loader that gets the mock server
+     * @throws CommandSyntaxException if the command cannot run
+     */
+    @Test
+    void arclightChangesTheCommandMap(TestModLoader loader) throws CommandSyntaxException {
+        var hybrid = new FakeHybrid();
+        CommandRegistry.gateForTesting(() -> true, () -> hybrid);
+        var name = CommandRegistryHybridTest.freshName();
+        var generation = new AtomicInteger(1);
+        AddonOwnership.runAs("addon_hybrid_arclight", () -> CommandRegistration.register(() -> List.of(name), dispatcher -> CommandRegistryHybridTest.build(dispatcher, name, generation.get())));
+        var server = hybrid.start(loader);
+        var old = hybrid.source.getRoot().getChild(name);
+
+        generation.set(2);
+        Mods.modLoader().event(UEvent.SERVER_STARTED).emit(new ServerLifecycleEventPayload.Started(server));
+
+        assertThat(hybrid.syncs.get()).isEqualTo(2);
+        assertThat(hybrid.map.get(name)).isNotSameAs(old).isSameAs(hybrid.source.getRoot().getChild(name));
+        assertThat(hybrid.live.get().execute(name, null)).isEqualTo(2);
+    }
+
+    /**
+     * Checks that a name that a plugin command has is logged once for its owner: not again at later publishes, also
+     * not in a batch that tears the owner down and sets it up again, as a reload does. After a teardown that leaves
+     * the owner without commands, the next refusal is logged again.
+     *
+     * @param loader the test mod loader that gets the mock server
+     */
+    @Test
+    void aRefusedNameIsLoggedOnceForItsOwner(TestModLoader loader) {
+        var hybrid = new FakeHybrid();
+        CommandRegistry.hybridForTesting(hybrid);
+        var name = CommandRegistryHybridTest.freshName();
+        hybrid.plugins.add(name);
+        Runnable setup = () -> CommandRegistration.register(() -> List.of(name), dispatcher -> CommandRegistryHybridTest.build(dispatcher, name, 1));
+        AddonOwnership.runAs("addon_hybrid_refused", setup);
+        var server = hybrid.start(loader);
+
+        try (var log = LogCapture.atlantis()) {
+            Mods.modLoader().event(UEvent.SERVER_STARTED).emit(new ServerLifecycleEventPayload.Started(server));
+            Mods.modLoader().event(UEvent.SERVER_STARTED).emit(new ServerLifecycleEventPayload.Started(server));
+            for (var reload = 0; reload < 2; reload++) {
+                CommandRegistry.batch(() -> {
+                    CommandRegistryHybridTest.teardown("addon_hybrid_refused");
+                    AddonOwnership.runAs("addon_hybrid_refused", setup);
+                    return Mods.modLoader().event(UEvent.SERVER_STARTED).emit(new ServerLifecycleEventPayload.Started(server));
+                });
+            }
+
+            assertThat(CommandRegistryHybridTest.refusals(log, name)).isEqualTo(1);
+        }
+
+        CommandRegistryHybridTest.teardown("addon_hybrid_refused");
+        try (var log = LogCapture.atlantis()) {
+            AddonOwnership.runAs("addon_hybrid_refused", setup);
+
+            assertThat(CommandRegistryHybridTest.refusals(log, name)).isEqualTo(1);
+        }
+    }
+
+    /**
+     * Counts the warnings that a plugin command has the name.
+     *
+     * @param log the captured log
+     * @param name the name of the command
+     * @return the number of warnings
+     */
+    private static long refusals(LogCapture log, String name) {
+        return log.events(Level.WARN).stream()
+                .map(event -> event.getMessage().getFormattedMessage())
+                .filter(message -> message.contains("plugin command") && message.contains("/minecraft:" + name))
+                .count();
+    }
+
+    /**
      * Adds a command that returns the generation.
      *
      * @param dispatcher the dispatcher
@@ -192,6 +363,19 @@ class CommandRegistryHybridTest {
     private static void build(CommandDispatcher<CommandSourceStack> dispatcher, String name, int generation) {
         for (var free : CommandRegistration.free(dispatcher, List.of(name), "addon")) {
             dispatcher.register(LiteralArgumentBuilder.<CommandSourceStack>literal(free).executes(context -> generation));
+        }
+    }
+
+    /**
+     * Tears the addon down as a runtime change does: its live context is detached first, so that its next setup
+     * records into a new context.
+     *
+     * @param addon the ID of the addon
+     */
+    private static void teardown(String addon) {
+        var context = AddonContext.detach(addon);
+        if (context != null) {
+            context.teardown();
         }
     }
 

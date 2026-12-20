@@ -1,16 +1,22 @@
 package de.waterdu.atlantis.trident;
 
+import com.mojang.brigadier.CommandDispatcher;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
 import de.waterdu.atlantis.network.internal.AddonSchemas;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import de.waterdu.atlantis.test.TestModLoader;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.players.PlayerList;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mockito;
 
+import java.io.File;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -92,6 +98,23 @@ public class AddonReloaderTest {
             import de.waterdu.atlantis.network.AddonMessage;
 
             public record Ping(%s) implements AddonMessage {
+            }
+            """;
+
+    private static final String COMMANDS_MAIN = """
+            package c;
+
+            import de.waterdu.atlantis.trident.Addon;
+            import de.waterdu.atlantis.util.server.CommandRegistry;
+            import net.minecraft.commands.Commands;
+
+            @Addon
+            public class Main {
+                @Addon.Setup
+                static void setup() {
+                    CommandRegistry.register(dispatcher -> dispatcher.register(Commands.literal("reinit_one").executes(context -> 1)));
+                    CommandRegistry.register(dispatcher -> dispatcher.register(Commands.literal("reinit_two").executes(context -> 2)));
+                }
             }
             """;
 
@@ -227,6 +250,94 @@ public class AddonReloaderTest {
             assertThat(Trident.container("b")).isNotNull().satisfies(container -> assertThat(container.generation()).isEqualTo(2));
             assertThat(ListenerEvent.countAllOwnedBy("b")).isEqualTo(1);
         } finally {
+            System.clearProperty("atlantis.trident.hotswap.enabled");
+        }
+    }
+
+    /**
+     * Checks that a reinit of an addon with two commands sends the command tree to the players once: the apply step
+     * is one command batch.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void aReinitSendsTheCommandTreeOnce(TestModLoader loader) throws Exception {
+        TridentTest.jar(loader, "c.jar", """
+                {"id": "c", "version": "1.0.0", "reloadable": true}
+                """, TridentTest.compile(Map.of("c.Main", COMMANDS_MAIN)));
+        TridentTest.bootstrap(loader);
+        var dispatcher = new CommandDispatcher<CommandSourceStack>();
+        var server = Mockito.mock(MinecraftServer.class);
+        var commands = Mockito.mock(Commands.class);
+        var players = Mockito.mock(PlayerList.class);
+        var player = Mockito.mock(ServerPlayer.class);
+        Mockito.when(commands.getDispatcher()).thenReturn(dispatcher);
+        Mockito.when(players.getPlayers()).thenReturn(List.of(player));
+        Mockito.when(server.getCommands()).thenReturn(commands);
+        Mockito.when(server.getPlayerList()).thenReturn(players);
+        Mockito.when(server.isSameThread()).thenReturn(true);
+        Mockito.doAnswer(invocation -> {
+            invocation.<Runnable>getArgument(0).run();
+            return null;
+        }).when(server).tell(Mockito.any());
+        loader.server(server);
+
+        var result = AddonReloader.reinit("c", false).get(30, TimeUnit.SECONDS);
+
+        assertThat(result.success()).as(String.join("\n", result.messages())).isTrue();
+        assertThat(dispatcher.getRoot().getChild("reinit_one")).isNotNull();
+        assertThat(dispatcher.getRoot().getChild("reinit_two")).isNotNull();
+        Mockito.verify(commands, Mockito.times(1)).sendCommands(player);
+    }
+
+    /**
+     * Checks that a dev addon that was unloaded loads again by its ID, from its dev directories, and that a load by
+     * the ID of an addon that is not an unloaded dev addon is refused.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void loadsAnUnloadedDevAddonByItsId(TestModLoader loader) throws Exception {
+        var root = loader.configDir().resolve("dev-addon");
+        var classes = Files.createDirectories(root.resolve("classes"));
+        var resources = Files.createDirectories(root.resolve("resources"));
+        for (var entry : TridentTest.compile(Map.of("dev.Main", MAIN.formatted("dev"))).entrySet()) {
+            var file = classes.resolve(entry.getKey());
+            Files.createDirectories(file.getParent());
+            Files.write(file, entry.getValue());
+        }
+
+        Files.writeString(resources.resolve(AddonMetadata.FILE_NAME), """
+                {"id": "dev", "version": "1.0.0"}
+                """);
+        System.setProperty(Trident.DEV_PROPERTY, classes + File.pathSeparator + resources);
+        System.setProperty("atlantis.trident.hotswap.enabled", "true");
+        try {
+            TridentTest.bootstrap(loader);
+            CALLS.clear();
+
+            var loaded = AddonReloader.loadDev("dev").get(30, TimeUnit.SECONDS);
+            assertThat(loaded.success()).isFalse();
+            assertThat(loaded.messages().getLast()).contains("not an unloaded dev addon");
+
+            var unloaded = AddonReloader.unload("dev").get(30, TimeUnit.SECONDS);
+            assertThat(unloaded.success()).as(String.join("\n", unloaded.messages())).isTrue();
+            assertThat(AddonReloader.unloadedDevAddons()).containsExactly("dev");
+
+            var unknown = AddonReloader.loadDev("other").get(30, TimeUnit.SECONDS);
+            assertThat(unknown.success()).isFalse();
+            assertThat(unknown.messages().getLast()).contains("not an unloaded dev addon");
+
+            var again = AddonReloader.loadDev("dev").get(30, TimeUnit.SECONDS);
+            assertThat(again.success()).as(String.join("\n", again.messages())).isTrue();
+            assertThat(CALLS).containsExactly("dev.teardown", "dev.setup");
+            assertThat(Trident.container("dev")).isNotNull().satisfies(container -> {
+                assertThat(container.generation()).isEqualTo(2);
+                assertThat(container.paths()).containsExactly(classes, resources);
+            });
+            assertThat(AddonReloader.unloadedDevAddons()).isEmpty();
+        } finally {
+            System.clearProperty(Trident.DEV_PROPERTY);
             System.clearProperty("atlantis.trident.hotswap.enabled");
         }
     }
