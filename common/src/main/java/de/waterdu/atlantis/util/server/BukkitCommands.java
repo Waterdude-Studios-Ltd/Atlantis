@@ -2,12 +2,17 @@ package de.waterdu.atlantis.util.server;
 
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.tree.CommandNode;
+import de.waterdu.atlantis.AtlantisLogger;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.server.MinecraftServer;
 import org.bukkit.Bukkit;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandMap;
+import org.bukkit.help.GenericCommandHelpTopic;
+import org.bukkit.help.HelpMap;
+import org.bukkit.help.HelpTopic;
+import org.bukkit.help.IndexHelpTopic;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.reflect.Constructor;
@@ -21,6 +26,7 @@ import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Predicate;
 
 /**
@@ -31,9 +37,9 @@ import java.util.function.Predicate;
  * reached through reflection, because they are not on the compile class path. Only {@link CommandRegistry} calls this,
  * and only on Arclight, so this class never loads where Bukkit is missing.
  * <p>
- * Bukkit's help map is not changed: CraftBukkit makes its help topics once, when it enables the plugins. A topic keeps
- * the wrapper of the first build, so {@code /help <name>} still lists a command after an unload, and a command that an
- * addon adds later has no topic, until a restart.
+ * CraftBukkit makes its help topics once, when it enables the plugins, and a topic keeps the wrapper that it was made
+ * for. After each change, the topics of the removed wrappers go from the help map and from each index, and each new
+ * wrapper gets a topic, which the {@code Minecraft} index lists too.
  */
 final class BukkitCommands implements HybridCommands {
 
@@ -41,6 +47,12 @@ final class BukkitCommands implements HybridCommands {
     private static final String WRAPPER_CLASS = ".command.VanillaCommandWrapper";
     private static final String WRAPPER_NODE_FIELD = "vanillaCommand";
     private static final String FALLBACK_PREFIX = "minecraft";
+    private static final String MINECRAFT_INDEX = "Minecraft";
+    private static final String ALL_PLUGINS = "All";
+    private static final String BUKKIT_PLUGIN = "Bukkit";
+    private static final String TOPIC_COMMAND_FIELD = "command";
+    private static final String INDEX_TOPICS_FIELD = "allTopics";
+    private static final AtomicBoolean HELP_WARNED = new AtomicBoolean();
 
     /**
      * Checks if the Bukkit server exists yet.
@@ -66,8 +78,8 @@ final class BukkitCommands implements HybridCommands {
 
     /**
      * Removes each {@code VanillaCommandWrapper} whose node is stale from the command map, registers a new wrapper for
-     * each added node, and calls {@code CraftServer.syncCommands()}. Every CraftBukkit member is found before the map
-     * changes.
+     * each added node, calls {@code CraftServer.syncCommands()}, and brings the help topics up to date with
+     * {@link #refreshHelp}. Every CraftBukkit member is found before the map changes.
      *
      * @param server the server
      * @param stale finds the nodes whose wrappers to remove
@@ -94,11 +106,12 @@ final class BukkitCommands implements HybridCommands {
         var constructor = wrapperClass.getConstructor(Commands.class, CommandNode.class);
         var syncCommands = serverClass.getMethod("syncCommands");
 
-        BukkitCommands.removeStale(map, known, wrapperClass, nodeField, stale);
-        var refused = BukkitCommands.register(map, constructor, commands, added);
+        var removed = BukkitCommands.removeStale(map, known, wrapperClass, nodeField, stale);
+        var registered = BukkitCommands.register(map, constructor, commands, added);
         BukkitCommands.invoke(syncCommands, craftServer);
+        BukkitCommands.refreshHelp(craftServer.getHelpMap(), removed, registered.wrappers());
 
-        return refused;
+        return registered.refused();
     }
 
     /**
@@ -110,9 +123,10 @@ final class BukkitCommands implements HybridCommands {
      * @param wrapperClass the class {@code VanillaCommandWrapper}
      * @param nodeField the field of the wrapped node
      * @param stale finds the nodes whose wrappers to remove
+     * @return the removed wrappers
      * @throws IllegalAccessException if the node field cannot be read
      */
-    static void removeStale(CommandMap map, Map<String, Command> known, Class<?> wrapperClass, Field nodeField, Predicate<CommandNode<CommandSourceStack>> stale) throws IllegalAccessException {
+    static List<Command> removeStale(CommandMap map, Map<String, Command> known, Class<?> wrapperClass, Field nodeField, Predicate<CommandNode<CommandSourceStack>> stale) throws IllegalAccessException {
         var removed = Collections.newSetFromMap(new IdentityHashMap<Command, Boolean>());
         for (var iterator = known.values().iterator(); iterator.hasNext(); ) {
             var command = iterator.next();
@@ -125,6 +139,8 @@ final class BukkitCommands implements HybridCommands {
         for (var command : removed) {
             command.unregister(map);
         }
+
+        return List.copyOf(removed);
     }
 
     /**
@@ -136,22 +152,134 @@ final class BukkitCommands implements HybridCommands {
      * @param constructor the constructor of {@code VanillaCommandWrapper}
      * @param commands the commands of the source dispatcher
      * @param added the nodes to wrap
-     * @return the names that the map refused, because another command has them
+     * @return the new wrappers, and the names that the map refused because another command has them
      * @throws ReflectiveOperationException if a wrapper cannot be made
      */
-    static List<String> register(CommandMap map, Constructor<?> constructor, Commands commands, Collection<CommandNode<CommandSourceStack>> added) throws ReflectiveOperationException {
+    static Registered register(CommandMap map, Constructor<?> constructor, Commands commands, Collection<CommandNode<CommandSourceStack>> added) throws ReflectiveOperationException {
         var names = new HashSet<String>();
+        var wrappers = new ArrayList<Command>();
         var refused = new ArrayList<String>();
         for (var node : added) {
             if (!names.add(node.getName())) {
                 continue;
             }
 
-            if (!map.register(FALLBACK_PREFIX, (Command) BukkitCommands.construct(constructor, commands, node))) {
+            var wrapper = (Command) BukkitCommands.construct(constructor, commands, node);
+            wrappers.add(wrapper);
+            if (!map.register(FALLBACK_PREFIX, wrapper)) {
                 refused.add(node.getName());
             }
         }
-        return refused;
+        return new Registered(wrappers, refused);
+    }
+
+    /**
+     * Brings the help topics up to date after a change of the command map. The topic of each removed wrapper goes
+     * from the help map and from each index topic. Each new wrapper gets a topic, as CraftBukkit makes them, unless a
+     * topic has its name, and the {@code Minecraft} index lists it. As in CraftBukkit, no topic is added if
+     * {@code help.yml} ignores {@code All}, or {@code Bukkit}, which hides each {@code BukkitCommand}, such as
+     * {@code VanillaCommandWrapper}. A failure logs one warning and stops the update, so the changes before it stay:
+     * for example, the old topics can be gone while the new ones are not added yet. The commands work without the
+     * help map.
+     *
+     * @param help the help map
+     * @param removed the removed wrappers
+     * @param added the new wrappers
+     */
+    static void refreshHelp(HelpMap help, Collection<Command> removed, Collection<Command> added) {
+        try {
+            var commandField = GenericCommandHelpTopic.class.getDeclaredField(TOPIC_COMMAND_FIELD);
+            var topicsField = IndexHelpTopic.class.getDeclaredField(INDEX_TOPICS_FIELD);
+            commandField.setAccessible(true);
+            topicsField.setAccessible(true);
+
+            var gone = Collections.newSetFromMap(new IdentityHashMap<HelpTopic, Boolean>());
+            for (var iterator = help.getHelpTopics().iterator(); iterator.hasNext(); ) {
+                var topic = iterator.next();
+                if (topic instanceof GenericCommandHelpTopic && BukkitCommands.containsSame(removed, commandField.get(topic))) {
+                    iterator.remove();
+                    gone.add(topic);
+                }
+            }
+
+            if (!gone.isEmpty()) {
+                for (var topic : List.copyOf(help.getHelpTopics())) {
+                    if (topic instanceof IndexHelpTopic) {
+                        BukkitCommands.removeFromIndex(BukkitCommands.topicsOf(topicsField, topic), gone);
+                    }
+                }
+            }
+
+            var ignored = help.getIgnoredPlugins();
+            if (ignored.contains(ALL_PLUGINS) || ignored.contains(BUKKIT_PLUGIN)) {
+                return;
+            }
+
+            var index = help.getHelpTopic(MINECRAFT_INDEX);
+            for (var command : added) {
+                var topic = new GenericCommandHelpTopic(command);
+                help.addTopic(topic);
+                if (index instanceof IndexHelpTopic && help.getHelpTopic(topic.getName()) == topic) {
+                    BukkitCommands.topicsOf(topicsField, index).add(topic);
+                }
+            }
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            if (HELP_WARNED.compareAndSet(false, true)) {
+                AtlantisLogger.warn("Atlantis cannot update the help topics of this hybrid server, so /help can show addon commands as they were before a change until a restart.", e);
+            }
+        }
+    }
+
+    /**
+     * Holds the result of {@link #register}.
+     *
+     * @param wrappers the new wrappers, one for each name
+     * @param refused the names that the command map refused, because another command has them
+     */
+    record Registered(List<Command> wrappers, List<String> refused) {}
+
+    /**
+     * Checks if a collection holds an object, by identity.
+     *
+     * @param commands the collection
+     * @param command the object
+     * @return {@code true} if the collection holds the same object
+     */
+    private static boolean containsSame(Collection<Command> commands, @Nullable Object command) {
+        for (var candidate : commands) {
+            if (candidate == command) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Removes topics from the topics of an index. An index whose topics are a view that cannot change, such as the
+     * {@code Aliases} index, stays as it is.
+     *
+     * @param topics the topics of the index
+     * @param gone the topics to remove
+     */
+    private static void removeFromIndex(Collection<HelpTopic> topics, Collection<HelpTopic> gone) {
+        try {
+            topics.removeIf(gone::contains);
+        } catch (UnsupportedOperationException e) {
+            AtlantisLogger.debug("Cannot remove help topics from an index: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * Reads the topics of an index topic.
+     *
+     * @param field the field {@code IndexHelpTopic.allTopics}
+     * @param index the index topic
+     * @return the topics of the index, which the caller can change
+     * @throws IllegalAccessException if the field cannot be read
+     */
+    @SuppressWarnings("unchecked")
+    private static Collection<HelpTopic> topicsOf(Field field, HelpTopic index) throws IllegalAccessException {
+        return (Collection<HelpTopic>) field.get(index);
     }
 
     /**

@@ -153,7 +153,7 @@ Long steps run off the server thread and send progress messages.
 | `hotswap <id>` | Redefines the changed classes of the addon. |
 | `reinit <id> [--force]` | Tears the addon down and initializes it again. |
 | `reload <id> [--force]` | Teardown, redefinition from the new addon file or dev directories, then init. |
-| `load <file>` | Loads a new addon file (`*.addon` or `*.jar`) from the Trident directory, or else from `mods/`. |
+| `load <addon>` | `<addon>` is the name of an addon file (`*.addon` or `*.jar`) or the ID of an unloaded dev addon. Loads a new addon file from the Trident directory, or else from `mods/`. Loads a dev addon (`atlantis.trident.dev`) that was unloaded again from its dev directories. |
 | `unload <id>` | Tears the addon down and removes it. Refused if a loaded addon depends on it. Its classes stay defined, and on a stock JVM its mixins stay applied to loaded targets. A later `load` of the same addon is its next generation: Trident redefines its loaded classes and keeps the mixin configs that are still registered, so the same limits as a reload apply. |
 | `result <number>` | Shows if a change is still running, finished or failed, with its messages. |
 | `gc` | Runs the leak check now. |

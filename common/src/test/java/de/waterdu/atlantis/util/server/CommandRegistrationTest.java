@@ -3,6 +3,7 @@ package de.waterdu.atlantis.util.server;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import de.waterdu.atlantis.level.runtime.RuntimeLevels;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.meta.ConfigEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.server.ServerLifecycleEventPayload;
@@ -24,14 +25,21 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -296,6 +304,299 @@ class CommandRegistrationTest {
     }
 
     /**
+     * Checks that a teardown does not change a dispatcher that a {@code /reload} builds off the server thread, and that
+     * the first tick after that dispatcher is live removes the nodes of the torn down command from it.
+     *
+     * @param loader the test mod loader that gets the mock server
+     * @throws InterruptedException if the wait for the worker thread is interrupted
+     */
+    @Test
+    void aTeardownKeepsAPendingDispatcherAndTheTickAfterTheSwapRemovesTheNodes(TestModLoader loader) throws InterruptedException {
+        var serverThread = Thread.currentThread();
+        var live = new AtomicReference<>(new CommandDispatcher<CommandSourceStack>());
+        var server = CommandRegistrationTest.server(live::get, () -> Thread.currentThread() == serverThread);
+        loader.server(server);
+        var command = new AddonStyleCommand(CommandRegistrationTest.freshName());
+        AddonOwnership.runAs("addon_pending_teardown", () -> CommandRegistry.register(command::register));
+        var first = live.get();
+        var pending = new CommandDispatcher<CommandSourceStack>();
+        var worker = new Thread(() -> CommandRegistry.registerAll(pending));
+        worker.start();
+        worker.join();
+        var pendingNode = pending.getRoot().getChild(command.name);
+
+        AddonContext.of("addon_pending_teardown").teardown();
+
+        assertThat(first.getRoot().getChild(command.name)).isNull();
+        assertThat(pending.getRoot().getChild(command.name)).isNotNull().isSameAs(pendingNode);
+
+        live.set(pending);
+        CommandRegistry.tick(server);
+
+        assertThat(pending.getRoot().getChild(command.name)).isNull();
+    }
+
+    /**
+     * Checks that a registrant that an addon registers while a dispatcher is pending, as the setup of a reinit during
+     * a {@code /reload} does, runs on that dispatcher when the server tick finds it live, and that the node of the
+     * registrant that the teardown retired is gone from it.
+     *
+     * @param loader the test mod loader that gets the mock server
+     * @throws InterruptedException if the wait for the worker thread is interrupted
+     * @throws CommandSyntaxException if the command cannot run
+     */
+    @Test
+    void aRegistrantThatAnAddonRegistersWhileADispatcherIsPendingRunsOnItWhenItIsLive(TestModLoader loader) throws InterruptedException, CommandSyntaxException {
+        var serverThread = Thread.currentThread();
+        var live = new AtomicReference<>(new CommandDispatcher<CommandSourceStack>());
+        var server = CommandRegistrationTest.server(live::get, () -> Thread.currentThread() == serverThread);
+        loader.server(server);
+        var command = new AddonStyleCommand(CommandRegistrationTest.freshName());
+        AddonOwnership.runAs("addon_pending_reinit", () -> CommandRegistry.register(command::register));
+        var pending = new CommandDispatcher<CommandSourceStack>();
+        var worker = new Thread(() -> CommandRegistry.registerAll(pending));
+        worker.start();
+        worker.join();
+        var old = pending.getRoot().getChild(command.name);
+
+        CommandRegistrationTest.teardown("addon_pending_reinit");
+        command.generation.set(2);
+        AddonOwnership.runAs("addon_pending_reinit", () -> CommandRegistry.register(command::register));
+
+        assertThat(pending.getRoot().getChild(command.name)).isSameAs(old);
+
+        live.set(pending);
+        try {
+            loader.onServerTickPre(server);
+        } finally {
+            RuntimeLevels.onServerTickPost(server);
+        }
+
+        assertThat(pending.getRoot().getChild(command.name)).isNotNull().isNotSameAs(old);
+        assertThat(pending.execute(command.name, null)).isEqualTo(2);
+    }
+
+    /**
+     * Checks that a teardown while the worker thread runs the torn down registrant on a pending dispatcher keeps that
+     * dispatcher unchanged, and that the node that the registrant adds after the teardown is removed when the
+     * dispatcher is live.
+     *
+     * @param loader the test mod loader that gets the mock server
+     * @throws InterruptedException if a wait for the worker thread is interrupted
+     */
+    @Test
+    void aTeardownWhileTheWorkerRunsTheRegistrantRemovesItsNodeWhenTheDispatcherIsLive(TestModLoader loader) throws InterruptedException {
+        var serverThread = Thread.currentThread();
+        var live = new AtomicReference<>(new CommandDispatcher<CommandSourceStack>());
+        var server = CommandRegistrationTest.server(live::get, () -> Thread.currentThread() == serverThread);
+        loader.server(server);
+        var command = new AddonStyleCommand(CommandRegistrationTest.freshName());
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        AddonOwnership.runAs("addon_pending_race", () -> CommandRegistry.register(dispatcher -> {
+            if (Thread.currentThread() != serverThread) {
+                entered.countDown();
+                try {
+                    release.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+
+            command.register(dispatcher);
+        }));
+        var pending = new CommandDispatcher<CommandSourceStack>();
+        var worker = new Thread(() -> CommandRegistry.registerAll(pending));
+        worker.start();
+        assertThat(entered.await(30, TimeUnit.SECONDS)).isTrue();
+
+        CommandRegistrationTest.teardown("addon_pending_race");
+        release.countDown();
+        worker.join();
+
+        assertThat(live.get().getRoot().getChild(command.name)).isNull();
+        assertThat(pending.getRoot().getChild(command.name)).isNotNull();
+
+        live.set(pending);
+        CommandRegistry.tick(server);
+
+        assertThat(pending.getRoot().getChild(command.name)).isNull();
+    }
+
+    /**
+     * Checks that a registrant that throws when the tick runs it on a dispatcher that is now live is logged once and
+     * stops neither the tick nor the other registrants: the node of a good registrant is in that dispatcher.
+     *
+     * @param loader the test mod loader that gets the mock server
+     * @throws InterruptedException if the wait for the worker thread is interrupted
+     */
+    @Test
+    void aRegistrantThatThrowsWhenTheTickRunsItDoesNotStopTheOthers(TestModLoader loader) throws InterruptedException {
+        var serverThread = Thread.currentThread();
+        var live = new AtomicReference<>(new CommandDispatcher<CommandSourceStack>());
+        var server = CommandRegistrationTest.server(live::get, () -> Thread.currentThread() == serverThread);
+        loader.server(server);
+        var pending = new CommandDispatcher<CommandSourceStack>();
+        var worker = new Thread(() -> CommandRegistry.registerAll(pending));
+        worker.start();
+        worker.join();
+        var good = new AddonStyleCommand(CommandRegistrationTest.freshName());
+        AddonOwnership.runAs("addon_pending_throws", () -> CommandRegistry.register(dispatcher -> {
+            if (dispatcher == pending) {
+                throw new IllegalStateException("A test failure.");
+            }
+        }));
+        AddonOwnership.runAs("addon_pending_good", () -> CommandRegistry.register(good::register));
+
+        live.set(pending);
+        try (var log = LogCapture.atlantis()) {
+            CommandRegistry.tick(server);
+
+            assertThat(log.events(Level.ERROR)).singleElement().satisfies(event -> assertThat(event.getMessage().getFormattedMessage()).contains("addon_pending_throws"));
+        }
+
+        assertThat(pending.getRoot().getChild(good.name)).isNotNull();
+    }
+
+    /**
+     * Checks that a registrant that an addon registers after a pending dispatcher went live, but before the next
+     * tick, runs on that dispatcher once.
+     *
+     * @param loader the test mod loader that gets the mock server
+     * @throws InterruptedException if the wait for the worker thread is interrupted
+     */
+    @Test
+    void aRegistrationAfterTheSwapRunsOnTheDispatcherOnce(TestModLoader loader) throws InterruptedException {
+        var serverThread = Thread.currentThread();
+        var live = new AtomicReference<>(new CommandDispatcher<CommandSourceStack>());
+        var server = CommandRegistrationTest.server(live::get, () -> Thread.currentThread() == serverThread);
+        loader.server(server);
+        var pending = new CommandDispatcher<CommandSourceStack>();
+        var worker = new Thread(() -> CommandRegistry.registerAll(pending));
+        worker.start();
+        worker.join();
+        live.set(pending);
+        var command = new AddonStyleCommand(CommandRegistrationTest.freshName());
+        var runs = new AtomicInteger();
+
+        AddonOwnership.runAs("addon_after_swap", () -> CommandRegistry.register(dispatcher -> {
+            if (dispatcher == pending) {
+                runs.incrementAndGet();
+            }
+
+            command.register(dispatcher);
+        }));
+
+        assertThat(runs.get()).isEqualTo(1);
+        assertThat(pending.getRoot().getChild(command.name)).isNotNull();
+    }
+
+    /**
+     * Checks that a registrant that adds a node and then throws still records the node, so that the teardown of its
+     * addon removes the node from the dispatcher.
+     *
+     * @param loader the test mod loader that gets the mock server
+     */
+    @Test
+    void aNodeThatARegistrantAddsBeforeItThrowsGoesAtTheTeardown(TestModLoader loader) {
+        var dispatcher = new CommandDispatcher<CommandSourceStack>();
+        loader.server(CommandRegistrationTest.server(dispatcher));
+        var name = CommandRegistrationTest.freshName();
+
+        assertThatThrownBy(() -> AddonOwnership.runAs("addon_partial", () -> CommandRegistry.register(target -> {
+            target.register(LiteralArgumentBuilder.<CommandSourceStack>literal(name).executes(context -> 1));
+            throw new IllegalStateException("A test failure.");
+        }))).isInstanceOf(IllegalStateException.class);
+        assertThat(dispatcher.getRoot().getChild(name)).isNotNull();
+
+        CommandRegistrationTest.teardown("addon_partial");
+
+        assertThat(dispatcher.getRoot().getChild(name)).isNull();
+    }
+
+    /**
+     * Checks that a refresh replaces a node that the command added below a command of another mod, when the live
+     * dispatcher shares that command's node object with the dispatcher of the first build, as a hybrid server that
+     * Atlantis does not support copies it. The new build must not merge into the old node.
+     *
+     * @param loader the test mod loader that gets the mock server
+     * @throws CommandSyntaxException if the command cannot run
+     */
+    @Test
+    void aRefreshReplacesANodeBelowASharedCommand(TestModLoader loader) throws CommandSyntaxException {
+        var parent = CommandRegistrationTest.freshName();
+        var generation = new AtomicInteger(1);
+        var first = new CommandDispatcher<CommandSourceStack>();
+        first.register(LiteralArgumentBuilder.<CommandSourceStack>literal(parent).executes(context -> 0));
+        AddonOwnership.runAs("addon_shared", () -> CommandRegistration.register(() -> List.of(parent), dispatcher -> {
+            var value = generation.get();
+            dispatcher.register(LiteralArgumentBuilder.<CommandSourceStack>literal(parent)
+                    .then(LiteralArgumentBuilder.<CommandSourceStack>literal("sub").executes(context -> value)
+                            .then(LiteralArgumentBuilder.<CommandSourceStack>literal("gen" + value).executes(context -> value))));
+        }));
+        CommandRegistry.registerAll(first);
+        var old = first.getRoot().getChild(parent).getChild("sub");
+        var live = CommandRegistrationTest.copyOf(first);
+        var server = CommandRegistrationTest.server(live);
+        loader.server(server);
+
+        generation.set(2);
+        Mods.modLoader().event(UEvent.SERVER_STARTED).emit(new ServerLifecycleEventPayload.Started(server));
+
+        var current = live.getRoot().getChild(parent).getChild("sub");
+        assertThat(current).isNotNull().isNotSameAs(old);
+        assertThat(current.getChild("gen1")).isNull();
+        assertThat(current.getChild("gen2")).isNotNull();
+        assertThat(live.execute(parent + " sub", null)).isEqualTo(2);
+    }
+
+    /**
+     * Checks that the changes of several registrants in one batch send the command tree to the players once, at the
+     * end of the batch.
+     *
+     * @param loader the test mod loader that gets the mock server
+     */
+    @Test
+    void oneBatchSendsTheCommandTreeOnce(TestModLoader loader) {
+        var dispatcher = new CommandDispatcher<CommandSourceStack>();
+        var server = CommandRegistrationTest.server(dispatcher);
+        loader.server(server);
+        var first = new AddonStyleCommand(CommandRegistrationTest.freshName());
+        var second = new AddonStyleCommand(CommandRegistrationTest.freshName());
+        Runnable setup = () -> {
+            CommandRegistration.register(() -> List.of(first.name), first::register);
+            CommandRegistration.register(() -> List.of(second.name), second::register);
+        };
+        AddonOwnership.runAs("addon_batch_plain", setup);
+        var players = server.getPlayerList();
+        clearInvocations(players);
+
+        CommandRegistry.batch(() -> {
+            CommandRegistrationTest.teardown("addon_batch_plain");
+            AddonOwnership.runAs("addon_batch_plain", setup);
+            CommandRegistry.resendCommands();
+            return Mods.modLoader().event(UEvent.SERVER_STARTED).emit(new ServerLifecycleEventPayload.Started(server));
+        });
+
+        verify(players, times(1)).getPlayers();
+        assertThat(dispatcher.getRoot().getChild(first.name)).isNotNull();
+        assertThat(dispatcher.getRoot().getChild(second.name)).isNotNull();
+    }
+
+    /**
+     * Tears the addon down as a runtime change does: its live context is detached first, so that its next setup
+     * records into a new context.
+     *
+     * @param addon the ID of the addon
+     */
+    private static void teardown(String addon) {
+        var context = AddonContext.detach(addon);
+        if (context != null) {
+            context.teardown();
+        }
+    }
+
+    /**
      * Creates a random command name, so that each test gets its own commands.
      *
      * @return a new command name
@@ -337,6 +638,18 @@ class CommandRegistrationTest {
      * @return the mock server
      */
     static MinecraftServer server(Supplier<CommandDispatcher<CommandSourceStack>> dispatcher) {
+        return CommandRegistrationTest.server(dispatcher, () -> true);
+    }
+
+    /**
+     * Creates a mock server whose commands use the current dispatcher of the supplier, with no players, that runs
+     * tasks at once.
+     *
+     * @param dispatcher gives the live dispatcher of the server
+     * @param serverThread tells if the calling thread is the server thread
+     * @return the mock server
+     */
+    static MinecraftServer server(Supplier<CommandDispatcher<CommandSourceStack>> dispatcher, BooleanSupplier serverThread) {
         var server = mock(MinecraftServer.class);
         var commands = mock(Commands.class);
         var players = mock(PlayerList.class);
@@ -344,7 +657,7 @@ class CommandRegistrationTest {
         when(players.getPlayers()).thenReturn(List.of());
         when(server.getCommands()).thenReturn(commands);
         when(server.getPlayerList()).thenReturn(players);
-        when(server.isSameThread()).thenReturn(true);
+        when(server.isSameThread()).thenAnswer(invocation -> serverThread.getAsBoolean());
         doAnswer(invocation -> {
             invocation.<Runnable>getArgument(0).run();
             return null;

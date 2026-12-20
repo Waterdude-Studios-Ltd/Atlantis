@@ -292,55 +292,108 @@ public final class AddonReloader {
                 throw new Refused(jar.getFileName() + " is not a valid addon, see the log");
             }
 
-            var problems = Trident.validateAddition(scanned.metadata());
-            if (!problems.isEmpty()) {
-                throw new Refused("Cannot load addon " + scanned.id() + ": " + String.join("; ", problems));
+            return AddonReloader.prepareLoad(scanned);
+        });
+    }
+
+    /**
+     * Loads a dev addon again after an unload, from its dev directories, with the same checks as a load of a jar.
+     *
+     * @param id the ID of the dev addon
+     * @return the result
+     */
+    public static CompletableFuture<Result> loadDev(String id) {
+        return AddonReloader.enqueue(id, () -> {
+            AddonReloader.requireHotswapEnabled();
+            var unloaded = UNLOADED.get(id);
+            if (unloaded == null || !unloaded.container().source().isLive()) {
+                throw new Refused("Addon " + id + " is not an unloaded dev addon");
             }
 
-            var unloaded = UNLOADED.get(scanned.id());
-            var container = unloaded == null ? scanned : AddonReloader.rebase(scanned, unloaded.container());
-            if (unloaded != null) {
-                AddonReloader.requireSameTexts("load", unloaded.container(), container);
-                AddonReloader.requireSameSchema("load", unloaded.container(), container);
+            var scanned = Trident.scanAddon(unloaded.container().paths());
+            if (scanned == null) {
+                throw new Refused("Dev addon " + id + " is not a valid addon, see the log");
             }
 
-            var change = unloaded == null ? null : AddonReloader.prepare(unloaded.container(), container, unloaded.configs());
-            return () -> {
-                var log = new Log();
-                var transaction = new Transaction(container.id());
-                Trident.addToClassPath(container);
-                Trident.add(container);
+            if (!scanned.id().equals(id)) {
+                throw new Refused("The dev directories of addon " + id + " now declare the ID " + scanned.id());
+            }
 
-                try {
-                    if (unloaded == null) {
-                        AddonReloader.addMixinConfigs(container, log, transaction);
-                    } else {
-                        AddonReloader.applyCode(unloaded.container(), container, change, log, transaction);
-                    }
-                } catch (RuntimeException e) {
-                    transaction.rollback(log);
-                    Trident.remove(container.id());
-                    var host = Trident.host();
-                    if (host != null) {
-                        host.removeClassSource(container.id());
-                    }
+            return AddonReloader.prepareLoad(scanned);
+        });
+    }
 
-                    if (unloaded == null) {
-                        CONFIG_NAMES.remove(container.id());
-                    }
+    /**
+     * @return the IDs of the dev addons that were unloaded and can load again with {@link #loadDev(String)}, sorted
+     */
+    public static List<String> unloadedDevAddons() {
+        var ids = new ArrayList<String>();
+        UNLOADED.forEach((id, unloaded) -> {
+            if (unloaded.container().source().isLive()) {
+                ids.add(id);
+            }
+        });
+        ids.sort(String::compareTo);
+        return ids;
+    }
 
-                    throw e;
+    /**
+     * Checks a scanned addon for a load and gives the step that adds and sets it up. If the addon was unloaded, the
+     * load is its next generation.
+     *
+     * @param scanned the scanned addon
+     * @return the step that loads the addon
+     * @throws Refused if the addon cannot load
+     */
+    private static Supplier<Result> prepareLoad(AddonContainer scanned) {
+        var problems = Trident.validateAddition(scanned.metadata());
+        if (!problems.isEmpty()) {
+            throw new Refused("Cannot load addon " + scanned.id() + ": " + String.join("; ", problems));
+        }
+
+        var unloaded = UNLOADED.get(scanned.id());
+        var container = unloaded == null ? scanned : AddonReloader.rebase(scanned, unloaded.container());
+        if (unloaded != null) {
+            AddonReloader.requireSameTexts("load", unloaded.container(), container);
+            AddonReloader.requireSameSchema("load", unloaded.container(), container);
+        }
+
+        var change = unloaded == null ? null : AddonReloader.prepare(unloaded.container(), container, unloaded.configs());
+        return () -> {
+            var log = new Log();
+            var transaction = new Transaction(container.id());
+            Trident.addToClassPath(container);
+            Trident.add(container);
+
+            try {
+                if (unloaded == null) {
+                    AddonReloader.addMixinConfigs(container, log, transaction);
+                } else {
+                    AddonReloader.applyCode(unloaded.container(), container, change, log, transaction);
+                }
+            } catch (RuntimeException e) {
+                transaction.rollback(log);
+                Trident.remove(container.id());
+                var host = Trident.host();
+                if (host != null) {
+                    host.removeClassSource(container.id());
                 }
 
-                UNLOADED.remove(container.id());
-                var failed = !AddonReloader.init(container, null, log);
-                CommandRegistry.resendCommands();
-                LAST_RESULTS.put(container.id(), failed ? Result.failure("Failed to set up") : Result.success("Loaded"));
-                return failed
-                        ? log.failure("Loaded addon " + container.id() + ", but it failed to set up")
-                        : log.success("Loaded addon " + container.id() + " " + container.metadata().version());
-            };
-        });
+                if (unloaded == null) {
+                    CONFIG_NAMES.remove(container.id());
+                }
+
+                throw e;
+            }
+
+            UNLOADED.remove(container.id());
+            var failed = !AddonReloader.init(container, null, log);
+            CommandRegistry.resendCommands();
+            LAST_RESULTS.put(container.id(), failed ? Result.failure("Failed to set up") : Result.success("Loaded"));
+            return failed
+                    ? log.failure("Loaded addon " + container.id() + ", but it failed to set up")
+                    : log.success("Loaded addon " + container.id() + " " + container.metadata().version());
+        };
     }
 
     /**
@@ -419,9 +472,10 @@ public final class AddonReloader {
 
     /**
      * Runs the step on the server thread between ticks, or at once if no server runs. If the server stops before the
-     * step runs, {@link #onServerStopped()} fails it. After the step, also when it fails, the schema hashes of the
-     * messages of the addons are brought up to date with {@link AddonSchemas#refresh()}, on the thread that changed the
-     * addons.
+     * step runs, {@link #onServerStopped()} fails it. The step is a {@link CommandRegistry#batch}, so the players get
+     * its command changes once, before the change completes. After the step, also when it fails, the schema hashes of
+     * the messages of the addons are brought up to date with {@link AddonSchemas#refresh()}, on the thread that
+     * changed the addons.
      *
      * @param step the step
      * @return the result of the step
@@ -429,7 +483,7 @@ public final class AddonReloader {
     private static CompletableFuture<Result> onServerThread(Supplier<Result> step) {
         Supplier<Result> refreshing = () -> {
             try {
-                return step.get();
+                return CommandRegistry.batch(step);
             } finally {
                 AddonSchemas.refresh();
             }

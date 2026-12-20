@@ -48,6 +48,7 @@ import de.waterdu.atlantis.util.config.Key;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.TimeUtils;
 import de.waterdu.atlantis.util.network.NetworkUtils;
+import de.waterdu.atlantis.util.server.CommandRegistry;
 import de.waterdu.atlantis.util.server.ServerUtils;
 import de.waterdu.atlantis.util.text.adventure.Audiences;
 import net.minecraft.core.BlockPos;
@@ -145,8 +146,8 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
 
     /**
      * Creates the persistent runtime levels again with {@link RuntimeLevels}, sets up the chunk loader, starts packet
-     * logging, queues the version check of {@link AtlantisCommand}, fires
-     * {@link UEvent#SERVER_STARTED}, then starts the runtime addon changes of {@link AddonReloader}.
+     * logging, queues the version check of {@link AtlantisCommand}, fires {@link UEvent#SERVER_STARTED} with
+     * {@link #fireServerStarted()}, then starts the runtime addon changes of {@link AddonReloader}.
      */
     default void onServerStarted() {
         var server = this.server();
@@ -157,18 +158,27 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         AtlantisChunkLoader.setup(Runnable::run);
         Atlantis.listeners().startLoggingPackets();
         AtlantisCommand.scheduleVersionCheck();
-        this.event(UEvent.SERVER_STARTED).emit(new ServerLifecycleEventPayload.Started(this.server()));
+        this.fireServerStarted();
         AddonReloader.onServerStarted();
     }
 
     /**
-     * Marks the start of the tick for {@link RuntimeLevels}, then fires {@link UEvent#SERVER_TICK_PRE} at the start of
-     * a server tick.
+     * Fires {@link UEvent#SERVER_STARTED} in one {@link CommandRegistry#batch}, so that the players get the commands
+     * that its listeners build again once.
+     */
+    default void fireServerStarted() {
+        CommandRegistry.batch(() -> this.event(UEvent.SERVER_STARTED).emit(new ServerLifecycleEventPayload.Started(this.server())));
+    }
+
+    /**
+     * Marks the start of the tick for {@link RuntimeLevels}, lets {@link CommandRegistry#tick} clean a command
+     * dispatcher that a reload made live, then fires {@link UEvent#SERVER_TICK_PRE} at the start of a server tick.
      *
      * @param server the server that ticks
      */
     default void onServerTickPre(MinecraftServer server) {
         RuntimeLevels.onServerTickPre(server);
+        CommandRegistry.tick(server);
         this.event(UEvent.SERVER_TICK_PRE).emit(new ServerTickEventPayload.Pre(server));
     }
 
