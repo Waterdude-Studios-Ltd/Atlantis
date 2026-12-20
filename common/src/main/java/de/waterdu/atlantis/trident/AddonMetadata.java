@@ -1,11 +1,16 @@
 package de.waterdu.atlantis.trident;
 
 import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonDeserializationContext;
+import com.google.gson.JsonDeserializer;
+import com.google.gson.JsonElement;
 import com.google.gson.annotations.SerializedName;
 import de.waterdu.atlantis.util.java.version.Version;
 import de.waterdu.atlantis.util.java.version.VersionRange;
 import org.jspecify.annotations.Nullable;
 
+import java.lang.reflect.Type;
 import java.net.URI;
 import java.util.List;
 import java.util.Map;
@@ -29,6 +34,9 @@ import java.util.regex.Pattern;
  * @param reloadStrategy how Trident replaces the classes of the addon on a reload
  * @param reloadReplaysLogins {@code true} if a reinitialize or reload replays the login event for each online
  *     player to the addon. This is {@code true} if it is not set.
+ * @param client tells if the addon has a client part, {@link ClientPart#NONE} if it is not set
+ * @param clientVersions the versions of the addon that a client may have, from {@code client_versions}. This is
+ *     exactly the version of the addon if it is not set.
  */
 public record AddonMetadata(
         String id,
@@ -43,12 +51,17 @@ public record AddonMetadata(
         List<String> mixins,
         boolean reloadable,
         ReloadStrategy reloadStrategy,
-        Boolean reloadReplaysLogins
+        Boolean reloadReplaysLogins,
+        ClientPart client,
+        @SerializedName("client_versions") VersionRange clientVersions
 ) {
 
     public static final String FILE_NAME = "addon.json";
 
-    private static final Gson GSON = new Gson();
+    private static final Gson GSON = new GsonBuilder()
+            .registerTypeAdapter(ClientPart.class, (JsonDeserializer<ClientPart>) AddonMetadata::readClient)
+            .registerTypeAdapter(VersionRange.class, (JsonDeserializer<VersionRange>) AddonMetadata::readClientVersions)
+            .create();
     private static final Pattern ID = Pattern.compile("[a-z0-9_][a-z0-9_.-]*");
 
     /**
@@ -80,6 +93,9 @@ public record AddonMetadata(
      * @param reloadStrategy how Trident replaces the classes on a reload, or {@code null} for
      *     {@link ReloadStrategy#REDEFINE}
      * @param reloadReplaysLogins {@code true} if a reload replays the login event, or {@code null} for {@code true}
+     * @param client tells if the addon has a client part, or {@code null} for {@link ClientPart#NONE}
+     * @param clientVersions the versions of the addon that a client may have, or {@code null} for exactly the version
+     *     of the addon
      * @throws IllegalArgumentException if the ID, the version, the update URL or a version range is not valid
      */
     public AddonMetadata {
@@ -102,6 +118,8 @@ public record AddonMetadata(
         mixins = mixins == null ? List.of() : List.copyOf(mixins);
         reloadStrategy = reloadStrategy == null ? ReloadStrategy.REDEFINE : reloadStrategy;
         reloadReplaysLogins = reloadReplaysLogins == null || reloadReplaysLogins;
+        client = client == null ? ClientPart.NONE : client;
+        clientVersions = clientVersions == null ? VersionRange.parse(version) : clientVersions;
 
         VersionRange.parse(atlantis);
         depends.values().forEach(VersionRange::parse);
@@ -119,7 +137,7 @@ public record AddonMetadata(
         try {
             metadata = GSON.fromJson(json, AddonMetadata.class);
         } catch (RuntimeException e) {
-            if (e.getCause() instanceof IllegalArgumentException cause) {
+            if (!(e instanceof IllegalArgumentException) && e.getCause() instanceof IllegalArgumentException cause) {
                 throw cause;
             }
 
@@ -138,6 +156,55 @@ public record AddonMetadata(
      */
     public VersionRange atlantisRange() {
         return VersionRange.parse(this.atlantis);
+    }
+
+    /**
+     * Reads the {@code client} value of {@code addon.json}.
+     *
+     * @param json the value
+     * @param type the type to read, {@link ClientPart}
+     * @param context the context of the read
+     * @return the client part
+     * @throws IllegalArgumentException if the value is not {@code none}, {@code optional} or {@code required}
+     */
+    private static ClientPart readClient(JsonElement json, Type type, JsonDeserializationContext context) {
+        if (!AddonMetadata.isString(json)) {
+            throw new IllegalArgumentException("Invalid client " + json + ", it must be one of none, optional, required.");
+        }
+        return ClientPart.parse(json.getAsString());
+    }
+
+    /**
+     * Reads the {@code client_versions} value of {@code addon.json}. It is the only {@link VersionRange} in the
+     * metadata.
+     *
+     * @param json the value
+     * @param type the type to read, {@link VersionRange}
+     * @param context the context of the read
+     * @return the range
+     * @throws IllegalArgumentException if the value is not a valid version range
+     */
+    private static VersionRange readClientVersions(JsonElement json, Type type, JsonDeserializationContext context) {
+        if (!AddonMetadata.isString(json)) {
+            throw new IllegalArgumentException("Invalid client_versions " + json + ", it must be a version range string such as \">=1.2.0 <2.0.0\".");
+        }
+
+        var text = json.getAsString();
+        try {
+            return VersionRange.parse(text);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("Invalid client_versions '" + text + "', it must be a version range such as \">=1.2.0 <2.0.0\".", e);
+        }
+    }
+
+    /**
+     * Checks if a JSON value is a string.
+     *
+     * @param json the value
+     * @return {@code true} if the value is a string
+     */
+    private static boolean isString(JsonElement json) {
+        return json.isJsonPrimitive() && json.getAsJsonPrimitive().isString();
     }
 
     /**

@@ -84,6 +84,15 @@
       "description": "Replays the login event for each online player to this addon after a reinit or reload.",
       "type": "boolean",
       "default": true
+    },
+    "client": {
+      "description": "Whether this addon has a client part. none: no client part. optional: a client part that a client can do without. required: a client must have this addon, in a version that client_versions allows.",
+      "enum": ["none", "optional", "required"],
+      "default": "none"
+    },
+    "client_versions": {
+      "$ref": "#/$defs/range",
+      "description": "Versions of this addon that a client may have. Defaults to exactly the version of this addon."
     }
   },
   "$defs": {

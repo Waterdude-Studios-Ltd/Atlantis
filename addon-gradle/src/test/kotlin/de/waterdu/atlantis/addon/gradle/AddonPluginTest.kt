@@ -1,12 +1,19 @@
 package de.waterdu.atlantis.addon.gradle
 
+import org.gradle.api.GradleException
 import org.gradle.api.Project
+import org.gradle.api.logging.Logging
 import org.gradle.testfixtures.ProjectBuilder
+import org.junit.jupiter.api.Assertions.assertDoesNotThrow
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
 
 /**
- * Tests the dependencies that [AddonPlugin] gives an addon.
+ * Tests the dependencies that [AddonPlugin] gives an addon, and its checks of `addon.json`.
  */
 class AddonPluginTest {
 
@@ -29,6 +36,62 @@ class AddonPluginTest {
     }
 
     /**
+     * Checks that a `client` value that is not `none`, `optional` or `required` fails the build with a message that
+     * names the value and the allowed values.
+     *
+     * @param dir a temporary folder for the `addon.json`
+     */
+    @Test
+    fun checkAddonJsonRefusesAnUnknownClientValue(@TempDir dir: File) {
+        val file = dir.addonJson("""{"id": "example", "version": "1.0.0", "client": "sometimes"}""")
+
+        val error = assertThrows(GradleException::class.java) { AddonPlugin().checkAddonJson(file, null, LOGGER) }
+
+        assertTrue("sometimes" in error.message.orEmpty(), error.message)
+        assertTrue("none, optional, required" in error.message.orEmpty(), error.message)
+    }
+
+    /**
+     * Checks that each allowed `client` value and a valid `client_versions` range pass.
+     *
+     * @param dir a temporary folder for the `addon.json`
+     */
+    @Test
+    fun checkAddonJsonAcceptsTheClientValues(@TempDir dir: File) {
+        for (client in listOf("none", "optional", "required")) {
+            val file = dir.addonJson("""{"id": "example", "version": "1.0.0", "client": "$client", "client_versions": ">=1.0 <2 || ^3.1.0"}""")
+
+            assertDoesNotThrow { AddonPlugin().checkAddonJson(file, null, LOGGER) }
+        }
+    }
+
+    /**
+     * Checks that a `client_versions` value that is not a valid range fails the build with a message that names the
+     * field and the value.
+     *
+     * @param dir a temporary folder for the `addon.json`
+     */
+    @Test
+    fun checkAddonJsonRefusesABadClientVersionsRange(@TempDir dir: File) {
+        for (range in listOf(">=banana", "[1.2,2)")) {
+            val file = dir.addonJson("""{"id": "example", "version": "1.0.0", "client_versions": "$range"}""")
+
+            val error = assertThrows(GradleException::class.java) { AddonPlugin().checkAddonJson(file, null, LOGGER) }
+
+            assertTrue("client_versions" in error.message.orEmpty(), error.message)
+            assertTrue(range in error.message.orEmpty(), error.message)
+        }
+    }
+
+    /**
+     * Writes an `addon.json` into a folder.
+     *
+     * @param json the contents of the file
+     * @return the file
+     */
+    private fun File.addonJson(json: String): File = resolve("addon.json").apply { writeText(json) }
+
+    /**
      * Gives the coordinates of the dependencies of a configuration.
      *
      * @param configuration the name of the configuration
@@ -36,4 +99,8 @@ class AddonPluginTest {
      */
     private fun Project.coordinates(configuration: String): List<String> =
         configurations.getByName(configuration).dependencies.map { "${it.group}:${it.name}:${it.version}" }
+
+    private companion object {
+        val LOGGER = Logging.getLogger(AddonPluginTest::class.java)
+    }
 }

@@ -369,7 +369,7 @@ class AddonPlugin : Plugin<Project> {
      * @param logger the logger to warn with
      * @throws GradleException if the file is missing or invalid
      */
-    private fun checkAddonJson(file: File, updatesUrl: String?, logger: Logger) {
+    internal fun checkAddonJson(file: File, updatesUrl: String?, logger: Logger) {
         if (!file.isFile) {
             throw GradleException("Addons need a $ADDON_JSON in src/main/resources, see https://waterdu.de/atlantis/schemas/addon.schema.json")
         }
@@ -385,6 +385,8 @@ class AddonPlugin : Plugin<Project> {
         }
 
         checkUpdatesUrl(metadata[UPDATES_URL], updatesUrl, logger)
+        checkClient(metadata[CLIENT])
+        checkClientVersions(metadata[CLIENT_VERSIONS])
 
         val mixins = metadata["mixins"] ?: return
         if (mixins !is List<*> || mixins.any { it !is String }) {
@@ -430,9 +432,65 @@ class AddonPlugin : Plugin<Project> {
         }
     }
 
+    /**
+     * Checks the `client` value of `addon.json`.
+     *
+     * @param value the value, or `null` if it is missing
+     * @throws GradleException if the value is not `none`, `optional` or `required`
+     */
+    private fun checkClient(value: Any?) {
+        if (value != null && value !in CLIENT_PARTS) {
+            throw GradleException("$ADDON_JSON has unknown $CLIENT value '$value', it must be one of ${CLIENT_PARTS.joinToString()}.")
+        }
+    }
+
+    /**
+     * Checks that the `client_versions` value of `addon.json` is a version range that Atlantis can read.
+     *
+     * @param value the value, or `null` if it is missing
+     * @throws GradleException if the value is not a valid version range
+     */
+    private fun checkClientVersions(value: Any?) {
+        if (value == null) {
+            return
+        }
+
+        if (value !is String || !isVersionRange(value)) {
+            throw GradleException("$ADDON_JSON has invalid $CLIENT_VERSIONS '$value', it must be a version range such as \">=1.2.0 <2.0.0\".")
+        }
+    }
+
+    /**
+     * Tells if a text is a version range in the syntax of Atlantis' `VersionRange`: space-separated constraints, with
+     * `||` between alternatives.
+     *
+     * @param range the text
+     * @return `true` if Atlantis can read the range
+     */
+    private fun isVersionRange(range: String): Boolean =
+        range.split("||").all { alternative -> alternative.trim().split(WHITESPACE).filter { it.isNotEmpty() }.all(::isVersionConstraint) }
+
+    /**
+     * Tells if a text is one constraint of a version range: `*`, `x`, or a version with an optional `=`, `>`, `>=`,
+     * `<`, `<=`, `~` or `^` in front.
+     *
+     * @param constraint the text, without spaces
+     * @return `true` if Atlantis can read the constraint
+     */
+    private fun isVersionConstraint(constraint: String): Boolean {
+        if (constraint == "*" || constraint.equals("x", ignoreCase = true)) {
+            return true
+        }
+
+        val prefix = RANGE_PREFIXES.firstOrNull { constraint.startsWith(it) }.orEmpty()
+        return VERSION.matches(constraint.removePrefix(prefix))
+    }
+
     private companion object {
         const val ADDON_JSON = "addon.json"
         const val UPDATES_URL = "updates_url"
+        const val CLIENT = "client"
+        const val CLIENT_VERSIONS = "client_versions"
         const val UPDATES_URL_TOKEN = "updatesUrl"
         const val UPDATES_DIR = "addon/updates"
         const val ADDON_RUN = "addonRun"
@@ -440,6 +498,10 @@ class AddonPlugin : Plugin<Project> {
         val MOD_CONFIGURATION = Regex("(addonRunM|m)od(Implementation|Api|RuntimeOnly|LocalRuntime)")
         val ID = Regex("[a-z0-9_.-]+")
         val HTTP_SCHEMES = setOf("http", "https")
+        val CLIENT_PARTS = listOf("none", "optional", "required")
+        val RANGE_PREFIXES = listOf(">=", "<=", ">", "<", "=", "~", "^")
+        val VERSION = Regex("v?(\\d+)(?:\\.(\\d+))?(?:\\.(\\d+))?((?:\\.\\d+)*)(?:-([0-9A-Za-z.-]+))?(?:\\+[0-9A-Za-z.-]+)?")
+        val WHITESPACE = Regex("\\s+")
     }
 }
 
