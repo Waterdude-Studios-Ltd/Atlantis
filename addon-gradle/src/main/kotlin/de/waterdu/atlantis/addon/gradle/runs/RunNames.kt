@@ -59,15 +59,15 @@ object RunNames {
      * Gives the name of the server run of a cell in the IDE.
      *
      * @param cell the cell
-     * @return the name, for example `addon Server (Fabric, Cobblemon)`
+     * @return the name, for example `Addon Server (Fabric, Cobblemon)`
      */
-    fun serverIdeName(cell: Cell): String = "addon Server (${cell.displayName})"
+    fun serverIdeName(cell: Cell): String = "Addon Server (${cell.displayName})"
 
     /**
      * Gives the name in the IDE of the client run that joins the server of a cell.
      *
      * @param cell the cell whose server the client joins
-     * @return the name, for example `addon Client (Fabric, Cobblemon)`
+     * @return the name, for example `Addon Client (Fabric, Cobblemon)`
      */
-    fun clientIdeName(cell: Cell): String = "addon Client (${cell.displayName})"
+    fun clientIdeName(cell: Cell): String = "Addon Client (${cell.displayName})"
 }

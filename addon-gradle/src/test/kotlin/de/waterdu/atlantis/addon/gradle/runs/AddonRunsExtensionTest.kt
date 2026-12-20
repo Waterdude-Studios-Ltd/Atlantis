@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.File
 
 /**
  * Tests the `addonRuns { }` extension of the settings plugin.
@@ -54,6 +55,26 @@ class AddonRunsExtensionTest {
         assertEquals(emptyList<Any>(), runs.extraModsOf(Cell.DEFAULT))
         assertEquals(listOf("example:plugin:1.0"), runs.extraPluginsOf(Cell(Platform.ARCLIGHT_FABRIC, Integration.VAULT)))
         assertEquals(emptyList<Any>(), runs.extraPluginsOf(Cell(Platform.NEOFORGE, Integration.NONE)))
+    }
+
+    /**
+     * Checks that a string that names a file, not a module, fails at once with the hint to pass a `File`, and that a
+     * `File` and a module notation pass.
+     */
+    @Test
+    fun aPathStringNamesTheFileHint() {
+        val runs = extension()
+
+        listOf("libs/x.jar", "C:\\libs\\x.jar", "x").forEach { notation ->
+            val mods = assertThrows(GradleException::class.java) { runs.extraMods({ true }, notation) }
+            assertEquals("extraMods reads \"$notation\" as a dependency notation, group:name:version. To install a file, pass a File, for example file(\"libs/x.jar\").", mods.message)
+        }
+        val plugins = assertThrows(GradleException::class.java) { runs.extraPlugins({ true }, "plugins/Economy.jar") }
+        assertTrue(plugins.message.orEmpty().startsWith("extraPlugins reads \"plugins/Economy.jar\" as a dependency notation"), plugins.message)
+
+        runs.extraMods({ true }, File("libs/x.jar"))
+        runs.extraMods({ true }, "example:mod:1.0")
+        assertEquals(listOf(File("libs/x.jar"), "example:mod:1.0"), runs.extraModsOf(Cell.DEFAULT))
     }
 
     /**

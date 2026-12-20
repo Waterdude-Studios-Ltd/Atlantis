@@ -32,13 +32,13 @@ abstract class AddonExtension {
     fun updates(action: Action<in AddonUpdatesExtension>) = action.execute(updates)
 
     /**
-     * The hotswap settings of the addon Server run.
+     * The hotswap settings of the server runs of the cells.
      */
     @get:Nested
     abstract val hotswap: AddonHotswapExtension
 
     /**
-     * Configures the hotswap settings of the addon Server run.
+     * Configures the hotswap settings of the server runs of the cells.
      *
      * @param action the action that configures [hotswap]
      */
@@ -90,7 +90,7 @@ abstract class AddonHotswapExtension {
     abstract val watchAction: Property<String>
 
     /**
-     * Not used. Each cell has its own RCON port, from [de.waterdu.atlantis.addon.gradle.runs.RunFolders.rconPort].
+     * Not used. Each cell has its own RCON port, from [de.waterdu.atlantis.addon.gradle.runs.RunNetwork.rconPort].
      */
     @Deprecated("Each cell has its own RCON port, so this setting has no effect.")
     abstract val rconPort: Property<Int>

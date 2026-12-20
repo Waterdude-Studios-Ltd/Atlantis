@@ -4,6 +4,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.net.InetAddress
+import java.net.ServerSocket
 
 /**
  * Tests the tasks that talk to the server of a cell, `addonStop` and `addonReload`, in real addon builds with two
@@ -50,7 +52,40 @@ class AddonRunTasksTest {
     }
 
     /**
-     * Checks that `addonReload` and `addonStop` no longer reach the addon Server run of the plugin before cells: with two
+     * Checks that `addonStop --all` stops the server of each cell whose RCON answers, also of a cell that is no longer
+     * selected, skips a cell whose server does not run, passes when no server runs, and refuses `--cell` with it.
+     */
+    @Test
+    fun addonStopAllStopsEachRunningServer() {
+        FakeRcon().use { fabric ->
+            FakeRcon().use { arclight ->
+                FakeRcon().use { deselected ->
+                    val build = twoCells("stop-all")
+                    build.files[FABRIC_PROPERTIES] = fabric.serverProperties()
+                    build.files[ARCLIGHT_PROPERTIES] = arclight.serverProperties()
+                    build.files["run/fabric-cobblemon/server/server.properties"] = deselected.serverProperties()
+                    build.files["run/neoforge-none/server/server.properties"] = "enable-rcon=true\nrcon.port=${closedPort()}\nrcon.password=functional\n"
+                    build.files[ACTIVE_RUN] = "$FABRIC\n"
+
+                    val output = build.run("addonStop", "--all").output
+
+                    listOf(fabric, arclight, deselected).forEach { assertEquals(listOf("stop"), it.commands, "each running server stops") }
+                    listOf("Fabric, None", "Arclight Fabric, None", "Fabric, Cobblemon").forEach { cell ->
+                        assertTrue("Stopped the server of the cell $cell." in output, output)
+                    }
+                    assertFalse("NeoForge, None" in output, "a server that does not run is skipped: $output")
+
+                    val none = build.runAgain("addonStop", "--all").output
+                    assertTrue("Nothing to stop: no server of the addon is running." in none, none)
+                    val both = build.fail("addonStop", "--all", "--cell", FABRIC).output
+                    assertTrue("Use --cell or --all, not both." in both, both)
+                }
+            }
+        }
+    }
+
+    /**
+     * Checks that `addonReload` and `addonStop` no longer reach the server run of the plugin before cells: with two
      * selected cells and none active, both fail and name `--cell` and the cells, even if `run/server` has RCON set up.
      * The old `prepareAddonRun` task is gone too.
      */
@@ -111,7 +146,8 @@ class AddonRunTasksTest {
      * configuration cache too, that an extra mod already on the addon's run class path does not reach the Fabric dev
      * run, and that the addon's dependencies reach Trident's folder of the server. The two prepares share a client
      * folder and run one after the other in matrix order, whatever the order on the command line. A prepare does not
-     * record the active run.
+     * record the active run. The extra mod that the Arclight cell installs itself gives one warning with the Gradle
+     * property of its version.
      */
     @Test
     fun prepareInstallsTheModsOfTheCell() {
@@ -129,7 +165,10 @@ class AddonRunTasksTest {
             """.trimMargin()
         build.files["libs/other-addon-1.0.0.jar"] = "an addon"
 
-        build.run("help")
+        val help = build.run("help").output
+        val pin = "The cell Arclight Fabric, None does not install the extra mod net.fabricmc.fabric-api:fabric-api:0.116.17+1.21.1, because it installs net.fabricmc.fabric-api:fabric-api itself. Set the Gradle property addon.fabricApi to change its version."
+        assertEquals(1, help.split(pin).size - 1, "one warning names the property of the module that the cell installs: $help")
+        assertFalse("The cell Fabric, None does not install" in help, "the Fabric dev run has Fabric API on its class path, which is no pin: $help")
         build.runAgain("prepareAddonRunArclightFabricNone", "prepareAddonRunFabricNone", "--configuration-cache", "--parallel")
         build.dir.resolve("run").deleteRecursively()
         val reused = build.runAgain("prepareAddonRunArclightFabricNone", "prepareAddonRunFabricNone", "--configuration-cache", "--parallel").output
@@ -168,6 +207,13 @@ class AddonRunTasksTest {
         build.runAgain("recordActiveRunFabricNone")
         assertEquals(FABRIC, build.dir.resolve(ACTIVE_RUN).readText().trim(), "the record task of the server run sets the active cell")
     }
+
+    /**
+     * Gives a port of the loopback address that nothing listens on.
+     *
+     * @return the port
+     */
+    private fun closedPort(): Int = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
 
     /**
      * Gives an addon build that selects Fabric and Arclight Fabric with no integration.

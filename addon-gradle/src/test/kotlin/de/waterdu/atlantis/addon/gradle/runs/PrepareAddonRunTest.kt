@@ -8,10 +8,13 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermission
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -46,6 +49,43 @@ class PrepareAddonRunTest {
         assertTrue("enable-rcon=true" in properties)
         assertTrue("rcon.port=25631" in properties)
         assertTrue(properties.single { it.startsWith("rcon.password=") }.matches(Regex("rcon\\.password=[0-9a-f]{32}")))
+    }
+
+    /**
+     * Checks that the server binds the address of `addon.runs.serverIp`, and all addresses with an empty value.
+     */
+    @Test
+    fun prepareWritesTheServerAddress() {
+        val cell = Cell.DEFAULT
+        val properties = dir.resolve(RunFolders.server(cell)).resolve("server.properties")
+
+        prepare(cell) {
+            serverIp.set("")
+        }
+        assertTrue("server-ip=" in properties.readLines(), "an empty address binds all addresses")
+
+        prepare(cell) {
+            serverIp.set("192.168.0.5")
+        }
+        assertTrue("server-ip=192.168.0.5" in properties.readLines())
+    }
+
+    /**
+     * Checks that only the owner can read and write `server.properties`, which holds the RCON password, for a new file
+     * and for a file that others could read.
+     */
+    @Test
+    fun onlyTheOwnerReadsTheServerProperties() {
+        assumeTrue(dir.toPath().fileSystem.supportedFileAttributeViews().contains("posix"), "the file system has POSIX permissions")
+        val cell = Cell.DEFAULT
+        val properties = dir.resolve(RunFolders.server(cell)).resolve("server.properties").toPath()
+
+        prepare(cell)
+        assertEquals(OWNER_ONLY, Files.getPosixFilePermissions(properties))
+
+        Files.setPosixFilePermissions(properties, PosixFilePermissions.fromString("rw-r--r--"))
+        prepare(cell)
+        assertEquals(OWNER_ONLY, Files.getPosixFilePermissions(properties))
     }
 
     /**
@@ -126,7 +166,8 @@ class PrepareAddonRunTest {
 
     /**
      * Checks that a fresh client folder gets the first-run options, so that no onboarding screen blocks quick play,
-     * and that an existing `options.txt` keeps the author's other lines.
+     * and that an existing `options.txt` keeps the author's other lines and the author's values of the keys that the
+     * prepare sets only when they are missing, such as the narrator. The accessibility screen stays off at each prepare.
      */
     @Test
     fun prepareWritesClientOptionsAndKeepsTheAuthorsOwn() {
@@ -142,8 +183,8 @@ class PrepareAddonRunTest {
         prepare(cell)
 
         val lines = options.readLines()
-        assertEquals(listOf("version:3955", "narrator:0", "fov:0.5", "onboardAccessibility:false"), lines.take(4))
-        assertEquals(FIRST_RUN_OPTIONS + setOf("version:3955", "fov:0.5"), lines.toSet())
+        assertEquals(listOf("version:3955", "narrator:2", "fov:0.5", "onboardAccessibility:false"), lines.take(4))
+        assertEquals(FIRST_RUN_OPTIONS - "narrator:0" + setOf("version:3955", "narrator:2", "fov:0.5"), lines.toSet())
         assertEquals(lines.size, lines.toSet().size, "no option is written twice")
     }
 
@@ -230,8 +271,8 @@ class PrepareAddonRunTest {
         task.cellId.set(cell.id)
         task.serverDirectory.set(dir.resolve(RunFolders.server(cell)))
         task.clientDirectory.set(dir.resolve(RunFolders.client(cell)))
-        task.serverPort.set(RunFolders.serverPort(cell))
-        task.rconPort.set(RunFolders.rconPort(cell))
+        task.serverPort.set(RunNetwork.DEFAULT.serverPort(cell))
+        task.rconPort.set(RunNetwork.DEFAULT.rconPort(cell))
         task.downloadCache.set(dir.resolve("cache"))
         task.configure()
         task.prepare()
@@ -267,5 +308,6 @@ class PrepareAddonRunTest {
 
     private companion object {
         val FIRST_RUN_OPTIONS = setOf("onboardAccessibility:false", "narrator:0", "tutorialStep:none", "skipMultiplayerWarning:true", "joinedFirstServer:true")
+        val OWNER_ONLY: Set<PosixFilePermission> = PosixFilePermissions.fromString("rw-------")
     }
 }

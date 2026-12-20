@@ -26,8 +26,8 @@ class AddonSettingsPlugin : Plugin<Settings> {
      * @param settings the settings
      */
     override fun apply(settings: Settings) {
-        val versions = AddonVersions.load { settings.providers.gradleProperty(it).orNull }
-        val runs = AddonRunsExtension(versions)
+        val property = { name: String -> settings.providers.gradleProperty(name).orNull }
+        val runs = AddonRunsExtension(AddonVersions.load(property), RunNetwork.load(property))
         settings.extensions.add(AddonRunsExtension::class.java, AddonRunsExtension.NAME, runs)
         settings.gradle.extensions.add(AddonRunsExtension::class.java, AddonRunsExtension.NAME, runs)
         settings.gradle.settingsEvaluated {

@@ -4,8 +4,8 @@ import java.util.Properties
 
 /**
  * The versions that an addon builds and runs against. Each one defaults to the value in the plugin's
- * `versions.properties`, which comes from the Atlantis release that the plugin was built with, and the Gradle property
- * `addon.<key>` overrides it, for example `addon.neoforge`.
+ * `versions.properties`, which comes from the Atlantis release that the plugin was built with. The Gradle property
+ * `addon.<key>` overrides each one but [group] and [moddevgradle], for example `addon.neoforge`.
  *
  * @property group the Maven group of Atlantis
  * @property atlantis the version of Atlantis, without the Minecraft version

@@ -14,6 +14,7 @@ import de.waterdu.atlantis.addon.gradle.runs.IntegrationArtifacts
 import de.waterdu.atlantis.addon.gradle.runs.PrepareAddonRun
 import de.waterdu.atlantis.addon.gradle.runs.RecordActiveRun
 import de.waterdu.atlantis.addon.gradle.runs.RunFolders
+import de.waterdu.atlantis.addon.gradle.runs.RunNetwork
 import groovy.json.JsonSlurper
 import net.fabricmc.loom.api.LoomGradleExtensionAPI
 import org.gradle.api.GradleException
@@ -57,8 +58,8 @@ import java.net.URI
  * where the loaders do not see it. With `addon { addonFile = true }` (or `-Paddon.addonFile`), `build` writes it too.
  * The jar stays the artifact that other projects and the Maven publication use.
  *
- * Versions default to the Atlantis release that this plugin was built with. You can override each one with the Gradle
- * property `addon.<key>` of [AddonVersions], for example `addon.atlantis` or `addon.fabricApi`.
+ * Versions default to the Atlantis release that this plugin was built with. The Gradle property `addon.<key>` overrides
+ * each version of [AddonVersions] but `group` and `moddevgradle`, for example `addon.atlantis` or `addon.fabricApi`.
  *
  * The settings plugin `de.waterdu.atlantis.addon.settings` selects the cells of the run matrix in `addonRuns { }`. This
  * plugin reads the selection, or Fabric with no integration if the settings plugin is not applied. Each selected cell
@@ -67,10 +68,12 @@ import java.net.URI
  * adds the runs of the Fabric cells and the Fabric clients of the Arclight Fabric cells, and [ArclightRuns] the servers
  * of the Arclight cells. The hidden project `:addon-runs-neoforge` ([NeoForgeRunsPlugin]) has the runs of the NeoForge
  * cells and the NeoForge clients of the Arclight NeoForge cells. The addons that this addon depends on go in the
- * `addonRuntime` configuration, and each prepare task installs them on its server. `addonStop` stops the server of the
- * active cell over RCON, and `addonReload` reloads the addon on it. Both take `--cell` to name another cell. At an
- * IntelliJ sync, [GenerateAddonIdeaRuns] writes the run configurations of the runs that are Gradle tasks, and deletes
- * the run configurations of the plugin before cells once.
+ * `addonRuntime` configuration, and each prepare task installs them on its server. [RunNetwork] gives the ports of the
+ * cells and the address of the servers, from the Gradle properties `addon.runs.basePort` and `addon.runs.serverIp`.
+ * `addonStop` stops the server of the active cell over RCON, and `addonReload` reloads the addon on it. Both take
+ * `--cell` to name another cell, and `addonStop --all` stops each running server. At an IntelliJ sync,
+ * [GenerateAddonIdeaRuns] writes the run configurations of the runs that are Gradle tasks, deletes the run
+ * configurations of the plugin before cells once, and deletes those of cells that are no longer selected.
  *
  * The `addon { updates { } }` extension configures the addon's update JSON. `generateUpdateJson` writes it to
  * `build/addon/updates/<id>.json`, and `uploadUpdateJson` uploads it over SFTP. The upload reads the Gradle properties
@@ -104,6 +107,7 @@ class AddonPlugin : Plugin<Project> {
         val versions = AddonVersions.load { findProperty(it)?.toString() }
         val runs = AddonRunsExtension.find(gradle)
         val cells = AddonRunsExtension.cellsOf(gradle)
+        val network = runs?.network ?: RunNetwork.load { findProperty(it)?.toString() }
         logger.info("Addon run cells: ${cells.joinToString()}")
         val addon = extensions.create<AddonExtension>("addon")
         val updates = addon.updates
@@ -167,9 +171,9 @@ class AddonPlugin : Plugin<Project> {
         configureLang(addon.lang)
         configureArtifact(versions, updates)
         val addonRun = configureRuns()
-        configureCells(cells, versions, runs)
+        configureCells(cells, versions, network, runs)
         val ideaRuns = GenerateAddonIdeaRuns.register(this)
-        FabricRuns.configure(this, cells, versions, hotswap, addonRun, ideaRuns)
+        FabricRuns.configure(this, cells, versions, network, hotswap, addonRun, ideaRuns)
         ArclightRuns.configure(this, cells, versions, hotswap, ideaRuns)
         configureUpdates(updates)
     }
@@ -181,9 +185,10 @@ class AddonPlugin : Plugin<Project> {
      *
      * @param cells the selected cells
      * @param versions the versions of the runs
+     * @param network the ports and the server address of the runs
      * @param runs the `addonRuns { }` extension, or `null` if the build does not apply the settings plugin
      */
-    private fun Project.configureCells(cells: Set<Cell>, versions: AddonVersions, runs: AddonRunsExtension?) {
+    private fun Project.configureCells(cells: Set<Cell>, versions: AddonVersions, network: RunNetwork, runs: AddonRunsExtension?) {
         val addonRuntime = configurations.create(ADDON_RUNTIME) {
             isTransitive = false
             isCanBeConsumed = false
@@ -197,7 +202,7 @@ class AddonPlugin : Plugin<Project> {
                 .mapNotNull { IntegrationArtifacts.moduleOfNotation(it) }
                 .toSet()
         }
-        val prepares = cells.map { cell -> PrepareAddonRun.register(this, cell, versions, runs, classPathModules, addonRuntime) }
+        val prepares = cells.map { cell -> PrepareAddonRun.register(this, cell, versions, network, runs, classPathModules, addonRuntime) }
         prepares.forEachIndexed { index, prepare ->
             prepare.configure { mustRunAfter(prepares.take(index)) }
         }
@@ -207,16 +212,18 @@ class AddonPlugin : Plugin<Project> {
         val activeRun = layout.buildDirectory.file(RunFolders.ACTIVE_RUN)
         tasks.register<AddonStop>("addonStop") {
             group = "addon"
-            description = "Stops the server of the active cell, or of the cell named with --cell, over RCON."
+            description = "Stops the server of the active cell, of the cell named with --cell, or with --all of each cell, over RCON."
             projectDirectory.set(layout.projectDirectory)
             this.cells.set(cellIds)
             this.activeRun.set(activeRun)
+            basePort.set(network.basePort)
         }
 
         tasks.named<AddonReload>("addonReload") {
             projectDirectory.set(layout.projectDirectory)
             this.cells.set(cellIds)
             this.activeRun.set(activeRun)
+            basePort.set(network.basePort)
 
             if (cells.any { it.loadsAddonJar }) {
                 dependsOn(JavaPlugin.JAR_TASK_NAME)

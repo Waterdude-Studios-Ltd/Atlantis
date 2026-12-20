@@ -27,6 +27,9 @@ import org.gradle.api.tasks.TaskAction
 import org.gradle.api.tasks.TaskProvider
 import org.gradle.api.tasks.UntrackedTask
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import java.security.SecureRandom
 import java.util.HexFormat
 
@@ -34,14 +37,16 @@ import java.util.HexFormat
  * Prepares the game folders of a cell, `run/<cell>/server` and the cell's client folder, before its runs start.
  *
  * In the server folder it writes `eula.txt` and sets these keys of `server.properties`, and keeps the other lines:
- * `online-mode=false`, so that the dev client can join, `server-ip=127.0.0.1`, the cell's ports from [RunFolders],
- * and RCON with a password that it keeps from the last prepare. It installs the cell's mods into `mods`, its Bukkit
- * plugins into `plugins` and the addons that this addon depends on into `config/atlantis/trident`. For an Arclight cell,
- * it downloads the Arclight server jar into the plugin's cache and seeds its loader installer in the server folder
- * ([ArclightInstaller.seed]), so that Arclight's first launch does not need its own mirror. In the client folder
- * it installs the client's mods and sets the first-run options in `options.txt`, so that no onboarding screen blocks
- * quick play. Each game folder lists what the task installed in its `.atlantis-managed`, so the next prepare removes
- * only those files. It never changes the active run: only a server run does that, through [RecordActiveRun].
+ * `online-mode=false`, so that the dev client can join, the `server-ip` and the cell's ports from [RunNetwork], and RCON
+ * with a password that it keeps from the last prepare. Only the owner can read and write the file, because it holds the
+ * RCON password. It installs the cell's mods into `mods`, its Bukkit plugins into `plugins` and the addons that this
+ * addon depends on into `config/atlantis/trident`. For an Arclight cell, it downloads the Arclight server jar into the
+ * plugin's cache and seeds its loader installer in the server folder ([ArclightInstaller.seed]), so that Arclight's
+ * first launch does not need its own mirror. In the client folder it installs the client's mods and sets the first-run
+ * options in `options.txt`, so that no onboarding screen blocks quick play: [ALWAYS_OPTIONS] at each prepare, and
+ * [DEFAULT_OPTIONS] only where the file does not set them. Each game folder lists what the task installed in its
+ * `.atlantis-managed`, so the next prepare removes only those files. It never changes the active run: only a server run
+ * does that, through [RecordActiveRun].
  *
  * Each game folder is written under its lock ([ManagedInstall.withLock]), so prepares of two cells that share a client
  * folder, in one build or in two, do not mix their writes. In one build, the prepare tasks also run one after the other,
@@ -81,6 +86,12 @@ abstract class PrepareAddonRun : DefaultTask() {
      */
     @get:Input
     abstract val rconPort: Property<Int>
+
+    /**
+     * The `server-ip` of the server, or an empty string to bind all addresses. Defaults to `127.0.0.1`.
+     */
+    @get:Input
+    abstract val serverIp: Property<String>
 
     /**
      * The mods of the server.
@@ -156,6 +167,7 @@ abstract class PrepareAddonRun : DefaultTask() {
         downloads.convention(emptyList())
         fabricLoaderOverride.convention(false)
         linkFiles.convention(true)
+        serverIp.convention(RunNetwork.LOOPBACK)
     }
 
     /**
@@ -196,7 +208,7 @@ abstract class PrepareAddonRun : DefaultTask() {
         ManagedInstall.withLock(server) {
             ManagedInstall.install(server, folders, linkFrom)
             server.resolve("eula.txt").writeText("eula=true\n")
-            writeServerProperties(server.resolve(RunFolders.SERVER_PROPERTIES), serverPort.get(), rconPort.get())
+            writeServerProperties(server.resolve(RunFolders.SERVER_PROPERTIES), serverPort.get(), rconPort.get(), serverIp.get())
 
             if (fabricLoaderOverride.get()) {
                 writeFabricLoaderOverride(server.resolve(FABRIC_LOADER_DEPENDENCIES))
@@ -219,11 +231,16 @@ abstract class PrepareAddonRun : DefaultTask() {
     companion object {
 
         /**
-         * The first-run options of a client, which skip the accessibility and narrator onboarding screen, the tutorial
-         * and the multiplayer warning.
+         * The client options that each prepare sets: it skips the accessibility onboarding screen, which blocks quick
+         * play.
          */
-        val FIRST_RUN_OPTIONS: Map<String, String> = linkedMapOf(
-            "onboardAccessibility" to "false",
+        val ALWAYS_OPTIONS: Map<String, String> = linkedMapOf("onboardAccessibility" to "false")
+
+        /**
+         * The client options that a prepare sets only if `options.txt` does not set them, so that the author's own
+         * values stay: the narrator off, no tutorial and no multiplayer warning.
+         */
+        val DEFAULT_OPTIONS: Map<String, String> = linkedMapOf(
             "narrator" to "0",
             "tutorialStep" to "none",
             "skipMultiplayerWarning" to "true",
@@ -238,6 +255,7 @@ abstract class PrepareAddonRun : DefaultTask() {
          * @param project the addon project
          * @param cell the cell
          * @param versions the versions of the runs
+         * @param network the ports and the server address of the runs
          * @param runs the `addonRuns { }` extension, or `null` if the build does not apply the settings plugin
          * @param classPathModules the modules on the addon's run class path, as `group:name`
          * @param addonRuntime the `addonRuntime` configuration
@@ -247,6 +265,7 @@ abstract class PrepareAddonRun : DefaultTask() {
             project: Project,
             cell: Cell,
             versions: AddonVersions,
+            network: RunNetwork,
             runs: AddonRunsExtension?,
             classPathModules: Provider<Set<String>>,
             addonRuntime: Configuration
@@ -254,6 +273,10 @@ abstract class PrepareAddonRun : DefaultTask() {
             val pixelmonJar = project.providers.gradleProperty(IntegrationArtifacts.PIXELMON_JAR_PROPERTY).orNull?.let { project.rootDir.resolve(it) }
             val extraMods = runs?.extraModsOf(cell).orEmpty()
             val extraPlugins = runs?.extraPluginsOf(cell).orEmpty()
+            IntegrationArtifacts.ownModules(cell, extraMods, versions).forEach { (notation, property) ->
+                project.logger.warn("The cell ${cell.displayName} does not install the extra mod $notation, because it installs ${IntegrationArtifacts.moduleOfNotation(notation)} itself. Set the Gradle property $property to change its version.")
+            }
+
             /**
              * Gives the artifacts of a side of the cell.
              *
@@ -298,8 +321,9 @@ abstract class PrepareAddonRun : DefaultTask() {
                 cellId.set(cell.id)
                 serverDirectory.set(project.layout.projectDirectory.dir(RunFolders.server(cell)))
                 clientDirectory.set(project.layout.projectDirectory.dir(RunFolders.client(cell)))
-                serverPort.set(RunFolders.serverPort(cell))
-                rconPort.set(RunFolders.rconPort(cell))
+                serverPort.set(network.serverPort(cell))
+                rconPort.set(network.rconPort(cell))
+                serverIp.set(network.serverIp)
                 serverMods.from(sources(Side.SERVER, MODS) { it.mods })
                 serverPlugins.from(sources(Side.SERVER, PLUGINS) { it.plugins })
                 clientMods.from(sources(Side.CLIENT, MODS) { it.mods })
@@ -324,38 +348,62 @@ abstract class PrepareAddonRun : DefaultTask() {
         fun downloadCache(project: Project): File = project.gradle.gradleUserHomeDir.resolve(DOWNLOAD_CACHE)
 
         /**
-         * Writes the first-run options into the `options.txt` of a client folder, and keeps its other lines.
+         * Writes the first-run options into the `options.txt` of a client folder: [ALWAYS_OPTIONS], and the keys of
+         * [DEFAULT_OPTIONS] that the file does not set. It keeps the other lines.
          *
          * @param client the client folder
          */
         fun writeClientOptions(client: File) {
             client.mkdirs()
             val file = client.resolve("options.txt")
-            val lines = merge(if (file.isFile) file.readLines() else emptyList(), FIRST_RUN_OPTIONS, ':')
+            val existing = if (file.isFile) file.readLines() else emptyList()
+            val keys = existing.map { it.substringBefore(':').trim() }.toSet()
+            val lines = merge(existing, ALWAYS_OPTIONS + DEFAULT_OPTIONS.filterKeys { it !in keys }, ':')
             file.writeText(lines.joinToString("\n", postfix = "\n"))
         }
 
         /**
          * Sets the server keys of the cell in a `server.properties`, and keeps its other lines and its RCON password.
+         * On a POSIX file system, only the owner can read and write the file, because it holds the RCON password.
          *
          * @param file the file
          * @param port the server port
          * @param rconPort the RCON port
+         * @param serverIp the `server-ip` of the server, or an empty string to bind all addresses
          */
-        internal fun writeServerProperties(file: File, port: Int, rconPort: Int) {
+        internal fun writeServerProperties(file: File, port: Int, rconPort: Int, serverIp: String = RunNetwork.LOOPBACK) {
             val existing = if (file.isFile) file.readLines() else emptyList()
             val password = existing.firstOrNull { it.substringBefore('=').trim() == RunTarget.RCON_PASSWORD }
                 ?.substringAfter('=')?.trim()?.takeIf { it.isNotEmpty() } ?: generatePassword()
             val values = linkedMapOf(
                 "online-mode" to "false",
-                "server-ip" to LOOPBACK,
+                RunTarget.SERVER_IP to serverIp,
                 "server-port" to port.toString(),
                 RunTarget.ENABLE_RCON to "true",
                 RunTarget.RCON_PORT to rconPort.toString(),
                 RunTarget.RCON_PASSWORD to password
             )
             file.parentFile.mkdirs()
+            ownerOnly(file.toPath())
             file.writeText(merge(existing, values, '=').joinToString("\n", postfix = "\n"))
+        }
+
+        /**
+         * Makes a file that only its owner can read and write, or limits an existing file to its owner, before the
+         * file gets a secret. It does nothing on a file system without POSIX permissions.
+         *
+         * @param path the file
+         */
+        private fun ownerOnly(path: Path) {
+            if (!path.fileSystem.supportedFileAttributeViews().contains("posix")) {
+                return
+            }
+
+            if (Files.exists(path)) {
+                Files.setPosixFilePermissions(path, OWNER_ONLY)
+            } else {
+                Files.createFile(path, PosixFilePermissions.asFileAttribute(OWNER_ONLY))
+            }
         }
 
         /**
@@ -457,7 +505,7 @@ abstract class PrepareAddonRun : DefaultTask() {
         private const val TRIDENT = "config/atlantis/trident"
         private const val FABRIC_LOADER_DEPENDENCIES = "config/fabric_loader_dependencies.json"
         private const val DOWNLOAD_CACHE = "caches/atlantis/addon-runs"
-        private const val LOOPBACK = "127.0.0.1"
+        private val OWNER_ONLY = PosixFilePermissions.fromString("rw-------")
         private const val PASSWORD_BYTES = 16
     }
 }

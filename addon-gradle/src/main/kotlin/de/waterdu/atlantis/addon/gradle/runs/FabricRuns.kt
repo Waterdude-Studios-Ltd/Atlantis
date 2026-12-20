@@ -1,7 +1,6 @@
 package de.waterdu.atlantis.addon.gradle.runs
 
 import de.waterdu.atlantis.addon.gradle.AddonHotswapExtension
-import de.waterdu.atlantis.addon.gradle.AddonReload
 import de.waterdu.atlantis.addon.gradle.AddonVersions
 import net.fabricmc.loom.api.LoomGradleExtensionAPI
 import net.fabricmc.loom.task.prod.AbstractProductionRunTask
@@ -25,9 +24,9 @@ import java.util.jar.JarFile
 /**
  * Adds the runs of the Fabric cells to the addon project.
  *
- * - **Fabric × None** gets two Loom dev runs on Mojang names: the server `runAddonServerFabricNone` ("addon Server
+ * - **Fabric × None** gets two Loom dev runs on Mojang names: the server `runAddonServerFabricNone` ("Addon Server
  *   (Fabric, None)") loads the addon as the dev addon from its output folders, and the client `runAddonClientFabricNone`
- *   ("addon Client (Fabric, None)") joins it. Both use the `addonRun` source set, whose run class path has Atlantis
+ *   ("Addon Client (Fabric, None)") joins it. Both use the `addonRun` source set, whose run class path has Atlantis
  *   and Fabric API and extends the runtime class path of `main`, so the mods that the author adds there reach the runs.
  *   The `classes` task of `addonRun` and the run tasks depend on the cell's prepare task, because an IDE run builds the
  *   source set before it starts.
@@ -51,8 +50,9 @@ import java.util.jar.JarFile
  * the cells, and their tasks `runClient` and `runServer` fail with the names of the runs to use.
  *
  * Each server run first runs [RecordActiveRun], which records its cell as the active run for `addonReload` and
- * `addonStop`. The IntelliJ run configuration of the dev server runs it as a Gradle task before launch. The runs
- * that are Gradle tasks get IntelliJ Gradle run configurations from [GenerateAddonIdeaRuns].
+ * `addonStop`. The IntelliJ run configuration of the dev server runs the cell's prepare task and then [RecordActiveRun]
+ * as one Gradle step before launch, so that an IntelliJ start prepares the game folders too. The runs that are Gradle
+ * tasks get IntelliJ Gradle run configurations from [GenerateAddonIdeaRuns].
  *
  * With hotswap on, each server run loads Atlantis' agent and turns on Trident's hotswap, reload and file watcher. The dev
  * run takes the agent from the remapped `atlantis-fabric` jar on its class path, so that Fabric Loader does not see a
@@ -66,6 +66,7 @@ object FabricRuns {
      * @param project the addon project
      * @param cells the selected cells
      * @param versions the versions of the runs
+     * @param network the ports and the server address of the runs
      * @param hotswap the hotswap settings of the server runs
      * @param addonRun the source set of the dev runs
      * @param ideaRuns the task that writes the IntelliJ run configurations of Gradle task runs
@@ -74,6 +75,7 @@ object FabricRuns {
         project: Project,
         cells: Set<Cell>,
         versions: AddonVersions,
+        network: RunNetwork,
         hotswap: AddonHotswapExtension,
         addonRun: SourceSet,
         ideaRuns: TaskProvider<GenerateAddonIdeaRuns>
@@ -96,11 +98,11 @@ object FabricRuns {
             }
 
             if (cell.platform.loader == Platform.FABRIC && clientRuntime == RunRuntime.FABRIC_DEV) {
-                devClient(loom, cell, addonRun, ideaRuns)
+                devClient(loom, cell, network, addonRun, ideaRuns)
             }
 
             if (cell.platform.loader == Platform.FABRIC && clientRuntime == RunRuntime.FABRIC_PRODUCTION) {
-                productionClient(cell, ideaRuns)
+                productionClient(cell, network, ideaRuns)
             }
         }
 
@@ -155,10 +157,12 @@ object FabricRuns {
             dependsOn(prepare)
         }
         RecordActiveRun.recordBefore(this, cell, task)
-        val record = RecordActiveRun.taskPath(this, cell)
+        val before = "${GenerateAddonIdeaRuns.taskPath(this, prepare.name)} ${RecordActiveRun.taskPath(this, cell)}"
+        val fileName = GenerateAddonIdeaRuns.fileName(RunNames.serverIdeName(cell))
         ideaRuns.configure {
             gameFolders.add(layout.projectDirectory.dir(RunFolders.server(cell)).asFile)
-            beforeRuns.put(GenerateAddonIdeaRuns.fileName(RunNames.serverIdeName(cell)), record)
+            beforeRuns.put(fileName, before)
+            loomRuns.add(fileName)
         }
     }
 
@@ -169,10 +173,11 @@ object FabricRuns {
      *
      * @param loom the Loom extension of the project
      * @param cell the cell whose server the client joins
+     * @param network the ports and the server address of the runs
      * @param addonRun the source set of the dev runs
      * @param ideaRuns the task that writes the IntelliJ run configurations
      */
-    private fun Project.devClient(loom: LoomGradleExtensionAPI, cell: Cell, addonRun: SourceSet, ideaRuns: TaskProvider<GenerateAddonIdeaRuns>) {
+    private fun Project.devClient(loom: LoomGradleExtensionAPI, cell: Cell, network: RunNetwork, addonRun: SourceSet, ideaRuns: TaskProvider<GenerateAddonIdeaRuns>) {
         val prepare = tasks.named(RunNames.prepareTask(cell))
         if (cell.platform == Platform.FABRIC) {
             tasks.named(addonRun.classesTaskName) { dependsOn(prepare) }
@@ -187,14 +192,19 @@ object FabricRuns {
             source(addonRun)
             runDir(RunFolders.client(cell))
             ideConfigGenerated(true)
-            programArgs(QUICK_PLAY, "${AddonReload.HOST}:${RunFolders.serverPort(cell)}")
+            programArgs(QUICK_PLAY, "${network.clientHost}:${network.serverPort(cell)}")
         }
 
         tasks.named(RunNames.clientTask(cell)) {
             group = GROUP
             dependsOn(prepare)
         }
-        ideaRuns.configure { gameFolders.add(layout.projectDirectory.dir(RunFolders.client(cell)).asFile) }
+        val fileName = GenerateAddonIdeaRuns.fileName(RunNames.clientIdeName(cell))
+        ideaRuns.configure {
+            gameFolders.add(layout.projectDirectory.dir(RunFolders.client(cell)).asFile)
+            loomRuns.add(fileName)
+            quickPlay.put(fileName, "${network.clientHost}:${network.serverPort(cell)}")
+        }
     }
 
     /**
@@ -230,9 +240,10 @@ object FabricRuns {
      * prepare task fills the `mods` folder.
      *
      * @param cell the cell whose server the client joins
+     * @param network the ports and the server address of the runs
      * @param ideaRuns the task that writes the IntelliJ run configurations
      */
-    private fun Project.productionClient(cell: Cell, ideaRuns: TaskProvider<GenerateAddonIdeaRuns>) {
+    private fun Project.productionClient(cell: Cell, network: RunNetwork, ideaRuns: TaskProvider<GenerateAddonIdeaRuns>) {
         val task = tasks.register<ClientProductionRunTask>(RunNames.clientTask(cell)) {
             group = GROUP
             description = "Starts a Fabric production client that joins the server of the cell ${cell.displayName}."
@@ -240,7 +251,7 @@ object FabricRuns {
             dependsOn(RunNames.prepareTask(cell))
             mods.setFrom()
             runDir.set(layout.projectDirectory.dir(RunFolders.client(cell)))
-            programArgs.addAll(QUICK_PLAY, "${AddonReload.HOST}:${RunFolders.serverPort(cell)}")
+            programArgs.addAll(QUICK_PLAY, "${network.clientHost}:${network.serverPort(cell)}")
         }
         addGradleRun(ideaRuns, RunNames.clientIdeName(cell), task, RunFolders.client(cell))
     }

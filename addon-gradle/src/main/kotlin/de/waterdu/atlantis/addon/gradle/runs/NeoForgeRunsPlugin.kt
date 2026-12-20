@@ -2,7 +2,6 @@ package de.waterdu.atlantis.addon.gradle.runs
 
 import de.waterdu.atlantis.addon.gradle.AddonExtension
 import de.waterdu.atlantis.addon.gradle.AddonHotswapExtension
-import de.waterdu.atlantis.addon.gradle.AddonReload
 import de.waterdu.atlantis.addon.gradle.AddonVersions
 import net.neoforged.moddevgradle.dsl.NeoForgeExtension
 import org.gradle.api.GradleException
@@ -27,8 +26,8 @@ import java.io.File
  * Parchment mappings of the addon. [AddonSettingsPlugin] applies it only when a selected cell runs NeoForge. It reads the
  * selected cells and the versions from the settings plugin, at configuration time only.
  *
- * - **NeoForge cells** get a server run `runAddonServer<cell>` ("addon Server (NeoForge, Pixelmon)") and a client run
- *   `runAddonClient<cell>` ("addon Client (NeoForge, Pixelmon)"), with the names of [RunNames] and the game folders of
+ * - **NeoForge cells** get a server run `runAddonServer<cell>` ("Addon Server (NeoForge, Pixelmon)") and a client run
+ *   `runAddonClient<cell>` ("Addon Client (NeoForge, Pixelmon)"), with the names of [RunNames] and the game folders of
  *   [RunFolders] in the addon project.
  * - **Arclight NeoForge cells** get a client run only, which joins the port of the Arclight server. The addon project
  *   has the Arclight server run. A NeoForge client of this project's version joins Arclight's older NeoForge server.
@@ -45,8 +44,10 @@ import java.io.File
  *
  * Each run runs the cell's prepare task first, and each server run also the task that records its cell as the active
  * run ([RecordActiveRun]), in Gradle and in the IDE. With hotswap on, the server runs get Atlantis' agent from
- * [AgentJar], which extracts it from the universal jar, and Trident's hotswap properties. With
- * [AddonHotswapExtension.jbr], the Gradle tasks of the server runs use a JetBrains Runtime.
+ * [AgentJar], which extracts it from the universal jar before each server run, and Trident's hotswap properties. Only a
+ * selected NeoForge cell with hotswap on sets up the agent, and an IDE sync never extracts it, so that a sync does not
+ * need the universal jar. With [AddonHotswapExtension.jbr], the Gradle tasks of the server runs use a JetBrains
+ * Runtime.
  *
  * The project builds nothing of its own: `jar`, `assemble`, `build` and `clean` do nothing, so that `build` and
  * `clean` of the addon do not set up NeoForge or delete the files of the runs.
@@ -90,7 +91,7 @@ class NeoForgeRunsPlugin : Plugin<Project> {
 
         var added = false
         val add = {
-            added = project.addRuns(neoForge, addonProject, runs.cells, versions, devAddon, runSourceSet)
+            added = project.addRuns(neoForge, addonProject, runs.cells, versions, runs.network, devAddon, runSourceSet)
         }
         if (addonProject.state.executed) {
             add()
@@ -114,6 +115,7 @@ class NeoForgeRunsPlugin : Plugin<Project> {
      * @param addonProject the addon project
      * @param cells the selected cells
      * @param versions the versions of the runs
+     * @param network the ports and the server address of the runs
      * @param devAddon the output folders of the addon project
      * @param runSourceSet the source set of the runs
      * @return `true` if the runs were added, `false` if the evaluation of the addon project failed
@@ -124,6 +126,7 @@ class NeoForgeRunsPlugin : Plugin<Project> {
         addonProject: Project,
         cells: Set<Cell>,
         versions: AddonVersions,
+        network: RunNetwork,
         devAddon: Provider<String>,
         runSourceSet: SourceSet
     ): Boolean {
@@ -133,8 +136,7 @@ class NeoForgeRunsPlugin : Plugin<Project> {
 
         val hotswap = addonProject.extensions.findByType(AddonExtension::class.java)?.hotswap
             ?: throw GradleException("The hidden NeoForge run project runs the addon of the root project, so the root project must apply the addon plugin de.waterdu.atlantis.addon.")
-        val agent = if (hotswap.enabled.get()) agent(versions) else null
-        agent?.let { neoForge.ideSyncTask(it.task) }
+        val agent = if (hotswap.enabled.get() && cells.any { it.platform == Platform.NEOFORGE }) agent(versions) else null
 
         val servers = mutableSetOf<String>()
         val clients = mutableSetOf<String>()
@@ -145,7 +147,7 @@ class NeoForgeRunsPlugin : Plugin<Project> {
             }
 
             if (cell.platform.loader == Platform.NEOFORGE) {
-                client(neoForge, addonProject, cell, runSourceSet)
+                client(neoForge, addonProject, cell, network, runSourceSet)
                 clients += RunNames.clientTask(cell)
             }
         }
@@ -293,16 +295,17 @@ class NeoForgeRunsPlugin : Plugin<Project> {
      * @param neoForge the ModDevGradle extension
      * @param addonProject the addon project
      * @param cell the cell whose server the client joins
+     * @param network the ports and the server address of the runs
      * @param runSourceSet the source set of the runs
      */
-    private fun client(neoForge: NeoForgeExtension, addonProject: Project, cell: Cell, runSourceSet: SourceSet) {
+    private fun client(neoForge: NeoForgeExtension, addonProject: Project, cell: Cell, network: RunNetwork, runSourceSet: SourceSet) {
         neoForge.runs.register(RunNames.clientRun(cell)) {
             client()
             sourceSet.set(runSourceSet)
             ideName.set(RunNames.clientIdeName(cell))
             gameDirectory.set(addonProject.layout.projectDirectory.dir(RunFolders.client(cell)))
             programArgument(QUICK_PLAY)
-            programArgument("${AddonReload.HOST}:${RunFolders.serverPort(cell)}")
+            programArgument("${network.clientHost}:${network.serverPort(cell)}")
             taskBefore(addonProject.tasks.named(RunNames.prepareTask(cell)))
         }
     }

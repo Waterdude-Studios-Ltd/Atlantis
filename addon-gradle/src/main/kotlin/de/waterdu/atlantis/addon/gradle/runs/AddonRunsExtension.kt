@@ -13,8 +13,9 @@ import org.gradle.api.specs.Spec
  *
  * @property versions the versions that the runs use, read from the plugin's defaults and the `addon.*` Gradle
  *     properties
+ * @property network the ports and the server address of the runs, read from the `addon.runs.*` Gradle properties
  */
-class AddonRunsExtension(val versions: AddonVersions) {
+class AddonRunsExtension(val versions: AddonVersions, val network: RunNetwork = RunNetwork.DEFAULT) {
 
     private val selected = mutableSetOf<Cell>()
     private val mods = mutableListOf<ExtraArtifact>()
@@ -54,24 +55,35 @@ class AddonRunsExtension(val versions: AddonVersions) {
     /**
      * Adds a mod that the runs of the matching cells install into the `mods` folder of their server and client.
      *
+     * A string is a dependency notation, `group:name:version`. To install a local jar, pass a `File`, for example
+     * `file("libs/x.jar")`. A mod that the cell already installs, such as Cobblemon in a Cobblemon cell, is not
+     * installed again: its Gradle property, such as `addon.cobblemon`, sets its version.
+     *
      * @param cells the filter that selects the cells
-     * @param notation the mod, as a dependency notation or a file
-     * @throws GradleException if the settings are already evaluated
+     * @param notation the mod, as a dependency notation or a `File`
+     * @throws GradleException if the settings are already evaluated, or if the notation is a string without a group
+     *     and a name, such as a path
      */
     fun extraMods(cells: Spec<Cell>, notation: Any) {
         checkNotLocked()
+        checkNotation(notation, "extraMods")
         mods += ExtraArtifact(cells, notation)
     }
 
     /**
      * Adds a Bukkit plugin that the runs of the matching cells install into the `plugins` folder of their server.
      *
+     * A string is a dependency notation, `group:name:version`. To install a local jar, pass a `File`, for example
+     * `file("libs/x.jar")`.
+     *
      * @param cells the filter that selects the cells
-     * @param notation the plugin, as a dependency notation or a file
-     * @throws GradleException if the settings are already evaluated
+     * @param notation the plugin, as a dependency notation or a `File`
+     * @throws GradleException if the settings are already evaluated, or if the notation is a string without a group
+     *     and a name, such as a path
      */
     fun extraPlugins(cells: Spec<Cell>, notation: Any) {
         checkNotLocked()
+        checkNotation(notation, "extraPlugins")
         plugins += ExtraArtifact(cells, notation)
     }
 
@@ -113,6 +125,25 @@ class AddonRunsExtension(val versions: AddonVersions) {
     private fun checkNotLocked() {
         if (locked) {
             throw GradleException("addonRuns can change only in settings.gradle.kts, before the settings are evaluated.")
+        }
+    }
+
+    /**
+     * Fails for a string that Gradle cannot read as a dependency notation, such as a path, because Gradle would fail
+     * only when the prepare task runs, with a message that does not name the cause.
+     *
+     * @param notation the notation
+     * @param function the name of the function, for the message
+     * @throws GradleException if the notation is a string without a group and a name, or the name of a jar
+     */
+    private fun checkNotation(notation: Any, function: String) {
+        if (notation !is CharSequence) {
+            return
+        }
+
+        val text = notation.toString()
+        if (text.split(':').size < 2 || text.endsWith(".jar", ignoreCase = true)) {
+            throw GradleException("$function reads \"$text\" as a dependency notation, group:name:version. To install a file, pass a File, for example file(\"libs/x.jar\").")
         }
     }
 

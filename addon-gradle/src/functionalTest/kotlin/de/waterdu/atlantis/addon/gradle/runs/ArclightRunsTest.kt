@@ -146,7 +146,7 @@ class ArclightRunsTest {
         val arclightCells = Cell.valid().filter { it.platform.isArclight }
         assertEquals(7, arclightCells.size)
         for (cell in arclightCells) {
-            val name = "addon Server (${cell.displayName})"
+            val name = "Addon Server (${cell.displayName})"
             val file = configs.resolve(name.replace(Regex("[^a-zA-Z0-9\$_]"), "_") + ".xml")
             assertTrue(file.isFile, "IntelliJ gets the run $name: ${configs.list()?.toList()}")
             val xml = file.readText()
@@ -156,14 +156,14 @@ class ArclightRunsTest {
         }
 
         mapOf("None" to 25630, "Vault" to 25636).forEach { (integration, port) ->
-            val xml = configs.resolve("addon_Client__Arclight_Fabric__${integration}_.xml").readText()
+            val xml = configs.resolve("Addon_Client__Arclight_Fabric__${integration}_.xml").readText()
             assertTrue("type=\"Application\"" in xml, xml)
             assertTrue("--quickPlayMultiplayer 127.0.0.1:$port" in xml, "the client joins the port of its Arclight cell: $xml")
             assertTrue("\$PROJECT_DIR\$/run/fabric-none/client/" in xml, "the client uses the client folder of Fabric × None: $xml")
             val before = Regex("<option[^>]*name=\"Gradle.BeforeRunTask\"[^>]*>").find(xml)?.value.orEmpty()
             assertTrue("tasks=\":prepareAddonRunArclightFabric$integration\"" in before, "the IDE client prepares its cell before launch: $xml")
         }
-        assertTrue(configs.resolve("addon_Client__Arclight_Fabric__Cobblemon_.xml").isFile)
+        assertTrue(configs.resolve("Addon_Client__Arclight_Fabric__Cobblemon_.xml").isFile)
 
         val clients = arclightCells.map { cell -> if (cell.platform.loader == Platform.NEOFORGE) ":addon-runs-neoforge:runAddonClient${cell.taskSuffix}" else ":runAddonClient${cell.taskSuffix}" }
         val dryRun = build.runAgain(*(clients + "--dry-run").toTypedArray()).output

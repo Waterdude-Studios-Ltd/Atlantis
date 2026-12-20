@@ -42,7 +42,7 @@ class AddonSettingsPluginTest {
 
         assertTrue("Addon run cells: fabric-none\n" in output, "the addon plugin reads Fabric × None")
         assertFalse(HIDDEN_PROJECT in output, "the build has no hidden project")
-        assertFalse(build.dir.resolve(".gradle/addon-runs").exists(), "the plugin makes no hidden project folder")
+        assertFalse(build.dir.resolve(AddonSettingsPlugin.NEOFORGE_RUNS_DIR).exists(), "the plugin makes no hidden project folder")
         assertTrue("PROBE : : loom=true moddev=false" in output, "the addon project applies Loom and not ModDevGradle")
         assertFalse("moddev=true" in output, "no project applies ModDevGradle")
         TODAYS_TASKS.forEach { task -> assertTrue("\n$task - " in output, "the addon project still has $task") }

@@ -44,14 +44,14 @@ class NeoForgeRunsTest {
 
         val server = runs.getValue("addonServerNeoforgeNone")
         assertEquals("server", server["type"])
-        assertEquals("addon Server (NeoForge, None)", server["ide"])
+        assertEquals("Addon Server (NeoForge, None)", server["ide"])
         assertEquals("run/neoforge-none/server", server["dir"])
         assertEquals("nogui", server["program"])
         assertEquals(setOf(":prepareAddonRunNeoforgeNone", ":recordActiveRunNeoforgeNone", ":addon-runs-neoforge:extractAtlantisAgent"), server.getValue("before").split('|').toSet())
 
         val client = runs.getValue("addonClientNeoforgeNone")
         assertEquals("client", client["type"])
-        assertEquals("addon Client (NeoForge, None)", client["ide"])
+        assertEquals("Addon Client (NeoForge, None)", client["ide"])
         assertEquals("run/neoforge-none/client", client["dir"])
         assertEquals("--quickPlayMultiplayer|127.0.0.1:25600", client["program"], "the client joins the port of its cell")
         assertEquals(":prepareAddonRunNeoforgeNone", client["before"], "the client prepares its cell and records no active run")
@@ -62,13 +62,13 @@ class NeoForgeRunsTest {
 
         val arclightPixelmon = runs.getValue("addonClientArclightNeoforgePixelmon")
         assertEquals("client", arclightPixelmon["type"])
-        assertEquals("addon Client (Arclight NeoForge, Pixelmon)", arclightPixelmon["ide"])
+        assertEquals("Addon Client (Arclight NeoForge, Pixelmon)", arclightPixelmon["ide"])
         assertEquals("run/neoforge-pixelmon/client", arclightPixelmon["dir"], "the Arclight cell shares the client folder of NeoForge × Pixelmon")
         assertEquals("--quickPlayMultiplayer|127.0.0.1:25622", arclightPixelmon["program"], "the client joins the port of the Arclight cell")
         assertEquals(":prepareAddonRunArclightNeoforgePixelmon", arclightPixelmon["before"])
 
         val vault = runs.getValue("addonClientArclightNeoforgeVault")
-        assertEquals("addon Client (Arclight NeoForge, Vault)", vault["ide"])
+        assertEquals("Addon Client (Arclight NeoForge, Vault)", vault["ide"])
         assertEquals("run/neoforge-none/client", vault["dir"], "Vault has no client part, so its client is the client with no integration")
         assertEquals("--quickPlayMultiplayer|127.0.0.1:25626", vault["program"])
 
@@ -85,12 +85,70 @@ class NeoForgeRunsTest {
             val parts = line.removePrefix("PROBE-IDE ").split('\t')
             parts[0] to parts.drop(1).associate { it.substringBefore('=') to it.substringAfter('=') }
         }
-        val ideServer = ide["addon Server (NeoForge, None)"] ?: throw AssertionError("IntelliJ has no NeoForge server run: $sync")
+        val ideServer = ide["Addon Server (NeoForge, None)"] ?: throw AssertionError("IntelliJ has no NeoForge server run: $sync")
         assertEquals(build.dir.resolve("run/neoforge-none/server").canonicalPath, File(ideServer.getValue("dir")).canonicalPath)
         assertEquals(setOf(":prepareAddonRunNeoforgeNone", ":recordActiveRunNeoforgeNone", ":addon-runs-neoforge:extractAtlantisAgent"), ideServer.getValue("before").split(' ').toSet(), "the IDE server run records its cell before launch")
-        val ideClient = ide["addon Client (Arclight NeoForge, Vault)"] ?: throw AssertionError("IntelliJ has no Arclight NeoForge client run: $sync")
+        val ideClient = ide["Addon Client (Arclight NeoForge, Vault)"] ?: throw AssertionError("IntelliJ has no Arclight NeoForge client run: $sync")
         assertEquals(":prepareAddonRunArclightNeoforgeVault", ideClient["before"])
         assertEquals(6, ide.size, "IntelliJ gets the six runs and no other: ${ide.keys}")
+        val ideSync = build.runAgain(":addon-runs-neoforge:neoForgeIdeSync", "--dry-run").output
+        assertTrue(":addon-runs-neoforge:neoForgeIdeSync SKIPPED" in ideSync, ideSync)
+        assertFalse(":addon-runs-neoforge:extractAtlantisAgent SKIPPED" in ideSync, "the IDE sync of ModDevGradle does not extract the agent: $ideSync")
+    }
+
+    /**
+     * Checks that a selection with only the NeoForge clients of Arclight NeoForge cells sets up no agent, because no
+     * NeoForge server runs in the hidden project.
+     */
+    @Test
+    fun clientsAloneSetUpNoAgent() {
+        val build = neoForgeBuild("neoforge-clients-only")
+        build.settings = selecting("cell(Platform.ARCLIGHT_NEOFORGE, Integration.NONE)")
+
+        val output = build.run(":addon-runs-neoforge:tasks", "--all").output
+
+        assertTrue("\nrunAddonClientArclightNeoforgeNone - " in output, output)
+        assertFalse("extractAtlantisAgent" in output, "no agent task without a NeoForge server: $output")
+    }
+
+    /**
+     * Checks that the runs of the hidden project use the base port and the server address of the Gradle properties:
+     * the clients join the address that the servers bind.
+     */
+    @Test
+    fun theRunsUseTheNetworkOfTheGradleProperties() {
+        val build = neoForgeBuild("neoforge-network")
+        build.settings = selecting("cell(Platform.NEOFORGE, Integration.PIXELMON)", "cell(Platform.ARCLIGHT_NEOFORGE, Integration.NONE)")
+        build.properties = "addon.runs.basePort=26000\naddon.runs.serverIp=192.168.0.5"
+
+        val runs = probes(build.run("help").output)
+
+        assertEquals("--quickPlayMultiplayer|192.168.0.5:26002", runs.getValue("addonClientNeoforgePixelmon")["program"])
+        assertEquals("--quickPlayMultiplayer|192.168.0.5:26020", runs.getValue("addonClientArclightNeoforgeNone")["program"])
+    }
+
+    /**
+     * Checks that a Kotlin addon, which applies the Kotlin plugin with a version as the style guide shows, builds with
+     * the settings plugin, and that the Fabric dev server and the NeoForge server load its Kotlin classes as the dev
+     * addon.
+     */
+    @Test
+    fun aKotlinAddonRunsItsKotlinClasses() {
+        val build = neoForgeBuild("kotlin-addon-runs")
+        build.addonPluginRequest = "kotlin(\"jvm\") version \"2.2.20\"\n    id(\"de.waterdu.atlantis.addon\")"
+        build.settings = selecting("cell(Platform.NEOFORGE, Integration.NONE)", "cell(Platform.FABRIC, Integration.NONE)")
+        build.build = FABRIC_DEV_PROBE
+        build.files["src/main/kotlin/example/Example.kt"] = "package example\n\nobject Example {\n    const val ID = \"functional\"\n}\n"
+
+        val output = build.run("classes").output
+
+        val kotlinClasses = "${build.dir.canonicalPath}/build/classes/kotlin/main"
+        assertTrue(File(kotlinClasses, "example/Example.class").isFile, "the build compiles the Kotlin source")
+        val neoForge = probes(output).getValue("addonServerNeoforgeNone").getValue("dev").split(File.pathSeparator)
+        assertTrue(kotlinClasses in neoForge, "the NeoForge server loads the Kotlin classes: $neoForge")
+        val fabric = output.lines().firstOrNull { it.startsWith("PROBE-FABRIC-DEV ") } ?: throw AssertionError("No probe of the Fabric dev server: $output")
+        val dev = fabric.removePrefix("PROBE-FABRIC-DEV ").split('|').single { it.startsWith("-Datlantis.trident.dev=") }
+        assertTrue(kotlinClasses in dev.substringAfter('=').split(File.pathSeparator), "the Fabric dev server loads the Kotlin classes: $dev")
     }
 
     /**
@@ -252,6 +310,13 @@ class NeoForgeRunsTest {
 
     private companion object {
         val NEOFORGE_SETUP = listOf("createMinecraftArtifacts", "downloadAssets", "neoForgeIdeSync")
+
+        val FABRIC_DEV_PROBE = """
+            |gradle.projectsEvaluated {
+            |    val loom = rootProject.extensions.getByType(net.fabricmc.loom.api.LoomGradleExtensionAPI::class.java)
+            |    println("PROBE-FABRIC-DEV " + loom.runs.getByName("addonServerFabricNone").vmArgs.joinToString("|"))
+            |}
+            |""".trimMargin()
 
         const val IMPORTS = """
             import de.waterdu.atlantis.addon.gradle.runs.Integration

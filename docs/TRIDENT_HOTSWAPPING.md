@@ -290,13 +290,13 @@ Arclight NeoForge or Arclight Fabric) with an integration (none, Pixelmon, Cobbl
 A run that loads the addon from its folders needs only a compile, and the watcher sees each compile. A run that loads
 the jar gets no watcher: use `addonReload`, which builds the jar first.
 
-If the Atlantis jar has no agent, a NeoForge run and the IDE sync fail. Fabric × None logs a warning and starts without
-the agent.
+If the Atlantis jar has no agent, a NeoForge server run fails. Fabric × None logs a warning and starts without the
+agent.
 
 Workflow:
 
 1. Start the server run of a cell: `./gradlew runAddonServer<Cell>`, such as `./gradlew runAddonServerFabricNone`, or
-   the IntelliJ run "addon Server (Fabric, None)". Start an Application run in debug mode for IDE HotSwap. The cell
+   the IntelliJ run "Addon Server (Fabric, None)". Start an Application run in debug mode for IDE HotSwap. The cell
    whose server started last is the active cell.
 2. Change the code, then compile: `./gradlew classes`, or Build → Recompile in IntelliJ. The watcher sees the new
    classes and applies them with its action (`hotswap` by default). With the watcher on, compiling is enough.
@@ -306,7 +306,7 @@ Workflow:
    `--force`. `--cell <cell>`, such as `--cell neoforge-pixelmon`, sends to the server of another cell. If a selected
    cell loads the jar, `addonReload` always builds the jar.
 4. To stop the server, run `./gradlew addonStop`. It sends `stop` over RCON to the server of the active cell (or of
-   `--cell <cell>`) and waits until the server has saved and closed. If you cancel a Gradle run, Gradle ends the game
+   `--cell <cell>`) and waits until the server has saved and closed. `--all` stops each running server of the addon. If you cancel a Gradle run, Gradle ends the game
    JVM, and a Fabric server does not save its world.
 
 With more than one selected cell and no active cell, `addonReload` and `addonStop` fail and ask for `--cell`.
@@ -326,7 +326,9 @@ addon {
 
 `rconPort` is deprecated and has no effect. Each cell has its own ports: the server port is `25600 + 10 × p + 2 × i`,
 where `p` is the platform (NeoForge 0, Fabric 1, Arclight NeoForge 2, Arclight Fabric 3) and `i` the integration (None
-0, Pixelmon 1, Cobblemon 2, Vault 3). The RCON port is the server port plus 1. Fabric × None has 25610 and 25611.
+0, Pixelmon 1, Cobblemon 2, Vault 3). The RCON port is the server port plus 1. Fabric × None has 25610 and 25611. The
+Gradle property `addon.runs.basePort` replaces 25600, and `addon.runs.serverIp` sets the address of the servers and of
+RCON (see the [style guide](ADDON_STYLE_GUIDE.md#dev-runs)).
 
 With `jbr = true`, the Gradle tasks of the server runs use a JBR 21 toolchain (`JvmVendorSpec.JETBRAINS`), and the runs
 get `-XX:+AllowEnhancedClassRedefinition` (with `-XX:+IgnoreUnrecognizedVMOptions`, so that a stock JVM still starts).

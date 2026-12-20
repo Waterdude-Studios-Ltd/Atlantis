@@ -240,11 +240,16 @@ addonRuns {
 **Tasks and IDE runs.**
 
 - The run tasks are `runAddonServer<Cell>` and `runAddonClient<Cell>`, such as `runAddonServerNeoforgeCobblemon`.
-  IntelliJ shows them after a Gradle sync as "addon Server (NeoForge, Cobblemon)" and "addon Client (NeoForge,
+  IntelliJ shows them after a Gradle sync as "Addon Server (NeoForge, Cobblemon)" and "Addon Client (NeoForge,
   Cobblemon)". `./gradlew tasks --group addon` lists them.
+- An IntelliJ start of a server or client run prepares its cell first, as the Gradle task does.
 - `./gradlew runServer` and `./gradlew runClient` fail and name the runs of a selected cell. The first IDE sync deletes
-  the old run configurations `Tine_Server.xml`, `Tine_Client.xml`, `Addon_Server.xml` and `Addon_Client.xml` in
-  `.idea/runConfigurations` once.
+  the old run configurations in `.idea/runConfigurations` once: `Tine_Server.xml`, `Tine_Client.xml`,
+  `Addon_Server.xml`, `Addon_Client.xml`, and those that earlier 10.0.0 builds wrote with a lowercase "addon", such
+  as `addon_Server__Fabric__None_.xml`.
+- When you remove a cell from the selection, the next IDE sync deletes the run configurations that the plugin and Loom
+  wrote for it, if you did not change them. A run configuration that you changed in IntelliJ, or made yourself, stays.
+  The plugin keeps its record in `.gradle/addon-runs/`, so `clean` does not reset it.
 - Before 10.0.0, the Fabric runs used `run/server` and `run/client`. To keep that world and its configs, move
   `run/server` to `run/fabric-none/server` and `run/client` to `run/fabric-none/client` before the first run.
 - Each cell has its own game folders, `run/<cell>/server` and `run/<cell>/client`, such as `run/neoforge-cobblemon/`.
@@ -254,14 +259,43 @@ addonRuns {
   `server.properties`, the jars of the cell in `mods/` and `plugins/`, and the first-run keys in the client's
   `options.txt`, so that no accessibility screen stops the client. Your own lines in the two files stay. It removes only
   the jars that it put there.
+- The prepare keeps `onboardAccessibility:false` in `options.txt` at each run. It sets `narrator:0`, `tutorialStep`,
+  `skipMultiplayerWarning` and `joinedFirstServer` only if the file does not set them, so your own narrator setting
+  stays.
+- Only you can read and write `server.properties` (mode 0600), because it holds the RCON password.
 - Each cell has its own ports, so two cells can run at the same time. The server port is `25600 + 10 × p + 2 × i`,
   where `p` is the platform (NeoForge 0, Fabric 1, Arclight NeoForge 2, Arclight Fabric 3) and `i` the integration
   (None 0, Pixelmon 1, Cobblemon 2, Vault 3). The RCON port is the server port plus 1. A client run joins the server of
   its own cell.
+- The Gradle property `addon.runs.basePort` (default `25600`, from 1024 to 65498) moves all ports, for example so that
+  two addon projects can run the same cell at the same time. Put it in the `gradle.properties` of one of them.
+- The servers bind `127.0.0.1`, so only this computer can join them. The Gradle property `addon.runs.serverIp` sets
+  another address. Empty (`addon.runs.serverIp=`), the servers bind all addresses, so that a second device on the
+  network can join. The client runs then join `127.0.0.1`; with a set address, they join that address. Minecraft binds
+  RCON to the same address, and the plugin cannot keep RCON on `127.0.0.1` while the server binds another one. Each
+  device that reaches the server port then also reaches RCON, which only its generated password protects. Set the
+  property only on a network that you trust.
+- After you change `addon.runs.basePort` or `addon.runs.serverIp`, sync the IDE. The sync deletes each IntelliJ client
+  run that Loom wrote and that joins the old address, so that Loom writes it again with the new one. A client run that
+  you changed stays: the sync logs its name and the old address, so delete it and sync again, or change its program
+  arguments.
 - The NeoForge runs are in a hidden project, `:addon-runs-neoforge` in `.gradle/addon-runs/neoforge`. The settings
   plugin adds it only if a selected cell runs NeoForge, as server or as client. Its IntelliJ module is
   `<root>.addon-runs-neoforge.runs`. `build`, `jar`, `test` and `clean` of the addon do not set up NeoForge. The first
-  NeoForge run does, in about a minute.
+  NeoForge run does, in about a minute. The first IDE sync with such a cell sets up NeoForge too: it downloads
+  NeoForge and Minecraft and can take several minutes.
+- The NeoForge cells need the addon as the root project of its build: the hidden project runs the addon of the root
+  project, and the build fails with a message if the root project does not apply the addon plugin. A `subprojects { }`
+  or `allprojects { }` block in the root build script also reaches the hidden project. Leave it out by its path:
+  ```kotlin
+  subprojects {
+      if (path != ":addon-runs-neoforge") {
+          // ...
+      }
+  }
+  ```
+- `run/` holds the game folders, with the downloaded jars of the runs, such as Pixelmon, whose license does not allow
+  others to share it. Keep `run/` out of git: put `run/` in `.gitignore`.
 
 **How each run loads the addon.**
 
@@ -318,19 +352,25 @@ addonRuns {
     change to their VM options, such as `-Xmx4G`: Loom does not write over a run configuration that exists. The IntelliJ
     runs that start a Gradle task use the settings of that task.
 - Stop a server with `./gradlew addonStop`. It saves the worlds (see
-  [Trident hotswapping](TRIDENT_HOTSWAPPING.md#8-development-with-the-addon-plugin)). If you cancel a Gradle run,
+  [Trident hotswapping](TRIDENT_HOTSWAPPING.md#8-development-with-the-addon-plugin)). `./gradlew addonStop --all`
+  stops each running server of the addon, also of a cell that is no longer selected. If you cancel a Gradle run,
   Gradle ends the game JVM, and a Fabric server does not save.
 
 **Mods and addons that you add.**
 
 - `extraMods` installs a mod in the server and client `mods/` of each cell that its filter selects. `extraPlugins`
   installs a Bukkit plugin in the `plugins/` of the Arclight servers that its filter selects. Each takes a dependency
-  notation or a file:
+  notation or a `File`. A string is always a dependency notation, `group:name:version`, so pass a local jar as a
+  `File`; the build fails at once for a string that looks like a path:
   ```kotlin
   addonRuns {
       extraMods({ it.platform.loader == Platform.FABRIC }, "com.example:my-mod:1.0.0")
+      extraPlugins({ it.platform.isArclight }, file("libs/MyPlugin.jar"))
   }
   ```
+- A cell does not install an extra mod whose module it installs itself, such as Cobblemon in a Cobblemon cell, and the
+  build logs a warning that names the Gradle property that sets the version of that module, such as
+  `addon.cobblemon`.
 - On Fabric × None, a mod on the run class path of the addon (`modLocalRuntime`) reaches the runs as before, and the
   plugin does not install that module again. Use the Fabric × Cobblemon cell for Cobblemon: on the Loom dev runtime,
   Cobblemon needs the Kotlin plugin, its transitive dependencies and an icu4j 71.1 pin in the build of the addon.

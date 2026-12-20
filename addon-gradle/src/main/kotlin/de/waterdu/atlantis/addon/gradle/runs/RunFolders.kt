@@ -5,13 +5,8 @@ import java.io.File
 import java.util.Properties
 
 /**
- * The game folders and ports of the cells. Each cell has its own server folder `run/<cell>/server` in the addon project,
- * so that the worlds and configs of cells never mix, and its own ports, so that two cells can run at once.
- *
- * The ports follow one formula. The server port is `25600 + 10 × p + 2 × i`, where `p` is the position of the platform
- * in [Platform] (0 to 3) and `i` is the position of the integration in [Integration] (0 to 3). The RCON port is the
- * server port plus 1. So the ports are 25600 to 25637, each cell has two of its own, and no cell uses Minecraft's
- * default ports 25565 and 25575, which a server that the author starts by hand uses.
+ * The game folders of the cells. Each cell has its own server folder `run/<cell>/server` in the addon project, so that
+ * the worlds and configs of cells never mix. [RunNetwork] gives the ports of the cells.
  */
 object RunFolders {
 
@@ -47,26 +42,6 @@ object RunFolders {
      * @return the folder, relative to the addon project
      */
     fun client(cell: Cell): String = "$ROOT/${cell.client.id}/client"
-
-    /**
-     * Gives the server port of a cell, `25600 + 10 × p + 2 × i`.
-     *
-     * @param cell the cell
-     * @return the port
-     */
-    fun serverPort(cell: Cell): Int = BASE_PORT + PLATFORM_STEP * cell.platform.ordinal + INTEGRATION_STEP * cell.integration.ordinal
-
-    /**
-     * Gives the RCON port of a cell, the server port plus 1.
-     *
-     * @param cell the cell
-     * @return the port
-     */
-    fun rconPort(cell: Cell): Int = serverPort(cell) + 1
-
-    private const val BASE_PORT = 25600
-    private const val PLATFORM_STEP = 10
-    private const val INTEGRATION_STEP = 2
 }
 
 /**
@@ -79,7 +54,8 @@ object RunFolders {
 data class RunTarget(val description: String, val serverProperties: File, val defaultRconPort: Int) {
 
     /**
-     * Reads the RCON settings of the server from [serverProperties].
+     * Reads the RCON settings of the server from [serverProperties]. Minecraft binds RCON to the `server-ip` of the
+     * file, so the address is that one, or the loopback address if the server binds all addresses.
      *
      * @return the settings, or `null` if the file does not exist, RCON is off, or it has no password
      */
@@ -92,16 +68,17 @@ data class RunTarget(val description: String, val serverProperties: File, val de
         serverProperties.reader().use(properties::load)
         val password = properties.getProperty(RCON_PASSWORD)?.takeIf { it.isNotBlank() && properties.getProperty(ENABLE_RCON)?.trim() == "true" } ?: return null
         val port = properties.getProperty(RCON_PORT)?.trim()?.toIntOrNull() ?: defaultRconPort
-        return RconSettings(port, password)
+        return RconSettings(RunNetwork.hostOf(properties.getProperty(SERVER_IP).orEmpty()), port, password)
     }
 
     /**
      * The RCON settings of a server.
      *
+     * @property host the address of RCON
      * @property port the RCON port
      * @property password the RCON password
      */
-    data class RconSettings(val port: Int, val password: String)
+    data class RconSettings(val host: String, val port: Int, val password: String)
 
     companion object {
 
@@ -121,30 +98,36 @@ data class RunTarget(val description: String, val serverProperties: File, val de
         const val RCON_PASSWORD = "rcon.password"
 
         /**
-         * Finds the server to talk to. The order is: the cell named with `--cell`, the active cell that the last prepare
-         * recorded, and the only selected cell.
+         * The key of the server property that sets the address that the server and RCON bind to.
+         */
+        const val SERVER_IP = "server-ip"
+
+        /**
+         * Finds the server to talk to. The order is: the cell named with `--cell`, the active cell, which is the cell
+         * whose server started last, and the only selected cell.
          *
          * @param projectDir the folder of the addon project
          * @param requested the ID of the cell named with `--cell`, or `null`
          * @param activeRun the file that names the active cell
          * @param cells the IDs of the selected cells
+         * @param basePort the base of the ports of the cells, from [RunNetwork.basePort]
          * @return the server
          * @throws GradleException if [requested] is not a selected cell, or if no selected cell is active and more than
          *     one is selected
          */
-        fun resolve(projectDir: File, requested: String?, activeRun: File, cells: Set<String>): RunTarget {
+        fun resolve(projectDir: File, requested: String?, activeRun: File, cells: Set<String>, basePort: Int): RunTarget {
             if (requested != null) {
                 if (requested !in cells) {
                     throw GradleException("The cell $requested is not selected. The selected cells are ${cells.joinToString()}.")
                 }
 
-                return of(projectDir, requested)
+                return of(projectDir, requested, basePort)
             }
 
             val active = if (activeRun.isFile) activeRun.readText().trim() else null
             return when {
-                active != null && active in cells -> of(projectDir, active)
-                cells.size == 1 -> of(projectDir, cells.single())
+                active != null && active in cells -> of(projectDir, active, basePort)
+                cells.size == 1 -> of(projectDir, cells.single(), basePort)
                 else -> throw GradleException("No cell is active, and several are selected. Name one with --cell: ${cells.joinToString()}.")
             }
         }
@@ -154,15 +137,16 @@ data class RunTarget(val description: String, val serverProperties: File, val de
          *
          * @param projectDir the folder of the addon project
          * @param id the ID of the cell
+         * @param basePort the base of the ports of the cells, from [RunNetwork.basePort]
          * @return the server
          * @throws GradleException if no valid cell has the ID
          */
-        private fun of(projectDir: File, id: String): RunTarget {
+        fun of(projectDir: File, id: String, basePort: Int): RunTarget {
             val cell = Cell.fromId(id) ?: throw GradleException("No cell has the ID $id.")
             return RunTarget(
                 "the server of the cell ${cell.displayName}",
                 projectDir.resolve(RunFolders.server(cell)).resolve(RunFolders.SERVER_PROPERTIES),
-                RunFolders.rconPort(cell)
+                RunNetwork(basePort, RunNetwork.LOOPBACK).rconPort(cell)
             )
         }
     }

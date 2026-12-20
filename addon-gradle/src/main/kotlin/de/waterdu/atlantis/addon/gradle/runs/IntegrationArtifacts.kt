@@ -251,6 +251,24 @@ object IntegrationArtifacts {
     }
 
     /**
+     * Gives the extra mods of a cell whose module the cell installs itself, on its server or its client. [of] drops
+     * them, so the version of the extra mod has no effect: the Gradle property of the module sets it.
+     *
+     * @param cell the cell
+     * @param extraMods the extra mods of the cell, from [AddonRunsExtension.extraModsOf]
+     * @param versions the versions of the runs
+     * @return each such extra mod with the Gradle property that sets the version of its module, such as
+     *     `addon.cobblemon`, in the order of [extraMods]
+     */
+    fun ownModules(cell: Cell, extraMods: List<Any>, versions: AddonVersions): List<Pair<Any, String>> {
+        val own = Side.entries.flatMap { of(cell, it, versions).mods }.mapNotNull(::moduleOf).toSet()
+        val properties = VERSION_PROPERTIES + ("${versions.group}:$UNIVERSAL_ARTIFACT" to "addon.atlantis")
+        return extraMods.mapNotNull { notation ->
+            moduleOfNotation(notation)?.takeIf { it in own }?.let { module -> properties[module]?.let { notation to it } }
+        }
+    }
+
+    /**
      * Gives the URL of the Pixelmon jar.
      *
      * @param versions the versions of the runs
@@ -333,4 +351,11 @@ object IntegrationArtifacts {
     }
 
     private const val UNIVERSAL_ARTIFACT = "atlantis"
+
+    private val VERSION_PROPERTIES = mapOf(
+        "net.fabricmc.fabric-api:fabric-api" to "addon.fabricApi",
+        "com.cobblemon:neoforge" to "addon.cobblemon",
+        "com.cobblemon:fabric" to "addon.cobblemon",
+        "maven.modrinth:kotlin-for-forge" to "addon.kotlinForForge"
+    )
 }

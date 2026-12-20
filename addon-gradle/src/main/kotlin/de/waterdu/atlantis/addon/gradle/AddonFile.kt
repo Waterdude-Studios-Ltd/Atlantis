@@ -20,8 +20,9 @@ import java.nio.file.StandardCopyOption
  * it in `mods/`: the loaders only read `*.jar` files there, so they do not see it, and Trident loads it.
  *
  * The jar stays the artifact of the build: dependency resolution, the Maven publication and other addons that depend on
- * this addon use the jar. The addon Server run uses neither file: it loads the addon from its class and resource
- * folders, so that hotswap and the file watcher see each compile without a new archive.
+ * this addon use the jar. The server runs of the cells use no addon file: they load the addon from its class and
+ * resource folders, so that hotswap and the file watcher see each compile without a new archive, or, on intermediary
+ * names, from its jar.
  */
 abstract class AddonFile : DefaultTask() {
 

@@ -117,6 +117,24 @@ class IntegrationArtifactsTest {
     }
 
     /**
+     * Checks that an extra mod whose module the cell installs itself is named with the Gradle property of its version,
+     * on the side that installs it, and that other extra mods and the modules of other cells are not.
+     */
+    @Test
+    fun anExtraModOfAnOwnModuleNamesItsProperty() {
+        val pin = "com.cobblemon:fabric:1.7.0+1.21.1"
+        val forge = "maven.modrinth:kotlin-for-forge:5.9.0"
+        val fabricApi = "net.fabricmc.fabric-api:fabric-api:0.100.0+1.21.1"
+        val universal = "de.waterdu.atlantis:atlantis:9.0.0+1.21.1"
+        val other = "example:mod:1.0"
+        val extras = listOf(pin, forge, fabricApi, universal, other)
+
+        assertEquals(listOf(pin to "addon.cobblemon", fabricApi to "addon.fabricApi", universal to "addon.atlantis"), IntegrationArtifacts.ownModules(Cell(Platform.FABRIC, Integration.COBBLEMON), extras, versions))
+        assertEquals(listOf(forge to "addon.kotlinForForge", universal to "addon.atlantis"), IntegrationArtifacts.ownModules(Cell(Platform.NEOFORGE, Integration.COBBLEMON), extras, versions))
+        assertEquals(emptyList<Pair<Any, String>>(), IntegrationArtifacts.ownModules(Cell.DEFAULT, extras, versions), "the Fabric dev runs install no module of their own")
+    }
+
+    /**
      * Gives the artifacts of a cell without options.
      *
      * @param cell the cell

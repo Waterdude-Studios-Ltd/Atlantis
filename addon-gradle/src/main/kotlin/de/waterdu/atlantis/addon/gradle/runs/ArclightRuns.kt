@@ -18,7 +18,7 @@ import java.io.File
 
 /**
  * Adds the server runs of the Arclight cells to the addon project. Each Arclight cell gets a Gradle task,
- * `runAddonServer<cell>` ("addon Server (Arclight NeoForge, Vault)" in IntelliJ), that starts the Arclight server jar
+ * `runAddonServer<cell>` ("Addon Server (Arclight NeoForge, Vault)" in IntelliJ), that starts the Arclight server jar
  * with [ArclightLauncher] in the cell's server folder.
  *
  * The cell's prepare task ([PrepareAddonRun]) downloads the Arclight jar into the plugin's cache and seeds its loader
