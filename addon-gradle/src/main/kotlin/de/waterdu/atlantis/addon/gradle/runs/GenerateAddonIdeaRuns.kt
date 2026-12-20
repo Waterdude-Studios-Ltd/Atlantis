@@ -16,17 +16,18 @@ import java.io.File
 
 /**
  * Writes the IntelliJ run configurations of the runs that are Gradle tasks, such as the Loom production runs of Fabric
- * × Cobblemon, into `.idea/runConfigurations`. As Loom does for its runs, it writes only the files that are missing, so
- * that changes that the author makes in the IDE stay. It also makes the game folders of the runs, because IntelliJ does
- * not start a run whose working folder is missing.
+ * × Cobblemon and the Arclight servers, into `.idea/runConfigurations`. As Loom does for its runs, it writes only the
+ * files that are missing, so that changes that the author makes in the IDE stay. It also makes the game folders of the
+ * runs, because IntelliJ does not start a run whose working folder is missing.
  *
  * At its first run in a project, it deletes `Addon_Server.xml` and `Addon_Client.xml`, the run configurations of the
  * plugin before cells, because Loom never writes over a run configuration. It then records this in a marker file, so
  * that it never deletes a run configuration that the author makes later with one of these names.
  *
  * It adds a Gradle task to the "before launch" steps of the run configurations that Loom writes, where [beforeRuns]
- * asks for one, such as [RecordActiveRun] for a server run. It does this for the files that exist when it runs, and
- * again after Loom's `ideaSyncTask` has written new files. A step that is already there is not added again.
+ * asks for one, such as [RecordActiveRun] for a server run or the prepare task of an Arclight Fabric cell for its client
+ * run. It does this for the files that exist when it runs, and again after Loom's `ideaSyncTask` has written new
+ * files. A step that is already there is not added again.
  *
  * Loom's `ideaSyncTask`, which runs at each IntelliJ sync, depends on this task.
  */

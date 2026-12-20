@@ -1,6 +1,7 @@
 package de.waterdu.atlantis.addon.gradle.runs
 
 import de.waterdu.atlantis.addon.gradle.AddonVersions
+import de.waterdu.atlantis.addon.gradle.remote.ArclightInstaller
 import org.gradle.api.artifacts.ModuleDependency
 import java.io.File
 import java.io.Serializable
@@ -111,6 +112,16 @@ data class CellArtifacts(val mods: List<RunArtifact>, val plugins: List<RunArtif
 data class RunDownload(val url: String, val fileName: String, val side: Side, val folder: String, val overrideProperty: String?) : Serializable
 
 /**
+ * The Arclight server jar of an Arclight cell, which the prepare task downloads into the plugin's cache. The server
+ * run starts it from there.
+ *
+ * @property url the URL of the jar
+ * @property fileName the name of the jar in the cache
+ * @property loader the loader of the jar, `neoforge` or `fabric`, for [ArclightInstaller.seed]
+ */
+data class ArclightDownload(val url: String, val fileName: String, val loader: String) : Serializable
+
+/**
  * Gives the mods and plugins that each side of each cell installs:
  *
  * | Runtime | Mods | Plugins |
@@ -124,7 +135,8 @@ data class RunDownload(val url: String, val fileName: String, val side: Side, va
  * and plugins of `addonRuns { }` that match the cell come last. Only Arclight servers load plugins. A mod whose module
  * is already in the list is not added again, and in a run that uses the addon's run class path, a mod whose module is
  * on that class path is not added either, so no mod loads twice. Mods and plugins go into the game folder as they
- * are, without their dependencies.
+ * are, without their dependencies. The Arclight server jar of an Arclight cell is not in the game folder: [arclight]
+ * gives it.
  */
 object IntegrationArtifacts {
 
@@ -217,6 +229,26 @@ object IntegrationArtifacts {
      * @return the file name, for example `atlantis-10.0.0+1.21.1.jar`
      */
     fun universalJarName(versions: AddonVersions): String = "$UNIVERSAL_ARTIFACT-${versions.atlantisArtifact}.jar"
+
+    /**
+     * Gives the Arclight server jar of a cell.
+     *
+     * @param cell the cell
+     * @param versions the versions of the runs
+     * @return the jar, or `null` if the server of the cell is not an Arclight server
+     */
+    fun arclight(cell: Cell, versions: AddonVersions): ArclightDownload? {
+        if (!cell.platform.isArclight) {
+            return null
+        }
+
+        val loader = cell.platform.loader.id
+        return ArclightDownload(
+            ArclightInstaller.jarUrl(versions.arclightRelease, loader, versions.minecraft, versions.arclightBuild),
+            ArclightInstaller.jarName(loader, versions.minecraft, versions.arclightBuild),
+            loader
+        )
+    }
 
     /**
      * Gives the URL of the Pixelmon jar.

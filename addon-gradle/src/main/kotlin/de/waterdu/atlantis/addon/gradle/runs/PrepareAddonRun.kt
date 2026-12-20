@@ -1,6 +1,7 @@
 package de.waterdu.atlantis.addon.gradle.runs
 
 import de.waterdu.atlantis.addon.gradle.AddonVersions
+import de.waterdu.atlantis.addon.gradle.remote.ArclightInstaller
 import de.waterdu.atlantis.addon.gradle.remote.Downloads
 import de.waterdu.atlantis.addon.gradle.remote.ManagedInstall
 import groovy.json.JsonOutput
@@ -19,6 +20,7 @@ import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFiles
 import org.gradle.api.tasks.Internal
+import org.gradle.api.tasks.Optional
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
@@ -34,7 +36,9 @@ import java.util.HexFormat
  * In the server folder it writes `eula.txt` and sets these keys of `server.properties`, and keeps the other lines:
  * `online-mode=false`, so that the dev client can join, `server-ip=127.0.0.1`, the cell's ports from [RunFolders],
  * and RCON with a password that it keeps from the last prepare. It installs the cell's mods into `mods`, its Bukkit
- * plugins into `plugins` and the addons that this addon depends on into `config/atlantis/trident`. In the client folder
+ * plugins into `plugins` and the addons that this addon depends on into `config/atlantis/trident`. For an Arclight cell,
+ * it downloads the Arclight server jar into the plugin's cache and seeds its loader installer in the server folder
+ * ([ArclightInstaller.seed]), so that Arclight's first launch does not need its own mirror. In the client folder
  * it installs the client's mods and sets the first-run options in `options.txt`, so that no onboarding screen blocks
  * quick play. Each game folder lists what the task installed in its `.atlantis-managed`, so the next prepare removes
  * only those files. It never changes the active run: only a server run does that, through [RecordActiveRun].
@@ -133,6 +137,14 @@ abstract class PrepareAddonRun : DefaultTask() {
     abstract val fabricLoaderOverride: Property<Boolean>
 
     /**
+     * The Arclight server jar of the cell, from [IntegrationArtifacts.arclight], or no value if the cell is not an
+     * Arclight cell.
+     */
+    @get:Input
+    @get:Optional
+    abstract val arclight: Property<ArclightDownload>
+
+    /**
      * Whether the files of [downloadCache] are installed as hard links, with a copy where a link is not possible.
      * Defaults to `true`, because Pixelmon alone is 401 MB. Every other file is copied, because its source can change in
      * place, such as a jar in `~/.m2` that a local publish writes again (see [ManagedInstall.install]).
@@ -147,10 +159,10 @@ abstract class PrepareAddonRun : DefaultTask() {
     }
 
     /**
-     * Writes the game folders and records the active cell.
+     * Writes the game folders.
      *
      * @throws GradleException if a file of [overrides] does not exist, a download fails, two installed files have the same
-     *     name, or a config file of the server is invalid
+     *     name, a config file of the server is invalid, or the seeded installer of Arclight has the wrong SHA-1
      */
     @TaskAction
     fun prepare() {
@@ -188,6 +200,10 @@ abstract class PrepareAddonRun : DefaultTask() {
 
             if (fabricLoaderOverride.get()) {
                 writeFabricLoaderOverride(server.resolve(FABRIC_LOADER_DEPENDENCIES))
+            }
+
+            arclight.orNull?.let { jar ->
+                ArclightInstaller.seed(Downloads.cached(jar.url, cache.resolve(jar.fileName)), server, jar.loader)
             }
         }
 
@@ -289,14 +305,23 @@ abstract class PrepareAddonRun : DefaultTask() {
                 clientMods.from(sources(Side.CLIENT, MODS) { it.mods })
                 this.addonRuntime.from(addonRuntime)
                 this.downloads.set(downloads)
-                downloadCache.set(project.gradle.gradleUserHomeDir.resolve(DOWNLOAD_CACHE))
+                downloadCache.set(downloadCache(project))
                 fabricLoaderOverride.set(IntegrationArtifacts.needsFabricLoaderOverride(cell))
+                arclight.set(IntegrationArtifacts.arclight(cell, versions))
 
                 if (pixelmonJar != null && cell.integration == Integration.PIXELMON) {
                     overrides.put(IntegrationArtifacts.PIXELMON_JAR_PROPERTY, pixelmonJar)
                 }
             }
         }
+
+        /**
+         * Gives the folder where the prepare tasks keep their downloads between builds, in the Gradle home.
+         *
+         * @param project the addon project
+         * @return the folder
+         */
+        fun downloadCache(project: Project): File = project.gradle.gradleUserHomeDir.resolve(DOWNLOAD_CACHE)
 
         /**
          * Writes the first-run options into the `options.txt` of a client folder, and keeps its other lines.

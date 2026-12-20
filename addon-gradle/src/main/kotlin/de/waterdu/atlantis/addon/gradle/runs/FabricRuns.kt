@@ -38,6 +38,11 @@ import java.util.jar.JarFile
  *   Atlantis remaps to intermediary, so the server task builds the jar first.
  * - **Arclight Fabric × Cobblemon** gets the same production client, `runAddonClientArclightFabricCobblemon`, which
  *   uses the client folder of Fabric × Cobblemon and joins the port of the Arclight cell.
+ * - **Arclight Fabric × None and × Vault** get a Loom dev client each, `runAddonClientArclightFabricNone` and
+ *   `runAddonClientArclightFabricVault`, which use the client folder of Fabric × None and join the port of their
+ *   Arclight cell. They prepare their own cell first: the task depends on the cell's prepare task, and the IntelliJ run
+ *   configuration runs it before launch. The `classes` task of `addonRun` does not depend on it, so that a build of the
+ *   dev runs does not prepare an Arclight server. [ArclightRuns] adds the Arclight servers.
  *
  * Loom marks its production run tasks as untracked only on their abstract base class, which Gradle does not apply to
  * them, so they would be up to date at their second start. This plugin marks each of them as untracked.
@@ -90,7 +95,7 @@ object FabricRuns {
                 productionServers += cell to productionServer(cell, versions, ideaRuns)
             }
 
-            if (cell.platform == Platform.FABRIC && clientRuntime == RunRuntime.FABRIC_DEV) {
+            if (cell.platform.loader == Platform.FABRIC && clientRuntime == RunRuntime.FABRIC_DEV) {
                 devClient(loom, cell, addonRun, ideaRuns)
             }
 
@@ -158,7 +163,9 @@ object FabricRuns {
     }
 
     /**
-     * Adds the Loom dev client run that joins the server of a cell.
+     * Adds the Loom dev client run that joins the server of a cell. For a Fabric cell, the `classes` task of `addonRun`
+     * runs the cell's prepare task, as for the dev server. For an Arclight Fabric cell, the IntelliJ run configuration
+     * runs it before launch.
      *
      * @param loom the Loom extension of the project
      * @param cell the cell whose server the client joins
@@ -167,7 +174,12 @@ object FabricRuns {
      */
     private fun Project.devClient(loom: LoomGradleExtensionAPI, cell: Cell, addonRun: SourceSet, ideaRuns: TaskProvider<GenerateAddonIdeaRuns>) {
         val prepare = tasks.named(RunNames.prepareTask(cell))
-        tasks.named(addonRun.classesTaskName) { dependsOn(prepare) }
+        if (cell.platform == Platform.FABRIC) {
+            tasks.named(addonRun.classesTaskName) { dependsOn(prepare) }
+        } else {
+            val path = GenerateAddonIdeaRuns.taskPath(this, prepare.name)
+            ideaRuns.configure { beforeRuns.put(GenerateAddonIdeaRuns.fileName(RunNames.clientIdeName(cell)), path) }
+        }
 
         loom.runs.create(RunNames.clientRun(cell)) {
             client()

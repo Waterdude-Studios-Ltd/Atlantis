@@ -6,6 +6,7 @@ import de.waterdu.atlantis.addon.gradle.remote.UpdateJson
 import de.waterdu.atlantis.addon.gradle.remote.UploadUpdateJson
 import de.waterdu.atlantis.addon.gradle.runs.AddonRunsExtension
 import de.waterdu.atlantis.addon.gradle.runs.AddonStop
+import de.waterdu.atlantis.addon.gradle.runs.ArclightRuns
 import de.waterdu.atlantis.addon.gradle.runs.Cell
 import de.waterdu.atlantis.addon.gradle.runs.FabricRuns
 import de.waterdu.atlantis.addon.gradle.runs.GenerateAddonIdeaRuns
@@ -63,12 +64,13 @@ import java.net.URI
  * plugin reads the selection, or Fabric with no integration if the settings plugin is not applied. Each selected cell
  * gets a prepare task, `prepareAddonRun<cell>`, which writes the cell's game folders in `run/<cell>` (see
  * [PrepareAddonRun] and [RunFolders]), and its runs, `runAddonServer<cell>` and `runAddonClient<cell>`. [FabricRuns]
- * adds the runs of the Fabric cells. The hidden project `:addon-runs-neoforge` ([NeoForgeRunsPlugin]) has the runs of
- * the NeoForge cells and the NeoForge clients of the Arclight NeoForge cells. The addons that this addon depends on go
- * in the `addonRuntime` configuration, and each prepare task installs them on its server. `addonStop` stops the server of the active cell over RCON, and
- * `addonReload` reloads the addon on it. Both take `--cell` to name another cell. At an IntelliJ sync,
- * [GenerateAddonIdeaRuns] writes the run configurations of the runs that are Gradle tasks, and deletes the run
- * configurations of the plugin before cells once.
+ * adds the runs of the Fabric cells and the Fabric clients of the Arclight Fabric cells, and [ArclightRuns] the servers
+ * of the Arclight cells. The hidden project `:addon-runs-neoforge` ([NeoForgeRunsPlugin]) has the runs of the NeoForge
+ * cells and the NeoForge clients of the Arclight NeoForge cells. The addons that this addon depends on go in the
+ * `addonRuntime` configuration, and each prepare task installs them on its server. `addonStop` stops the server of the
+ * active cell over RCON, and `addonReload` reloads the addon on it. Both take `--cell` to name another cell. At an
+ * IntelliJ sync, [GenerateAddonIdeaRuns] writes the run configurations of the runs that are Gradle tasks, and deletes
+ * the run configurations of the plugin before cells once.
  *
  * The `addon { updates { } }` extension configures the addon's update JSON. `generateUpdateJson` writes it to
  * `build/addon/updates/<id>.json`, and `uploadUpdateJson` uploads it over SFTP. The upload reads the Gradle properties
@@ -166,7 +168,9 @@ class AddonPlugin : Plugin<Project> {
         configureArtifact(versions, updates)
         val addonRun = configureRuns()
         configureCells(cells, versions, runs)
-        FabricRuns.configure(this, cells, versions, hotswap, addonRun, GenerateAddonIdeaRuns.register(this))
+        val ideaRuns = GenerateAddonIdeaRuns.register(this)
+        FabricRuns.configure(this, cells, versions, hotswap, addonRun, ideaRuns)
+        ArclightRuns.configure(this, cells, versions, hotswap, ideaRuns)
         configureUpdates(updates)
     }
 

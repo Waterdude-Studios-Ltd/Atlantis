@@ -1,4 +1,5 @@
 import de.waterdu.atlantis.addon.gradle.remote.ArclightInstaller
+import de.waterdu.atlantis.addon.gradle.remote.ArclightLauncher
 import de.waterdu.atlantis.addon.gradle.remote.DownloadFile
 import de.waterdu.atlantis.addon.gradle.remote.ManagedInstall
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
@@ -24,10 +25,10 @@ fun download(name: String, url: String, fileName: String) = tasks.register<Downl
     destination = arclightDownloads.map { it.file(fileName) }
 }
 
-val arclightJarName = "arclight-$arclightLoader-${commonMod.mc}-${commonMod.prop("arclight_build")}.jar"
+val arclightJarName = ArclightInstaller.jarName(arclightLoader, commonMod.mc, commonMod.prop("arclight_build"))
 val downloadArclight = download(
     "arclight",
-    "https://github.com/IzzelAliz/Arclight/releases/download/${commonMod.prop("arclight_release")}/$arclightJarName",
+    ArclightInstaller.jarUrl(commonMod.prop("arclight_release"), arclightLoader, commonMod.mc, commonMod.prop("arclight_build")),
     arclightJarName
 )
 
@@ -110,11 +111,6 @@ tasks.register<JavaExec>("runArclightServer") {
     dependsOn(prepareArclightServer)
 
     javaLauncher = javaToolchains.launcherFor(java.toolchain)
-    classpath(downloadArclight.flatMap { it.destination })
-    mainClass = "io.izzel.arclight.server.Launcher"
     maxHeapSize = "4G"
-    args("nogui")
-
-    workingDir(arclightRunDir)
-    standardInput = System.`in`
+    ArclightLauncher.configure(this, downloadArclight.flatMap { it.destination }, arclightRunDir)
 }

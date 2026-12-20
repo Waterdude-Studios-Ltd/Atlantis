@@ -150,6 +150,12 @@ class AddonBuild(private val name: String) {
         val VERSION: String = property("version")
 
         /**
+         * The folder where the prepare tasks of all builds keep their downloads: the download cache of the plugin in the
+         * Gradle home of TestKit.
+         */
+        val DOWNLOAD_CACHE: File = File(property("testKit"), "caches/atlantis/addon-runs")
+
+        /**
          * Reads a setting that the `functionalTest` task passes to the tests.
          *
          * @param key the key of the setting, without the `addon.functional.` prefix
