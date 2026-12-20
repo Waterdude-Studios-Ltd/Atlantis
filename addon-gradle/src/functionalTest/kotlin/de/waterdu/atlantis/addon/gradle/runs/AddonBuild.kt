@@ -49,6 +49,12 @@ class AddonBuild(private val name: String) {
     var properties: String = ""
 
     /**
+     * More files of the build, by their path relative to the root folder. Each run writes them after it deletes the
+     * files of the earlier run.
+     */
+    val files: MutableMap<String, String> = mutableMapOf()
+
+    /**
      * Writes the build and runs it with the given arguments, and expects it to pass.
      *
      * @param arguments the arguments of the Gradle command line
@@ -63,6 +69,15 @@ class AddonBuild(private val name: String) {
      * @return the result of the build
      */
     fun fail(vararg arguments: String): BuildResult = runner(arguments).buildAndFail()
+
+    /**
+     * Runs the build again with the given arguments, and expects it to pass. It keeps every file of the earlier run,
+     * the configuration cache too, and writes nothing.
+     *
+     * @param arguments the arguments of the Gradle command line
+     * @return the result of the build
+     */
+    fun runAgain(vararg arguments: String): BuildResult = gradle(arguments).build()
 
     /**
      * Writes the build files and makes a runner for them. It deletes every file of an earlier run first, except
@@ -102,13 +117,22 @@ class AddonBuild(private val name: String) {
             |""".trimMargin()
         )
         dir.resolve("gradle.properties").writeText("org.gradle.jvmargs=-Xmx3G\n$properties\n")
+        files.forEach { (path, text) -> dir.resolve(path).apply { parentFile.mkdirs() }.writeText(text) }
 
-        return GradleRunner.create()
-            .withProjectDir(dir)
-            .withTestKitDir(File(property("testKit")))
-            .withArguments(arguments.toList() + "--stacktrace")
-            .forwardOutput()
+        return gradle(arguments)
     }
+
+    /**
+     * Makes a runner for the build as it is on disk.
+     *
+     * @param arguments the arguments of the Gradle command line
+     * @return the runner
+     */
+    private fun gradle(arguments: Array<out String>): GradleRunner = GradleRunner.create()
+        .withProjectDir(dir)
+        .withTestKitDir(File(property("testKit")))
+        .withArguments(arguments.toList() + "--stacktrace")
+        .forwardOutput()
 
     /**
      * Deletes the files of an earlier run, except Loom's cache in `.gradle/loom-cache`.

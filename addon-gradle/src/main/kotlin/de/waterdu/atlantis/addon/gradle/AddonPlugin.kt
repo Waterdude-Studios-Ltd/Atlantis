@@ -5,12 +5,18 @@ import de.waterdu.atlantis.addon.gradle.remote.GenerateUpdateJson
 import de.waterdu.atlantis.addon.gradle.remote.UpdateJson
 import de.waterdu.atlantis.addon.gradle.remote.UploadUpdateJson
 import de.waterdu.atlantis.addon.gradle.runs.AddonRunsExtension
+import de.waterdu.atlantis.addon.gradle.runs.AddonStop
+import de.waterdu.atlantis.addon.gradle.runs.Cell
+import de.waterdu.atlantis.addon.gradle.runs.IntegrationArtifacts
+import de.waterdu.atlantis.addon.gradle.runs.PrepareAddonRun
+import de.waterdu.atlantis.addon.gradle.runs.RunFolders
 import groovy.json.JsonSlurper
 import net.fabricmc.loom.api.LoomGradleExtensionAPI
 import org.gradle.api.GradleException
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.logging.Logger
+import org.gradle.api.plugins.JavaPlugin
 import org.gradle.api.plugins.JavaPluginExtension
 import org.gradle.api.tasks.JavaExec
 import org.gradle.api.tasks.SourceSet
@@ -57,7 +63,11 @@ import java.util.jar.JarFile
  * property `addon.<key>` of [AddonVersions], for example `addon.atlantis` or `addon.fabricApi`.
  *
  * The settings plugin `de.waterdu.atlantis.addon.settings` selects the cells of the run matrix in `addonRuns { }`. This
- * plugin reads the selection, or Fabric with no integration if the settings plugin is not applied.
+ * plugin reads the selection, or Fabric with no integration if the settings plugin is not applied. Each selected cell
+ * gets a prepare task, `prepareAddonRun<cell>`, which writes the cell's game folders in `run/<cell>` (see
+ * [PrepareAddonRun] and [RunFolders]). The addons that this addon depends on go in the `addonRuntime` configuration,
+ * and each prepare task installs them on its server. `addonStop` stops the server of the active cell over RCON, and
+ * `addonReload` reloads the addon on it. Both take `--cell` to name another cell.
  *
  * The `addon { updates { } }` extension configures the addon's update JSON. `generateUpdateJson` writes it to
  * `build/addon/updates/<id>.json`, and `uploadUpdateJson` uploads it over SFTP. The upload reads the Gradle properties
@@ -89,6 +99,7 @@ class AddonPlugin : Plugin<Project> {
         pluginManager.apply(PermissionsPlugin::class.java)
 
         val versions = AddonVersions.load { findProperty(it)?.toString() }
+        val runs = AddonRunsExtension.find(gradle)
         val cells = AddonRunsExtension.cellsOf(gradle)
         logger.info("Addon run cells: ${cells.joinToString()}")
         val addon = extensions.create<AddonExtension>("addon")
@@ -113,6 +124,14 @@ class AddonPlugin : Plugin<Project> {
             maven("https://waterdu.de/maven") {
                 name = "Waterdude"
                 content { includeGroupAndSubgroups(versions.group) }
+            }
+            maven("https://maven.impactdev.net/repository/development/") {
+                name = "ImpactDev"
+                content { includeGroup("com.cobblemon") }
+            }
+            maven("https://api.modrinth.com/maven") {
+                name = "Modrinth"
+                content { includeGroup("maven.modrinth") }
             }
         }
 
@@ -146,7 +165,58 @@ class AddonPlugin : Plugin<Project> {
         configureLang(addon.lang)
         configureArtifact(versions, updates)
         configureRuns(loom, versions, hotswap)
+        configureCells(cells, versions, runs)
         configureUpdates(updates)
+    }
+
+    /**
+     * Adds the `addonRuntime` configuration, the prepare task of each selected cell and `addonStop`, and points
+     * `addonReload` at the cells. It reads the cells at configuration time only, and gives the tasks what they need as
+     * inputs, so that a reused configuration cache still targets the right cell.
+     *
+     * @param cells the selected cells
+     * @param versions the versions of the runs
+     * @param runs the `addonRuns { }` extension, or `null` if the build does not apply the settings plugin
+     */
+    private fun Project.configureCells(cells: Set<Cell>, versions: AddonVersions, runs: AddonRunsExtension?) {
+        val addonRuntime = configurations.create(ADDON_RUNTIME) {
+            isTransitive = false
+            isCanBeConsumed = false
+            isCanBeResolved = true
+            description = "The addons that this addon depends on. Each prepare task installs them into config/atlantis/trident of its server."
+        }
+        val classPathModules = provider {
+            val runtime = setOf(JavaPlugin.RUNTIME_CLASSPATH_CONFIGURATION_NAME, "${ADDON_RUN}RuntimeClasspath")
+            configurations.filter { it.name in runtime || MOD_CONFIGURATION.matches(it.name) }
+                .flatMap { it.allDependencies }
+                .mapNotNull { IntegrationArtifacts.moduleOfNotation(it) }
+                .toSet()
+        }
+        val prepares = cells.map { cell -> PrepareAddonRun.register(this, cell, versions, runs, classPathModules, addonRuntime) }
+        prepares.forEachIndexed { index, prepare ->
+            prepare.configure { mustRunAfter(prepares.take(index)) }
+        }
+
+        val cellIds = cells.map { it.id }.toSet()
+        val activeRun = layout.buildDirectory.file(RunFolders.ACTIVE_RUN)
+        tasks.register<AddonStop>("addonStop") {
+            group = "addon"
+            description = "Stops the server of the active cell, or of the cell named with --cell, over RCON."
+            projectDirectory.set(layout.projectDirectory)
+            this.cells.set(cellIds)
+            this.activeRun.set(activeRun)
+            legacyServerProperties.set(layout.projectDirectory.dir(SERVER_RUN_DIR).file(SERVER_PROPERTIES))
+        }
+
+        tasks.named<AddonReload>("addonReload") {
+            projectDirectory.set(layout.projectDirectory)
+            this.cells.set(cellIds)
+            this.activeRun.set(activeRun)
+
+            if (cells.any { it.loadsAddonJar }) {
+                dependsOn(JavaPlugin.JAR_TASK_NAME)
+            }
+        }
     }
 
     /**
@@ -219,16 +289,19 @@ class AddonPlugin : Plugin<Project> {
         }
 
         val serverDir = layout.projectDirectory.dir(SERVER_RUN_DIR)
+        val clientDir = layout.projectDirectory.dir(CLIENT_RUN_DIR)
         val prepareAddonRun = tasks.register("prepareAddonRun") {
             group = "addon"
-            description = "Accepts the EULA, turns off online mode so the addon Client can join, and turns on RCON for addonReload in the addon Server run."
+            description = "Accepts the EULA, turns off online mode so the addon Client can join, turns on RCON for addonReload in the addon Server run, and skips the first-run screens of the addon Client."
             val eula = serverDir.file("eula.txt").asFile
             val properties = serverDir.file(SERVER_PROPERTIES).asFile
+            val client = clientDir.asFile
             val rcon = hotswap.enabled
             val rconPort = hotswap.rconPort
             outputs.files(eula, properties)
             outputs.upToDateWhen { false }
             doLast {
+                PrepareAddonRun.writeClientOptions(client)
                 serverDir.asFile.mkdirs()
                 eula.writeText("eula=true\n")
                 val existing = if (properties.isFile) properties.readLines() else emptyList()
@@ -275,7 +348,7 @@ class AddonPlugin : Plugin<Project> {
         val processResources = tasks.named<ProcessResources>("processResources")
         tasks.register<AddonReload>("addonReload") {
             group = "addon"
-            description = "Compiles the addon and asks the running addon Server to reload it over RCON."
+            description = "Compiles the addon and asks the server of the active cell, or of the cell named with --cell, to reload it over RCON."
             dependsOn(main.classesTaskName)
             metadata.set(layout.file(processResources.map { it.destinationDir.resolve(ADDON_JSON) }))
             serverProperties.set(serverDir.file(SERVER_PROPERTIES))
@@ -500,6 +573,8 @@ class AddonPlugin : Plugin<Project> {
         const val ONLINE_MODE = "online-mode"
         const val DEFAULT_PORT = "25565"
         const val DEV_PROPERTY = "atlantis.trident.dev"
+        const val ADDON_RUNTIME = "addonRuntime"
+        val MOD_CONFIGURATION = Regex("(addonRunM|m)od(Implementation|Api|RuntimeOnly|LocalRuntime)")
         val ID = Regex("[a-z0-9_.-]+")
         val HTTP_SCHEMES = setOf("http", "https")
 

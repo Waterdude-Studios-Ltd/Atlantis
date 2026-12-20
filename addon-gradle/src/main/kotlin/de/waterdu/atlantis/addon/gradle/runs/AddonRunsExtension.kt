@@ -134,6 +134,10 @@ class AddonRunsExtension(val versions: AddonVersions) {
         /**
          * Finds the extension of a build, which the settings plugin adds to the extensions of [Gradle].
          *
+         * Call it only at configuration time. When Gradle reuses the configuration cache, it does not apply the settings
+         * plugin, so the extension is missing when tasks run. A task must get what it needs of the selection as inputs
+         * at configuration time.
+         *
          * @param gradle the build
          * @return the extension, or `null` if the build does not apply the settings plugin
          */
@@ -141,6 +145,9 @@ class AddonRunsExtension(val versions: AddonVersions) {
 
         /**
          * Gives the selected cells of a build.
+         *
+         * Call it only at configuration time, as [find]. When tasks run from a reused configuration cache, it gives
+         * [Cell.DEFAULT] whatever the selection is.
          *
          * @param gradle the build
          * @return the cells of the extension, or [Cell.DEFAULT] if the build does not apply the settings plugin

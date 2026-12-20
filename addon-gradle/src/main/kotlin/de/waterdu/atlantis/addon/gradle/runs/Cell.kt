@@ -28,6 +28,22 @@ data class Cell(val platform: Platform, val integration: Integration) {
         get() = id.split('-').joinToString("") { part -> part.replaceFirstChar(Char::uppercaseChar) }
 
     /**
+     * The cell whose client joins the server of this cell: the loader of the platform without Arclight, with the same
+     * integration. Vault has no client part, so a Vault cell uses the client with no integration. Cells with the same
+     * client share its run and its game folder.
+     */
+    val client: Cell
+        get() = Cell(platform.loader, if (integration == Integration.VAULT) Integration.NONE else integration)
+
+    /**
+     * Whether the server of the cell runs on intermediary names and so loads the addon as its jar, not from its output
+     * folders. Atlantis remaps only jar addons. Arclight Fabric servers and the Fabric production runs of Cobblemon
+     * do this, so their `addonReload` builds the jar first.
+     */
+    val loadsAddonJar: Boolean
+        get() = platform == Platform.ARCLIGHT_FABRIC || (platform == Platform.FABRIC && integration == Integration.COBBLEMON)
+
+    /**
      * Gives the reason why the cell cannot run.
      *
      * @return the message that names the cell and the reason, or `null` if the cell can run
@@ -62,5 +78,13 @@ data class Cell(val platform: Platform, val integration: Integration) {
          */
         fun valid(): List<Cell> = Platform.entries.flatMap { platform -> Integration.entries.map { Cell(platform, it) } }
             .filter { it.refusal() == null }
+
+        /**
+         * Finds a valid cell by its ID.
+         *
+         * @param id the ID, for example `neoforge-pixelmon`
+         * @return the cell, or `null` if no valid cell has the ID
+         */
+        fun fromId(id: String): Cell? = valid().firstOrNull { it.id == id }
     }
 }
