@@ -4,6 +4,7 @@ import groovy.json.JsonSlurper
 import org.gradle.api.GradleException
 import java.io.File
 import java.net.URI
+import java.net.URLConnection
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
@@ -60,6 +61,8 @@ object VanillaFiles {
 
     private const val LWJGL_ARM64_SUFFIX = "natives-linux-arm64"
     private const val ASSET_THREADS = 8
+    private const val CONNECT_TIMEOUT_MILLIS = 30_000
+    private const val READ_TIMEOUT_MILLIS = 60_000
 
     /**
      * Downloads the vanilla server jar.
@@ -74,16 +77,19 @@ object VanillaFiles {
      * Downloads the vanilla client and describes how to start it. The settings hold the libraries, the natives folder
      * and the arguments of a Mojang launch, and write [GAME_OPTIONS] into the game folder if it has no `options.txt`.
      * On `aarch64` and `arm64` the LWJGL natives come from Maven Central, because Mojang's metadata has none for them.
-     * Add `--quickPlayMultiplayer` and the check properties with `withArgs` and `withSystemProperties`.
+     * Add `--quickPlayMultiplayer` and the check properties with `withArgs` and `withSystemProperties`. An asset object
+     * that [reuseAssets] holds with the right SHA-1 is copied from there instead of downloaded, such as from the assets
+     * that Loom downloaded for the dev clients.
      *
      * @param cacheDir the cache folder
      * @param gameDir the game folder
      * @param arch the value of `os.arch` of the JVM that runs the client
+     * @param reuseAssets an assets folder with an `objects` folder in Mojang's layout, or `null`
      * @return the launch settings
      * @throws GradleException if a download does not match its SHA-1
      */
-    fun clientLaunch(cacheDir: File, gameDir: File, arch: String): LaunchSpec =
-        clientLaunch(cacheDir, gameDir, arch, VanillaSources(), null)
+    fun clientLaunch(cacheDir: File, gameDir: File, arch: String, reuseAssets: File? = null): LaunchSpec =
+        clientLaunch(cacheDir, gameDir, arch, VanillaSources(), reuseAssets)
 
     /**
      * Downloads the vanilla server jar from the given sources.
@@ -106,7 +112,7 @@ object VanillaFiles {
      * @param gameDir the game folder
      * @param arch the value of `os.arch`
      * @param sources where to download from
-     * @param reuseAssets a folder with asset objects to link instead of download, or `null`
+     * @param reuseAssets an assets folder whose objects are copied instead of downloaded, or `null`
      * @return the launch settings
      */
     internal fun clientLaunch(cacheDir: File, gameDir: File, arch: String, sources: VanillaSources, reuseAssets: File?): LaunchSpec {
@@ -263,9 +269,7 @@ object VanillaFiles {
 
         dest.parentFile.mkdirs()
         val part = File(dest.path + ".part")
-        val connection = URI(url).toURL().openConnection()
-        connection.setRequestProperty("User-Agent", "atlantis-headless")
-        connection.getInputStream().use { Files.copy(it, part.toPath(), StandardCopyOption.REPLACE_EXISTING) }
+        open(url).getInputStream().use { Files.copy(it, part.toPath(), StandardCopyOption.REPLACE_EXISTING) }
         if (sha1 != null) {
             val actual = sha1(part)
             if (actual != sha1) {
@@ -296,7 +300,7 @@ object VanillaFiles {
 
     /**
      * Downloads the asset objects of an index. An object that is present is kept only if its size matches the index.
-     * A link or copy from [reuseAssets] is checked against the hash and moved into place from a temporary file.
+     * A copy from [reuseAssets] is checked against the hash and moved into place from a temporary file.
      *
      * @param indexFile the asset index
      * @param assetsDir the assets folder
@@ -342,7 +346,23 @@ object VanillaFiles {
      * @param url the address
      * @return the text
      */
-    private fun readText(url: String): String = URI(url).toURL().openStream().use { it.readBytes().decodeToString() }
+    private fun readText(url: String): String = open(url).getInputStream().use { it.readBytes().decodeToString() }
+
+    /**
+     * Opens a connection to an address with the user agent of the check, a connect timeout of 30 s and a read timeout
+     * of 60 s, so that a host that stops answering fails the download.
+     *
+     * @param url the address
+     * @return the connection, not yet connected
+     */
+    internal fun open(url: String): URLConnection {
+        val connection = URI(url).toURL().openConnection()
+        connection.setRequestProperty("User-Agent", "atlantis-headless")
+        connection.connectTimeout = CONNECT_TIMEOUT_MILLIS
+        connection.readTimeout = READ_TIMEOUT_MILLIS
+
+        return connection
+    }
 
     /**
      * Casts a parsed JSON value to an object.

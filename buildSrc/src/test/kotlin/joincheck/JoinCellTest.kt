@@ -46,6 +46,15 @@ class JoinCellTest {
         JoinCell.ALL.forEach { assertTrue(error.message!!.contains(it.name), it.name) }
     }
 
+    /** Checks that a list without a name, such as a single comma, fails and the message lists every valid name. */
+    @Test
+    fun parseRejectsAListWithoutNames() {
+        for (list in listOf(",", " , ,")) {
+            val error = assertThrows(GradleException::class.java) { JoinCell.parse(list) }
+            JoinCell.ALL.forEach { assertTrue(error.message!!.contains(it.name), "$list: ${it.name}") }
+        }
+    }
+
     /** Checks which verdict files each kind of cell waits for. */
     @Test
     fun expectedVerdictsSkipVanillaPeers() {

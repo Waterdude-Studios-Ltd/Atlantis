@@ -146,6 +146,40 @@ class VanillaFilesTest {
         assertFalse(File(cached.path + ".part").exists())
     }
 
+    /** Checks that an asset object that another folder holds is copied from there, and a wrong copy is downloaded. */
+    @Test
+    fun assetsAreCopiedFromAReuseFolder() {
+        val serverSource = File(dir, "remote/server.jar").apply { parentFile.mkdirs(); writeText("server") }
+        val sources = metadata(serverSource, serverSha1 = VanillaFiles.sha1(serverSource))
+        val hash = VanillaFiles.sha1(File(dir, "remote-ok/asset"))
+        val relative = "objects/${hash.substring(0, 2)}/$hash"
+        File(dir, "remote-ok/assets/${hash.substring(0, 2)}/$hash").delete()
+        val reuse = File(dir, "loom-assets")
+        File(reuse, relative).apply { parentFile.mkdirs(); writeText("asset") }
+
+        VanillaFiles.clientLaunch(File(dir, "cache"), File(dir, "game"), "amd64", sources, reuse)
+
+        val cached = File(dir, "cache/assets/$relative")
+        assertEquals("asset", cached.readText())
+        assertTrue(File(reuse, relative).isFile, "The reuse folder lost its object")
+
+        cached.delete()
+        File(reuse, relative).writeText("wrong")
+        assertThrows(Exception::class.java) {
+            VanillaFiles.clientLaunch(File(dir, "cache"), File(dir, "game"), "amd64", sources, reuse)
+        }
+        assertFalse(cached.exists())
+    }
+
+    /** Checks that each connection of a download has a connect and a read timeout. */
+    @Test
+    fun downloadsHaveTimeouts() {
+        val connection = VanillaFiles.open(File(dir, "file.bin").apply { writeText("x") }.toURI().toString())
+
+        assertTrue(connection.connectTimeout > 0)
+        assertTrue(connection.readTimeout > 0)
+    }
+
     /** Writes local metadata, files and an asset index, and gives the sources that point at them. */
     private fun metadata(server: File, serverSha1: String, name: String = "ok"): VanillaSources {
         val remote = File(dir, "remote-$name").apply { mkdirs() }

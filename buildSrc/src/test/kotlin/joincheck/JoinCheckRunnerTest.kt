@@ -2,6 +2,7 @@ package joincheck
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -253,21 +254,138 @@ class JoinCheckRunnerTest {
         assertTrue(step >= 0 && exit > step, result.summary)
     }
 
+    /** Checks that a single-player cell starts only the client and reads both verdicts from its game folder. */
+    @Test
+    fun aSingleCellStartsOneProcessAndReadsBothVerdictsFromIt() {
+        val single = JoinCell.parse("fabric-single").single()
+        val dir = cellDir(single.name)
+        val world = FakeWorld()
+        world.onStart("client") { clientDir ->
+            verdict(clientDir, "server", "running", "handshake", cell = single.name)
+            verdict(clientDir, "client", "running", "to_client", cell = single.name)
+            world.at(world.now + 20_000) { verdict(clientDir, "server", "pass", cell = single.name) }
+            world.at(world.now + 21_000) { verdict(clientDir, "client", "pass", cell = single.name) }
+        }
+
+        val result = world.runner(TIMEOUT).run(single, dir, mapOf("client" to spec))
+
+        assertTrue(result.passed, result.summary)
+        assertEquals(listOf("client"), world.processes.keys.toList())
+        assertFalse(File(dir, "server").exists(), "The cell has a server folder")
+        assertTrue(File(dir, "client/options.txt").isFile)
+        assertEquals(listOf("stop client"), world.events)
+        assertTrue(world.now in 21_000 until TIMEOUT, "The cell ended at ${world.now} ms")
+    }
+
+    /** Checks that a cell with a vanilla client passes on the server verdict alone, and stops the client before the server. */
+    @Test
+    fun aVanillaClientCellStopsTheClientWhenTheServerVerdictPasses() {
+        val vanilla = JoinCell.parse("vanilla-fabric").single()
+        val world = FakeWorld()
+        world.onStart("server") { dir ->
+            serverDone(dir)
+            verdict(dir, "server", "running", "vanilla_joined", cell = vanilla.name)
+        }
+        world.onStart("client") {
+            world.at(world.now + 12_000) { verdict(File(it.parentFile, "server"), "server", "pass", cell = vanilla.name) }
+        }
+
+        val result = world.runner(TIMEOUT).run(vanilla, cellDir(vanilla.name), launches)
+
+        assertTrue(result.passed, result.summary)
+        assertEquals(listOf("stop client", "stop server"), world.events)
+        assertFalse(world.process("client").isAlive)
+        assertTrue(world.now < 15_000, "The runner waited until ${world.now} ms")
+    }
+
+    /** Checks that a cell with a vanilla server reads only the client verdict, also when a server verdict file exists. */
+    @Test
+    fun aVanillaServerCellReadsOnlyTheClientVerdict() {
+        val vanilla = JoinCell.parse("neoforge-vanilla").single()
+        val world = FakeWorld()
+        world.onStart("server") { dir ->
+            serverDone(dir)
+            verdict(dir, "server", "fail", cell = vanilla.name, steps = """{"name":"stray","pass":false,"millis":1,"detail":"Not read"}""")
+        }
+        world.onStart("client") { dir ->
+            verdict(dir, "client", "running", "held", cell = vanilla.name)
+            world.at(world.now + 12_000) { verdict(dir, "client", "pass", cell = vanilla.name) }
+        }
+
+        val result = world.runner(TIMEOUT).run(vanilla, cellDir(vanilla.name), launches)
+
+        assertTrue(result.passed, result.summary)
+        assertFalse("stray" in result.summary, result.summary)
+        assertTrue(world.now < 15_000, "The runner waited until ${world.now} ms")
+    }
+
+    /** Checks that an interrupt while the cell runs kills every started process and reaches the caller. */
+    @Test
+    fun anInterruptKillsEveryProcessAndIsRethrown() {
+        val world = FakeWorld()
+        world.onStart("server") { dir -> serverDone(dir) }
+        world.onStart("client") { world.at(world.now + 1_000) { throw InterruptedException("cancelled") } }
+
+        assertThrows(InterruptedException::class.java) { world.runner(TIMEOUT).run(cell, cellDir(), launches) }
+
+        assertEquals(setOf("client", "server"), world.processes.keys)
+        for (process in world.processes.values) {
+            assertTrue(process.killCalls > 0, "${process.name} got no kill()")
+            assertEquals(0, process.stopCalls, "${process.name} got a stop()")
+            assertFalse(process.isAlive, "${process.name} is still alive")
+        }
+    }
+
+    /** Checks that an interrupt while a process stops kills the other processes, sets the interrupt flag again and reaches the caller. */
+    @Test
+    fun anInterruptWhileAProcessStopsKillsTheOthersAndIsRethrown() {
+        val world = FakeWorld()
+        world.interruptedStops += "client"
+        world.onStart("server") { dir ->
+            serverDone(dir)
+            verdict(dir, "server", "pass")
+        }
+        world.onStart("client") { dir -> verdict(dir, "client", "pass") }
+
+        try {
+            assertThrows(InterruptedException::class.java) { world.runner(TIMEOUT).run(cell, cellDir(), launches) }
+            assertTrue(Thread.currentThread().isInterrupted, "The interrupt flag is not set")
+        } finally {
+            Thread.interrupted()
+        }
+
+        assertEquals(listOf("stop client", "kill client", "kill server"), world.events)
+        world.processes.values.forEach { assertFalse(it.isAlive, "${it.name} is still alive") }
+    }
+
     /**
-     * @return a cell folder below the temporary folder
+     * Gives the folder of a cell below the temporary folder.
+     *
+     * @param name the name of the cell
+     * @return the cell folder
      */
-    private fun cellDir(): File = File(root, "fabric-fabric")
+    private fun cellDir(name: String = "fabric-fabric"): File = File(root, name)
 
     /**
      * A fake process that a test can end.
      *
      * @property name the name that the runner gave to the process
      * @property failing whether [stop] and [kill] throw and leave the process running
+     * @property interruptStop whether [stop] throws [InterruptedException] and leaves the process running
+     * @property events the list that gets `stop <name>` and `kill <name>` for each call
      */
-    private class FakeProcess(val name: String, val failing: Boolean) : RunningProcess {
+    private class FakeProcess(
+        val name: String,
+        val failing: Boolean,
+        val interruptStop: Boolean,
+        val events: MutableList<String>,
+    ) : RunningProcess {
 
         /** The number of calls of [stop]. */
         var stopCalls = 0
+
+        /** The number of calls of [kill]. */
+        var killCalls = 0
 
         private var code: Int? = null
 
@@ -288,17 +406,27 @@ class JoinCheckRunnerTest {
             code = exitCode
         }
 
-        /** Counts the call and ends the process with code 0 if it still runs, or throws if the process is failing. */
+        /**
+         * Counts the call and ends the process with code 0 if it still runs. Throws if the process is failing, and
+         * throws [InterruptedException] if the stop is interrupted.
+         */
         override fun stop() {
             stopCalls++
+            events += "stop $name"
+            if (interruptStop) {
+                throw InterruptedException("The stop of the $name was interrupted")
+            }
+
             check(!failing) { "The $name cannot be stopped" }
             if (code == null) {
                 code = 0
             }
         }
 
-        /** Ends the process with code 137 if it still runs, or throws if the process is failing. */
+        /** Counts the call and ends the process with code 137 if it still runs, or throws if the process is failing. */
         override fun kill() {
+            killCalls++
+            events += "kill $name"
             check(!failing) { "The $name cannot be killed" }
             if (code == null) {
                 code = 137
@@ -322,6 +450,12 @@ class JoinCheckRunnerTest {
 
         /** The names of the processes whose stop and kill throw. */
         val failing = mutableSetOf<String>()
+
+        /** The names of the processes whose stop throws [InterruptedException]. */
+        val interruptedStops = mutableSetOf<String>()
+
+        /** Each call of `stop` and `kill`, as `stop <name>` or `kill <name>`, in their order. */
+        val events = mutableListOf<String>()
 
         private val actions = mutableListOf<Pair<Long, () -> Unit>>()
         private val starts = mutableMapOf<String, (File) -> Unit>()
@@ -364,7 +498,7 @@ class JoinCheckRunnerTest {
             val starter = ProcessStarter { name, _, dir ->
                 startTimes[name] = now
                 starts[name]?.invoke(dir)
-                FakeProcess(name, name in failing).also { processes[name] = it }
+                FakeProcess(name, name in failing, name in interruptedStops, events).also { processes[name] = it }
             }
 
             return JoinCheckRunner(starter, { now }, timeoutMillis, ::sleep)
@@ -408,12 +542,13 @@ class JoinCheckRunnerTest {
          * @param state the state in the file
          * @param waiting the waiting step, or `null`
          * @param steps the JSON of the steps, without brackets
+         * @param cell the name of the cell in the file
          */
-        fun verdict(dir: File, side: String, state: String, waiting: String? = null, steps: String = "") {
+        fun verdict(dir: File, side: String, state: String, waiting: String? = null, steps: String = "", cell: String = "fabric-fabric") {
             val folder = File(dir, "joincheck").apply { mkdirs() }
             val waitingJson = waiting?.let { "\"$it\"" } ?: "null"
             File(folder, "$side.json").writeText(
-                """{"cell":"fabric-fabric","side":"$side","state":"$state","waiting":$waitingJson,"steps":[$steps]}"""
+                """{"cell":"$cell","side":"$side","state":"$state","waiting":$waitingJson,"steps":[$steps]}"""
             )
         }
     }

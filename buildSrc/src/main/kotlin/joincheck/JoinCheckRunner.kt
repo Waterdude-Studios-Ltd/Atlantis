@@ -77,6 +77,8 @@ class JoinCheckRunner(
      * @param launches the launch settings by process name: `server`, `client`, or both
      * @return the result of the cell
      * @throws IOException if the cell folder cannot be deleted
+     * @throws InterruptedException if the thread is interrupted while the cell runs or while its processes stop; each
+     *     process is then killed, and after an interrupt during the stop the interrupt flag is set again
      */
     fun run(cell: JoinCell, dir: File, launches: Map<String, LaunchSpec>): CellResult {
         if (!dir.deleteRecursively()) {
@@ -89,20 +91,25 @@ class JoinCheckRunner(
         launches["client"]?.let { File(dir, "client/options.txt").writeText(VanillaFiles.GAME_OPTIONS) }
 
         val run = CellRun(cell, dir, launches.keys)
-        var interrupted = false
-        var stopFailures = emptyList<String>()
+        var ended = false
+        var stop = Stop(emptyList(), false)
         val outcome = try {
-            run.execute(launches)
+            run.execute(launches).also { ended = true }
         } catch (e: InterruptedException) {
-            interrupted = true
             throw e
         } catch (e: Exception) {
+            ended = true
             run.outcome(false, "the check failed with ${e.javaClass.simpleName}: ${e.message}")
         } finally {
-            stopFailures = run.stopAll(interrupted)
+            stop = run.stopAll(!ended)
         }
 
-        return format(cell, outcome, stopFailures)
+        if (stop.interrupted) {
+            Thread.currentThread().interrupt()
+            throw InterruptedException("The stop of the processes of ${cell.name} was interrupted")
+        }
+
+        return format(cell, outcome, stop.failures)
     }
 
     /**
@@ -184,21 +191,28 @@ class JoinCheckRunner(
 
         /**
          * Stops every started process, the last started first. A process whose stop fails is killed. A failure of one
-         * process never keeps the others from being stopped.
+         * process never keeps the others from being stopped. After an interrupt, each remaining process is killed at
+         * once, and the result tells the caller to end the run.
          *
          * @param fast `true` to kill each process at once, such as when the build was cancelled
-         * @return a description of each process that could not be stopped or killed
+         * @return each process that could not be stopped or killed, and whether an interrupt came during the stop
          */
-        fun stopAll(fast: Boolean): List<String> {
+        fun stopAll(fast: Boolean): Stop {
             val failures = mutableListOf<String>()
+            var kill = fast
+            var interrupted = false
             for ((name, process) in started.reversed()) {
                 val stopError = try {
-                    if (fast) {
+                    if (kill) {
                         process.kill()
                     } else {
                         process.stop()
                     }
                     null
+                } catch (e: InterruptedException) {
+                    interrupted = true
+                    kill = true
+                    e
                 } catch (e: Exception) {
                     e
                 }
@@ -208,12 +222,16 @@ class JoinCheckRunner(
 
                 try {
                     process.kill()
+                } catch (e: InterruptedException) {
+                    interrupted = true
+                    kill = true
+                    failures += "the $name could not be stopped (${errorText(stopError)}) or killed (${errorText(e)})"
                 } catch (e: Exception) {
                     failures += "the $name could not be stopped (${errorText(stopError)}) or killed (${errorText(e)})"
                 }
             }
 
-            return failures
+            return Stop(failures, interrupted)
         }
 
         /**
@@ -279,6 +297,7 @@ class JoinCheckRunner(
                     val failed = latest.values.any { it?.state == State.FAIL }
                     return outcome(false, if (failed) "${describe(latest)}; $exit" else exit)
                 }
+
                 if (failedAt == null && timedOut()) {
                     return outcome(false, "timed out: ${describe(verdicts)}")
                 }
@@ -330,6 +349,8 @@ class JoinCheckRunner(
         }
 
         /**
+         * Checks the time of the cell against the timeout.
+         *
          * @return `true` if the cell ran longer than the timeout
          */
         private fun timedOut(): Boolean = clock() - (startMillis ?: clock()) >= timeoutMillis
@@ -343,6 +364,14 @@ class JoinCheckRunner(
      * @property seconds the time from the start of the first process
      */
     private data class Outcome(val passed: Boolean, val reason: String?, val seconds: Long)
+
+    /**
+     * The result of the stop of the processes of a cell.
+     *
+     * @property failures a description of each process that could not be stopped or killed
+     * @property interrupted whether an interrupt came during the stop
+     */
+    private data class Stop(val failures: List<String>, val interrupted: Boolean)
 
     companion object {
 

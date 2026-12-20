@@ -1,0 +1,104 @@
+package joincheck
+
+import org.gradle.api.logging.Logging
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
+import java.util.concurrent.TimeUnit
+import java.util.stream.Stream
+
+/**
+ * Tests the stop and kill of a [GameProcess] with a fake operating system process.
+ */
+class GameProcessTest {
+
+    /** The temporary game folder of a test. */
+    @TempDir
+    lateinit var dir: File
+
+    /** Checks that a kill that leaves the process alive throws, so that the runner reports the process. */
+    @Test
+    fun aKillThatLeavesTheProcessAliveThrows() {
+        val process = FakeOsProcess(survivesKill = true)
+        val game = GameProcess("client", process, dir, Logging.getLogger(GameProcessTest::class.java))
+
+        val error = assertThrows(IllegalStateException::class.java) { game.kill() }
+
+        assertTrue(process.forcedKills > 0, "The process got no forced kill")
+        assertTrue("client" in error.message.orEmpty(), error.message)
+        assertTrue(game.isAlive)
+    }
+
+    /** Checks that a kill that ends the process does not throw. */
+    @Test
+    fun aKillThatEndsTheProcessDoesNotThrow() {
+        val process = FakeOsProcess(survivesKill = false)
+        val game = GameProcess("server", process, dir, Logging.getLogger(GameProcessTest::class.java))
+
+        game.kill()
+
+        assertFalse(game.isAlive)
+        assertEquals(137, game.exitCode)
+    }
+
+    /**
+     * A fake operating system process without child processes, which ends on a forced kill unless [survivesKill].
+     *
+     * @property survivesKill whether the process keeps running after a forced kill
+     */
+    private class FakeOsProcess(val survivesKill: Boolean) : Process() {
+
+        /** The number of forced kills. */
+        var forcedKills = 0
+
+        private var alive = true
+
+        /** Gives a stream that takes all input. */
+        override fun getOutputStream(): OutputStream = OutputStream.nullOutputStream()
+
+        /** Gives an empty output stream of the process. */
+        override fun getInputStream(): InputStream = ByteArrayInputStream(ByteArray(0))
+
+        /** Gives an empty error stream of the process. */
+        override fun getErrorStream(): InputStream = ByteArrayInputStream(ByteArray(0))
+
+        /** Gives the exit code at once, because a test never waits for an end. */
+        override fun waitFor(): Int = 0
+
+        /** Returns at once with whether the process ended. */
+        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = !alive
+
+        /** Gives 137 after the end, and throws while the process runs. */
+        override fun exitValue(): Int {
+            check(!alive) { "The process runs" }
+            return 137
+        }
+
+        /** Does nothing, like a process that ignores the signal to end. */
+        override fun destroy() {
+        }
+
+        /** Counts the kill and ends the process unless it survives kills. */
+        override fun destroyForcibly(): Process {
+            forcedKills++
+            if (!survivesKill) {
+                alive = false
+            }
+
+            return this
+        }
+
+        /** Gives `true` while the process runs. */
+        override fun isAlive(): Boolean = alive
+
+        /** Gives no child processes. */
+        override fun descendants(): Stream<ProcessHandle> = Stream.empty()
+    }
+}

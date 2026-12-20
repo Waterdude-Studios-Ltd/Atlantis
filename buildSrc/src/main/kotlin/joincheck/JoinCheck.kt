@@ -24,9 +24,11 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Runs the join check cells: real clients join real servers, and the check addon on each Atlantis process writes a
- * verdict. Each process starts from the launch settings of its loader's run task, with the check's system properties
- * and arguments added, in its own game folder under `build/join-checks/<cell>/`. The task writes
- * `build/join-checks/summary.txt` with one line per cell and fails if a cell failed.
+ * verdict. Each Atlantis process starts from the launch settings of its loader's run task, with the check's system
+ * properties and arguments added, in its own game folder under `build/join-checks/<cell>/`. A vanilla server is
+ * Mojang's server jar, a vanilla client is Mojang's client from [VanillaFiles], and a single-player cell runs only the
+ * client, which opens a world of its own. The task writes `build/join-checks/summary.txt` with one line per cell and
+ * fails if a cell failed.
  */
 abstract class JoinCheck : DefaultTask() {
 
@@ -50,12 +52,23 @@ abstract class JoinCheck : DefaultTask() {
     @get:Internal
     abstract val fixture: ConfigurableFileCollection
 
+    /** The cache folder of the vanilla server and client files, below the Gradle user home by default. */
+    @get:Internal
+    abstract val vanillaCache: DirectoryProperty
+
+    /** The assets folder whose objects the vanilla client copies instead of downloads: Loom's, by default. */
+    @get:Internal
+    abstract val reuseAssets: DirectoryProperty
+
     private val loaders = mutableMapOf<Side, LoaderRuns>()
 
     init {
         cells.convention("")
         timeoutSeconds.convention(DEFAULT_TIMEOUT_SECONDS)
         holdSeconds.convention(DEFAULT_HOLD_SECONDS)
+        val gradleHome = project.gradle.gradleUserHomeDir
+        vanillaCache.convention(project.layout.dir(project.provider { File(gradleHome, "caches/atlantis-joincheck/vanilla-${VanillaFiles.VERSION}") }))
+        reuseAssets.convention(project.layout.dir(project.provider { File(gradleHome, "caches/fabric-loom/assets") }))
         dependsOn(fixture)
         dependsOn(cells.map { runDependencies(JoinCell.parse(it)) })
     }
@@ -95,11 +108,9 @@ abstract class JoinCheck : DefaultTask() {
     @TaskAction
     fun check() {
         val chosen = JoinCell.parse(cells.get())
-        val unsupported = chosen.filter { it.client !in loaders || it.server !in loaders }
+        val unsupported = chosen.filter { (it.client != Side.VANILLA && it.client !in loaders) || (it.server in loaderSides && it.server !in loaders) }
         if (unsupported.isNotEmpty()) {
-            throw GradleException(
-                "joinCheck runs only cells with NeoForge or Fabric on both sides. Not supported: ${unsupported.joinToString(", ") { it.name }}."
-            )
+            throw GradleException("joinCheck has no run tasks for the cells ${unsupported.joinToString(", ") { it.name }}.")
         }
 
         val output = outputDirectory.get().asFile
@@ -118,11 +129,14 @@ abstract class JoinCheck : DefaultTask() {
         val results = mutableListOf<CellResult>()
         for (cell in chosen) {
             logger.lifecycle("Join check: the cell ${cell.name} starts.")
-            val launches = mapOf(
-                "server" to serverSpec(cell, read(loaders.getValue(cell.server).server)),
-                "client" to clientSpec(cell, read(loaders.getValue(cell.client).client)),
-            )
-            val result = runner.run(cell, File(output, cell.name), launches)
+            val dir = File(output, cell.name)
+            val result = try {
+                runner.run(cell, dir, launches(cell, dir, read))
+            } catch (e: InterruptedException) {
+                throw e
+            } catch (e: Exception) {
+                CellResult(cell.name, false, "FAIL ${cell.name} after 0 s: the cell could not start (${e.javaClass.simpleName}: ${e.message}).")
+            }
             logger.lifecycle(result.summary)
             results += result
             summary.writeText(results.joinToString("\n", postfix = "\n") { it.summary })
@@ -136,6 +150,82 @@ abstract class JoinCheck : DefaultTask() {
             throw GradleException("$failed of ${results.size} join check $cellsText failed. See ${summary.path}.")
         }
     }
+
+    /**
+     * Gives the launch settings of the processes of a cell. A single-player cell has only a client. A vanilla side
+     * gets Mojang's files and no check settings.
+     *
+     * @param cell the cell
+     * @param dir the cell folder
+     * @param read reads the launch settings of a run task
+     * @return the settings by process name, the server first
+     */
+    private fun launches(cell: JoinCell, dir: File, read: (TaskProvider<JavaExec>) -> LaunchSpec): Map<String, LaunchSpec> {
+        val client = if (cell.client == Side.VANILLA) {
+            vanillaClientSpec(File(dir, "client"))
+        } else {
+            atlantisClientSpec(cell, read(loaders.getValue(cell.client).client))
+        }
+        if (cell.server == Side.SINGLE) {
+            return linkedMapOf("client" to client)
+        }
+
+        val server = if (cell.server == Side.VANILLA) {
+            vanillaServerSpec()
+        } else {
+            serverSpec(cell, read(loaders.getValue(cell.server).server))
+        }
+        return linkedMapOf("server" to server, "client" to client)
+    }
+
+    /**
+     * Gives the launch settings of the vanilla server: `java -jar <server jar> nogui`, with the Java of the build.
+     *
+     * @return the settings, with `-jar` in place of the main class
+     */
+    private fun vanillaServerSpec(): LaunchSpec {
+        val jar = VanillaFiles.serverJar(vanillaCache.get().asFile)
+        val java = File(System.getProperty("java.home"), "bin/java").path
+
+        return LaunchSpec(java, "-jar", emptyList(), emptyList(), listOf(jar.absolutePath, NOGUI))
+    }
+
+    /**
+     * Gives the launch settings of the vanilla client for the architecture of the build JVM, with quick play to the
+     * server of the cell.
+     *
+     * @param gameDir the game folder of the client
+     * @return the settings
+     */
+    private fun vanillaClientSpec(gameDir: File): LaunchSpec {
+        val reuse = reuseAssets.get().asFile.takeIf { it.isDirectory }
+        val spec = VanillaFiles.clientLaunch(vanillaCache.get().asFile, gameDir, System.getProperty("os.arch"), reuse)
+
+        return spec.withArgs(*quickPlay())
+    }
+
+    /**
+     * Gives the launch settings of a client with Atlantis: the check's system properties and, unless the cell is a
+     * single-player cell, quick play to the server of the cell. In single player the check addon opens the world.
+     *
+     * @param cell the cell
+     * @param spec the launch settings of the client run task
+     * @return the settings of the client process
+     */
+    private fun atlantisClientSpec(cell: JoinCell, spec: LaunchSpec): LaunchSpec {
+        val withProperties = spec.withSystemProperties(checkProperties(cell))
+        if (cell.server == Side.SINGLE) {
+            return withProperties
+        }
+        return withProperties.withArgs(*quickPlay())
+    }
+
+    /**
+     * Gives the quick play arguments that join the server of a cell.
+     *
+     * @return the arguments
+     */
+    private fun quickPlay(): Array<String> = arrayOf("--quickPlayMultiplayer", "localhost:${JoinCheckRunner.SERVER_PORT}")
 
     /**
      * Adds the check's settings to the launch settings of a server: the system properties and, if the run task does
@@ -152,18 +242,6 @@ abstract class JoinCheck : DefaultTask() {
         }
         return withProperties.withArgs(NOGUI)
     }
-
-    /**
-     * Adds the check's settings to the launch settings of a client: the system properties and quick play to the
-     * server of the cell.
-     *
-     * @param cell the cell
-     * @param spec the launch settings of the client run task
-     * @return the settings of the client process
-     */
-    private fun clientSpec(cell: JoinCell, spec: LaunchSpec): LaunchSpec = spec
-        .withSystemProperties(checkProperties(cell))
-        .withArgs("--quickPlayMultiplayer", "localhost:${JoinCheckRunner.SERVER_PORT}")
 
     /**
      * Gives the system properties of the check addon for a process of a cell.
@@ -195,6 +273,8 @@ abstract class JoinCheck : DefaultTask() {
         const val DEFAULT_HOLD_SECONDS = 10
 
         private const val NOGUI = "nogui"
+
+        private val loaderSides = setOf(Side.NEOFORGE, Side.FABRIC)
     }
 }
 
@@ -278,15 +358,18 @@ class GameProcess(
         }
 
         kill()
-        val end = if (process.isAlive) "still runs after the kill" else "ended with exit code ${process.exitValue()}"
-        logger.lifecycle("Join check: the $name $end.")
+        logger.lifecycle("Join check: the $name ended with exit code ${process.exitValue()}.")
     }
 
     /**
-     * Kills the process and its child processes, waits for the end and closes the input.
+     * Kills the process and its child processes, waits for the end and closes the input. The shutdown hook stays if
+     * the process still runs.
+     *
+     * @throws IllegalStateException if the process still runs [DESTROY_SECONDS] after the kill
      */
     override fun kill() {
         killTree()
+        check(!process.isAlive) { "The $name still runs $DESTROY_SECONDS s after the kill" }
         removeHook()
     }
 
@@ -358,6 +441,7 @@ class GameProcess(
                 readRconId(input)
             } catch (_: IOException) {
             }
+
             true
         }
     } catch (e: IOException) {

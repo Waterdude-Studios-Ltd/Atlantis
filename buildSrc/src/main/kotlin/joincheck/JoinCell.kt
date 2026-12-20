@@ -67,17 +67,26 @@ data class JoinCell(val name: String, val client: Side, val server: Side, val re
          *
          * @param list the names, or `null` or a blank text for all cells
          * @return the named cells in the order given
-         * @throws GradleException if a name is not a cell
+         * @throws GradleException if a name is not a cell, or if the list holds only commas and spaces
          */
         fun parse(list: String?): List<JoinCell> {
             if (list.isNullOrBlank()) {
                 return ALL
             }
 
-            return list.split(',').map { it.trim() }.filter { it.isNotEmpty() }.map { name ->
-                ALL.firstOrNull { it.name == name }
-                    ?: throw GradleException("Unknown join check cell '$name'. Valid cells: ${ALL.joinToString(", ") { it.name }}")
+            val names = list.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            if (names.isEmpty()) {
+                throw GradleException("The cell list '$list' names no cell. Valid cells: ${validNames()}")
             }
+
+            return names.map { name -> ALL.firstOrNull { it.name == name } ?: throw GradleException("Unknown join check cell '$name'. Valid cells: ${validNames()}") }
         }
+
+        /**
+         * Lists the names of all cells for an error message.
+         *
+         * @return the names, separated by commas
+         */
+        private fun validNames(): String = ALL.joinToString(", ") { it.name }
     }
 }
