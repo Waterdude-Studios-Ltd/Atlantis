@@ -20,9 +20,11 @@ import java.io.File
  * files that are missing, so that changes that the author makes in the IDE stay. It also makes the game folders of the
  * runs, because IntelliJ does not start a run whose working folder is missing.
  *
- * At its first run in a project, it deletes `Addon_Server.xml` and `Addon_Client.xml`, the run configurations of the
- * plugin before cells, because Loom never writes over a run configuration. It then records this in a marker file, so
- * that it never deletes a run configuration that the author makes later with one of these names.
+ * At its first run in a project, it deletes [OLD_RUN_CONFIGURATIONS]: `Addon_Server.xml` and `Addon_Client.xml`, the
+ * run configurations of the plugin before cells, and `Tine_Server.xml` and `Tine_Client.xml`, the names that the plugin
+ * gave them before Tines were renamed to addons. Loom never writes over a run configuration, and the old files name
+ * modules and tasks that no longer exist. It then records this in a marker file, so that it never deletes a run
+ * configuration that the author makes later with one of these names.
  *
  * It adds a Gradle task to the "before launch" steps of the run configurations that Loom writes, where [beforeRuns]
  * asks for one, such as [RecordActiveRun] for a server run or the prepare task of an Arclight Fabric cell for its client
@@ -86,7 +88,7 @@ abstract class GenerateAddonIdeaRuns : DefaultTask() {
         if (!marker.isFile) {
             OLD_RUN_CONFIGURATIONS.map(folder::resolve).filter { it.isFile }.forEach { file ->
                 file.delete()
-                logger.lifecycle("Deleted ${file.name}, a run configuration of the addon plugin before cells.")
+                logger.lifecycle("Deleted ${file.name}, an old run configuration of the addon plugin.")
             }
             marker.parentFile.mkdirs()
             marker.writeText("${OLD_RUN_CONFIGURATIONS.joinToString()} are deleted.\n")
@@ -111,9 +113,15 @@ abstract class GenerateAddonIdeaRuns : DefaultTask() {
         const val NAME = "generateAddonIdeaRuns"
 
         /**
-         * The run configurations of the plugin before cells.
+         * The run configurations of the plugin before cells, with the names of the addon plugin and of the Tine plugin
+         * before the rename.
          */
-        val OLD_RUN_CONFIGURATIONS: List<String> = listOf("Addon_Server.xml", "Addon_Client.xml")
+        val OLD_RUN_CONFIGURATIONS: List<String> = listOf(
+            "Addon_Server.xml",
+            "Addon_Client.xml",
+            "Tine_Server.xml",
+            "Tine_Client.xml"
+        )
 
         /**
          * Registers the task in an addon project and makes Loom's `ideaSyncTask` depend on it.

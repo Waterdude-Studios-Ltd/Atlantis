@@ -44,9 +44,13 @@ those, it should stay a normal per-loader mod.
 
 1. Copy `tine-example` (or start from the existing addon skeleton the mod was copied into). Keep `.gitignore`, the
    Gradle wrapper, `settings.gradle.kts` and `build.gradle.kts`.
-2. Set the plugin version to the Atlantis version you target, in `build.gradle.kts`:
+2. Set the version of the settings plugin to the Atlantis version you target, in `settings.gradle.kts`, and apply the
+   addon plugin without a version in `build.gradle.kts` (see [Dev runs](ADDON_STYLE_GUIDE.md#dev-runs)):
    ```kotlin
-   plugins { id("de.waterdu.atlantis.addon") version "10.0.0" }
+   plugins { id("de.waterdu.atlantis.addon.settings") version "10.0.0" }
+   ```
+   ```kotlin
+   plugins { id("de.waterdu.atlantis.addon") }
    ```
 3. Delete `mods.toml`, `pack.mcmeta`, `META-INF/accesstransformer.cfg`, and any Forge-only resources.
 4. Write `src/main/resources/addon.json` (see [Project](ADDON_STYLE_GUIDE.md#2-project)). Constants like `"${mod_id}"`
@@ -66,8 +70,8 @@ those, it should stay a normal per-loader mod.
    front of each line (see [Project](ADDON_STYLE_GUIDE.md#2-project)).
 8. If the mod's version is shown anywhere, read it at runtime instead of from a templated constant.
 
-To run the addon with Cobblemon in the dev runtime, see
-[Dev runtime with a Pokémon mod](ADDON_STYLE_GUIDE.md#dev-runtime-with-a-pokémon-mod).
+To run the addon with Pixelmon, Cobblemon or Vault, or on NeoForge or Arclight, select its cells (see
+[Dev runs](ADDON_STYLE_GUIDE.md#dev-runs)).
 
 ## 3. Lifecycle
 
@@ -1016,12 +1020,12 @@ from the list of what is not verified (see [§13](#13-working-method)). After it
 The style guide tells where each file goes (see [Project](ADDON_STYLE_GUIDE.md#2-project) and
 [Testing](ADDON_STYLE_GUIDE.md#15-testing)). For a port, also do this:
 
-1. **Publish the Atlantis that the addon needs.** The plugin version is the Atlantis version, and the build puts
-   `"atlantis": ">=<version>"` in `addon.json`. An addon that uses API of an Atlantis that is not released does not
-   build for others, and does not load with an older Atlantis. While you work, publish Atlantis to the local Maven
-   repository, and put `mavenLocal()` first in `pluginManagement.repositories` of `settings.gradle.kts`. After a
-   second local publish of the same version, delete the Loom cache, as
-   [Dev runtime with a Pokémon mod](ADDON_STYLE_GUIDE.md#dev-runtime-with-a-pokémon-mod) says.
+1. **Publish the Atlantis that the addon needs.** The version of the settings plugin in `settings.gradle.kts` is the
+   Atlantis version, and the build puts `"atlantis": ">=<version>"` in `addon.json`. An addon that uses API of an
+   Atlantis that is not released does not build for others, and does not load with an older Atlantis. While you work,
+   publish Atlantis to the local Maven repository, and put `mavenLocal()` first in `pluginManagement.repositories` of
+   `settings.gradle.kts`. After a second local publish of the same version, delete the Loom cache, as
+   [Dev runs](ADDON_STYLE_GUIDE.md#dev-runs) says.
 2. **Install one Atlantis jar.** From Atlantis 9.4.0, the universal jar `atlantis-<version>+<mc>.jar` runs on NeoForge
    and on Fabric. Put it in `mods/`.
 3. **Ship the addon as a `.addon` file for `mods/`.** From Atlantis 9.4.0, Trident loads addons from `mods/` too, and
@@ -1083,7 +1087,8 @@ Atlantis 9.4.0 came from the review and rework of the port: `AddonCommand`, `Cha
 
 ## 17. Porting checklist
 
-- [ ] addon project builds with the right plugin version; `addon.json` is correct.
+- [ ] addon project builds with the right version of the settings plugin in `settings.gradle.kts`; `addon.json` is
+  correct.
 - [ ] `@Mod` → `@Addon` + `@Addon.Setup`; no templated constants or Atlantis checker left.
 - [ ] Mechanical renames done ([§4](#4-old-atlantis-api-to-atlantis-9)).
 - [ ] All Forge events moved to `UEvent`s; own events are payloads with own keys.

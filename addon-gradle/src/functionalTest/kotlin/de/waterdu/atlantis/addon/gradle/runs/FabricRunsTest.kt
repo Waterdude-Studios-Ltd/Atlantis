@@ -152,8 +152,8 @@ class FabricRunsTest {
     }
 
     /**
-     * Checks that the run configurations of the plugin before cells are deleted at the first IntelliJ sync, once, and
-     * that other run configurations stay.
+     * Checks that the run configurations of the plugin before cells, with the names of the addon plugin and of the Tine
+     * plugin before the rename, are deleted at the first IntelliJ sync, once, and that other run configurations stay.
      */
     @Test
     fun oldRunConfigurationsAreRemovedOnce() {
@@ -251,7 +251,7 @@ class FabricRunsTest {
         const val CLIENT_ARCLIGHT = "runAddonClientArclightFabricCobblemon"
         const val SERVER_XML = "addon_Server__Fabric__None_.xml"
         const val CLIENT_XML = "addon_Client__Fabric__None_.xml"
-        val OLD_CONFIGS = listOf("Addon_Server.xml", "Addon_Client.xml")
+        val OLD_CONFIGS = listOf("Addon_Server.xml", "Addon_Client.xml", "Tine_Server.xml", "Tine_Client.xml")
         const val IMPORTS = """
             import de.waterdu.atlantis.addon.gradle.runs.Integration
             import de.waterdu.atlantis.addon.gradle.runs.Platform
