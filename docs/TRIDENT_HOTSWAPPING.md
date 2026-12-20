@@ -118,7 +118,7 @@ Atlantis universal jar]`, and no line for the universal jar itself.
 pick the intermediary jar, which crashes the named dev runtime. Build the agent-only jar with
 `./gradlew :fabric:1.21.1:agentJar` (or `:neoforge:1.21.1:agentJar`) and use
 `-javaagent:<loader>/versions/1.21.1/build/agent/atlantis-agent-<loader>-<version>.jar`. The addon Gradle plugin is
-not affected, because its agent jar is the same file that the run loads as the mod.
+not affected: see [Development with the addon plugin](#8-development-with-the-addon-plugin).
 
 **JBR (development):** start the server with JBR 21's `java` and add `-XX:+AllowEnhancedClassRedefinition`. Do not
 add `-Dmixin.hotSwap=true` or Mixin's jar as a `-javaagent`. Mixin's own agent then applies mixins again on each
@@ -270,42 +270,68 @@ Common holders:
 
 ## 8. Development with the addon plugin
 
-The addon Gradle plugin sets up the **addon Server** run for hotswap:
+The addon Gradle plugin gives a server run and a client run for each selected cell: a platform (NeoForge, Fabric,
+Arclight NeoForge or Arclight Fabric) with an integration (none, Pixelmon, Cobblemon or Vault). The
+[style guide](ADDON_STYLE_GUIDE.md#dev-runs) tells how to select the cells. Each server run is set up for hotswap:
 
-- `-javaagent:` with the Atlantis Fabric jar of the run;
+- `-javaagent:` with Atlantis' agent (see the table);
 - `-Datlantis.trident.hotswap.enabled=true` and `-Datlantis.trident.watch=true`;
-- RCON in `run/server/server.properties`, with a generated password that `prepareAddonRun` keeps.
+- RCON in `run/<cell>/server/server.properties`, on the port of the cell, with a generated password that
+  `prepareAddonRun<Cell>` keeps.
 
-The run loads the addon from its class and resource folders (`-Datlantis.trident.dev`), not from the jar or the
-`*.addon` file of `addonFile`, so a compile is enough and no archive is built.
+| Cells | Addon | Agent | IntelliJ run |
+|---|---|---|---|
+| Fabric × None | class and resource folders | the `atlantis-fabric` jar of the run | Application |
+| Fabric × Cobblemon | jar | the universal jar in `mods/` | Gradle task |
+| NeoForge | folders | an agent-only jar that the plugin takes from the universal jar | Application |
+| Arclight NeoForge | folders | the universal jar in `mods/` | Gradle task |
+| Arclight Fabric | jar | the universal jar in `mods/` | Gradle task |
+
+A run that loads the addon from its folders needs only a compile, and the watcher sees each compile. A run that loads
+the jar gets no watcher: use `addonReload`, which builds the jar first.
+
+If the Atlantis jar has no agent, a NeoForge server run fails. Fabric × None logs a warning and starts without the
+agent.
 
 Workflow:
 
-1. Start the addon Server run (`./gradlew runServer`, or the IntelliJ run configuration, in debug mode for IDE HotSwap).
+1. Start the server run of a cell: `./gradlew runAddonServer<Cell>`, such as `./gradlew runAddonServerFabricNone`, or
+   the IntelliJ run "Addon Server (Fabric, None)". Start an Application run in debug mode for IDE HotSwap. The cell
+   whose server started last is the active cell.
 2. Change the code, then compile: `./gradlew classes`, or Build → Recompile in IntelliJ. The watcher sees the new
    classes and applies them with its action (`hotswap` by default). With the watcher on, compiling is enough.
 3. For a full reload, run `./gradlew addonReload`. It compiles the addon, sends `atlantis trident reload <id>` over
-   RCON, and waits for the result with `atlantis trident result <number>`. The task fails if the change fails.
-   `--action=hotswap` and `--action=reinit` send those commands instead, and `--force` adds `--force`.
+   RCON to the server of the active cell, and waits for the result with `atlantis trident result <number>`. The task
+   fails if the change fails. `--action=hotswap` and `--action=reinit` send those commands instead, and `--force` adds
+   `--force`. `--cell <cell>`, such as `--cell neoforge-pixelmon`, sends to the server of another cell. If a selected
+   cell loads the jar, `addonReload` always builds the jar.
+4. To stop the server, run `./gradlew addonStop`. It sends `stop` over RCON to the server of the active cell (or of
+   `--cell <cell>`) and waits until the server has saved and closed. `--all` stops each running server of the addon. If you cancel a Gradle run, Gradle ends the game
+   JVM, and a Fabric server does not save its world.
+
+With more than one selected cell and no active cell, `addonReload` and `addonStop` fail and ask for `--cell`.
 
 Configure it in `build.gradle.kts`:
 
 ```kotlin
 addon {
     hotswap {
-        enabled = true          // agent, hotswap, watcher and RCON; Gradle property addon.hotswap.enabled
+        enabled = true          // agent, hotswap and watcher; Gradle property addon.hotswap.enabled
         jbr = false             // JBR 21 toolchain and enhanced redefinition; Gradle property addon.hotswap.jbr
         watch = true            // -Datlantis.trident.watch
         watchAction = "hotswap" // -Datlantis.trident.watch.action, Trident's default if not set
-        rconPort = 25575
     }
 }
 ```
 
-With `jbr = true`, the Gradle `runServer` task uses a JBR 21 toolchain (`JvmVendorSpec.JETBRAINS`), and the run gets
-`-XX:+AllowEnhancedClassRedefinition` (with `-XX:+IgnoreUnrecognizedVMOptions`, so that a stock JVM still starts).
-Gradle must find an installed JBR 21; IntelliJ downloads JBRs to `~/Library/Java/JavaVirtualMachines` on macOS. The
-IntelliJ run configuration does not get the toolchain, so set its JRE to a JBR 21.
+`rconPort` is deprecated and has no effect. Each cell has its own ports: the server port is `25600 + 10 × p + 2 × i`,
+where `p` is the platform (NeoForge 0, Fabric 1, Arclight NeoForge 2, Arclight Fabric 3) and `i` the integration (None
+0, Pixelmon 1, Cobblemon 2, Vault 3). The RCON port is the server port plus 1. Fabric × None has 25610 and 25611. The
+Gradle property `addon.runs.basePort` replaces 25600, and `addon.runs.serverIp` sets the address of the servers and of
+RCON (see the [style guide](ADDON_STYLE_GUIDE.md#dev-runs)).
 
-The plugin only adds `-javaagent` if the Atlantis Fabric jar has a `Premain-Class`. For an older Atlantis, it logs a
-warning and the run starts without the agent.
+With `jbr = true`, the Gradle tasks of the server runs use a JBR 21 toolchain (`JvmVendorSpec.JETBRAINS`), and the runs
+get `-XX:+AllowEnhancedClassRedefinition` (with `-XX:+IgnoreUnrecognizedVMOptions`, so that a stock JVM still starts).
+Gradle must find an installed JBR 21; IntelliJ downloads JBRs to `~/Library/Java/JavaVirtualMachines` on macOS. The
+IntelliJ runs that start a Gradle task get the toolchain. The IntelliJ Application runs (Fabric × None and NeoForge)
+get the flags but use the JRE of the run configuration, so set it to a JBR 21.

@@ -1,22 +1,26 @@
 package de.waterdu.atlantis.addon.gradle
 
+import de.waterdu.atlantis.addon.gradle.runs.RunNetwork
+import de.waterdu.atlantis.addon.gradle.runs.RunTarget
 import groovy.json.JsonSlurper
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
+import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.Property
+import org.gradle.api.provider.SetProperty
 import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.TaskAction
 import org.gradle.api.tasks.UntrackedTask
 import org.gradle.api.tasks.options.Option
 import java.io.IOException
-import java.util.Properties
 
 /**
- * Asks the running addon Server to apply the dev addon's new classes. It sends `atlantis trident <action> <id>` over
- * RCON, with the port and password that `prepareAddonRun` wrote to `server.properties`. RCON gets only the messages
- * that a command sends while it runs, so the task then sends `atlantis trident result <number>` until the change
- * completes, and fails if the change fails.
+ * Asks the running addon server to apply the addon's new classes. It talks to the server of the active cell, which is
+ * the cell whose server started last, or of the cell named with `--cell`; [RunTarget.resolve] gives the order. It sends
+ * `atlantis trident <action> <id>` over RCON, with the address, port and password that the prepare task wrote to
+ * `server.properties`. RCON gets only the messages that a command sends while it runs, so the task then sends
+ * `atlantis trident result <number>` until the change completes, and fails if the change fails.
  */
 @UntrackedTask(because = "it talks to a running server")
 abstract class AddonReload : DefaultTask() {
@@ -28,10 +32,36 @@ abstract class AddonReload : DefaultTask() {
     abstract val metadata: RegularFileProperty
 
     /**
-     * The `server.properties` of the addon Server run.
+     * The folder of the addon project.
      */
     @get:Internal
-    abstract val serverProperties: RegularFileProperty
+    abstract val projectDirectory: DirectoryProperty
+
+    /**
+     * The IDs of the selected cells, read at configuration time.
+     */
+    @get:Internal
+    abstract val cells: SetProperty<String>
+
+    /**
+     * The file that records the active cell.
+     */
+    @get:Internal
+    abstract val activeRun: RegularFileProperty
+
+    /**
+     * The base of the ports of the cells, from [de.waterdu.atlantis.addon.gradle.runs.RunNetwork.basePort]. Defaults
+     * to 25600.
+     */
+    @get:Internal
+    abstract val basePort: Property<Int>
+
+    /**
+     * The ID of the cell whose server reloads the addon, in place of the active cell.
+     */
+    @get:Internal
+    @get:Option(option = "cell", description = "The ID of the cell whose server reloads the addon, for example neoforge-pixelmon.")
+    abstract val cell: Property<String>
 
     /**
      * The Trident action: `hotswap`, `reinit` or `reload`. Defaults to `reload`.
@@ -55,13 +85,14 @@ abstract class AddonReload : DefaultTask() {
 
     init {
         timeoutSeconds.convention(DEFAULT_TIMEOUT_SECONDS)
+        basePort.convention(RunNetwork.DEFAULT_BASE_PORT)
     }
 
     /**
      * Sends the command, logs the server's response, and waits for the result of the change.
      *
-     * @throws GradleException if the action is invalid, RCON is not set up, the server cannot be reached, or the change
-     *     does not start, fails or does not complete in time
+     * @throws GradleException if the action is invalid, the target cell is not clear, RCON is not set up, the server
+     *     cannot be reached, or the change does not start, fails or does not complete in time
      */
     @TaskAction
     fun reload() {
@@ -71,15 +102,9 @@ abstract class AddonReload : DefaultTask() {
         }
 
         val id = (JsonSlurper().parse(metadata.get().asFile) as Map<*, *>)["id"] as String
-        val properties = Properties()
-        val file = serverProperties.get().asFile
-        if (file.isFile) {
-            file.reader().use(properties::load)
-        }
-
-        val password = properties.getProperty(RCON_PASSWORD)?.takeIf { it.isNotBlank() && properties.getProperty(ENABLE_RCON) == "true" }
-            ?: throw GradleException("RCON isn't set up in ${file.path}. Run prepareAddonRun or start the addon Server run first")
-        val port = properties.getProperty(RCON_PORT)?.trim()?.toIntOrNull() ?: DEFAULT_RCON_PORT
+        val target = RunTarget.resolve(projectDirectory.get().asFile, cell.orNull, activeRun.get().asFile, cells.get(), basePort.get())
+        val rcon = target.rcon()
+            ?: throw GradleException("RCON isn't set up in ${target.serverProperties.path}. Start ${target.description} first.")
 
         val command = buildString {
             append("atlantis trident ").append(action).append(' ').append(id)
@@ -89,8 +114,8 @@ abstract class AddonReload : DefaultTask() {
             }
         }
         try {
-            RconClient(HOST, port).use { client ->
-                client.login(password)
+            RconClient(rcon.host, rcon.port).use { client ->
+                client.login(rcon.password)
                 logger.lifecycle("> /$command")
                 val response = client.command(command).replace(FORMATTING, "").trim()
                 if (response.isNotEmpty()) {
@@ -102,7 +127,7 @@ abstract class AddonReload : DefaultTask() {
                 await(client, number)
             }
         } catch (e: IOException) {
-            throw GradleException("Can't send '$command' over RCON to $HOST:$port. Is the addon Server run running? (${e.message})", e)
+            throw GradleException("Can't send '$command' over RCON to ${rcon.host}:${rcon.port}. Is ${target.description} running? (${e.message})", e)
         }
     }
 
@@ -137,21 +162,15 @@ abstract class AddonReload : DefaultTask() {
      * Constants of the task.
      */
     companion object {
-        const val ENABLE_RCON = "enable-rcon"
-        const val RCON_PORT = "rcon.port"
-        const val RCON_PASSWORD = "rcon.password"
-        const val DEFAULT_RCON_PORT = 25575
+        const val ENABLE_RCON = RunTarget.ENABLE_RCON
+        const val RCON_PORT = RunTarget.RCON_PORT
+        const val RCON_PASSWORD = RunTarget.RCON_PASSWORD
 
         /**
          * The default of [timeoutSeconds].
          */
         const val DEFAULT_TIMEOUT_SECONDS = 300
 
-        /**
-         * The address of the addon Server run, for RCON and for the addon Client run. It is the IPv4 loopback address,
-         * because `localhost` can resolve to the IPv6 address `::1`, and RCON listens only on IPv4.
-         */
-        const val HOST = "127.0.0.1"
         private const val POLL_MILLIS = 250L
         private const val STILL_RUNNING = "is still running"
         private val ACTIONS = setOf("hotswap", "reinit", "reload")

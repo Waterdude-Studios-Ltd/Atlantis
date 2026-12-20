@@ -6,6 +6,7 @@ import java.io.IOException
 import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
@@ -63,6 +64,32 @@ class RconClient(host: String, port: Int, timeoutMillis: Int = DEFAULT_TIMEOUT) 
     }
 
     /**
+     * Waits until the server closes the connection, as it does when it stops. It reads and drops what the server
+     * sends until then.
+     *
+     * @param timeoutMillis how long to wait, in milliseconds
+     * @return `true` if the server closed the connection, `false` if it is still open after [timeoutMillis]
+     */
+    fun awaitClose(timeoutMillis: Long): Boolean {
+        val deadline = System.nanoTime() + timeoutMillis * NANOS_PER_MILLI
+        val buffer = ByteArray(BUFFER_SIZE)
+        socket.soTimeout = POLL_MILLIS
+        while (System.nanoTime() < deadline) {
+            try {
+                if (input.read(buffer) < 0) {
+                    return true
+                }
+            } catch (e: SocketTimeoutException) {
+                continue
+            } catch (e: IOException) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    /**
      * Closes the connection.
      */
     override fun close() = socket.close()
@@ -117,6 +144,9 @@ class RconClient(host: String, port: Int, timeoutMillis: Int = DEFAULT_TIMEOUT) 
         private const val AUTH_FAILED = -1
         private const val MIN_LENGTH = 10
         private const val MAX_LENGTH = 1 shl 20
+        private const val BUFFER_SIZE = 4096
+        private const val POLL_MILLIS = 500
+        private const val NANOS_PER_MILLI = 1_000_000L
 
         /**
          * Encodes a packet with its length prefix.

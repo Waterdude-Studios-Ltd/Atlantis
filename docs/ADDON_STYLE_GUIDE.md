@@ -139,8 +139,9 @@ addon {
 
 The plugin then writes `build/libs/<name>-<version>.addon` beside the jar, with the same bytes. Ship the `*.addon` file
 to server owners. The jar stays the artifact of the build: publish the jar to Maven, because other addons and Gradle
-resolve the jar. The addon Server run uses neither file: it loads the addon from its class and resource folders, so that
-hotswap and the watcher see each compile.
+resolve the jar. The dev runs of Fabric × None, NeoForge and Arclight NeoForge use neither file: they load the addon
+from its class and resource folders, so that hotswap and the watcher see each compile. The Fabric × Cobblemon and
+Arclight Fabric runs load the jar.
 
 - **In `mods/`, use `<name>-<version>.addon`.** The loaders only read `*.jar` files in `mods/`, so a `*.addon` file is
   silent on every loader and with each Atlantis jar. It needs an `addon.json`, or Trident reports it and skips it.
@@ -188,48 +189,202 @@ addon {
 - Without an `updates_url`, Atlantis does not check. Do not put a URL in `addon.json` that has no file: Atlantis logs a
   warning at each start.
 
-### Dev runtime with a Pokémon mod
+### Dev runs
 
-`./gradlew runServer` always runs Fabric. To run the addon with a Pokémon mod, add the Fabric build of Cobblemon. You
-need three more things than the dependency:
+The addon plugin gives a server run and a client run for each selected cell. A cell is a server platform with one
+integration:
+
+| Platform | None | Pixelmon | Cobblemon | Vault |
+|---|---|---|---|---|
+| NeoForge | ✓ | ✓ | ✓ | refused |
+| Fabric | ✓ | refused | ✓ | refused |
+| Arclight NeoForge | ✓ | ✓ | ✓ | ✓ |
+| Arclight Fabric | ✓ | refused | ✓ | ✓ |
+
+Pixelmon has no Fabric build, and Vault is a Bukkit plugin, which only Arclight loads. Select the cells in
+`settings.gradle.kts` with the settings plugin:
 
 ```kotlin
-plugins {
-    id("de.waterdu.atlantis.addon") version "10.0.0"
-    // No Kotlin sources: Loom only remaps the Kotlin metadata of Kotlin mods, such as Cobblemon on the dev runtime, when this is applied.
-    kotlin("jvm") version "2.2.20"
-}
+import de.waterdu.atlantis.addon.gradle.runs.Integration
+import de.waterdu.atlantis.addon.gradle.runs.Platform
 
-repositories {
-    exclusiveContent {
-        forRepository { maven("https://maven.impactdev.net/repository/development/") { name = "ImpactDev" } }
-        filter { includeGroup("com.cobblemon") }
+pluginManagement {
+    repositories {
+        maven("https://waterdu.de/maven") {
+            content { includeGroupAndSubgroups("de.waterdu") }
+        }
+        maven("https://maven.fabricmc.net/")
+        gradlePluginPortal()
     }
 }
 
-dependencies {
-    // Transitive, because dev runs don't load the libraries Cobblemon bundles; its POM lists the same ones.
-    modLocalRuntime("com.cobblemon:fabric:1.8.3+1.21.1")
+plugins {
+    id("de.waterdu.atlantis.addon.settings") version "10.0.0"
 }
 
-configurations.matching { it.name.endsWith("untimeClasspath") }.configureEach {
-    // Minecraft's newer icu4j would otherwise win, and the GraalJS that runs Cobblemon's Showdown can't use it.
-    resolutionStrategy.force("com.ibm.icu:icu4j:71.1")
+addonRuns {
+    cell(Platform.FABRIC, Integration.NONE)
+    cell(Platform.NEOFORGE, Integration.COBBLEMON)
 }
 ```
 
-Also put `kotlin.stdlib.default.dependency=false` in `gradle.properties`, so that the Kotlin plugin does not add the
-standard library to the addon. If one of these is missing, you see this:
+- `allCells()` selects each cell that can run. A refused cell stops the build at once and gives the reason. Without a
+  selection, the addon gets Fabric × None.
+- The settings plugin sets the version of the addon plugin. Apply `id("de.waterdu.atlantis.addon")` without a version
+  in `build.gradle.kts`. Gradle refuses a version for a plugin that is already on the class path. This applies to each
+  plugin that the addon plugin brings: `fabric-loom`, `net.neoforged.moddev` and `org.jetbrains.gradle.plugin.idea-ext`.
+- The addon plugin brings ModDevGradle and idea-ext, also without the settings plugin, and Gradle gets them from the
+  Gradle Plugin Portal. If `pluginManagement.repositories` lists repositories without it, add `gradlePluginPortal()`,
+  as above.
 
-| Missing | Symptom |
-|---|---|
-| Kotlin plugin | `ClassNotFoundException: net.minecraft.class_2960` from `kotlin.reflect` while Cobblemon starts |
-| Transitive dependency | `NoClassDefFoundError: kotlin/io/CloseableKt`, then `org/graalvm/polyglot/HostAccess` |
-| icu4j pin | `NoClassDefFoundError: com/ibm/icu/text/DateFormat` on the "Cobblemon Showdown" thread, and the server stops before `Done` |
+**Tasks and IDE runs.**
 
-These lines change only the dev run, not the jar. If you change the Atlantis or Cobblemon version but not the version
-string, delete `.gradle/loom-cache/remapped_mods/remapped/<group>`, so that Loom remaps them again. Pixelmon is only
-on NeoForge. See [§15](#15-testing) to test on NeoForge.
+- The run tasks are `runAddonServer<Cell>` and `runAddonClient<Cell>`, such as `runAddonServerNeoforgeCobblemon`.
+  IntelliJ shows them after a Gradle sync as "Addon Server (NeoForge, Cobblemon)" and "Addon Client (NeoForge,
+  Cobblemon)". `./gradlew tasks --group addon` lists them.
+- An IntelliJ start of a server or client run prepares its cell first, as the Gradle task does.
+- `./gradlew runServer` and `./gradlew runClient` fail and name the runs of a selected cell. The first IDE sync deletes
+  the old run configurations in `.idea/runConfigurations` once: `Tine_Server.xml`, `Tine_Client.xml`,
+  `Addon_Server.xml`, `Addon_Client.xml`, and those that earlier 10.0.0 builds wrote with a lowercase "addon", such
+  as `addon_Server__Fabric__None_.xml`.
+- When you remove a cell from the selection, the next IDE sync deletes the run configurations that the plugin and Loom
+  wrote for it, if you did not change them. A run configuration that you changed in IntelliJ, or made yourself, stays.
+  The plugin keeps its record in `.gradle/addon-runs/`, so `clean` does not reset it.
+- Before 10.0.0, the Fabric runs used `run/server` and `run/client`. To keep that world and its configs, move
+  `run/server` to `run/fabric-none/server` and `run/client` to `run/fabric-none/client` before the first run.
+- Each cell has its own game folders, `run/<cell>/server` and `run/<cell>/client`, such as `run/neoforge-cobblemon/`.
+  Cells with the same client share its folder: Arclight NeoForge × Cobblemon uses `run/neoforge-cobblemon/client`, and
+  the Vault cells use the client folder of their loader with no integration.
+- `prepareAddonRun<Cell>` runs before each run. It writes `eula.txt`, the ports, offline mode and RCON in
+  `server.properties`, the jars of the cell in `mods/` and `plugins/`, and the first-run keys in the client's
+  `options.txt`, so that no accessibility screen stops the client. Your own lines in the two files stay. It removes only
+  the jars that it put there.
+- The prepare keeps `onboardAccessibility:false` in `options.txt` at each run. It sets `narrator:0`, `tutorialStep`,
+  `skipMultiplayerWarning` and `joinedFirstServer` only if the file does not set them, so your own narrator setting
+  stays.
+- Only you can read and write `server.properties` (mode 0600), because it holds the RCON password.
+- Each cell has its own ports, so two cells can run at the same time. The server port is `25600 + 10 × p + 2 × i`,
+  where `p` is the platform (NeoForge 0, Fabric 1, Arclight NeoForge 2, Arclight Fabric 3) and `i` the integration
+  (None 0, Pixelmon 1, Cobblemon 2, Vault 3). The RCON port is the server port plus 1. A client run joins the server of
+  its own cell.
+- The Gradle property `addon.runs.basePort` (default `25600`, from 1024 to 65498) moves all ports, for example so that
+  two addon projects can run the same cell at the same time. Put it in the `gradle.properties` of one of them.
+- The servers bind `127.0.0.1`, so only this computer can join them. The Gradle property `addon.runs.serverIp` sets
+  another address. Empty (`addon.runs.serverIp=`), the servers bind all addresses, so that a second device on the
+  network can join. The client runs then join `127.0.0.1`; with a set address, they join that address. Minecraft binds
+  RCON to the same address, and the plugin cannot keep RCON on `127.0.0.1` while the server binds another one. Each
+  device that reaches the server port then also reaches RCON, which only its generated password protects. Set the
+  property only on a network that you trust.
+- After you change `addon.runs.basePort` or `addon.runs.serverIp`, sync the IDE. The sync deletes each IntelliJ client
+  run that Loom wrote and that joins the old address, so that Loom writes it again with the new one. A client run that
+  you changed stays: the sync logs its name and the old address, so delete it and sync again, or change its program
+  arguments.
+- The NeoForge runs are in a hidden project, `:addon-runs-neoforge` in `.gradle/addon-runs/neoforge`. The settings
+  plugin adds it only if a selected cell runs NeoForge, as server or as client. Its IntelliJ module is
+  `<root>.addon-runs-neoforge.runs`. `build`, `jar`, `test` and `clean` of the addon do not set up NeoForge. The first
+  NeoForge run does, in about a minute. The first IDE sync with such a cell sets up NeoForge too: it downloads
+  NeoForge and Minecraft and can take several minutes.
+- The NeoForge cells need the addon as the root project of its build: the hidden project runs the addon of the root
+  project, and the build fails with a message if the root project does not apply the addon plugin. A `subprojects { }`
+  or `allprojects { }` block in the root build script also reaches the hidden project. Leave it out by its path:
+  ```kotlin
+  subprojects {
+      if (path != ":addon-runs-neoforge") {
+          // ...
+      }
+  }
+  ```
+- `run/` holds the game folders, with the downloaded jars of the runs, such as Pixelmon, whose license does not allow
+  others to share it. Keep `run/` out of git: put `run/` in `.gitignore`.
+
+**How each run loads the addon.**
+
+| Cells | Server | Addon |
+|---|---|---|
+| Fabric × None | Loom dev run, Mojang names | from the class and resource folders |
+| Fabric × Cobblemon | Loom production run, intermediary names | as its jar |
+| NeoForge | ModDevGradle run | from the folders |
+| Arclight NeoForge | Arclight server | from the folders |
+| Arclight Fabric | Arclight server | as its jar |
+
+- Each server run but Fabric × None loads the universal Atlantis jar from `mods/`. The mods of the integration are in
+  `mods/` of the server and the client: Pixelmon, or Cobblemon (with Kotlin for Forge on NeoForge). Fabric servers get
+  Fabric API there too. Vault cells get Vault and EssentialsX in `plugins/`. EssentialsX logs errors about the
+  unsupported server; Vault still finds its economy.
+- Fabric × Cobblemon runs are Loom production runs, an API that Loom marks experimental. The addon loads as its jar, so
+  the watcher does not see a compile, and `addonReload` builds the jar first. Mods on the run class path of the addon,
+  such as `modLocalRuntime`, do not reach these runs: use `extraMods`. IntelliJ starts them as Gradle tasks, and a
+  debugger probably does not attach to them.
+- Arclight Fabric runs load the addon as its jar too: no watcher, and `addonReload` builds the jar first.
+- On Arclight Fabric × Cobblemon, the prepare writes `config/fabric_loader_dependencies.json`. It overrides the Fabric
+  Loader version that Cobblemon 1.8.3 needs (0.17.2), because Arclight has 0.16.14. Cobblemon and its Showdown start;
+  no battle was tested.
+- Pixelmon (401 MB), the Arclight jars, Vault and EssentialsX download once into
+  `~/.gradle/caches/atlantis/addon-runs/`. The Gradle property `addon.pixelmon.jar` names a local Pixelmon jar to use
+  instead. The Arclight jar has no local override: `addon.arclightRelease` and `addon.arclightBuild` select another
+  release.
+- The runs set no heap limit, so each JVM gets the default of the JVM, a quarter of the memory. Pixelmon can need more,
+  for example on a computer with 8 GB. Set it in `build.gradle.kts`:
+  ```kotlin
+  allprojects {
+      tasks.withType<JavaExec>().matching { it.name.startsWith("runAddonServer") }.configureEach {
+          maxHeapSize = "4G"
+      }
+  }
+
+  tasks.withType<net.fabricmc.loom.task.prod.ServerProductionRunTask>().configureEach {
+      jvmArgs.add("-Xmx4G")
+  }
+
+  project(":addon-runs-neoforge") {
+      pluginManager.withPlugin("net.neoforged.moddev") {
+          extensions.getByType<net.neoforged.moddevgradle.dsl.NeoForgeExtension>().runs.configureEach {
+              jvmArgument("-Xmx4G")
+          }
+      }
+  }
+  ```
+  - The first block sets the Gradle task of each server run but Fabric × Cobblemon. The second sets Fabric × Cobblemon.
+  - The third block needs a selected cell that runs NeoForge. It puts `-Xmx4G` in the NeoForge runs, server and
+    client, for their Gradle tasks and their IntelliJ runs. ModDevGradle makes these IntelliJ runs again at each sync,
+    so a change to their VM options in IntelliJ lasts only until the next sync.
+  - The IntelliJ runs that Loom writes (Fabric × None, and the clients of Arclight Fabric × None and × Vault) keep a
+    change to their VM options, such as `-Xmx4G`: Loom does not write over a run configuration that exists. The IntelliJ
+    runs that start a Gradle task use the settings of that task.
+- Stop a server with `./gradlew addonStop`. It saves the worlds (see
+  [Trident hotswapping](TRIDENT_HOTSWAPPING.md#8-development-with-the-addon-plugin)). `./gradlew addonStop --all`
+  stops each running server of the addon, also of a cell that is no longer selected. If you cancel a Gradle run,
+  Gradle ends the game JVM, and a Fabric server does not save.
+
+**Mods and addons that you add.**
+
+- `extraMods` installs a mod in the server and client `mods/` of each cell that its filter selects. `extraPlugins`
+  installs a Bukkit plugin in the `plugins/` of the Arclight servers that its filter selects. Each takes a dependency
+  notation or a `File`. A string is always a dependency notation, `group:name:version`, so pass a local jar as a
+  `File`; the build fails at once for a string that looks like a path:
+  ```kotlin
+  addonRuns {
+      extraMods({ it.platform.loader == Platform.FABRIC }, "com.example:my-mod:1.0.0")
+      extraPlugins({ it.platform.isArclight }, file("libs/MyPlugin.jar"))
+  }
+  ```
+- A cell does not install an extra mod whose module it installs itself, such as Cobblemon in a Cobblemon cell, and the
+  build logs a warning that names the Gradle property that sets the version of that module, such as
+  `addon.cobblemon`.
+- On Fabric × None, a mod on the run class path of the addon (`modLocalRuntime`) reaches the runs as before, and the
+  plugin does not install that module again. Use the Fabric × Cobblemon cell for Cobblemon: on the Loom dev runtime,
+  Cobblemon needs the Kotlin plugin, its transitive dependencies and an icu4j 71.1 pin in the build of the addon.
+- Put the jars of the addons that this addon `depends` on in the `addonRuntime` configuration. Each server run gets
+  them in `config/atlantis/trident/`:
+  ```kotlin
+  dependencies {
+      addonRuntime(files("libs/other-addon-1.0.0.jar"))
+  }
+  ```
+- The Gradle properties `addon.neoforge`, `addon.pixelmon`, `addon.cobblemon`, `addon.kotlinForForge`,
+  `addon.arclightRelease`, `addon.arclightBuild`, `addon.vault` and `addon.essentialsx` change the versions of the runs.
+- After a new local publish of the same Atlantis version, delete `.gradle/loom-cache/remapped_mods/remapped/de/waterdu`
+  and build with `--refresh-dependencies`, so that Loom remaps Atlantis again.
 
 ## 3. Lifecycle
 
@@ -469,6 +624,8 @@ class from it, with one `LangEntry` constant for each text and one nested class 
 `Strings`, in the package that the `group` of the project names. To change this, set
 `addon { lang { packageName = ...; className = ... } }`.
 Another mod applies the `de.waterdu.atlantis.lang` plugin and sets `atlantisLang { modId, packageName, className }`.
+The artifact of the plugin also brings ModDevGradle and idea-ext from the Gradle Plugin Portal: if the
+`pluginManagement.repositories` of the mod list repositories without it, add `gradlePluginPortal()`.
 `modId` must be the mod ID that the loader gives the mod: if it is different, the entries give their defaults and
 Atlantis ignores `config/<id>/lang.toml`, with no error.
 
@@ -2208,25 +2365,9 @@ settings of Atlantis give their defaults; the config directory is a temporary di
 levels, entities, battles and the mixins of Atlantis. An editor page can also bind to a config object of the test with
 `Binding.target(object, () -> {})`, without `configs(...)`.
 
-**Fabric + Cobblemon (dev).** With Cobblemon on `modLocalRuntime` (see
-[Dev runtime with a Pokémon mod](#dev-runtime-with-a-pokémon-mod)), run `./gradlew runServer`, wait for `Done`, then
-run `./gradlew runClient`. The client also needs Cobblemon, and the dev runtime gives it.
-
-**NeoForge (the dev server of Atlantis).**
-
-1. Build the addon: `./gradlew build` gives `build/libs/<name>-<version>.jar`.
-2. In the Atlantis repository, put the Pokémon mod in `neoforge/versions/1.21.1/run/mods/` (never both mods), and the
-   addon jar in `neoforge/versions/1.21.1/run/config/atlantis/trident/`.
-   - **Pixelmon:** `Pixelmon-1.21.1-9.4.2-universal.jar`. Gradle downloads it into its cache when it builds Atlantis.
-   - **Cobblemon:** `com.cobblemon:neoforge:1.8.3+1.21.1`, and KotlinForForge 5.10 or later from
-     `https://thedarkcolour.github.io/KotlinForForge/`. KotlinForForge has four jars: `kotlinforforge-neoforge` (only
-     the Kotlin libraries), `kfflang-neoforge` (the language provider), `kffmod-neoforge` and `kfflib-neoforge`. With
-     only the first, NeoForge reports that Cobblemon "needs language provider kotlinforforge".
-   - Cobblemon 1.8.3 needs a newer NeoForge than its declared `[21,)`. On 21.1.100 it fails with
-     `NoSuchMethodError: Registry.getKeyOrNull`. Atlantis builds against 21.1.265.
-3. Run `./gradlew :neoforge:1.21.1:runServer`. The NeoForge dev server stops when stdin closes, so control it through
-   RCON (`enable-rcon=true` and `rcon.password=...` in `server.properties`). Set `online-mode=false` to join with a dev
-   client.
+**Runs with a Pokémon mod.** Select the cells of the mods (see [Dev runs](#dev-runs)): NeoForge × Pixelmon, NeoForge ×
+Cobblemon and Fabric × Cobblemon, and their Arclight cells for hybrid servers. Start the server run of a cell, wait for
+`Done`, then start the client run of the same cell. The client has the same mod.
 
 **Check at least this:**
 
@@ -2242,7 +2383,8 @@ run `./gradlew runClient`. The client also needs Cobblemon, and the dev runtime 
 - Options that the mod does not support are disabled.
 - On a Fabric production server, Atlantis remaps the jar when it first loads it (`config/atlantis/trident/.cache`).
 
-**Production servers.** The dev runs do not load jars as a production server does. Before a release, start the addon
+**Production servers.** The dev runs load the addon as the dev addon (`-Datlantis.trident.dev`), from its folders or its
+jar, not from `mods/` or `config/atlantis/trident/` as a production server does. Before a release, start the addon
 on a production server of each loader. One Atlantis jar serves both: build it in the Atlantis repository with
 `./gradlew universalJar` (`build/libs/atlantis-<version>+<mc>.jar`), and put it and the addon file in `mods/`, as
 `<name>-<version>.addon` from `./gradlew addonFile` (see [Where the addon file goes](#2-project)). Fabric also needs Fabric API in `mods/`. Look for
@@ -2262,8 +2404,8 @@ dev servers of Atlantis load Atlantis from the class path, so there put the addo
 Vanilla clients and clients of the same loader join too. A mod with content on the server, such as a Pokémon mod,
 decides for itself which clients can join; Atlantis cannot change that. To check an addon, join each production server
 with a client of the other loader without Atlantis, and run a command of the addon. Use `online-mode=false` on a test
-server only. A dev client joins at start with `--quickPlayMultiplayer 127.0.0.1:<port>`, as the addon Client run of
-the addon plugin does. Use `127.0.0.1`, because `localhost` can resolve to IPv6, which the server does not listen on.
+server only. A dev client joins at start with `--quickPlayMultiplayer 127.0.0.1:<port>`, as the client runs of the
+addon plugin do. Use `127.0.0.1`, because `localhost` can resolve to IPv6, which the server does not listen on.
 
 ## 16. Review checklist
 

@@ -1,0 +1,153 @@
+package de.waterdu.atlantis.addon.gradle.runs
+
+import org.gradle.api.GradleException
+import java.io.File
+import java.util.Properties
+
+/**
+ * The game folders of the cells. Each cell has its own server folder `run/<cell>/server` in the addon project, so that
+ * the worlds and configs of cells never mix. [RunNetwork] gives the ports of the cells.
+ */
+object RunFolders {
+
+    /**
+     * The folder of the game folders, relative to the addon project.
+     */
+    const val ROOT = "run"
+
+    /**
+     * The file that names the active cell, relative to the build folder. [RecordActiveRun] writes the ID of a cell
+     * before its server starts.
+     */
+    const val ACTIVE_RUN = "addon/active-run"
+
+    /**
+     * The name of the server properties file in a server folder.
+     */
+    const val SERVER_PROPERTIES = "server.properties"
+
+    /**
+     * Gives the server folder of a cell.
+     *
+     * @param cell the cell
+     * @return the folder, relative to the addon project, for example `run/neoforge-pixelmon/server`
+     */
+    fun server(cell: Cell): String = "$ROOT/${cell.id}/server"
+
+    /**
+     * Gives the client folder of a cell. It is the folder of the cell's [Cell.client], so cells with the same client
+     * share it: Arclight NeoForge × Pixelmon uses `run/neoforge-pixelmon/client`.
+     *
+     * @param cell the cell
+     * @return the folder, relative to the addon project
+     */
+    fun client(cell: Cell): String = "$ROOT/${cell.client.id}/client"
+}
+
+/**
+ * The server that `addonReload` and `addonStop` talk to.
+ *
+ * @property description the server in messages, for example `the server of the cell NeoForge, Pixelmon`
+ * @property serverProperties the `server.properties` of the server, which gives its RCON port and password
+ * @property defaultRconPort the RCON port to use if the file does not give one
+ */
+data class RunTarget(val description: String, val serverProperties: File, val defaultRconPort: Int) {
+
+    /**
+     * Reads the RCON settings of the server from [serverProperties]. Minecraft binds RCON to the `server-ip` of the
+     * file, so the address is that one, or the loopback address if the server binds all addresses.
+     *
+     * @return the settings, or `null` if the file does not exist, RCON is off, or it has no password
+     */
+    fun rcon(): RconSettings? {
+        if (!serverProperties.isFile) {
+            return null
+        }
+
+        val properties = Properties()
+        serverProperties.reader().use(properties::load)
+        val password = properties.getProperty(RCON_PASSWORD)?.takeIf { it.isNotBlank() && properties.getProperty(ENABLE_RCON)?.trim() == "true" } ?: return null
+        val port = properties.getProperty(RCON_PORT)?.trim()?.toIntOrNull() ?: defaultRconPort
+        return RconSettings(RunNetwork.hostOf(properties.getProperty(SERVER_IP).orEmpty()), port, password)
+    }
+
+    /**
+     * The RCON settings of a server.
+     *
+     * @property host the address of RCON
+     * @property port the RCON port
+     * @property password the RCON password
+     */
+    data class RconSettings(val host: String, val port: Int, val password: String)
+
+    companion object {
+
+        /**
+         * The key of the server property that turns RCON on.
+         */
+        const val ENABLE_RCON = "enable-rcon"
+
+        /**
+         * The key of the server property that sets the RCON port.
+         */
+        const val RCON_PORT = "rcon.port"
+
+        /**
+         * The key of the server property that sets the RCON password.
+         */
+        const val RCON_PASSWORD = "rcon.password"
+
+        /**
+         * The key of the server property that sets the address that the server and RCON bind to.
+         */
+        const val SERVER_IP = "server-ip"
+
+        /**
+         * Finds the server to talk to. The order is: the cell named with `--cell`, the active cell, which is the cell
+         * whose server started last, and the only selected cell.
+         *
+         * @param projectDir the folder of the addon project
+         * @param requested the ID of the cell named with `--cell`, or `null`
+         * @param activeRun the file that names the active cell
+         * @param cells the IDs of the selected cells
+         * @param basePort the base of the ports of the cells, from [RunNetwork.basePort]
+         * @return the server
+         * @throws GradleException if [requested] is not a selected cell, or if no selected cell is active and more than
+         *     one is selected
+         */
+        fun resolve(projectDir: File, requested: String?, activeRun: File, cells: Set<String>, basePort: Int): RunTarget {
+            if (requested != null) {
+                if (requested !in cells) {
+                    throw GradleException("The cell $requested is not selected. The selected cells are ${cells.joinToString()}.")
+                }
+
+                return of(projectDir, requested, basePort)
+            }
+
+            val active = if (activeRun.isFile) activeRun.readText().trim() else null
+            return when {
+                active != null && active in cells -> of(projectDir, active, basePort)
+                cells.size == 1 -> of(projectDir, cells.single(), basePort)
+                else -> throw GradleException("No cell is active, and several are selected. Name one with --cell: ${cells.joinToString()}.")
+            }
+        }
+
+        /**
+         * Gives the server of a cell.
+         *
+         * @param projectDir the folder of the addon project
+         * @param id the ID of the cell
+         * @param basePort the base of the ports of the cells, from [RunNetwork.basePort]
+         * @return the server
+         * @throws GradleException if no valid cell has the ID
+         */
+        fun of(projectDir: File, id: String, basePort: Int): RunTarget {
+            val cell = Cell.fromId(id) ?: throw GradleException("No cell has the ID $id.")
+            return RunTarget(
+                "the server of the cell ${cell.displayName}",
+                projectDir.resolve(RunFolders.server(cell)).resolve(RunFolders.SERVER_PROPERTIES),
+                RunNetwork(basePort, RunNetwork.LOOPBACK).rconPort(cell)
+            )
+        }
+    }
+}

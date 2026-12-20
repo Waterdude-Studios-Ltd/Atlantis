@@ -19,7 +19,7 @@ class AddonPluginTest {
         val project = ProjectBuilder.builder().build()
         project.pluginManager.apply("java")
         project.configurations.create("modCompileOnly")
-        val versions = AddonVersions("de.waterdu.atlantis", "10.0.0", 21, "1.21.1", "2024.11.17", "0.16.14", "0.116.17")
+        val versions = AddonVersions.load { null }.copy(group = "de.waterdu.atlantis", atlantis = "10.0.0", minecraft = "1.21.1")
 
         project.addAtlantisCommon(versions)
 

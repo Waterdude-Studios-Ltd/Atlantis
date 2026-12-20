@@ -1,0 +1,246 @@
+package de.waterdu.atlantis.addon.gradle.runs
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import java.net.InetAddress
+import java.net.ServerSocket
+
+/**
+ * Tests the tasks that talk to the server of a cell, `addonStop` and `addonReload`, in real addon builds with two
+ * cells and fake RCON servers.
+ */
+class AddonRunTasksTest {
+
+    /**
+     * Checks that `addonStop` stops the server of the active cell and no other, that `--cell` names another cell, that
+     * a reused configuration cache still reads the active cell when the task runs, and that the task passes when the
+     * server of the active cell does not run.
+     */
+    @Test
+    fun addonStopReachesTheActiveCell() {
+        FakeRcon().use { fabric ->
+            FakeRcon().use { arclight ->
+                val build = twoCells("stop")
+                build.files[FABRIC_PROPERTIES] = fabric.serverProperties()
+                build.files[ARCLIGHT_PROPERTIES] = arclight.serverProperties()
+                build.files[ACTIVE_RUN] = "$ARCLIGHT\n"
+
+                build.run("addonStop", "--configuration-cache")
+                assertEquals(listOf("stop"), arclight.commands, "the active cell stops")
+                assertEquals(emptyList<String>(), fabric.commands, "the other cell keeps running")
+
+                build.dir.resolve(ACTIVE_RUN).writeText("$FABRIC\n")
+                val reused = build.runAgain("addonStop", "--configuration-cache").output
+                assertTrue("Configuration cache entry reused." in reused, "the second run reuses the configuration cache")
+                assertEquals(listOf("stop"), fabric.commands, "the reused task reads the active cell when it runs")
+                assertEquals(listOf("stop"), arclight.commands)
+            }
+        }
+
+        val build = twoCells("stop-named")
+        FakeRcon().use { fabric ->
+            build.files[FABRIC_PROPERTIES] = fabric.serverProperties()
+            build.files[ACTIVE_RUN] = "$ARCLIGHT\n"
+            build.run("addonStop", "--cell", FABRIC)
+            assertEquals(listOf("stop"), fabric.commands, "--cell names the cell to stop")
+        }
+
+        val output = build.runAgain("addonStop").output
+        assertTrue("Nothing to stop: the server of the cell Arclight Fabric, None is not running." in output, "a stop without a server passes: $output")
+    }
+
+    /**
+     * Checks that `addonStop --all` stops the server of each cell whose RCON answers, also of a cell that is no longer
+     * selected, skips a cell whose server does not run, passes when no server runs, and refuses `--cell` with it.
+     */
+    @Test
+    fun addonStopAllStopsEachRunningServer() {
+        FakeRcon().use { fabric ->
+            FakeRcon().use { arclight ->
+                FakeRcon().use { deselected ->
+                    val build = twoCells("stop-all")
+                    build.files[FABRIC_PROPERTIES] = fabric.serverProperties()
+                    build.files[ARCLIGHT_PROPERTIES] = arclight.serverProperties()
+                    build.files["run/fabric-cobblemon/server/server.properties"] = deselected.serverProperties()
+                    build.files["run/neoforge-none/server/server.properties"] = "enable-rcon=true\nrcon.port=${closedPort()}\nrcon.password=functional\n"
+                    build.files[ACTIVE_RUN] = "$FABRIC\n"
+
+                    val output = build.run("addonStop", "--all").output
+
+                    listOf(fabric, arclight, deselected).forEach { assertEquals(listOf("stop"), it.commands, "each running server stops") }
+                    listOf("Fabric, None", "Arclight Fabric, None", "Fabric, Cobblemon").forEach { cell ->
+                        assertTrue("Stopped the server of the cell $cell." in output, output)
+                    }
+                    assertFalse("NeoForge, None" in output, "a server that does not run is skipped: $output")
+
+                    val none = build.runAgain("addonStop", "--all").output
+                    assertTrue("Nothing to stop: no server of the addon is running." in none, none)
+                    val both = build.fail("addonStop", "--all", "--cell", FABRIC).output
+                    assertTrue("Use --cell or --all, not both." in both, both)
+                }
+            }
+        }
+    }
+
+    /**
+     * Checks that `addonReload` and `addonStop` no longer reach the server run of the plugin before cells: with two
+     * selected cells and none active, both fail and name `--cell` and the cells, even if `run/server` has RCON set up.
+     * The old `prepareAddonRun` task is gone too.
+     */
+    @Test
+    fun theRunBeforeCellsIsNoLongerATarget() {
+        FakeRcon().use { legacy ->
+            val build = twoCells("no-legacy")
+            build.files["src/main/resources/addon.json"] = """{"id": "functional", "version": "1.0.0"}"""
+            build.files["run/server/server.properties"] = legacy.serverProperties()
+
+            val reload = build.fail("addonReload").output
+            val stop = build.fail("addonStop").output
+            val tasks = build.run("tasks", "--all").output
+
+            assertTrue(NO_ACTIVE_CELL in reload, reload)
+            assertTrue(NO_ACTIVE_CELL in stop, stop)
+            assertEquals(emptyList<String>(), legacy.commands, "the run before cells gets nothing")
+            assertFalse("\nprepareAddonRun - " in tasks, "the old prepare task is gone")
+        }
+    }
+
+    /**
+     * Checks that `addonReload` reloads the addon on the server of the named cell, not the active one, and that it
+     * fails for a cell that is not selected.
+     */
+    @Test
+    fun addonReloadTakesACell() {
+        val reload = FakeRcon { command ->
+            when (command) {
+                "atlantis trident reload functional" -> "Started the reload of functional as change #7."
+                "atlantis trident result 7" -> "Change #7 (reload) finished. Reloaded addon functional."
+                else -> "Unknown command."
+            }
+        }
+        reload.use {
+            FakeRcon().use { active ->
+                val build = twoCells("reload")
+                build.files["src/main/resources/addon.json"] = """{"id": "functional", "version": "1.0.0"}"""
+                build.files[FABRIC_PROPERTIES] = active.serverProperties()
+                build.files[ARCLIGHT_PROPERTIES] = reload.serverProperties()
+                build.files[ACTIVE_RUN] = "$FABRIC\n"
+
+                val output = build.run("addonReload", "--cell", ARCLIGHT).output
+
+                assertEquals(listOf("atlantis trident reload functional", "atlantis trident result 7"), reload.commands)
+                assertEquals(emptyList<String>(), active.commands, "the active cell gets nothing")
+                assertTrue(":jar" in output, "an Arclight Fabric cell loads the addon as its jar, so the reload builds it")
+                assertTrue("Change #7 (reload) finished." in output)
+
+                val unknown = build.fail("addonReload", "--cell", "neoforge-none").output
+                assertTrue("The cell neoforge-none is not selected. The selected cells are fabric-none, arclight-fabric-none." in unknown, unknown)
+            }
+        }
+    }
+
+    /**
+     * Checks that the prepare task of a cell installs the cell's mods from their repositories, with a reused
+     * configuration cache too, that an extra mod already on the addon's run class path does not reach the Fabric dev
+     * run, and that the addon's dependencies reach Trident's folder of the server. The two prepares share a client
+     * folder and run one after the other in matrix order, whatever the order on the command line. A prepare does not
+     * record the active run. The extra mod that the Arclight cell installs itself gives one warning with the Gradle
+     * property of its version.
+     */
+    @Test
+    fun prepareInstallsTheModsOfTheCell() {
+        val build = twoCells("prepare")
+        build.settings += """
+            |
+            |addonRuns {
+            |    extraMods({ it.platform.loader == Platform.FABRIC }, "net.fabricmc.fabric-api:fabric-api:0.116.17+1.21.1")
+            |}
+            """.trimMargin()
+        build.build = """
+            |dependencies {
+            |    addonRuntime(files("libs/other-addon-1.0.0.jar"))
+            |}
+            """.trimMargin()
+        build.files["libs/other-addon-1.0.0.jar"] = "an addon"
+
+        val help = build.run("help").output
+        val pin = "The cell Arclight Fabric, None does not install the extra mod net.fabricmc.fabric-api:fabric-api:0.116.17+1.21.1, because it installs net.fabricmc.fabric-api:fabric-api itself. Set the Gradle property addon.fabricApi to change its version."
+        assertEquals(1, help.split(pin).size - 1, "one warning names the property of the module that the cell installs: $help")
+        assertFalse("The cell Fabric, None does not install" in help, "the Fabric dev run has Fabric API on its class path, which is no pin: $help")
+        build.runAgain("prepareAddonRunArclightFabricNone", "prepareAddonRunFabricNone", "--configuration-cache", "--parallel")
+        build.dir.resolve("run").deleteRecursively()
+        val reused = build.runAgain("prepareAddonRunArclightFabricNone", "prepareAddonRunFabricNone", "--configuration-cache", "--parallel").output
+
+        assertTrue("Configuration cache entry reused." in reused, "the second run reuses the configuration cache")
+        val arclight = build.dir.resolve("run/$ARCLIGHT/server")
+        assertEquals(setOf("atlantis-10.0.0+1.21.1.jar", "fabric-api-0.116.17+1.21.1.jar"), arclight.resolve("mods").list()?.toSet())
+        assertTrue(arclight.resolve("config/atlantis/trident/other-addon-1.0.0.jar").isFile)
+        assertTrue("server-port=25630" in arclight.resolve("server.properties").readLines())
+        assertEquals(emptyList<String>(), build.dir.resolve("run/$FABRIC/server/mods").list()?.toList().orEmpty(), "Fabric API is on the class path of the Fabric dev run")
+        assertEquals(emptyList<String>(), build.dir.resolve("run/$FABRIC/client/mods").list()?.toList().orEmpty())
+        assertTrue("onboardAccessibility:false" in build.dir.resolve("run/$FABRIC/client/options.txt").readLines())
+        assertTrue(reused.indexOf(":prepareAddonRunFabricNone") in 0 until reused.indexOf(":prepareAddonRunArclightFabricNone"), "the prepares run in matrix order: $reused")
+        assertFalse(build.dir.resolve(ACTIVE_RUN).exists(), "a prepare does not record the active run")
+        assertTrue(build.dir.resolve("run/$FABRIC/server/config/atlantis/trident/other-addon-1.0.0.jar").isFile, "every server gets the addon's dependencies")
+    }
+
+    /**
+     * Checks that only the start of a server run changes the active cell: building the run source set and preparing a
+     * cell keep it, the client run does not record its cell, and the server run records its cell before it starts.
+     */
+    @Test
+    fun onlyAServerRunChangesTheActiveCell() {
+        val build = twoCells("active-run")
+        build.files["src/main/resources/addon.json"] = """{"id": "functional", "version": "1.0.0"}"""
+        build.files[ACTIVE_RUN] = "$ARCLIGHT\n"
+
+        build.run("addonRunClasses", "prepareAddonRunFabricNone")
+        assertEquals(ARCLIGHT, build.dir.resolve(ACTIVE_RUN).readText().trim(), "a build of the run source set and a prepare keep the active cell")
+
+        val client = build.runAgain("runAddonClientFabricNone", "--dry-run").output
+        assertFalse(":recordActiveRun" in client, "the client run records no cell: $client")
+        val server = build.runAgain("runAddonServerFabricNone", "--dry-run").output
+        assertTrue(":recordActiveRunFabricNone SKIPPED" in server, "the server run records its cell first: $server")
+
+        build.runAgain("recordActiveRunFabricNone")
+        assertEquals(FABRIC, build.dir.resolve(ACTIVE_RUN).readText().trim(), "the record task of the server run sets the active cell")
+    }
+
+    /**
+     * Gives a port of the loopback address that nothing listens on.
+     *
+     * @return the port
+     */
+    private fun closedPort(): Int = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
+
+    /**
+     * Gives an addon build that selects Fabric and Arclight Fabric with no integration.
+     *
+     * @param name the name of the folder of the build
+     * @return the build
+     */
+    private fun twoCells(name: String): AddonBuild = AddonBuild(name).apply {
+        settingsImports = IMPORTS
+        settings = """
+            |addonRuns {
+            |    cell(Platform.FABRIC, Integration.NONE)
+            |    cell(Platform.ARCLIGHT_FABRIC, Integration.NONE)
+            |}
+            """.trimMargin()
+    }
+
+    private companion object {
+        const val FABRIC = "fabric-none"
+        const val ARCLIGHT = "arclight-fabric-none"
+        const val FABRIC_PROPERTIES = "run/$FABRIC/server/server.properties"
+        const val ARCLIGHT_PROPERTIES = "run/$ARCLIGHT/server/server.properties"
+        const val ACTIVE_RUN = "build/addon/active-run"
+        const val NO_ACTIVE_CELL = "No cell is active, and several are selected. Name one with --cell: fabric-none, arclight-fabric-none."
+        const val IMPORTS = """
+            import de.waterdu.atlantis.addon.gradle.runs.Integration
+            import de.waterdu.atlantis.addon.gradle.runs.Platform
+        """
+    }
+}

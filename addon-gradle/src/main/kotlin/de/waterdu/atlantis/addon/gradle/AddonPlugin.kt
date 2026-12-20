@@ -4,22 +4,31 @@ import de.waterdu.atlantis.addon.gradle.lang.registerLangClass
 import de.waterdu.atlantis.addon.gradle.remote.GenerateUpdateJson
 import de.waterdu.atlantis.addon.gradle.remote.UpdateJson
 import de.waterdu.atlantis.addon.gradle.remote.UploadUpdateJson
+import de.waterdu.atlantis.addon.gradle.runs.AddonRunsExtension
+import de.waterdu.atlantis.addon.gradle.runs.AddonStop
+import de.waterdu.atlantis.addon.gradle.runs.ArclightRuns
+import de.waterdu.atlantis.addon.gradle.runs.Cell
+import de.waterdu.atlantis.addon.gradle.runs.FabricRuns
+import de.waterdu.atlantis.addon.gradle.runs.GenerateAddonIdeaRuns
+import de.waterdu.atlantis.addon.gradle.runs.IntegrationArtifacts
+import de.waterdu.atlantis.addon.gradle.runs.PrepareAddonRun
+import de.waterdu.atlantis.addon.gradle.runs.RecordActiveRun
+import de.waterdu.atlantis.addon.gradle.runs.RunFolders
+import de.waterdu.atlantis.addon.gradle.runs.RunNetwork
 import groovy.json.JsonSlurper
 import net.fabricmc.loom.api.LoomGradleExtensionAPI
 import org.gradle.api.GradleException
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.logging.Logger
+import org.gradle.api.plugins.JavaPlugin
 import org.gradle.api.plugins.JavaPluginExtension
-import org.gradle.api.tasks.JavaExec
 import org.gradle.api.tasks.SourceSet
 import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.SourceSetContainer
 import org.gradle.api.tasks.bundling.Jar
 import org.gradle.api.tasks.compile.JavaCompile
 import org.gradle.jvm.toolchain.JavaLanguageVersion
-import org.gradle.jvm.toolchain.JavaToolchainService
-import org.gradle.jvm.toolchain.JvmVendorSpec
 import org.gradle.kotlin.dsl.configure
 import org.gradle.kotlin.dsl.create
 import org.gradle.kotlin.dsl.getByType
@@ -30,16 +39,13 @@ import org.gradle.kotlin.dsl.withType
 import org.gradle.language.jvm.tasks.ProcessResources
 import java.io.File
 import java.net.URI
-import java.security.SecureRandom
-import java.util.HexFormat
-import java.util.jar.JarFile
 
 /**
  * Sets up an addon project. The plugin compiles against vanilla Minecraft with Mojang mappings and Parchment, and
- * against Atlantis' common API. It builds a Mojang-named jar. It adds a Fabric server run that loads the addon through
- * Trident, and a client run that joins this server. The client run has Atlantis but does not load the addon, so the
- * messages and synced values of the addon are off for it. To try them, put the addon jar in
- * `run/client/config/atlantis/trident`.
+ * against Atlantis' common API. It builds a Mojang-named jar. It adds a server run and a client run for each selected
+ * cell of the run matrix (see below). The server runs load the addon through Trident. The client runs have Atlantis but
+ * do not load the addon, so the messages and synced values of the addon are off for them. To try them, put the addon
+ * jar in `config/atlantis/trident` of the client folder.
  *
  * The build runs Atlantis' annotation processors. They check the addon's Atlantis annotations, such as an
  * `@Addon.Setup` method that is not static, and its message records: each `AddonMessage` is a record whose components
@@ -52,8 +58,22 @@ import java.util.jar.JarFile
  * where the loaders do not see it. With `addon { addonFile = true }` (or `-Paddon.addonFile`), `build` writes it too.
  * The jar stays the artifact that other projects and the Maven publication use.
  *
- * Versions default to the Atlantis release that this plugin was built with. You can override them with the Gradle
- * properties `addon.atlantis`, `addon.minecraft`, `addon.parchment`, `addon.fabricLoader` and `addon.fabricApi`.
+ * Versions default to the Atlantis release that this plugin was built with. The Gradle property `addon.<key>` overrides
+ * each version of [AddonVersions] but `group` and `moddevgradle`, for example `addon.atlantis` or `addon.fabricApi`.
+ *
+ * The settings plugin `de.waterdu.atlantis.addon.settings` selects the cells of the run matrix in `addonRuns { }`. This
+ * plugin reads the selection, or Fabric with no integration if the settings plugin is not applied. Each selected cell
+ * gets a prepare task, `prepareAddonRun<cell>`, which writes the cell's game folders in `run/<cell>` (see
+ * [PrepareAddonRun] and [RunFolders]), and its runs, `runAddonServer<cell>` and `runAddonClient<cell>`. [FabricRuns]
+ * adds the runs of the Fabric cells and the Fabric clients of the Arclight Fabric cells, and [ArclightRuns] the servers
+ * of the Arclight cells. The hidden project `:addon-runs-neoforge` ([NeoForgeRunsPlugin]) has the runs of the NeoForge
+ * cells and the NeoForge clients of the Arclight NeoForge cells. The addons that this addon depends on go in the
+ * `addonRuntime` configuration, and each prepare task installs them on its server. [RunNetwork] gives the ports of the
+ * cells and the address of the servers, from the Gradle properties `addon.runs.basePort` and `addon.runs.serverIp`.
+ * `addonStop` stops the server of the active cell over RCON, and `addonReload` reloads the addon on it. Both take
+ * `--cell` to name another cell, and `addonStop --all` stops each running server. At an IntelliJ sync,
+ * [GenerateAddonIdeaRuns] writes the run configurations of the runs that are Gradle tasks, deletes the run
+ * configurations of the plugin before cells once, and deletes those of cells that are no longer selected.
  *
  * The `addon { updates { } }` extension configures the addon's update JSON. `generateUpdateJson` writes it to
  * `build/addon/updates/<id>.json`, and `uploadUpdateJson` uploads it over SFTP. The upload reads the Gradle properties
@@ -62,10 +82,10 @@ import java.util.jar.JarFile
  * `~/.gradle/gradle.properties`. Without a path, the upload fails. `-PnewUpdateJson` starts a new update JSON when the
  * URL is not set or the file does not exist yet.
  *
- * The `addon { hotswap { } }` extension configures hotswap for the addon Server run. By default, the run loads
- * Atlantis' agent with `-javaagent`, turns on Trident's hotswap, reload and file watcher, and turns on RCON. It does
- * not turn on Mixin's own hotswap mode, because that mode does not work with Trident's reload. With `jbr = true`, the
- * Gradle run uses a JetBrains Runtime with enhanced class redefinition. `addonReload` compiles the addon, sends
+ * The `addon { hotswap { } }` extension configures hotswap for the server runs. By default, a server run loads
+ * Atlantis' agent with `-javaagent` and turns on Trident's hotswap, reload and file watcher. It does not turn on Mixin's
+ * own hotswap mode, because that mode does not work with Trident's reload. With `jbr = true`, the Gradle tasks of the
+ * server runs use a JetBrains Runtime with enhanced class redefinition. `addonReload` compiles the addon, sends
  * `atlantis trident reload <id>` to the running server over RCON and waits for the result.
  *
  * `generateLangClass` writes the lang class of `src/main/resources/META-INF/atlantis/lang.toml`, with the `id` of
@@ -84,7 +104,11 @@ class AddonPlugin : Plugin<Project> {
         pluginManager.apply("fabric-loom")
         pluginManager.apply(PermissionsPlugin::class.java)
 
-        val versions = AddonVersions.load(this)
+        val versions = AddonVersions.load { findProperty(it)?.toString() }
+        val runs = AddonRunsExtension.find(gradle)
+        val cells = AddonRunsExtension.cellsOf(gradle)
+        val network = runs?.network ?: RunNetwork.load { findProperty(it)?.toString() }
+        logger.info("Addon run cells: ${cells.joinToString()}")
         val addon = extensions.create<AddonExtension>("addon")
         val updates = addon.updates
         val hotswap = addon.hotswap
@@ -92,7 +116,6 @@ class AddonPlugin : Plugin<Project> {
         hotswap.enabled.convention(providers.gradleProperty("addon.hotswap.enabled").map { it != "false" }.orElse(true))
         hotswap.jbr.convention(providers.gradleProperty("addon.hotswap.jbr").map { it != "false" }.orElse(false))
         hotswap.watch.convention(true)
-        hotswap.rconPort.convention(AddonReload.DEFAULT_RCON_PORT)
         updates.minecraft.convention(listOf(versions.minecraft))
         updates.recommended.convention(provider { UpdateJson.isRecommendedByDefault(version.toString()) })
 
@@ -107,6 +130,14 @@ class AddonPlugin : Plugin<Project> {
             maven("https://waterdu.de/maven") {
                 name = "Waterdude"
                 content { includeGroupAndSubgroups(versions.group) }
+            }
+            maven("https://maven.impactdev.net/repository/development/") {
+                name = "ImpactDev"
+                content { includeGroup("com.cobblemon") }
+            }
+            maven("https://api.modrinth.com/maven") {
+                name = "Modrinth"
+                content { includeGroup("maven.modrinth") }
             }
         }
 
@@ -139,8 +170,65 @@ class AddonPlugin : Plugin<Project> {
         AddonFile.configure(this, addon.addonFile)
         configureLang(addon.lang)
         configureArtifact(versions, updates)
-        configureRuns(loom, versions, hotswap)
+        val addonRun = configureRuns()
+        configureCells(cells, versions, network, runs)
+        val ideaRuns = GenerateAddonIdeaRuns.register(this)
+        FabricRuns.configure(this, cells, versions, network, hotswap, addonRun, ideaRuns)
+        ArclightRuns.configure(this, cells, versions, hotswap, ideaRuns)
         configureUpdates(updates)
+    }
+
+    /**
+     * Adds the `addonRuntime` configuration, the prepare task and the [RecordActiveRun] task of each selected cell and
+     * `addonStop`, and points `addonReload` at the cells. It reads the cells at configuration time only, and gives the
+     * tasks what they need as inputs, so that a reused configuration cache still targets the right cell.
+     *
+     * @param cells the selected cells
+     * @param versions the versions of the runs
+     * @param network the ports and the server address of the runs
+     * @param runs the `addonRuns { }` extension, or `null` if the build does not apply the settings plugin
+     */
+    private fun Project.configureCells(cells: Set<Cell>, versions: AddonVersions, network: RunNetwork, runs: AddonRunsExtension?) {
+        val addonRuntime = configurations.create(ADDON_RUNTIME) {
+            isTransitive = false
+            isCanBeConsumed = false
+            isCanBeResolved = true
+            description = "The addons that this addon depends on. Each prepare task installs them into config/atlantis/trident of its server."
+        }
+        val classPathModules = provider {
+            val runtime = setOf(JavaPlugin.RUNTIME_CLASSPATH_CONFIGURATION_NAME, "${ADDON_RUN}RuntimeClasspath")
+            configurations.filter { it.name in runtime || MOD_CONFIGURATION.matches(it.name) }
+                .flatMap { it.allDependencies }
+                .mapNotNull { IntegrationArtifacts.moduleOfNotation(it) }
+                .toSet()
+        }
+        val prepares = cells.map { cell -> PrepareAddonRun.register(this, cell, versions, network, runs, classPathModules, addonRuntime) }
+        prepares.forEachIndexed { index, prepare ->
+            prepare.configure { mustRunAfter(prepares.take(index)) }
+        }
+        cells.forEach { RecordActiveRun.register(this, it) }
+
+        val cellIds = cells.map { it.id }.toSet()
+        val activeRun = layout.buildDirectory.file(RunFolders.ACTIVE_RUN)
+        tasks.register<AddonStop>("addonStop") {
+            group = "addon"
+            description = "Stops the server of the active cell, of the cell named with --cell, or with --all of each cell, over RCON."
+            projectDirectory.set(layout.projectDirectory)
+            this.cells.set(cellIds)
+            this.activeRun.set(activeRun)
+            basePort.set(network.basePort)
+        }
+
+        tasks.named<AddonReload>("addonReload") {
+            projectDirectory.set(layout.projectDirectory)
+            this.cells.set(cellIds)
+            this.activeRun.set(activeRun)
+            basePort.set(network.basePort)
+
+            if (cells.any { it.loadsAddonJar }) {
+                dependsOn(JavaPlugin.JAR_TASK_NAME)
+            }
+        }
     }
 
     /**
@@ -197,159 +285,37 @@ class AddonPlugin : Plugin<Project> {
     }
 
     /**
-     * Adds the addon Server and addon Client runs and the `addonReload` task. The addon Server run gets the addon's
-     * output folders after evaluation, so that folders that other plugins add later, such as Kotlin's, are included.
+     * Adds the `addonRun` source set of the Fabric dev runs and the `addonReload` task. The run class path of the
+     * source set extends the runtime class path of `main`, so that the mods that the author adds there reach the runs.
      *
-     * @param loom the Loom extension of the project
-     * @param versions the versions that the addon builds against
-     * @param hotswap the hotswap settings of the addon Server run
+     * @return the source set
      */
-    private fun Project.configureRuns(loom: LoomGradleExtensionAPI, versions: AddonVersions, hotswap: AddonHotswapExtension) {
+    private fun Project.configureRuns(): SourceSet {
         val sourceSets = extensions.getByType<SourceSetContainer>()
-        val main = sourceSets.getByName("main")
+        val main = sourceSets.getByName(SourceSet.MAIN_SOURCE_SET_NAME)
         val addonRun = sourceSets.create(ADDON_RUN)
         configurations.named(addonRun.runtimeClasspathConfigurationName) {
             extendsFrom(configurations.getByName(main.runtimeClasspathConfigurationName))
         }
 
-        val serverDir = layout.projectDirectory.dir(SERVER_RUN_DIR)
-        val prepareAddonRun = tasks.register("prepareAddonRun") {
-            group = "addon"
-            description = "Accepts the EULA, turns off online mode so the addon Client can join, and turns on RCON for addonReload in the addon Server run."
-            val eula = serverDir.file("eula.txt").asFile
-            val properties = serverDir.file(SERVER_PROPERTIES).asFile
-            val rcon = hotswap.enabled
-            val rconPort = hotswap.rconPort
-            outputs.files(eula, properties)
-            outputs.upToDateWhen { false }
-            doLast {
-                serverDir.asFile.mkdirs()
-                eula.writeText("eula=true\n")
-                val existing = if (properties.isFile) properties.readLines() else emptyList()
-                val managed = if (rcon.get()) listOf(ONLINE_MODE, AddonReload.ENABLE_RCON, AddonReload.RCON_PORT, AddonReload.RCON_PASSWORD) else listOf(ONLINE_MODE)
-                val added = mutableListOf("$ONLINE_MODE=false")
-                if (rcon.get()) {
-                    val password = existing.firstOrNull { it.startsWith("${AddonReload.RCON_PASSWORD}=") }?.substringAfter('=')?.trim()?.takeIf { it.isNotEmpty() } ?: generatePassword()
-                    added += listOf("${AddonReload.ENABLE_RCON}=true", "${AddonReload.RCON_PORT}=${rconPort.get()}", "${AddonReload.RCON_PASSWORD}=$password")
-                }
-
-                val lines = existing.filterNot { line -> managed.any { line.startsWith("$it=") } }
-                properties.writeText((lines + added).joinToString("\n", postfix = "\n"))
-            }
-        }
         tasks.named(addonRun.classesTaskName) {
-            dependsOn(main.classesTaskName, prepareAddonRun)
+            dependsOn(main.classesTaskName)
             val outputDirs = provider { addonRun.output.classesDirs.files + listOfNotNull(addonRun.output.resourcesDir) }
             doLast {
                 outputDirs.get().forEach { it.mkdirs() }
             }
         }
 
-        val addonPaths = provider {
-            (main.output.classesDirs.files + listOfNotNull(main.output.resourcesDir)).joinToString(File.pathSeparator) { it.absolutePath }
-        }
-        loom.runs.named("client") {
-            client()
-            configName = "Addon Client"
-            source(addonRun)
-            runDir(CLIENT_RUN_DIR)
-            ideConfigGenerated(true)
-            programArgs("--quickPlayMultiplayer", "${AddonReload.HOST}:${serverPort(serverDir.file(SERVER_PROPERTIES).asFile)}")
-        }
-
-        loom.runs.named("server") {
-            server()
-            configName = "Addon Server"
-            source(addonRun)
-            runDir(SERVER_RUN_DIR)
-            ideConfigGenerated(true)
-            programArg("nogui")
-        }
-
         val processResources = tasks.named<ProcessResources>("processResources")
         tasks.register<AddonReload>("addonReload") {
             group = "addon"
-            description = "Compiles the addon and asks the running addon Server to reload it over RCON."
+            description = "Compiles the addon and asks the server of the active cell, or of the cell named with --cell, to reload it over RCON."
             dependsOn(main.classesTaskName)
             metadata.set(layout.file(processResources.map { it.destinationDir.resolve(ADDON_JSON) }))
-            serverProperties.set(serverDir.file(SERVER_PROPERTIES))
             action.convention("reload")
             force.convention(false)
         }
-
-        afterEvaluate {
-            loom.runs.named("server") {
-                vmArg("-D$DEV_PROPERTY=${addonPaths.get()}")
-            }
-            configureHotswap(loom, versions, hotswap, addonRun)
-        }
-    }
-
-    /**
-     * Adds the hotswap arguments to the addon Server run, and the JetBrains Runtime toolchain to its Gradle task if
-     * [AddonHotswapExtension.jbr] is set. It runs after evaluation, so that Loom has remapped the mod dependencies and
-     * the build script has configured the extension.
-     *
-     * @param loom the Loom extension of the project
-     * @param versions the versions that the addon builds against
-     * @param hotswap the hotswap settings of the addon Server run
-     * @param addonRun the source set of the runs
-     */
-    private fun Project.configureHotswap(loom: LoomGradleExtensionAPI, versions: AddonVersions, hotswap: AddonHotswapExtension, addonRun: SourceSet) {
-        if (!hotswap.enabled.get()) {
-            return
-        }
-
-        val jbr = hotswap.jbr.get()
-        val agent = findAgentJar(addonRun)
-        loom.runs.named("server") {
-            if (agent != null) {
-                vmArg("-javaagent:${agent.absolutePath}")
-            }
-
-            vmArgs("-D$HOTSWAP_PROPERTY=true", "-D$WATCH_PROPERTY=${hotswap.watch.get()}")
-            hotswap.watchAction.orNull?.let { vmArg("-D$WATCH_ACTION_PROPERTY=$it") }
-
-            if (jbr) {
-                vmArgs("-XX:+IgnoreUnrecognizedVMOptions", "-XX:+AllowEnhancedClassRedefinition")
-            }
-        }
-
-        if (jbr) {
-            val launcher = extensions.getByType<JavaToolchainService>().launcherFor {
-                languageVersion.set(JavaLanguageVersion.of(versions.java))
-                vendor.set(JvmVendorSpec.JETBRAINS)
-            }
-            tasks.withType<JavaExec>().named { it == SERVER_RUN_TASK }.configureEach {
-                javaLauncher.set(launcher)
-            }
-        }
-    }
-
-    /**
-     * Finds the Atlantis Fabric jar on the runtime classpath of the runs, if it contains Atlantis' agent. The run uses
-     * the remapped jar that is already on its classpath, so that Fabric Loader does not see a second copy of Atlantis.
-     *
-     * @param addonRun the source set of the runs
-     * @return the jar, or `null` if it is missing or has no agent
-     */
-    private fun Project.findAgentJar(addonRun: SourceSet): File? {
-        val jar = runCatching { configurations.getByName(addonRun.runtimeClasspathConfigurationName).files }
-            .onFailure { logger.warn("Can't resolve the addon Server classpath to find Atlantis' agent: ${it.message}") }
-            .getOrNull()
-            ?.firstOrNull { it.isFile && it.name.startsWith(ATLANTIS_FABRIC) && it.name.endsWith(".jar") }
-        if (jar == null) {
-            logger.warn("Can't find $ATLANTIS_FABRIC on the addon Server classpath, so the run doesn't load Atlantis' agent and can't hotswap")
-            return null
-        }
-
-        val premain = runCatching { JarFile(jar).use { it.manifest?.mainAttributes?.getValue(PREMAIN_CLASS) } }.getOrNull()
-        if (premain == null) {
-            logger.warn("${jar.name} has no $PREMAIN_CLASS, so the addon Server run can't load Atlantis' agent. Use a newer Atlantis to hotswap")
-            return null
-        }
-
-        return jar
+        return addonRun
     }
 
     /**
@@ -393,17 +359,6 @@ class AddonPlugin : Plugin<Project> {
             password.set(sftp("password"))
             dryRun.set(flag("dryRun"))
         }
-    }
-
-    /**
-     * Reads the server port of the addon Server run.
-     *
-     * @param properties the `server.properties` file of the run
-     * @return the port, or the default port if the file does not set one
-     */
-    private fun serverPort(properties: File): String {
-        val port = if (properties.isFile) properties.readLines().firstOrNull { it.startsWith("server-port=") }?.substringAfter('=')?.trim() else null
-        return port?.takeIf { it.isNotEmpty() } ?: DEFAULT_PORT
     }
 
     /**
@@ -476,33 +431,15 @@ class AddonPlugin : Plugin<Project> {
     }
 
     private companion object {
-        const val SERVER_RUN_TASK = "runServer"
-        const val ATLANTIS_FABRIC = "atlantis-fabric"
-        const val PREMAIN_CLASS = "Premain-Class"
-        const val HOTSWAP_PROPERTY = "atlantis.trident.hotswap.enabled"
-        const val WATCH_PROPERTY = "atlantis.trident.watch"
-        const val WATCH_ACTION_PROPERTY = "atlantis.trident.watch.action"
-        const val PASSWORD_BYTES = 16
         const val ADDON_JSON = "addon.json"
         const val UPDATES_URL = "updates_url"
         const val UPDATES_URL_TOKEN = "updatesUrl"
         const val UPDATES_DIR = "addon/updates"
         const val ADDON_RUN = "addonRun"
-        const val SERVER_RUN_DIR = "run/server"
-        const val CLIENT_RUN_DIR = "run/client"
-        const val SERVER_PROPERTIES = "server.properties"
-        const val ONLINE_MODE = "online-mode"
-        const val DEFAULT_PORT = "25565"
-        const val DEV_PROPERTY = "atlantis.trident.dev"
+        const val ADDON_RUNTIME = "addonRuntime"
+        val MOD_CONFIGURATION = Regex("(addonRunM|m)od(Implementation|Api|RuntimeOnly|LocalRuntime)")
         val ID = Regex("[a-z0-9_.-]+")
         val HTTP_SCHEMES = setOf("http", "https")
-
-        /**
-         * Generates a random RCON password.
-         *
-         * @return the password, as hexadecimal digits
-         */
-        fun generatePassword(): String = HexFormat.of().formatHex(ByteArray(PASSWORD_BYTES).also(SecureRandom()::nextBytes))
     }
 }
 

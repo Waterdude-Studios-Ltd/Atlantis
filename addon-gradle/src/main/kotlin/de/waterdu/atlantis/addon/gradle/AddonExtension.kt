@@ -32,13 +32,13 @@ abstract class AddonExtension {
     fun updates(action: Action<in AddonUpdatesExtension>) = action.execute(updates)
 
     /**
-     * The hotswap settings of the addon Server run.
+     * The hotswap settings of the server runs of the cells.
      */
     @get:Nested
     abstract val hotswap: AddonHotswapExtension
 
     /**
-     * Configures the hotswap settings of the addon Server run.
+     * Configures the hotswap settings of the server runs of the cells.
      *
      * @param action the action that configures [hotswap]
      */
@@ -59,20 +59,20 @@ abstract class AddonExtension {
 }
 
 /**
- * The `addon { hotswap { } }` block. It configures how the addon Server run replaces the code of the dev addon while
+ * The `addon { hotswap { } }` block. It configures how the server runs of the cells replace the code of the addon while
  * the server runs.
  */
 abstract class AddonHotswapExtension {
 
     /**
-     * Whether the addon Server run loads Atlantis' agent and turns on Trident's hotswap, reload and file watcher.
-     * Defaults to the Gradle property `addon.hotswap.enabled`, or `true`.
+     * Whether the server runs load Atlantis' agent and turn on Trident's hotswap, reload and file watcher. Defaults to
+     * the Gradle property `addon.hotswap.enabled`, or `true`.
      */
     abstract val enabled: Property<Boolean>
 
     /**
-     * Whether the addon Server run uses a JetBrains Runtime with enhanced class redefinition. It then allows changes to
-     * fields, methods and mixin injectors, not only to method bodies. Defaults to the Gradle property
+     * Whether the Gradle tasks of the server runs use a JetBrains Runtime with enhanced class redefinition. It then
+     * allows changes to fields, methods and mixin injectors, not only to method bodies. Defaults to the Gradle property
      * `addon.hotswap.jbr`, or `false`.
      */
     abstract val jbr: Property<Boolean>
@@ -90,8 +90,9 @@ abstract class AddonHotswapExtension {
     abstract val watchAction: Property<String>
 
     /**
-     * The RCON port of the addon Server run, which `addonReload` connects to. Defaults to `25575`.
+     * Not used. Each cell has its own RCON port, from [de.waterdu.atlantis.addon.gradle.runs.RunNetwork.rconPort].
      */
+    @Deprecated("Each cell has its own RCON port, so this setting has no effect.")
     abstract val rconPort: Property<Int>
 }
 
