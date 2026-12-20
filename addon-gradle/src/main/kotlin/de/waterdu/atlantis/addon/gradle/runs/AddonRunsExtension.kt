@@ -1,0 +1,150 @@
+package de.waterdu.atlantis.addon.gradle.runs
+
+import de.waterdu.atlantis.addon.gradle.AddonVersions
+import org.gradle.api.GradleException
+import org.gradle.api.invocation.Gradle
+import org.gradle.api.specs.Spec
+
+/**
+ * The `addonRuns { }` extension of the settings plugin, in `settings.gradle.kts`. It selects the cells of the run
+ * matrix that the addon gets runs for, and the extra mods and plugins that those runs install. Without a selected
+ * cell, the addon gets the runs of [Cell.DEFAULT], Fabric with no integration. The selection is locked when the
+ * settings are evaluated.
+ *
+ * @property versions the versions that the runs use, read from the plugin's defaults and the `addon.*` Gradle
+ *     properties
+ */
+class AddonRunsExtension(val versions: AddonVersions) {
+
+    private val selected = mutableSetOf<Cell>()
+    private val mods = mutableListOf<ExtraArtifact>()
+    private val plugins = mutableListOf<ExtraArtifact>()
+    private var locked = false
+
+    /**
+     * The selected cells, or [Cell.DEFAULT] if none is selected, in the order of [Cell.valid].
+     */
+    val cells: Set<Cell>
+        get() = if (selected.isEmpty()) setOf(Cell.DEFAULT) else Cell.valid().filter { it in selected }.toSet()
+
+    /**
+     * Selects a cell.
+     *
+     * @param platform the server platform of the cell
+     * @param integration the integration of the cell
+     * @throws GradleException if the cell cannot run, with the reason, or if the settings are already evaluated
+     */
+    fun cell(platform: Platform, integration: Integration) {
+        checkNotLocked()
+        val cell = Cell(platform, integration)
+        cell.refusal()?.let { throw GradleException(it) }
+        selected += cell
+    }
+
+    /**
+     * Selects every cell that can run, as given by [Cell.valid].
+     *
+     * @throws GradleException if the settings are already evaluated
+     */
+    fun allCells() {
+        checkNotLocked()
+        selected += Cell.valid()
+    }
+
+    /**
+     * Adds a mod that the runs of the matching cells install into the `mods` folder of their server and client.
+     *
+     * @param cells the filter that selects the cells
+     * @param notation the mod, as a dependency notation or a file
+     * @throws GradleException if the settings are already evaluated
+     */
+    fun extraMods(cells: Spec<Cell>, notation: Any) {
+        checkNotLocked()
+        mods += ExtraArtifact(cells, notation)
+    }
+
+    /**
+     * Adds a Bukkit plugin that the runs of the matching cells install into the `plugins` folder of their server.
+     *
+     * @param cells the filter that selects the cells
+     * @param notation the plugin, as a dependency notation or a file
+     * @throws GradleException if the settings are already evaluated
+     */
+    fun extraPlugins(cells: Spec<Cell>, notation: Any) {
+        checkNotLocked()
+        plugins += ExtraArtifact(cells, notation)
+    }
+
+    /**
+     * Gives the extra mods of a cell.
+     *
+     * @param cell the cell
+     * @return the notations of the mods whose filter matches the cell, in the order they were added
+     */
+    fun extraModsOf(cell: Cell): List<Any> = mods.filter { it.cells.isSatisfiedBy(cell) }.map { it.notation }
+
+    /**
+     * Gives the extra plugins of a cell.
+     *
+     * @param cell the cell
+     * @return the notations of the plugins whose filter matches the cell, in the order they were added
+     */
+    fun extraPluginsOf(cell: Cell): List<Any> = plugins.filter { it.cells.isSatisfiedBy(cell) }.map { it.notation }
+
+    /**
+     * Whether a selected cell runs NeoForge, as its server or as its client, so that the build needs the hidden
+     * NeoForge run project.
+     */
+    val needsNeoForge: Boolean
+        get() = cells.any { it.platform.loader == Platform.NEOFORGE }
+
+    /**
+     * Locks the selection, so that later changes fail. The settings plugin calls it when the settings are evaluated.
+     */
+    internal fun lock() {
+        locked = true
+    }
+
+    /**
+     * Fails if the selection is locked.
+     *
+     * @throws GradleException if the settings are already evaluated
+     */
+    private fun checkNotLocked() {
+        if (locked) {
+            throw GradleException("addonRuns can change only in settings.gradle.kts, before the settings are evaluated.")
+        }
+    }
+
+    /**
+     * An extra mod or plugin and the cells that install it.
+     *
+     * @property cells the filter that selects the cells
+     * @property notation the dependency notation or file
+     */
+    private data class ExtraArtifact(val cells: Spec<Cell>, val notation: Any)
+
+    companion object {
+
+        /**
+         * The name of the extension, in the settings and in the extensions of the build.
+         */
+        const val NAME = "addonRuns"
+
+        /**
+         * Finds the extension of a build, which the settings plugin adds to the extensions of [Gradle].
+         *
+         * @param gradle the build
+         * @return the extension, or `null` if the build does not apply the settings plugin
+         */
+        fun find(gradle: Gradle): AddonRunsExtension? = gradle.extensions.findByType(AddonRunsExtension::class.java)
+
+        /**
+         * Gives the selected cells of a build.
+         *
+         * @param gradle the build
+         * @return the cells of the extension, or [Cell.DEFAULT] if the build does not apply the settings plugin
+         */
+        fun cellsOf(gradle: Gradle): Set<Cell> = find(gradle)?.cells ?: setOf(Cell.DEFAULT)
+    }
+}

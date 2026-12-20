@@ -4,6 +4,7 @@ import de.waterdu.atlantis.addon.gradle.lang.registerLangClass
 import de.waterdu.atlantis.addon.gradle.remote.GenerateUpdateJson
 import de.waterdu.atlantis.addon.gradle.remote.UpdateJson
 import de.waterdu.atlantis.addon.gradle.remote.UploadUpdateJson
+import de.waterdu.atlantis.addon.gradle.runs.AddonRunsExtension
 import groovy.json.JsonSlurper
 import net.fabricmc.loom.api.LoomGradleExtensionAPI
 import org.gradle.api.GradleException
@@ -52,8 +53,11 @@ import java.util.jar.JarFile
  * where the loaders do not see it. With `addon { addonFile = true }` (or `-Paddon.addonFile`), `build` writes it too.
  * The jar stays the artifact that other projects and the Maven publication use.
  *
- * Versions default to the Atlantis release that this plugin was built with. You can override them with the Gradle
- * properties `addon.atlantis`, `addon.minecraft`, `addon.parchment`, `addon.fabricLoader` and `addon.fabricApi`.
+ * Versions default to the Atlantis release that this plugin was built with. You can override each one with the Gradle
+ * property `addon.<key>` of [AddonVersions], for example `addon.atlantis` or `addon.fabricApi`.
+ *
+ * The settings plugin `de.waterdu.atlantis.addon.settings` selects the cells of the run matrix in `addonRuns { }`. This
+ * plugin reads the selection, or Fabric with no integration if the settings plugin is not applied.
  *
  * The `addon { updates { } }` extension configures the addon's update JSON. `generateUpdateJson` writes it to
  * `build/addon/updates/<id>.json`, and `uploadUpdateJson` uploads it over SFTP. The upload reads the Gradle properties
@@ -84,7 +88,9 @@ class AddonPlugin : Plugin<Project> {
         pluginManager.apply("fabric-loom")
         pluginManager.apply(PermissionsPlugin::class.java)
 
-        val versions = AddonVersions.load(this)
+        val versions = AddonVersions.load { findProperty(it)?.toString() }
+        val cells = AddonRunsExtension.cellsOf(gradle)
+        logger.info("Addon run cells: ${cells.joinToString()}")
         val addon = extensions.create<AddonExtension>("addon")
         val updates = addon.updates
         val hotswap = addon.hotswap

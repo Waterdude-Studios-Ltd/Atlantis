@@ -13,6 +13,9 @@ val atlantis = Properties().apply {
 
 fun atlantis(key: String): String = requireNotNull(atlantis.getProperty(key)) { "Missing '$key' in Atlantis' gradle.properties" }
 
+val moddevgradle = "2.0.107"
+val kotlinForForge = "5.10.0"
+
 group = "${atlantis("mod.group")}.atlantis"
 version = atlantis("mod.version")
 
@@ -24,6 +27,7 @@ repositories {
 
 dependencies {
     implementation("net.fabricmc:fabric-loom:${atlantis("build.loom")}")
+    implementation("net.neoforged:moddev-gradle:$moddevgradle")
     implementation("com.github.mwiede:jsch:0.2.16")
     implementation("org.ow2.asm:asm-tree:9.8")
     implementation("org.ow2.asm:asm-analysis:9.8")
@@ -54,6 +58,12 @@ gradlePlugin {
             description = "Writes the class of typed lang entries from the lang file that Atlantis reads for a mod."
             implementationClass = "de.waterdu.atlantis.addon.gradle.LangPlugin"
         }
+        create("addonSettings") {
+            id = "de.waterdu.atlantis.addon.settings"
+            displayName = "Atlantis Addon Settings"
+            description = "Selects the platforms and integrations that an addon gets runs for, and adds the run projects that they need."
+            implementationClass = "de.waterdu.atlantis.addon.gradle.runs.AddonSettingsPlugin"
+        }
     }
 }
 
@@ -66,6 +76,15 @@ val generateVersions = tasks.register<WriteProperties>("generateVersions") {
     property("parchment", atlantis("deps.parchment"))
     property("fabricLoader", atlantis("deps.fabric_loader"))
     property("fabricApi", atlantis("deps.fabric_api"))
+    property("neoforge", atlantis("deps.neoforge"))
+    property("moddevgradle", moddevgradle)
+    property("pixelmon", atlantis("pixelmon_version"))
+    property("cobblemon", atlantis("cobblemon_version"))
+    property("kotlinForForge", kotlinForForge)
+    property("arclightRelease", atlantis("arclight_release"))
+    property("arclightBuild", atlantis("arclight_build"))
+    property("vault", atlantis("vault_plugin_version"))
+    property("essentialsx", atlantis("essentialsx_version"))
 }
 
 sourceSets.main {
@@ -79,6 +98,32 @@ java {
 
 tasks.test {
     useJUnitPlatform()
+}
+
+val functionalTest: SourceSet = sourceSets.create("functionalTest") {
+    compileClasspath += sourceSets.main.get().output
+    runtimeClasspath += sourceSets.main.get().output
+}
+configurations.named(functionalTest.implementationConfigurationName) { extendsFrom(configurations.testImplementation.get()) }
+configurations.named(functionalTest.runtimeOnlyConfigurationName) { extendsFrom(configurations.testRuntimeOnly.get()) }
+gradlePlugin.testSourceSets(functionalTest)
+
+val functionalRepository = layout.buildDirectory.dir("functional-repo")
+
+tasks.register<Test>("functionalTest") {
+    group = "verification"
+    description = "Runs the TestKit tests, which build addons with the plugin as published."
+    testClassesDirs = functionalTest.output.classesDirs
+    classpath = functionalTest.runtimeClasspath
+    useJUnitPlatform()
+    dependsOn("publishAllPublicationsToFunctionalTestRepository")
+    shouldRunAfter(tasks.test)
+    maxParallelForks = 1
+    inputs.dir(functionalRepository)
+    systemProperty("addon.functional.repository", functionalRepository.get().asFile.absolutePath)
+    systemProperty("addon.functional.version", version.toString())
+    systemProperty("addon.functional.testKit", layout.projectDirectory.dir(".gradle/testkit").asFile.absolutePath)
+    systemProperty("addon.functional.projects", layout.buildDirectory.dir("functional-projects").get().asFile.absolutePath)
 }
 
 publishing {
@@ -102,5 +147,6 @@ publishing {
     }
     repositories {
         maven(layout.projectDirectory.dir("../build/maven-staging")) { name = "Staging" }
+        maven(functionalRepository.get()) { name = "FunctionalTest" }
     }
 }
