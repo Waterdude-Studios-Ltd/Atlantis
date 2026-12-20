@@ -10,16 +10,11 @@ import net.fabricmc.loom.task.prod.ServerProductionRunTask
 import org.gradle.api.GradleException
 import org.gradle.api.Project
 import org.gradle.api.plugins.JavaPlugin
-import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.JavaExec
 import org.gradle.api.tasks.SourceSet
 import org.gradle.api.tasks.SourceSetContainer
 import org.gradle.api.tasks.TaskProvider
 import org.gradle.api.tasks.bundling.Jar
-import org.gradle.jvm.toolchain.JavaLanguageVersion
-import org.gradle.jvm.toolchain.JavaLauncher
-import org.gradle.jvm.toolchain.JavaToolchainService
-import org.gradle.jvm.toolchain.JvmVendorSpec
 import org.gradle.kotlin.dsl.getByType
 import org.gradle.kotlin.dsl.named
 import org.gradle.kotlin.dsl.register
@@ -211,7 +206,7 @@ object FabricRuns {
             loaderVersion.set(versions.fabricLoader)
             minecraftVersion.set(versions.minecraft)
             installPropertiesJar.set(layout.buildDirectory.file("addon/runs/${cell.id}/server_properties.jar"))
-            jvmArgs.add(provider { "-D$DEV_PROPERTY=${jar.get().archiveFile.get().asFile.absolutePath}" })
+            jvmArgs.add(provider { "-D${HotswapArguments.DEV_PROPERTY}=${jar.get().archiveFile.get().asFile.absolutePath}" })
         }
         RecordActiveRun.recordBefore(this, cell, task)
         addGradleRun(ideaRuns, RunNames.serverIdeName(cell), task, RunFolders.server(cell))
@@ -277,20 +272,20 @@ object FabricRuns {
         val agent = if (enabled) findAgentJar(addonRun) else null
         for (cell in cells) {
             loom.runs.named(RunNames.serverRun(cell)) {
-                vmArg("-D$DEV_PROPERTY=$addonPaths")
+                vmArg("-D${HotswapArguments.DEV_PROPERTY}=$addonPaths")
                 if (agent != null) {
                     vmArg("-javaagent:${agent.absolutePath}")
                 }
 
                 if (enabled) {
-                    vmArgs(hotswapProperties(hotswap))
+                    vmArgs(HotswapArguments.of(hotswap))
                 }
             }
         }
 
         if (enabled && hotswap.jbr.get()) {
             val names = cells.map(RunNames::serverTask).toSet()
-            val launcher = jbrLauncher(versions)
+            val launcher = HotswapArguments.jbrLauncher(this, versions)
             tasks.withType<JavaExec>().named { it in names }.configureEach { javaLauncher.set(launcher) }
         }
     }
@@ -308,8 +303,8 @@ object FabricRuns {
             return
         }
 
-        val properties = hotswapProperties(hotswap)
-        val launcher = if (hotswap.jbr.get()) jbrLauncher(versions) else null
+        val properties = HotswapArguments.of(hotswap)
+        val launcher = if (hotswap.jbr.get()) HotswapArguments.jbrLauncher(this, versions) else null
         for ((cell, task) in servers) {
             val agent = layout.projectDirectory.dir(RunFolders.server(cell)).file("mods/${IntegrationArtifacts.universalJarName(versions)}").asFile
             task.configure {
@@ -320,33 +315,6 @@ object FabricRuns {
                 }
             }
         }
-    }
-
-    /**
-     * Gives the JVM arguments of Trident's hotswap settings, plus the arguments of enhanced class redefinition if
-     * [AddonHotswapExtension.jbr] is set.
-     *
-     * @param hotswap the hotswap settings
-     * @return the arguments
-     */
-    private fun hotswapProperties(hotswap: AddonHotswapExtension): List<String> = buildList {
-        add("-D$HOTSWAP_PROPERTY=true")
-        add("-D$WATCH_PROPERTY=${hotswap.watch.get()}")
-        hotswap.watchAction.orNull?.let { add("-D$WATCH_ACTION_PROPERTY=$it") }
-        if (hotswap.jbr.get()) {
-            addAll(listOf("-XX:+IgnoreUnrecognizedVMOptions", "-XX:+AllowEnhancedClassRedefinition"))
-        }
-    }
-
-    /**
-     * Gives a JetBrains Runtime launcher of the addon's Java version.
-     *
-     * @param versions the versions of the runs
-     * @return the launcher
-     */
-    private fun Project.jbrLauncher(versions: AddonVersions): Provider<JavaLauncher> = extensions.getByType<JavaToolchainService>().launcherFor {
-        languageVersion.set(JavaLanguageVersion.of(versions.java))
-        vendor.set(JvmVendorSpec.JETBRAINS)
     }
 
     /**
@@ -379,10 +347,6 @@ object FabricRuns {
     private const val QUICK_PLAY = "--quickPlayMultiplayer"
     private const val ATLANTIS_FABRIC = "atlantis-fabric"
     private const val PREMAIN_CLASS = "Premain-Class"
-    private const val DEV_PROPERTY = "atlantis.trident.dev"
-    private const val HOTSWAP_PROPERTY = "atlantis.trident.hotswap.enabled"
-    private const val WATCH_PROPERTY = "atlantis.trident.watch"
-    private const val WATCH_ACTION_PROPERTY = "atlantis.trident.watch.action"
     private const val LOOM_CLIENT_TASK = "runClient"
     private const val LOOM_SERVER_TASK = "runServer"
     private val LOOM_DEFAULT_RUNS = setOf("client", "server")

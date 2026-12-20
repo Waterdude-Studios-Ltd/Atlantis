@@ -175,7 +175,7 @@ object IntegrationArtifacts {
         val integration = if (side == Side.CLIENT) cell.client.integration else cell.integration
         val mods = mutableListOf<RunArtifact>()
         if (runtime != RunRuntime.FABRIC_DEV) {
-            mods += RunArtifact.Module("${versions.group}:$UNIVERSAL_ARTIFACT:${versions.atlantisArtifact}")
+            mods += RunArtifact.Module(universalJar(versions))
             if (loader == Platform.FABRIC) {
                 mods += RunArtifact.Module("net.fabricmc.fabric-api:fabric-api:${versions.fabricApi}+${versions.minecraft}")
             }
@@ -201,6 +201,14 @@ object IntegrationArtifacts {
         val skipped = if (runtime.usesAddonClassPath) classPathModules else emptySet()
         return CellArtifacts(distinct(mods, skipped), distinct(plugins, emptySet()))
     }
+
+    /**
+     * Gives the module of the universal Atlantis jar, which carries the jars of both loaders and the FML locators.
+     *
+     * @param versions the versions of the runs
+     * @return the module, as `group:name:version`
+     */
+    fun universalJar(versions: AddonVersions): String = "${versions.group}:$UNIVERSAL_ARTIFACT:${versions.atlantisArtifact}"
 
     /**
      * Gives the file name of the universal Atlantis jar in a `mods` folder, as Gradle names the file of its module.

@@ -1,0 +1,288 @@
+package de.waterdu.atlantis.addon.gradle.runs
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import java.io.File
+
+/**
+ * Tests the runs of the NeoForge cells in the hidden project `:addon-runs-neoforge`: the ModDevGradle server and client
+ * runs of NeoForge cells, the NeoForge client runs of Arclight NeoForge cells, how the runs load the addon and the agent,
+ * and that the hidden project does not build anything of its own.
+ */
+class NeoForgeRunsTest {
+
+    /**
+     * Checks that each selected NeoForge cell gets a server run and a client run, and each Arclight NeoForge cell a
+     * client run only, with the names of [RunNames], the game folders of [RunFolders], `nogui` on the server and a quick
+     * play of the cell's own port on the client. The server runs prepare the cell, record it as the active run and
+     * extract the agent before they start; the client runs only prepare the cell. IntelliJ gets the same runs with the
+     * same before-run tasks.
+     */
+    @Test
+    fun theHiddenProjectHasRunsForTheSelectedCells() {
+        val build = neoForgeBuild("neoforge-runs")
+        build.settings = selecting(
+            "cell(Platform.NEOFORGE, Integration.NONE)",
+            "cell(Platform.NEOFORGE, Integration.PIXELMON)",
+            "cell(Platform.ARCLIGHT_NEOFORGE, Integration.PIXELMON)",
+            "cell(Platform.ARCLIGHT_NEOFORGE, Integration.VAULT)"
+        )
+
+        val output = build.run(":addon-runs-neoforge:tasks", "--all").output
+
+        val runs = probes(output)
+        assertEquals(
+            setOf("addonServerNeoforgeNone", "addonClientNeoforgeNone", "addonServerNeoforgePixelmon", "addonClientNeoforgePixelmon", "addonClientArclightNeoforgePixelmon", "addonClientArclightNeoforgeVault"),
+            runs.keys,
+            "a server and a client per NeoForge cell, a client per Arclight NeoForge cell"
+        )
+        listOf("runAddonServerNeoforgeNone", "runAddonClientNeoforgeNone", "runAddonServerNeoforgePixelmon", "runAddonClientNeoforgePixelmon", "runAddonClientArclightNeoforgePixelmon", "runAddonClientArclightNeoforgeVault").forEach { task ->
+            assertTrue("\n$task - " in output, "the hidden project has $task")
+        }
+
+        val server = runs.getValue("addonServerNeoforgeNone")
+        assertEquals("server", server["type"])
+        assertEquals("addon Server (NeoForge, None)", server["ide"])
+        assertEquals("run/neoforge-none/server", server["dir"])
+        assertEquals("nogui", server["program"])
+        assertEquals(setOf(":prepareAddonRunNeoforgeNone", ":recordActiveRunNeoforgeNone", ":addon-runs-neoforge:extractAtlantisAgent"), server.getValue("before").split('|').toSet())
+
+        val client = runs.getValue("addonClientNeoforgeNone")
+        assertEquals("client", client["type"])
+        assertEquals("addon Client (NeoForge, None)", client["ide"])
+        assertEquals("run/neoforge-none/client", client["dir"])
+        assertEquals("--quickPlayMultiplayer|127.0.0.1:25600", client["program"], "the client joins the port of its cell")
+        assertEquals(":prepareAddonRunNeoforgeNone", client["before"], "the client prepares its cell and records no active run")
+
+        val pixelmon = runs.getValue("addonClientNeoforgePixelmon")
+        assertEquals("run/neoforge-pixelmon/client", pixelmon["dir"])
+        assertEquals("--quickPlayMultiplayer|127.0.0.1:25602", pixelmon["program"])
+
+        val arclightPixelmon = runs.getValue("addonClientArclightNeoforgePixelmon")
+        assertEquals("client", arclightPixelmon["type"])
+        assertEquals("addon Client (Arclight NeoForge, Pixelmon)", arclightPixelmon["ide"])
+        assertEquals("run/neoforge-pixelmon/client", arclightPixelmon["dir"], "the Arclight cell shares the client folder of NeoForge × Pixelmon")
+        assertEquals("--quickPlayMultiplayer|127.0.0.1:25622", arclightPixelmon["program"], "the client joins the port of the Arclight cell")
+        assertEquals(":prepareAddonRunArclightNeoforgePixelmon", arclightPixelmon["before"])
+
+        val vault = runs.getValue("addonClientArclightNeoforgeVault")
+        assertEquals("addon Client (Arclight NeoForge, Vault)", vault["ide"])
+        assertEquals("run/neoforge-none/client", vault["dir"], "Vault has no client part, so its client is the client with no integration")
+        assertEquals("--quickPlayMultiplayer|127.0.0.1:25626", vault["program"])
+
+        val serverRun = build.runAgain(":addon-runs-neoforge:runAddonServerNeoforgeNone", "--dry-run").output
+        listOf(":prepareAddonRunNeoforgeNone", ":recordActiveRunNeoforgeNone", ":addon-runs-neoforge:extractAtlantisAgent").forEach { task ->
+            assertTrue("$task SKIPPED" in serverRun, "the server task runs $task first: $serverRun")
+        }
+        val clientRun = build.runAgain(":addon-runs-neoforge:runAddonClientArclightNeoforgeVault", "--dry-run").output
+        assertTrue(":prepareAddonRunArclightNeoforgeVault SKIPPED" in clientRun, clientRun)
+        assertFalse(Regex("^:recordActiveRun\\S* SKIPPED", RegexOption.MULTILINE) in clientRun, "a client run records no active run: $clientRun")
+
+        val sync = build.runAgain("help", "--dry-run", "-Didea.sync.active=true").output
+        val ide = sync.lines().filter { it.startsWith("PROBE-IDE ") }.associate { line ->
+            val parts = line.removePrefix("PROBE-IDE ").split('\t')
+            parts[0] to parts.drop(1).associate { it.substringBefore('=') to it.substringAfter('=') }
+        }
+        val ideServer = ide["addon Server (NeoForge, None)"] ?: throw AssertionError("IntelliJ has no NeoForge server run: $sync")
+        assertEquals(build.dir.resolve("run/neoforge-none/server").canonicalPath, File(ideServer.getValue("dir")).canonicalPath)
+        assertEquals(setOf(":prepareAddonRunNeoforgeNone", ":recordActiveRunNeoforgeNone", ":addon-runs-neoforge:extractAtlantisAgent"), ideServer.getValue("before").split(' ').toSet(), "the IDE server run records its cell before launch")
+        val ideClient = ide["addon Client (Arclight NeoForge, Vault)"] ?: throw AssertionError("IntelliJ has no Arclight NeoForge client run: $sync")
+        assertEquals(":prepareAddonRunArclightNeoforgeVault", ideClient["before"])
+        assertEquals(6, ide.size, "IntelliJ gets the six runs and no other: ${ide.keys}")
+    }
+
+    /**
+     * Checks that the server runs load the addon as the dev addon from the output folders of the addon project, with
+     * the agent extracted from the universal jar and Trident's hotswap properties; that the addon is not on the class
+     * path of the hidden project; that building the classes of the runs' source set builds the addon's classes and resources
+     * and not its jar; and that with hotswap off the server gets no agent.
+     */
+    @Test
+    fun theDevAddonPathsPointAtTheAddonsOutputs() {
+        val build = neoForgeBuild("neoforge-dev-addon")
+        build.settings = selecting("cell(Platform.NEOFORGE, Integration.COBBLEMON)")
+
+        val output = build.run("help").output
+
+        val dir = build.dir.canonicalPath
+        val hidden = build.dir.resolve(AddonSettingsPlugin.NEOFORGE_RUNS_DIR).canonicalPath
+        val server = probes(output).getValue("addonServerNeoforgeCobblemon")
+        assertEquals("$dir/build/classes/java/main${File.pathSeparator}$dir/build/resources/main", server["dev"], "the dev addon comes from the output folders")
+        val jvm = server.getValue("jvm").split('|')
+        assertTrue("-javaagent:$hidden/build/atlantis-agent/atlantis-agent.jar" in jvm, "the server loads the agent-only jar: $jvm")
+        assertTrue("-Datlantis.trident.hotswap.enabled=true" in jvm, "$jvm")
+        assertTrue("-Datlantis.trident.watch=true" in jvm, "$jvm")
+        assertEquals("", probes(output).getValue("addonClientNeoforgeCobblemon")["dev"], "the client does not load the addon")
+        assertTrue("PROBE-CLASSPATH project=false" in output, "the addon is not on the class path of the hidden project: $output")
+
+        val classes = build.runAgain(":addon-runs-neoforge:runsClasses", "--dry-run").output
+        assertTrue(Regex("^:compileJava SKIPPED", RegexOption.MULTILINE) in classes && Regex("^:processResources SKIPPED", RegexOption.MULTILINE) in classes, "the hidden classes build the addon: $classes")
+        assertFalse(Regex("^:jar SKIPPED", RegexOption.MULTILINE) in classes, "the hidden classes do not build the addon's jar: $classes")
+
+        build.build = "addon { hotswap { enabled = false } }"
+        val off = probes(build.run("help").output).getValue("addonServerNeoforgeCobblemon")
+        assertFalse("javaagent" in off.getValue("jvm"), "without hotswap the server loads no agent: $off")
+        assertFalse("hotswap" in off.getValue("jvm"), "without hotswap the server turns no hotswap on: $off")
+        assertFalse("extractAtlantisAgent" in off.getValue("before"), "without hotswap no agent is extracted: $off")
+    }
+
+    /**
+     * Checks that `jar`, `assemble`, `build`, `check`, `test` and `clean` of the build run no task of the hidden project
+     * that sets up NeoForge, that `build` runs no task of the hidden project but its empty `build`, and that `clean` does
+     * not delete the hidden project's files.
+     */
+    @Test
+    fun buildingTheAddonDoesNotBuildTheHiddenProject() {
+        val build = neoForgeBuild("neoforge-build")
+        build.settings = selecting("cell(Platform.NEOFORGE, Integration.NONE)")
+        build.run("help")
+
+        listOf("jar", "assemble", "build", "check", "test", "clean").forEach { task ->
+            val output = build.runAgain(task, "--dry-run").output
+            NEOFORGE_SETUP.forEach { setup ->
+                assertFalse(Regex("^:addon-runs-neoforge:$setup SKIPPED$", RegexOption.MULTILINE) in output, "$task does not run :addon-runs-neoforge:$setup: $output")
+            }
+            assertFalse(Regex("^:addon-runs-neoforge:\\S*[Rr]uns\\S* SKIPPED$", RegexOption.MULTILINE) in output, "$task builds nothing of the runs: $output")
+            if (task == "build") {
+                val hiddenTasks = Regex("^(:addon-runs-neoforge:\\S+) SKIPPED$", RegexOption.MULTILINE).findAll(output).map { it.groupValues[1] }.toSet()
+                assertEquals(setOf(":addon-runs-neoforge:build"), hiddenTasks, "build runs no task of the hidden project but its empty build: $output")
+            }
+        }
+
+        val serverRun = build.runAgain(":addon-runs-neoforge:runAddonServerNeoforgeNone", "--dry-run").output
+        assertTrue(":addon-runs-neoforge:createMinecraftArtifacts SKIPPED" in serverRun, "the runs still set up NeoForge: $serverRun")
+
+        val marker = build.dir.resolve(AddonSettingsPlugin.NEOFORGE_RUNS_DIR).resolve("build/keep.txt")
+        marker.parentFile.mkdirs()
+        marker.writeText("kept")
+        val clean = build.runAgain("clean").output
+        assertTrue(":addon-runs-neoforge:clean SKIPPED" in clean, clean)
+        assertTrue(marker.isFile, "clean keeps the files of the hidden project")
+    }
+
+    /**
+     * Checks that an addon build script that evaluates the hidden project during its own evaluation fails with a message
+     * that names the cause, because the hidden project would have no IDE runs.
+     */
+    @Test
+    fun evaluatingTheHiddenProjectFirstFails() {
+        val build = neoForgeBuild("neoforge-evaluation-order")
+        build.settings = selecting("cell(Platform.NEOFORGE, Integration.NONE)")
+        build.build = "evaluationDependsOnChildren()"
+
+        val output = build.fail("help").output
+
+        assertTrue("The hidden NeoForge run project was evaluated before the addon project, so it has no runs. Remove evaluationDependsOnChildren() or evaluationDependsOn(\":addon-runs-neoforge\")" in output, output)
+    }
+
+    /**
+     * Checks that the runs are complete when a block for all projects, such as one in an init script, makes Gradle apply
+     * the hidden project's plugin before it evaluates the addon project.
+     */
+    @Test
+    fun theRunsWaitForTheAddonProject() {
+        val build = neoForgeBuild("neoforge-all-projects")
+        build.settings = selecting("cell(Platform.NEOFORGE, Integration.NONE)") + """
+            |
+            |gradle.allprojects {
+            |    tasks.withType(JavaExec::class.java).configureEach { }
+            |}
+            """.trimMargin()
+
+        val output = build.run("help").output
+
+        val server = probes(output).getValue("addonServerNeoforgeNone")
+        assertEquals(setOf(":prepareAddonRunNeoforgeNone", ":recordActiveRunNeoforgeNone", ":addon-runs-neoforge:extractAtlantisAgent"), server.getValue("before").split('|').toSet())
+        assertTrue("-Datlantis.trident.hotswap.enabled=true" in server.getValue("jvm"), "$server")
+    }
+
+    /**
+     * Checks that the hidden project reads its versions from the settings plugin, which reads the `addon.*` Gradle
+     * properties, and not from the properties of the projects, which also hold the extra properties of the addon
+     * project.
+     */
+    @Test
+    fun theHiddenProjectReadsVersionsFromTheSettings() {
+        val build = neoForgeBuild("neoforge-versions")
+        build.settings = selecting("cell(Platform.NEOFORGE, Integration.NONE)")
+        build.build = "extra[\"addon.neoforge\"] = \"21.1.999\""
+
+        val output = build.run("help").output
+
+        assertTrue("PROBE-NEOFORGE 21.1.265" in output, "the hidden project uses the NeoForge version of the settings: $output")
+    }
+
+    /**
+     * Makes an addon build with the imports of the cell model and of ModDevGradle.
+     *
+     * @param name the name of the folder of the build
+     * @return the build
+     */
+    private fun neoForgeBuild(name: String): AddonBuild = AddonBuild(name).apply {
+        settingsImports = IMPORTS
+        files["src/main/resources/addon.json"] = """{"id": "functional", "version": "1.0.0"}"""
+    }
+
+    /**
+     * Gives the settings lines that select cells and print the probes of the hidden project.
+     *
+     * @param cells the lines in `addonRuns { }`
+     * @return the lines
+     */
+    private fun selecting(vararg cells: String): String = """
+        |addonRuns {
+        |    ${cells.joinToString("\n    ")}
+        |}
+        |
+        |$PROBE
+        """.trimMargin()
+
+    /**
+     * Reads the probe lines of the runs of the hidden project.
+     *
+     * @param output the output of the build
+     * @return the values of each run, by the name of the run and then by key
+     */
+    private fun probes(output: String): Map<String, Map<String, String>> = output.lines().filter { it.startsWith("PROBE-RUN ") }.associate { line ->
+        val parts = line.removePrefix("PROBE-RUN ").split('\t')
+        parts[0] to parts.drop(1).associate { it.substringBefore('=') to it.substringAfter('=') }
+    }
+
+    private companion object {
+        val NEOFORGE_SETUP = listOf("createMinecraftArtifacts", "downloadAssets", "neoForgeIdeSync")
+
+        const val IMPORTS = """
+            import de.waterdu.atlantis.addon.gradle.runs.Integration
+            import de.waterdu.atlantis.addon.gradle.runs.Platform
+            import net.neoforged.moddevgradle.dsl.NeoForgeExtension
+        """
+
+        val PROBE = """
+            |gradle.lifecycle.afterProject {
+            |    if (path == ":addon-runs-neoforge") {
+            |        val neoForge = extensions.getByType(NeoForgeExtension::class.java)
+            |        println("PROBE-NEOFORGE " + neoForge.version)
+            |        neoForge.runs.forEach { run ->
+            |            println("PROBE-RUN " + run.name + "\ttype=" + run.type.get() + "\tide=" + run.ideName.get() + "\tdir=" + run.gameDirectory.get().asFile.relativeTo(rootDir).path + "\tprogram=" + run.programArguments.get().joinToString("|") + "\tjvm=" + run.jvmArguments.get().joinToString("|") + "\tdev=" + run.systemProperties.get()["atlantis.trident.dev"].orEmpty() + "\tbefore=" + run.tasksBefore.joinToString("|") { it.get().path })
+            |        }
+            |        val classPath = configurations.getByName("runtimeClasspath").allDependencies
+            |        println("PROBE-CLASSPATH project=" + classPath.any { it is org.gradle.api.artifacts.ProjectDependency })
+            |    }
+            |}
+            |
+            |gradle.projectsEvaluated {
+            |    val idea = rootProject.extensions.findByType(org.gradle.plugins.ide.idea.model.IdeaModel::class.java)?.project
+            |    if (idea != null) {
+            |        val ideaSettings = (idea as ExtensionAware).extensions.getByType(org.jetbrains.gradle.ext.ProjectSettings::class.java)
+            |        val ideaRuns = (ideaSettings as ExtensionAware).extensions.getByType(org.jetbrains.gradle.ext.RunConfigurationContainer::class.java)
+            |        ideaRuns.withType(org.jetbrains.gradle.ext.Application::class.java).forEach { run ->
+            |            val before = run.beforeRun.map { it.toMap() }.firstOrNull { it["type"] == "gradleTask" }?.get("taskName") ?: ""
+            |            println("PROBE-IDE " + run.name + "\tdir=" + run.workingDirectory + "\tbefore=" + before)
+            |        }
+            |    }
+            |}
+            """.trimMargin()
+    }
+}
