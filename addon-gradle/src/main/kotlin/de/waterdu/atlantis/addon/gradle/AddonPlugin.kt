@@ -4,6 +4,7 @@ import de.waterdu.atlantis.addon.gradle.lang.registerLangClass
 import de.waterdu.atlantis.addon.gradle.remote.GenerateUpdateJson
 import de.waterdu.atlantis.addon.gradle.remote.UpdateJson
 import de.waterdu.atlantis.addon.gradle.remote.UploadUpdateJson
+import de.waterdu.atlantis.addon.gradle.runs.AddonClientElements
 import de.waterdu.atlantis.addon.gradle.runs.AddonRunsExtension
 import de.waterdu.atlantis.addon.gradle.runs.AddonStop
 import de.waterdu.atlantis.addon.gradle.runs.ArclightRuns
@@ -15,11 +16,13 @@ import de.waterdu.atlantis.addon.gradle.runs.PrepareAddonRun
 import de.waterdu.atlantis.addon.gradle.runs.RecordActiveRun
 import de.waterdu.atlantis.addon.gradle.runs.RunFolders
 import de.waterdu.atlantis.addon.gradle.runs.RunNetwork
+import de.waterdu.atlantis.addon.gradle.runs.RunSourceSets
 import groovy.json.JsonSlurper
 import net.fabricmc.loom.api.LoomGradleExtensionAPI
 import org.gradle.api.GradleException
 import org.gradle.api.Plugin
 import org.gradle.api.Project
+import org.gradle.api.attributes.Usage
 import org.gradle.api.logging.Logger
 import org.gradle.api.plugins.JavaPlugin
 import org.gradle.api.plugins.JavaPluginExtension
@@ -43,9 +46,9 @@ import java.net.URI
 /**
  * Sets up an addon project. The plugin compiles against vanilla Minecraft with Mojang mappings and Parchment, and
  * against Atlantis' common API. It builds a Mojang-named jar. It adds a server run and a client run for each selected
- * cell of the run matrix (see below). The server runs load the addon through Trident. The client runs have Atlantis but
- * do not load the addon, so the messages and synced values of the addon are off for them. To try them, put the addon
- * jar in `config/atlantis/trident` of the client folder.
+ * cell of the run matrix (see below). Each run loads the addon through Trident. A server run loads only `main`, as a
+ * dedicated server does. A client run loads `main`, `client` and the list of the client classes: the dev runs from
+ * their output folders, and the production runs as the jar. A client run does not watch the dev addon for changes.
  *
  * The build runs Atlantis' annotation processors. They check the addon's Atlantis annotations, such as an
  * `@Addon.Setup` method that is not static, and its message records: each `AddonMessage` is a record whose components
@@ -56,8 +59,14 @@ import java.net.URI
  * both. `generateClientClasses` writes the list of the client classes, `META-INF/atlantis/client-classes.txt`, into the
  * jar, so that a dedicated server leaves them out. It writes no list for an addon without client classes, fails if
  * `addon.json` has `"client": "none"` (the default) and the source set has classes, and fails if a client class
- * declares a synced value. In the `client` source set, Atlantis' processors refuse `@Addon` classes and their methods
- * and message records, which must be in `main`.
+ * declares a synced value. It also fails if a mixin config that `addon.json` lists has a client class in its `mixins`
+ * or `server` list, because a dedicated server does not have the class. In the `client` source set, Atlantis'
+ * processors refuse `@Addon` classes and their methods and message records, which must be in `main`.
+ *
+ * Loom marks the client classes of Minecraft with Fabric Loader's `@Environment(EnvType.CLIENT)`. Fabric Loader is not
+ * on the compile class path of an addon, so `javac` would warn about an unknown enum constant at each client
+ * compilation. The plugin puts a small jar with only `EnvType` and `Environment`, copied from Fabric Loader, on
+ * `clientCompileOnly`. Client code can use no other class of Fabric Loader.
  *
  * Mixins stay in Mojang names without a refmap. NeoForge runs on Mojang names, and Atlantis itself remaps addons for
  * Fabric production. Thus, the plugin turns off Loom's mixin annotation processor.
@@ -74,14 +83,19 @@ import java.net.URI
  * gets a prepare task, `prepareAddonRun<cell>`, which writes the cell's game folders in `run/<cell>` (see
  * [PrepareAddonRun] and [RunFolders]), and its runs, `runAddonServer<cell>` and `runAddonClient<cell>`. [FabricRuns]
  * adds the runs of the Fabric cells and the Fabric clients of the Arclight Fabric cells, and [ArclightRuns] the servers
- * of the Arclight cells. The hidden project `:addon-runs-neoforge` ([NeoForgeRunsPlugin]) has the runs of the NeoForge
- * cells and the NeoForge clients of the Arclight NeoForge cells. The addons that this addon depends on go in the
- * `addonRuntime` configuration, and each prepare task installs them on its server. [RunNetwork] gives the ports of the
- * cells and the address of the servers, from the Gradle properties `addon.runs.basePort` and `addon.runs.serverIp`.
- * `addonStop` stops the server of the active cell over RCON, and `addonReload` reloads the addon on it. Both take
- * `--cell` to name another cell, and `addonStop --all` stops each running server. At an IntelliJ sync,
- * [GenerateAddonIdeaRuns] writes the run configurations of the runs that are Gradle tasks, deletes the run
- * configurations of the plugin before cells once, and deletes those of cells that are no longer selected.
+ * of the Arclight cells. The Fabric dev servers run on the source set `addonRun`, whose class path extends that of
+ * `main`, and the Fabric dev clients on `addonRunClient`, whose class path extends that of `client`, so that a client
+ * gets the client half of each mod that Loom splits. The addon itself is on neither class path. The hidden project
+ * `:addon-runs-neoforge` ([NeoForgeRunsPlugin]) has the runs of the NeoForge cells and the NeoForge clients of the
+ * Arclight NeoForge cells. It gets the output folders of `client` and the list from the configuration
+ * `addonClientElements`. Each dev run builds the list of the client classes first, so that its checks fail the run
+ * too. The addons that this addon depends on go in the `addonRuntime` configuration, and each prepare task installs
+ * them on its server. [RunNetwork] gives the ports of the cells and the address of the servers, from the Gradle
+ * properties `addon.runs.basePort` and `addon.runs.serverIp`. `addonStop` stops the server of the active cell over
+ * RCON, and `addonReload` reloads the addon on it. Both take `--cell` to name another cell, and `addonStop --all` stops
+ * each running server. At an IntelliJ sync, [GenerateAddonIdeaRuns] writes the run configurations of the runs that are
+ * Gradle tasks, deletes the run configurations of the plugin before cells once, and deletes those of cells that are no
+ * longer selected.
  *
  * The `addon { updates { } }` extension configures the addon's update JSON. `generateUpdateJson` writes it to
  * `build/addon/updates/<id>.json`, and `uploadUpdateJson` uploads it over SFTP. The upload reads the Gradle properties
@@ -179,11 +193,11 @@ class AddonPlugin : Plugin<Project> {
         AddonFile.configure(this, addon.addonFile)
         configureLang(addon.lang)
         configureArtifact(versions, updates)
-        configureClient()
-        val addonRun = configureRuns()
+        configureClient(versions)
+        val runSourceSets = configureRuns()
         configureCells(cells, versions, network, runs)
         val ideaRuns = GenerateAddonIdeaRuns.register(this)
-        FabricRuns.configure(this, cells, versions, network, hotswap, addonRun, ideaRuns)
+        FabricRuns.configure(this, cells, versions, network, hotswap, runSourceSets, ideaRuns)
         ArclightRuns.configure(this, cells, versions, hotswap, ideaRuns)
         configureUpdates(updates)
     }
@@ -206,7 +220,7 @@ class AddonPlugin : Plugin<Project> {
             description = "The addons that this addon depends on. Each prepare task installs them into config/atlantis/trident of its server."
         }
         val classPathModules = provider {
-            val runtime = setOf(JavaPlugin.RUNTIME_CLASSPATH_CONFIGURATION_NAME, "${ADDON_RUN}RuntimeClasspath")
+            val runtime = setOf(JavaPlugin.RUNTIME_CLASSPATH_CONFIGURATION_NAME, "${ADDON_RUN}RuntimeClasspath", "${ADDON_RUN_CLIENT}RuntimeClasspath")
             configurations.filter { it.name in runtime || MOD_CONFIGURATION.matches(it.name) }
                 .flatMap { it.allDependencies }
                 .mapNotNull { IntegrationArtifacts.moduleOfNotation(it) }
@@ -297,13 +311,19 @@ class AddonPlugin : Plugin<Project> {
     /**
      * Sets up the `client` source set that Loom's split source sets add: passes the processor option
      * `atlantis.sourceSet=client` to its Java compilation, so that Atlantis' processors refuse code that must be in
-     * `main`, and adds `generateClientClasses`, whose list of the client classes goes into the jar.
+     * `main`, puts Fabric Loader's `EnvType` and `Environment` on its compile class path, and adds
+     * `generateClientClasses`, whose list of the client classes goes into the jar. It also adds the configuration
+     * `addonClientElements`, which gives the hidden NeoForge run project the output folders of `client` and the folder
+     * of the list.
+     *
+     * @param versions the versions that the addon builds against
      */
-    private fun Project.configureClient() {
+    private fun Project.configureClient(versions: AddonVersions) {
         val client = extensions.getByType<SourceSetContainer>().getByName(CLIENT_SOURCE_SET)
         tasks.named<JavaCompile>(client.compileJavaTaskName) {
             options.compilerArgs.add("-A$SOURCE_SET_OPTION=$CLIENT_SOURCE_SET")
         }
+        configureEnvironmentAnnotations(versions, client)
 
         val processResources = tasks.named<ProcessResources>("processResources")
         val generate = tasks.register<GenerateClientClasses>(GENERATE_CLIENT_CLASSES) {
@@ -312,35 +332,64 @@ class AddonPlugin : Plugin<Project> {
             dependsOn(processResources)
             classes.from(client.output.classesDirs)
             metadata.set(layout.file(processResources.map { it.destinationDir.resolve(ADDON_JSON) }))
+            resources.from(processResources.map { it.destinationDir })
             outputDirectory.set(layout.buildDirectory.dir(CLIENT_CLASSES_DIR))
         }
 
         tasks.named<Jar>("jar") {
             from(generate)
         }
+
+        configurations.consumable(AddonClientElements.NAME) {
+            description = "The output folders of the client source set and the folder of the list of client classes, which the client runs of the hidden NeoForge run project load."
+            attributes { attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage::class.java, AddonClientElements.USAGE)) }
+            outgoing.artifacts(provider { client.output.classesDirs.files }) { builtBy(client.classesTaskName) }
+            client.output.resourcesDir?.let { outgoing.artifact(it) { builtBy(client.processResourcesTaskName) } }
+            outgoing.artifact(generate.flatMap { it.outputDirectory })
+        }
     }
 
     /**
-     * Adds the `addonRun` source set of the Fabric dev runs and the `addonReload` task. The run class path of the
-     * source set extends the runtime class path of `main`, so that the mods that the author adds there reach the runs.
+     * Puts a jar with only Fabric Loader's `net.fabricmc.api.EnvType` and `net.fabricmc.api.Environment` on the compile
+     * class path of the `client` source set, so that `javac` knows the annotation that Loom puts on the client classes
+     * of Minecraft. The jar takes the two classes from Fabric Loader. An IntelliJ sync makes the jar too.
      *
-     * @return the source set
+     * @param versions the versions that the addon builds against
+     * @param client the `client` source set
      */
-    private fun Project.configureRuns(): SourceSet {
+    private fun Project.configureEnvironmentAnnotations(versions: AddonVersions, client: SourceSet) {
+        val loader = configurations.create(FABRIC_LOADER) {
+            isTransitive = false
+            isCanBeConsumed = false
+            description = "Fabric Loader, from which the plugin takes EnvType and Environment for the compile class path of the client source set."
+        }
+        dependencies.add(FABRIC_LOADER, "net.fabricmc:fabric-loader:${versions.fabricLoader}")
+
+        val annotations = tasks.register<EnvironmentAnnotationsJar>(ENVIRONMENT_ANNOTATIONS) {
+            description = "Writes a jar with only EnvType and Environment of Fabric Loader, for the compile class path of the client source set."
+            this.loader.from(loader)
+            outputFile.set(layout.buildDirectory.file("addon/environment-annotations.jar"))
+        }
+        dependencies.add(client.compileOnlyConfigurationName, files(annotations))
+        tasks.matching { it.name == IDEA_SYNC_TASK }.configureEach { dependsOn(annotations) }
+    }
+
+    /**
+     * Adds the source sets of the Fabric dev runs and the `addonReload` task. The run class path of `addonRun`, for the
+     * servers, extends the runtime class path of `main`, and that of `addonRunClient`, for the clients, extends the
+     * runtime class path of `client`, so that the mods that the author adds there reach the runs, and a client gets the
+     * client half of each mod that Loom splits. The addon is on neither class path, because Trident loads it from its
+     * output folders. The `classes` task of each source set builds the classes that its runs load and the list of the
+     * client classes.
+     *
+     * @return the source sets
+     */
+    private fun Project.configureRuns(): RunSourceSets {
         val sourceSets = extensions.getByType<SourceSetContainer>()
         val main = sourceSets.getByName(SourceSet.MAIN_SOURCE_SET_NAME)
-        val addonRun = sourceSets.create(ADDON_RUN)
-        configurations.named(addonRun.runtimeClasspathConfigurationName) {
-            extendsFrom(configurations.getByName(main.runtimeClasspathConfigurationName))
-        }
-
-        tasks.named(addonRun.classesTaskName) {
-            dependsOn(main.classesTaskName)
-            val outputDirs = provider { addonRun.output.classesDirs.files + listOfNotNull(addonRun.output.resourcesDir) }
-            doLast {
-                outputDirs.get().forEach { it.mkdirs() }
-            }
-        }
+        val client = sourceSets.getByName(CLIENT_SOURCE_SET)
+        val addonRun = runSourceSet(ADDON_RUN, main, listOf(main))
+        val addonRunClient = runSourceSet(ADDON_RUN_CLIENT, client, listOf(main, client))
 
         val processResources = tasks.named<ProcessResources>("processResources")
         tasks.register<AddonReload>("addonReload") {
@@ -351,7 +400,33 @@ class AddonPlugin : Plugin<Project> {
             action.convention("reload")
             force.convention(false)
         }
-        return addonRun
+        return RunSourceSets(addonRun, addonRunClient)
+    }
+
+    /**
+     * Adds a source set of the Fabric dev runs. Its run class path extends the runtime class path of another source
+     * set. Its `classes` task builds the classes of the source sets that its runs load and the list of the client
+     * classes, and makes its own empty output folders, which Fabric Loader needs on the class path.
+     *
+     * @param name the name of the source set
+     * @param base the source set whose runtime class path the run class path extends
+     * @param loaded the source sets whose classes the runs load
+     * @return the source set
+     */
+    private fun Project.runSourceSet(name: String, base: SourceSet, loaded: List<SourceSet>): SourceSet {
+        val sourceSet = extensions.getByType<SourceSetContainer>().create(name)
+        configurations.named(sourceSet.runtimeClasspathConfigurationName) {
+            extendsFrom(configurations.getByName(base.runtimeClasspathConfigurationName))
+        }
+
+        tasks.named(sourceSet.classesTaskName) {
+            dependsOn(loaded.map { it.classesTaskName } + GENERATE_CLIENT_CLASSES)
+            val outputDirs = provider { sourceSet.output.classesDirs.files + listOfNotNull(sourceSet.output.resourcesDir) }
+            doLast {
+                outputDirs.get().forEach { it.mkdirs() }
+            }
+        }
+        return sourceSet
     }
 
     /**
@@ -530,12 +605,16 @@ class AddonPlugin : Plugin<Project> {
         const val UPDATES_URL_TOKEN = "updatesUrl"
         const val UPDATES_DIR = "addon/updates"
         const val ADDON_RUN = "addonRun"
+        const val ADDON_RUN_CLIENT = "addonRunClient"
+        const val FABRIC_LOADER = "addonFabricLoader"
+        const val ENVIRONMENT_ANNOTATIONS = "environmentAnnotationsJar"
+        const val IDEA_SYNC_TASK = "ideaSyncTask"
         const val ADDON_RUNTIME = "addonRuntime"
         const val CLIENT_SOURCE_SET = "client"
         const val SOURCE_SET_OPTION = "atlantis.sourceSet"
         const val GENERATE_CLIENT_CLASSES = "generateClientClasses"
         const val CLIENT_CLASSES_DIR = "generated/atlantis/clientClasses"
-        val MOD_CONFIGURATION = Regex("(addonRunM|m)od(Implementation|Api|RuntimeOnly|LocalRuntime)")
+        val MOD_CONFIGURATION = Regex("(addonRunM|addonRunClientM|m)od(Client)?(Implementation|Api|RuntimeOnly|LocalRuntime)")
         val ID = Regex("[a-z0-9_.-]+")
         val HTTP_SCHEMES = setOf("http", "https")
         val CLIENT_PARTS = listOf("none", "optional", "required")

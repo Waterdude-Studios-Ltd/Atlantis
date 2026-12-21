@@ -39,6 +39,10 @@ import java.io.File
  * (except the companion object method of a `@JvmStatic` pair) or not `()V`. It fails if the source set has more than
  * one static `@Addon.Client` method, because an addon has at most one client entry point, and if a class name breaks
  * the rule that Trident uses for the list, because Trident would skip the addon.
+ *
+ * It fails if a mixin config that `addon.json` lists has a client class in its `mixins` or `server` list. A dedicated
+ * server does not have the class, so Mixin cannot apply it there, and a config with `"required": true` stops the
+ * server. Client mixins go in the `client` list.
  */
 @DisableCachingByDefault(because = "Is cheaper than a cache lookup, and a cache hit would hide its warning")
 abstract class GenerateClientClasses : DefaultTask() {
@@ -59,6 +63,14 @@ abstract class GenerateClientClasses : DefaultTask() {
     abstract val metadata: RegularFileProperty
 
     /**
+     * The processed resources of `main`, which hold the mixin configs that `addon.json` lists.
+     */
+    @get:InputFiles
+    @get:IgnoreEmptyDirectories
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val resources: ConfigurableFileCollection
+
+    /**
      * The folder that holds `META-INF/atlantis/client-classes.txt`. The jar includes it.
      */
     @get:OutputDirectory
@@ -68,8 +80,9 @@ abstract class GenerateClientClasses : DefaultTask() {
      * Checks the client classes against `addon.json` and writes the list.
      *
      * @throws GradleException if `client` is `none` and the source set has classes, if a client class has an
-     *     annotation or a message type that must be in `main`, if a client class declares a synced value, or if the
-     *     source set has more than one `@Addon.Client` method
+     *     annotation or a message type that must be in `main`, if a mixin config lists a client class outside its
+     *     `client` list, if a client class declares a synced value, or if the source set has more than one
+     *     `@Addon.Client` method
      */
     @TaskAction
     fun generate() {
@@ -78,7 +91,8 @@ abstract class GenerateClientClasses : DefaultTask() {
         output.mkdirs()
 
         val files = classFiles()
-        val client = (JsonSlurper().parse(metadata.get().asFile) as? Map<*, *>)?.get(CLIENT) as? String
+        val addon = JsonSlurper().parse(metadata.get().asFile) as? Map<*, *>
+        val client = addon?.get(CLIENT) as? String
         if (files.isEmpty()) {
             if (client != null && client != NONE) {
                 logger.warn("$ADDON_JSON sets $CLIENT to \"$client\", but the client source set has no classes. Put the client code in src/client/java or src/client/kotlin, or set $CLIENT to \"$NONE\".")
@@ -99,7 +113,8 @@ abstract class GenerateClientClasses : DefaultTask() {
 
         val nodes = names.associateWith { name -> readClass(files.getValue(name)) }
         val staticClientMethods = names.flatMap { name -> annotatedClientMethods(name, nodes.getValue(name)).filter { it.isStatic }.map { it.signature } }.toSet()
-        val refusals = names.flatMap { name -> mainOnlyElements(name, nodes.getValue(name)) + clientMethodShapes(name, nodes.getValue(name), staticClientMethods) }
+        val refusals = names.flatMap { name -> mainOnlyElements(name, nodes.getValue(name)) + clientMethodShapes(name, nodes.getValue(name), staticClientMethods) } +
+            misplacedMixins(addon?.get(MIXINS), names.toSet())
         if (refusals.isNotEmpty()) {
             throw GradleException(refusals.joinToString("\n"))
         }
@@ -147,6 +162,30 @@ abstract class GenerateClientClasses : DefaultTask() {
         }
 
         return refusals
+    }
+
+    /**
+     * Finds the client classes that a mixin config of the addon lists in its `mixins` or `server` list, where a
+     * dedicated server would look for them. It skips a config that is missing or that is not a JSON object, because
+     * Mixin reports it.
+     *
+     * @param configs the `mixins` value of `addon.json`: the paths of the mixin configs, relative to the resources
+     * @param clientClasses the binary names of the client classes
+     * @return a message for each client class in a wrong list
+     */
+    private fun misplacedMixins(configs: Any?, clientClasses: Set<String>): List<String> {
+        val folder = metadata.get().asFile.parentFile
+        return (configs as? List<*>).orEmpty().filterIsInstance<String>().flatMap { path ->
+            val file = folder.resolve(path)
+            val config = if (file.isFile) runCatching { JsonSlurper().parse(file) as? Map<*, *> }.getOrNull() else null
+            val prefix = (config?.get(PACKAGE) as? String)?.takeIf { it.isNotEmpty() }?.let { "$it." }.orEmpty()
+            SERVER_MIXIN_LISTS.flatMap { list ->
+                (config?.get(list) as? List<*>).orEmpty().filterIsInstance<String>()
+                    .map { prefix + it }
+                    .filter { it in clientClasses }
+                    .map { "The mixin config $path lists the client class $it in \"$list\". A dedicated server does not have it, so move it to \"$CLIENT\"." }
+            }
+        }
     }
 
     /**
@@ -265,6 +304,8 @@ abstract class GenerateClientClasses : DefaultTask() {
         const val ADDON_JSON = "addon.json"
         const val CLIENT = "client"
         const val NONE = "none"
+        const val MIXINS = "mixins"
+        const val PACKAGE = "package"
         const val LIST = "META-INF/atlantis/client-classes.txt"
         const val CLASS_SUFFIX = ".class"
         const val MODULE_INFO = "module-info.class"
@@ -276,6 +317,7 @@ abstract class GenerateClientClasses : DefaultTask() {
         const val COMPANION = "\$Companion"
         const val NO_ARGUMENTS = "()V"
         val SYNCED_DECLARATIONS = setOf("perPlayer", "global")
+        val SERVER_MIXIN_LISTS = listOf("mixins", "server")
         val MAIN_ONLY_METHODS = listOf("Setup", "Teardown", "Persist", "Restore").associateBy { "Lde/waterdu/atlantis/trident/Addon\$$it;" }.mapValues { "Addon.${it.value}" }
         val MESSAGE_TYPES = setOf("de/waterdu/atlantis/network/AddonMessage", "de/waterdu/atlantis/network/AddonRequest")
     }

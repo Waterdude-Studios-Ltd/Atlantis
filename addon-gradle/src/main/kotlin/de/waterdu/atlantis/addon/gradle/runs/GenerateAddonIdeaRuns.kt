@@ -9,6 +9,7 @@ import org.gradle.api.provider.MapProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.Internal
+import org.gradle.api.tasks.SourceSet
 import org.gradle.api.tasks.TaskAction
 import org.gradle.api.tasks.TaskProvider
 import org.gradle.api.tasks.UntrackedTask
@@ -33,6 +34,11 @@ import java.io.File
  * [trackedRuns]. At a later run, it deletes the recorded run configurations of cells that are no longer selected, if
  * their content did not change since then. It never deletes a run configuration that it did not write or that the
  * author changed, in the IDE too.
+ *
+ * Loom writes only missing run configurations. So that a client run of Loom gets a new address or a new module, such as
+ * the module `addonRunClient` in place of the `addonRun` of an older plugin, it deletes an unchanged one that joins
+ * another address ([quickPlay]) or runs another module ([modules]), and Loom writes it again. It keeps a changed one,
+ * with a message that says to delete it.
  *
  * It adds Gradle tasks to the "before launch" steps of the run configurations that Loom writes, where [beforeRuns] asks
  * for them, such as the prepare task and [RecordActiveRun] for a server run, or the prepare task of an Arclight Fabric
@@ -96,6 +102,12 @@ abstract class GenerateAddonIdeaRuns : DefaultTask() {
     abstract val quickPlay: MapProperty<String, String>
 
     /**
+     * The IntelliJ module of each client run that Loom writes, by the file name of its run configuration.
+     */
+    @get:Input
+    abstract val modules: MapProperty<String, String>
+
+    /**
      * The game folders of the runs, which the task makes if they are missing.
      */
     @get:Internal
@@ -106,12 +118,13 @@ abstract class GenerateAddonIdeaRuns : DefaultTask() {
         beforeRuns.convention(emptyMap())
         loomRuns.convention(emptyList())
         quickPlay.convention(emptyMap())
+        modules.convention(emptyMap())
         gameFolders.convention(emptyList())
     }
 
     /**
      * Deletes the old run configurations once, those of cells that are no longer selected and the client runs that
-     * join an old address, writes the missing run configurations and makes the game folders.
+     * run an old module or join an old address, writes the missing run configurations and makes the game folders.
      */
     @TaskAction
     fun generate() {
@@ -127,6 +140,7 @@ abstract class GenerateAddonIdeaRuns : DefaultTask() {
                 logger.lifecycle("Kept ${file.name}, the run configuration of a cell that is no longer selected, because it changed after the addon plugin wrote it.")
             }
         }
+        removeOldModules(folder, tracked)
         removeOldAddresses(folder, tracked)
 
         gradleRuns.get().forEach { (name, task) ->
@@ -142,6 +156,31 @@ abstract class GenerateAddonIdeaRuns : DefaultTask() {
         gameFolders.get().forEach { it.mkdirs() }
         addBeforeRuns(folder, beforeRuns.get(), projectPath.get(), tracked)
         tracked.write()
+    }
+
+    /**
+     * Deletes each client run of [modules] that runs another IntelliJ module than its source set, if it did not change
+     * since the plugin recorded it, so that Loom writes it again with the module. A client run that the author changed
+     * stays, with a message that says to delete it.
+     *
+     * @param folder the `.idea/runConfigurations` folder
+     * @param tracked the run configurations that the plugin and Loom wrote
+     */
+    private fun removeOldModules(folder: File, tracked: TrackedRuns) {
+        modules.get().forEach { (fileName, module) ->
+            val file = exactFile(folder, fileName) ?: return@forEach
+            val current = MODULE.find(file.readText())?.groupValues?.get(1) ?: return@forEach
+            if (current == module) {
+                return@forEach
+            }
+
+            if (tracked.isUnchanged(file)) {
+                file.delete()
+                logger.lifecycle("Deleted ${file.name}, which runs the module $current, so that Loom writes it again with $module.")
+            } else {
+                logger.lifecycle("${file.name} runs the module $current, but the client runs $module. Delete it and sync again, or change its module.")
+            }
+        }
     }
 
     /**
@@ -356,6 +395,17 @@ abstract class GenerateAddonIdeaRuns : DefaultTask() {
         fun taskPath(project: Project, name: String): String = if (project == project.rootProject) ":$name" else "${project.path}:$name"
 
         /**
+         * Gives the IntelliJ module of a source set, as Loom names it in its run configurations: the names of the
+         * project and its parents and the name of the source set, joined by dots, with each space replaced by `_`.
+         *
+         * @param project the project of the source set
+         * @param sourceSet the source set
+         * @return the module, for example `example-addon.addonRunClient`
+         */
+        fun moduleName(project: Project, sourceSet: SourceSet): String =
+            (generateSequence(project) { it.parent }.toList().reversed().map { it.name } + sourceSet.name).joinToString(".").replace(' ', '_')
+
+        /**
          * Gives the file name of a run configuration, as Loom makes it: each character that is not a letter, a digit,
          * `$` or `_` becomes `_`.
          *
@@ -415,6 +465,7 @@ abstract class GenerateAddonIdeaRuns : DefaultTask() {
         private const val GRADLE_BEFORE_RUN = "Gradle.BeforeRunTask"
         private val OPTION = Regex("<option [^>]*>")
         private val TASKS = Regex("tasks=\"([^\"]*)\"")
+        private val MODULE = Regex("<module name=\"([^\"]*)\"\\s*/>")
         private val QUICK_PLAY = Regex("--quickPlayMultiplayer\\s+([^\\s\"&]+)")
         private const val OLD_RUNS_MARKER = "addon/old-run-configurations-removed"
         private const val LEGACY_MARKER_SUFFIX = " are deleted."

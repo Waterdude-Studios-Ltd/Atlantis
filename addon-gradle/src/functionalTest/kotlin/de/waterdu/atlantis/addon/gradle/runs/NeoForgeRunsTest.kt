@@ -172,7 +172,6 @@ class NeoForgeRunsTest {
         assertTrue("-javaagent:$hidden/build/atlantis-agent/atlantis-agent.jar" in jvm, "the server loads the agent-only jar: $jvm")
         assertTrue("-Datlantis.trident.hotswap.enabled=true" in jvm, "$jvm")
         assertTrue("-Datlantis.trident.watch=true" in jvm, "$jvm")
-        assertEquals("", probes(output).getValue("addonClientNeoforgeCobblemon")["dev"], "the client does not load the addon")
         assertTrue("PROBE-CLASSPATH project=false" in output, "the addon is not on the class path of the hidden project: $output")
 
         val classes = build.runAgain(":addon-runs-neoforge:runsClasses", "--dry-run").output
@@ -184,6 +183,57 @@ class NeoForgeRunsTest {
         assertFalse("javaagent" in off.getValue("jvm"), "without hotswap the server loads no agent: $off")
         assertFalse("hotswap" in off.getValue("jvm"), "without hotswap the server turns no hotswap on: $off")
         assertFalse("extractAtlantisAgent" in off.getValue("before"), "without hotswap no agent is extracted: $off")
+    }
+
+    /**
+     * Checks that the NeoForge client runs, of a NeoForge cell and of an Arclight NeoForge cell, load the addon as the
+     * dev addon from the output folders of `main` and `client` and the folder of the list of client classes, through the
+     * `addonClientElements` configuration of the addon project, with Trident's file watcher off, and that building the
+     * classes of the runs builds the client classes and their list.
+     */
+    @Test
+    fun aNeoForgeClientLoadsTheClientPart() {
+        val build = neoForgeClientBuild("neoforge-client-part")
+        build.settings = selecting("cell(Platform.NEOFORGE, Integration.NONE)", "cell(Platform.ARCLIGHT_NEOFORGE, Integration.NONE)")
+
+        val output = build.run("help").output
+
+        val dir = build.dir.canonicalPath
+        val dev = listOf("build/classes/java/main", "build/resources/main", "build/classes/java/client", "build/resources/client", "build/generated/atlantis/clientClasses")
+            .joinToString(File.pathSeparator) { "$dir/$it" }
+        listOf("addonClientNeoforgeNone", "addonClientArclightNeoforgeNone").forEach { name ->
+            val client = probes(output).getValue(name)
+            assertEquals(dev, client["dev"], "$name loads main, client and the list")
+            assertEquals("false", client["watch"], "$name does not watch the dev addon")
+        }
+
+        val classes = build.runAgain(":addon-runs-neoforge:runsClasses", "--dry-run").output
+        listOf(":compileClientJava", ":processClientResources", ":generateClientClasses").forEach { task ->
+            assertTrue(Regex("^$task SKIPPED", RegexOption.MULTILINE) in classes, "the hidden classes run $task: $classes")
+        }
+        assertFalse(Regex("^:jar SKIPPED", RegexOption.MULTILINE) in classes, "the hidden classes do not build the addon's jar: $classes")
+    }
+
+    /**
+     * Checks that the NeoForge server of an addon with a client part loads only `main`, with Trident's file watcher as
+     * the hotswap settings give it, and that it builds the list of client classes first, so that its checks fail the
+     * run too.
+     */
+    @Test
+    fun aNeoForgeServerLoadsOnlyMain() {
+        val build = neoForgeClientBuild("neoforge-server-main")
+        build.settings = selecting("cell(Platform.NEOFORGE, Integration.NONE)")
+
+        val output = build.run("help").output
+
+        val dir = build.dir.canonicalPath
+        val server = probes(output).getValue("addonServerNeoforgeNone")
+        assertEquals("$dir/build/classes/java/main${File.pathSeparator}$dir/build/resources/main", server["dev"], "the server loads main only")
+        assertEquals("", server["watch"], "the server gets no watch property of the client runs")
+        assertTrue("-Datlantis.trident.watch=true" in server.getValue("jvm").split('|'), "$server")
+
+        val dryRun = build.runAgain(":addon-runs-neoforge:runAddonServerNeoforgeNone", "--dry-run").output
+        assertTrue(Regex("^:generateClientClasses SKIPPED", RegexOption.MULTILINE) in dryRun, "the server run checks the client classes first: $dryRun")
     }
 
     /**
@@ -284,6 +334,19 @@ class NeoForgeRunsTest {
     }
 
     /**
+     * Makes an addon build with a client part, `"client": "optional"` and one client class, and the imports of the cell
+     * model and of ModDevGradle.
+     *
+     * @param name the name of the folder of the build
+     * @return the build
+     */
+    private fun neoForgeClientBuild(name: String): AddonBuild = neoForgeBuild(name).apply {
+        files["src/main/resources/addon.json"] = """{"id": "functional", "version": "1.0.0", "client": "optional"}"""
+        files["src/main/java/example/Example.java"] = "package example;\n\npublic final class Example {\n}\n"
+        files["src/client/java/example/ExampleClient.java"] = "package example;\n\npublic final class ExampleClient {\n}\n"
+    }
+
+    /**
      * Gives the settings lines that select cells and print the probes of the hidden project.
      *
      * @param cells the lines in `addonRuns { }`
@@ -330,7 +393,7 @@ class NeoForgeRunsTest {
             |        val neoForge = extensions.getByType(NeoForgeExtension::class.java)
             |        println("PROBE-NEOFORGE " + neoForge.version)
             |        neoForge.runs.forEach { run ->
-            |            println("PROBE-RUN " + run.name + "\ttype=" + run.type.get() + "\tide=" + run.ideName.get() + "\tdir=" + run.gameDirectory.get().asFile.relativeTo(rootDir).path + "\tprogram=" + run.programArguments.get().joinToString("|") + "\tjvm=" + run.jvmArguments.get().joinToString("|") + "\tdev=" + run.systemProperties.get()["atlantis.trident.dev"].orEmpty() + "\tbefore=" + run.tasksBefore.joinToString("|") { it.get().path })
+            |            println("PROBE-RUN " + run.name + "\ttype=" + run.type.get() + "\tide=" + run.ideName.get() + "\tdir=" + run.gameDirectory.get().asFile.relativeTo(rootDir).path + "\tprogram=" + run.programArguments.get().joinToString("|") + "\tjvm=" + run.jvmArguments.get().joinToString("|") + "\tdev=" + run.systemProperties.get()["atlantis.trident.dev"].orEmpty() + "\twatch=" + run.systemProperties.get()["atlantis.trident.watch"].orEmpty() + "\tbefore=" + run.tasksBefore.joinToString("|") { it.get().path })
             |        }
             |        val classPath = configurations.getByName("runtimeClasspath").allDependencies
             |        println("PROBE-CLASSPATH project=" + classPath.any { it is org.gradle.api.artifacts.ProjectDependency })

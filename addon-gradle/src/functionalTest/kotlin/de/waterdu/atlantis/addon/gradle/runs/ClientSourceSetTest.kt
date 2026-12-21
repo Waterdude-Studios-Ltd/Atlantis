@@ -491,6 +491,80 @@ class ClientSourceSetTest {
     }
 
     /**
+     * Checks that a client class that uses a client class of Minecraft, which Loom marks with `@Environment`, compiles
+     * with `-Werror` and without the warning of an unknown `EnvType` constant, and that client code still cannot import
+     * other classes of Fabric Loader.
+     */
+    @Test
+    fun aClientClassCompilesWithoutTheEnvTypeWarning() {
+        val build = addon("client-env-type", "optional")
+        build.build = WERROR
+        build.files["src/client/java/example/ExampleClient.java"] = """
+            |package example;
+            |
+            |import net.minecraft.client.Minecraft;
+            |
+            |public final class ExampleClient {
+            |    public static Minecraft minecraft() {
+            |        return Minecraft.getInstance();
+            |    }
+            |}
+            |""".trimMargin()
+
+        val output = build.run("compileClientJava").output
+
+        assertFalse("unknown enum constant" in output, output)
+
+        build.files["src/client/java/example/Loader.java"] = """
+            |package example;
+            |
+            |import net.fabricmc.loader.api.FabricLoader;
+            |
+            |public final class Loader {
+            |    public static FabricLoader loader() {
+            |        return FabricLoader.getInstance();
+            |    }
+            |}
+            |""".trimMargin()
+        val loader = build.fail("compileClientJava").output
+
+        assertTrue("package net.fabricmc.loader.api does not exist" in loader, loader)
+    }
+
+    /**
+     * Checks that a client class in the `mixins` or `server` list of a mixin config that `addon.json` lists fails the
+     * build with a message that names the config and the class and says to move it to `client`, and that it builds in
+     * the `client` list.
+     */
+    @Test
+    fun aClientMixinInTheWrongListFails() {
+        val build = addon("client-mixin-list", "optional")
+        build.files["src/main/resources/addon.json"] = """{"id": "functional", "version": "1.0.0", "client": "optional", "mixins": ["functional.mixins.json"]}"""
+        build.files["src/client/java/example/mixin/HudMixin.java"] = "package example.mixin;\n\npublic final class HudMixin {\n}\n"
+        build.files["src/client/java/example/mixin/screen/ScreenMixin.java"] = "package example.mixin.screen;\n\npublic final class ScreenMixin {\n}\n"
+        build.files["src/main/resources/functional.mixins.json"] = mixinConfig(mixins = "\"HudMixin\"", server = "\"screen.ScreenMixin\"", client = "")
+
+        val output = build.fail("jar").output
+
+        assertTrue("The mixin config functional.mixins.json lists the client class example.mixin.HudMixin in \"mixins\". A dedicated server does not have it, so move it to \"client\"." in output, output)
+        assertTrue("The mixin config functional.mixins.json lists the client class example.mixin.screen.ScreenMixin in \"server\". A dedicated server does not have it, so move it to \"client\"." in output, output)
+
+        build.files["src/main/resources/functional.mixins.json"] = mixinConfig(mixins = "", server = "", client = "\"HudMixin\", \"screen.ScreenMixin\"")
+        build.run("jar")
+    }
+
+    /**
+     * Gives a mixin config with the package `example.mixin` and the given lists.
+     *
+     * @param mixins the entries of `mixins`, as JSON strings joined by commas
+     * @param server the entries of `server`, as JSON strings joined by commas
+     * @param client the entries of `client`, as JSON strings joined by commas
+     * @return the text of the config
+     */
+    private fun mixinConfig(mixins: String, server: String, client: String): String =
+        """{"required": true, "package": "example.mixin", "compatibilityLevel": "JAVA_21", "mixins": [$mixins], "server": [$server], "client": [$client]}"""
+
+    /**
      * Makes an addon build with a main class and an `addon.json`.
      *
      * @param name the name of the folder of the build
@@ -537,5 +611,6 @@ class ClientSourceSetTest {
         const val TASK = "generateClientClasses"
         const val LIST = "META-INF/atlantis/client-classes.txt"
         const val KOTLIN_PLUGINS = "kotlin(\"jvm\") version \"2.2.20\"\n    id(\"de.waterdu.atlantis.addon\")"
+        const val WERROR = "tasks.named<JavaCompile>(\"compileClientJava\") { options.compilerArgs.add(\"-Werror\") }"
     }
 }

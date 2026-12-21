@@ -10,8 +10,9 @@ import org.gradle.jvm.toolchain.JavaToolchainService
 import org.gradle.jvm.toolchain.JvmVendorSpec
 
 /**
- * The system properties and JVM arguments that the server runs of every loader share: the dev addon, Trident's hotswap
- * settings and the JetBrains Runtime of enhanced class redefinition.
+ * The system properties and JVM arguments that the runs of every loader share: the dev addon, Trident's hotswap
+ * settings and the JetBrains Runtime of enhanced class redefinition of the server runs, and the file watcher setting of
+ * the client runs.
  */
 object HotswapArguments {
 
@@ -19,6 +20,17 @@ object HotswapArguments {
      * The system property that names the dev addon, as paths joined by the path separator.
      */
     const val DEV_PROPERTY = "atlantis.trident.dev"
+
+    /**
+     * The system property that turns Trident's file watcher on or off.
+     */
+    const val WATCH_PROPERTY = "atlantis.trident.watch"
+
+    /**
+     * The JVM argument that turns Trident's file watcher off. The client runs get it, because a client does not
+     * reload its addons.
+     */
+    const val NO_WATCH = "-D$WATCH_PROPERTY=false"
 
     /**
      * Gives the JVM arguments of Trident's hotswap settings, plus the arguments of enhanced class redefinition if
@@ -50,6 +62,5 @@ object HotswapArguments {
         }
 
     private const val HOTSWAP_PROPERTY = "atlantis.trident.hotswap.enabled"
-    private const val WATCH_PROPERTY = "atlantis.trident.watch"
     private const val WATCH_ACTION_PROPERTY = "atlantis.trident.watch.action"
 }
