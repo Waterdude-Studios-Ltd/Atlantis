@@ -424,8 +424,7 @@ public final class AddonMixinGate implements IMixinConfigPlugin {
      * @param key the key of Atlantis in the copy that holds the list
      * @param field the field of {@code MixinConfig} that holds the list
      */
-    private record MixinList(String key, String field) {
-    }
+    private record MixinList(String key, String field) {}
 
     /**
      * The names to add to a list of a config.
@@ -433,8 +432,7 @@ public final class AddonMixinGate implements IMixinConfigPlugin {
      * @param target the list of the config
      * @param names the names to add
      */
-    private record Addition(List<String> target, List<String> names) {
-    }
+    private record Addition(List<String> target, List<String> names) {}
 
     /**
      * The state of the discovery that the first gate runs.

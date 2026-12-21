@@ -133,6 +133,5 @@ public final class LangMerge {
      * @param unknown the paths of the owner file that have no default, in the order of the owner file
      * @param extraPlaceholders for each kept owner text, the placeholder names that it has and its default does not
      */
-    public record Result(SequencedMap<String, Message> merged, Set<String> changed, List<String> unknown, Map<String, Set<String>> extraPlaceholders) {
-    }
+    public record Result(SequencedMap<String, Message> merged, Set<String> changed, List<String> unknown, Map<String, Set<String>> extraPlaceholders) {}
 }

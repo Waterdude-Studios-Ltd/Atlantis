@@ -10,5 +10,4 @@ import de.waterdu.atlantis.file.Message;
  * @param success the default of {@link LangFile#SUCCESS}, put in front of success messages
  * @param warning the default of {@link LangFile#WARNING}, put in front of warning and error messages
  */
-public record LangPrefixes(Message prefix, Message success, Message warning) {
-}
+public record LangPrefixes(Message prefix, Message success, Message warning) {}

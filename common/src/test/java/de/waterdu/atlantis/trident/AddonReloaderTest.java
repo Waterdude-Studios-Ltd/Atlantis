@@ -100,8 +100,7 @@ public class AddonReloaderTest {
 
             import de.waterdu.atlantis.network.AddonMessage;
 
-            public record Ping(%s) implements AddonMessage {
-            }
+            public record Ping(%s) implements AddonMessage {}
             """;
 
     private static final String COMMANDS_MAIN = """

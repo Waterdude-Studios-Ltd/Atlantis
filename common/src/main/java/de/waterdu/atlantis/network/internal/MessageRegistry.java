@@ -933,8 +933,7 @@ public final class MessageRegistry {
      * @param type the message type
      * @param function gets the player and the message, and returns the reply of a request
      */
-    private record ServerHandler(MessageType type, BiFunction<ServerPlayer, Object, ?> function) {
-    }
+    private record ServerHandler(MessageType type, BiFunction<ServerPlayer, Object, ?> function) {}
 
     /**
      * The client handler of a message type.
@@ -942,8 +941,7 @@ public final class MessageRegistry {
      * @param type the message type
      * @param function gets the message
      */
-    private record ClientHandler(MessageType type, Consumer<Object> function) {
-    }
+    private record ClientHandler(MessageType type, Consumer<Object> function) {}
 
     /**
      * The client of a player in the game.
@@ -1047,8 +1045,7 @@ public final class MessageRegistry {
      * @param type the request type
      * @param number the number of the request
      */
-    private record Target(Peer peer, ConnectionFrames connection, Waiting waiting, MessageType type, int number) {
-    }
+    private record Target(Peer peer, ConnectionFrames connection, Waiting waiting, MessageType type, int number) {}
 
     /**
      * A request that a server handler answers later. The stage of the handler keeps it until the stage completes, so it

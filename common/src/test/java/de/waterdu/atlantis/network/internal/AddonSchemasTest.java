@@ -390,16 +390,14 @@ class AddonSchemasTest {
      *
      * @param bytes the bytes
      */
-    record ByteArray(byte[] bytes) {
-    }
+    record ByteArray(byte[] bytes) {}
 
     /**
      * A record with a list in place of an array.
      *
      * @param bytes the bytes
      */
-    record ByteList(List<Byte> bytes) {
-    }
+    record ByteList(List<Byte> bytes) {}
 
     /**
      * Declares a value of an array type.
@@ -480,24 +478,21 @@ class AddonSchemasTest {
      *
      * @param value a value
      */
-    record ClientPing(int value) implements AddonMessage {
-    }
+    record ClientPing(int value) implements AddonMessage {}
 
     /**
      * A message.
      *
      * @param points the points
      */
-    record Points(int points) implements AddonMessage {
-    }
+    record Points(int points) implements AddonMessage {}
 
     /**
      * A request.
      *
      * @param name the name to ask about
      */
-    record Ask(String name) implements AddonRequest<Integer> {
-    }
+    record Ask(String name) implements AddonRequest<Integer> {}
 
     /**
      * A message with the ID {@code clash:same}.
@@ -505,8 +500,7 @@ class AddonSchemasTest {
      * @param value a value
      */
     @MessageId("same")
-    record First(int value) implements AddonMessage {
-    }
+    record First(int value) implements AddonMessage {}
 
     /**
      * Another message with the ID {@code clash:same}.
@@ -514,6 +508,5 @@ class AddonSchemasTest {
      * @param value a value
      */
     @MessageId("same")
-    record Second(long value) implements AddonMessage {
-    }
+    record Second(long value) implements AddonMessage {}
 }

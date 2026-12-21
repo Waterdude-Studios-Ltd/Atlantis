@@ -480,14 +480,12 @@ class HandshakeTest {
      *
      * @param points the points
      */
-    record Points(int points) implements AddonMessage {
-    }
+    record Points(int points) implements AddonMessage {}
 
     /**
      * A message of the addon {@code skills}.
      *
      * @param name the name of the skill
      */
-    record Skill(String name) implements AddonMessage {
-    }
+    record Skill(String name) implements AddonMessage {}
 }

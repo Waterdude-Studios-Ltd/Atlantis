@@ -253,6 +253,5 @@ public final class TridentLogger {
      * @param text the prefix
      * @param generation the generation of the owners when the prefix was made
      */
-    private record CachedPrefix(String text, long generation) {
-    }
+    private record CachedPrefix(String text, long generation) {}
 }

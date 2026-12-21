@@ -327,8 +327,7 @@ public final class SyncedScan {
      * @param declarations the declarations by name, sorted by name
      * @param skipped the calls that the scan could not read, each with its class and method and the reason
      */
-    public record Result(Map<String, Declaration> declarations, List<String> skipped) {
-    }
+    public record Result(Map<String, Declaration> declarations, List<String> skipped) {}
 
     /**
      * Two declarations of one name that differ in kind or type.
@@ -351,6 +350,5 @@ public final class SyncedScan {
      * @param declaration the declaration
      * @param where the class and method of the declaration
      */
-    private record Located(Declaration declaration, String where) {
-    }
+    private record Located(Declaration declaration, String where) {}
 }

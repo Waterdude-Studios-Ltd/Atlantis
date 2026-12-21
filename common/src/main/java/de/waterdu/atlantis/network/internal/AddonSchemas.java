@@ -319,8 +319,7 @@ public final class AddonSchemas {
      * @param ids the IDs of the message records, or none if the addon has no message records or its messages are off
      * @param synced the synced values that the scan found, by name, or {@code null} if the scan failed
      */
-    private record Schema(AddonContainer container, @Nullable Long hash, Set<String> ids, @Nullable Map<String, SyncedScan.Declaration> synced) {
-    }
+    private record Schema(AddonContainer container, @Nullable Long hash, Set<String> ids, @Nullable Map<String, SyncedScan.Declaration> synced) {}
 
     /**
      * Defines the classes of one generation of an addon from its source, for {@link #hashOf(AddonContainer)}. It

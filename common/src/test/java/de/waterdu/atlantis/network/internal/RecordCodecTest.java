@@ -976,8 +976,7 @@ class RecordCodecTest {
      * @param yes a true value
      * @param boxed a boxed value
      */
-    private record Booleans(boolean no, boolean yes, Boolean boxed) {
-    }
+    private record Booleans(boolean no, boolean yes, Boolean boxed) {}
 
     /**
      * Holds bytes.
@@ -986,8 +985,7 @@ class RecordCodecTest {
      * @param max the highest value
      * @param boxed a boxed value
      */
-    private record Bytes(byte min, byte max, Byte boxed) {
-    }
+    private record Bytes(byte min, byte max, Byte boxed) {}
 
     /**
      * Holds shorts.
@@ -996,8 +994,7 @@ class RecordCodecTest {
      * @param max the highest value
      * @param boxed a boxed value
      */
-    private record Shorts(short min, short max, Short boxed) {
-    }
+    private record Shorts(short min, short max, Short boxed) {}
 
     /**
      * Holds ints.
@@ -1007,8 +1004,7 @@ class RecordCodecTest {
      * @param zero zero
      * @param boxed a boxed value
      */
-    private record Ints(int min, int max, int zero, Integer boxed) {
-    }
+    private record Ints(int min, int max, int zero, Integer boxed) {}
 
     /**
      * Holds longs.
@@ -1017,8 +1013,7 @@ class RecordCodecTest {
      * @param max the highest value
      * @param boxed a boxed value
      */
-    private record Longs(long min, long max, Long boxed) {
-    }
+    private record Longs(long min, long max, Long boxed) {}
 
     /**
      * Holds floats.
@@ -1029,8 +1024,7 @@ class RecordCodecTest {
      * @param nan not a number
      * @param boxed a boxed value
      */
-    private record Floats(float min, float max, float negativeZero, float nan, Float boxed) {
-    }
+    private record Floats(float min, float max, float negativeZero, float nan, Float boxed) {}
 
     /**
      * Holds doubles.
@@ -1041,8 +1035,7 @@ class RecordCodecTest {
      * @param nan not a number
      * @param boxed a boxed value
      */
-    private record Doubles(double min, double max, double negativeZero, double nan, Double boxed) {
-    }
+    private record Doubles(double min, double max, double negativeZero, double nan, Double boxed) {}
 
     /**
      * Holds strings.
@@ -1051,8 +1044,7 @@ class RecordCodecTest {
      * @param unicode a string with characters outside ASCII
      * @param longest a string longer than the vanilla limit of 32,767 characters
      */
-    private record Strings(String empty, String unicode, String longest) {
-    }
+    private record Strings(String empty, String unicode, String longest) {}
 
     /**
      * Holds enum constants.
@@ -1060,8 +1052,7 @@ class RecordCodecTest {
      * @param first the first constant
      * @param last the last constant
      */
-    private record Enums(Reason first, Reason last) {
-    }
+    private record Enums(Reason first, Reason last) {}
 
     /**
      * Holds UUIDs.
@@ -1069,8 +1060,7 @@ class RecordCodecTest {
      * @param min a UUID with the lowest bits
      * @param max a UUID with the highest bits
      */
-    private record Uuids(UUID min, UUID max) {
-    }
+    private record Uuids(UUID min, UUID max) {}
 
     /**
      * Holds resource locations.
@@ -1078,8 +1068,7 @@ class RecordCodecTest {
      * @param vanilla a location in the Minecraft namespace
      * @param custom a location in another namespace
      */
-    private record Locations(ResourceLocation vanilla, ResourceLocation custom) {
-    }
+    private record Locations(ResourceLocation vanilla, ResourceLocation custom) {}
 
     /**
      * Holds block positions.
@@ -1087,8 +1076,7 @@ class RecordCodecTest {
      * @param min the lowest position
      * @param max the highest position
      */
-    private record Positions(BlockPos min, BlockPos max) {
-    }
+    private record Positions(BlockPos min, BlockPos max) {}
 
     /**
      * A nested record.
@@ -1096,8 +1084,7 @@ class RecordCodecTest {
      * @param number a number
      * @param name a name
      */
-    record Inner(int number, String name) {
-    }
+    record Inner(int number, String name) {}
 
     /**
      * Holds nested records, optionals and collections.
@@ -1112,8 +1099,7 @@ class RecordCodecTest {
      * @param reasons a map with enum keys and optional values
      */
     record Outer(Inner inner, Optional<Inner> some, Optional<Inner> none, List<Inner> list, Set<String> set,
-                 Map<String, List<Integer>> map, List<List<String>> nested, Map<Reason, Optional<UUID>> reasons) {
-    }
+                 Map<String, List<Integer>> map, List<List<String>> nested, Map<Reason, Optional<UUID>> reasons) {}
 
     /**
      * A record that holds itself.
@@ -1121,70 +1107,61 @@ class RecordCodecTest {
      * @param value the value
      * @param children the child nodes
      */
-    record Node(int value, List<Node> children) {
-    }
+    record Node(int value, List<Node> children) {}
 
     /**
      * A record without components.
      */
-    record Empty() {
-    }
+    record Empty() {}
 
     /**
      * Holds a list of records without components.
      *
      * @param empties the records
      */
-    record ManyEmpties(List<Empty> empties) {
-    }
+    record ManyEmpties(List<Empty> empties) {}
 
     /**
      * Holds lists of records without components.
      *
      * @param lists the lists
      */
-    record NestedEmpties(List<List<Empty>> lists) {
-    }
+    record NestedEmpties(List<List<Empty>> lists) {}
 
     /**
      * Holds many booleans.
      *
      * @param flags the booleans
      */
-    record Flags(List<Boolean> flags) {
-    }
+    record Flags(List<Boolean> flags) {}
 
     /**
      * Holds a set of block positions, which have no safe hash.
      *
      * @param positions the positions
      */
-    record PositionSet(Set<BlockPos> positions) {
-    }
+    record PositionSet(Set<BlockPos> positions) {}
 
     /**
      * Holds a map with record keys, which have no safe hash.
      *
      * @param names the map
      */
-    record RecordKeys(Map<Inner, String> names) {
-    }
+    record RecordKeys(Map<Inner, String> names) {}
 
     /**
      * Holds a set of item stacks, which have identity equality.
      *
      * @param stacks the stacks
      */
-    record StackSet(Optional<Set<ItemStack>> stacks) {
-    }
+    record StackSet(Optional<Set<ItemStack>> stacks) {}
 
     /**
      * Holds a map with text keys, which have no safe hash.
      *
      * @param texts the map
      */
-    record TextKeys(List<Map<Text, Integer>> texts) {
-    }
+    record TextKeys(List<Map<Text, Integer>> texts) {}
 
     /**
      * Holds sets and maps of each allowed key type.
@@ -1197,8 +1174,7 @@ class RecordCodecTest {
      * @param doubles doubles
      */
     record SafeKeys(Set<ResourceLocation> locations, Map<UUID, Integer> uuids, Set<Reason> reasons,
-                    Map<Long, Boolean> longs, Set<Boolean> booleans, Map<Double, String> doubles) {
-    }
+                    Map<Long, Boolean> longs, Set<Boolean> booleans, Map<Double, String> doubles) {}
 
     /**
      * Holds item stacks.
@@ -1206,16 +1182,14 @@ class RecordCodecTest {
      * @param stack a stack
      * @param maybe an optional stack
      */
-    record Stacks(ItemStack stack, Optional<ItemStack> maybe) {
-    }
+    record Stacks(ItemStack stack, Optional<ItemStack> maybe) {}
 
     /**
      * Holds a list of item stacks.
      *
      * @param stacks the stacks
      */
-    record StackList(List<ItemStack> stacks) {
-    }
+    record StackList(List<ItemStack> stacks) {}
 
     /**
      * Holds texts.
@@ -1223,32 +1197,28 @@ class RecordCodecTest {
      * @param title a text with colors
      * @param subtitle a translatable text
      */
-    record Texts(Text title, Text subtitle) {
-    }
+    record Texts(Text title, Text subtitle) {}
 
     /**
      * Holds a component of an unsupported type.
      *
      * @param value the value
      */
-    record WithObject(Object value) {
-    }
+    record WithObject(Object value) {}
 
     /**
      * Holds a component of an unsupported type.
      *
      * @param when the time
      */
-    record WithInstant(Instant when) {
-    }
+    record WithInstant(Instant when) {}
 
     /**
      * Holds a record with a component of an unsupported type.
      *
      * @param inner the record
      */
-    record WithNestedInstant(List<WithInstant> inner) {
-    }
+    record WithNestedInstant(List<WithInstant> inner) {}
 
     /**
      * Holds a list without a type argument.
@@ -1256,14 +1226,12 @@ class RecordCodecTest {
      * @param names the list
      */
     @SuppressWarnings("rawtypes")
-    record WithRawList(List names) {
-    }
+    record WithRawList(List names) {}
 
     /**
      * A record that an addon owns in {@link #codecIsCachedUntilTheOwnerTearsDown()}.
      *
      * @param number a number
      */
-    record Owned(int number) {
-    }
+    record Owned(int number) {}
 }

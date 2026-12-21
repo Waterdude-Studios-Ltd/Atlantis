@@ -141,6 +141,5 @@ public final class AtlantisClient {
      * @param connection the game connection
      * @param player the player of the client
      */
-    record JoinedServer(ClientPacketListener connection, LocalPlayer player) {
-    }
+    record JoinedServer(ClientPacketListener connection, LocalPlayer player) {}
 }

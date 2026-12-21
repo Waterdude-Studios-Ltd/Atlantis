@@ -136,18 +136,15 @@ class ConnectionFramesTest {
     /**
      * The first attachment type.
      */
-    private static final class First extends Counting {
-    }
+    private static final class First extends Counting {}
 
     /**
      * The second attachment type.
      */
-    private static final class Second extends Counting {
-    }
+    private static final class Second extends Counting {}
 
     /**
      * The third attachment type.
      */
-    private static final class Third extends Counting {
-    }
+    private static final class Third extends Counting {}
 }

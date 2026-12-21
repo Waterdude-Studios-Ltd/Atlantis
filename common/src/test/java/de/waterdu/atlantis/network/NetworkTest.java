@@ -546,59 +546,51 @@ class NetworkTest {
      * @param number a number
      * @param text a text
      */
-    record Ping(int number, String text) implements AddonMessage {
-    }
+    record Ping(int number, String text) implements AddonMessage {}
 
     /**
      * A request of {@value #POINTS} whose reply is a number.
      *
      * @param name a name
      */
-    record Score(String name) implements AddonRequest<Integer> {
-    }
+    record Score(String name) implements AddonRequest<Integer> {}
 
     /**
      * A request type whose reply is a list.
      *
      * @param <X> the type of the elements of the reply
      */
-    interface Question<X> extends AddonRequest<List<X>> {
-    }
+    interface Question<X> extends AddonRequest<List<X>> {}
 
     /**
      * A request of {@value #POINTS} that gets its reply type through {@link Question}.
      *
      * @param question the question
      */
-    record Ask(String question) implements Question<String> {
-    }
+    record Ask(String question) implements Question<String> {}
 
     /**
      * A request of {@value #POINTS} whose handler answers later.
      */
-    record Slow() implements AddonRequest<Integer> {
-    }
+    record Slow() implements AddonRequest<Integer> {}
 
     /**
      * A request of {@value #POINTS} that does not give its reply type.
      */
     @SuppressWarnings("rawtypes")
-    record Raw() implements AddonRequest {
-    }
+    record Raw() implements AddonRequest {}
 
     /**
      * A message of {@value #SKILLS}.
      *
      * @param level a level
      */
-    record Skill(int level) implements AddonMessage {
-    }
+    record Skill(int level) implements AddonMessage {}
 
     /**
      * A message record that no addon owns.
      */
-    record Outside() implements AddonMessage {
-    }
+    record Outside() implements AddonMessage {}
 
     /**
      * Writes a message frame with any ID and an empty record.

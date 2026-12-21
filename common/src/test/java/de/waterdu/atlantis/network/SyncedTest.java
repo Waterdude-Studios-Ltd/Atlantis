@@ -667,8 +667,7 @@ class SyncedTest {
      * @param name a name
      * @param value a value
      */
-    record Score(String name, int value) {
-    }
+    record Score(String name, int value) {}
 
     /**
      * A player and its client: the server side flushes to it, and it passes each frame to a client side of its own.

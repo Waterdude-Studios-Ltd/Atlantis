@@ -7,5 +7,4 @@ import de.waterdu.atlantis.network.AddonRequest;
  *
  * @param nonce the number of the ping
  */
-public record JoinEcho(long nonce) implements AddonRequest<Long> {
-}
+public record JoinEcho(long nonce) implements AddonRequest<Long> {}

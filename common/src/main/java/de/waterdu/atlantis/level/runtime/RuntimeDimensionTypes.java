@@ -69,8 +69,7 @@ public final class RuntimeDimensionTypes {
      * @param started the time when the reconfiguration started, in milliseconds since the epoch
      * @param connection the connection that is reconfigured, which owns the reconfiguration
      */
-    record Pending(ResourceKey<Level> target, Vec3 position, float yRot, float xRot, long started, Connection connection) {
-    }
+    record Pending(ResourceKey<Level> target, Vec3 position, float yRot, float xRot, long started, Connection connection) {}
 
     /**
      * The generation of the dimension types that a connection in configuration got.
@@ -78,8 +77,7 @@ public final class RuntimeDimensionTypes {
      * @param connection the connection that got them
      * @param generation the generation
      */
-    private record Sent(Connection connection, int generation) {
-    }
+    private record Sent(Connection connection, int generation) {}
 
     /**
      * Adds a dimension type to the running server. If a type with the key exists and encodes the same, it is used. The type

@@ -59,8 +59,7 @@ final class LiveLevelCopy {
      * @param data the saved data files of the level, by file name, read on the server thread
      * @param manifest the manifest of the level, or {@code null}
      */
-    record Source(ServerLevel level, Path folder, ChunkStorage chunks, @Nullable SimpleRegionStorage entities, SimpleRegionStorage poi, Map<String, byte[]> data, byte @Nullable [] manifest) {
-    }
+    record Source(ServerLevel level, Path folder, ChunkStorage chunks, @Nullable SimpleRegionStorage entities, SimpleRegionStorage poi, Map<String, byte[]> data, byte @Nullable [] manifest) {}
 
     /**
      * Saves a loaded level and collects what the copy needs. Call this on the server thread between two ticks. It

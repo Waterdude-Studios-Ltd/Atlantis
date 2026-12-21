@@ -1019,8 +1019,7 @@ final class EarlyMixinConfigs {
      * @param id the ID of the addon
      * @param mixins the names of the mixin configs of the addon
      */
-    private record Metadata(String id, List<String> mixins) {
-    }
+    private record Metadata(String id, List<String> mixins) {}
 
     /**
      * The type of a field of a Mixin config, as the Gson of Mixin reads it.
@@ -1082,8 +1081,7 @@ final class EarlyMixinConfigs {
      * @param id the ID of the addon
      * @param configs the JSON of each config that the addon has, by the name that its {@code addon.json} lists
      */
-    record AddonConfigs(String id, Map<String, byte[]> configs) {
-    }
+    record AddonConfigs(String id, Map<String, byte[]> configs) {}
 
     /**
      * An open early folder, with the lock that marks it as in use.

@@ -14,5 +14,4 @@ import java.lang.annotation.Target;
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)
 @ExtendWith(MinecraftBootstrapExtension.class)
-public @interface MinecraftBootstrapped {
-}
+public @interface MinecraftBootstrapped {}

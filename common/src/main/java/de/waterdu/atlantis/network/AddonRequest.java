@@ -5,5 +5,4 @@ package de.waterdu.atlantis.network;
  *
  * @param <R> the type of the reply
  */
-public interface AddonRequest<R> extends AddonMessage {
-}
+public interface AddonRequest<R> extends AddonMessage {}

@@ -24,5 +24,4 @@ package de.waterdu.atlantis.network;
  * <p>
  * The ID of the message is {@code <addon id>:<record name in snake case>}, or the value of {@link MessageId}.
  */
-public interface AddonMessage {
-}
+public interface AddonMessage {}
