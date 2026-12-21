@@ -1110,7 +1110,7 @@ public class TridentTest {
             bootstrap(loader);
 
             var errors = log.events(Level.ERROR).stream().map(event -> event.getMessage().getFormattedMessage()).toList();
-            var hint = dedicatedServer ? "" : ". If it is there already, META-INF/atlantis/client-classes.txt is out of date: run ./gradlew generateClientClasses";
+            var hint = dedicatedServer ? "" : ". If it is there already, run ./gradlew generateClientClasses to update META-INF/atlantis/client-classes.txt";
             assertThat(errors).containsExactly("♆ Skipping addon a (classes), a.Hud names de.waterdu.atlantis.client.ClientDelegate, which a dedicated server never loads; move the code to src/client" + hint);
         } finally {
             System.clearProperty(Trident.DEV_PROPERTY);

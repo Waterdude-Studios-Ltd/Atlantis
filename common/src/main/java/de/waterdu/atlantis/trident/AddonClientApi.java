@@ -39,14 +39,16 @@ final class AddonClientApi {
      * scan, because a compile can add a class to a dev addon after the scan. On Fabric, the bytes can be remapped to
      * intermediary, which does not change the names of Atlantis.
      * On a client, the {@value AddonSource#CLIENT_CLASSES} of a dev addon can be older than a new client class, so the
-     * problem also tells how to update it there.
+     * problem also tells how to update it there. At a runtime change, it adds that the game must restart, because
+     * {@link AddonReloader} refuses the new client class also with an updated list.
      *
      * @param container the addon
      * @param dedicatedServer {@code true} on a dedicated server
+     * @param runtimeChange {@code true} for a hotswap, reload or load, {@code false} for the discovery
      * @return the problem, which names the classes and the client types, without an end mark, or {@code null} if
      *     there is none
      */
-    static @Nullable String problem(AddonContainer container, boolean dedicatedServer) {
+    static @Nullable String problem(AddonContainer container, boolean dedicatedServer, boolean runtimeChange) {
         var source = container.source().snapshot();
         var uses = new ArrayList<String>();
         for (var name : source.classNames()) {
@@ -68,7 +70,8 @@ final class AddonClientApi {
             return problem;
         }
 
-        return problem + ". If it is there already, " + AddonSource.CLIENT_CLASSES + " is out of date: run ./gradlew generateClientClasses";
+        var hint = ". If it is there already, run ./gradlew generateClientClasses to update " + AddonSource.CLIENT_CLASSES;
+        return problem + hint + (runtimeChange ? ", then restart the game" : "");
     }
 
     /**

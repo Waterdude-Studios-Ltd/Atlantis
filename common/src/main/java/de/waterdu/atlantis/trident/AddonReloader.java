@@ -660,7 +660,7 @@ public final class AddonReloader {
      * @throws Refused if a shared class names the package. The message names the classes and the types.
      */
     private static void requireNoClientApi(String action, AddonContainer scanned) {
-        var problem = AddonClientApi.problem(scanned, Trident.requireHost().isDedicatedServer());
+        var problem = AddonClientApi.problem(scanned, Trident.requireHost().isDedicatedServer(), true);
         if (problem != null) {
             throw new Refused("Cannot " + action + " addon " + scanned.id() + ": " + problem + "!");
         }

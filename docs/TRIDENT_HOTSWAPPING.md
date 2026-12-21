@@ -92,7 +92,9 @@ not stop a reload there.
 
 On each side, Trident refuses a hotswap, reload or load whose new classes break the `de.waterdu.atlantis.client` rule of
 the style guide, also from the watcher, and the running code stays. On a client, a new class in `src/client` that uses
-that package causes the same refusal while `client-classes.txt` does not list it: run `./gradlew generateClientClasses`.
+that package causes the same refusal while `client-classes.txt` does not list it: run `./gradlew generateClientClasses`,
+then restart the game. The HotSwap of an IDE debugger redefines classes without Trident, so Trident cannot refuse these
+changes.
 
 ## 3. The agent
 

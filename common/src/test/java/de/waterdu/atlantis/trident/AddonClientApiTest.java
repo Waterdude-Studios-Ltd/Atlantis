@@ -89,11 +89,11 @@ class AddonClientApiTest {
         var all = new AddonContainer(metadata, source.paths(), null, source, Set.of(), Map.of(), Set.of(), Set.of("a.client.Hud", "a.client.Hud$1"));
         var clean = new AddonContainer(metadata, source.paths(), null, source, Set.of(), Map.of(), Set.of(), source.classNames());
 
-        assertThat(AddonClientApi.problem(all, true)).startsWith("a.C1 names de.waterdu.atlantis.client.ClientDelegate; a.C2 names")
+        assertThat(AddonClientApi.problem(all, true, true)).startsWith("a.C1 names de.waterdu.atlantis.client.ClientDelegate; a.C2 names")
                 .contains("a.C5 names de.waterdu.atlantis.client.ClientDelegate (and 2 more), which")
                 .doesNotContain("a.C6", "a.client.Hud")
                 .endsWith("; move the code to src/client");
-        assertThat(AddonClientApi.problem(clean, true)).isNull();
+        assertThat(AddonClientApi.problem(clean, true, true)).isNull();
     }
 
     /**

@@ -1052,7 +1052,7 @@ public final class Trident {
             }
 
             var metadata = candidate.metadata();
-            var clientApi = AddonClientApi.problem(candidate, loader.isDedicatedServer());
+            var clientApi = AddonClientApi.problem(candidate, loader.isDedicatedServer(), false);
             if (loader.isModLoaded(metadata.id())) {
                 TridentLogger.error("Skipping addon {} ({}), a mod with that ID is already loaded", metadata.id(), jar.getFileName());
             } else if (!metadata.atlantisRange().test(Atlantis.VERSION)) {

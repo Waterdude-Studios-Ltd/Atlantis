@@ -935,6 +935,58 @@ public class AddonReloaderTest {
     }
 
     /**
+     * Checks a dev addon on a client whose compile adds a client class that its {@value AddonSource#CLIENT_CLASSES}
+     * does not list yet: the refusal of a hotswap, a reload and a load tells how to update the list and that the game
+     * must restart. With the updated list, each change is still refused until a restart.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void anOldClientClassListNeedsAnUpdateAndARestart(TestModLoader loader) throws Exception {
+        loader.dedicatedServer(false);
+        var root = Files.createDirectories(loader.configDir().resolve("dev-addon"));
+        Files.writeString(root.resolve(AddonMetadata.FILE_NAME), """
+                {"id": "a", "version": "1.0.0", "reloadable": true, "client": "optional"}
+                """);
+        var classes = TridentTest.compile(Map.of("a.Main", MAIN.formatted("a"), "a.Hud", CLIENT_API_USE));
+        Files.createDirectories(root.resolve("a"));
+        Files.write(root.resolve("a/Main.class"), classes.get("a/Main.class"));
+        var list = root.resolve(AddonSource.CLIENT_CLASSES);
+        Files.createDirectories(list.getParent());
+        var problem = CLIENT_API_PROBLEM + ". If it is there already, run ./gradlew generateClientClasses to update META-INF/atlantis/client-classes.txt, then restart the game!";
+        var restart = "Cannot change addon a: it changes the client classes a.Hud, which need a restart of the game";
+        System.setProperty(Trident.DEV_PROPERTY, root.toString());
+        System.setProperty("atlantis.trident.hotswap.enabled", "true");
+        try {
+            TridentTest.bootstrap(loader);
+            var live = Trident.container("a");
+            Files.write(root.resolve("a/Hud.class"), classes.get("a/Hud.class"));
+
+            assertThat(AddonReloader.hotswap("a").get(30, TimeUnit.SECONDS).messages()).containsExactly("Cannot hotswap addon a: " + problem);
+            assertThat(AddonReloader.reload("a", false).get(30, TimeUnit.SECONDS).messages()).containsExactly("Cannot reload addon a: " + problem);
+
+            Files.writeString(list, "a.Hud\n");
+            assertThat(AddonReloader.hotswap("a").get(30, TimeUnit.SECONDS).messages()).containsExactly(restart);
+            assertThat(AddonReloader.reload("a", false).get(30, TimeUnit.SECONDS).messages()).containsExactly(restart);
+            assertThat(Trident.container("a")).isSameAs(live);
+            assertThat(CALLS).containsExactly("a.setup");
+
+            var unloaded = AddonReloader.unload("a").get(30, TimeUnit.SECONDS);
+            assertThat(unloaded.success()).as(String.join("\n", unloaded.messages())).isTrue();
+
+            Files.delete(list);
+            assertThat(AddonReloader.loadDev("a").get(30, TimeUnit.SECONDS).messages()).containsExactly("Cannot load addon a: " + problem);
+
+            Files.writeString(list, "a.Hud\n");
+            assertThat(AddonReloader.loadDev("a").get(30, TimeUnit.SECONDS).messages()).containsExactly(restart);
+            assertThat(Trident.isLoaded("a")).isFalse();
+        } finally {
+            System.clearProperty(Trident.DEV_PROPERTY);
+            System.clearProperty("atlantis.trident.hotswap.enabled");
+        }
+    }
+
+    /**
      * Adds a {@value AddonSource#CLIENT_CLASSES} that lists the client classes to the entries of an addon.
      *
      * @param entries a map from each entry name to its bytes
