@@ -118,6 +118,63 @@ public class AddonSourceTest {
     }
 
     /**
+     * Checks that excluded classes are absent from every read of a directory source, also under a generation name,
+     * from its snapshot, from a new generation and from a directory that it writes, while other entries stay.
+     *
+     * @param directory a temporary directory
+     */
+    @Test
+    void excludedClassesAreAbsentFromEveryRead(@TempDir Path directory) throws IOException {
+        var classes = Files.createDirectories(directory.resolve("classes"));
+        Files.createDirectories(classes.resolve("a/client"));
+        Files.write(classes.resolve("a/Main.class"), MAIN);
+        Files.write(classes.resolve("a/client/Screen.class"), MAIN);
+        Files.write(classes.resolve("a/client/Screen$Part.class"), MAIN);
+        var source = AddonSource.of(List.of(classes), 1, List.of("a.client.Screen", "a.client.Screen$Part"));
+
+        for (var view : List.of(source, source.snapshot(), source.withGeneration(2, source))) {
+            assertThat(view.entries()).containsExactly("a/Main.class");
+            assertThat(view.classNames()).containsExactly("a.Main");
+            assertThat(view.classBytes()).containsOnlyKeys("a.Main");
+            assertThat(view.classBytes("a.client.Screen")).isNull();
+            assertThat(view.read("a/client/Screen.class@2")).isNull();
+            assertThat(view.url("a/client/Screen.class")).isNull();
+            assertThat(view.urls("a/client/Screen$Part.class")).isEmpty();
+            assertThat(view.origin("a/client/Screen.class")).isNull();
+            assertThat(view.classBytes("a.Main")).isEqualTo(MAIN);
+        }
+
+        assertThat(source.withGeneration(2, source).previous()).isNotNull().satisfies(previous -> assertThat(previous.classNames()).containsExactly("a.Main"));
+
+        var target = directory.resolve("live");
+        source.syncTo(target);
+        assertThat(target.resolve("a/Main.class")).exists();
+        assertThat(target.resolve("a/client")).doesNotExist();
+    }
+
+    /**
+     * Checks that {@link AddonSource#removeClasses(Path, java.util.Collection)} writes a jar again without the
+     * classes, keeps the other entries, and that a class list is read one name on each line.
+     *
+     * @param directory a temporary directory
+     */
+    @Test
+    void removesClassesFromAJar(@TempDir Path directory) throws IOException {
+        var jar = TridentTest.jar(directory, "a.jar", """
+                {"id": "a", "version": "1.0.0"}
+                """, Map.of("a/Main.class", MAIN, "a/client/Screen.class", MAIN_V2, AddonSource.CLIENT_CLASSES, " a.client.Screen \r\n\n".getBytes(StandardCharsets.UTF_8)));
+        var listed = AddonSource.parseClassList(Objects.requireNonNull(AddonSource.of(List.of(jar), 1).read(AddonSource.CLIENT_CLASSES)));
+
+        AddonSource.removeClasses(jar, listed);
+
+        var source = AddonSource.of(List.of(jar), 1);
+        assertThat(listed).containsExactly("a.client.Screen");
+        assertThat(source.entries()).containsExactly(AddonSource.CLIENT_CLASSES, "a/Main.class", AddonMetadata.FILE_NAME);
+        assertThat(source.classBytes("a.Main")).isEqualTo(MAIN);
+        assertThat(directory).isDirectoryNotContaining(path -> path.getFileName().toString().endsWith(".tmp"));
+    }
+
+    /**
      * Checks that {@link AddonSource#syncTo(Path)} writes new and changed entries and deletes removed ones.
      *
      * @param directory a temporary directory

@@ -1,0 +1,6 @@
+{
+  "id": "trident_client",
+  "version": "1.0.0",
+  "name": "Trident Client Part Fixture",
+  "client": "optional"
+}

@@ -11,7 +11,6 @@ import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.util.bootstrap.AnnotationScanner;
 import de.waterdu.atlantis.util.server.CommandRegistry;
 import io.github.classgraph.ClassGraph;
-import net.fabricmc.api.EnvType;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.entity.FakePlayer;
 import net.fabricmc.fabric.api.entity.event.v1.ServerEntityWorldChangeEvents;
@@ -155,16 +154,6 @@ public class FabricProxy extends FabricTridentHost implements ModLoaderDelegate 
     @Override
     public @Nullable MinecraftServer server() {
         return this.server;
-    }
-
-    /**
-     * Checks if the environment type of Fabric Loader is {@link EnvType#SERVER}.
-     *
-     * @return {@code true} on a dedicated server
-     */
-    @Override
-    public boolean isDedicatedServer() {
-        return FabricLoader.getInstance().getEnvironmentType() == EnvType.SERVER;
     }
 
     /**

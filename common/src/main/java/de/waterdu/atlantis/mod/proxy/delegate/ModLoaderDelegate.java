@@ -400,6 +400,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
      *
      * @return {@code true} on a dedicated server, {@code false} on a client
      */
+    @Override
     boolean isDedicatedServer();
 
     /**

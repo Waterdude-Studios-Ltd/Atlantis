@@ -25,6 +25,7 @@ import de.waterdu.atlantis.gametest.network.UntrustedTextGameTest;
 import de.waterdu.atlantis.gametest.occasion.OccasionGameTest;
 import de.waterdu.atlantis.gametest.permission.PermissionsGameTest;
 import de.waterdu.atlantis.gametest.registry.RegistryExtGameTest;
+import de.waterdu.atlantis.gametest.trident.ClientPartGameTest;
 import de.waterdu.atlantis.gametest.trident.EarlyMixinGameTest;
 import de.waterdu.atlantis.gametest.trident.TridentGameTest;
 import de.waterdu.atlantis.gametest.ui.AtlantisUIGameTest;
@@ -84,6 +85,7 @@ public final class AtlantisGameTests {
             PlayerDataGameTest.class,
             TridentGameTest.class,
             EarlyMixinGameTest.class,
+            ClientPartGameTest.class,
             ClientCompatibilityGameTest.class,
             FramesGameTest.class,
             UntrustedTextGameTest.class,

@@ -15,6 +15,7 @@ import org.junit.jupiter.api.io.TempDir;
 import javax.tools.JavaFileObject;
 import java.io.File;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.net.URL;
 import java.net.URLClassLoader;
@@ -33,10 +34,13 @@ import java.util.jar.Attributes;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 import java.util.jar.Manifest;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 import static com.google.testing.compile.CompilationSubject.assertThat;
 import static com.google.testing.compile.Compiler.javac;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Tests that {@link Trident} discovers, validates, orders and loads addon jars.
@@ -45,6 +49,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 public class TridentTest {
 
     public static final List<String> CALLS = Collections.synchronizedList(new ArrayList<>());
+
+    private static final List<String> CLIENT_CLASSES = List.of("a.client.Screen", "a.client.Screen$Part", "a.client.Screen$Ping");
+    private static final List<String> CLIENT_ENTRIES = CLIENT_CLASSES.stream().map(AddonSource::entryName).toList();
 
     private static final String MAIN = """
             package %1$s;
@@ -823,6 +830,218 @@ public class TridentTest {
         assertThat(Trident.remove("c")).isNull();
         assertThat(Trident.isLoaded("c")).isFalse();
         assertThat(AddonOwnership.ownerOf("c.Main")).isNull();
+    }
+
+    /**
+     * Checks that a dedicated server rewrites the staged jar without the classes of
+     * {@value AddonSource#CLIENT_CLASSES} before {@link TridentHost#prepare} sees it, so that the shadow jar, the
+     * source, the scan, the class loader and {@link AddonOwnership} have none of them, and that the container still
+     * records their names.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void aDedicatedServerStripsListedClassesFromAJar(TestModLoader loader) throws IOException {
+        var prepared = new ArrayList<String>();
+        loader.onPrepare(jar -> prepared.addAll(entryNames(jar)));
+        jar(loader, "a.jar", """
+                {"id": "a", "version": "1.0.0", "client": "optional"}
+                """, clientAddon(true));
+
+        bootstrap(loader);
+
+        var addon = Objects.requireNonNull(Trident.container("a"));
+        assertThat(prepared).contains("a/Main.class", AddonSource.CLIENT_CLASSES).doesNotContainAnyElementsOf(CLIENT_ENTRIES);
+        assertThat(entryNames(addon.source().paths().getFirst())).contains("a/Main.class").doesNotContainAnyElementsOf(CLIENT_ENTRIES);
+        assertThat(addon.source().classNames()).containsExactly("a.Main");
+        assertThat(addon.source().read(CLIENT_ENTRIES.getFirst())).isNull();
+        assertThat(addon.classNames()).containsExactly("a.Main");
+        assertThat(addon.messageTypes()).isEmpty();
+        assertThat(addon.classes().values()).allSatisfy(names -> assertThat(names).doesNotContainAnyElementsOf(CLIENT_CLASSES));
+        assertThat(addon.clientClassNames()).containsExactlyInAnyOrderElementsOf(CLIENT_CLASSES);
+        assertThat(AddonOwnership.ownerOf(CLIENT_CLASSES.getFirst())).isNull();
+        assertThatThrownBy(() -> Class.forName(CLIENT_CLASSES.getFirst(), false, Trident.classLoader())).isInstanceOf(ClassNotFoundException.class);
+        assertThat(CALLS).containsExactly("a");
+    }
+
+    /**
+     * Checks that a dedicated server leaves the classes of {@value AddonSource#CLIENT_CLASSES} out of the scan and
+     * the source of a dev addon, also of its snapshot and of a directory that the source writes, while the files stay
+     * on disk.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void aDedicatedServerExcludesListedClassesFromADevFolder(TestModLoader loader) throws IOException {
+        var paths = devAddon(loader, clientAddon(true));
+        System.setProperty(Trident.DEV_PROPERTY, paths.get(0) + File.pathSeparator + paths.get(1));
+        try {
+            bootstrap(loader);
+        } finally {
+            System.clearProperty(Trident.DEV_PROPERTY);
+        }
+
+        var addon = Objects.requireNonNull(Trident.container("a"));
+        assertThat(Files.isRegularFile(paths.getFirst().resolve(CLIENT_ENTRIES.getFirst()))).isTrue();
+        assertThat(addon.classNames()).containsExactly("a.Main");
+        assertThat(addon.messageTypes()).isEmpty();
+        assertThat(addon.classes().values()).allSatisfy(names -> assertThat(names).doesNotContainAnyElementsOf(CLIENT_CLASSES));
+        assertThat(addon.clientClassNames()).containsExactlyInAnyOrderElementsOf(CLIENT_CLASSES);
+        assertThat(AddonOwnership.ownerOf(CLIENT_CLASSES.getFirst())).isNull();
+
+        for (var source : List.of(addon.source(), addon.source().snapshot())) {
+            assertThat(source.classNames()).containsExactly("a.Main");
+            assertThat(source.entries()).doesNotContainAnyElementsOf(CLIENT_ENTRIES);
+            assertThat(source.classBytes(CLIENT_CLASSES.getFirst())).isNull();
+            assertThat(source.url(CLIENT_ENTRIES.getFirst())).isNull();
+            assertThat(source.urls(CLIENT_ENTRIES.getFirst())).isEmpty();
+            assertThat(source.origin(CLIENT_ENTRIES.getFirst())).isNull();
+        }
+
+        var copy = loader.configDir().resolve("copy");
+        addon.source().snapshot().syncTo(copy);
+        assertThat(copy.resolve("a/Main.class")).isRegularFile();
+        assertThat(copy.resolve(CLIENT_ENTRIES.getFirst())).doesNotExist();
+
+        var next = Objects.requireNonNull(Trident.scanAddon(paths));
+        assertThat(next.classNames()).containsExactly("a.Main");
+        assertThat(next.source().previous()).isNotNull().satisfies(previous -> assertThat(previous.classNames()).containsExactly("a.Main"));
+    }
+
+    /**
+     * Checks that a client keeps the classes of {@value AddonSource#CLIENT_CLASSES}, owns them, and records their
+     * names.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void aClientKeepsListedClasses(TestModLoader loader) throws IOException {
+        loader.dedicatedServer(false);
+        jar(loader, "a.jar", """
+                {"id": "a", "version": "1.0.0", "client": "optional"}
+                """, clientAddon(true));
+
+        bootstrap(loader);
+
+        var addon = Objects.requireNonNull(Trident.container("a"));
+        var all = new ArrayList<>(CLIENT_CLASSES);
+        all.add("a.Main");
+        assertThat(entryNames(addon.source().paths().getFirst())).containsAll(CLIENT_ENTRIES);
+        assertThat(addon.source().classNames()).containsExactlyInAnyOrderElementsOf(all);
+        assertThat(addon.classNames()).containsExactlyInAnyOrderElementsOf(all);
+        assertThat(addon.clientClassNames()).containsExactlyInAnyOrderElementsOf(CLIENT_CLASSES);
+        assertThat(AddonOwnership.ownerOf(CLIENT_CLASSES.getFirst())).isEqualTo("a");
+    }
+
+    /**
+     * Checks that an addon without {@value AddonSource#CLIENT_CLASSES} has no client classes, also on a dedicated
+     * server: every class stays.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void noListMeansNoClientClasses(TestModLoader loader) throws IOException {
+        jar(loader, "a.jar", """
+                {"id": "a", "version": "1.0.0", "client": "optional"}
+                """, clientAddon(false));
+
+        bootstrap(loader);
+
+        var addon = Objects.requireNonNull(Trident.container("a"));
+        var all = new ArrayList<>(CLIENT_CLASSES);
+        all.add("a.Main");
+        assertThat(addon.source().classNames()).containsExactlyInAnyOrderElementsOf(all);
+        assertThat(addon.classNames()).containsExactlyInAnyOrderElementsOf(all);
+        assertThat(addon.clientClassNames()).isEmpty();
+    }
+
+    /**
+     * Checks that a dedicated server strips the classes of {@value AddonSource#CLIENT_CLASSES} from an addon whose
+     * {@code client} is {@code none}, because a jar of another build can have the list.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void aListInAClientNoneAddonIsStillStrippedOnAServer(TestModLoader loader) throws IOException {
+        jar(loader, "a.jar", """
+                {"id": "a", "version": "1.0.0"}
+                """, clientAddon(true));
+
+        bootstrap(loader);
+
+        var addon = Objects.requireNonNull(Trident.container("a"));
+        assertThat(addon.metadata().client()).isEqualTo(ClientPart.NONE);
+        assertThat(entryNames(addon.source().paths().getFirst())).doesNotContainAnyElementsOf(CLIENT_ENTRIES);
+        assertThat(addon.classNames()).containsExactly("a.Main");
+        assertThat(addon.clientClassNames()).containsExactlyInAnyOrderElementsOf(CLIENT_CLASSES);
+    }
+
+    /**
+     * Compiles the classes of addon {@code a}: its main class, and a client class with a nested class and a nested
+     * message record.
+     *
+     * @param list {@code true} to add a {@value AddonSource#CLIENT_CLASSES} that lists the client classes
+     * @return a map from each entry name to its bytes
+     */
+    private static Map<String, byte[]> clientAddon(boolean list) throws IOException {
+        var entries = new HashMap<>(compile(Map.of(
+                "a.Main", MAIN.formatted("a"),
+                "a.client.Screen", """
+                        package a.client;
+
+                        @de.waterdu.atlantis.util.bootstrap.Bootstrapped
+                        public class Screen {
+                            public static class Part {}
+
+                            public record Ping(int value) implements de.waterdu.atlantis.network.AddonMessage {}
+                        }
+                        """
+        )));
+        assertThat(entries.keySet()).containsAll(CLIENT_ENTRIES);
+
+        if (list) {
+            entries.put(AddonSource.CLIENT_CLASSES, String.join("\n", CLIENT_CLASSES).concat("\n").getBytes(StandardCharsets.UTF_8));
+        }
+
+        return entries;
+    }
+
+    /**
+     * Writes a dev addon {@code a} into a classes and a resources directory: the classes go into the first, the
+     * {@code addon.json} and the other entries into the second.
+     *
+     * @param loader the test loader
+     * @param entries a map from each entry name to its bytes
+     * @return the classes and the resources directory
+     */
+    private static List<Path> devAddon(TestModLoader loader, Map<String, byte[]> entries) throws IOException {
+        var root = loader.configDir().resolve("dev-addon");
+        var classes = Files.createDirectories(root.resolve("classes"));
+        var resources = Files.createDirectories(root.resolve("resources"));
+        for (var entry : entries.entrySet()) {
+            var file = (entry.getKey().endsWith(".class") ? classes : resources).resolve(entry.getKey());
+            Files.createDirectories(file.getParent());
+            Files.write(file, entry.getValue());
+        }
+
+        Files.writeString(resources.resolve(AddonMetadata.FILE_NAME), """
+                {"id": "a", "version": "1.0.0", "client": "optional"}
+                """);
+        return List.of(classes, resources);
+    }
+
+    /**
+     * Lists the entries of a jar.
+     *
+     * @param jar the jar
+     * @return the entry names
+     */
+    private static List<String> entryNames(Path jar) {
+        try (var zip = new ZipFile(jar.toFile())) {
+            return zip.stream().map(ZipEntry::getName).toList();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     /**

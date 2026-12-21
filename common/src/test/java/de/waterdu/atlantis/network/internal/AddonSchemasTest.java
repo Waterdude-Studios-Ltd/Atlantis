@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -211,6 +212,32 @@ class AddonSchemasTest {
 
         assertThatThrownBy(() -> MessageSchema.describe(classes, ByteArray.class)).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("byte[]");
         assertThat(MessageSchema.describe(classes, ByteList.class)).contains("ByteList");
+    }
+
+    /**
+     * Checks that a client, which has the client classes of an addon, and a dedicated server, which does not, compute
+     * the same schema hash: the message records and synced values of client classes are not in the hash.
+     */
+    @Test
+    void clientClassesDoNotChangeTheHash() {
+        var metadata = AddonMetadata.parse("{\"id\": \"synced\", \"version\": \"1.0.0\"}");
+        var server = AddonClasses.container("synced", Set.of(Points.class), IntPoints.class);
+        Trident.add(server);
+        var serverHash = AddonSchemas.current().get("synced");
+
+        var clientClasses = Set.of(ClientPoints.class.getName(), ClientPing.class.getName());
+        var classNames = new HashSet<>(server.classNames());
+        classNames.addAll(clientClasses);
+        var source = AddonClasses.source("synced", Points.class, IntPoints.class, ClientPoints.class, ClientPing.class);
+        var messageTypes = Set.of(Points.class.getName(), ClientPing.class.getName());
+        var client = new AddonContainer(metadata, List.of(), null, source, classNames, Map.of(), messageTypes, clientClasses);
+        Trident.replace(client);
+        AddonSchemas.refresh();
+
+        assertThat(serverHash).isNotNull();
+        assertThat(AddonSchemas.current()).containsExactly(Map.entry("synced", serverHash));
+        assertThat(AddonSchemas.messageIds("synced")).containsExactly("synced:points");
+        assertThat(AddonSchemas.syncedValues("synced")).containsOnlyKeys("points", "motd");
     }
 
     /**
@@ -428,6 +455,32 @@ class AddonSchemasTest {
         static void declare() {
             Synced.perPlayer("unsupported", "thread", Thread.class, Thread.currentThread());
         }
+    }
+
+    /**
+     * Declares a global value in a client class.
+     */
+    static final class ClientPoints {
+
+        /**
+         * Prevents instantiation.
+         */
+        private ClientPoints() {}
+
+        /**
+         * Declares the value.
+         */
+        static void declare() {
+            Synced.global("synced", "camera", Integer.class, 0);
+        }
+    }
+
+    /**
+     * A message record in a client class.
+     *
+     * @param value a value
+     */
+    record ClientPing(int value) implements AddonMessage {
     }
 
     /**

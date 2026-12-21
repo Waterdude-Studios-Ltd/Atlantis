@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 
 /**
  * A {@link ModLoaderDelegate} for JUnit tests. It has no server unless a test provides one. Tests control the loaded
@@ -37,6 +38,8 @@ public final class TestModLoader implements ModLoaderDelegate {
     private @Nullable MinecraftServer server;
     private final Set<String> loadedMods = new HashSet<>(Set.of("atlantis"));
     private final Map<Class<? extends Annotation>, List<String>> annotatedClasses = new HashMap<>();
+    private boolean dedicatedServer = true;
+    private Consumer<Path> prepareListener = jar -> {};
 
     /**
      * Creates a test loader. Only {@code atlantis} is loaded at first.
@@ -136,13 +139,48 @@ public final class TestModLoader implements ModLoaderDelegate {
     }
 
     /**
-     * Checks if this is a dedicated server. The test loader always reports a dedicated server.
+     * Sets the side that {@link #isDedicatedServer()} reports.
      *
-     * @return {@code true}
+     * @param dedicatedServer {@code true} for a dedicated server, {@code false} for a client
+     * @return this loader
+     */
+    public TestModLoader dedicatedServer(boolean dedicatedServer) {
+        this.dedicatedServer = dedicatedServer;
+        return this;
+    }
+
+    /**
+     * Sets the action that {@link #prepare(Path)} runs with each jar that Trident prepares.
+     *
+     * @param listener the action, which gets the staged jar
+     * @return this loader
+     */
+    public TestModLoader onPrepare(Consumer<Path> listener) {
+        this.prepareListener = listener;
+        return this;
+    }
+
+    /**
+     * Runs the action of {@link #onPrepare(Consumer)} with the jar, and returns the jar unchanged.
+     *
+     * @param jar the staged jar of the addon
+     * @return the jar
+     */
+    @Override
+    public Path prepare(Path jar) {
+        this.prepareListener.accept(jar);
+        return jar;
+    }
+
+    /**
+     * Checks if this is a dedicated server. The test loader reports a dedicated server unless a test called
+     * {@link #dedicatedServer(boolean)} with {@code false}.
+     *
+     * @return {@code true} on a dedicated server
      */
     @Override
     public boolean isDedicatedServer() {
-        return true;
+        return this.dedicatedServer;
     }
 
     /**

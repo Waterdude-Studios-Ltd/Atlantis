@@ -24,6 +24,9 @@ val addonEarlyFixture: Configuration = configurations.create("addonEarlyFixture"
 val addonRefusedFixture: Configuration = configurations.create("addonRefusedFixture") {
     isCanBeResolved = true
 }
+val addonClientFixture: Configuration = configurations.create("addonClientFixture") {
+    isCanBeResolved = true
+}
 val addonJoinCheckFixture: Configuration = configurations.create("addonJoinCheckFixture") {
     isCanBeResolved = true
 }
@@ -55,6 +58,7 @@ dependencies {
     commonGametestResources(project(path = commonPath, configuration = "commonGametestResources"))
     addonEarlyFixture(project(path = commonPath, configuration = "addonEarlyFixture"))
     addonRefusedFixture(project(path = commonPath, configuration = "addonRefusedFixture"))
+    addonClientFixture(project(path = commonPath, configuration = "addonClientFixture"))
     addonJoinCheckFixture(project(path = commonPath, configuration = "addonJoinCheckFixture"))
 
     "compileOnly"("org.jspecify:jspecify:1.0.0")

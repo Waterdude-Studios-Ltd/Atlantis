@@ -9,6 +9,7 @@ import org.jspecify.annotations.Nullable;
 import java.lang.annotation.Annotation;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -26,6 +27,9 @@ import java.util.Set;
  * @param classes the binary names of the classes that have each annotation that the scan looked for
  * @param messageTypes the binary names of the records of the addon that the scan found to implement
  *     {@link AddonMessage}, directly or through an interface of the addon or {@link AddonRequest}
+ * @param clientClassNames the binary names of the client classes of the addon, from its
+ *     {@value AddonSource#CLIENT_CLASSES}. Each side has the list. A client also has the classes, so they are in
+ *     {@code classNames} there; a dedicated server leaves them out of every other value.
  */
 public record AddonContainer(
         AddonMetadata metadata,
@@ -34,7 +38,8 @@ public record AddonContainer(
         AddonSource source,
         Set<String> classNames,
         Map<Class<? extends Annotation>, List<String>> classes,
-        Set<String> messageTypes
+        Set<String> messageTypes,
+        Set<String> clientClassNames
 ) {
 
     /**
@@ -47,6 +52,7 @@ public record AddonContainer(
      * @param classNames the binary names of all classes that the scan found
      * @param classes the binary names of the classes that have each annotation
      * @param messageTypes the binary names of the message records of the addon
+     * @param clientClassNames the binary names of the client classes of the addon
      */
     public AddonContainer {
         paths = List.copyOf(paths);
@@ -55,6 +61,22 @@ public record AddonContainer(
         classes.forEach((annotation, names) -> copy.put(annotation, List.copyOf(names)));
         classes = Map.copyOf(copy);
         messageTypes = Set.copyOf(messageTypes);
+        clientClassNames = Set.copyOf(clientClassNames);
+    }
+
+    /**
+     * Creates the container of an addon that has no client classes.
+     *
+     * @param metadata the metadata from the {@code addon.json} of the addon
+     * @param paths the jar or directories of the addon
+     * @param mainClass the name of the {@link Addon} class, or {@code null} if the addon has none
+     * @param source the bytes of this generation of the addon
+     * @param classNames the binary names of all classes that the scan found
+     * @param classes the binary names of the classes that have each annotation
+     * @param messageTypes the binary names of the message records of the addon
+     */
+    public AddonContainer(AddonMetadata metadata, List<Path> paths, @Nullable String mainClass, AddonSource source, Set<String> classNames, Map<Class<? extends Annotation>, List<String>> classes, Set<String> messageTypes) {
+        this(metadata, paths, mainClass, source, classNames, classes, messageTypes, Set.of());
     }
 
     /**
@@ -89,7 +111,23 @@ public record AddonContainer(
      * @return the container with the bytes
      */
     public AddonContainer withSource(AddonSource source) {
-        return new AddonContainer(this.metadata, this.paths, this.mainClass, source, this.classNames, this.classes, this.messageTypes);
+        return new AddonContainer(this.metadata, this.paths, this.mainClass, source, this.classNames, this.classes, this.messageTypes, this.clientClassNames);
+    }
+
+    /**
+     * Gives the classes of the addon that a client and a dedicated server both have. The schema of the messages and
+     * synced values of the addon uses only these, so that both sides compute the same schema hash.
+     *
+     * @return the binary names of {@link #classNames()} that are not in {@link #clientClassNames()}
+     */
+    public Set<String> sharedClassNames() {
+        if (this.clientClassNames.isEmpty()) {
+            return this.classNames;
+        }
+
+        var shared = new HashSet<>(this.classNames);
+        shared.removeAll(this.clientClassNames);
+        return Set.copyOf(shared);
     }
 
     /**

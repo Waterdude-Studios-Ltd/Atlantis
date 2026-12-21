@@ -146,19 +146,23 @@ sourceSets.main {
 
 val addonEarlyFixture = configurations.named("addonEarlyFixture")
 val addonRefusedFixture = configurations.named("addonRefusedFixture")
+val addonClientFixture = configurations.named("addonClientFixture")
 
 tasks.withType<JavaExec>().matching { it.name == "runGameTestServer" }.configureEach {
     val runDir = layout.buildDirectory.dir("run/gameTest")
     val earlyFixture = addonEarlyFixture.get()
     val refusedFixture = addonRefusedFixture.get()
-    dependsOn(earlyFixture, refusedFixture)
+    val clientFixture = addonClientFixture.get()
+    dependsOn(earlyFixture, refusedFixture, clientFixture)
     jvmArgumentProviders.add(CommandLineArgumentProvider {
         listOf("-Datlantis.trident.dev=" + earlyFixture.files.joinToString(File.pathSeparator), "-Datlantis.trident.watch=false")
     })
     doFirst {
         runDir.get().asFile.let { dir ->
             listOf("config", "world", "ops.json").forEach { dir.resolve(it).deleteRecursively() }
-            refusedFixture.singleFile.let { jar -> jar.copyTo(dir.resolve("config/atlantis/trident/${jar.name}")) }
+            listOf(refusedFixture, clientFixture).forEach { fixture ->
+                fixture.singleFile.let { jar -> jar.copyTo(dir.resolve("config/atlantis/trident/${jar.name}")) }
+            }
         }
     }
 }

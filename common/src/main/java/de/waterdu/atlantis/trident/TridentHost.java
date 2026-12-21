@@ -42,6 +42,15 @@ public interface TridentHost {
     List<ModInfo> mods();
 
     /**
+     * Checks if the game runs as a dedicated server. Trident asks this at discovery, before any Minecraft class
+     * loads, so an implementation must load no Minecraft class. On a dedicated server, Trident leaves out the client
+     * classes of each addon.
+     *
+     * @return {@code true} on a dedicated server, {@code false} on a client, also when it runs a single player world
+     */
+    boolean isDedicatedServer();
+
+    /**
      * Gets the version of any loaded mod, also of mods that {@link #mods()} leaves out, such as built-in mods, nested
      * mods and the modules of an API. By default, this reads {@link #mods()}.
      *

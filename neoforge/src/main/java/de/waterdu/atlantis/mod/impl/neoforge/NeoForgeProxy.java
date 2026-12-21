@@ -39,7 +39,6 @@ import net.neoforged.fml.ModList;
 import net.neoforged.fml.VersionChecker;
 import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.neoforged.fml.loading.FMLConfig;
-import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.common.util.BlockSnapshot;
 import net.neoforged.neoforge.common.util.FakePlayer;
@@ -263,16 +262,6 @@ public class NeoForgeProxy extends NeoForgeTridentHost implements ModLoaderDeleg
     @Override
     public @Nullable MinecraftServer server() {
         return ServerLifecycleHooks.getCurrentServer();
-    }
-
-    /**
-     * Checks if the distribution is a dedicated server.
-     *
-     * @return {@code true} on a dedicated server, {@code false} on a client
-     */
-    @Override
-    public boolean isDedicatedServer() {
-        return FMLEnvironment.dist.isDedicatedServer();
     }
 
     /**

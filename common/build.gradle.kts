@@ -298,12 +298,23 @@ val addonFixtureJars = listOf("v1", "v2", "schema", "lang").map { variant ->
 val compileAddonFixtureEarly = compileAddonFixture("early")
 val compileAddonFixtureRefused = compileAddonFixture("refused")
 val compileAddonFixtureJoincheck = compileAddonFixture("joincheck")
+val compileAddonFixtureClient = compileAddonFixture("client")
 
 val addonFixtureJarRefused = tasks.register<Jar>("addonFixtureJarRefused") {
     description = "Packs the Trident GameTest fixture addon that Trident refuses"
     from(compileAddonFixtureRefused.flatMap { it.destinationDirectory })
     from(addonFixtureSources.resolve("refused/resources"))
     archiveFileName = "trident-fixture-refused.jar"
+    destinationDirectory = layout.buildDirectory.dir("addonFixtures/jars")
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+}
+
+val addonFixtureJarClient = tasks.register<Jar>("addonFixtureJarClient") {
+    description = "Packs the Trident GameTest fixture addon with a client part"
+    from(compileAddonFixtureClient.flatMap { it.destinationDirectory })
+    from(addonFixtureSources.resolve("client/resources"))
+    archiveFileName = "trident-fixture-client.jar"
     destinationDirectory = layout.buildDirectory.dir("addonFixtures/jars")
     isPreserveFileTimestamps = false
     isReproducibleFileOrder = true
@@ -317,6 +328,12 @@ val addonEarlyFixture: Configuration = configurations.create("addonEarlyFixture"
 
 val addonRefusedFixture: Configuration = configurations.create("addonRefusedFixture") {
     description = "The jar of the refused fixture addon, which the GameTest runs put in config/atlantis/trident"
+    isCanBeResolved = false
+    isCanBeConsumed = true
+}
+
+val addonClientFixture: Configuration = configurations.create("addonClientFixture") {
+    description = "The jar of the fixture addon with a client part, which the GameTest runs put in config/atlantis/trident"
     isCanBeResolved = false
     isCanBeConsumed = true
 }
@@ -366,6 +383,7 @@ artifacts {
         add(addonEarlyFixture.name, compileAddonFixtureEarly.flatMap { it.destinationDirectory }) { builtBy(compileAddonFixtureEarly) }
         add(addonEarlyFixture.name, addonFixtureSources.resolve("early/resources"))
         add(addonRefusedFixture.name, addonFixtureJarRefused)
+        add(addonClientFixture.name, addonFixtureJarClient)
         add(addonJoinCheckFixture.name, compileAddonFixtureJoincheck.flatMap { it.destinationDirectory }) { builtBy(compileAddonFixtureJoincheck) }
         add(addonJoinCheckFixture.name, addonFixtureSources.resolve("joincheck/resources"))
     }
