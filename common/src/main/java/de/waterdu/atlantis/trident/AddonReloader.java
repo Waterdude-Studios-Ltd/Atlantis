@@ -150,7 +150,7 @@ public final class AddonReloader {
         phase = Phase.STOPPED;
 
         for (var step : List.copyOf(SERVER_STEPS)) {
-            step.completeExceptionally(new Refused("The server stopped before the change was applied"));
+            step.completeExceptionally(new Refused("The server stopped before the change was applied!"));
         }
 
         SERVER_STEPS.clear();
@@ -186,9 +186,9 @@ public final class AddonReloader {
             AddonReloader.requireNoClientPart("hotswap", id, List.of(id));
             var next = AddonReloader.scanNext(current);
             AddonReloader.requireNoClientApi("hotswap", next);
-            var problems = Trident.validateReplacement(next.metadata());
+            var problems = Trident.replacementProblems(next.metadata());
             if (!problems.isEmpty()) {
-                throw new Refused("Cannot hotswap addon " + id + ": " + String.join("; ", problems));
+                throw new Refused("Cannot hotswap addon {}: {}!", id, TridentMessage.join("; ", problems));
             }
 
             AddonReloader.requireSameTexts("hotswap", current, next);
@@ -206,8 +206,8 @@ public final class AddonReloader {
 
                 AddonReloader.replace(current, next);
                 return change.isEmpty()
-                        ? log.success("No class of addon " + id + " changed")
-                        : log.success("Hotswapped addon " + id + ": " + change.summary());
+                        ? log.success("No class of addon {} changed.", id)
+                        : log.success("Hotswapped addon {}: {}.", id, change.summary());
             };
         });
     }
@@ -230,8 +230,8 @@ public final class AddonReloader {
                 var failed = AddonReloader.initAll(ids, states, log);
                 CommandRegistry.resendCommands();
                 return failed.isEmpty()
-                        ? log.success("Reinitialized " + String.join(", ", ids))
-                        : log.failure("Failed to reinitialize " + String.join(", ", failed));
+                        ? log.success("Reinitialized {}.", TridentMessage.join(", ", ids))
+                        : log.failure("Failed to reinitialize {}!", TridentMessage.join(", ", failed));
             };
         });
     }
@@ -253,9 +253,9 @@ public final class AddonReloader {
             var ids = AddonReloader.affected(id, force);
             var next = AddonReloader.scanNext(current);
             AddonReloader.requireNoClientApi("reload", next);
-            var problems = Trident.validateReplacement(next.metadata());
+            var problems = Trident.replacementProblems(next.metadata());
             if (!problems.isEmpty()) {
-                throw new Refused("Cannot reload addon " + id + ": " + String.join("; ", problems));
+                throw new Refused("Cannot reload addon {}: {}!", id, TridentMessage.join("; ", problems));
             }
 
             AddonReloader.requireSameTexts("reload", current, next);
@@ -269,7 +269,7 @@ public final class AddonReloader {
                     AddonReloader.applyCode(current, next, change, log, transaction);
                 } catch (RuntimeException e) {
                     transaction.rollback(log);
-                    log.add("Reload failed, set up again on the old code: " + e.getMessage());
+                    log.add("Reload failed, set up again on the old code: {}!", AddonReloader.reason(e));
                     AddonReloader.initAll(ids, states, log);
                     CommandRegistry.resendCommands();
                     throw e;
@@ -278,8 +278,8 @@ public final class AddonReloader {
                 AddonReloader.replace(current, next);
                 var failed = AddonReloader.initAll(ids, states, log);
                 CommandRegistry.resendCommands();
-                var summary = "Reloaded addon " + id + " " + current.metadata().version() + " -> " + next.metadata().version() + ": " + change.summary();
-                return failed.isEmpty() ? log.success(summary) : log.failure(summary + ", but " + String.join(", ", failed) + " failed to set up");
+                var summary = TridentMessage.of("Reloaded addon {} {} -> {}: {}", id, current.metadata().version(), next.metadata().version(), change.summary());
+                return failed.isEmpty() ? log.success("{}.", summary) : log.failure("{}, but {} failed to set up!", summary, TridentMessage.join(", ", failed));
             };
         });
     }
@@ -295,7 +295,7 @@ public final class AddonReloader {
             AddonReloader.requireHotswapEnabled();
             var scanned = Trident.scanAddon(List.of(jar));
             if (scanned == null) {
-                throw new Refused(jar.getFileName() + " is not a valid addon, see the log");
+                throw new Refused("{} is not a valid addon. See the log!", jar.getFileName());
             }
 
             return AddonReloader.prepareLoad(scanned);
@@ -303,7 +303,8 @@ public final class AddonReloader {
     }
 
     /**
-     * Loads a dev addon again after an unload, from its dev directories, with the same checks as a load of a jar.
+     * Loads the dev addon from the paths of {@value Trident#DEV_PROPERTY}, after an unload or if the discovery skipped
+     * it, for example because of a mistake that its author fixed since then. It has the same checks as a load of a jar.
      *
      * @param id the ID of the dev addon
      * @return the result
@@ -312,17 +313,20 @@ public final class AddonReloader {
         return AddonReloader.enqueue(id, () -> {
             AddonReloader.requireHotswapEnabled();
             var unloaded = UNLOADED.get(id);
-            if (unloaded == null || !unloaded.container().source().isLive()) {
-                throw new Refused("Addon " + id + " is not an unloaded dev addon");
+            var paths = unloaded != null && AddonReloader.isDevAddon(unloaded.container()) ? unloaded.container().paths()
+                    : id.equals(AddonReloader.skippedDevAddon()) ? Trident.devAddon()
+                    : null;
+            if (paths == null) {
+                throw new Refused("Addon {} is not an unloaded dev addon!", id);
             }
 
-            var scanned = Trident.scanAddon(unloaded.container().paths());
+            var scanned = Trident.scanAddon(paths);
             if (scanned == null) {
-                throw new Refused("Dev addon " + id + " is not a valid addon, see the log");
+                throw new Refused("Dev addon {} is not a valid addon. See the log!", id);
             }
 
             if (!scanned.id().equals(id)) {
-                throw new Refused("The dev directories of addon " + id + " now declare the ID " + scanned.id());
+                throw new Refused("The dev directories of addon {} now declare the ID {}!", id, scanned.id());
             }
 
             return AddonReloader.prepareLoad(scanned);
@@ -330,22 +334,53 @@ public final class AddonReloader {
     }
 
     /**
-     * @return the IDs of the dev addons that were unloaded and can load again with {@link #loadDev(String)}, sorted
+     * @return the IDs of the dev addons that were unloaded or that the discovery skipped, and that can load with
+     *     {@link #loadDev(String)}, sorted
      */
     public static List<String> unloadedDevAddons() {
         var ids = new ArrayList<String>();
         UNLOADED.forEach((id, unloaded) -> {
-            if (unloaded.container().source().isLive()) {
+            if (AddonReloader.isDevAddon(unloaded.container())) {
                 ids.add(id);
             }
         });
+
+        var skipped = AddonReloader.skippedDevAddon();
+        if (skipped != null) {
+            ids.add(skipped);
+        }
+
         ids.sort(String::compareTo);
         return ids;
     }
 
     /**
+     * Finds the dev addon that the discovery skipped. There is one dev addon at most, so there is none here if it is
+     * loaded or was unloaded, also under another ID.
+     *
+     * @return the ID that the paths of the dev addon declare now, or {@code null} if there is no skipped dev addon
+     */
+    private static @Nullable String skippedDevAddon() {
+        if (Trident.addons().stream().anyMatch(AddonReloader::isDevAddon) || UNLOADED.values().stream().anyMatch(unloaded -> AddonReloader.isDevAddon(unloaded.container()))) {
+            return null;
+        }
+        return Trident.devAddonId();
+    }
+
+    /**
+     * Checks if an addon loads from the paths of {@value Trident#DEV_PROPERTY}. Only a dev addon loads from
+     * directories; in a production run, the dev addon is one jar.
+     *
+     * @param container the addon
+     * @return {@code true} if the addon is the dev addon
+     */
+    private static boolean isDevAddon(AddonContainer container) {
+        return container.source().isLive() || container.paths().equals(Trident.devAddon());
+    }
+
+    /**
      * Checks a scanned addon for a load and gives the step that adds and sets it up. If the addon was unloaded, the
-     * load is its next generation. On a client, an addon with an {@link Addon.Client} method that would run cannot
+     * load is its next generation, and its {@code client} value must stay, as in a reload. On a client, an addon with an {@link Addon.Client} method that would run cannot
      * load, because Atlantis runs client parts only when the game starts.
      *
      * @param scanned the scanned addon
@@ -356,15 +391,20 @@ public final class AddonReloader {
         AddonReloader.requireNoClientApi("load", scanned);
 
         if (!Trident.requireHost().isDedicatedServer() && scanned.metadata().client() != ClientPart.NONE && scanned.clientEntryClass() != null) {
-            throw new Refused("Cannot load addon " + scanned.id() + ": it has a client part, which runs only when the game starts, so a load needs a restart of the game");
-        }
-
-        var problems = Trident.validateAddition(scanned.metadata());
-        if (!problems.isEmpty()) {
-            throw new Refused("Cannot load addon " + scanned.id() + ": " + String.join("; ", problems));
+            throw new Refused("Cannot load addon {}: it has a client part, which runs only when the game starts, so a load needs a restart of the game!", scanned.id());
         }
 
         var unloaded = UNLOADED.get(scanned.id());
+        var problems = new ArrayList<>(Trident.additionProblems(scanned.metadata()));
+        var clientChange = unloaded == null ? null : Trident.clientChange(unloaded.container().metadata(), scanned.metadata());
+        if (clientChange != null) {
+            problems.add(clientChange);
+        }
+
+        if (!problems.isEmpty()) {
+            throw new Refused("Cannot load addon {}: {}!", scanned.id(), TridentMessage.join("; ", problems));
+        }
+
         var container = unloaded == null ? scanned : AddonReloader.rebase(scanned, unloaded.container());
         if (unloaded != null) {
             AddonReloader.requireSameTexts("load", unloaded.container(), container);
@@ -402,10 +442,10 @@ public final class AddonReloader {
             UNLOADED.remove(container.id());
             var failed = !AddonReloader.init(container, null, log);
             CommandRegistry.resendCommands();
-            LAST_RESULTS.put(container.id(), failed ? Result.failure("Failed to set up") : Result.success("Loaded"));
+            LAST_RESULTS.put(container.id(), failed ? Result.failure("Failed to set up!") : Result.success("Loaded."));
             return failed
-                    ? log.failure("Loaded addon " + container.id() + ", but it failed to set up")
-                    : log.success("Loaded addon " + container.id() + " " + container.metadata().version());
+                    ? log.failure("Loaded addon {}, but it failed to set up!", container.id())
+                    : log.success("Loaded addon {} {}.", container.id(), container.metadata().version());
         };
     }
 
@@ -423,7 +463,7 @@ public final class AddonReloader {
             AddonReloader.requireNoRestart(id);
             var dependents = Trident.dependentsOf(id);
             if (!dependents.isEmpty()) {
-                throw new Refused("Cannot unload addon " + id + ", these addons depend on it: " + String.join(", ", dependents));
+                throw new Refused("Cannot unload addon {}, these addons depend on it: {}!", id, TridentMessage.join(", ", dependents));
             }
 
             return () -> {
@@ -438,14 +478,14 @@ public final class AddonReloader {
                         host.removeClassSource(id);
                     }
                 } else {
-                    log.add("The classes of addon " + id + " stay loadable for its mixins that stay applied");
+                    log.add("The classes of addon {} stay loadable for its mixins that stay applied.", id);
                 }
 
                 UNLOADED.put(id, new Unloaded(current, configs));
                 UpdateChecker.forget(id);
                 STATES.put(id, State.UNLOADED);
                 CommandRegistry.resendCommands();
-                return log.success("Unloaded addon " + id);
+                return log.success("Unloaded addon {}.", id);
             };
         });
     }
@@ -534,11 +574,23 @@ public final class AddonReloader {
     private static Result toResult(Throwable error) {
         var cause = error instanceof CompletionException && error.getCause() != null ? error.getCause() : error;
         if (cause instanceof Refused refused) {
-            return Result.failure(refused.getMessage());
+            return new Result(false, List.of(refused.reason()));
         }
 
         TridentLogger.error("A runtime addon change failed", cause);
-        return Result.failure("Failed: " + cause);
+        return new Result(false, List.of(TridentMessage.of("Failed: {}!", cause)));
+    }
+
+    /**
+     * Gives the message of an exception for another message, without its end mark, and with the data of a refusal still
+     * marked.
+     *
+     * @param error the exception
+     * @return the message
+     */
+    private static TridentMessage reason(RuntimeException error) {
+        var message = error instanceof Refused refused ? refused.reason() : TridentMessage.of("{}", String.valueOf(error.getMessage()));
+        return message.withoutEndMark();
     }
 
     /**
@@ -549,7 +601,7 @@ public final class AddonReloader {
     private static AddonContainer requireLoaded(String id) {
         var container = Trident.container(id);
         if (container == null) {
-            throw new Refused("Addon " + id + " is not loaded");
+            throw new Refused("Addon {} is not loaded!", id);
         }
         return container;
     }
@@ -559,7 +611,7 @@ public final class AddonReloader {
      */
     private static void requireHotswapEnabled() {
         if (!Settings.get().isTridentHotswapEnabled()) {
-            throw new Refused("Hotswap is off. Turn on tridentHotswapEnabled in atlantis.aon or start with -Datlantis.trident.hotswap.enabled=true");
+            throw new Refused("Hotswap is off. Turn on {} in {} or start with {}!", "tridentHotswapEnabled", "atlantis.aon", "-Datlantis.trident.hotswap.enabled=true");
         }
     }
 
@@ -570,7 +622,7 @@ public final class AddonReloader {
     private static void requireNoRestart(String id) {
         var reason = AddonRegistries.restartRequiredReason(id);
         if (reason != null) {
-            throw new Refused("Addon " + id + " needs a restart to change: " + reason);
+            throw new Refused("Addon {} needs a restart to change: {}!", id, TridentMessage.text(reason));
         }
     }
 
@@ -587,7 +639,7 @@ public final class AddonReloader {
         var withClientPart = ids.stream().filter(other -> AddonRegistries.isRestartRequired(other, AddonRegistries.CLIENT_PART)).toList();
         if (!withClientPart.isEmpty()) {
             var subject = withClientPart.size() == 1 ? "the client part of " : "the client parts of ";
-            throw new Refused("Cannot " + action + " addon " + id + ": " + subject + String.join(", ", withClientPart) + " ran on this client, so a change needs a restart of the game");
+            throw new Refused("Cannot " + action + " addon {}: " + subject + "{} ran on this client, so a change needs a restart of the game!", id, TridentMessage.join(", ", withClientPart));
         }
     }
 
@@ -615,7 +667,7 @@ public final class AddonReloader {
         if (!force) {
             var refused = ids.stream().filter(other -> !AddonReloader.requireLoaded(other).metadata().reloadable()).toList();
             if (!refused.isEmpty()) {
-                throw new Refused("These addons are not reloadable (set \"reloadable\": true in addon.json, or use --force): " + String.join(", ", refused));
+                throw new Refused("These addons are not reloadable (set {} in {}, or use {}): {}!", "\"reloadable\": true", AddonMetadata.FILE_NAME, "--force", TridentMessage.join(", ", refused));
             }
         }
 
@@ -641,11 +693,11 @@ public final class AddonReloader {
 
         var next = Trident.scanAddon(paths);
         if (next == null) {
-            throw new Refused("Addon " + current.id() + " could not be read, see the log");
+            throw new Refused("Addon {} could not be read. See the log!", current.id());
         }
 
         if (!next.id().equals(current.id())) {
-            throw new Refused("The jar of addon " + current.id() + " now declares the ID " + next.id());
+            throw new Refused("The jar of addon {} now declares the ID {}!", current.id(), next.id());
         }
 
         return next;
@@ -662,7 +714,7 @@ public final class AddonReloader {
     private static void requireNoClientApi(String action, AddonContainer scanned) {
         var problem = AddonClientApi.problem(scanned, Trident.requireHost().isDedicatedServer(), true);
         if (problem != null) {
-            throw new Refused("Cannot " + action + " addon " + scanned.id() + ": " + problem + "!");
+            throw new Refused("Cannot " + action + " addon {}: {}!", scanned.id(), problem);
         }
     }
 
@@ -682,12 +734,12 @@ public final class AddonReloader {
         try {
             nextFile = nextBytes == null ? null : LangFile.parse(new String(nextBytes, StandardCharsets.UTF_8));
         } catch (LangFile.ParseException e) {
-            throw new Refused("Cannot " + action + " addon " + next.id() + ": " + LangFile.PATH + " cannot be read: " + e.getMessage());
+            throw new Refused("Cannot " + action + " addon {}: {} cannot be read: {}!", next.id(), LangFile.PATH, e.getMessage());
         }
 
         var changed = LangFile.addedOrRemoved(AddonReloader.langFile(current), nextFile);
         if (!changed.isEmpty()) {
-            throw new Refused("Cannot " + action + " addon " + next.id() + ": " + LangFile.PATH + " adds or removes texts (" + String.join(", ", changed) + "). Restart the server to apply it.");
+            throw new Refused("Cannot " + action + " addon {}: {} adds or removes texts ({}). Restart the server to apply it!", next.id(), LangFile.PATH, TridentMessage.join(", ", changed));
         }
     }
 
@@ -703,7 +755,7 @@ public final class AddonReloader {
      */
     private static void requireSameSchema(String action, AddonContainer current, AddonContainer next) {
         if (!Objects.equals(AddonSchemas.hashOf(current), AddonSchemas.hashOf(next))) {
-            throw new Refused("Cannot " + action + " addon " + next.id() + ": the messages or synced values of " + next.id() + " changed; restart the server");
+            throw new Refused("Cannot " + action + " addon {}: the messages or synced values of {} changed; restart the server!", next.id(), next.id());
         }
     }
 
@@ -754,26 +806,26 @@ public final class AddonReloader {
         var diff = AddonDiff.compute(oldBytes, next.source().snapshot().classBytes());
         var clientClasses = AddonReloader.changedClientClasses(current, next, diff);
         if (!clientClasses.isEmpty()) {
-            throw new Refused("Cannot change addon " + current.id() + ": it changes the client classes " + String.join(", ", clientClasses) + ", which need a restart of the game");
+            throw new Refused("Cannot change addon {}: it changes the client classes {}, which need a restart of the game!", current.id(), TridentMessage.join(", ", clientClasses));
         }
 
         var loaded = AddonReloader.loadedClassNames();
         Predicate<String> isLoaded = loaded == null ? name -> true : loaded::contains;
         var plan = AddonDiff.plan(diff, TridentInstrumentation.capabilities(), isLoaded);
 
-        var refusals = new ArrayList<String>();
-        plan.refused().forEach(refusal -> refusals.add(refusal.name() + ": " + refusal.reason()));
+        var refusals = new ArrayList<TridentMessage>();
+        plan.refused().forEach(refusal -> refusals.add(TridentMessage.of("{}: {}", refusal.name(), TridentMessage.text(refusal.reason()))));
 
         var configs = AddonReloader.changedConfigs(current, next, diff, registered);
         var replaced = configs.replaced();
         if ((!replaced.isEmpty() || !configs.removed().isEmpty()) && !TridentInstrumentation.capabilities().canChangeSchema()) {
             var names = new LinkedHashSet<>(replaced);
             names.addAll(configs.removed());
-            refusals.add("mixin config " + String.join(", ", names) + ": structure changes need the JetBrains Runtime with -XX:+AllowEnhancedClassRedefinition");
+            refusals.add(TridentMessage.of("mixin config {}: structure changes need the JetBrains Runtime with -XX:+AllowEnhancedClassRedefinition", TridentMessage.join(", ", names)));
         }
 
         if (!refusals.isEmpty()) {
-            throw new Refused("Cannot change addon " + current.id() + ", nothing was changed. Restart the server, or fix these: " + String.join("; ", refusals));
+            throw new Refused("Cannot change addon {}, nothing was changed. Restart the server, or fix these: {}!", current.id(), TridentMessage.join("; ", refusals));
         }
 
         return new CodeChange(diff, plan, configs, Map.copyOf(oldBytes));
@@ -966,7 +1018,7 @@ public final class AddonReloader {
                 }
             });
 
-            log.add("Redefined " + definitions.size() + " class(es)");
+            log.add("Redefined {}.", TridentMessage.count(definitions.size(), "class", "classes"));
         }
 
         var configs = change.configs();
@@ -974,7 +1026,7 @@ public final class AddonReloader {
             var mixins = AddonMixinReloader.reloadBodies(configs.bodies(), retransform);
             mixins.apply();
             transaction.onUndo(() -> mixins.revert(retransform));
-            log.add("Reloaded " + configs.bodies().size() + " mixin(s), retransformed " + mixins.targets().size() + " target(s)");
+            log.add("Reloaded {}, retransformed {}.", TridentMessage.count(configs.bodies().size(), "mixin", "mixins"), AddonReloader.targets(mixins.targets()));
         }
 
         for (var config : configs.replaced()) {
@@ -985,7 +1037,7 @@ public final class AddonReloader {
             replaced.apply();
             transaction.onUndo(() -> replaced.revert(retransform));
             names.put(config, name);
-            log.add("Replaced mixin config " + live + " with " + name + ", retransformed " + replaced.targets().size() + " target(s)");
+            log.add("Replaced mixin config {} with {}, retransformed {}.", live, name, AddonReloader.targets(replaced.targets()));
         }
 
         for (var config : configs.added()) {
@@ -995,7 +1047,7 @@ public final class AddonReloader {
             added.apply();
             transaction.onUndo(() -> added.revert(retransform));
             names.put(config, name);
-            log.add("Added mixin config " + name + ", retransformed " + added.targets().size() + " target(s)");
+            log.add("Added mixin config {}, retransformed {}.", name, AddonReloader.targets(added.targets()));
         }
 
         for (var config : configs.removed()) {
@@ -1004,13 +1056,13 @@ public final class AddonReloader {
             removed.apply();
             transaction.onUndo(() -> removed.revert(retransform));
             names.remove(config);
-            log.add("Removed mixin config " + live);
+            log.add("Removed mixin config {}.", live);
         }
 
         AddonReloader.updateStale(current, next, plan, change);
 
         if (!plan.stale().isEmpty()) {
-            log.add(plan.stale().size() + " removed class(es) stay loaded but unused");
+            log.add("{} loaded but unused.", TridentMessage.count(plan.stale().size(), "removed class stays", "removed classes stay"));
         }
     }
 
@@ -1028,11 +1080,21 @@ public final class AddonReloader {
         Predicate<String> isLoaded = loaded == null ? name -> true : loaded::contains;
         var plan = AddonDiff.plan(change.diff(), TridentInstrumentation.capabilities(), isLoaded);
         if (!plan.allowed()) {
-            var refusals = new ArrayList<String>();
-            plan.refused().forEach(refusal -> refusals.add(refusal.name() + ": " + refusal.reason()));
-            throw new Refused("Cannot change addon " + id + ", a class loaded while the change was prepared: " + String.join("; ", refusals));
+            var refusals = new ArrayList<TridentMessage>();
+            plan.refused().forEach(refusal -> refusals.add(TridentMessage.of("{}: {}", refusal.name(), TridentMessage.text(refusal.reason()))));
+            throw new Refused("Cannot change addon {}, a class loaded while the change was prepared: {}!", id, TridentMessage.join("; ", refusals));
         }
         return plan;
+    }
+
+    /**
+     * Describes the targets of a mixin change for the log of the change.
+     *
+     * @param targets the targets, with their new bytes
+     * @return the number of targets with its noun
+     */
+    private static TridentMessage targets(Map<Class<?>, byte[]> targets) {
+        return TridentMessage.count(targets.size(), "target", "targets");
     }
 
     /**
@@ -1146,7 +1208,7 @@ public final class AddonReloader {
             added.apply();
             transaction.onUndo(() -> added.revert(retransform));
             names.put(config, name);
-            log.add("Added mixin config " + name + ", retransformed " + added.targets().size() + " target(s)");
+            log.add("Added mixin config {}, retransformed {}.", name, AddonReloader.targets(added.targets()));
         }
     }
 
@@ -1168,10 +1230,10 @@ public final class AddonReloader {
                 var removed = AddonMixinReloader.removeConfig(live, host::retransformTarget);
                 removed.apply();
                 names.remove(config);
-                log.add("Removed mixin config " + live);
+                log.add("Removed mixin config {}.", live);
             } catch (RuntimeException e) {
                 kept.add(config);
-                log.add("Mixin config " + live + " stays applied to loaded targets until a restart");
+                log.add("Mixin config {} stays applied to loaded targets until a restart.", live);
                 TridentLogger.debug("Mixin config {} could not be removed: {}", live, e.getMessage());
             }
         }
@@ -1251,7 +1313,7 @@ public final class AddonReloader {
         if (main != null) {
             var failures = new ArrayList<Throwable>();
             AddonOwnership.runAs(id, () -> Bootstrapper.invokeStatic(main, Addon.Teardown.class, failures));
-            failures.forEach(failure -> log.add("@Addon.Teardown of " + id + " failed: " + failure));
+            failures.forEach(failure -> log.add("@Addon.Teardown of {} failed: {}!", id, failure));
         }
 
         var context = AddonContext.detach(id);
@@ -1265,8 +1327,8 @@ public final class AddonReloader {
         STATES.put(id, State.TORN_DOWN);
 
         var total = recorded - failedUndo + removed.values().stream().mapToInt(Integer::intValue).sum();
-        log.add("Tore down addon " + id + " (" + pages + " page(s) closed, " + total + " registration(s) removed"
-                + (failedUndo > 0 ? ", " + failedUndo + " undo action(s) failed" : "") + ")");
+        var undone = failedUndo > 0 ? TridentMessage.of(", {} failed", TridentMessage.count(failedUndo, "undo action", "undo actions")) : TridentMessage.text("");
+        log.add("Tore down addon {} ({} closed, {} removed{}).", id, TridentMessage.count(pages, "page", "pages"), TridentMessage.count(total, "registration", "registrations"), undone);
         return state;
     }
 
@@ -1294,7 +1356,7 @@ public final class AddonReloader {
             }
 
             STATES.put(id, State.FAILED);
-            log.add("Addon " + id + " stays torn down, these addons it depends on are not set up: " + String.join(", ", blocked));
+            log.add("Addon {} stays torn down, these addons it depends on are not set up: {}!", id, TridentMessage.join(", ", blocked));
             return false;
         }
 
@@ -1351,14 +1413,14 @@ public final class AddonReloader {
 
         if (failures.isEmpty()) {
             STATES.put(id, State.LOADED);
-            log.add("Set up addon " + id);
+            log.add("Set up addon {}.", id);
             return true;
         }
 
         if (setupRan[0]) {
             var teardownFailures = new ArrayList<Throwable>();
             AddonOwnership.runAs(id, () -> Bootstrapper.invokeStatic(main, Addon.Teardown.class, teardownFailures));
-            teardownFailures.forEach(failure -> log.add("@Addon.Teardown of " + id + " failed: " + failure));
+            teardownFailures.forEach(failure -> log.add("@Addon.Teardown of {} failed: {}!", id, failure));
         }
 
         var context = AddonContext.detach(id);
@@ -1373,7 +1435,7 @@ public final class AddonReloader {
         }
 
         STATES.put(id, State.FAILED);
-        log.add("Addon " + id + " failed to set up and was torn down: " + failures.getFirst());
+        log.add("Addon {} failed to set up and was torn down: {}!", id, failures.getFirst());
 
         return false;
     }
@@ -1583,34 +1645,42 @@ public final class AddonReloader {
      * Holds the result of a runtime change.
      *
      * @param success {@code true} if the change was applied
-     * @param messages the messages that describe the steps or the problems
+     * @param details the messages that describe the steps or the problems, with their data marked. The last one is the
+     *     outcome.
      */
-    public record Result(boolean success, List<String> messages) {
+    public record Result(boolean success, List<TridentMessage> details) {
 
         /**
          * Creates the result with an immutable copy of the messages.
          *
          * @param success {@code true} if the change was applied
-         * @param messages the messages
+         * @param details the messages
          */
         public Result {
-            messages = List.copyOf(messages);
+            details = List.copyOf(details);
         }
 
         /**
-         * @param message the message
+         * @return the texts of the messages
+         */
+        public List<String> messages() {
+            return this.details.stream().map(TridentMessage::plain).toList();
+        }
+
+        /**
+         * @param message the message, without data
          * @return a successful result with the message
          */
         public static Result success(String message) {
-            return new Result(true, List.of(message));
+            return new Result(true, List.of(TridentMessage.text(message)));
         }
 
         /**
-         * @param message the message
+         * @param message the message, without data
          * @return a failed result with the message
          */
         public static Result failure(String message) {
-            return new Result(false, List.of(message));
+            return new Result(false, List.of(TridentMessage.text(message)));
         }
     }
 
@@ -1643,12 +1713,13 @@ public final class AddonReloader {
         /**
          * @return a short description of the changes
          */
-        String summary() {
+        TridentMessage summary() {
             var addedMixins = this.countMixins(AddonDiff.MixinChange.Kind.ADDED);
             var removedMixins = this.countMixins(AddonDiff.MixinChange.Kind.REMOVED);
             var changedMixins = this.diff.mixins().size() - addedMixins - removedMixins;
-            return this.diff.changed().size() + " changed, " + this.diff.added().size() + " added, " + this.diff.removed().size()
-                    + " removed class(es), " + changedMixins + " changed, " + addedMixins + " added, " + removedMixins + " removed mixin(s)";
+            return TridentMessage.of("{} changed, {} added, {}, {} changed, {} added, {}",
+                    this.diff.changed().size(), this.diff.added().size(), TridentMessage.count(this.diff.removed().size(), "removed class", "removed classes"),
+                    changedMixins, addedMixins, TridentMessage.count(removedMixins, "removed mixin", "removed mixins"));
         }
 
         /**
@@ -1683,7 +1754,7 @@ public final class AddonReloader {
      */
     private static final class Log {
 
-        private final List<String> messages = new ArrayList<>();
+        private final List<TridentMessage> messages = new ArrayList<>();
 
         /**
          * Creates an empty log.
@@ -1693,28 +1764,32 @@ public final class AddonReloader {
         /**
          * Adds a message.
          *
-         * @param message the message
+         * @param template the template of {@link TridentMessage#of}
+         * @param values the values of the template
          */
-        void add(String message) {
+        void add(String template, Object... values) {
+            var message = TridentMessage.of(template, values);
             this.messages.add(message);
-            TridentLogger.info(message);
+            TridentLogger.info(message.plain());
         }
 
         /**
-         * @param message the last message
+         * @param template the template of the last message
+         * @param values the values of the template
          * @return a successful result with the messages
          */
-        Result success(String message) {
-            this.messages.add(message);
+        Result success(String template, Object... values) {
+            this.messages.add(TridentMessage.of(template, values));
             return new Result(true, this.messages);
         }
 
         /**
-         * @param message the last message
+         * @param template the template of the last message
+         * @param values the values of the template
          * @return a failed result with the messages
          */
-        Result failure(String message) {
-            this.messages.add(message);
+        Result failure(String template, Object... values) {
+            this.messages.add(TridentMessage.of(template, values));
             return new Result(false, this.messages);
         }
     }
@@ -1764,7 +1839,7 @@ public final class AddonReloader {
 
             if (failed > 0) {
                 AddonRegistries.markRestartRequired(this.addonId, "a failed change could not be undone");
-                log.add("Could not undo " + failed + " step(s) of the failed change, addon " + this.addonId + " needs a restart");
+                log.add("Could not undo {} of the failed change, addon {} needs a restart!", TridentMessage.count(failed, "step", "steps"), this.addonId);
             }
         }
     }
@@ -1774,13 +1849,33 @@ public final class AddonReloader {
      */
     private static final class Refused extends RuntimeException {
 
+        private final transient TridentMessage reason;
+
         /**
          * Creates the exception.
          *
-         * @param message the reason
+         * @param template the template of the reason
+         * @param values the values of the template
          */
-        private Refused(String message) {
-            super(message, null, false, false);
+        private Refused(String template, Object... values) {
+            this(TridentMessage.of(template, values));
+        }
+
+        /**
+         * Creates the exception with a message.
+         *
+         * @param reason the reason
+         */
+        private Refused(TridentMessage reason) {
+            super(reason.plain(), null, false, false);
+            this.reason = reason;
+        }
+
+        /**
+         * @return the reason, with its data marked
+         */
+        TridentMessage reason() {
+            return this.reason;
         }
     }
 }

@@ -185,6 +185,24 @@ public interface ClientDelegate {
     }
 
     /**
+     * Emits {@link UClientEvent#LEAVE_SERVER} if the client clears its level while a connection is still joined. At a
+     * reconfiguration {@link #onConfigurationStart} comes first, so this does nothing, unless another mod replaced the
+     * method that calls it. It then logs one warning for the session. A common client mixin calls it at the start of
+     * {@code Minecraft.clearClientLevel}, on the client main thread, while the old level and player exist.
+     *
+     * @param player the player of the client, or {@code null} if the client has none
+     */
+    @ApiStatus.Internal
+    default void onClearClientLevel(@Nullable LocalPlayer player) {
+        if (AtlantisClient.joinedServer() == null) {
+            return;
+        }
+
+        AtlantisClient.warnMissedConfigurationStart();
+        this.onLeaveServer(null, player);
+    }
+
+    /**
      * Emits {@link UClientEvent#RESOURCES_RELOADED}. The reload listener of the loader calls it in the apply phase of
      * each reload of the client resources.
      *

@@ -1,5 +1,10 @@
 package de.waterdu.atlantis.mod.impl.fabric;
 
+import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
+import de.waterdu.atlantis.trident.AddonContainer;
+import de.waterdu.atlantis.trident.AddonSource;
+import de.waterdu.atlantis.trident.Trident;
+import de.waterdu.atlantis.trident.TridentHost;
 import net.fabricmc.mappingio.MappingReader;
 import net.fabricmc.mappingio.tree.MemoryMappingTree;
 import org.junit.jupiter.api.Test;
@@ -12,6 +17,7 @@ import org.objectweb.asm.Opcodes;
 
 import java.io.IOException;
 import java.io.StringReader;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
@@ -19,6 +25,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 import java.util.zip.ZipFile;
@@ -112,6 +119,145 @@ class AddonRemapperTest {
             try (var input = zip.getInputStream(zip.getEntry("example/Main.class"))) {
                 assertThat(AddonRemapperTest.calls(input.readAllBytes())).containsExactly("example/Main.method_1");
             }
+        }
+    }
+
+    /**
+     * Checks that an addon dependency goes on the class path of a dedicated server without the client classes that its
+     * list names, that a jar without a list stays as it is, that a jar with a list that is not valid is left out, and
+     * that the original jar keeps its classes.
+     *
+     * @param directory a temporary directory
+     * @throws Exception if a file cannot be made
+     */
+    @Test
+    void dependenciesHaveNoClientClassesOnADedicatedServer(@TempDir Path directory) throws Exception {
+        var split = AddonRemapperTest.write(directory.resolve("split.addon"), Map.of(
+                "dep/Base.class", AddonRemapperTest.base(),
+                "dep/client/Hud.class", new byte[]{1},
+                AddonSource.CLIENT_CLASSES, "dep.client.Hud\n".getBytes(StandardCharsets.UTF_8)
+        ));
+        var plain = AddonRemapperTest.write(directory.resolve("plain.jar"), Map.of("dep/Base.class", AddonRemapperTest.base()));
+        var broken = AddonRemapperTest.write(directory.resolve("broken.jar"), Map.of(AddonSource.CLIENT_CLASSES, "not a class\n".getBytes(StandardCharsets.UTF_8)));
+        var copies = new ArrayList<Path>();
+
+        try {
+            var jars = AddonRemapper.withoutClientClasses(List.of(split, plain, broken), copies);
+
+            assertThat(jars).hasSize(2).containsAll(copies).last().isEqualTo(plain);
+            assertThat(copies).hasSize(1);
+            try (var zip = new ZipFile(jars.getFirst().toFile()); var original = new ZipFile(split.toFile())) {
+                assertThat(zip.getEntry("dep/Base.class")).isNotNull();
+                assertThat(zip.getEntry("dep/client/Hud.class")).isNull();
+                assertThat(original.getEntry("dep/client/Hud.class")).isNotNull();
+            }
+        } finally {
+            for (var copy : copies) {
+                Files.deleteIfExists(copy);
+            }
+        }
+    }
+
+    /**
+     * Checks that Trident refuses an addon with a shared class that names the client API of Atlantis also when it sees
+     * only the remapped jar, as on Fabric production, and that an addon without such a class loads from its remapped
+     * jar.
+     *
+     * @param directory a temporary directory, used as the config directory
+     * @throws Exception if a file cannot be made or the remap fails
+     */
+    @Test
+    void theClientApiIsRefusedInRemappedClasses(@TempDir Path directory) throws Exception {
+        var folder = Files.createDirectories(directory.resolve(Trident.DIRECTORY));
+        AddonRemapperTest.write(folder.resolve("clean.jar"), Map.of(
+                "addon.json", "{\"id\": \"clean\", \"version\": \"1.0.0\"}".getBytes(StandardCharsets.UTF_8),
+                "clean/Shared.class", AddonRemapperTest.fields("clean/Shared", "Ldep/Base;")
+        ));
+        AddonRemapperTest.write(folder.resolve("uses.jar"), Map.of(
+                "addon.json", "{\"id\": \"uses\", \"version\": \"1.0.0\"}".getBytes(StandardCharsets.UTF_8),
+                "uses/Shared.class", AddonRemapperTest.fields("uses/Shared", "Ldep/Base;", "Lde/waterdu/atlantis/client/ClientDelegate;")
+        ));
+        var mappings = new MemoryMappingTree();
+        MappingReader.read(new StringReader(MAPPINGS.replace("dep/Base\tdep/Base", "dep/Base\tdep/class_1")), mappings);
+
+        Trident.resetForTesting();
+        try {
+            Trident.discover(new RemappingHost(directory, mappings), List.of());
+
+            assertThat(Trident.addons()).extracting(AddonContainer::id).containsExactly("clean");
+            var bytes = Objects.requireNonNull(Objects.requireNonNull(Trident.container("clean")).source().classBytes("clean.Shared"));
+            assertThat(new String(bytes, StandardCharsets.ISO_8859_1)).contains("dep/class_1").doesNotContain("dep/Base");
+        } finally {
+            Trident.resetForTesting();
+        }
+    }
+
+    /**
+     * Makes a class with one field for each descriptor.
+     *
+     * @param name the internal name of the class
+     * @param descriptors the descriptors of the fields
+     * @return the class file
+     */
+    private static byte[] fields(String name, String... descriptors) {
+        var writer = new ClassWriter(0);
+        writer.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, name, null, "java/lang/Object", null);
+        for (var i = 0; i < descriptors.length; i++) {
+            writer.visitField(0, "field" + i, descriptors[i], null, null).visitEnd();
+        }
+
+        writer.visitEnd();
+        return writer.toByteArray();
+    }
+
+    /**
+     * A dedicated server that prepares each addon jar with {@link AddonRemapper#run}, as Fabric production does.
+     *
+     * @param configDir the config directory
+     * @param mappings the mappings from {@code named} to {@code intermediary}
+     */
+    private record RemappingHost(Path configDir, MemoryMappingTree mappings) implements TridentHost {
+
+        /**
+         * @param modId the ID of a mod
+         * @return {@code false}, because no mod is loaded
+         */
+        @Override
+        public boolean isModLoaded(String modId) {
+            return false;
+        }
+
+        /**
+         * @return no mods
+         */
+        @Override
+        public List<ModInfo> mods() {
+            return List.of();
+        }
+
+        /**
+         * @return {@code true}
+         */
+        @Override
+        public boolean isDedicatedServer() {
+            return true;
+        }
+
+        /**
+         * Remaps the jar.
+         *
+         * @param jar the jar of the addon
+         * @return the remapped jar
+         */
+        @Override
+        public Path prepare(Path jar) {
+            var output = this.configDir.resolve("remapped").resolve(jar.getFileName());
+            try {
+                AddonRemapper.run(this.mappings, "named", "intermediary", Map.of(jar, output), List.of(), true);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+            return output;
         }
     }
 

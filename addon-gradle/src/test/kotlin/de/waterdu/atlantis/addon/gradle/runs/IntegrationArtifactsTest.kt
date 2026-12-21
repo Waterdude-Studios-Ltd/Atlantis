@@ -93,6 +93,23 @@ class IntegrationArtifactsTest {
     }
 
     /**
+     * Checks that a module of a configuration of the client is on the class path of the client only, that every other
+     * module is on both, and that the names of the remap configurations of the run source sets count as Loom writes
+     * them.
+     */
+    @Test
+    fun aClientConfigurationIsOnTheClientClassPathOnly() {
+        val both = listOf("runtimeClasspath", "addonRunRuntimeClasspath", "modImplementation", "modApi", "modRuntimeOnly", "modLocalRuntime", "modAddonRunImplementation")
+        val clientOnly = listOf("clientRuntimeClasspath", "addonRunClientRuntimeClasspath", "modClientImplementation", "modClientRuntimeOnly", "modAddonRunClientImplementation")
+        val neither = listOf("modCompileOnly", "modClientCompileOnly", "compileClasspath")
+
+        for (name in both + clientOnly + neither) {
+            assertEquals(name in both, IntegrationArtifacts.isOnClassPath(name, Side.SERVER), "$name server")
+            assertEquals(name in both || name in clientOnly, IntegrationArtifacts.isOnClassPath(name, Side.CLIENT), "$name client")
+        }
+    }
+
+    /**
      * Checks that extra mods and plugins reach only the cells that their filter selects, and that plugins reach only
      * Arclight servers.
      */

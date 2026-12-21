@@ -5,9 +5,11 @@ import com.google.gson.JsonParser;
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.file.FileExtensions;
 import de.waterdu.atlantis.trident.AddonMetadata;
+import de.waterdu.atlantis.trident.AddonSource;
 import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.trident.TridentLogger;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import net.fabricmc.api.EnvType;
 import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.loader.api.ModContainer;
 import net.fabricmc.loader.api.metadata.ModOrigin;
@@ -141,7 +143,8 @@ final class AddonRemapper {
     }
 
     /**
-     * Remaps each jar that has no cached output yet. Directories are not remapped.
+     * Remaps each jar that has no cached output yet. Directories are not remapped. On a dedicated server, the addon
+     * dependencies on the class path have no client classes, as their own jars there.
      *
      * @param paths the jars and directories of the addons
      * @param configDir the config directory of the loader
@@ -156,28 +159,39 @@ final class AddonRemapper {
         var outputs = new LinkedHashMap<Path, Path>();
         var pending = new LinkedHashMap<Path, Path>();
         var dependencies = new LinkedHashSet<Path>();
-        for (var path : paths) {
-            if (Files.isDirectory(path)) {
-                outputs.put(path, path);
-                continue;
+        var copies = new ArrayList<Path>();
+        try {
+            for (var path : paths) {
+                if (Files.isDirectory(path)) {
+                    outputs.put(path, path);
+                    continue;
+                }
+
+                var addonDependencies = AddonRemapper.dependencyJars(path);
+                if (FabricLoader.getInstance().getEnvironmentType() == EnvType.SERVER) {
+                    addonDependencies = AddonRemapper.withoutClientClasses(addonDependencies, copies);
+                }
+
+                var output = cache.resolve("addons").resolve(AddonRemapper.sha256(path, minecraft, modSet, addonDependencies) + ".jar");
+                outputs.put(path, output);
+
+                if (!Files.isRegularFile(output)) {
+                    pending.put(path, output);
+                    dependencies.addAll(addonDependencies);
+                }
             }
 
-            var addonDependencies = AddonRemapper.dependencyJars(path);
-            var output = cache.resolve("addons").resolve(AddonRemapper.sha256(path, minecraft, modSet, addonDependencies) + ".jar");
-            outputs.put(path, output);
-
-            if (!Files.isRegularFile(output)) {
-                pending.put(path, output);
-                dependencies.addAll(addonDependencies);
+            if (!pending.isEmpty()) {
+                TridentLogger.info("Remapping {} {} to intermediary", pending.size(), pending.size() == 1 ? "addon" : "addons");
+                var mappings = AddonRemapper.mappings(cache, minecraft);
+                var classpath = AddonRemapper.namedClassPath(cache, minecraft, modSet, mods, mappings);
+                classpath.addAll(dependencies);
+                AddonRemapper.run(mappings, NAMED, INTERMEDIARY, pending, classpath, true);
             }
-        }
-
-        if (!pending.isEmpty()) {
-            TridentLogger.info("Remapping {} {} to intermediary", pending.size(), pending.size() == 1 ? "addon" : "addons");
-            var mappings = AddonRemapper.mappings(cache, minecraft);
-            var classpath = AddonRemapper.namedClassPath(cache, minecraft, modSet, mods, mappings);
-            classpath.addAll(dependencies);
-            AddonRemapper.run(mappings, NAMED, INTERMEDIARY, pending, classpath, true);
+        } finally {
+            for (var copy : copies) {
+                Files.deleteIfExists(copy);
+            }
         }
 
         var used = new HashSet<Path>();
@@ -313,6 +327,50 @@ final class AddonRemapper {
             }
         }
         return result;
+    }
+
+    /**
+     * Gives the jars of addons without the client classes that their {@value AddonSource#CLIENT_CLASSES} lists. A jar
+     * without the list stays as it is, and a jar with the list is copied to a temporary file. A jar whose list is not
+     * valid is left out, because Trident skips its addon.
+     *
+     * @param jars the jars
+     * @param copies the list that gets the copies, so that the caller can delete them
+     * @return the jars to read, in the same order
+     * @throws IOException if a jar cannot be read or a copy cannot be written
+     */
+    static List<Path> withoutClientClasses(List<Path> jars, List<Path> copies) throws IOException {
+        var stripped = new ArrayList<Path>();
+        for (var jar : jars) {
+            byte[] list;
+            try (var zip = new ZipFile(jar.toFile())) {
+                var entry = zip.getEntry(AddonSource.CLIENT_CLASSES);
+                if (entry == null) {
+                    stripped.add(jar);
+                    continue;
+                }
+
+                try (var input = zip.getInputStream(entry)) {
+                    list = input.readAllBytes();
+                }
+            }
+
+            Set<String> clientClasses;
+            try {
+                clientClasses = AddonSource.parseClassList(list);
+            } catch (IllegalArgumentException e) {
+                TridentLogger.debug("Leaving {} out of the class path, its {} is not valid: {}", jar.getFileName(), AddonSource.CLIENT_CLASSES, e.getMessage());
+                continue;
+            }
+
+            var copy = Files.createTempFile("atlantis-addon-", FileExtensions.JAR);
+            copies.add(copy);
+            Files.copy(jar, copy, StandardCopyOption.REPLACE_EXISTING);
+            AddonSource.removeClasses(copy, clientClasses);
+            stripped.add(copy);
+        }
+
+        return stripped;
     }
 
     /**

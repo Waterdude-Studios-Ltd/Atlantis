@@ -15,6 +15,7 @@ import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import org.gradle.work.DisableCachingByDefault
 import org.objectweb.asm.ClassReader
+import org.objectweb.asm.ClassWriter
 import org.objectweb.asm.Handle
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.tree.ClassNode
@@ -46,7 +47,11 @@ import java.io.File
  *
  * It fails if a class of `main` names a type of `de.waterdu.atlantis.client`, such as `ClientMods`, because a dedicated
  * server never loads that package. `main` compiles against all of `atlantis-common`, so only this check refuses it.
- * The jar, each run and `addonReload` depend on this task, so the check runs before each of them.
+ *
+ * It fails if a client class names a type of `net.fabricmc`, because NeoForge does not have it. Only the annotation
+ * `@Environment`, with its `EnvType`, is allowed: the JVM ignores an annotation whose type is missing.
+ *
+ * `clientClasses`, the jar, each run and `addonReload` depend on this task, so the checks run before each of them.
  */
 @DisableCachingByDefault(because = "Is cheaper than a cache lookup, and a cache hit would hide its warning")
 abstract class GenerateClientClasses : DefaultTask() {
@@ -94,7 +99,7 @@ abstract class GenerateClientClasses : DefaultTask() {
      *
      * @throws GradleException if a class of `main` names the client package of Atlantis, if `client` is `none` and the
      *     source set has classes, if a client class has an annotation or a message type that must be in `main`, if a
-     *     mixin config lists a client class outside its `client` list, if a client class declares a synced value, or if
+     *     mixin config lists a client class outside its `client` list, if a client class names a Fabric type, if a client class declares a synced value, or if
      *     the source set has more than one `@Addon.Client` method
      */
     @TaskAction
@@ -131,7 +136,7 @@ abstract class GenerateClientClasses : DefaultTask() {
 
         val nodes = names.associateWith { name -> readClass(files.getValue(name)) }
         val staticClientMethods = names.flatMap { name -> annotatedClientMethods(name, nodes.getValue(name)).filter { it.isStatic }.map { it.signature } }.toSet()
-        val refusals = names.flatMap { name -> mainOnlyElements(name, nodes.getValue(name)) + clientMethodShapes(name, nodes.getValue(name), staticClientMethods) } +
+        val refusals = names.flatMap { name -> mainOnlyElements(name, nodes.getValue(name)) + clientMethodShapes(name, nodes.getValue(name), staticClientMethods) + listOfNotNull(fabricUse(name, nodes.getValue(name))) } +
             misplacedMixins(addon?.get(MIXINS), names.toSet())
         if (refusals.isNotEmpty()) {
             throw GradleException(refusals.joinToString("\n"))
@@ -232,12 +237,20 @@ abstract class GenerateClientClasses : DefaultTask() {
         annotatedClientMethods(name, node).mapNotNull { method ->
             val (_, methodName, descriptor) = method.signature
             when {
-                !method.isStatic && name.endsWith(COMPANION) && Triple(name.removeSuffix(COMPANION), methodName, descriptor) in staticMethods -> null
+                !method.isStatic && Triple(outerClass(node), methodName, descriptor) in staticMethods -> null
                 !method.isStatic -> "client must be a static ()V method: $name.$methodName is not static. In Kotlin, add @JvmStatic to it."
                 descriptor != NO_ARGUMENTS -> "client must be a static ()V method: $name.$methodName is $descriptor."
                 else -> null
             }
         }
+
+    /**
+     * Gives the outer class of a nested class, from the class file, so that a companion object can have any name.
+     *
+     * @param node the class
+     * @return the binary name of the outer class, or an empty string if the class is not a member of another class
+     */
+    private fun outerClass(node: ClassNode): String = node.innerClasses.firstOrNull { it.name == node.name }?.outerName.orEmpty().replace('/', '.')
 
     /**
      * Checks a class name with the rule that Trident uses for the list: each part between the dots is not empty and has
@@ -329,6 +342,37 @@ abstract class GenerateClientClasses : DefaultTask() {
      * @return a message that names the class and the types, or `null` if the class names none
      */
     private fun clientApiUse(name: String, bytes: ByteArray): String? {
+        val types = typesIn(bytes, CLIENT_API_TYPE)
+        return if (types.isEmpty()) null else "The main class $name names ${types.joinToString()}, which a dedicated server never loads. Move the code to src/client."
+    }
+
+    /**
+     * Finds the Fabric types that a client class names outside `@Environment`. It writes the class again without that
+     * annotation, and without Kotlin's metadata, which repeats names, and reads the constant pool of the result.
+     *
+     * @param name the binary name of the class
+     * @param node the class
+     * @return a message that names the class and the types, or `null` if the class names none
+     */
+    private fun fabricUse(name: String, node: ClassNode): String? {
+        val copy = ClassNode().also(node::accept)
+        val annotations = listOf(copy.visibleAnnotations, copy.invisibleAnnotations) +
+            copy.fields.flatMap { listOf(it.visibleAnnotations, it.invisibleAnnotations) } +
+            copy.methods.flatMap { listOf(it.visibleAnnotations, it.invisibleAnnotations) }
+        annotations.filterNotNull().forEach { list -> list.removeAll { it.desc in IGNORED_ANNOTATIONS } }
+
+        val types = typesIn(ClassWriter(0).also(copy::accept).toByteArray(), FABRIC_TYPE)
+        return if (types.isEmpty()) null else "The client class $name names ${types.joinToString()}, which NeoForge does not have. Client code may name Fabric types only in the annotation @Environment."
+    }
+
+    /**
+     * Finds the types of a package that a class names, in its constant pool.
+     *
+     * @param bytes the class file
+     * @param type matches the internal name of each type of the package
+     * @return the binary names of the types, sorted
+     */
+    private fun typesIn(bytes: ByteArray, type: Regex): Set<String> {
         val reader = ClassReader(bytes)
         val types = sortedSetOf<String>()
         for (index in 1 until reader.itemCount) {
@@ -338,10 +382,10 @@ abstract class GenerateClientClasses : DefaultTask() {
             }
 
             val text = String(bytes, offset + 2, reader.readUnsignedShort(offset), Charsets.ISO_8859_1)
-            CLIENT_API_TYPE.findAll(text).forEach { types += it.value.replace('/', '.') }
+            type.findAll(text).forEach { types += it.value.replace('/', '.') }
         }
 
-        return if (types.isEmpty()) null else "The main class $name names ${types.joinToString()}, which a dedicated server never loads. Move the code to src/client."
+        return types
     }
 
     private companion object {
@@ -358,13 +402,14 @@ abstract class GenerateClientClasses : DefaultTask() {
         const val SHOWN_NAMES = 5
         const val ADDON = "Lde/waterdu/atlantis/trident/Addon;"
         const val CLIENT_ENTRY_POINT = "Lde/waterdu/atlantis/trident/Addon\$Client;"
-        const val COMPANION = "\$Companion"
         const val NO_ARGUMENTS = "()V"
         val SYNCED_DECLARATIONS = setOf("perPlayer", "global")
         val SERVER_MIXIN_LISTS = listOf("mixins", "server")
         val MAIN_ONLY_METHODS = listOf("Setup", "Teardown", "Persist", "Restore").associateBy { "Lde/waterdu/atlantis/trident/Addon\$$it;" }.mapValues { "Addon.${it.value}" }
         val MESSAGE_TYPES = setOf("de/waterdu/atlantis/network/AddonMessage", "de/waterdu/atlantis/network/AddonRequest")
         const val UTF8_TAG = 1
+        val FABRIC_TYPE = Regex("net/fabricmc/[A-Za-z0-9_$/]+")
+        val IGNORED_ANNOTATIONS = setOf("Lnet/fabricmc/api/Environment;", "Lkotlin/Metadata;")
         val CLIENT_API_TYPE = Regex("de/waterdu/atlantis/client/[A-Za-z0-9_$/]+")
     }
 }

@@ -262,8 +262,8 @@ class ClientSourceSetTest {
     }
 
     /**
-     * Checks that a synced value that a client class declares fails the build with a message that names the class and
-     * says that synced values belong in `main`.
+     * Checks that a synced value that a client class declares fails the build of the client classes, not only the jar,
+     * with a message that names the class and says that synced values belong in `main`.
      */
     @Test
     fun aSyncedDeclarationInTheClientSourceSetIsRefused() {
@@ -282,7 +282,7 @@ class ClientSourceSetTest {
             |}
             |""".trimMargin()
 
-        val output = build.fail("jar").output
+        val output = build.fail("clientClasses").output
 
         assertTrue("The client class example.ExampleClient declares a synced value with Synced.global. Synced values must be declared in main." in output, output)
     }
@@ -520,6 +520,96 @@ class ClientSourceSetTest {
         val again = build.fail("jar").output
 
         assertTrue("client must be a static ()V method: example.Hud.client is (I)V." in again, again)
+    }
+
+    /**
+     * Checks that a Kotlin `@Addon.Client` method in a companion object with a name of its own builds, because
+     * `@JvmStatic` puts the static method into the outer class, and that a method without `@JvmStatic` there fails.
+     */
+    @Test
+    fun aNamedCompanionObjectCanHoldTheClientEntryPoint() {
+        val build = addon("client-entry-named-companion", "optional")
+        build.addonPluginRequest = KOTLIN_PLUGINS
+        val hud = """
+            |package example
+            |
+            |import de.waterdu.atlantis.trident.Addon
+            |
+            |class Hud {
+            |    companion object Entry {
+            |        @Addon.Client
+            |        @JvmStatic
+            |        fun client() {
+            |        }
+            |    }
+            |}
+            |""".trimMargin()
+        build.files["src/client/kotlin/example/Hud.kt"] = hud
+
+        build.run("jar")
+
+        assertEquals("example.Hud\nexample.Hud\$Entry\n", clientClasses(build))
+
+        build.files["src/client/kotlin/example/Hud.kt"] = hud.replace("        @JvmStatic\n", "")
+        val output = build.fail("jar").output
+
+        assertTrue("client must be a static ()V method: example.Hud\$Entry.client is not static. In Kotlin, add @JvmStatic to it." in output, output)
+    }
+
+    /**
+     * Checks that a client class that names a Fabric type fails the build and that the message names both, here
+     * `EnvType` in code, which compiles because the plugin puts it on the class path. The annotation `@Environment` on
+     * a class, a field and a method is allowed.
+     */
+    @Test
+    fun aClientClassThatNamesAFabricTypeFails() {
+        val build = addon("client-fabric-type", "optional")
+        val annotated = """
+            |package example;
+            |
+            |import net.fabricmc.api.EnvType;
+            |import net.fabricmc.api.Environment;
+            |
+            |@Environment(EnvType.CLIENT)
+            |public final class ExampleClient {
+            |    @Environment(EnvType.CLIENT)
+            |    static int width;
+            |
+            |    @Environment(EnvType.CLIENT)
+            |    static String side() {
+            |        return "client";
+            |    }
+            |}
+            |""".trimMargin()
+        build.files["src/client/java/example/ExampleClient.java"] = annotated
+
+        build.run("jar")
+
+        build.files["src/client/java/example/ExampleClient.java"] = annotated.replace("\"client\"", "EnvType.CLIENT.name()")
+        val output = build.fail("clientClasses").output
+
+        assertTrue("The client class example.ExampleClient names net.fabricmc.api.EnvType, which NeoForge does not have. Client code may name Fabric types only in the annotation @Environment." in output, output)
+    }
+
+    /**
+     * Checks that `addonClientElements`, which the client runs of NeoForge load, has the resources folder of `client`
+     * that the build script sets after it applied the plugin.
+     */
+    @Test
+    fun theClientElementsFollowTheResourcesFolder() {
+        val build = addon("client-resources-dir", "optional")
+        build.build = """
+            |sourceSets.named("client") { output.setResourcesDir(layout.buildDirectory.dir("elsewhere")) }
+            |
+            |tasks.register("probe") {
+            |    val files = configurations.named("addonClientElements").map { it.outgoing.artifacts.files.files.map(File::getName) }
+            |    doLast { println("PROBE " + files.get()) }
+            |}
+            |""".trimMargin()
+
+        val output = build.run("probe").output
+
+        assertTrue(Regex("PROBE \\[.*\\belsewhere\\b.*]").containsMatchIn(output), output)
     }
 
     /**

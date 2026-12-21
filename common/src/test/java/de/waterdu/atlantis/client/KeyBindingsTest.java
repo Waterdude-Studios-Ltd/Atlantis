@@ -2,14 +2,17 @@ package de.waterdu.atlantis.client;
 
 import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
+import de.waterdu.atlantis.test.LogCapture;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import de.waterdu.atlantis.test.TestModLoader;
 import de.waterdu.atlantis.trident.AddonContext;
+import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.trident.AddonSource;
 import de.waterdu.atlantis.trident.TridentTest;
 import de.waterdu.atlantis.util.config.Key;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import org.apache.logging.log4j.Level;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -113,6 +116,62 @@ public class KeyBindingsTest {
             }
             """;
 
+    private static final String INVALID_BINDINGS = """
+            package a.client;
+
+            import de.waterdu.atlantis.client.KeyBindingsTest;
+            import de.waterdu.atlantis.client.KeyBindings;
+            import de.waterdu.atlantis.trident.Addon;
+
+            public class Keys {
+                @Addon.Client
+                static void client() {
+                    tryRegister("Open Menu", "key.categories.misc");
+                    tryRegister("1st", "key.categories.misc");
+                    tryRegister("", "key.categories.misc");
+                    tryRegister("zoom", " ");
+                }
+
+                private static void tryRegister(String name, String category) {
+                    try {
+                        KeyBindings.register(name, 75, category);
+                        KeyBindingsTest.CALLS.add("registered");
+                    } catch (IllegalStateException e) {
+                        KeyBindingsTest.CALLS.add(e.getMessage());
+                    }
+                }
+            }
+            """;
+
+    private static final String FOREIGN_BINDINGS = """
+            package a.client;
+
+            import de.waterdu.atlantis.client.KeyBindingsTest;
+            import de.waterdu.atlantis.client.KeyBindings;
+            import de.waterdu.atlantis.trident.Addon;
+            import de.waterdu.atlantis.trident.AddonOwnership;
+
+            public class Keys {
+                @Addon.Client
+                static void client() throws InterruptedException {
+                    KeyBindings.register("own", 75);
+                    AddonOwnership.runAs("b", () -> tryRegister("other"));
+                    var thread = new Thread(() -> AddonOwnership.runAs("a", () -> tryRegister("thread")));
+                    thread.start();
+                    thread.join();
+                }
+
+                private static void tryRegister(String name) {
+                    try {
+                        KeyBindings.register(name, 76);
+                        KeyBindingsTest.CALLS.add("registered");
+                    } catch (IllegalStateException e) {
+                        KeyBindingsTest.CALLS.add(e.getMessage());
+                    }
+                }
+            }
+            """;
+
     private static final String PRESSED_BINDING = """
             package a.client;
 
@@ -188,6 +247,96 @@ public class KeyBindingsTest {
         assertThat(CALLS).singleElement().isEqualTo("Addon a already registered the key binding key.a.open_menu.");
         assertThat(KeyBindings.of("a")).extracting(KeyBinding::defaultKey).containsExactly(75);
         assertThat(delegate.registered).hasSize(1);
+    }
+
+    /**
+     * Checks that a name with other characters than lowercase letters, digits and underscores, or that starts with
+     * another character than a letter, and a blank category fail with a message that names the addon and the binding.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void anInvalidNameAndABlankCategoryFail(TestModLoader loader) throws IOException {
+        KeyBindingsTest.loadAndStart(loader, INVALID_BINDINGS, false);
+
+        assertThat(CALLS).containsExactly(
+                "Addon a cannot register the key binding \"Open Menu\": use only lowercase letters, digits and underscores, and start with a letter.",
+                "Addon a cannot register the key binding \"1st\": use only lowercase letters, digits and underscores, and start with a letter.",
+                "Addon a cannot register the key binding \"\": use only lowercase letters, digits and underscores, and start with a letter.",
+                "Addon a cannot register the key binding key.a.zoom with a blank category."
+        );
+        assertThat(KeyBindings.of("a")).isEmpty();
+    }
+
+    /**
+     * Checks that a registration without a calling addon fails with a message that names the binding.
+     */
+    @Test
+    void aRegistrationWithoutAnAddonFails() {
+        assertThatThrownBy(() -> KeyBindings.register("open_menu", 75))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Only an addon can register a key binding, in its @Addon.Client method. The key binding open_menu has no addon.");
+    }
+
+    /**
+     * Checks that a registration before the client started, here as an addon but outside an {@code @Addon.Client}
+     * method, fails with the message of a late registration.
+     */
+    @Test
+    void aRegistrationBeforeTheClientStartsFails() {
+        assertThatThrownBy(() -> AddonOwnership.runAs("a", () -> KeyBindings.register("early", 75)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Addon a cannot register the key binding key.a.early now. Register key bindings only in the @Addon.Client method of the addon.");
+        assertThat(KeyBindings.of("a")).isEmpty();
+    }
+
+    /**
+     * Checks that while the {@code @Addon.Client} method of an addon runs, another addon and another thread of the same
+     * addon cannot register a binding.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void onlyTheRunningEntryPointRegisters(TestModLoader loader) throws IOException {
+        KeyBindingsTest.loadAndStart(loader, FOREIGN_BINDINGS, false);
+
+        assertThat(CALLS).containsExactly(
+                "Addon b cannot register the key binding key.b.other now. Register key bindings only in the @Addon.Client method of the addon.",
+                "Addon a cannot register the key binding key.a.thread now. Register key bindings only in the @Addon.Client method of the addon."
+        );
+        assertThat(KeyBindings.of("a")).extracting(KeyBinding::name).containsExactly("own");
+        assertThat(KeyBindings.of("b")).isEmpty();
+    }
+
+    /**
+     * Checks that a mapping that fails to register, or that exists already, is logged with its addon, and that the
+     * mappings after it still register.
+     */
+    @Test
+    void aFailedMappingDoesNotStopTheOthers() {
+        var broken = new KeyBinding("a", "broken", 301, "key.categories.a");
+        var twice = new KeyBinding("b", "twice", 302, "key.categories.b");
+        var good = new KeyBinding("c", "good", 303, "key.categories.c");
+        twice.createMapping();
+        var registered = new ArrayList<String>();
+
+        try (var log = LogCapture.atlantis()) {
+            KeyBindings.createMappings(List.of(broken, twice, good), mapping -> {
+                if (mapping.getName().equals("key.a.broken")) {
+                    throw new IllegalArgumentException("refused");
+                }
+
+                registered.add(mapping.getName());
+            });
+
+            var errors = log.events(Level.ERROR).stream().map(event -> event.getMessage().getFormattedMessage()).toList();
+            assertThat(errors).hasSize(2);
+            assertThat(errors.getFirst()).contains("key.a.broken", "addon a");
+            assertThat(errors.getLast()).contains("key.b.twice", "addon b");
+        }
+
+        assertThat(registered).containsExactly("key.c.good");
+        assertThat(good.mapping()).isNotNull();
     }
 
     /**

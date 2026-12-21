@@ -87,7 +87,8 @@ public final class NeoForgeClientDelegate implements ClientDelegate {
     }
 
     /**
-     * Creates the mapping of each recorded key binding and registers it. Checked against NeoForge 21.1.265:
+     * Creates the mapping of each recorded key binding and registers it with {@link KeyBindings#createMappings}, so that
+     * a failure is logged and the other bindings still register. Checked against NeoForge 21.1.265:
      * {@code ClientHooks.initClientHooks} fires the event on the client main thread, after mod construction and
      * before {@code ClientModLoader.finishModLoading} loads {@code options.txt}, so the game reads the key of each
      * mapping. The patched {@code KeyMapping.compareTo} sorts a category that the game does not know.
@@ -101,9 +102,7 @@ public final class NeoForgeClientDelegate implements ClientDelegate {
             this.pendingBindings = null;
         }
 
-        for (var binding : bindings) {
-            event.register(binding.createMapping());
-        }
+        KeyBindings.createMappings(bindings, event::register);
     }
 
     /**

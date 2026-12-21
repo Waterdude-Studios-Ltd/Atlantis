@@ -85,8 +85,8 @@ On a client, also in single player, the `@Addon.Client` method of an addon runs 
 - a reinit or reload of an addon that it depends on, because the teardown would reach the addon.
 
 On a client, Trident also refuses a hotswap or reload that adds, removes or changes a client class, and a `load` of an
-addon with a client part. On each side, it refuses a hotswap or reload that changes the `client` value of
-`addon.json`, and a `required` addon cannot be reloaded or unloaded without a restart. An addon with `client: "none"`
+addon with a client part. On each side, it refuses a hotswap, a reload or a load after an unload that changes the
+`client` value of `addon.json`, and a `required` addon cannot be reloaded or unloaded without a restart. An addon with `client: "none"`
 stays reloadable in single player. A dedicated server has no client classes, so a change of only client classes does
 not stop a reload there.
 
@@ -173,7 +173,7 @@ Long steps run off the server thread and send progress messages.
 | `hotswap <id>` | Redefines the changed classes of the addon. |
 | `reinit <id> [--force]` | Tears the addon down and initializes it again. |
 | `reload <id> [--force]` | Teardown, redefinition from the new addon file or dev directories, then init. |
-| `load <addon>` | `<addon>` is the name of an addon file (`*.addon` or `*.jar`) or the ID of an unloaded dev addon. Loads a new addon file from the Trident directory, or else from `mods/`. Loads a dev addon (`atlantis.trident.dev`) that was unloaded again from its dev directories. |
+| `load <addon>` | `<addon>` is the name of an addon file (`*.addon` or `*.jar`) or the ID of a dev addon that is not loaded. Loads a new addon file from the Trident directory, or else from `mods/`. Loads a dev addon (`atlantis.trident.dev`) from its paths, after an `unload` or if the start skipped it because of a mistake that is fixed now. |
 | `unload <id>` | Tears the addon down and removes it. Refused if a loaded addon depends on it. Its classes stay defined, and on a stock JVM its mixins stay applied to loaded targets. A later `load` of the same addon is its next generation: Trident redefines its loaded classes and keeps the mixin configs that are still registered, so the same limits as a reload apply. |
 | `result <number>` | Shows if a change is still running, finished or failed, with its messages. |
 | `gc` | Runs the leak check now. |

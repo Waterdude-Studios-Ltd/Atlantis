@@ -5,6 +5,7 @@ import de.waterdu.atlantis.trident.Addon;
 import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.trident.TridentLogger;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import org.jspecify.annotations.Nullable;
 
@@ -12,13 +13,15 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 /**
  * Registers the key bindings of addons in a loader-neutral way. An addon registers its bindings only in its
- * {@link Addon.Client} method; a registration at another time fails at once. The calls are thread-safe, because on
- * NeoForge that method runs on a mod loading worker thread. Each binding shows in the Controls screen, keeps the key
- * that the player sets, and fires its own press event, which {@link KeyBinding#onPress} listens to.
+ * {@link Addon.Client} method, on the thread of that method; a registration at another time or on another thread
+ * fails at once. The calls are thread-safe, because on NeoForge that method runs on a mod loading worker thread. Each
+ * binding shows in the Controls screen, keeps the key that the player sets, and fires its own press event, which
+ * {@link KeyBinding#onPress} listens to.
  * <p>
  * On Fabric the binding goes to the game at once. On NeoForge Atlantis records it, and creates and registers its
  * mapping in {@code RegisterKeyMappingsEvent}, on the client main thread. The bindings stay until the game stops; see
@@ -30,7 +33,7 @@ public final class KeyBindings {
 
     private static final Map<String, KeyBinding> BINDINGS = new LinkedHashMap<>();
     private static volatile List<KeyBinding> snapshot = List.of();
-    private static boolean open;
+    private static final ThreadLocal<String> REGISTERING = new ThreadLocal<>();
 
     private KeyBindings() {
         ExceptionUtils.throwCannotInstantiateClassException();
@@ -111,7 +114,7 @@ public final class KeyBindings {
         }
 
         synchronized (KeyBindings.class) {
-            if (!open) {
+            if (!addonId.equals(REGISTERING.get())) {
                 throw new IllegalStateException("Addon " + addonId + " cannot register the key binding " + mappingName + " now. Register key bindings only in the @Addon.Client method of the addon.");
             }
 
@@ -128,20 +131,44 @@ public final class KeyBindings {
     }
 
     /**
-     * Opens the time in which addons can register key bindings. {@link AtlantisClient#start(ClientDelegate)} calls it
-     * before it runs the {@link Addon.Client} methods.
+     * Runs the {@link Addon.Client} method of an addon. Only while it runs, only on this thread and only for this addon
+     * does {@link #register} accept a key binding. {@link AtlantisClient#start(ClientDelegate)} calls it for each addon.
+     *
+     * @param addonId the ID of the addon
+     * @param entryPoint calls the method
      */
-    static synchronized void open() {
-        open = true;
+    static void runEntryPoint(String addonId, Runnable entryPoint) {
+        REGISTERING.set(addonId);
+        try {
+            entryPoint.run();
+        } finally {
+            REGISTERING.remove();
+        }
     }
 
     /**
-     * Ends the time in which addons can register key bindings, and logs the registered bindings.
-     * {@link AtlantisClient#start(ClientDelegate)} calls it after the {@link Addon.Client} methods ran, also when one
-     * threw.
+     * Creates the mapping of each binding and registers it. A binding whose mapping cannot be created or registered is
+     * logged as an error, and the others still get their mappings. NeoForge calls it in
+     * {@code RegisterKeyMappingsEvent}, on the client main thread.
+     *
+     * @param bindings the key bindings
+     * @param registrar registers a mapping with the loader
      */
-    static synchronized void close() {
-        open = false;
+    static void createMappings(List<KeyBinding> bindings, Consumer<KeyMapping> registrar) {
+        for (var binding : bindings) {
+            try {
+                registrar.accept(binding.createMapping());
+            } catch (RuntimeException e) {
+                TridentLogger.error("Failed to register the key binding " + binding.mappingName() + " of addon " + binding.addonId(), e);
+            }
+        }
+    }
+
+    /**
+     * Logs the registered bindings. {@link AtlantisClient#start(ClientDelegate)} calls it after the
+     * {@link Addon.Client} methods ran.
+     */
+    static synchronized void logRegistered() {
         if (!BINDINGS.isEmpty()) {
             TridentLogger.info("Registered {} key {}: {}", BINDINGS.size(), BINDINGS.size() == 1 ? "binding" : "bindings", String.join(", ", BINDINGS.keySet()));
         }
@@ -161,12 +188,11 @@ public final class KeyBindings {
     }
 
     /**
-     * Removes all key bindings and ends the time of registration. Use only in tests.
+     * Removes all key bindings. Use only in tests.
      */
     @VisibleForTesting
     public static synchronized void resetForTesting() {
         BINDINGS.clear();
         snapshot = List.of();
-        open = false;
     }
 }

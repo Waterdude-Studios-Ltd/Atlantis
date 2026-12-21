@@ -170,7 +170,7 @@ object IntegrationArtifacts {
      * @param pixelmonJar the local Pixelmon jar of [PIXELMON_JAR_PROPERTY], or `null` to download Pixelmon
      * @param extraMods the extra mods of the cell, from [AddonRunsExtension.extraModsOf]
      * @param extraPlugins the extra plugins of the cell, from [AddonRunsExtension.extraPluginsOf]
-     * @param classPathModules the modules on the addon's run class path, as `group:name`
+     * @param classPathModules the modules on the run class path of the side, as `group:name`
      * @return the mods and plugins
      */
     fun of(
@@ -312,6 +312,18 @@ object IntegrationArtifacts {
     }
 
     /**
+     * Tells if the dependencies of a Gradle configuration are on the run class path of a side of the Fabric dev runs.
+     * The server has the runtime class path of `main` and Loom's remap configurations of `main` and `addonRun`. The
+     * client has these too, and those of `client` and `addonRunClient`.
+     *
+     * @param configuration the name of the configuration
+     * @param side the side
+     * @return `true` if the configuration is on that class path
+     */
+    fun isOnClassPath(configuration: String, side: Side): Boolean =
+        SERVER_CLASS_PATH.matches(configuration) || side == Side.CLIENT && CLIENT_CLASS_PATH.matches(configuration)
+
+    /**
      * Gives the mods of an integration.
      *
      * @param loader the loader of the runtime
@@ -351,6 +363,10 @@ object IntegrationArtifacts {
     }
 
     private const val UNIVERSAL_ARTIFACT = "atlantis"
+
+    private val SERVER_CLASS_PATH = Regex("runtimeClasspath|addonRunRuntimeClasspath|mod(AddonRun)?(Implementation|Api|RuntimeOnly|LocalRuntime)")
+
+    private val CLIENT_CLASS_PATH = Regex("clientRuntimeClasspath|addonRunClientRuntimeClasspath|mod(Client|AddonRunClient)(Implementation|Api|RuntimeOnly|LocalRuntime)")
 
     private val VERSION_PROPERTIES = mapOf(
         "net.fabricmc.fabric-api:fabric-api" to "addon.fabricApi",
