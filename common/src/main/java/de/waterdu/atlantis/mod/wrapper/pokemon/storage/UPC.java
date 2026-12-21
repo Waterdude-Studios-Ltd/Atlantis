@@ -69,7 +69,12 @@ public abstract class UPC<T, P extends UPokemon<?>> extends ModWrapper<T> implem
     public abstract @Nullable P get(int box, int slot);
 
     /**
+     * Puts a Pokémon in a slot of a box. A Pokémon of another slot of this PC moves. The Pokémon that was in the slot
+     * leaves the PC as {@link #remove} describes. Nothing changes if the slot holds the Pokémon already.
+     *
      * @param pokemon the Pokémon to put in the slot, or {@code null} to empty the slot
+     * @param box the index of the box
+     * @param slot the slot in the box
      * @return the Pokémon that was in the slot before, or {@code null}
      */
     public abstract @Nullable P set(@Nullable UPokemon<?> pokemon, int box, int slot);

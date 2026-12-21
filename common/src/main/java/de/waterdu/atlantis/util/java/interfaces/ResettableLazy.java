@@ -77,17 +77,20 @@ public sealed interface ResettableLazy<T> extends Supplier<T> permits Resettable
         }
 
         /**
-         * Gets the value. It calls the supplier if there is no value yet.
+         * Gets the value. It calls the supplier if there is no value yet. The value is read once, so a
+         * {@link #reset()} from another thread cannot make this return {@code null}.
          *
          * @return the value, or {@code null} if the supplier returned {@code null}
          */
         @Nullable
         @Override
         public T get() {
-            if (this.instance == null) {
-                this.instance = this.supplier.get();
+            var value = this.instance;
+            if (value == null) {
+                value = this.supplier.get();
+                this.instance = value;
             }
-            return this.instance;
+            return value;
         }
 
         /**

@@ -106,7 +106,7 @@ public class CobblemonParty extends UParty<PartyStore, CobblemonPokemon> {
     }
 
     /**
-     * Puts a Pokémon in the given slot, or empties the slot.
+     * Puts a Pokémon in the given slot, or empties the slot. A Pokémon of another slot of this party moves.
      *
      * @param slot the slot, from 0 to 5
      * @param pokemon the Pokémon to put in the slot, or {@code null} to empty the slot
@@ -119,7 +119,13 @@ public class CobblemonParty extends UParty<PartyStore, CobblemonPokemon> {
         if (pokemon == null) {
             party.remove(new PartyPosition(slot));
         } else {
-            party.set(slot, CobblemonPokemon.unwrap(pokemon));
+            var position = new PartyPosition(slot);
+            var added = CobblemonPokemon.unwrap(pokemon);
+            if (party.isValidPosition(position) && party.get(position) != added) {
+                party.remove(added);
+            }
+
+            party.set(position, added);
         }
         return old;
     }

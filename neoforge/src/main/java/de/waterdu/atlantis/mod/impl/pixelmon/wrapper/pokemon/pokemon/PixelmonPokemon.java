@@ -690,11 +690,17 @@ public class PixelmonPokemon extends UPokemon<Pokemon> {
      *
      * @param level the level to spawn the entity in
      * @param position the position to spawn the entity at
-     * @return the entity of the Pokémon
+     * @return the entity of the Pokémon, or {@code null} if the level refused it
      */
     @Override
-    public PixelmonPokemonEntity spawn(ServerLevel level, Vec3 position) {
-        return new PixelmonPokemonEntity(this.dereference().getOrSpawnPixelmon(level, position.x, position.y, position.z));
+    public @Nullable PixelmonPokemonEntity spawn(ServerLevel level, Vec3 position) {
+        var existing = this.entity();
+        if (existing != null) {
+            return existing;
+        }
+
+        var entity = this.dereference().getOrSpawnPixelmon(level, position.x, position.y, position.z);
+        return entity == null ? null : new PixelmonPokemonEntity(entity);
     }
 
     /**

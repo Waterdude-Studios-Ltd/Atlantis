@@ -14,6 +14,7 @@ import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.proxy.delegate.ModLoaderDelegate;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.server.ServerUtils;
+import de.waterdu.atlantis.util.text.SectionSigns;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.sound.Sound;
 import net.kyori.adventure.text.ComponentLike;
@@ -130,13 +131,21 @@ public final class Adventure {
     }
 
     /**
-     * Parses a MiniMessage string, for example {@code <red>Hello <bold>world</bold>}.
+     * Parses a MiniMessage string, for example {@code <red>Hello <bold>world</bold>}. A legacy code with {@code §}, such
+     * as {@code §c}, becomes a style. In the value of an event, such as a command, it stays as it is. A code with
+     * {@code &} is text.
      *
      * @param miniMessage the MiniMessage string
      * @return the Adventure component
      */
     public static net.kyori.adventure.text.Component parse(String miniMessage) {
-        return MiniMessage.miniMessage().deserialize(miniMessage);
+        if (miniMessage.indexOf(LegacyComponentSerializer.SECTION_CHAR) < 0) {
+            return MiniMessage.miniMessage().deserialize(miniMessage);
+        }
+
+        var hidden = MiniMessage.miniMessage().deserialize(SectionSigns.hide(miniMessage));
+        var json = SectionSigns.show(Serializer.GSON.serialize(hidden));
+        return Adventure.expandLegacyCodes(Serializer.GSON.deserialize(json));
     }
 
     /**

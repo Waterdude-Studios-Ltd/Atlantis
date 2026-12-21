@@ -302,7 +302,9 @@ public final class EntityUtils {
     }
 
     /**
-     * Adds the values to the velocity of the entity and marks that the velocity changed.
+     * Adds the values to the velocity of the entity and marks that the velocity changed. The client of a player
+     * controls the movement, and the server does not know the real motion. Thus, the motion of a player becomes the value
+     * of the server, which is usually about zero, plus the added values.
      *
      * @param entity the entity to push
      * @param x the value to add on the X axis
@@ -311,7 +313,7 @@ public final class EntityUtils {
      */
     public static void addVelocity(Entity entity, double x, double y, double z) {
         entity.setDeltaMovement(entity.getDeltaMovement().add(x, y, z));
-        entity.hasImpulse = true;
+        EntityUtils.markVelocity(entity);
     }
 
     /**
@@ -325,7 +327,20 @@ public final class EntityUtils {
      */
     public static void setVelocity(Entity entity, double x, double y, double z) {
         entity.setDeltaMovement(NumberUtils.boundFloat(x), NumberUtils.boundFloat(y), NumberUtils.boundFloat(z));
+        EntityUtils.markVelocity(entity);
+    }
+
+    /**
+     * Marks that the velocity of an entity changed, so that the clients get it. {@code hasImpulse} reaches only the
+     * players who see the entity, so a player needs {@code hurtMarked} too, which also reaches that player.
+     *
+     * @param entity the entity
+     */
+    private static void markVelocity(Entity entity) {
         entity.hasImpulse = true;
+        if (entity instanceof ServerPlayer) {
+            entity.hurtMarked = true;
+        }
     }
 
     /**

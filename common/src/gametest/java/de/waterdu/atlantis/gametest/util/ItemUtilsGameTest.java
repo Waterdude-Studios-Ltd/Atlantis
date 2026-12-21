@@ -25,10 +25,12 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.EquipmentSlotGroup;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.Rarity;
@@ -423,9 +425,10 @@ public final class ItemUtilsGameTest {
         var position = LevelPosition.of(ConfigurableLevel.of(helper.getLevel()), new LocalPosition(at.x, at.y, at.z));
         var modified = new AtomicReference<ItemEntity>();
 
-        var entity = ItemUtils.drop(new ItemStack(Items.EMERALD, 2), position, modified::set);
+        var entities = ItemUtils.drop(new ItemStack(Items.EMERALD, 2), position, modified::set);
 
-        helper.assertTrue(entity != null, "no item entity created");
+        helper.assertValueEqual(entities.size(), 1, "number of item entities");
+        var entity = entities.getFirst();
         helper.assertTrue(modified.get() == entity, "modifier did not receive the entity");
         helper.assertValueEqual(entity.getItem().getCount(), 2, "dropped count");
         helper.succeedWhen(() -> {
@@ -1009,5 +1012,195 @@ public final class ItemUtilsGameTest {
             }
         }
         return lines;
+    }
+
+    /**
+     * Checks that {@link ItemUtils#giveOrDrop} neither loses nor adds items, and that the inventory and each dropped
+     * entity can be saved, for each amount, kind of stack and fill of the inventory.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void giveOrDropKeepsEachAmountAndCanBeSaved(GameTestHelper helper) {
+        var player = player(helper);
+        for (var count : List.of(0, 1, 63, 64, 65, 99, 100, 128, 1000)) {
+            for (var free = 0; free <= 2; free++) {
+                checkGiveOrDrop(helper, player, new ItemStack(Items.DIAMOND, count), free, 64);
+                checkGiveOrDrop(helper, player, new ItemStack(Items.ENDER_PEARL, count), free, 16);
+                checkGiveOrDrop(helper, player, sized(Items.DIAMOND, count, 5), free, 5);
+                checkGiveOrDrop(helper, player, sized(Items.DIAMOND, count, 99), free, 99);
+                checkGiveOrDrop(helper, player, sized(Items.DIAMOND, count, 200), free, 99);
+                checkGiveOrDrop(helper, player, sized(Items.DIAMOND, count, 0), free, 1);
+                checkGiveOrDrop(helper, player, sized(Items.DIAMOND, count, -5), free, 1);
+            }
+        }
+
+        for (var count : List.of(0, 1, 2, 99, 100, 128)) {
+            for (var free = 0; free <= 2; free++) {
+                checkGiveOrDrop(helper, player, new ItemStack(Items.DIAMOND_SWORD, count), free, 1);
+                checkGiveOrDrop(helper, player, damaged(count), free, 1);
+                var stackable = damaged(count);
+                stackable.set(DataComponents.MAX_STACK_SIZE, 64);
+                checkGiveOrDrop(helper, player, stackable, free, 64);
+            }
+        }
+
+        player.getInventory().clearContent();
+        helper.succeed();
+    }
+
+    /**
+     * Checks that {@link ItemUtils#giveOrElse} runs the fallback once, with the whole rest of a stack that is larger
+     * than a normal stack, also for a damaged stack.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void giveOrElsePassesTheWholeRestOnce(GameTestHelper helper) {
+        var player = player(helper);
+        for (var stack : List.of(new ItemStack(Items.DIAMOND, 200), damaged(200))) {
+            fill(player);
+            player.getInventory().items.set(3, ItemStack.EMPTY);
+            var item = stack.getItem();
+            var rests = new ArrayList<Integer>();
+
+            var given = ItemUtils.giveOrElse(player, stack, rest -> rests.add(rest.getCount()));
+
+            helper.assertFalse(given, "giveOrElse reported a complete give");
+            helper.assertValueEqual(rests, List.of(200 - stack.getMaxStackSize()), "rests of " + item);
+            helper.assertValueEqual(player.getInventory().countItem(item), stack.getMaxStackSize(), "count in the inventory of " + item);
+        }
+
+        helper.succeed();
+    }
+
+    /**
+     * Checks that an added attribute modifier keeps the armor and toughness of armor and the damage of a sword, and
+     * that a second modifier does not add them again.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void anAttributeModifierKeepsTheValuesOfTheItem(GameTestHelper helper) {
+        var speed = new AttributeModifier(ResourceLocation.fromNamespaceAndPath("atlantis_test", "speed"), 0.5, AttributeModifier.Operation.ADD_VALUE);
+        var luck = new AttributeModifier(ResourceLocation.fromNamespaceAndPath("atlantis_test", "luck"), 1, AttributeModifier.Operation.ADD_VALUE);
+        var chestplate = ItemBuilder.builder(Items.DIAMOND_CHESTPLATE).attribute(Attributes.MOVEMENT_SPEED, speed).attribute(Attributes.LUCK, luck).buildAsStack();
+        var sword = ItemBuilder.builder(Items.DIAMOND_SWORD).attribute(Attributes.MOVEMENT_SPEED, speed).buildAsStack();
+
+        helper.assertValueEqual(modifiers(chestplate, EquipmentSlot.CHEST), List.of("minecraft:generic.armor=8.0", "minecraft:generic.armor_toughness=2.0", "minecraft:generic.movement_speed=0.5", "minecraft:generic.luck=1.0"), "modifiers of the chestplate");
+        helper.assertValueEqual(modifiers(sword, EquipmentSlot.MAINHAND).size(), 3, "number of modifiers of the sword");
+        helper.succeed();
+    }
+
+    /**
+     * Lists the attribute modifiers that a stack gives in a slot.
+     *
+     * @param stack the stack
+     * @param slot the slot
+     * @return each modifier as {@code attribute=amount}
+     */
+    private static List<String> modifiers(ItemStack stack, EquipmentSlot slot) {
+        var modifiers = new ArrayList<String>();
+        stack.forEachModifier(slot, (attribute, modifier) -> modifiers.add(attribute.unwrapKey().orElseThrow().location() + "=" + modifier.amount()));
+        return modifiers;
+    }
+
+    /**
+     * Gives a stack to a player whose inventory has some free slots, and checks the items and their saves.
+     *
+     * @param helper the GameTest helper
+     * @param player the player
+     * @param stack the stack to give
+     * @param free the number of free slots
+     * @param size the number of items that one saved stack can hold
+     */
+    private static void checkGiveOrDrop(GameTestHelper helper, ServerPlayer player, ItemStack stack, int free, int size) {
+        fill(player);
+        var items = player.getInventory().items;
+        for (var slot = 0; slot < free; slot++) {
+            items.set(slot, ItemStack.EMPTY);
+        }
+
+        var count = stack.getCount();
+        var name = stack + " with " + free + " free slots and stacks of " + stack.get(DataComponents.MAX_STACK_SIZE);
+        var given = new ArrayList<ItemStack>();
+        var dropped = new ArrayList<ItemEntity>();
+        var complete = ItemUtils.giveOrDrop(player, stack, given::add, dropped::add);
+
+        var kept = 0;
+        for (var item : items) {
+            if (!item.is(Items.STONE) && !item.isEmpty()) {
+                kept += item.getCount();
+                item.save(helper.getLevel().registryAccess());
+                helper.assertTrue(item.getCount() <= size, "slot with " + item.getCount() + " items: " + name);
+            }
+        }
+
+        var onGround = 0;
+        for (var entity : dropped) {
+            var item = entity.getItem();
+            onGround += item.getCount();
+            entity.saveWithoutId(new CompoundTag());
+            helper.assertTrue(item.getCount() >= 1 && item.getCount() <= size, "entity with " + item.getCount() + " items: " + name);
+            entity.discard();
+        }
+
+        helper.assertValueEqual(kept, Math.min(count, free * size), "items in the inventory: " + name);
+        helper.assertValueEqual(kept + onGround, count, "all items: " + name);
+        helper.assertValueEqual(complete, dropped.isEmpty(), "result: " + name);
+        helper.assertValueEqual(given.size(), complete ? 1 : 0, "onGive calls: " + name);
+        helper.assertTrue(stack.isEmpty(), "items left in the given stack: " + name);
+    }
+
+    /**
+     * Makes a stack with its own maximum stack size.
+     *
+     * @param item the item
+     * @param count the count
+     * @param size the maximum stack size
+     * @return the stack
+     */
+    private static ItemStack sized(Item item, int count, int size) {
+        var stack = new ItemStack(item, count);
+        stack.set(DataComponents.MAX_STACK_SIZE, size);
+        return stack;
+    }
+
+    /**
+     * Makes a stack of damaged pickaxes.
+     *
+     * @param count the count
+     * @return the stack
+     */
+    private static ItemStack damaged(int count) {
+        var stack = new ItemStack(Items.DIAMOND_PICKAXE, count);
+        stack.set(DataComponents.DAMAGE, 5);
+        return stack;
+    }
+
+    /**
+     * Checks that {@link ItemUtils#drop} spawns one entity for each stack, runs the modifier for each, and does not
+     * change the given stack, and that an empty stack drops nothing.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void dropSpawnsOneEntityForEachStack(GameTestHelper helper) {
+        var at = helper.absoluteVec(Vec3.atBottomCenterOf(INSIDE));
+        var position = LevelPosition.of(ConfigurableLevel.of(helper.getLevel()), new LocalPosition(at.x, at.y, at.z));
+        var modified = new ArrayList<ItemEntity>();
+        var diamonds = new ItemStack(Items.DIAMOND, 150);
+
+        var entities = ItemUtils.drop(diamonds, position, modified::add);
+        var swords = ConfigurableItemStack.of("minecraft:diamond_sword count:3").drop(position, entity -> {});
+
+        helper.assertValueEqual(entities.stream().map(entity -> entity.getItem().getCount()).toList(), List.of(64, 64, 22), "counts of the diamonds");
+        helper.assertValueEqual(modified, entities, "entities that the modifier got");
+        helper.assertValueEqual(diamonds.getCount(), 150, "count of the given stack");
+        helper.assertValueEqual(swords.size(), 3, "number of swords");
+        helper.assertTrue(ItemUtils.drop(ItemStack.EMPTY, position, entity -> {}).isEmpty(), "an empty stack dropped");
+        entities.forEach(ItemEntity::discard);
+        swords.forEach(ItemEntity::discard);
+        helper.succeed();
     }
 }

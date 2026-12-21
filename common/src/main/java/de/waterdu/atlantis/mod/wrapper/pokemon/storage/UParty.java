@@ -66,6 +66,9 @@ public abstract class UParty<T, P extends UPokemon<?>> extends ModWrapper<T> imp
     public abstract @Nullable P get(int slot);
 
     /**
+     * Puts a Pokémon in a slot. A Pokémon of another slot of this party moves. The Pokémon that was in the slot leaves the
+     * party as {@link #remove} describes. Nothing changes if the slot holds the Pokémon already.
+     *
      * @param slot the slot, from 0 to 5
      * @param pokemon the Pokémon to put in the slot, or {@code null} to empty the slot
      * @return the Pokémon that was in the slot before, or {@code null}

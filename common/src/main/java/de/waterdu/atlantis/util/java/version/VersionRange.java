@@ -7,7 +7,8 @@ import java.util.List;
  * A set of version constraints, for example {@code >=1.2.0 <2.0.0 || ^3.1.0}. All space-separated constraints must
  * match. {@code ||} separates alternatives. The range supports {@code *}, {@code =}, {@code >}, {@code >=}, {@code <},
  * {@code <=}, {@code ~} (same minor, or same major if only a major is given) and {@code ^} (same major, or same
- * leftmost non-zero component). A bare version requires an exact match.
+ * leftmost non-zero component). A bare version requires an exact match. The upper bound of {@code ~} and {@code ^} also
+ * leaves out the pre-releases of the next version: {@code ^10.0.0} does not match {@code 11.0.0-beta.1}.
  */
 public record VersionRange(List<List<Constraint>> alternatives) {
 
@@ -73,19 +74,31 @@ public record VersionRange(List<List<Constraint>> alternatives) {
             case "~" -> {
                 constraints.add(new Constraint(Comparison.GREATER_OR_EQUAL, version));
                 constraints.add(new Constraint(Comparison.LESS, components == 1
-                        ? new Version(version.major() + 1, 0, 0)
-                        : new Version(version.major(), version.minor() + 1, 0)));
+                        ? VersionRange.lowest(version.major() + 1, 0, 0)
+                        : VersionRange.lowest(version.major(), version.minor() + 1, 0)));
             }
             case "^" -> {
                 constraints.add(new Constraint(Comparison.GREATER_OR_EQUAL, version));
                 constraints.add(new Constraint(Comparison.LESS, version.major() > 0 || components == 1
-                        ? new Version(version.major() + 1, 0, 0)
+                        ? VersionRange.lowest(version.major() + 1, 0, 0)
                         : version.minor() > 0 || components == 2
-                        ? new Version(0, version.minor() + 1, 0)
-                        : new Version(0, 0, version.patch() + 1)));
+                        ? VersionRange.lowest(0, version.minor() + 1, 0)
+                        : VersionRange.lowest(0, 0, version.patch() + 1)));
             }
             default -> constraints.add(new Constraint(Comparison.EQUAL, version));
         }
+    }
+
+    /**
+     * Makes the lowest pre-release of a version, such as {@code 11.0.0-0}. Every other pre-release of it is greater.
+     *
+     * @param major the major number
+     * @param minor the minor number
+     * @param patch the patch number
+     * @return the lowest pre-release
+     */
+    private static Version lowest(int major, int minor, int patch) {
+        return new Version(major, minor, patch, List.of("0"));
     }
 
     /**

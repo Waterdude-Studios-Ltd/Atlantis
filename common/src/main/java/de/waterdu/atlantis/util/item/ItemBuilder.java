@@ -1,5 +1,7 @@
 package de.waterdu.atlantis.util.item;
 
+import de.waterdu.atlantis.mod.Mods;
+import de.waterdu.atlantis.mod.proxy.delegate.ModLoaderDelegate;
 import net.minecraft.core.Holder;
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.component.DataComponents;
@@ -401,7 +403,8 @@ public final class ItemBuilder {
     }
 
     /**
-     * Adds an attribute modifier to the stack.
+     * Adds an attribute modifier to the stack. The stack keeps the modifiers that its item has by default, such as the
+     * armor of a chestplate.
      *
      * @param attribute the attribute to change
      * @param modifier the modifier
@@ -412,9 +415,25 @@ public final class ItemBuilder {
         this.stack.componentScope(
                 DataComponents.ATTRIBUTE_MODIFIERS,
                 () -> ItemAttributeModifiers.EMPTY,
-                modifiers -> modifiers.withModifierAdded(attribute, modifier, slot)
+                modifiers -> this.withDefaults(modifiers).withModifierAdded(attribute, modifier, slot)
         );
         return this;
+    }
+
+    /**
+     * Fills empty attribute modifiers with the defaults of the item. Minecraft uses these defaults, for example the
+     * armor of a chestplate, only while the stack has no modifier of its own.
+     *
+     * @param modifiers the modifiers of the stack
+     * @return the modifiers, or the defaults of the item if there are none
+     */
+    private ItemAttributeModifiers withDefaults(ItemAttributeModifiers modifiers) {
+        if (!modifiers.modifiers().isEmpty()) {
+            return modifiers;
+        }
+
+        var defaults = Mods.isDelegatePresent(ModLoaderDelegate.class) ? Mods.modLoader().defaultAttributeModifiers(this.stack) : this.stack.getItem().getDefaultAttributeModifiers();
+        return defaults.withTooltip(modifiers.showInTooltip());
     }
 
     /**
@@ -525,7 +544,8 @@ public final class ItemBuilder {
     }
 
     /**
-     * Adds the stack to the inventory of the player and drops the part that does not fit.
+     * Adds the stack to the inventory of the player and drops the part that does not fit. The stack of the builder is
+     * empty afterwards.
      * See {@link ItemUtils#giveOrDrop(Player, ItemStack, Consumer, Consumer)}.
      *
      * @param player the player that gets the stack

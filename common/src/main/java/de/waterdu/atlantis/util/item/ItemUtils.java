@@ -720,17 +720,49 @@ public final class ItemUtils {
     }
 
     /**
-     * Adds the stack to the inventory of the player. This changes the count of {@code stack}.
+     * Adds the stack to the inventory of the player. This changes the count of {@code stack}. A maximum stack size
+     * outside {@code 1} to {@code 99}, which Minecraft cannot save, is set to the nearest of these. The inventory of a
+     * player in creative mode always takes the full stack, as in vanilla: what does not fit is gone.
      *
-     * @param orElse gets the part of the stack that does not fit
+     * @param player the player that gets the stack
+     * @param stack the stack to give. An empty stack always fits.
+     * @param orElse gets the part of the stack that does not fit, once. This stack can be larger than a normal stack, and
+     *     then Minecraft cannot save it: pass it to {@link #drop(ItemStack, LevelPosition, Player, Consumer)}, or split it.
      * @return {@code true} if the inventory takes the full stack
      */
     public static boolean giveOrElse(Player player, ItemStack stack, Consumer<ItemStack> orElse) {
-        if (!player.addItem(stack)) {
-            orElse.accept(stack);
-            return false;
+        ItemUtils.limitMaxStackSize(stack);
+        while (!stack.isEmpty()) {
+            var part = stack.split(stack.isDamaged() ? ItemUtils.savedStackSize(stack) : stack.getCount());
+            if (!player.addItem(part)) {
+                stack.grow(part.getCount());
+                orElse.accept(stack);
+                return false;
+            }
         }
         return true;
+    }
+
+    /**
+     * Sets a maximum stack size that Minecraft cannot save to the nearest one that it can save.
+     *
+     * @param stack the stack to change
+     */
+    private static void limitMaxStackSize(ItemStack stack) {
+        var size = stack.get(DataComponents.MAX_STACK_SIZE);
+        if (size != null && size != Math.clamp(size, 1, Item.ABSOLUTE_MAX_STACK_SIZE)) {
+            stack.set(DataComponents.MAX_STACK_SIZE, Math.clamp(size, 1, Item.ABSOLUTE_MAX_STACK_SIZE));
+        }
+    }
+
+    /**
+     * Gets the number of items that one stack can hold so that Minecraft can save it.
+     *
+     * @param stack the stack
+     * @return the maximum stack size, from {@code 1} to {@code 99}
+     */
+    private static int savedStackSize(ItemStack stack) {
+        return Math.clamp(stack.getMaxStackSize(), 1, Item.ABSOLUTE_MAX_STACK_SIZE);
     }
 
     /**
@@ -739,10 +771,10 @@ public final class ItemUtils {
      *
      * @param stack the stack to drop
      * @param position the position to drop the stack at
-     * @param modifier runs before the entity spawns
-     * @return the item entity, or {@code null} if it could not be created
+     * @param modifier runs for each entity before it spawns
+     * @return the item entities, or an empty list if the stack is empty
      */
-    public static @Nullable ItemEntity drop(ConfigurableItemStack stack, LevelPosition position, Consumer<ItemEntity> modifier) {
+    public static List<ItemEntity> drop(ConfigurableItemStack stack, LevelPosition position, Consumer<ItemEntity> modifier) {
         return ItemUtils.drop(stack, position, null, modifier);
     }
 
@@ -752,10 +784,10 @@ public final class ItemUtils {
      *
      * @param stack the stack to drop
      * @param position the position to drop the stack at
-     * @param modifier runs before the entity spawns
-     * @return the item entity, or {@code null} if it could not be created
+     * @param modifier runs for each entity before it spawns
+     * @return the item entities, or an empty list if the stack is empty
      */
-    public static @Nullable ItemEntity drop(ItemStack stack, LevelPosition position, Consumer<ItemEntity> modifier) {
+    public static List<ItemEntity> drop(ItemStack stack, LevelPosition position, Consumer<ItemEntity> modifier) {
         return ItemUtils.drop(stack, position, null, modifier);
     }
 
@@ -765,31 +797,47 @@ public final class ItemUtils {
      * @param stack the stack to drop
      * @param position the position to drop the stack at
      * @param owner the thrower of the item, or {@code null} for no owner
-     * @param modifier runs before the entity spawns
-     * @return the item entity, or {@code null} if it could not be created
+     * @param modifier runs for each entity before it spawns
+     * @return the item entities, or an empty list if the stack is empty
      */
-    public static @Nullable ItemEntity drop(ConfigurableItemStack stack, LevelPosition position, @Nullable Player owner, Consumer<ItemEntity> modifier) {
+    public static List<ItemEntity> drop(ConfigurableItemStack stack, LevelPosition position, @Nullable Player owner, Consumer<ItemEntity> modifier) {
         return ItemUtils.drop(stack.newStack(), position, owner, modifier);
     }
 
     /**
-     * Spawns the item entity on the server thread.
-     * If you call this from another thread, the entity spawns after this method returns.
+     * Spawns the stack as item entities on the server thread, one for each full stack and one for the rest, so there is
+     * no limit for a very large count. If you call this from another thread, the entities spawn after this method
+     * returns.
      *
-     * @param owner becomes the thrower. The item also stays for 10 minutes instead of 5.
-     * @param modifier runs before the entity spawns, on the thread of the caller
+     * @param stack the stack to drop, which does not change. Each entity holds a copy.
+     * @param position the position to drop the stack at
+     * @param owner becomes the thrower, or {@code null} for no owner. With an owner, the items also stay for 10 minutes
+     *     instead of 5.
+     * @param modifier runs for each entity before it spawns, on the thread of the caller
+     * @return the item entities, or an empty list if the stack is empty
      */
-    public static @Nullable ItemEntity drop(ItemStack stack, LevelPosition position, @Nullable Player owner, Consumer<ItemEntity> modifier) {
-        return EntityUtils.createEntity(EntityType.ITEM, position, false, true, entity -> {
-            entity.setItem(stack);
+    public static List<ItemEntity> drop(ItemStack stack, LevelPosition position, @Nullable Player owner, Consumer<ItemEntity> modifier) {
+        var rest = stack.copy();
+        ItemUtils.limitMaxStackSize(rest);
 
-            if (owner != null) {
-                entity.setExtendedLifetime();
-                entity.setThrower(owner);
+        var entities = new ArrayList<ItemEntity>();
+        while (!rest.isEmpty()) {
+            var part = rest.split(ItemUtils.savedStackSize(rest));
+            var spawned = EntityUtils.createEntity(EntityType.ITEM, position, false, true, entity -> {
+                entity.setItem(part);
+
+                if (owner != null) {
+                    entity.setExtendedLifetime();
+                    entity.setThrower(owner);
+                }
+
+                modifier.accept(entity);
+            });
+            if (spawned != null) {
+                entities.add(spawned);
             }
-
-            modifier.accept(entity);
-        });
+        }
+        return entities;
     }
 
     /**
@@ -809,7 +857,7 @@ public final class ItemUtils {
      * See {@link #giveOrDrop(Player, ItemStack, Consumer, Consumer)}.
      *
      * @param player the player that gets the stack
-     * @param stack the stack to give. Its count changes.
+     * @param stack the stack to give. It is empty afterwards.
      * @return {@code true} if the inventory takes the full stack
      */
     public static boolean giveOrDrop(Player player, ItemStack stack) {
@@ -823,7 +871,7 @@ public final class ItemUtils {
      * @param player the player that gets the stack
      * @param stack the stack to give
      * @param onGive runs if the inventory takes the full stack
-     * @param onDrop runs if an item entity is dropped
+     * @param onDrop runs for each item entity that is dropped
      * @return {@code true} if the inventory takes the full stack
      */
     public static boolean giveOrDrop(Player player, ConfigurableItemStack stack, Consumer<ItemStack> onGive, Consumer<ItemEntity> onDrop) {
@@ -834,17 +882,18 @@ public final class ItemUtils {
      * Drops the part that does not fit at the player, with the player as owner.
      * See {@link #drop(ItemStack, LevelPosition, Player, Consumer)}.
      *
+     * @param player the player that gets the stack
+     * @param stack the stack to give. It is empty afterwards.
      * @param onGive runs if the inventory takes the full stack, with a copy of the stack as it was before the give
-     * @param onDrop runs if an item entity is dropped
+     * @param onDrop runs for each item entity that is dropped. A part of more than one full stack gives more than one.
      * @return {@code true} if the inventory takes the full stack
      */
     public static boolean giveOrDrop(Player player, ItemStack stack, Consumer<ItemStack> onGive, Consumer<ItemEntity> onDrop) {
         var given = stack.copy();
-        if (ItemUtils.giveOrElse(player, stack, orElse -> {
-            var drop = ItemUtils.drop(orElse, LevelPosition.of(player), player, entity -> {});
-            if (drop != null) {
-                onDrop.accept(drop);
-            }
+        if (ItemUtils.giveOrElse(player, stack, rest -> {
+            var entities = ItemUtils.drop(rest, LevelPosition.of(player), player, entity -> {});
+            rest.setCount(0);
+            entities.forEach(onDrop);
         })) {
             onGive.accept(given);
             return true;

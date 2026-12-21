@@ -7,6 +7,7 @@ import com.google.gson.JsonParseException;
 import com.google.gson.JsonPrimitive;
 import com.google.gson.JsonSerializationContext;
 import com.google.gson.JsonSerializer;
+import net.minecraft.ResourceLocationException;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
@@ -27,9 +28,15 @@ public class ConfigurableLevel {
      * Creates a reference to the level with the given id.
      *
      * @param key the level id. The namespace defaults to {@code minecraft}.
+     * @throws ResourceLocationException if the id is empty or not valid
      */
     public ConfigurableLevel(String key) {
-        this.key = LevelUtils.dimension(key);
+        var dimension = LevelUtils.dimension(key);
+        if (dimension == null) {
+            throw new ResourceLocationException("The level ID is empty");
+        }
+
+        this.key = dimension;
     }
 
     /**

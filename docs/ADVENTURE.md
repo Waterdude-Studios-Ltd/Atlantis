@@ -58,7 +58,7 @@ Audiences.permission("mymod.notify", PermissionDefault.GAMEMASTER).sendActionBar
 |---|---|
 | `Adventure.toNative(component)` | Adventure to Minecraft |
 | `Adventure.toAdventure(component)` | Minecraft to Adventure. Legacy codes such as `§c` become styles. |
-| `Adventure.parse(string)`, `Adventure.compile(string)` | MiniMessage to an Adventure or a Minecraft component |
+| `Adventure.parse(string)`, `Adventure.compile(string)` | MiniMessage to an Adventure or a Minecraft component. A `§` code becomes a style, and a `&` code is text. |
 | `Adventure.serialize(component)`, `Adventure.plain(component)` | a component to MiniMessage or to plain text |
 | `Adventure.key(location)`, `Adventure.location(key)` | resource locations and keys |
 
@@ -78,10 +78,11 @@ Audiences.permission("mymod.notify", PermissionDefault.GAMEMASTER).sendActionBar
   `friendlyName`, `next` and `wool` give the name, the next named color and the wool that shows a color.
 - `Tags` holds the color and decoration tags and `<reset>` as constants for code, such as `Tags.GOLD + "Rank"`, with
   `Tags.close(tag)` and `Tags.hex(rgb)`. See [Text](ADDON_STYLE_GUIDE.md#7-text).
-- `TextUtils.escape` makes legacy codes and formatting tags literal. Use it for names and other text that players can
-  change. `\<red>` is a literal `<red>`.
-- `Text.of("<click:run_command:/spawn>Spawn").miniMessage()` compiles with every MiniMessage tag and ignores color
-  codes. Do not use it for text that players can change. Placeholders are replaced before the text is parsed.
+- `TextUtils.escape` makes `&` codes and formatting tags literal. A `§` stays formatting, because a client reads it as
+  formatting in any text. Use it for names and other text that players can change. `\<red>` is a literal `<red>`.
+- `Text.of("<click:run_command:/spawn>Spawn").miniMessage()` compiles with every MiniMessage tag. A `§` code
+  becomes a style, and a `&` code is text. Do not use it for text that players can change. Placeholders are replaced
+  before the text is parsed.
 - `Text.of(component)` keeps the styling of an Adventure component as MiniMessage.
 - `MessageUtils`, `TextUtils.asComponent` and `TextUtils.asText` accept Adventure components.
 

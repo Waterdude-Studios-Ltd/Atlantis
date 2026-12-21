@@ -61,6 +61,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerCommonPacketListenerImpl;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.ItemAttributeModifiers;
 import net.minecraft.world.level.ForcedChunksSavedData;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -605,6 +606,17 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
      */
     default boolean canReceiveFrames(ServerCommonPacketListenerImpl listener) {
         return false;
+    }
+
+    /**
+     * Gets the attribute modifiers that an item gives to a stack without modifiers of its own, such as the armor of a
+     * chestplate. On NeoForge, an item can make them depend on the stack.
+     *
+     * @param stack the stack
+     * @return the default modifiers of the item
+     */
+    default ItemAttributeModifiers defaultAttributeModifiers(ItemStack stack) {
+        return stack.getItem().getDefaultAttributeModifiers();
     }
 
     /**

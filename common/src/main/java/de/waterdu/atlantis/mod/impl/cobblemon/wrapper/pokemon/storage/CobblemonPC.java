@@ -108,7 +108,7 @@ public class CobblemonPC extends UPC<PCStore, CobblemonPokemon> {
     }
 
     /**
-     * Puts a Pokémon at the given position, or empties the position.
+     * Puts a Pokémon at the given position, or empties the position. A Pokémon of another position of this PC moves.
      *
      * @param pokemon the Pokémon to put in the slot, or {@code null} to empty the slot
      * @param box the box index
@@ -123,7 +123,12 @@ public class CobblemonPC extends UPC<PCStore, CobblemonPokemon> {
         if (pokemon == null) {
             pc.remove(position);
         } else {
-            pc.set(position, CobblemonPokemon.unwrap(pokemon));
+            var added = CobblemonPokemon.unwrap(pokemon);
+            if (pc.isValidPosition(position) && pc.get(position) != added) {
+                pc.remove(added);
+            }
+
+            pc.set(position, added);
         }
         return old;
     }

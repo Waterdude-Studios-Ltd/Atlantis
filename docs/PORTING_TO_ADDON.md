@@ -618,7 +618,7 @@ Forge `Event` subclasses posted on a private `IEventBus` become Atlantis payload
 | `PixelmonSpecies.fromName(name)` | `Mods.pokemon().hasSpecies(name)` then `.species(name)` |
 | `species.getForms()`, `pokemon.getForm()` | `species.forms()`, `pokemon.form()` |
 | `Element` | `UElementalType<?>` (`pokemon.types()`, `move.template().elementalType()`) |
-| `pokemon.getPersistentData()` | `pokemon.persistentData()` |
+| `pokemon.getPersistentData()` | `pokemon.persistentData()` to read, `pokemon.editPersistentData(tag -> ...)` to write |
 | `pokemon.getMoveset()`, `Attack.ppLevel` | `pokemon.moveset().moves()`, `move.ppUps()` / `setPPUps(int)` |
 | `pokemon.getHeldItemAsItemHeld()` | `pokemon.heldItem()` (an `ItemStack`, empty for none) |
 | `SpriteItemHelper.getPhoto(pokemon)` | `pokemon.toItem()` |

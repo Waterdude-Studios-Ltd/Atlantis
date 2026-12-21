@@ -54,6 +54,7 @@ import de.waterdu.atlantis.mod.impl.pixelmon.wrapper.pokemon.battle.PixelmonBatt
 import de.waterdu.atlantis.mod.impl.pixelmon.wrapper.pokemon.entity.PixelmonPokemonEntity;
 import de.waterdu.atlantis.mod.impl.pixelmon.wrapper.pokemon.pokemon.PixelmonPokemon;
 import de.waterdu.atlantis.mod.impl.pixelmon.wrapper.pokemon.pokemon.properties.PixelmonPokeBall;
+import de.waterdu.atlantis.mod.impl.pixelmon.wrapper.pokemon.storage.PixelmonSlots;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.BattleEndReason;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.UBattleParticipant;
@@ -61,6 +62,7 @@ import de.waterdu.atlantis.mod.wrapper.pokemon.battle.UBattleResult;
 import de.waterdu.atlantis.util.config.Key;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import net.minecraft.server.level.ServerPlayer;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
 import org.jspecify.annotations.Nullable;
 
@@ -81,6 +83,9 @@ public final class PixelmonEventBridge {
      * Subscribes to the Pixelmon events. Each handler emits the matching {@link UEvent}. For cancelable events, a
      * canceled payload cancels the Pixelmon event. Changed values, such as the new level, go back to the Pixelmon
      * event.
+     * <p>
+     * After all other listeners, an evolution is canceled if a listener took the Pokémon out of its storage. Pixelmon
+     * would else start it without an entity, and the player could not close the evolution screen.
      *
      * @param bus the Pixelmon event bus
      */
@@ -123,6 +128,11 @@ public final class PixelmonEventBridge {
 
         bus.addListener(EvolveEvent.Pre.class, event -> {
             if (emit(UEvent.POKEMON_EVOLVE_PRE, new EvolveEventPayload.Pre(event, event.getPlayer(), pokemon(event.getPokemon()))).cancelled()) {
+                event.setCanceled(true);
+            }
+        });
+        bus.addListener(EventPriority.LOWEST, false, EvolveEvent.Pre.class, event -> {
+            if (event.getPlayer() != null && !PixelmonSlots.isHeld(event.getPokemon())) {
                 event.setCanceled(true);
             }
         });

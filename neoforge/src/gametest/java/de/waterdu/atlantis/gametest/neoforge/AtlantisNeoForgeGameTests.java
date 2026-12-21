@@ -17,12 +17,14 @@ import java.util.Collection;
 public final class AtlantisNeoForgeGameTests {
 
     /**
-     * Registers {@link Generator} when NeoForge fires {@link RegisterGameTestsEvent}.
+     * Registers {@link Generator} when NeoForge fires {@link RegisterGameTestsEvent}, and the items of
+     * {@link NeoForgeItemGameTest}.
      *
      * @param modEventBus the event bus of the mod
      */
     public AtlantisNeoForgeGameTests(IEventBus modEventBus) {
         modEventBus.addListener(RegisterGameTestsEvent.class, event -> event.register(Generator.class));
+        NeoForgeItemGameTest.register(modEventBus);
     }
 
     /**
@@ -36,7 +38,7 @@ public final class AtlantisNeoForgeGameTests {
          */
         @GameTestGenerator
         public Collection<TestFunction> atlantisTests() {
-            return AtlantisGameTests.collect(NeoForgeBlockGameTest.class, NeoForgeFramesGameTest.class);
+            return AtlantisGameTests.collect(NeoForgeBlockGameTest.class, NeoForgeFramesGameTest.class, NeoForgeItemGameTest.class);
         }
     }
 }

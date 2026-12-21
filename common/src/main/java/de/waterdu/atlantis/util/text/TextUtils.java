@@ -142,7 +142,8 @@ public final class TextUtils {
      *     supported.</li>
      *     <li>Otherwise, the tags of {@link Adventure#formatting()} are parsed first, for example {@code <red>},
      *     {@code <bold>} or {@code <gradient:red:blue>}, and the color codes in the text between the tags are
-     *     colorized. A color code applies up to the next tag. Other tags, such as {@code <click>}, stay text.</li>
+     *     colorized. A color code, with {@code &} or {@code §}, applies up to the next tag. Other tags, such as
+     *     {@code <click>}, stay text.</li>
      *     <li>{@code \<red>} is a literal {@code <red>}. See {@link #escape(String)}.</li>
      * </ul>
      *
@@ -153,7 +154,7 @@ public final class TextUtils {
         if (!TextUtils.hasFormattingTags(in)) {
             return TextUtils.colorize(in);
         }
-        return TextUtils.colorizeText(Adventure.toNative(Adventure.formatting().deserialize(in)));
+        return TextUtils.colorizeText(Adventure.toNative(Adventure.formatting().deserialize(SectionSigns.hide(in))));
     }
 
     /**
@@ -172,16 +173,18 @@ public final class TextUtils {
     }
 
     /**
-     * Colorizes the color codes in the literal text of a component and its siblings. A literal with codes becomes an
-     * empty component with the style of the literal, which holds the colorized text.
+     * Colorizes the color codes in the literal text of a component and its siblings, after it puts back each
+     * {@code §} that {@link SectionSigns#hide(String)} replaced. A literal with codes becomes an empty component with the
+     * style of the literal, which holds the colorized text.
      *
      * @param component the component
      * @return a new component with the codes colorized
      */
     private static MutableComponent colorizeText(Component component) {
         MutableComponent result;
-        if (component.getContents() instanceof PlainTextContents plain && TextUtils.hasColorCodes(plain.text())) {
-            var scanner = new ColorScanner(plain.text(), false);
+        var text = component.getContents() instanceof PlainTextContents plain ? SectionSigns.show(plain.text()) : "";
+        if (TextUtils.hasColorCodes(text)) {
+            var scanner = new ColorScanner(text, false);
             scanner.scan();
             result = Component.empty().withStyle(component.getStyle()).append(scanner.root);
         } else {

@@ -1618,7 +1618,8 @@ error in a constant does not compile, and a typing error in a literal shows as t
 - Lore lines of buttons are not italic unless a line sets italic. Do not start a lore line with `<reset>`.
 - An owner's legacy codes still compile, so an old file keeps its look. Do not write them yourself, and do not tell
   owners to use them.
-- Put names and other text that players can change through `TextUtils.escape`, so that tags in that text stay text.
+- Put names and other text that players can change through `TextUtils.escape`, so that tags and `&` codes in that text
+  stay text. A `§` in it stays formatting.
 - **Do not change stored text.** Gson makes `Text` values that can change, and `prepend(...)` and `append(...)`
   change them. A getter of a stored `Text` gives a copy with `immutable()`, on which `prepend` makes a new text.
   Without the copy, each call adds the color again, and the next save writes it to the file. AquaGyms'
@@ -2057,6 +2058,12 @@ A hotswap or reload that changes the messages or the synced values of an addon i
 - **Find species with `Mods.pokemon().species(name)` and `hasSpecies(name)`.** They take each spelling that a player
   types or that a list shows (`Mr. Mime`, `mr_mime`, `Nidoran♀`, `Ho-Oh`) on both mods. To compare species names
   yourself, compare `SpeciesNames.key(name)`.
+- **Write custom data with `editPersistentData`.** `pokemon.editPersistentData(tag -> tag.putBoolean("sold", true))`
+  marks the Pokémon for the save. `persistentData()` is for reads: Cobblemon does not save a change to a tag that the
+  addon kept.
+- **`party.remove(...)`, `party.set(...)` and the same methods of the PC recall the Pokémon that leaves** and take its
+  owner, so `party.remove(pokemon)` and then `pokemon.spawn(...)` releases it. Call them on the server thread.
+  `spawn(...)` gives `null` when the level refuses the entity.
 - **Store your own types, not the types of the mod.** AquaGyms stores types as its `TypeHelper` enum, and converts
   from `UElementalType.name()`.
 - **Name Pokémon items with `PokemonItems`.** Never type the ID of a mod item. Each constant knows its ID in
