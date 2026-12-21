@@ -17,6 +17,8 @@ import net.minecraft.server.packs.repository.KnownPack;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Holds the data of {@link UEvent#REGISTRY_INJECT}, which fires for each data-driven registry after it loads and
@@ -28,6 +30,7 @@ public class RegistryInjectEventPayload implements EventPayload {
 
     private final WritableRegistry<?> registry;
     private final RegistryOps.RegistryInfoLookup lookup;
+    private final Set<ResourceKey<?>> registered = ConcurrentHashMap.newKeySet();
 
     /**
      * Creates the payload for one registry and logs a debug message.
@@ -68,6 +71,15 @@ public class RegistryInjectEventPayload implements EventPayload {
      */
     public boolean isForRegistry(ResourceKey<? extends Registry<?>> key) {
         return this.registry.key().equals(key);
+    }
+
+    /**
+     * Gets the keys of the entries that listeners registered through this payload.
+     *
+     * @return an unmodifiable copy of the keys
+     */
+    public Set<ResourceKey<?>> registeredKeys() {
+        return Set.copyOf(this.registered);
     }
 
     /**
@@ -151,7 +163,8 @@ public class RegistryInjectEventPayload implements EventPayload {
     }
 
     /**
-     * Registers a value in the registry of this event. The type of the value is not checked against the registry.
+     * Registers a value in the registry of this event. The type of the value is not checked against the registry. The
+     * key is added to {@link #registeredKeys()}.
      *
      * @param key the key of the entry
      * @param value the value to register
@@ -162,7 +175,9 @@ public class RegistryInjectEventPayload implements EventPayload {
     @SuppressWarnings("unchecked")
     public <E> Holder<E> register(ResourceKey<E> key, E value, RegistrationInfo info) {
         var registry = (WritableRegistry<E>) this.registry;
-        return registry.register(key, value, info);
+        var holder = registry.register(key, value, info);
+        this.registered.add(key);
+        return holder;
     }
 
     /**

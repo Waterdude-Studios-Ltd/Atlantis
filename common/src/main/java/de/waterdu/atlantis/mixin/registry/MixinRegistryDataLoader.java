@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.mixin.registry;
 
+import de.waterdu.atlantis.level.level.AtlantisLevelStems;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.registry.RegistryInjectEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
@@ -15,7 +16,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 /**
- * Emits REGISTRY_INJECT for each data-driven registry after it loads and before it freezes.
+ * Emits REGISTRY_INJECT for each data-driven registry after it loads and before it freezes, and records the level
+ * stems that the listeners registered.
  */
 @Mixin(value = RegistryDataLoader.class)
 public abstract class MixinRegistryDataLoader {
@@ -40,7 +42,8 @@ public abstract class MixinRegistryDataLoader {
 
     /**
      * Wraps the action of the second {@code forEach} over the loaders. The new action emits REGISTRY_INJECT for the
-     * registry of each loader, then runs the original action.
+     * registry of each loader, gives the payload to {@link AtlantisLevelStems#recordLoad}, then runs the original
+     * action.
      *
      * @param original the original action
      * @return the action that emits the event first
@@ -52,7 +55,9 @@ public abstract class MixinRegistryDataLoader {
     private static Consumer<Object> beforeFreeze(Consumer<Object> original) {
         return loader -> {
             var accessor = (MixinRegistryDataLoaderLoader) loader;
-            Mods.modLoader().event(UEvent.REGISTRY_INJECT).emit(new RegistryInjectEventPayload(accessor.atlantis$getRegistry(), atlantis$REGISTRY_INFO_LOOKUP.get()));
+            var payload = new RegistryInjectEventPayload(accessor.atlantis$getRegistry(), atlantis$REGISTRY_INFO_LOOKUP.get());
+            Mods.modLoader().event(UEvent.REGISTRY_INJECT).emit(payload);
+            AtlantisLevelStems.recordLoad(payload);
             original.accept(loader);
         };
     }

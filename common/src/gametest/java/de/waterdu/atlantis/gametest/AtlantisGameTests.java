@@ -15,6 +15,7 @@ import de.waterdu.atlantis.gametest.file.SettingsGameTest;
 import de.waterdu.atlantis.gametest.level.ChunkLoaderGameTest;
 import de.waterdu.atlantis.gametest.level.RuntimeLevelGameTest;
 import de.waterdu.atlantis.gametest.level.SchematicGameTest;
+import de.waterdu.atlantis.gametest.level.StableWorldGameTest;
 import de.waterdu.atlantis.gametest.loader.ModLoaderDelegateGameTest;
 import de.waterdu.atlantis.gametest.network.ClientCompatibilityGameTest;
 import de.waterdu.atlantis.gametest.network.FramesGameTest;
@@ -76,6 +77,7 @@ public final class AtlantisGameTests {
             ChunkLoaderGameTest.class,
             RuntimeLevelGameTest.class,
             SchematicGameTest.class,
+            StableWorldGameTest.class,
             OccasionGameTest.class,
             ItemUtilsGameTest.class,
             ServerUtilsGameTest.class,
