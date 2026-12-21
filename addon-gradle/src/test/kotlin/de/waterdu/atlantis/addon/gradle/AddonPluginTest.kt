@@ -100,7 +100,14 @@ class AddonPluginTest {
     private fun Project.coordinates(configuration: String): List<String> =
         configurations.getByName(configuration).dependencies.map { "${it.group}:${it.name}:${it.version}" }
 
+    /**
+     * The shared values of the tests.
+     */
     private companion object {
+
+        /**
+         * The logger that the tests give to [AddonPlugin.checkAddonJson].
+         */
         val LOGGER = Logging.getLogger(AddonPluginTest::class.java)
     }
 }

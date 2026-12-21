@@ -43,6 +43,10 @@ import java.io.File
  * It fails if a mixin config that `addon.json` lists has a client class in its `mixins` or `server` list. A dedicated
  * server does not have the class, so Mixin cannot apply it there, and a config with `"required": true` stops the
  * server. Client mixins go in the `client` list.
+ *
+ * It fails if a class of `main` names a type of `de.waterdu.atlantis.client`, such as `ClientMods`, because a dedicated
+ * server never loads that package. `main` compiles against all of `atlantis-common`, so only this check refuses it.
+ * The jar, each run and `addonReload` depend on this task, so the check runs before each of them.
  */
 @DisableCachingByDefault(because = "Is cheaper than a cache lookup, and a cache hit would hide its warning")
 abstract class GenerateClientClasses : DefaultTask() {
@@ -54,6 +58,15 @@ abstract class GenerateClientClasses : DefaultTask() {
     @get:IgnoreEmptyDirectories
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val classes: ConfigurableFileCollection
+
+    /**
+     * The class folders of the `main` source set, Kotlin's included. No class in them may name the client package of
+     * Atlantis.
+     */
+    @get:InputFiles
+    @get:IgnoreEmptyDirectories
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val mainClasses: ConfigurableFileCollection
 
     /**
      * The processed `addon.json`.
@@ -79,10 +92,10 @@ abstract class GenerateClientClasses : DefaultTask() {
     /**
      * Checks the client classes against `addon.json` and writes the list.
      *
-     * @throws GradleException if `client` is `none` and the source set has classes, if a client class has an
-     *     annotation or a message type that must be in `main`, if a mixin config lists a client class outside its
-     *     `client` list, if a client class declares a synced value, or if the source set has more than one
-     *     `@Addon.Client` method
+     * @throws GradleException if a class of `main` names the client package of Atlantis, if `client` is `none` and the
+     *     source set has classes, if a client class has an annotation or a message type that must be in `main`, if a
+     *     mixin config lists a client class outside its `client` list, if a client class declares a synced value, or if
+     *     the source set has more than one `@Addon.Client` method
      */
     @TaskAction
     fun generate() {
@@ -90,7 +103,12 @@ abstract class GenerateClientClasses : DefaultTask() {
         output.deleteRecursively()
         output.mkdirs()
 
-        val files = classFiles()
+        val clientApiUses = classFiles(mainClasses).mapNotNull { (name, file) -> clientApiUse(name, file.readBytes()) }.sorted()
+        if (clientApiUses.isNotEmpty()) {
+            throw GradleException(clientApiUses.joinToString("\n"))
+        }
+
+        val files = classFiles(classes)
         val addon = JsonSlurper().parse(metadata.get().asFile) as? Map<*, *>
         val client = addon?.get(CLIENT) as? String
         if (files.isEmpty()) {
@@ -241,18 +259,20 @@ abstract class GenerateClientClasses : DefaultTask() {
     private data class ClientMethod(val signature: Triple<String, String, String>, val isStatic: Boolean)
 
     /**
-     * Finds the class files of the source set.
+     * Finds the class files of class folders.
      *
+     * @param folders the class folders
      * @return each class file, by the binary name of its class
      */
-    private fun classFiles(): Map<String, File> {
+    private fun classFiles(folders: ConfigurableFileCollection): Map<String, File> {
         val files = mutableMapOf<String, File>()
-        classes.asFileTree.visit {
+        folders.asFileTree.visit {
             val path = relativePath.pathString
             if (!isDirectory && path.endsWith(CLASS_SUFFIX) && name != MODULE_INFO && !path.startsWith(META_INF)) {
                 files[path.removeSuffix(CLASS_SUFFIX).replace('/', '.')] = file
             }
         }
+
         return files
     }
 
@@ -300,6 +320,30 @@ abstract class GenerateClientClasses : DefaultTask() {
         return if (names.size > SHOWN_NAMES) "$shown and ${names.size - SHOWN_NAMES} more" else shown
     }
 
+    /**
+     * Finds the types of the client package of Atlantis that a class of `main` names. Each type that a class names, in
+     * a descriptor, a signature, an annotation or an instruction, is in a UTF-8 entry of its constant pool.
+     *
+     * @param name the binary name of the class
+     * @param bytes the class file
+     * @return a message that names the class and the types, or `null` if the class names none
+     */
+    private fun clientApiUse(name: String, bytes: ByteArray): String? {
+        val reader = ClassReader(bytes)
+        val types = sortedSetOf<String>()
+        for (index in 1 until reader.itemCount) {
+            val offset = reader.getItem(index)
+            if (offset <= 0 || bytes[offset - 1].toInt() != UTF8_TAG) {
+                continue
+            }
+
+            val text = String(bytes, offset + 2, reader.readUnsignedShort(offset), Charsets.ISO_8859_1)
+            CLIENT_API_TYPE.findAll(text).forEach { types += it.value.replace('/', '.') }
+        }
+
+        return if (types.isEmpty()) null else "The main class $name names ${types.joinToString()}, which a dedicated server never loads. Move the code to src/client."
+    }
+
     private companion object {
         const val ADDON_JSON = "addon.json"
         const val CLIENT = "client"
@@ -320,5 +364,7 @@ abstract class GenerateClientClasses : DefaultTask() {
         val SERVER_MIXIN_LISTS = listOf("mixins", "server")
         val MAIN_ONLY_METHODS = listOf("Setup", "Teardown", "Persist", "Restore").associateBy { "Lde/waterdu/atlantis/trident/Addon\$$it;" }.mapValues { "Addon.${it.value}" }
         val MESSAGE_TYPES = setOf("de/waterdu/atlantis/network/AddonMessage", "de/waterdu/atlantis/network/AddonRequest")
+        const val UTF8_TAG = 1
+        val CLIENT_API_TYPE = Regex("de/waterdu/atlantis/client/[A-Za-z0-9_$/]+")
     }
 }

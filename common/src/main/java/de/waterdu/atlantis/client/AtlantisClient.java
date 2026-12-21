@@ -1,7 +1,6 @@
 package de.waterdu.atlantis.client;
 
 import com.google.common.annotations.VisibleForTesting;
-import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.trident.Addon;
 import de.waterdu.atlantis.trident.AddonContainer;
 import de.waterdu.atlantis.trident.AddonOwnership;
@@ -30,20 +29,20 @@ public final class AtlantisClient {
     }
 
     /**
-     * Installs the client delegate for {@link Mods#client()}, then calls the {@link Addon.Client} method of each loaded
-     * addon, in load order, as that addon for {@link AddonOwnership}. Only while these methods run can addons register
-     * key bindings with {@link KeyBindings}. It skips an addon whose {@code client} value is {@code none}, and logs a
-     * warning if that addon has the method. After the method of an addon ran, also when it threw, the addon needs a
-     * restart to change ({@link AddonRegistries#CLIENT_PART}), because its client part cannot run again. An addon whose
-     * client class cannot load is logged as an error, and is not in the log of the started client parts. Each loader
-     * calls this last in its client entry point: Fabric in {@code onInitializeClient}, NeoForge in the constructor of
-     * its client mod class, during mod construction.
+     * Installs the client delegate for {@link ClientMods#client()}, then calls the {@link Addon.Client} method of each
+     * loaded addon, in load order, as that addon for {@link AddonOwnership}. Only while these methods run can addons
+     * register key bindings with {@link KeyBindings}. It skips an addon whose {@code client} value is {@code none}, and
+     * logs a warning if that addon has the method. After the method of an addon ran, also when it threw, the addon
+     * needs a restart to change ({@link AddonRegistries#CLIENT_PART}), because its client part cannot run again. An
+     * addon whose client class cannot load is logged as an error, and is not in the log of the started client parts.
+     * Each loader calls this last in its client entry point: Fabric in {@code onInitializeClient}, NeoForge in the
+     * constructor of its client mod class, during mod construction.
      *
      * @param delegate the client delegate of the loader
      * @throws IllegalStateException if the client already started
      */
     public static void start(ClientDelegate delegate) {
-        Mods.installClient(delegate);
+        ClientMods.install(delegate);
 
         var started = new ArrayList<String>();
         KeyBindings.open();
@@ -127,11 +126,12 @@ public final class AtlantisClient {
     }
 
     /**
-     * Forgets the joined connection and removes the key bindings. Use only in tests.
+     * Forgets the joined connection, removes the client delegate and removes the key bindings. Use only in tests.
      */
     @VisibleForTesting
     public static synchronized void resetForTesting() {
         joined = null;
+        ClientMods.resetForTesting();
         KeyBindings.resetForTesting();
     }
 

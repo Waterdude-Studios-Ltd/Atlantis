@@ -87,7 +87,7 @@ class FabricRunsTest {
 
     /**
      * Checks that the Fabric dev server of an addon with a client part loads only `main`, and that it still builds the
-     * list of client classes first, so that its checks fail the run too.
+     * list of client classes first, so that its checks fail the run too, and `addonReload` does the same.
      */
     @Test
     fun aFabricServerLoadsOnlyMain() {
@@ -104,6 +104,9 @@ class FabricRunsTest {
 
         val dryRun = build.runAgain(SERVER_TASK, "--dry-run").output
         assertTrue(":generateClientClasses SKIPPED" in dryRun, "the server run checks the client classes first: $dryRun")
+
+        val reload = build.runAgain("addonReload", "--dry-run").output
+        assertTrue(":generateClientClasses SKIPPED" in reload, "addonReload checks the client classes first: $reload")
     }
 
     /**

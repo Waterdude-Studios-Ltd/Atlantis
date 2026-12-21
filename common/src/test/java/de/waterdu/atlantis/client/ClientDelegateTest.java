@@ -1,6 +1,5 @@
 package de.waterdu.atlantis.client;
 
-import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
@@ -15,9 +14,6 @@ import org.apache.logging.log4j.Level;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.objectweb.asm.ClassReader;
-import org.objectweb.asm.Opcodes;
-import org.objectweb.asm.tree.ClassNode;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -32,8 +28,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * Tests that {@link AtlantisClient#start(ClientDelegate)} installs the client delegate for {@link Mods#client()} and
- * runs the {@code @Addon.Client} method of each addon with a client part, in load order, as that addon.
+ * Tests that {@link AtlantisClient#start(ClientDelegate)} installs the client delegate for {@link ClientMods#client()}
+ * and runs the {@code @Addon.Client} method of each addon with a client part, in load order, as that addon.
  */
 @MinecraftBootstrapped
 @ExtendWith(AtlantisTestEnvironment.class)
@@ -57,7 +53,7 @@ public class ClientDelegateTest {
             package %1$s.client;
 
             import de.waterdu.atlantis.client.ClientDelegateTest;
-            import de.waterdu.atlantis.mod.Mods;
+            import de.waterdu.atlantis.client.ClientMods;
             import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
             import de.waterdu.atlantis.trident.Addon;
             import de.waterdu.atlantis.trident.AddonOwnership;
@@ -67,7 +63,7 @@ public class ClientDelegateTest {
                 @Addon.Client
                 static void client() {
                     ClientDelegateTest.CALLS.add("%1$s:" + AddonOwnership.callerAddon());
-                    Mods.client().event(UEvent.SERVER_TICK_POST).listen(payload -> InteractionResult.PASS);
+                    ClientMods.client().event(UEvent.SERVER_TICK_POST).listen(payload -> InteractionResult.PASS);
                 }
             }
             """;
@@ -138,20 +134,20 @@ public class ClientDelegateTest {
     }
 
     /**
-     * Checks that {@link Mods#client()} throws before the client starts, with a message that says when it is
+     * Checks that {@link ClientMods#client()} throws before the client starts, with a message that says when it is
      * available, and gives the installed delegate after the start. A second start throws.
      */
     @Test
-    void modsClientThrowsBeforeTheClientStarts() {
-        assertThatThrownBy(Mods::client)
+    void clientModsThrowsBeforeTheClientStarts() {
+        assertThatThrownBy(ClientMods::client)
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessage("Mods.client() is only available on a client after Atlantis' client setup.");
+                .hasMessage("ClientMods.client() is only available on a client after Atlantis' client setup.");
 
         var delegate = new ClientDelegate() {};
         AtlantisClient.start(delegate);
 
-        assertThat(Mods.client()).isSameAs(delegate);
-        assertThat(Mods.client().event(UEvent.SERVER_TICK_POST)).isSameAs(ListenerEvent.of(UEvent.SERVER_TICK_POST));
+        assertThat(ClientMods.client()).isSameAs(delegate);
+        assertThat(ClientMods.client().event(UEvent.SERVER_TICK_POST)).isSameAs(ListenerEvent.of(UEvent.SERVER_TICK_POST));
         assertThatThrownBy(() -> AtlantisClient.start(delegate)).isInstanceOf(IllegalStateException.class);
     }
 
@@ -254,25 +250,6 @@ public class ClientDelegateTest {
         }
 
         assertThat(Trident.isLoaded("a")).isFalse();
-    }
-
-    /**
-     * Checks that {@link ClientDelegate} is an interface with no superinterface. A dedicated server loads it through
-     * the method signatures of {@link Mods}, so a client-only supertype would fail there.
-     */
-    @Test
-    void theDelegateHasNoSupertype() throws IOException {
-        byte[] bytes;
-        try (var input = Objects.requireNonNull(ClientDelegateTest.class.getClassLoader().getResourceAsStream("de/waterdu/atlantis/client/ClientDelegate.class"))) {
-            bytes = input.readAllBytes();
-        }
-
-        var node = new ClassNode();
-        new ClassReader(bytes).accept(node, ClassReader.SKIP_CODE);
-
-        assertThat(node.access & Opcodes.ACC_INTERFACE).isNotZero();
-        assertThat(node.superName).isEqualTo("java/lang/Object");
-        assertThat(node.interfaces).isEmpty();
     }
 
     /**

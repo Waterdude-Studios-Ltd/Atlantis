@@ -213,7 +213,9 @@ server does not scan, define or bootstrap these classes. The build fails if:
 - the `client` source set has the `@Addon` class, an `@Addon.Setup`, `Teardown`, `Persist` or `Restore` method, a
   message record or a synced value. Put these in `main`;
 - the `client` source set has more than one `@Addon.Client` method, or one that is not `static void` without
-  parameters. In Kotlin, add `@JvmStatic` to it.
+  parameters. In Kotlin, add `@JvmStatic` to it;
+- a class of `main` names a type of `de.waterdu.atlantis.client`, such as `ClientMods`. A dedicated server never loads
+  that package. Put this code in `client`. Trident also skips or refuses such an addon at runtime, on both sides.
 
 Client code can use Fabric Loader's `EnvType` and `Environment` only as annotations. NeoForge does not have these
 classes, so a use as a value fails there with `NoClassDefFoundError`.
@@ -231,7 +233,7 @@ public final class ExampleClient {
     static void client() {
         KeyBindings.register("open_menu", GLFW.GLFW_KEY_K)
                 .onPress(payload -> ExampleClient.openMenu(payload.minecraft()));
-        Mods.client().event(UClientEvent.RENDER_HUD).listen(payload -> {
+        ClientMods.client().event(UClientEvent.RENDER_HUD).listen(payload -> {
             ExampleClient.drawHud(payload.graphics());
             return InteractionResult.PASS;
         });
@@ -244,10 +246,11 @@ public final class ExampleClient {
 - On NeoForge it runs on a mod loading worker thread while other mods are constructed. On Fabric it runs on the main
   thread, in the constructor of `Minecraft`. Register key bindings and listeners there, and change no game state that
   is not thread-safe.
-- `Mods.client()` throws `IllegalStateException` on a dedicated server and on a client before Atlantis' client setup,
-  thus also in `@Addon.Setup`.
+- `ClientMods.client()` throws `IllegalStateException` on a dedicated server and on a client before Atlantis' client
+  setup, thus also in `@Addon.Setup`. `ClientMods` is in `de.waterdu.atlantis.client`, which a dedicated server never
+  loads, so call it only from the `client` source set.
 
-**Client events.** Listen with `Mods.client().event(UClientEvent.KEY).listen(...)`. The events behave as those of
+**Client events.** Listen with `ClientMods.client().event(UClientEvent.KEY).listen(...)`. The events behave as those of
 [§10](#10-events), fire on the client main thread, and the teardown removes the listeners of the addon.
 
 | Event | Key |
@@ -288,8 +291,9 @@ server does not have the addon: `Network.toServer` then returns `false`.
 
 **Dev runs.** Each client run loads the addon, also with `client: "none"`, so its `@Addon.Setup` method runs in the
 client too. A dev client loads the class and resource folders of `main` and `client`; the Fabric × Cobblemon and
-Arclight Fabric × Cobblemon clients load the jar. A server run loads only `main`. Client runs do not watch the addon
-for changes, because of the restart rule. At the first IDE sync, the Fabric client runs move to the module
+Arclight Fabric × Cobblemon clients load the jar. A server run loads only `main`. Each client run also gets the
+`addonRuntime` jars, so that the client loads the addons that the addon `depends` on. Client runs do not watch the
+addon for changes, because of the restart rule. At the first IDE sync, the Fabric client runs move to the module
 `<root>.addonRunClient`; a client run that you changed stays, and the sync logs its name.
 
 ### Dev runs
@@ -477,8 +481,8 @@ addonRuns {
 - On Fabric × None, a mod on the run class path of the addon (`modLocalRuntime`) reaches the runs as before, and the
   plugin does not install that module again. Use the Fabric × Cobblemon cell for Cobblemon: on the Loom dev runtime,
   Cobblemon needs the Kotlin plugin, its transitive dependencies and an icu4j 71.1 pin in the build of the addon.
-- Put the jars of the addons that this addon `depends` on in the `addonRuntime` configuration. Each server run gets
-  them in `config/atlantis/trident/`:
+- Put the jars of the addons that this addon `depends` on in the `addonRuntime` configuration. Each server run and
+  each client run gets them in `config/atlantis/trident/`:
   ```kotlin
   dependencies {
       addonRuntime(files("libs/other-addon-1.0.0.jar"))

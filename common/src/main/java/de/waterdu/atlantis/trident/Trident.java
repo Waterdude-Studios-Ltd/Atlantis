@@ -562,6 +562,7 @@ public final class Trident {
                 jars.add(paths.getFirst());
             }
         }
+
         return jars;
     }
 
@@ -1031,7 +1032,8 @@ public final class Trident {
 
     /**
      * Scans each source and keeps the valid addons. It skips an addon if a mod with its ID is loaded, if it does not
-     * support this Atlantis version, or if more than one source declares its ID.
+     * support this Atlantis version, if one of its shared classes names the client package of Atlantis (see
+     * {@link AddonClientApi}), or if more than one source declares its ID.
      *
      * @param loader the host that tells which mods are loaded
      * @param sources the paths of each addon. The first path names the addon in the log.
@@ -1050,10 +1052,13 @@ public final class Trident {
             }
 
             var metadata = candidate.metadata();
+            var clientApi = AddonClientApi.problem(candidate, loader.isDedicatedServer());
             if (loader.isModLoaded(metadata.id())) {
                 TridentLogger.error("Skipping addon {} ({}), a mod with that ID is already loaded", metadata.id(), jar.getFileName());
             } else if (!metadata.atlantisRange().test(Atlantis.VERSION)) {
                 TridentLogger.error("Skipping addon {} ({}), it requires Atlantis {} but {} is installed", metadata.id(), jar.getFileName(), metadata.atlantis(), Atlantis.VERSION);
+            } else if (clientApi != null) {
+                TridentLogger.error("Skipping addon {} ({}), {}", metadata.id(), jar.getFileName(), clientApi);
             } else {
                 candidates.putIfAbsent(metadata.id(), candidate);
                 files.computeIfAbsent(metadata.id(), __ -> new ArrayList<>()).add(Trident.describe(jar));
@@ -1275,6 +1280,7 @@ public final class Trident {
                 TridentLogger.warn("Addon {} has the @Addon.Client method {}, which is not static, so it does not run. In Kotlin, add @JvmStatic to it.", addonId, method);
             }
         }
+
         return staticMethods;
     }
 

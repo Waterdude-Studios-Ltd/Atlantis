@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.Objects;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
 /**
@@ -70,20 +71,21 @@ public class KeyBindingsTest {
             import de.waterdu.atlantis.client.KeyBindingsTest;
             import de.waterdu.atlantis.client.KeyBindings;
             import de.waterdu.atlantis.client.event.UClientEvent;
-            import de.waterdu.atlantis.mod.Mods;
+            import de.waterdu.atlantis.client.ClientMods;
             import de.waterdu.atlantis.trident.Addon;
             import net.minecraft.world.InteractionResult;
 
             public class Keys {
                 @Addon.Client
                 static void client() {
-                    Mods.client().event(UClientEvent.CLIENT_TICK_POST).listen(payload -> {
+                    ClientMods.client().event(UClientEvent.CLIENT_TICK_POST).listen(payload -> {
                         try {
                             KeyBindings.register("late", 76);
                             KeyBindingsTest.CALLS.add("registered");
                         } catch (IllegalStateException e) {
                             KeyBindingsTest.CALLS.add(e.getMessage());
                         }
+
                         return InteractionResult.PASS;
                     });
                 }
@@ -217,6 +219,19 @@ public class KeyBindingsTest {
         assertThat(CALLS).hasSize(2);
         assertThat(ListenerEvent.countAllOwnedBy("a")).isZero();
         assertThat(KeyBindings.of("a")).containsExactly(binding);
+    }
+
+    /**
+     * Checks that a client delegate that cannot register key bindings refuses each one with a message that names the
+     * addon and the binding.
+     */
+    @Test
+    void theDefaultDelegateRefusesWithTheAddon() {
+        var binding = new KeyBinding("a", "open_menu", 75, "key.categories.a");
+
+        assertThatThrownBy(() -> new ClientDelegate() {}.registerKeyMapping(binding))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Addon a cannot register the key binding key.a.open_menu: this client cannot register key bindings.");
     }
 
     /**

@@ -274,6 +274,10 @@ val addonFixtureResources = layout.buildDirectory.dir("generated/addonFixtures")
 fun compileAddonFixture(variant: String, javaVariant: String = variant) = tasks.register<JavaCompile>("compileAddonFixture${variant.replaceFirstChar { it.uppercase() }}") {
     description = "Compiles the $variant variant of the Trident GameTest fixture addon"
     source(addonFixtureSources.resolve("$javaVariant/java"))
+    if (variant != javaVariant) {
+        source(addonFixtureSources.resolve("$variant/java"))
+    }
+
     classpath = sourceSets.main.get().compileClasspath + sourceSets.main.get().output
     destinationDirectory = layout.buildDirectory.dir("addonFixtures/classes/$variant")
     options.release = 21
@@ -281,9 +285,9 @@ fun compileAddonFixture(variant: String, javaVariant: String = variant) = tasks.
     options.compilerArgs.add("-proc:none")
 }
 
-val addonFixtureJars = listOf("v1", "v2", "schema", "lang").map { variant ->
+val addonFixtureJars = listOf("v1", "v2", "schema", "lang", "clientapi").map { variant ->
     val taskSuffix = variant.replaceFirstChar { it.uppercase() }
-    val compileFixture = compileAddonFixture(variant, if (variant == "lang") "v1" else variant)
+    val compileFixture = compileAddonFixture(variant, if (variant == "lang" || variant == "clientapi") "v1" else variant)
     tasks.register<Jar>("addonFixtureJar$taskSuffix") {
         description = "Packs the $variant variant of the Trident GameTest fixture addon"
         from(compileFixture.flatMap { it.destinationDirectory })

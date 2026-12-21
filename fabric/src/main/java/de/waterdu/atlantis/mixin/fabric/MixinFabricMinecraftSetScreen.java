@@ -2,8 +2,8 @@ package de.waterdu.atlantis.mixin.fabric;
 
 import com.llamalad7.mixinextras.sugar.Local;
 import com.llamalad7.mixinextras.sugar.ref.LocalRef;
+import de.waterdu.atlantis.client.ClientMods;
 import de.waterdu.atlantis.client.event.UClientEvent;
-import de.waterdu.atlantis.mod.Mods;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.DeathScreen;
 import net.minecraft.client.gui.screens.Screen;
@@ -58,7 +58,7 @@ public abstract class MixinFabricMinecraftSetScreen {
             return;
         }
 
-        var payload = Mods.client().onScreenOpening(this.screen, next);
+        var payload = ClientMods.client().onScreenOpening(this.screen, next);
         if (payload.cancelled()) {
             ci.cancel();
             return;

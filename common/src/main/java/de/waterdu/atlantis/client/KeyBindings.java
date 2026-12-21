@@ -1,7 +1,6 @@
 package de.waterdu.atlantis.client;
 
 import com.google.common.annotations.VisibleForTesting;
-import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.trident.Addon;
 import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.trident.TridentLogger;
@@ -83,6 +82,7 @@ public final class KeyBindings {
                 bindings.add(binding);
             }
         }
+
         return List.copyOf(bindings);
     }
 
@@ -120,7 +120,7 @@ public final class KeyBindings {
             }
 
             var binding = new KeyBinding(addonId, name, defaultKey, category == null ? "key.categories." + addonId : category);
-            Mods.client().registerKeyMapping(binding);
+            ClientMods.client().registerKeyMapping(binding);
             BINDINGS.put(mappingName, binding);
             snapshot = List.copyOf(BINDINGS.values());
             return binding;

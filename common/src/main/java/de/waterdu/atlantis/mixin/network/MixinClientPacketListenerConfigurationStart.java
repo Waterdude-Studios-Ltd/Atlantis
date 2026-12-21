@@ -1,7 +1,7 @@
 package de.waterdu.atlantis.mixin.network;
 
+import de.waterdu.atlantis.client.ClientMods;
 import de.waterdu.atlantis.client.event.UClientEvent;
-import de.waterdu.atlantis.mod.Mods;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.protocol.game.ClientboundStartConfigurationPacket;
@@ -31,6 +31,6 @@ public abstract class MixinClientPacketListenerConfigurationStart {
      */
     @Inject(method = "handleConfigurationStart", at = @At(value = "INVOKE", target = "Lnet/minecraft/network/protocol/PacketUtils;ensureRunningOnSameThread(Lnet/minecraft/network/protocol/Packet;Lnet/minecraft/network/PacketListener;Lnet/minecraft/util/thread/BlockableEventLoop;)V", shift = At.Shift.AFTER))
     private void atlantis$onConfigurationStart(ClientboundStartConfigurationPacket packet, CallbackInfo ci) {
-        Mods.client().onConfigurationStart((ClientPacketListener) (Object) this, Minecraft.getInstance().player);
+        ClientMods.client().onConfigurationStart((ClientPacketListener) (Object) this, Minecraft.getInstance().player);
     }
 }

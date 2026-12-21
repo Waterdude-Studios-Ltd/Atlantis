@@ -90,6 +90,10 @@ addon with a client part. On each side, it refuses a hotswap or reload that chan
 stays reloadable in single player. A dedicated server has no client classes, so a change of only client classes does
 not stop a reload there.
 
+On each side, Trident refuses a hotswap, reload or load whose new classes break the `de.waterdu.atlantis.client` rule of
+the style guide, also from the watcher, and the running code stays. On a client, a new class in `src/client` that uses
+that package causes the same refusal while `client-classes.txt` does not list it: run `./gradlew generateClientClasses`.
+
 ## 3. The agent
 
 Hotswap and reload need an instrumentation agent. Each Atlantis jar contains one

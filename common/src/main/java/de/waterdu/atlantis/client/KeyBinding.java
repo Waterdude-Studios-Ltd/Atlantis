@@ -87,7 +87,7 @@ public final class KeyBinding {
 
     /**
      * Gets the key of the press event of this binding, {@code <addon id>:key/<name>}. Listen to it with
-     * {@link #onPress}, or with {@code Mods.client().event(binding.event())}.
+     * {@link #onPress}, or with {@code ClientMods.client().event(binding.event())}.
      *
      * @return the key of the press event
      */

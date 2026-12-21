@@ -1,7 +1,6 @@
 package de.waterdu.atlantis.gametest.trident;
 
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
-import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.trident.Addon;
 import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.trident.AddonRegistries;
@@ -10,10 +9,16 @@ import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapped;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
 import net.minecraft.gametest.framework.GameTestHelper;
-import org.jspecify.annotations.Nullable;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Tests that a dedicated server leaves out the client classes of an addon. The GameTest runs of both loaders put the
@@ -60,9 +65,12 @@ public final class ClientPartGameTest {
     public static final String CLIENT_RAN = "atlantis.test.client_part_client";
 
     /**
-     * The message of {@link Mods#client()} when no client delegate is installed.
+     * The system property that names the class load log of the GameTest server, which the GameTest tasks of both
+     * loaders write with {@code -Xlog:class+load}.
      */
-    private static final String NO_CLIENT = "Mods.client() is only available on a client after Atlantis' client setup.";
+    public static final String CLASS_LOAD_LOG = "atlantis.test.classLoadLog";
+
+    private static final Pattern CLIENT_CLASS_LOAD = Pattern.compile("\\] (de\\.waterdu\\.atlantis\\.client\\.\\S+)");
 
     /**
      * Prevents instantiation.
@@ -72,8 +80,8 @@ public final class ClientPartGameTest {
     /**
      * Checks that the fixture addon loads and runs its setup method, and that the dedicated server cannot load its
      * client classes through the class loader of the addons, has no owner for them, has them in no scan and never
-     * bootstrapped them, but still knows their names from the list. The {@link Addon.Client} method did not run, the
-     * addon has no client entry point and can still change, and {@link Mods#client()} throws.
+     * bootstrapped them, but still knows their names from the list. The {@link Addon.Client} method did not run, and
+     * the addon has no client entry point and can still change.
      *
      * @param helper the helper of the running test
      */
@@ -101,23 +109,31 @@ public final class ClientPartGameTest {
         helper.assertFalse(Boolean.getBoolean(CLIENT_RAN), "the @Addon.Client method of the client class ran");
         helper.assertTrue(container.clientEntryClass() == null, "the dedicated server found a client entry point");
         helper.assertTrue(AddonRegistries.restartRequiredReason(CLIENT_ID) == null, "the fixture addon needs a restart on a dedicated server");
-        var error = ClientPartGameTest.clientError();
-        helper.assertTrue(NO_CLIENT.equals(error), "Mods.client() did not throw with the expected message, but gave: " + error);
         helper.succeed();
     }
 
     /**
-     * Calls {@link Mods#client()}, which must throw on a dedicated server.
+     * Checks that the dedicated server loaded no class of {@code de.waterdu.atlantis.client}. It reads the class load
+     * log that the GameTest tasks of both loaders write, so it fails in a run without that log, such as an IDE run.
      *
-     * @return the message of the {@link IllegalStateException}, or {@code null} if it did not throw
+     * @param helper the helper of the running test
+     * @throws IOException if the log cannot be read
      */
-    private static @Nullable String clientError() {
-        try {
-            Mods.client();
-            return null;
-        } catch (IllegalStateException e) {
-            return e.getMessage();
+    @AtlantisGameTest(batch = "trident_client")
+    public static void noClientClassLoadsOnADedicatedServer(GameTestHelper helper) throws IOException {
+        var log = System.getProperty(CLASS_LOAD_LOG);
+        helper.assertTrue(log != null, "the system property " + CLASS_LOAD_LOG + " is not set; run the GameTests with the Gradle task of the loader");
+
+        var path = Path.of(Objects.requireNonNull(log));
+        helper.assertTrue(Files.isRegularFile(path), "the class load log " + path.toAbsolutePath() + " does not exist");
+
+        var loaded = new ArrayList<String>();
+        try (var lines = Files.lines(path, StandardCharsets.UTF_8)) {
+            lines.map(CLIENT_CLASS_LOAD::matcher).filter(Matcher::find).forEach(matcher -> loaded.add(matcher.group(1)));
         }
+
+        helper.assertTrue(loaded.isEmpty(), "the dedicated server loaded client classes of Atlantis: " + loaded);
+        helper.succeed();
     }
 
     /**

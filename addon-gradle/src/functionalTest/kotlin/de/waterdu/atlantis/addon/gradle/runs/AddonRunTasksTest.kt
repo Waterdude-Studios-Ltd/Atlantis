@@ -147,10 +147,10 @@ class AddonRunTasksTest {
     /**
      * Checks that the prepare task of a cell installs the cell's mods from their repositories, with a reused
      * configuration cache too, that an extra mod already on the addon's run class path does not reach the Fabric dev
-     * run, and that the addon's dependencies reach Trident's folder of the server. The two prepares share a client
-     * folder and run one after the other in matrix order, whatever the order on the command line. A prepare does not
-     * record the active run. The extra mod that the Arclight cell installs itself gives one warning with the Gradle
-     * property of its version.
+     * run, and that the addon's dependencies reach Trident's folder of the server and of the client. The two prepares
+     * share a client folder and run one after the other in matrix order, whatever the order on the command line. A
+     * prepare does not record the active run. The extra mod that the Arclight cell installs itself gives one warning
+     * with the Gradle property of its version.
      */
     @Test
     fun prepareInstallsTheModsOfTheCell() {
@@ -187,6 +187,7 @@ class AddonRunTasksTest {
         assertTrue(reused.indexOf(":prepareAddonRunFabricNone") in 0 until reused.indexOf(":prepareAddonRunArclightFabricNone"), "the prepares run in matrix order: $reused")
         assertFalse(build.dir.resolve(ACTIVE_RUN).exists(), "a prepare does not record the active run")
         assertTrue(build.dir.resolve("run/$FABRIC/server/config/atlantis/trident/other-addon-1.0.0.jar").isFile, "every server gets the addon's dependencies")
+        assertTrue(build.dir.resolve("run/$FABRIC/client/config/atlantis/trident/other-addon-1.0.0.jar").isFile, "every client gets the addon's dependencies")
     }
 
     /**

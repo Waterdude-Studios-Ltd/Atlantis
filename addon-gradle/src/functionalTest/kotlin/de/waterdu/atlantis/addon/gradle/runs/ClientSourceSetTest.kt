@@ -132,6 +132,61 @@ class ClientSourceSetTest {
     }
 
     /**
+     * Checks that a `main` class that names the client API of Atlantis fails the jar and names the class and the type,
+     * because a dedicated server never loads `de.waterdu.atlantis.client`, and that the same call in a `client` class
+     * builds.
+     */
+    @Test
+    fun onlyTheClientSourceSetNamesTheClientApiOfAtlantis() {
+        val build = addon("main-uses-client-api", "optional")
+        val call = """
+            |package example;
+            |
+            |import de.waterdu.atlantis.client.ClientMods;
+            |
+            |public final class %s {
+            |    public static void listen() {
+            |        ClientMods.client();
+            |    }
+            |}
+            |""".trimMargin()
+        build.files["src/main/java/example/Example.java"] = call.format("Example")
+
+        val output = build.fail("jar").output
+
+        assertTrue("The main class example.Example names de.waterdu.atlantis.client.ClientDelegate, de.waterdu.atlantis.client.ClientMods, which a dedicated server never loads. Move the code to src/client." in output, output)
+
+        build.files["src/main/java/example/Example.java"] = "package example;\n\npublic final class Example {\n}\n"
+        build.files["src/client/java/example/ExampleClient.java"] = call.format("ExampleClient")
+        build.run("jar")
+
+        assertEquals("example.ExampleClient\n", clientClasses(build))
+    }
+
+    /**
+     * Checks that a Kotlin `main` class that names the client API of Atlantis only in a generic signature fails the
+     * jar, also in an addon without client code and without `client` in its `addon.json`.
+     */
+    @Test
+    fun aKotlinMainClassThatNamesTheClientApiOfAtlantisFails() {
+        val build = addon("main-uses-client-api-kotlin", null)
+        build.addonPluginRequest = KOTLIN_PLUGINS
+        build.files["src/main/kotlin/example/Hud.kt"] = """
+            |package example
+            |
+            |import de.waterdu.atlantis.client.ClientDelegate
+            |
+            |object Hud {
+            |    fun delegates(): List<ClientDelegate> = emptyList()
+            |}
+            |""".trimMargin()
+
+        val output = build.fail("jar").output
+
+        assertTrue("The main class example.Hud names de.waterdu.atlantis.client.ClientDelegate, which a dedicated server never loads. Move the code to src/client." in output, output)
+    }
+
+    /**
      * Checks that client classes fail the build when `client` is `none`, and that the message names `client` and
      * `"none"`.
      */

@@ -16,6 +16,8 @@ import net.minecraft.server.players.PlayerList;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 
 import java.io.File;
@@ -133,6 +135,20 @@ public class AddonReloaderTest {
                 }
             }
             """;
+
+    private static final String CLIENT_API_USE = """
+            package a;
+
+            import de.waterdu.atlantis.client.ClientMods;
+
+            public class Hud {
+                static void listen() {
+                    ClientMods.client();
+                }
+            }
+            """;
+
+    private static final String CLIENT_API_PROBLEM = "a.Hud names de.waterdu.atlantis.client.ClientDelegate, de.waterdu.atlantis.client.ClientMods, which a dedicated server never loads; move the code to src/client";
 
     private static final String CLIENT_SCREEN = """
             package a.client;
@@ -733,7 +749,7 @@ public class AddonReloaderTest {
             var load = AddonReloader.load(jar).get(30, TimeUnit.SECONDS);
 
             assertThat(load.success()).isFalse();
-            assertThat(load.messages().getLast()).isEqualTo("Cannot load addon a: it has a client part, which runs only when the game starts. Restart the game to load it.");
+            assertThat(load.messages().getLast()).isEqualTo("Cannot load addon a: it has a client part, which runs only when the game starts, so a load needs a restart of the game");
             assertThat(Trident.isLoaded("a")).isFalse();
             assertThat(CALLS).isEmpty();
         } finally {
@@ -805,6 +821,115 @@ public class AddonReloaderTest {
             assertThat(reload.messages().getLast()).isEqualTo("Cannot reload addon a: " + refusal);
             assertThat(CALLS).containsExactly("a.setup");
         } finally {
+            System.clearProperty("atlantis.trident.hotswap.enabled");
+        }
+    }
+
+    /**
+     * Checks that a hotswap and a reload to a generation with a shared class that names the client API of Atlantis are
+     * refused before anything changes, on a dedicated server and on a client: the old generation stays live, and a
+     * later hotswap without the class works.
+     *
+     * @param dedicatedServer the side
+     * @param loader the test loader
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aChangeToASharedClassThatNamesTheClientApiIsRefused(boolean dedicatedServer, TestModLoader loader) throws Exception {
+        loader.dedicatedServer(dedicatedServer);
+        var json = """
+                {"id": "a", "version": "1.0.0", "reloadable": true}
+                """;
+        var before = TridentTest.compile(Map.of("a.Main", MAIN.formatted("a")));
+        TridentTest.jar(loader, "a.jar", json, before);
+        TridentTest.bootstrap(loader);
+        var live = Trident.container("a");
+        TridentTest.jar(loader, "a.jar", json, TridentTest.compile(Map.of("a.Main", MAIN.formatted("a"), "a.Hud", CLIENT_API_USE)));
+
+        System.setProperty("atlantis.trident.hotswap.enabled", "true");
+        try {
+            var hotswap = AddonReloader.hotswap("a").get(30, TimeUnit.SECONDS);
+            var reload = AddonReloader.reload("a", false).get(30, TimeUnit.SECONDS);
+
+            assertThat(hotswap.success()).isFalse();
+            assertThat(hotswap.messages()).containsExactly("Cannot hotswap addon a: " + CLIENT_API_PROBLEM + "!");
+            assertThat(reload.success()).isFalse();
+            assertThat(reload.messages()).containsExactly("Cannot reload addon a: " + CLIENT_API_PROBLEM + "!");
+            assertThat(Trident.container("a")).isSameAs(live);
+            assertThat(AddonReloader.state("a")).isEqualTo(AddonReloader.State.LOADED);
+            assertThat(Trident.classLoader().getResource("a/Hud.class")).isNull();
+            assertThat(CALLS).containsExactly("a.setup");
+
+            TridentTest.jar(loader, "a.jar", json, before);
+            var clean = AddonReloader.hotswap("a").get(30, TimeUnit.SECONDS);
+
+            assertThat(clean.success()).as(String.join("\n", clean.messages())).isTrue();
+        } finally {
+            System.clearProperty("atlantis.trident.hotswap.enabled");
+        }
+    }
+
+    /**
+     * Checks that a load of a jar with a shared class that names the client API of Atlantis is refused, and that the
+     * addon does not load.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void aLoadOfASharedClassThatNamesTheClientApiIsRefused(TestModLoader loader) throws Exception {
+        TridentTest.bootstrap(loader);
+        var jar = TridentTest.jar(loader, "a.jar", """
+                {"id": "a", "version": "1.0.0"}
+                """, TridentTest.compile(Map.of("a.Main", MAIN.formatted("a"), "a.Hud", CLIENT_API_USE)));
+
+        System.setProperty("atlantis.trident.hotswap.enabled", "true");
+        try {
+            var load = AddonReloader.load(jar).get(30, TimeUnit.SECONDS);
+
+            assertThat(load.success()).isFalse();
+            assertThat(load.messages()).containsExactly("Cannot load addon a: " + CLIENT_API_PROBLEM + "!");
+            assertThat(Trident.isLoaded("a")).isFalse();
+            assertThat(CALLS).isEmpty();
+        } finally {
+            System.clearProperty("atlantis.trident.hotswap.enabled");
+        }
+    }
+
+    /**
+     * Checks a dev addon whose compile adds a shared class that names the client API of Atlantis: a hotswap, which the
+     * watcher also runs, is refused, and so is a load after an unload.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void aDevAddonWithASharedClassThatNamesTheClientApiIsRefused(TestModLoader loader) throws Exception {
+        var root = Files.createDirectories(loader.configDir().resolve("dev-addon"));
+        Files.writeString(root.resolve(AddonMetadata.FILE_NAME), """
+                {"id": "a", "version": "1.0.0"}
+                """);
+        var classes = TridentTest.compile(Map.of("a.Main", MAIN.formatted("a"), "a.Hud", CLIENT_API_USE));
+        Files.createDirectories(root.resolve("a"));
+        Files.write(root.resolve("a/Main.class"), classes.get("a/Main.class"));
+        System.setProperty(Trident.DEV_PROPERTY, root.toString());
+        System.setProperty("atlantis.trident.hotswap.enabled", "true");
+        try {
+            TridentTest.bootstrap(loader);
+            var live = Trident.container("a");
+            Files.write(root.resolve("a/Hud.class"), classes.get("a/Hud.class"));
+
+            var hotswap = AddonReloader.hotswap("a").get(30, TimeUnit.SECONDS);
+            assertThat(hotswap.messages()).containsExactly("Cannot hotswap addon a: " + CLIENT_API_PROBLEM + "!");
+            assertThat(Trident.container("a")).isSameAs(live);
+
+            var unloaded = AddonReloader.unload("a").get(30, TimeUnit.SECONDS);
+            assertThat(unloaded.success()).as(String.join("\n", unloaded.messages())).isTrue();
+
+            var load = AddonReloader.loadDev("a").get(30, TimeUnit.SECONDS);
+            assertThat(load.success()).isFalse();
+            assertThat(load.messages()).containsExactly("Cannot load addon a: " + CLIENT_API_PROBLEM + "!");
+            assertThat(Trident.isLoaded("a")).isFalse();
+        } finally {
+            System.clearProperty(Trident.DEV_PROPERTY);
             System.clearProperty("atlantis.trident.hotswap.enabled");
         }
     }

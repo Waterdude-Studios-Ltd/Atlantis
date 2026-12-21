@@ -185,6 +185,7 @@ public final class AddonReloader {
             AddonReloader.requireHotswapEnabled();
             AddonReloader.requireNoClientPart("hotswap", id, List.of(id));
             var next = AddonReloader.scanNext(current);
+            AddonReloader.requireNoClientApi("hotswap", next);
             var problems = Trident.validateReplacement(next.metadata());
             if (!problems.isEmpty()) {
                 throw new Refused("Cannot hotswap addon " + id + ": " + String.join("; ", problems));
@@ -251,6 +252,7 @@ public final class AddonReloader {
             AddonReloader.requireNoRestart(id);
             var ids = AddonReloader.affected(id, force);
             var next = AddonReloader.scanNext(current);
+            AddonReloader.requireNoClientApi("reload", next);
             var problems = Trident.validateReplacement(next.metadata());
             if (!problems.isEmpty()) {
                 throw new Refused("Cannot reload addon " + id + ": " + String.join("; ", problems));
@@ -351,8 +353,10 @@ public final class AddonReloader {
      * @throws Refused if the addon cannot load
      */
     private static Supplier<Result> prepareLoad(AddonContainer scanned) {
+        AddonReloader.requireNoClientApi("load", scanned);
+
         if (!Trident.requireHost().isDedicatedServer() && scanned.metadata().client() != ClientPart.NONE && scanned.clientEntryClass() != null) {
-            throw new Refused("Cannot load addon " + scanned.id() + ": it has a client part, which runs only when the game starts. Restart the game to load it.");
+            throw new Refused("Cannot load addon " + scanned.id() + ": it has a client part, which runs only when the game starts, so a load needs a restart of the game");
         }
 
         var problems = Trident.validateAddition(scanned.metadata());
@@ -648,6 +652,21 @@ public final class AddonReloader {
     }
 
     /**
+     * Checks that no shared class of a scanned generation names the client package of Atlantis, which a dedicated
+     * server never loads.
+     *
+     * @param action the name of the change in the refusal, such as {@code hotswap}
+     * @param scanned the scanned generation
+     * @throws Refused if a shared class names the package. The message names the classes and the types.
+     */
+    private static void requireNoClientApi(String action, AddonContainer scanned) {
+        var problem = AddonClientApi.problem(scanned, Trident.requireHost().isDedicatedServer());
+        if (problem != null) {
+            throw new Refused("Cannot " + action + " addon " + scanned.id() + ": " + problem + "!");
+        }
+    }
+
+    /**
      * Checks that the lang file of the next generation has the same text paths as the lang file of the current
      * generation. An added or removed text adds or removes a constant of the generated lang class, so it needs a
      * restart. A current lang file that cannot be read counts as no file.
@@ -787,6 +806,7 @@ public final class AddonReloader {
                 changed.add(name);
             }
         }
+
         return changed;
     }
 

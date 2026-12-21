@@ -9,7 +9,6 @@ import de.waterdu.atlantis.client.event.RenderLevelEventPayload;
 import de.waterdu.atlantis.client.event.ResourcesReloadedEventPayload;
 import de.waterdu.atlantis.client.event.ScreenOpenEventPayload;
 import de.waterdu.atlantis.client.event.UClientEvent;
-import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.EventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
@@ -27,16 +26,12 @@ import org.joml.Matrix4f;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Gives client code the parts of the mod loader that are only on a client. Get it with {@link Mods#client()}. The
- * client entry point of each loader installs its implementation with {@link AtlantisClient#start(ClientDelegate)}. The
- * behavior is in the default methods; an implementation only connects what its loader needs.
+ * Gives client code the parts of the mod loader that are only on a client. Get it with {@link ClientMods#client()}.
+ * The client entry point of each loader installs its implementation with {@link AtlantisClient#start(ClientDelegate)}.
+ * The behavior is in the default methods; an implementation only connects what its loader needs.
  * <p>
  * The {@code on...} methods are the hooks of the client events of {@link UClientEvent}. Only the loader code of
  * Atlantis calls them, on the client main thread.
- * <p>
- * A dedicated server loads this interface, because the bootstrap reads the methods of {@link Mods}, whose signatures
- * name it, but it never links or initializes it. Thus it must have no client-only supertype. Client-only types in its
- * method signatures and bodies are fine, because the server never links it.
  */
 public interface ClientDelegate {
 
@@ -87,7 +82,7 @@ public interface ClientDelegate {
      */
     @ApiStatus.Internal
     default void registerKeyMapping(KeyBinding binding) {
-        throw new IllegalStateException("This client cannot register the key binding " + binding.mappingName() + ".");
+        throw new IllegalStateException("Addon " + binding.addonId() + " cannot register the key binding " + binding.mappingName() + ": this client cannot register key bindings.");
     }
 
     /**

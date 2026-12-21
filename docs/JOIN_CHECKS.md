@@ -44,6 +44,8 @@ servers run with `online-mode=false`.
 | client | `synced_value` | the new value arrives |
 | both | `held` | after `JoinDone`, the player stays connected for the hold time (10 seconds) |
 
+The `*-single` cells turn on the static level `atlantis:example` (`create_default_atlantis_level: true`) and create the world through the screen of a new world, so the experimental settings warning fails them; their server records `static_level` first, when the integrated server has that level.
+
 The `*-reconfigure` cells add steps before `held`. The server creates a runtime level with a runtime dimension type and
 moves the player into it, which reconfigures the connection. Then these steps run:
 

@@ -80,7 +80,7 @@ public final class NeoForgeClientDelegate implements ClientDelegate {
     public synchronized void registerKeyMapping(KeyBinding binding) {
         var pending = this.pendingBindings;
         if (pending == null) {
-            throw new IllegalStateException("NeoForge registered the key mappings already, so the key binding " + binding.mappingName() + " cannot be registered.");
+            throw new IllegalStateException("Addon " + binding.addonId() + " cannot register the key binding " + binding.mappingName() + ": NeoForge registered the key mappings already.");
         }
 
         pending.add(binding);

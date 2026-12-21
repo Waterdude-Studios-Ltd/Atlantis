@@ -6,6 +6,7 @@ import de.waterdu.atlantis.lang.LangRegistry;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.trident.AddonLeakDetector;
 import de.waterdu.atlantis.trident.AddonReloader;
+import de.waterdu.atlantis.trident.AddonSource;
 import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.trident.TridentInstrumentation;
 import de.waterdu.atlantis.trident.TridentLogger;
@@ -24,6 +25,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * another. The tests that change code check the documented refusal when the Atlantis agent is not loaded.
  */
 public final class TridentGameTest {
+
+    private static final String CLIENT_API_CLASS = "de.waterdu.tridentfixture.TridentFixtureHud";
 
     /**
      * Prevents instantiation.
@@ -238,6 +241,52 @@ public final class TridentGameTest {
         });
 
         fixture.unload(sequence).thenExecute(fixture::deleteJar).thenSucceed();
+    }
+
+    /**
+     * Checks that a hotswap and a reload to a generation with a shared class that names the client API of Atlantis are
+     * refused with a message that names the class, that the first generation still runs and does not serve the class,
+     * and that a load of that generation after an unload is refused too.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest(batch = "trident_client_api", timeoutTicks = TridentFixture.TIMEOUT_TICKS)
+    public static void sharedClientApiUseIsRefused(GameTestHelper helper) {
+        var fixture = TridentFixture.create(helper);
+        var sequence = fixture.unloadLeftover(helper.startSequence());
+        fixture.load(sequence, "v1").thenExecute(() -> fixture.assertRunning(1));
+        fixture.change(sequence, "hotswap to the use of the client API", () -> {
+            fixture.install("clientapi");
+            return AddonReloader.hotswap(TridentFixture.ID);
+        }, result -> {
+            TridentGameTest.assertClientApiRefusal(helper, result);
+            fixture.assertRunning(1);
+        });
+        fixture.change(sequence, "reload to the use of the client API", () -> AddonReloader.reload(TridentFixture.ID, false), result -> {
+            TridentGameTest.assertClientApiRefusal(helper, result);
+            fixture.assertRunning(1);
+        });
+
+        fixture.unload(sequence);
+        fixture.change(sequence, "load of the use of the client API", () -> AddonReloader.load(fixture.jar()), result -> {
+            TridentGameTest.assertClientApiRefusal(helper, result);
+            helper.assertFalse(Trident.isLoaded(TridentFixture.ID), "the fixture addon is loaded after the refused load");
+        });
+
+        sequence.thenExecute(fixture::deleteJar).thenSucceed();
+    }
+
+    /**
+     * Checks that a change was refused because of the class {@link #CLIENT_API_CLASS}, and that no class loader of an
+     * addon serves that class.
+     *
+     * @param helper the helper of the running test
+     * @param result the result of the change
+     */
+    private static void assertClientApiRefusal(GameTestHelper helper, AddonReloader.Result result) {
+        helper.assertFalse(result.success(), "the use of the client API was not refused: " + result.messages());
+        helper.assertTrue(result.messages().getLast().contains(CLIENT_API_CLASS + " names "), "the refusal does not name the class: " + result.messages());
+        helper.assertTrue(Trident.classLoader().getResource(AddonSource.entryName(CLIENT_API_CLASS)) == null, "the refused class is served");
     }
 
     /**

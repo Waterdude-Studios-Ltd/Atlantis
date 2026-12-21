@@ -28,9 +28,10 @@ public enum CellKind {
     ),
 
     /**
-     * Single player: the client creates a world, and its integrated server runs the server side in the same process.
+     * Single player: the client creates a world that has a static Atlantis level, and its integrated server runs the
+     * server side in the same process.
      */
-    SINGLE(PAIR.serverSteps, PAIR.clientSteps),
+    SINGLE(List.of(Steps.STATIC_LEVEL, Steps.HANDSHAKE, Steps.TO_SERVER, Steps.REQUEST, Steps.SYNCED_SET, Steps.HELD), PAIR.clientSteps),
 
     /**
      * A vanilla client on a dedicated server with Atlantis. Only the server side runs.

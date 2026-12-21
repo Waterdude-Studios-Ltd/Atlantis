@@ -2,7 +2,7 @@ package de.waterdu.atlantis.client.event;
 
 import de.waterdu.atlantis.client.AtlantisClient;
 import de.waterdu.atlantis.client.ClientDelegate;
-import de.waterdu.atlantis.mod.Mods;
+import de.waterdu.atlantis.client.ClientMods;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
@@ -60,14 +60,14 @@ public class ClientEventsTest {
 
             import de.waterdu.atlantis.client.event.ClientEventsTest;
             import de.waterdu.atlantis.client.event.UClientEvent;
-            import de.waterdu.atlantis.mod.Mods;
+            import de.waterdu.atlantis.client.ClientMods;
             import de.waterdu.atlantis.trident.Addon;
             import net.minecraft.world.InteractionResult;
 
             public class Hud {
                 @Addon.Client
                 static void client() {
-                    Mods.client().event(UClientEvent.CLIENT_TICK_POST).listen(payload -> {
+                    ClientMods.client().event(UClientEvent.CLIENT_TICK_POST).listen(payload -> {
                         ClientEventsTest.CALLS.add("a:tick");
                         return InteractionResult.PASS;
                     });
@@ -94,11 +94,11 @@ public class ClientEventsTest {
         AtlantisClient.start(delegate);
         var events = new ArrayList<String>();
         var left = new ArrayList<LeaveServerEventPayload>();
-        Mods.client().event(UClientEvent.JOIN_SERVER).listen(payload -> {
+        ClientMods.client().event(UClientEvent.JOIN_SERVER).listen(payload -> {
             events.add("join");
             return InteractionResult.PASS;
         });
-        Mods.client().event(UClientEvent.LEAVE_SERVER).listen(payload -> {
+        ClientMods.client().event(UClientEvent.LEAVE_SERVER).listen(payload -> {
             events.add("leave");
             left.add(payload);
             return InteractionResult.PASS;

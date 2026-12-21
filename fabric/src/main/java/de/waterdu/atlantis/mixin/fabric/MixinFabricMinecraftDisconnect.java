@@ -1,7 +1,7 @@
 package de.waterdu.atlantis.mixin.fabric;
 
+import de.waterdu.atlantis.client.ClientMods;
 import de.waterdu.atlantis.client.event.UClientEvent;
-import de.waterdu.atlantis.mod.Mods;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.player.LocalPlayer;
@@ -36,6 +36,6 @@ public abstract class MixinFabricMinecraftDisconnect {
     @Inject(method = "disconnect(Lnet/minecraft/client/gui/screens/Screen;Z)V", at = @At(value = "FIELD", target = "Lnet/minecraft/client/Minecraft;gameMode:Lnet/minecraft/client/multiplayer/MultiPlayerGameMode;", opcode = Opcodes.PUTFIELD))
     private void atlantis$onDisconnect(Screen nextScreen, boolean keepResourcePacks, CallbackInfo ci) {
         var player = this.player;
-        Mods.client().onLeaveServer(player == null ? null : player.connection, player);
+        ClientMods.client().onLeaveServer(player == null ? null : player.connection, player);
     }
 }

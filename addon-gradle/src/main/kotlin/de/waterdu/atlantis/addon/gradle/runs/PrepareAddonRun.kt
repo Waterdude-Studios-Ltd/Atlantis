@@ -42,9 +42,10 @@ import java.util.HexFormat
  * RCON password. It installs the cell's mods into `mods`, its Bukkit plugins into `plugins` and the addons that this
  * addon depends on into `config/atlantis/trident`. For an Arclight cell, it downloads the Arclight server jar into the
  * plugin's cache and seeds its loader installer in the server folder ([ArclightInstaller.seed]), so that Arclight's
- * first launch does not need its own mirror. In the client folder it installs the client's mods and sets the first-run
- * options in `options.txt`, so that no onboarding screen blocks quick play: [ALWAYS_OPTIONS] at each prepare, and
- * [DEFAULT_OPTIONS] only where the file does not set them. Each game folder lists what the task installed in its
+ * first launch does not need its own mirror. In the client folder it installs the client's mods, and the addons that
+ * this addon depends on into `config/atlantis/trident`, because the client loads the addon too. It also sets the
+ * first-run options in `options.txt`, so that no onboarding screen blocks quick play: [ALWAYS_OPTIONS] at each prepare,
+ * and [DEFAULT_OPTIONS] only where the file does not set them. Each game folder lists what the task installed in its
  * `.atlantis-managed`, so the next prepare removes only those files. It never changes the active run: only a server run
  * does that, through [RecordActiveRun].
  *
@@ -115,7 +116,7 @@ abstract class PrepareAddonRun : DefaultTask() {
     abstract val clientMods: ConfigurableFileCollection
 
     /**
-     * The addons that this addon depends on, for Trident's folder of the server.
+     * The addons that this addon depends on, for Trident's folder of the server and of the client.
      */
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.NAME_ONLY)
@@ -221,7 +222,7 @@ abstract class PrepareAddonRun : DefaultTask() {
 
         val client = clientDirectory.get().asFile
         ManagedInstall.withLock(client) {
-            ManagedInstall.install(client, mapOf(MODS to clientMods.files + downloadedFor(Side.CLIENT, MODS)), linkFrom)
+            ManagedInstall.install(client, mapOf(MODS to clientMods.files + downloadedFor(Side.CLIENT, MODS), TRIDENT to addonRuntime.files), linkFrom)
             writeClientOptions(client)
         }
 

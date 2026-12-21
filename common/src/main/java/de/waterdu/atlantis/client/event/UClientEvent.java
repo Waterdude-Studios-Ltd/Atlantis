@@ -6,7 +6,7 @@ import de.waterdu.atlantis.util.config.Key;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 
 /**
- * Holds the keys of the loader-neutral client events. Get an event with {@code Mods.client().event(KEY)}, only in
+ * Holds the keys of the loader-neutral client events. Get an event with {@code ClientMods.client().event(KEY)}, only in
  * client code, such as the {@code @Addon.Client} method of an addon. All client events fire on the client main
  * thread. The events have the same behavior, ownership and teardown as the events of {@link UEvent}: a listener that an
  * addon adds belongs to the addon, and the teardown of the addon removes it.

@@ -312,14 +312,16 @@ class AddonPlugin : Plugin<Project> {
      * Sets up the `client` source set that Loom's split source sets add: passes the processor option
      * `atlantis.sourceSet=client` to its Java compilation, so that Atlantis' processors refuse code that must be in
      * `main`, puts Fabric Loader's `EnvType` and `Environment` on its compile class path, and adds
-     * `generateClientClasses`, whose list of the client classes goes into the jar. It also adds the configuration
-     * `addonClientElements`, which gives the hidden NeoForge run project the output folders of `client` and the folder
-     * of the list.
+     * `generateClientClasses`, which refuses `main` classes that name the client package of Atlantis and whose list of
+     * the client classes goes into the jar. It also adds the configuration `addonClientElements`, which gives the
+     * hidden NeoForge run project the output folders of `client` and the folder of the list.
      *
      * @param versions the versions that the addon builds against
      */
     private fun Project.configureClient(versions: AddonVersions) {
-        val client = extensions.getByType<SourceSetContainer>().getByName(CLIENT_SOURCE_SET)
+        val sourceSets = extensions.getByType<SourceSetContainer>()
+        val main = sourceSets.getByName(SourceSet.MAIN_SOURCE_SET_NAME)
+        val client = sourceSets.getByName(CLIENT_SOURCE_SET)
         tasks.named<JavaCompile>(client.compileJavaTaskName) {
             options.compilerArgs.add("-A$SOURCE_SET_OPTION=$CLIENT_SOURCE_SET")
         }
@@ -328,9 +330,10 @@ class AddonPlugin : Plugin<Project> {
         val processResources = tasks.named<ProcessResources>("processResources")
         val generate = tasks.register<GenerateClientClasses>(GENERATE_CLIENT_CLASSES) {
             group = "addon"
-            description = "Writes the list of the classes of the client source set, which a dedicated server leaves out."
+            description = "Checks that main does not name the client package of Atlantis, and writes the list of the classes of the client source set, which a dedicated server leaves out."
             dependsOn(processResources)
             classes.from(client.output.classesDirs)
+            mainClasses.from(main.output.classesDirs)
             metadata.set(layout.file(processResources.map { it.destinationDir.resolve(ADDON_JSON) }))
             resources.from(processResources.map { it.destinationDir })
             outputDirectory.set(layout.buildDirectory.dir(CLIENT_CLASSES_DIR))
@@ -380,7 +383,9 @@ class AddonPlugin : Plugin<Project> {
      * runtime class path of `client`, so that the mods that the author adds there reach the runs, and a client gets the
      * client half of each mod that Loom splits. The addon is on neither class path, because Trident loads it from its
      * output folders. The `classes` task of each source set builds the classes that its runs load and the list of the
-     * client classes.
+     * client classes. `addonReload` depends on `generateClientClasses` too, so that its checks run before the reload.
+     * A server that watches the addon gets each compile without these checks; Trident itself refuses `main` classes
+     * that name the client package of Atlantis there.
      *
      * @return the source sets
      */
@@ -395,7 +400,7 @@ class AddonPlugin : Plugin<Project> {
         tasks.register<AddonReload>("addonReload") {
             group = "addon"
             description = "Compiles the addon and asks the server of the active cell, or of the cell named with --cell, to reload it over RCON."
-            dependsOn(main.classesTaskName)
+            dependsOn(main.classesTaskName, GENERATE_CLIENT_CLASSES)
             metadata.set(layout.file(processResources.map { it.destinationDir.resolve(ADDON_JSON) }))
             action.convention("reload")
             force.convention(false)
@@ -426,6 +431,7 @@ class AddonPlugin : Plugin<Project> {
                 outputDirs.get().forEach { it.mkdirs() }
             }
         }
+
         return sourceSet
     }
 

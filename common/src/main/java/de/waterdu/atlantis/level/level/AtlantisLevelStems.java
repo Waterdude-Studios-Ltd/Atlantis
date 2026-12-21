@@ -254,6 +254,7 @@ public final class AtlantisLevelStems {
     private static Set<ResourceKey<LevelStem>> join(Set<ResourceKey<LevelStem>> first, Set<ResourceKey<LevelStem>> second) {
         var all = new HashSet<>(first);
         all.addAll(second);
+
         return Set.copyOf(all);
     }
 }

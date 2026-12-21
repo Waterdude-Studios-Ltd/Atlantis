@@ -145,23 +145,25 @@ class PrepareAddonRunTest {
     }
 
     /**
-     * Checks that the addons that this addon depends on go into Trident's folder of the server, and not of the client,
-     * and that a later prepare without them removes them.
+     * Checks that the addons that this addon depends on go into Trident's folder of the server and of the client,
+     * because the client loads the addon too, and that a later prepare without them removes them from both.
      */
     @Test
     fun addonDependenciesAreInstalled() {
         val cell = Cell(Platform.NEOFORGE, Integration.NONE)
         val dependency = jar("other-addon-1.0.0.jar")
         val trident = dir.resolve(RunFolders.server(cell)).resolve("config/atlantis/trident")
+        val clientTrident = dir.resolve(RunFolders.client(cell)).resolve("config/atlantis/trident")
 
         prepare(cell) {
             addonRuntime.from(dependency)
         }
         assertTrue(trident.resolve(dependency.name).isFile)
-        assertFalse(dir.resolve(RunFolders.client(cell)).resolve("config/atlantis/trident").exists())
+        assertTrue(clientTrident.resolve(dependency.name).isFile, "the client gets the addon's dependencies")
 
         prepare(cell)
         assertFalse(trident.resolve(dependency.name).exists())
+        assertFalse(clientTrident.resolve(dependency.name).exists())
     }
 
     /**

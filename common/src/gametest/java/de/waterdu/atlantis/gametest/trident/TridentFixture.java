@@ -27,13 +27,14 @@ import java.util.function.Supplier;
 
 /**
  * Gives the Trident GameTests the fixture addon and steps that wait for an {@link AddonReloader} change. The build
- * packs the fixture addon in four variants into the {@value #RESOURCE_DIRECTORY} resource directory:
+ * packs the fixture addon in five variants into the {@value #RESOURCE_DIRECTORY} resource directory:
  * <ul>
  *     <li>{@code v1}: {@link #version()} returns 1, and the text {@value #GREETING} is {@code Hello.}</li>
  *     <li>{@code v2}: {@link #version()} returns 2, and the text {@value #GREETING} is {@code Hello again.} Only a
  *     method body changes.</li>
  *     <li>{@code schema}: {@link #version()} returns 3, and the main class has a new method.</li>
  *     <li>{@code lang}: the code of {@code v1}, and its lang file adds the text {@code farewell}.</li>
+ *     <li>{@code clientapi}: the code of {@code v1}, and a shared class that names the client API of Atlantis.</li>
  * </ul>
  * The steps never block the server thread. They queue the change, wait in a sequence step until its future is done,
  * then check the result.
@@ -134,7 +135,7 @@ public final class TridentFixture {
     /**
      * Copies a variant of the fixture addon to {@link #jar()}.
      *
-     * @param variant the variant: {@code v1}, {@code v2}, {@code schema} or {@code lang}
+     * @param variant the variant: {@code v1}, {@code v2}, {@code schema}, {@code lang} or {@code clientapi}
      */
     public void install(String variant) {
         var name = "/" + RESOURCE_DIRECTORY + "/trident-fixture-" + variant + ".jar";

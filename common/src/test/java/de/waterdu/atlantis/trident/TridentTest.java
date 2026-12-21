@@ -13,6 +13,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.tools.JavaFileObject;
 import java.io.File;
@@ -51,6 +53,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 public class TridentTest {
 
     public static final List<String> CALLS = Collections.synchronizedList(new ArrayList<>());
+
+    private static final String CLIENT_API_USE = """
+            package %s;
+
+            public class Hud {
+                static java.util.List<de.waterdu.atlantis.client.ClientDelegate> delegates;
+            }
+            """;
 
     private static final List<String> CLIENT_CLASSES = List.of("a.client.Screen", "a.client.Screen$Part", "a.client.Screen$Ping");
     private static final List<String> CLIENT_ENTRIES = CLIENT_CLASSES.stream().map(AddonSource::entryName).toList();
@@ -1042,6 +1052,68 @@ public class TridentTest {
 
             var errors = log.events(Level.ERROR).stream().map(event -> event.getMessage().getFormattedMessage()).toList();
             assertThat(errors).contains("♆ Skipping a.jar, its " + AddonSource.CLIENT_CLASSES + " is not valid: Line 1 is not a binary class name: \"a.client.*\"");
+        }
+
+        assertThat(Trident.isLoaded("a")).isFalse();
+    }
+
+    /**
+     * Checks that discovery skips a jar with a shared class that names the client API of Atlantis, on both sides, with
+     * one error that names the addon, the class and the type, and that an addon which lists the class as a client
+     * class loads.
+     *
+     * @param dedicatedServer the side
+     * @param loader the test loader
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aSharedClassThatNamesTheClientApiSkipsTheAddon(boolean dedicatedServer, TestModLoader loader) throws IOException {
+        loader.dedicatedServer(dedicatedServer);
+        var classes = compile(Map.of("a.Main", MAIN.formatted("a"), "a.Hud", CLIENT_API_USE.formatted("a"), "b.Main", MAIN.formatted("b"), "b.Hud", CLIENT_API_USE.formatted("b")));
+        var listed = new HashMap<>(only(classes, "b/"));
+        listed.put(AddonSource.CLIENT_CLASSES, "b.Hud\n".getBytes(StandardCharsets.UTF_8));
+        jar(loader, "a.jar", """
+                {"id": "a", "version": "1.0.0"}
+                """, only(classes, "a/"));
+        jar(loader, "b.jar", """
+                {"id": "b", "version": "1.0.0", "client": "optional"}
+                """, listed);
+
+        try (var log = LogCapture.atlantis()) {
+            bootstrap(loader);
+
+            var errors = log.events(Level.ERROR).stream().map(event -> event.getMessage().getFormattedMessage()).toList();
+            assertThat(errors).containsExactly("♆ Skipping addon a (a.jar), a.Hud names de.waterdu.atlantis.client.ClientDelegate, which a dedicated server never loads; move the code to src/client");
+        }
+
+        assertThat(Trident.isLoaded("a")).isFalse();
+        assertThat(Trident.isLoaded("b")).isTrue();
+    }
+
+    /**
+     * Checks that discovery skips a dev addon with a class that names the client API of Atlantis and that its
+     * {@value AddonSource#CLIENT_CLASSES} does not list. On a client the class can be in {@code src/client} already,
+     * with a list that is older than the class, so the error there also tells how to update the list.
+     *
+     * @param dedicatedServer the side
+     * @param loader the test loader
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aDevAddonWithAnOldClientClassListIsSkipped(boolean dedicatedServer, TestModLoader loader) throws IOException {
+        loader.dedicatedServer(dedicatedServer);
+        var entries = clientAddon(true);
+        entries.putAll(compile(Map.of("a.Hud", CLIENT_API_USE.formatted("a"))));
+        var paths = devAddon(loader, entries);
+        System.setProperty(Trident.DEV_PROPERTY, paths.get(0) + File.pathSeparator + paths.get(1));
+        try (var log = LogCapture.atlantis()) {
+            bootstrap(loader);
+
+            var errors = log.events(Level.ERROR).stream().map(event -> event.getMessage().getFormattedMessage()).toList();
+            var hint = dedicatedServer ? "" : ". If it is there already, META-INF/atlantis/client-classes.txt is out of date: run ./gradlew generateClientClasses";
+            assertThat(errors).containsExactly("♆ Skipping addon a (classes), a.Hud names de.waterdu.atlantis.client.ClientDelegate, which a dedicated server never loads; move the code to src/client" + hint);
+        } finally {
+            System.clearProperty(Trident.DEV_PROPERTY);
         }
 
         assertThat(Trident.isLoaded("a")).isFalse();
