@@ -76,6 +76,20 @@ see [Runtime levels](RUNTIME_LEVELS.md#8-addons).
 On NeoForge, permission nodes are only registered when the server starts. A node that a reload adds still works with the
 default of its check, but LuckPerms does not suggest it until the next start.
 
+### Client parts
+
+On a client, also in single player, the `@Addon.Client` method of an addon runs once, when the game starts (see the
+[style guide](ADDON_STYLE_GUIDE.md#client-part)). After it ran, Trident refuses these changes until the game restarts:
+
+- a reinit, reload, hotswap or unload of the addon;
+- a reinit or reload of an addon that it depends on, because the teardown would reach the addon.
+
+On a client, Trident also refuses a hotswap or reload that adds, removes or changes a client class, and a `load` of an
+addon with a client part. On each side, it refuses a hotswap or reload that changes the `client` value of
+`addon.json`, and a `required` addon cannot be reloaded or unloaded without a restart. An addon with `client: "none"`
+stays reloadable in single player. A dedicated server has no client classes, so a change of only client classes does
+not stop a reload there.
+
 ## 3. The agent
 
 Hotswap and reload need an instrumentation agent. Each Atlantis jar contains one

@@ -32,11 +32,12 @@ AquaGyms, the first addon.
 An addon compiles against `atlantis-common` and vanilla Minecraft only. It never sees NeoForge, Fabric, Pixelmon or
 Cobblemon classes. Because of this, one jar runs on all of them, and these limits apply:
 
-- **Server side only.** A client needs neither the addon nor Atlantis. All that a player sees must come from vanilla
-  packets: chest menus (Atlantis pages), chat, items with vanilla data components, sounds and particles of Minecraft,
-  and entities that the Pokémon mod already syncs. Atlantis on a client loads only the addons in the client's own
-  folders. A client with Atlantis and the addon also gets the messages and synced values of the addon (see
-  [§11](#11-networking)). Use them for extras: the addon must still work for a client without them.
+- **A client needs neither the addon nor Atlantis.** All that a player sees must come from vanilla packets: chest
+  menus (Atlantis pages), chat, items with vanilla data components, sounds and particles of Minecraft, and entities
+  that the Pokémon mod already syncs. Atlantis on a client loads only the addons in the client's own folders. A client
+  with Atlantis and the addon also runs the client part of the addon (see [Client part](#client-part)), and gets its
+  messages and synced values (see [§11](#11-networking)). Use them for extras: the addon must still work for a client
+  without them.
 - **No access transformers or access wideners.** Use `@Accessor` and `@Invoker` mixins.
 - **No direct calls to a Pokémon mod.** Use `Mods.pokemon()` (see [§12](#12-pokémon-mods)). If a feature is missing,
   add it to Atlantis (see [When a feature is missing](#when-a-feature-is-missing)).
@@ -139,9 +140,9 @@ addon {
 
 The plugin then writes `build/libs/<name>-<version>.addon` beside the jar, with the same bytes. Ship the `*.addon` file
 to server owners. The jar stays the artifact of the build: publish the jar to Maven, because other addons and Gradle
-resolve the jar. The dev runs of Fabric × None, NeoForge and Arclight NeoForge use neither file: they load the addon
-from its class and resource folders, so that hotswap and the watcher see each compile. The Fabric × Cobblemon and
-Arclight Fabric runs load the jar.
+resolve the jar. The Fabric × Cobblemon runs, the Arclight Fabric servers and the Arclight Fabric × Cobblemon client
+load the jar. The other runs use neither file: they load the addon from its class and resource folders, so that
+hotswap and the watcher of a server see each compile.
 
 - **In `mods/`, use `<name>-<version>.addon`.** The loaders only read `*.jar` files in `mods/`, so a `*.addon` file is
   silent on every loader and with each Atlantis jar. It needs an `addon.json`, or Trident reports it and skips it.
@@ -188,6 +189,108 @@ addon {
   for a version without `-`) and `minecraft` (default: the Minecraft version of the build).
 - Without an `updates_url`, Atlantis does not check. Do not put a URL in `addon.json` that has no file: Atlantis logs a
   warning at each start.
+
+### Client part
+
+An addon can have a client part: code that runs only on a client with Atlantis and the addon, such as a HUD or a key
+binding. Set `client` in `addon.json`:
+
+| `client` | The addon |
+|---|---|
+| `none` (default) | has no client part. |
+| `optional` | has a client part. A client without it can join. |
+| `required` | has a client part, which each client must have. Atlantis does not check this at the join yet. |
+
+`client_versions` gives the versions of the addon that a client may have, as a version range such as
+`">=1.2.0 <2.0.0"`. The default is the version of the addon.
+
+**Source sets.** Each addon has two source sets. `main` compiles against the classes of Minecraft that a server has.
+`client` (`src/client/java` or `src/client/kotlin`) also sees the client classes of Minecraft and the classes of `main`.
+The jar holds both, and the build lists the classes of `client` in `META-INF/atlantis/client-classes.txt`. A dedicated
+server does not scan, define or bootstrap these classes. The build fails if:
+
+- `client` is `none`, or not set, and the `client` source set has classes;
+- the `client` source set has the `@Addon` class, an `@Addon.Setup`, `Teardown`, `Persist` or `Restore` method, a
+  message record or a synced value. Put these in `main`;
+- the `client` source set has more than one `@Addon.Client` method, or one that is not `static void` without
+  parameters. In Kotlin, add `@JvmStatic` to it.
+
+Client code can use Fabric Loader's `EnvType` and `Environment` only as annotations. NeoForge does not have these
+classes, so a use as a value fails there with `NoClassDefFoundError`.
+
+**Client entry point.** Mark one method in the `client` source set with `@Addon.Client`:
+
+```java
+public final class ExampleClient {
+
+    private ExampleClient() {
+        ExceptionUtils.throwCannotInstantiateClassException();
+    }
+
+    @Addon.Client
+    static void client() {
+        KeyBindings.register("open_menu", GLFW.GLFW_KEY_K)
+                .onPress(payload -> ExampleClient.openMenu(payload.minecraft()));
+        Mods.client().event(UClientEvent.RENDER_HUD).listen(payload -> {
+            ExampleClient.drawHud(payload.graphics());
+            return InteractionResult.PASS;
+        });
+    }
+}
+```
+
+- Atlantis calls it once on a client, when the game starts, as the addon, after each `@Addon.Setup` method. It runs
+  only if `client` is `optional` or `required`.
+- On NeoForge it runs on a mod loading worker thread while other mods are constructed. On Fabric it runs on the main
+  thread, in the constructor of `Minecraft`. Register key bindings and listeners there, and change no game state that
+  is not thread-safe.
+- `Mods.client()` throws `IllegalStateException` on a dedicated server and on a client before Atlantis' client setup,
+  thus also in `@Addon.Setup`.
+
+**Client events.** Listen with `Mods.client().event(UClientEvent.KEY).listen(...)`. The events behave as those of
+[§10](#10-events), fire on the client main thread, and the teardown removes the listeners of the addon.
+
+| Event | Key |
+|---|---|
+| Client tick | `UClientEvent.CLIENT_TICK_PRE`, `CLIENT_TICK_POST` (`minecraft()`), also without a level |
+| HUD | `RENDER_HUD` (`graphics()`, `deltaTracker()`, `hidden()`) |
+| Level | `RENDER_LEVEL_AFTER` (`camera()`, `deltaTracker()`, `modelView()`, `projection()`, `poseStack()`), before the hand |
+| Screen | `SCREEN_OPEN` (cancellable; `current()`, `next()`, `setNext(screen)`) |
+| Join and leave a server | `JOIN_SERVER`, `LEAVE_SERVER` (`connection()`, `player()`), also in single player |
+| Resources | `RESOURCES_RELOADED` (`resourceManager()`), also at the first reload |
+
+- On NeoForge, the ticks and screens of the loading screen do not fire.
+- To change the screen that opens, call `setNext` or cancel. Do not call `Minecraft.setScreen` in a listener.
+- `LEAVE_SERVER` fires once for each `JOIN_SERVER`. When the server sends the player back into the configuration,
+  `LEAVE_SERVER` fires at its start, while the old level and player exist, and `JOIN_SERVER` fires at the next login.
+  The server fires `LOG_OUT` and `LOG_IN` at the same points.
+
+**Key bindings.** Register them in the `@Addon.Client` method with `KeyBindings.register(name, defaultKey)` or
+`register(name, defaultKey, category)`. A registration at another time throws `IllegalStateException`.
+
+- The name has only lowercase letters, digits and `_`, and starts with a letter (`[a-z][a-z0-9_]*`). The mapping is
+  `key.<addon id>.<name>`, in the category `key.categories.<addon id>` if you give none. The Controls screen shows
+  these translation keys as they are, because addons cannot give texts to the client yet.
+- `onPress` runs once for each click, on the client main thread, at the end of the tick, after the listeners of
+  `CLIENT_TICK_POST`. The key of the press event is `<addon id>:key/<name>` (`binding.event()`).
+- The game keeps the key that the player sets in `options.txt`. If two mappings have the same key, Fabric gives a
+  press to only one of them, and NeoForge to each of them.
+- `binding.mapping()` is `null` on NeoForge in the `@Addon.Client` method, because NeoForge makes the mapping later.
+  Use `onPress`.
+
+**Restart.** A client part runs once, so on a client an addon whose `@Addon.Client` method ran cannot change until
+the game restarts. A change of the `client` value always needs a restart. [Trident
+hotswapping](TRIDENT_HOTSWAPPING.md#client-parts) lists each refused change.
+
+**A client without the addon** sees only what the server part sends with vanilla packets.
+`player.client().hasAddon(id)` is `false` for it, and a send to it returns `false`. A client part also runs when the
+server does not have the addon: `Network.toServer` then returns `false`.
+
+**Dev runs.** Each client run loads the addon, also with `client: "none"`, so its `@Addon.Setup` method runs in the
+client too. A dev client loads the class and resource folders of `main` and `client`; the Fabric × Cobblemon and
+Arclight Fabric × Cobblemon clients load the jar. A server run loads only `main`. Client runs do not watch the addon
+for changes, because of the restart rule. At the first IDE sync, the Fabric client runs move to the module
+`<root>.addonRunClient`; a client run that you changed stays, and the sync logs its name.
 
 ### Dev runs
 
@@ -391,6 +494,7 @@ addonRuns {
 | When | Use |
 |---|---|
 | Set-up of the addon | `@Addon.Setup`. It runs while mods are constructed, after `Mods` is ready. |
+| Set-up of the client part | `@Addon.Client`, on a client only (see [Client part](#client-part)) |
 | Set-up that needs other mods | `UEvent.SERVER_STARTING`. On NeoForge it fires before the server object exists, so `server()` is `null`. |
 | Work that needs the configs | `CONFIG.loaded().thenAccept(...)` (see [§4](#loading-and-reloading)) |
 | Stop | `UEvent.SERVER_STOPPING` and `UEvent.SERVER_STOPPED` |
@@ -956,6 +1060,8 @@ one check misses the other.
   statement, such as `try` or `for`, is a section, so a blank line still comes before it.
 - Put a blank line between the logical sections of a method. Variable declarations can be part of a section.
 - Use the arrow form of `switch`.
+- Write a record, class or interface with an empty body on one line, with `{}` right after the header:
+  `record JoinedServer(ClientPacketListener connection, LocalPlayer player) {}`.
 - Write Javadoc in Simplified Technical English. Do not put comments in method bodies, except where the code cannot be
   clear without one.
 
@@ -1762,7 +1868,7 @@ For a plain Brigadier command, use `CommandRegistry.register(...)`, or
 
 Listen with `Mods.modLoader().event(UEvent.KEY).listen([priority,] payload -> InteractionResult)`. Return
 `InteractionResult.PASS` to continue. A different result cancels a cancellable payload and skips the listeners after
-it.
+it. The client part has events of its own (see [Client part](#client-part)).
 
 | Event | Key |
 |---|---|
@@ -1854,11 +1960,9 @@ addon with the same messages and synced values. For any other client, a send ret
 ### Messages
 
 ```java
-public record ClaimReward(String reward) implements AddonMessage {
-}
+public record ClaimReward(String reward) implements AddonMessage {}
 
-public record RewardClaimed(String reward, Text text) implements AddonMessage {
-}
+public record RewardClaimed(String reward, Text text) implements AddonMessage {}
 
 @Addon.Setup
 static void setup() {
@@ -1895,8 +1999,7 @@ Send with `Network.toClient(player, message)`, `Network.toClients(message)` or, 
 A request gets a reply from the server. The reply has a type that a message component can have.
 
 ```java
-public record Balance(UUID account) implements AddonRequest<Long> {
-}
+public record Balance(UUID account) implements AddonRequest<Long> {}
 
 Network.onRequest(Balance.class, (player, request) -> ...);
 Network.request(new Balance(account)).thenAccept(balance -> ...);
@@ -2168,6 +2271,9 @@ package with no Atlantis annotations, behind an interface, and enter it only aft
 Use events first. If you need a mixin:
 
 - Write it against Mojang names. There is no refmap, and Atlantis remaps the jar on Fabric production servers.
+- Put a mixin that targets a client class in the `client` source set and in the `client` list of its config. The
+  build fails if a class of the `client` source set is in the `mixins` or `server` list, because a dedicated server
+  does not have it.
 - List the config in `mixins` in `addon.json`. A mixin can target nearly any class, also a class that loads before mods
   are constructed. The classes that Trident's discovery loads itself (Trident, its logger, the bootstrapper, ClassGraph
   and some other Atlantis classes) get no mixins.
@@ -2495,6 +2601,8 @@ addon plugin do. Use `127.0.0.1`, because `localhost` can resolve to IPv6, which
 - [ ] Chat is cancelled through `UEvent.CHAT`, never through `INTERCEPT_PACKET` ([§10](#10-events)).
 - [ ] Events of the addon have accessors for what a listener needs, and fire once, from the one path of the action,
   before its side effect, never with `null` data. A cancel has a default message ([§10](#events-of-the-addon)).
+- [ ] Client code is in the `client` source set, and `client` in `addon.json` matches it. The `@Addon.Client` method
+  changes no game state that is not thread-safe ([Client part](#client-part)).
 - [ ] The addon works for a client without it. Server handlers check what a client asks. Synced values are declared
   in the setup method, in static fields that are not final ([§11](#11-networking)).
 - [ ] No Pokémon mod classes. Features of one mod are behind `supports(...)`, config defaults suit the installed mod,
