@@ -458,8 +458,7 @@ public final class PermissionRegistry {
      * @param declarations the nodes of the manifest
      * @param providers the providers of the manifest
      */
-    record Manifest(List<Declaration> declarations, List<Provider> providers) {
-    }
+    record Manifest(List<Declaration> declarations, List<Provider> providers) {}
 
     /**
      * A {@link DynamicPermissions} method of an owner.

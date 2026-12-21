@@ -48,6 +48,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * The server side of a join check. It follows the first player who logs in, and drives the steps of the cell:
  * <ul>
+ *     <li>In single player: at the login, first checks that the integrated server has the static Atlantis level
+ *     {@code atlantis:example} ({@code static_level}).</li>
  *     <li>For a client with Atlantis: waits up to the hold time until the client has the addon and can get frames,
  *     then one whole tick more, so that the synced values of the join go to the client first, and sends
  *     {@link JoinPing} ({@code handshake}). It records {@link JoinPong} ({@code to_server}) and answers
@@ -68,6 +70,7 @@ final class ServerScript {
     private static final long POLL_MILLIS = 250L;
     private static final int TICKS_BEFORE_NEXT_STEP = 2;
     private static final String RECONFIGURE_PATH = "reconfigure";
+    private static final ResourceKey<Level> STATIC_LEVEL = ResourceKey.create(Registries.DIMENSION, ResourceLocation.fromNamespaceAndPath("atlantis", "example"));
 
     private final CellKind kind;
     private final JoinCheckProperties properties;
@@ -143,6 +146,10 @@ final class ServerScript {
             this.loggedInAt = System.nanoTime();
             this.connection = ServerScript.connection(player);
 
+            if (this.kind == CellKind.SINGLE) {
+                this.checkStaticLevel(player.server);
+            }
+
             if (this.kind == CellKind.VANILLA_CLIENT) {
                 this.onVanillaJoined(player);
             } else {
@@ -157,6 +164,17 @@ final class ServerScript {
         }
 
         return InteractionResult.PASS;
+    }
+
+    /**
+     * Records if the integrated server has the static Atlantis level {@code atlantis:example}, so that a single-player
+     * cell does not pass without a level that could bring up the experimental settings warning.
+     *
+     * @param server the integrated server
+     */
+    private void checkStaticLevel(MinecraftServer server) {
+        var found = server.getLevel(STATIC_LEVEL) != null;
+        this.verdict.record(Steps.STATIC_LEVEL, found, "The integrated server " + (found ? "has" : "does not have") + " the static Atlantis level " + STATIC_LEVEL.location());
     }
 
     /**

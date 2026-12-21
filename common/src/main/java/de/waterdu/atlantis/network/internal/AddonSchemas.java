@@ -36,6 +36,11 @@ import java.util.TreeSet;
  * for each generation of the addon. A declaration that the scan cannot read is logged once as a warning and left out of
  * the hash; it fails when it runs.
  * <p>
+ * The client classes of an addon ({@link AddonContainer#clientClassNames()}) are not in the schema: the scan of the
+ * synced values reads only {@link AddonContainer#sharedClassNames()}, and a message record that is a client class is
+ * left out with a warning. A client has these classes and a dedicated server does not, so both sides compute the same
+ * hash.
+ * <p>
  * The hashes are computed once for each generation of an addon, when its container is in {@link Trident}. They come
  * from the bytes of the generation, not from code that runs, so they exist before the setup method of the addon
  * declares its synced values, and a declaration later on cannot change them: {@link #syncedValues(String)} gives the
@@ -204,9 +209,19 @@ public final class AddonSchemas {
      */
     private static Schema compute(AddonContainer container, ClassSource classes) {
         var addonId = container.id();
+        var classNames = container.sharedClassNames();
+        var messageTypes = new TreeSet<String>();
+        for (var name : container.messageTypes()) {
+            if (container.clientClassNames().contains(name)) {
+                TridentLogger.warn("Addon {} has the message record {} in a client class, so it is not in the schema of the addon and cannot be sent", addonId, name);
+            } else {
+                messageTypes.add(name);
+            }
+        }
+
         Map<String, SyncedScan.Declaration> synced;
         try {
-            var scan = SyncedScan.scan(container.source().snapshot(), container.classNames());
+            var scan = SyncedScan.scan(container.source().snapshot(), classNames);
             for (var skipped : scan.skipped()) {
                 TridentLogger.warn("Addon {} has a synced value that its schema does not have, so the declaration fails when it runs: {}. {}.", addonId, skipped,
                         SyncedScan.RULE);
@@ -221,7 +236,7 @@ public final class AddonSchemas {
             return new Schema(container, null, Set.of(), null);
         }
 
-        if (container.messageTypes().isEmpty() && synced.isEmpty()) {
+        if (messageTypes.isEmpty() && synced.isEmpty()) {
             return new Schema(container, null, Set.of(), synced);
         }
 
@@ -234,7 +249,7 @@ public final class AddonSchemas {
         var types = new HashMap<String, Class<?>>();
         var lines = new ArrayList<String>();
         try {
-            for (var name : new TreeSet<>(container.messageTypes())) {
+            for (var name : messageTypes) {
                 var type = classes.load(name);
                 if (!type.isRecord() || !AddonMessage.class.isAssignableFrom(type)) {
                     AddonSchemas.off(addonId, "the scan found " + name + ", which is not a record that implements AddonMessage", null);
@@ -248,12 +263,12 @@ public final class AddonSchemas {
                     return new Schema(container, null, Set.of(), synced);
                 }
 
-                lines.add(id + " " + MessageSchema.describe(container.classNames(), type));
+                lines.add(id + " " + MessageSchema.describe(classNames, type));
             }
 
             for (var declaration : synced.values()) {
                 var type = classes.load(declaration.type());
-                lines.add("synced " + declaration.kind() + " " + addonId + ":" + declaration.name() + " " + MessageSchema.describe(container.classNames(), type));
+                lines.add("synced " + declaration.kind() + " " + addonId + ":" + declaration.name() + " " + MessageSchema.describe(classNames, type));
             }
         } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
             AddonSchemas.off(addonId, "its message records or synced values cannot be read: " + e, e);
@@ -304,8 +319,7 @@ public final class AddonSchemas {
      * @param ids the IDs of the message records, or none if the addon has no message records or its messages are off
      * @param synced the synced values that the scan found, by name, or {@code null} if the scan failed
      */
-    private record Schema(AddonContainer container, @Nullable Long hash, Set<String> ids, @Nullable Map<String, SyncedScan.Declaration> synced) {
-    }
+    private record Schema(AddonContainer container, @Nullable Long hash, Set<String> ids, @Nullable Map<String, SyncedScan.Declaration> synced) {}
 
     /**
      * Defines the classes of one generation of an addon from its source, for {@link #hashOf(AddonContainer)}. It

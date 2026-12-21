@@ -119,6 +119,5 @@ record RunningMixin(@Nullable String version, Set<String> features, Compatibilit
      * @param asmMinor the lowest minor version of ASM
      * @param asmPatch the lowest patch version of ASM
      */
-    private record Requirement(double java, int asmMajor, int asmMinor, int asmPatch) {
-    }
+    private record Requirement(double java, int asmMajor, int asmMinor, int asmPatch) {}
 }

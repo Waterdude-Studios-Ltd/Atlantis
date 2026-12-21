@@ -8,6 +8,7 @@ import org.gradle.api.GradleException
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.attributes.LibraryElements
+import org.gradle.api.attributes.Usage
 import org.gradle.api.file.FileCollection
 import org.gradle.api.plugins.BasePlugin
 import org.gradle.api.plugins.JavaPlugin
@@ -34,13 +35,16 @@ import java.io.File
  *
  * Atlantis loads as the universal jar, which the cell's prepare task puts into the `mods` folder of the run, because only
  * that jar has the FML locators of early addon mixins. Pixelmon, or Cobblemon and Kotlin for Forge, go into `mods` too.
- * The addon is never on the class path of this project: the server loads it as the dev addon from the output folders of
- * the addon project, which this project resolves through the `classes` and `resources` variants of that project.
+ * The addon is never on the class path of this project: the runs load it as the dev addon from the output folders of
+ * the addon project. The servers load `main`, which this project resolves through the `classes` and `resources`
+ * variants of that project. The clients also load `client` and the folder of the list of client classes, which this
+ * project resolves through the configuration `addonClientElements` of that project, and turn Trident's file watcher
+ * off.
  *
  * The runs use the source set `runs`, the only source set with NeoForge and Minecraft, so that only the runs set up
  * NeoForge. Its `runsClasses` task depends on the variants of the addon project, so that a build of the IDE run's module,
- * `<root>.addon-runs-neoforge.runs`, compiles the addon. The `main` and `test` source sets stay empty, without
- * Minecraft, so `jar`, `test` and `check` of the build do not set up NeoForge.
+ * `<root>.addon-runs-neoforge.runs`, compiles the addon and writes the list of client classes. The `main` and `test`
+ * source sets stay empty, without Minecraft, so `jar`, `test` and `check` of the build do not set up NeoForge.
  *
  * Each run runs the cell's prepare task first, and each server run also the task that records its cell as the active
  * run ([RecordActiveRun]), in Gradle and in the IDE. With hotswap on, the server runs get Atlantis' agent from
@@ -116,7 +120,7 @@ class NeoForgeRunsPlugin : Plugin<Project> {
      * @param cells the selected cells
      * @param versions the versions of the runs
      * @param network the ports and the server address of the runs
-     * @param devAddon the output folders of the addon project
+     * @param devAddon the output folders of the addon project that the runs load
      * @param runSourceSet the source set of the runs
      * @return `true` if the runs were added, `false` if the evaluation of the addon project failed
      * @throws GradleException if the addon project does not apply the addon plugin
@@ -127,7 +131,7 @@ class NeoForgeRunsPlugin : Plugin<Project> {
         cells: Set<Cell>,
         versions: AddonVersions,
         network: RunNetwork,
-        devAddon: Provider<String>,
+        devAddon: DevAddon,
         runSourceSet: SourceSet
     ): Boolean {
         if (addonProject.state.failure != null) {
@@ -142,12 +146,12 @@ class NeoForgeRunsPlugin : Plugin<Project> {
         val clients = mutableSetOf<String>()
         for (cell in cells) {
             if (cell.platform == Platform.NEOFORGE) {
-                server(neoForge, addonProject, cell, devAddon, hotswap, agent, runSourceSet)
+                server(neoForge, addonProject, cell, devAddon.server, hotswap, agent, runSourceSet)
                 servers += RunNames.serverTask(cell)
             }
 
             if (cell.platform.loader == Platform.NEOFORGE) {
-                client(neoForge, addonProject, cell, network, runSourceSet)
+                client(neoForge, addonProject, cell, network, devAddon.client, runSourceSet)
                 clients += RunNames.clientTask(cell)
             }
         }
@@ -204,18 +208,19 @@ class NeoForgeRunsPlugin : Plugin<Project> {
     }
 
     /**
-     * Resolves the output folders of the addon project through its `classes` and `resources` variants, without its
-     * jar, and makes the `classes` task of the runs' source set depend on them.
+     * Resolves the output folders of the addon project, without its jar, and makes the `classes` task of the runs'
+     * source set depend on them: those of `main` through the `classes` and `resources` variants, and those of `client`
+     * and the folder of the list of client classes through the configuration `addonClientElements`.
      *
      * @param addonProject the addon project
      * @param runSourceSet the source set of the runs
-     * @return the folders, as paths joined by the path separator, for [HotswapArguments.DEV_PROPERTY]
+     * @return the folders of the server runs and of the client runs, for [HotswapArguments.DEV_PROPERTY]
      */
-    private fun Project.devAddon(addonProject: Project, runSourceSet: SourceSet): Provider<String> {
+    private fun Project.devAddon(addonProject: Project, runSourceSet: SourceSet): DevAddon {
         val addonDev = configurations.create(ADDON_DEV) {
             isTransitive = false
             isCanBeConsumed = false
-            description = "The addon project, which the server runs load as the dev addon from its output folders. It is never on the class path."
+            description = "The addon project, which the runs load as the dev addon from its output folders. It is never on the class path."
         }
         dependencies.add(ADDON_DEV, dependencies.project(mapOf("path" to addonProject.path)))
 
@@ -229,10 +234,22 @@ class NeoForgeRunsPlugin : Plugin<Project> {
             attributes { attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements::class.java, element)) }
         }.files
 
+        val addonDevClient = configurations.create(ADDON_DEV_CLIENT) {
+            isTransitive = false
+            isCanBeConsumed = false
+            description = "The client part of the addon project, which the client runs load with the main part from its output folders. It is never on the class path."
+            attributes { attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage::class.java, AddonClientElements.USAGE)) }
+        }
+        dependencies.add(ADDON_DEV_CLIENT, dependencies.project(mapOf("path" to addonProject.path)))
+
         val classes = variant(LibraryElements.CLASSES)
         val resources = variant(LibraryElements.RESOURCES)
-        tasks.named(runSourceSet.classesTaskName) { dependsOn(classes, resources) }
-        return provider { (classes.files + resources.files).joinToString(File.pathSeparator) { it.absolutePath } }
+        val client = addonDevClient.incoming.files
+        tasks.named(runSourceSet.classesTaskName) { dependsOn(classes, resources, client) }
+
+        val server = provider { (classes.files + resources.files).joinToString(File.pathSeparator) { it.absolutePath } }
+        val withClient = provider { (classes.files + resources.files + client.files).joinToString(File.pathSeparator) { it.absolutePath } }
+        return DevAddon(server, withClient)
     }
 
     /**
@@ -290,25 +307,39 @@ class NeoForgeRunsPlugin : Plugin<Project> {
     }
 
     /**
-     * Adds the client run that joins the server of a cell, with a quick play of the cell's port.
+     * Adds the client run that joins the server of a cell, with a quick play of the cell's port. It loads the main and
+     * the client part of the addon, and turns Trident's file watcher off.
      *
      * @param neoForge the ModDevGradle extension
      * @param addonProject the addon project
      * @param cell the cell whose server the client joins
      * @param network the ports and the server address of the runs
+     * @param devAddon the output folders of the main and the client part, and the folder of the list of client classes
      * @param runSourceSet the source set of the runs
      */
-    private fun client(neoForge: NeoForgeExtension, addonProject: Project, cell: Cell, network: RunNetwork, runSourceSet: SourceSet) {
+    private fun client(neoForge: NeoForgeExtension, addonProject: Project, cell: Cell, network: RunNetwork, devAddon: Provider<String>, runSourceSet: SourceSet) {
         neoForge.runs.register(RunNames.clientRun(cell)) {
             client()
             sourceSet.set(runSourceSet)
             ideName.set(RunNames.clientIdeName(cell))
             gameDirectory.set(addonProject.layout.projectDirectory.dir(RunFolders.client(cell)))
+            systemProperties.put(HotswapArguments.DEV_PROPERTY, devAddon)
+            systemProperties.put(HotswapArguments.WATCH_PROPERTY, "false")
             programArgument(QUICK_PLAY)
             programArgument("${network.clientHost}:${network.serverPort(cell)}")
             taskBefore(addonProject.tasks.named(RunNames.prepareTask(cell)))
         }
     }
+
+    /**
+     * The output folders of the addon project that the runs load as the dev addon, as paths joined by the path
+     * separator.
+     *
+     * @property server the folders of `main`, for the server runs
+     * @property client the folders of `main` and `client` and the folder of the list of client classes, for the client
+     *     runs
+     */
+    private data class DevAddon(val server: Provider<String>, val client: Provider<String>)
 
     /**
      * The task that extracts Atlantis' agent, and its agent jar.
@@ -322,6 +353,7 @@ class NeoForgeRunsPlugin : Plugin<Project> {
         const val MODDEV_PLUGIN = "net.neoforged.moddev"
         const val GROUP = "addon"
         const val ADDON_DEV = "addonDev"
+        const val ADDON_DEV_CLIENT = "addonDevClient"
         const val ATLANTIS_UNIVERSAL = "atlantisUniversal"
         const val RUNS_SOURCE_SET = "runs"
         const val NOGUI = "nogui"

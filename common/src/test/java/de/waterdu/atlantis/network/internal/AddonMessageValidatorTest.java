@@ -3,6 +3,7 @@ package de.waterdu.atlantis.network.internal;
 import com.google.testing.compile.Compilation;
 import com.google.testing.compile.JavaFileObjects;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
+import de.waterdu.atlantis.trident.AddonSourceSets;
 import de.waterdu.atlantis.trident.AddonValidator;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -327,6 +328,47 @@ class AddonMessageValidatorTest {
         assertThat(compilation).hadErrorCount(1);
         assertThat(compilation).hadErrorContaining("of message test.Sample is not a valid resource location path; "
             + "give the message a name with @MessageId");
+    }
+
+    /**
+     * Checks that a message or a request in the {@code client} source set causes one error, which names it and says that
+     * messages must be in {@code main}, and that its components are not checked.
+     *
+     * @param implemented the message interface that the record implements
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"AddonMessage", "AddonRequest<Integer>"})
+    void refusesMessagesInTheClientSourceSet(String implemented) {
+        var compilation = javac()
+            .withProcessors(new AddonMessageValidator())
+            .withOptions("-A" + AddonSourceSets.OPTION + "=" + AddonSourceSets.CLIENT)
+            .compile(JavaFileObjects.forSourceString("test.Sample", IMPORTS + """
+                public record Sample(Object invalid) implements %s {}
+                """.formatted(implemented)));
+
+        assertThat(compilation).hadErrorCount(1);
+        assertThat(compilation).hadErrorContaining("message test.Sample is in the client source set. Messages must be in main.")
+            .inFile(compilation.sourceFiles().getFirst()).onLineContaining("record Sample");
+    }
+
+    /**
+     * Checks that a class in the {@code client} source set that uses a message without being one compiles without
+     * warnings.
+     */
+    @Test
+    void acceptsUsesOfMessagesInTheClientSourceSet() {
+        var compilation = javac()
+            .withProcessors(new AddonMessageValidator())
+            .withOptions("-A" + AddonSourceSets.OPTION + "=" + AddonSourceSets.CLIENT)
+            .compile(JavaFileObjects.forSourceString("test.Sample", IMPORTS + """
+                public final class Sample {
+                    static boolean isMessage(Object value) {
+                        return value instanceof AddonMessage;
+                    }
+                }
+                """));
+
+        assertThat(compilation).succeededWithoutWarnings();
     }
 
     /**

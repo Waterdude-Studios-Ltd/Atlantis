@@ -6,6 +6,7 @@ import de.waterdu.atlantis.trident.AddonContainer;
 import de.waterdu.atlantis.trident.AddonSource;
 import de.waterdu.atlantis.trident.TridentHost;
 import de.waterdu.atlantis.trident.Trident;
+import net.fabricmc.api.EnvType;
 import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.loader.api.ModContainer;
 import net.fabricmc.loader.api.metadata.CustomValue;
@@ -71,6 +72,17 @@ public class FabricTridentHost implements TridentHost {
     @Override
     public boolean isModLoaded(String modId) {
         return FabricLoader.getInstance().isModLoaded(modId) || Trident.isLoaded(modId);
+    }
+
+    /**
+     * Checks if the environment type of Fabric Loader is {@link EnvType#SERVER}. Fabric Loader knows it before the
+     * {@code preLaunch} entrypoint.
+     *
+     * @return {@code true} on a dedicated server
+     */
+    @Override
+    public boolean isDedicatedServer() {
+        return FabricLoader.getInstance().getEnvironmentType() == EnvType.SERVER;
     }
 
     /**

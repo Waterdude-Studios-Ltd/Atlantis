@@ -125,6 +125,20 @@ class MessageSchemaTest {
     }
 
     /**
+     * Checks that an addon ID gives only the classes that a client and a dedicated server both have: a client class of
+     * the addon is described by its structure only, as {@link AddonSchemas} does.
+     */
+    @Test
+    void describeLeavesOutTheClientClassesOfTheAddon() {
+        var metadata = AddonMetadata.parse("{\"id\": \"skills\", \"version\": \"1.0.0\"}");
+        var classNames = Set.of(MessageSchemaTest.class.getName(), UnownedTypes.class.getName());
+        Trident.add(new AddonContainer(metadata, List.of(), null, AddonSource.empty(1), classNames, Map.of(), Set.of(), Set.of(UnownedTypes.class.getName())));
+
+        assertThat(MessageSchema.describe("skills", Facing.class))
+            .isEqualTo("Facing(direction: {DOWN, UP, NORTH, SOUTH, WEST, EAST}, label: (String))");
+    }
+
+    /**
      * Checks that the hash does not depend on the order of the descriptions.
      */
     @Test
@@ -184,42 +198,36 @@ class MessageSchemaTest {
      * @param direction a Minecraft enum
      * @param label a record that is not a class of the addon
      */
-    record Facing(Direction direction, UnownedTypes.Label label) implements AddonMessage {
-    }
+    record Facing(Direction direction, UnownedTypes.Label label) implements AddonMessage {}
 
     /**
      * A message with one component.
      *
      * @param points the points
      */
-    record PointsChanged(int points) implements AddonMessage {
-    }
+    record PointsChanged(int points) implements AddonMessage {}
 
     /**
      * A message whose name starts with an acronym.
      */
-    record HTTPServerReady() implements AddonMessage {
-    }
+    record HTTPServerReady() implements AddonMessage {}
 
     /**
      * A message whose name has a digit.
      */
-    record Level2Up() implements AddonMessage {
-    }
+    record Level2Up() implements AddonMessage {}
 
     /**
      * A message with an ID of its own.
      */
     @MessageId("points/set")
-    record Renamed() implements AddonMessage {
-    }
+    record Renamed() implements AddonMessage {}
 
     /**
      * A message with an ID that is not a valid resource path.
      */
     @MessageId("Not Valid")
-    record BadName() implements AddonMessage {
-    }
+    record BadName() implements AddonMessage {}
 
     /**
      * The reasons for a change.
@@ -246,8 +254,7 @@ class MessageSchemaTest {
      */
     record Everything(int points, Long boxed, String name, UUID id, Text title, ItemStack stack, Reason reason,
                       PointsChanged inner, Optional<String> maybe, List<String> names,
-                      Map<String, List<Integer>> counts) implements AddonMessage {
-    }
+                      Map<String, List<Integer>> counts) implements AddonMessage {}
 
     /**
      * A record that holds itself.
@@ -255,8 +262,7 @@ class MessageSchemaTest {
      * @param value the value
      * @param children the child nodes
      */
-    record Node(int value, List<Node> children) implements AddonMessage {
-    }
+    record Node(int value, List<Node> children) implements AddonMessage {}
 
     /**
      * Holds the first version of a message.
@@ -269,8 +275,7 @@ class MessageSchemaTest {
          * @param amount the amount
          * @param reason the reason
          */
-        record Change(int amount, Reason reason) implements AddonMessage {
-        }
+        record Change(int amount, Reason reason) implements AddonMessage {}
     }
 
     /**
@@ -284,8 +289,7 @@ class MessageSchemaTest {
          * @param count the amount
          * @param reason the reason
          */
-        record Change(int count, Reason reason) implements AddonMessage {
-        }
+        record Change(int count, Reason reason) implements AddonMessage {}
     }
 
     /**
@@ -299,8 +303,7 @@ class MessageSchemaTest {
          * @param amount the amount
          * @param reason the reason
          */
-        record Change(long amount, Reason reason) implements AddonMessage {
-        }
+        record Change(long amount, Reason reason) implements AddonMessage {}
     }
 
     /**
@@ -323,8 +326,7 @@ class MessageSchemaTest {
          * @param amount the amount
          * @param reason the reason
          */
-        record Change(int amount, Reason reason) implements AddonMessage {
-        }
+        record Change(int amount, Reason reason) implements AddonMessage {}
     }
 }
 
@@ -344,8 +346,7 @@ final class UnownedTypes {
      *
      * @param text the text
      */
-    record Label(String text) {
-    }
+    record Label(String text) {}
 
     /**
      * A record that is not a class of the addon {@code skills}.
@@ -355,8 +356,7 @@ final class UnownedTypes {
      * @param label a nested record
      * @param others records of the same type
      */
-    record First(int number, Direction direction, Label label, List<First> others) {
-    }
+    record First(int number, Direction direction, Label label, List<First> others) {}
 
     /**
      * A record with the structure of {@link First}, but other names.
@@ -366,6 +366,5 @@ final class UnownedTypes {
      * @param name a nested record
      * @param children records of the same type
      */
-    record Second(int count, Direction facing, Label name, List<Second> children) {
-    }
+    record Second(int count, Direction facing, Label name, List<Second> children) {}
 }

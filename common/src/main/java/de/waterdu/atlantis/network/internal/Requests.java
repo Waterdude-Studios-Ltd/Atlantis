@@ -214,6 +214,5 @@ public final class Requests implements AutoCloseable {
      * @param future the future of the reply
      * @param sentNanos when the client sent the request, in nanoseconds from the origin of {@link System#nanoTime()}
      */
-    public record Pending(String addonId, String id, RecordCodec<Object> reply, CompletableFuture<Object> future, long sentNanos) {
-    }
+    public record Pending(String addonId, String id, RecordCodec<Object> reply, CompletableFuture<Object> future, long sentNanos) {}
 }

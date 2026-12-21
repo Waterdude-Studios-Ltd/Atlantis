@@ -9,6 +9,7 @@ import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.PacketListener;
 import net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket;
 import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
@@ -26,12 +27,23 @@ public final class AtlantisNeoForgeClient {
 
     /**
      * Installs the NeoForge {@link ClientChannel}, runs {@link ClientNetwork#tick()} at the end of each client tick,
-     * and registers the channel in the game of a server that is not NeoForge, at each login.
+     * and registers the channel in the game of a server that is not NeoForge, at each login. Then it connects the
+     * client events to NeoForge, and listens to {@code RegisterKeyMappingsEvent} on the mod bus, to register the key
+     * bindings of the addons. Last, it starts the client with {@link AtlantisClient#start(ClientDelegate)}, which runs
+     * the {@code @Addon.Client} method of each addon. NeoForge constructs this class during mod construction,
+     * after {@code AtlantisNeoForge}, which set the addons up, and before the client registration events, such as
+     * {@code RegisterKeyMappingsEvent} and {@code RegisterClientReloadListenersEvent}.
+     *
+     * @param modBus the event bus of Atlantis
      */
-    public AtlantisNeoForgeClient() {
+    public AtlantisNeoForgeClient(IEventBus modBus) {
         ClientNetwork.install(new Channel());
         NeoForge.EVENT_BUS.addListener(ClientTickEvent.Post.class, __ -> ClientNetwork.tick());
         NeoForge.EVENT_BUS.addListener(ClientPlayerNetworkEvent.LoggingIn.class, event -> AtlantisNeoForgeClient.registerInGame(event.getPlayer().connection));
+
+        var delegate = new NeoForgeClientDelegate();
+        delegate.listen(modBus);
+        AtlantisClient.start(delegate);
     }
 
     /**

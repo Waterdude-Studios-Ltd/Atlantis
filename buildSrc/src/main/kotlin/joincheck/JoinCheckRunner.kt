@@ -70,7 +70,8 @@ class JoinCheckRunner(
 ) {
 
     /**
-     * Runs one cell. The cell folder is deleted first, so no file of an earlier run is read.
+     * Runs one cell. The cell folder is deleted first, so no file of an earlier run is read. The client of a
+     * single-player cell gets [SINGLE_SETTINGS].
      *
      * @param cell the cell
      * @param dir the cell folder, which gets one game folder per process
@@ -89,6 +90,10 @@ class JoinCheckRunner(
         launches.keys.forEach { File(dir, it).mkdirs() }
         launches["server"]?.let { writeServerFiles(File(dir, "server")) }
         launches["client"]?.let { File(dir, "client/options.txt").writeText(VanillaFiles.GAME_OPTIONS) }
+
+        if (cell.server == Side.SINGLE) {
+            File(dir, "client/$SETTINGS_FILE").apply { parentFile.mkdirs() }.writeText(SINGLE_SETTINGS)
+        }
 
         val run = CellRun(cell, dir, launches.keys)
         var ended = false
@@ -389,6 +394,15 @@ class JoinCheckRunner(
 
         /** The longest wait for the other verdicts after the first failure. */
         const val SETTLE_MILLIS = 10_000L
+
+        /**
+         * The Atlantis settings of the client of a single-player cell. They turn on the static Atlantis level
+         * `atlantis:example`, so that the world that the check creates has a level stem that vanilla does not know, and
+         * the experimental settings warning would keep the world closed.
+         */
+        const val SINGLE_SETTINGS = "create_default_atlantis_level: true\n"
+
+        private const val SETTINGS_FILE = "config/atlantis/atlantis.aon"
 
         private const val PASSWORD_BYTES = 16
         private const val START_LINE = "Done ("

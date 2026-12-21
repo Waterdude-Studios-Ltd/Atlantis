@@ -8,5 +8,4 @@ import net.minecraft.world.entity.Entity;
  *
  * @param entity the entity that emits the sounds
  */
-record EntityEmitter(Entity entity) implements Sound.Emitter {
-}
+record EntityEmitter(Entity entity) implements Sound.Emitter {}

@@ -51,6 +51,17 @@ public class NeoForgeTridentHost implements TridentHost {
     }
 
     /**
+     * Checks if the distribution of FML is a dedicated server. FML sets it before mod discovery, and
+     * {@link FMLLoader#getDist()} loads no Minecraft class, so the early addon discovery can ask it.
+     *
+     * @return {@code true} on a dedicated server, {@code false} on a client
+     */
+    @Override
+    public boolean isDedicatedServer() {
+        return FMLLoader.getDist().isDedicatedServer();
+    }
+
+    /**
      * Gets the info of the mods in the loading mod list of FML and of the loaded addons. The authors and the issue
      * tracker come from the mod config.
      *

@@ -2,6 +2,7 @@ package de.waterdu.atlantis.addon.gradle.runs
 
 import de.waterdu.atlantis.addon.gradle.AddonHotswapExtension
 import de.waterdu.atlantis.addon.gradle.AddonVersions
+import de.waterdu.atlantis.addon.gradle.GenerateClientClasses
 import net.fabricmc.loom.api.LoomGradleExtensionAPI
 import net.fabricmc.loom.task.prod.AbstractProductionRunTask
 import net.fabricmc.loom.task.prod.ClientProductionRunTask
@@ -25,23 +26,28 @@ import java.util.jar.JarFile
  * Adds the runs of the Fabric cells to the addon project.
  *
  * - **Fabric × None** gets two Loom dev runs on Mojang names: the server `runAddonServerFabricNone` ("Addon Server
- *   (Fabric, None)") loads the addon as the dev addon from its output folders, and the client `runAddonClientFabricNone`
- *   ("Addon Client (Fabric, None)") joins it. Both use the `addonRun` source set, whose run class path has Atlantis
- *   and Fabric API and extends the runtime class path of `main`, so the mods that the author adds there reach the runs.
- *   The `classes` task of `addonRun` and the run tasks depend on the cell's prepare task, because an IDE run builds the
- *   source set before it starts.
+ *   (Fabric, None)") loads the output folders of `main` as the dev addon, and the client `runAddonClientFabricNone`
+ *   ("Addon Client (Fabric, None)") loads those of `main` and `client` and the folder of the list of client classes,
+ *   and joins the server. The server uses the `addonRun` source set, whose run class path has Atlantis and Fabric API
+ *   and extends the runtime class path of `main`, so the mods that the author adds there reach the runs. The client
+ *   uses the `addonRunClient` source set, whose run class path extends the runtime class path of `client`, so that it
+ *   has the client classes of Minecraft and the client half of each mod that Loom splits. The `classes` task of each
+ *   source set and the run tasks depend on the cell's prepare task, because an IDE run builds the source set before it
+ *   starts.
  * - **Fabric × Cobblemon** gets two Loom production runs on intermediary names, which are Gradle tasks only:
  *   `runAddonServerFabricCobblemon` and `runAddonClientFabricCobblemon`. The prepare task puts Atlantis, Fabric API and
  *   Cobblemon into their `mods` folders as they are shipped, and Fabric Loader loads them from there, so the runs add no
- *   mods of their own and the addon's build needs no Kotlin plugin. The server loads the addon as its jar, which
- *   Atlantis remaps to intermediary, so the server task builds the jar first.
+ *   mods of their own and the addon's build needs no Kotlin plugin. Both runs load the addon as its jar, which Atlantis
+ *   remaps to intermediary, so both tasks build the jar first. The server leaves out the client classes of the jar.
  * - **Arclight Fabric × Cobblemon** gets the same production client, `runAddonClientArclightFabricCobblemon`, which
  *   uses the client folder of Fabric × Cobblemon and joins the port of the Arclight cell.
  * - **Arclight Fabric × None and × Vault** get a Loom dev client each, `runAddonClientArclightFabricNone` and
  *   `runAddonClientArclightFabricVault`, which use the client folder of Fabric × None and join the port of their
  *   Arclight cell. They prepare their own cell first: the task depends on the cell's prepare task, and the IntelliJ run
- *   configuration runs it before launch. The `classes` task of `addonRun` does not depend on it, so that a build of the
- *   dev runs does not prepare an Arclight server. [ArclightRuns] adds the Arclight servers.
+ *   configuration runs it before launch. The `classes` task of `addonRunClient` does not depend on it, so that a build
+ *   of the dev runs does not prepare an Arclight server. [ArclightRuns] adds the Arclight servers.
+ *
+ * Each client run turns Trident's file watcher off, because a client does not reload its addons.
  *
  * Loom marks its production run tasks as untracked only on their abstract base class, which Gradle does not apply to
  * them, so they would be up to date at their second start. This plugin marks each of them as untracked.
@@ -68,7 +74,7 @@ object FabricRuns {
      * @param versions the versions of the runs
      * @param network the ports and the server address of the runs
      * @param hotswap the hotswap settings of the server runs
-     * @param addonRun the source set of the dev runs
+     * @param sourceSets the source sets of the dev runs
      * @param ideaRuns the task that writes the IntelliJ run configurations of Gradle task runs
      */
     fun configure(
@@ -77,19 +83,20 @@ object FabricRuns {
         versions: AddonVersions,
         network: RunNetwork,
         hotswap: AddonHotswapExtension,
-        addonRun: SourceSet,
+        sourceSets: RunSourceSets,
         ideaRuns: TaskProvider<GenerateAddonIdeaRuns>
     ) = with(project) {
         val loom = extensions.getByType<LoomGradleExtensionAPI>()
         turnOffDefaultRuns(loom, cells.first())
 
         val devServers = mutableListOf<Cell>()
+        val devClients = mutableListOf<Cell>()
         val productionServers = mutableListOf<Pair<Cell, TaskProvider<ServerProductionRunTask>>>()
         for (cell in cells) {
             val serverRuntime = IntegrationArtifacts.runtime(cell, Side.SERVER)
             val clientRuntime = IntegrationArtifacts.runtime(cell, Side.CLIENT)
             if (cell.platform == Platform.FABRIC && serverRuntime == RunRuntime.FABRIC_DEV) {
-                devServer(loom, cell, addonRun, ideaRuns)
+                devServer(loom, cell, sourceSets.server, ideaRuns)
                 devServers += cell
             }
 
@@ -98,7 +105,8 @@ object FabricRuns {
             }
 
             if (cell.platform.loader == Platform.FABRIC && clientRuntime == RunRuntime.FABRIC_DEV) {
-                devClient(loom, cell, network, addonRun, ideaRuns)
+                devClient(loom, cell, network, sourceSets.client, ideaRuns)
+                devClients += cell
             }
 
             if (cell.platform.loader == Platform.FABRIC && clientRuntime == RunRuntime.FABRIC_PRODUCTION) {
@@ -107,7 +115,8 @@ object FabricRuns {
         }
 
         afterEvaluate {
-            configureDevServers(loom, devServers, versions, hotswap, addonRun)
+            configureDevServers(loom, devServers, versions, hotswap, sourceSets.server)
+            configureDevClients(loom, devClients)
             configureProductionServers(productionServers, versions, hotswap)
         }
     }
@@ -137,7 +146,7 @@ object FabricRuns {
      *
      * @param loom the Loom extension of the project
      * @param cell the cell
-     * @param addonRun the source set of the dev runs
+     * @param addonRun the source set of the dev servers
      * @param ideaRuns the task that writes the IntelliJ run configurations
      */
     private fun Project.devServer(loom: LoomGradleExtensionAPI, cell: Cell, addonRun: SourceSet, ideaRuns: TaskProvider<GenerateAddonIdeaRuns>) {
@@ -167,20 +176,21 @@ object FabricRuns {
     }
 
     /**
-     * Adds the Loom dev client run that joins the server of a cell. For a Fabric cell, the `classes` task of `addonRun`
-     * runs the cell's prepare task, as for the dev server. For an Arclight Fabric cell, the IntelliJ run configuration
-     * runs it before launch.
+     * Adds the Loom dev client run that joins the server of a cell. For a Fabric cell, the `classes` task of
+     * `addonRunClient` runs the cell's prepare task, as for the dev server. For an Arclight Fabric cell, the IntelliJ
+     * run configuration runs it before launch. A sync deletes an unchanged IntelliJ run configuration of the client
+     * that runs another module, such as `addonRun` of an older plugin, so that Loom writes it again.
      *
      * @param loom the Loom extension of the project
      * @param cell the cell whose server the client joins
      * @param network the ports and the server address of the runs
-     * @param addonRun the source set of the dev runs
+     * @param addonRunClient the source set of the dev clients
      * @param ideaRuns the task that writes the IntelliJ run configurations
      */
-    private fun Project.devClient(loom: LoomGradleExtensionAPI, cell: Cell, network: RunNetwork, addonRun: SourceSet, ideaRuns: TaskProvider<GenerateAddonIdeaRuns>) {
+    private fun Project.devClient(loom: LoomGradleExtensionAPI, cell: Cell, network: RunNetwork, addonRunClient: SourceSet, ideaRuns: TaskProvider<GenerateAddonIdeaRuns>) {
         val prepare = tasks.named(RunNames.prepareTask(cell))
         if (cell.platform == Platform.FABRIC) {
-            tasks.named(addonRun.classesTaskName) { dependsOn(prepare) }
+            tasks.named(addonRunClient.classesTaskName) { dependsOn(prepare) }
         } else {
             val path = GenerateAddonIdeaRuns.taskPath(this, prepare.name)
             ideaRuns.configure { beforeRuns.put(GenerateAddonIdeaRuns.fileName(RunNames.clientIdeName(cell)), path) }
@@ -189,7 +199,7 @@ object FabricRuns {
         loom.runs.create(RunNames.clientRun(cell)) {
             client()
             configName = RunNames.clientIdeName(cell)
-            source(addonRun)
+            source(addonRunClient)
             runDir(RunFolders.client(cell))
             ideConfigGenerated(true)
             programArgs(QUICK_PLAY, "${network.clientHost}:${network.serverPort(cell)}")
@@ -204,6 +214,7 @@ object FabricRuns {
             gameFolders.add(layout.projectDirectory.dir(RunFolders.client(cell)).asFile)
             loomRuns.add(fileName)
             quickPlay.put(fileName, "${network.clientHost}:${network.serverPort(cell)}")
+            modules.put(fileName, GenerateAddonIdeaRuns.moduleName(this@devClient, addonRunClient))
         }
     }
 
@@ -237,21 +248,24 @@ object FabricRuns {
 
     /**
      * Adds the Loom production client run that joins the server of a cell. It adds no mods of its own, because the
-     * prepare task fills the `mods` folder.
+     * prepare task fills the `mods` folder, and loads the addon as its jar, with Trident's file watcher off.
      *
      * @param cell the cell whose server the client joins
      * @param network the ports and the server address of the runs
      * @param ideaRuns the task that writes the IntelliJ run configurations
      */
     private fun Project.productionClient(cell: Cell, network: RunNetwork, ideaRuns: TaskProvider<GenerateAddonIdeaRuns>) {
+        val jar = tasks.named<Jar>(JavaPlugin.JAR_TASK_NAME)
         val task = tasks.register<ClientProductionRunTask>(RunNames.clientTask(cell)) {
             group = GROUP
-            description = "Starts a Fabric production client that joins the server of the cell ${cell.displayName}."
+            description = "Starts a Fabric production client that joins the server of the cell ${cell.displayName}. It loads the addon as its jar."
             doNotTrackState(UNTRACKED)
-            dependsOn(RunNames.prepareTask(cell))
+            dependsOn(RunNames.prepareTask(cell), jar)
             mods.setFrom()
             runDir.set(layout.projectDirectory.dir(RunFolders.client(cell)))
             programArgs.addAll(QUICK_PLAY, "${network.clientHost}:${network.serverPort(cell)}")
+            jvmArgs.add(provider { "-D${HotswapArguments.DEV_PROPERTY}=${jar.get().archiveFile.get().asFile.absolutePath}" })
+            jvmArgs.add(HotswapArguments.NO_WATCH)
         }
         addGradleRun(ideaRuns, RunNames.clientIdeName(cell), task, RunFolders.client(cell))
     }
@@ -282,7 +296,7 @@ object FabricRuns {
      * @param cells the cells with a dev server run
      * @param versions the versions of the runs
      * @param hotswap the hotswap settings
-     * @param addonRun the source set of the dev runs
+     * @param addonRun the source set of the dev servers
      */
     private fun Project.configureDevServers(loom: LoomGradleExtensionAPI, cells: List<Cell>, versions: AddonVersions, hotswap: AddonHotswapExtension, addonRun: SourceSet) {
         if (cells.isEmpty()) {
@@ -310,6 +324,32 @@ object FabricRuns {
             val names = cells.map(RunNames::serverTask).toSet()
             val launcher = HotswapArguments.jbrLauncher(this, versions)
             tasks.withType<JavaExec>().named { it in names }.configureEach { javaLauncher.set(launcher) }
+        }
+    }
+
+    /**
+     * Gives the dev client runs the output folders of `main` and `client` and the folder of the list of client classes
+     * as the dev addon, with Trident's file watcher off. It runs after evaluation, so that folders that other plugins
+     * add later, such as Kotlin's, are included.
+     *
+     * @param loom the Loom extension of the project
+     * @param cells the cells with a dev client run
+     */
+    private fun Project.configureDevClients(loom: LoomGradleExtensionAPI, cells: List<Cell>) {
+        if (cells.isEmpty()) {
+            return
+        }
+
+        val sourceSets = extensions.getByType<SourceSetContainer>()
+        val folders = listOf(SourceSet.MAIN_SOURCE_SET_NAME, CLIENT_SOURCE_SET).map(sourceSets::getByName)
+            .flatMap { it.output.classesDirs.files + listOfNotNull(it.output.resourcesDir) }
+        val list = tasks.named<GenerateClientClasses>(GENERATE_CLIENT_CLASSES).get().outputDirectory.get().asFile
+        val addonPaths = (folders + list).joinToString(File.pathSeparator) { it.absolutePath }
+        for (cell in cells) {
+            loom.runs.named(RunNames.clientRun(cell)) {
+                vmArg("-D${HotswapArguments.DEV_PROPERTY}=$addonPaths")
+                vmArg(HotswapArguments.NO_WATCH)
+            }
         }
     }
 
@@ -343,7 +383,7 @@ object FabricRuns {
     /**
      * Finds the Atlantis Fabric jar on the runtime class path of the dev runs, if it contains Atlantis' agent.
      *
-     * @param addonRun the source set of the dev runs
+     * @param addonRun the source set of the dev servers
      * @return the jar, or `null` if it is missing or has no agent
      */
     private fun Project.findAgentJar(addonRun: SourceSet): File? {
@@ -366,6 +406,8 @@ object FabricRuns {
     }
 
     private const val GROUP = "addon"
+    private const val CLIENT_SOURCE_SET = "client"
+    private const val GENERATE_CLIENT_CLASSES = "generateClientClasses"
     private const val UNTRACKED = "it starts the game, which changes its game folder"
     private const val QUICK_PLAY = "--quickPlayMultiplayer"
     private const val ATLANTIS_FABRIC = "atlantis-fabric"

@@ -1300,6 +1300,5 @@ public class Flatfile implements Storage {
      * @param named {@code true} if the name of the file is the file name of the instance
      * @param <T> the configuration type
      */
-    private record ParsedFile<T>(File file, T instance, boolean named) {
-    }
+    private record ParsedFile<T>(File file, T instance, boolean named) {}
 }

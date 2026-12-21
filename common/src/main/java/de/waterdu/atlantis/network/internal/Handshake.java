@@ -569,8 +569,7 @@ public final class Handshake {
      * @param owner the session of the connection that the player logged in with
      * @param info the info of the client
      */
-    private record Entry(Session owner, ClientInfo info) {
-    }
+    private record Entry(Session owner, ClientInfo info) {}
 
     /**
      * The stage of a handshake, for its timeout.

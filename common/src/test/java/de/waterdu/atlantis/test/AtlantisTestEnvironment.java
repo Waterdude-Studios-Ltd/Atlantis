@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.test;
 
+import de.waterdu.atlantis.client.AtlantisClient;
 import de.waterdu.atlantis.trident.AddonContext;
 import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.trident.AddonRegistries;
@@ -68,14 +69,16 @@ public final class AtlantisTestEnvironment implements BeforeEachCallback, AfterE
     }
 
     /**
-     * Resets the global state of {@link Mods}, the {@link Bootstrapper}, Trident, events, configs, placeholders, the
-     * handshake and the message handlers. Then deletes the config directory of the test loader.
+     * Resets the global state of {@link Mods}, the joined connection of the client, the {@link Bootstrapper}, Trident,
+     * events, configs, placeholders, the handshake and the message handlers. Then deletes the config directory of the
+     * test loader.
      *
      * @param context the context of the test
      */
     @Override
     public void afterEach(ExtensionContext context) {
         Mods.resetForTesting();
+        AtlantisClient.resetForTesting();
         Bootstrapper.resetForTesting();
         AddonReloader.resetForTesting();
         AddonContext.clearForTesting();

@@ -662,8 +662,7 @@ final class UntrustedContent {
      * @param contents the contents of the translatable text
      * @param arguments the size of each argument, or {@code null} while the sizes of the arguments are counted
      */
-    private record Frame(TranslatableContents contents, long @Nullable [] arguments) {
-    }
+    private record Frame(TranslatableContents contents, long @Nullable [] arguments) {}
 
     /**
      * The translation hooks of a loader that keeps some translations as texts, as NeoForge does.

@@ -56,8 +56,7 @@ final class RuntimeLevelStore {
      * @param directory the folder of the level data
      * @param created the time of creation, in milliseconds since the epoch
      */
-    record Live(StorageMode storage, String directory, long created) {
-    }
+    record Live(StorageMode storage, String directory, long created) {}
 
     /**
      * The stored spec of a persistent level.

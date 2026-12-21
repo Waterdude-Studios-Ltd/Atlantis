@@ -7,5 +7,4 @@ import de.waterdu.atlantis.network.AddonMessage;
  *
  * @param nonce the number of the ping
  */
-public record JoinPong(long nonce) implements AddonMessage {
-}
+public record JoinPong(long nonce) implements AddonMessage {}

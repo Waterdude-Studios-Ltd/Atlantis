@@ -7,5 +7,4 @@ import de.waterdu.atlantis.network.AddonMessage;
  *
  * @param nonce the number that the client sends back in its pong and its echo request
  */
-public record JoinPing(long nonce) implements AddonMessage {
-}
+public record JoinPing(long nonce) implements AddonMessage {}

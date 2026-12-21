@@ -11,6 +11,7 @@ import de.waterdu.atlantis.lang.LangFile;
 import de.waterdu.atlantis.lang.LangRegistry;
 import de.waterdu.atlantis.level.chunk.AtlantisChunkLoader;
 import de.waterdu.atlantis.level.chunk.AtlantisChunkStorage;
+import de.waterdu.atlantis.level.level.AtlantisLevelStems;
 import de.waterdu.atlantis.level.runtime.RuntimeDimensionTypes;
 import de.waterdu.atlantis.level.runtime.RuntimeLevels;
 import de.waterdu.atlantis.level.schematic.Schematics;
@@ -121,11 +122,11 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     }
 
     /**
-     * Loads the configs, reads the chunks and occasion recoveries of the world, sets up the runtime levels of the world
-     * with {@link RuntimeLevels}, hashes the messages of the addons with {@link AddonSchemas}, starts the update checks
-     * of {@link UpdateChecker}, then fires
-     * {@link UEvent#SERVER_STARTING}. From now on, the JVM shutdown hook waits for {@link #onServerStopped()} before it
-     * releases the storages.
+     * Loads the configs, reads the chunks and occasion recoveries of the world, saves its level stems with
+     * {@link AtlantisLevelStems#save(MinecraftServer)}, sets up the runtime levels of the world with
+     * {@link RuntimeLevels}, hashes the messages of the addons with {@link AddonSchemas}, starts the update checks of
+     * {@link UpdateChecker}, then fires {@link UEvent#SERVER_STARTING}. From now on, the JVM shutdown hook waits for
+     * {@link #onServerStopped()} before it releases the storages.
      */
     default void onServerStarting() {
         ServerSession.markStarting();
@@ -136,6 +137,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         if (server != null) {
             AtlantisChunkStorage.load(server);
             OccasionRecovery.load(server);
+            AtlantisLevelStems.save(server);
             RuntimeLevels.onServerStarting(server);
         }
 
@@ -400,6 +402,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
      *
      * @return {@code true} on a dedicated server, {@code false} on a client
      */
+    @Override
     boolean isDedicatedServer();
 
     /**

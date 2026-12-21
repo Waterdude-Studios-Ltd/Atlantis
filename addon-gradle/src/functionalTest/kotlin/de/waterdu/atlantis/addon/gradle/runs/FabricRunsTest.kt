@@ -47,7 +47,6 @@ class FabricRunsTest {
         assertTrue("name=\"Addon Client (Fabric, None)\"" in client, client)
         assertEquals("--quickPlayMultiplayer 127.0.0.1:25610", option(client, "PROGRAM_PARAMETERS"), "the client joins the port of the cell")
         assertEquals("\$PROJECT_DIR\$/run/fabric-none/client/", option(client, "WORKING_DIRECTORY"))
-        assertFalse("atlantis.trident.dev" in client, "the client does not load the addon")
         val steps = Regex("<option[^>]*name=\"Gradle.BeforeRunTask\"[^>]*>").findAll(server).map { it.value }.toList()
         assertEquals(1, steps.size, "one Gradle step: $server")
         assertTrue("tasks=\":prepareAddonRunFabricNone :recordActiveRunFabricNone\"" in steps.single(), "the IDE server run prepares and records its cell before launch: $server")
@@ -57,6 +56,147 @@ class FabricRunsTest {
         assertTrue(":prepareAddonRunFabricNone SKIPPED" in dryRun, "the runs prepare the cell first: $dryRun")
         assertTrue(":recordActiveRunFabricNone SKIPPED" in dryRun, "the server run records its cell first: $dryRun")
         assertTrue(":$SERVER_TASK SKIPPED" in dryRun && ":$CLIENT_TASK SKIPPED" in dryRun, dryRun)
+    }
+
+    /**
+     * Checks that the Fabric dev client runs on the `addonRunClient` source set and loads the addon as the dev addon
+     * from the output folders of `main` and `client` and the folder of the list of client classes, with Trident's file
+     * watcher off, and that the client run builds the client classes and their list first.
+     */
+    @Test
+    fun aFabricClientLoadsTheClientPart() {
+        val build = clientAddon("fabric-client-part")
+
+        build.run("help", "-Didea.sync.active=true")
+
+        val client = build.dir.resolve(RUN_CONFIGURATIONS).resolve(CLIENT_XML).readText()
+        val dir = build.dir.canonicalPath
+        assertTrue(Regex("<module name=\"functional-addon.addonRunClient\"\\s*/>") in client, client)
+        val vmArgs = arguments(option(client, "VM_PARAMETERS"))
+        val dev = listOf("build/classes/java/main", "build/resources/main", "build/classes/java/client", "build/resources/client", "build/generated/atlantis/clientClasses")
+            .joinToString(File.pathSeparator) { "$dir/$it" }
+        assertTrue("-Datlantis.trident.dev=$dev" in vmArgs, "the client loads main, client and the list: $vmArgs")
+        assertTrue("-Datlantis.trident.watch=false" in vmArgs, "the client does not watch the dev addon: $vmArgs")
+        assertFalse(vmArgs.any { it.startsWith("-javaagent:") }, "the client loads no agent: $vmArgs")
+
+        val dryRun = build.runAgain(CLIENT_TASK, "--dry-run").output
+        listOf(":compileClientJava", ":processClientResources", ":generateClientClasses", ":prepareAddonRunFabricNone").forEach { task ->
+            assertTrue("$task SKIPPED" in dryRun, "the client run runs $task first: $dryRun")
+        }
+    }
+
+    /**
+     * Checks that the Fabric dev server of an addon with a client part loads only `main`, and that it still builds the
+     * list of client classes first, so that its checks fail the run too, and `addonReload` does the same.
+     */
+    @Test
+    fun aFabricServerLoadsOnlyMain() {
+        val build = clientAddon("fabric-server-main")
+
+        build.run("help", "-Didea.sync.active=true")
+
+        val server = build.dir.resolve(RUN_CONFIGURATIONS).resolve(SERVER_XML).readText()
+        val dir = build.dir.canonicalPath
+        assertTrue(Regex("<module name=\"functional-addon.addonRun\"\\s*/>") in server, server)
+        val vmArgs = arguments(option(server, "VM_PARAMETERS"))
+        assertTrue("-Datlantis.trident.dev=$dir/build/classes/java/main${File.pathSeparator}$dir/build/resources/main" in vmArgs, "the server loads main only: $vmArgs")
+        assertTrue("-Datlantis.trident.watch=true" in vmArgs, "$vmArgs")
+
+        val dryRun = build.runAgain(SERVER_TASK, "--dry-run").output
+        assertTrue(":generateClientClasses SKIPPED" in dryRun, "the server run checks the client classes first: $dryRun")
+
+        val reload = build.runAgain("addonReload", "--dry-run").output
+        assertTrue(":generateClientClasses SKIPPED" in reload, "addonReload checks the client classes first: $reload")
+    }
+
+    /**
+     * Checks that a mod that Loom splits, here a module of Fabric API on `modImplementation`, puts its client half on
+     * the class path of the dev client and not on that of the dev server, that the client class path has the client
+     * classes of Minecraft, and that the addon's own output folders are on neither class path.
+     */
+    @Test
+    fun aSplitModReachesTheDevClient() {
+        val build = clientAddon("fabric-split-mod")
+        build.build = """
+            |dependencies {
+            |    "modImplementation"(fabricApi.module("fabric-key-binding-api-v1", "0.116.17+1.21.1"))
+            |}
+            |
+            |afterEvaluate {
+            |    listOf("addonRun", "addonRunClient").forEach { name ->
+            |        val files = sourceSets.getByName(name).runtimeClasspath.files
+            |        println("PROBE-CLASSPATH " + name + "\t" + files.joinToString("|") { it.invariantSeparatorsPath })
+            |    }
+            |}
+            |""".trimMargin()
+
+        val output = build.run("help").output
+
+        val dir = build.dir.canonicalFile.invariantSeparatorsPath
+        val client = classPath(output, "addonRunClient")
+        val server = classPath(output, "addonRun")
+        val clientHalf = Regex("/fabric-key-binding-api-v1-[^/]*-client-[^/]*\\.jar$")
+        assertTrue(client.any { clientHalf.containsMatchIn(it) }, "the client half of the split mod is on the client: $client")
+        assertFalse(server.any { clientHalf.containsMatchIn(it) }, "the client half is not on the server: $server")
+        assertTrue(client.any { "/minecraft-clientOnly-" in it }, "the client classes of Minecraft are on the client: $client")
+        assertFalse(server.any { "/minecraft-clientOnly-" in it }, "the client classes of Minecraft are not on the server: $server")
+        listOf(client, server).forEach { paths ->
+            val addon = listOf("classes/java/main", "classes/java/client", "resources/main", "resources/client", "generated/atlantis/clientClasses").map { "$dir/build/$it" }
+            assertFalse(paths.any { it in addon }, "the addon is never on a run class path: $paths")
+        }
+    }
+
+    /**
+     * Checks that a sync deletes an unchanged Fabric dev client run that runs the module of an older plugin, so that
+     * Loom writes it again with the module of the client part, and that it keeps a changed one with a message.
+     */
+    @Test
+    fun anOldFabricClientRunIsWrittenAgain() {
+        val build = clientAddon("fabric-client-module")
+        build.run("help", "-Didea.sync.active=true")
+        val configs = build.dir.resolve(RUN_CONFIGURATIONS)
+        val client = configs.resolve(CLIENT_XML)
+        val tracking = build.dir.resolve(".gradle/addon-runs/run-configurations.properties")
+        client.writeText(client.readText().replace("functional-addon.addonRunClient", "functional-addon.addonRun"))
+        TrackedRuns.read(tracking).apply { record(client) }.write()
+
+        val output = build.runAgain("help", "-Didea.sync.active=true").output
+
+        assertTrue("Deleted $CLIENT_XML, which runs the module functional-addon.addonRun, so that Loom writes it again with functional-addon.addonRunClient." in output, output)
+        assertTrue(Regex("<module name=\"functional-addon.addonRunClient\"\\s*/>") in client.readText(), client.readText())
+
+        client.writeText(client.readText().replace("functional-addon.addonRunClient", "functional-addon.addonRun").replace("--quickPlayMultiplayer", "--width 1280 --quickPlayMultiplayer"))
+        val kept = build.runAgain("help", "-Didea.sync.active=true").output
+
+        assertTrue("$CLIENT_XML runs the module functional-addon.addonRun, but the client runs functional-addon.addonRunClient. Delete it and sync again, or change its module." in kept, kept)
+        assertTrue("--width 1280" in client.readText(), "the changed run stays")
+    }
+
+    /**
+     * Checks that the Fabric production client loads the addon as its jar, with Trident's file watcher off, and builds
+     * the jar first.
+     */
+    @Test
+    fun theProductionClientLoadsTheJar() {
+        val build = AddonBuild("fabric-production-client")
+        build.settingsImports = IMPORTS
+        build.settings = """
+            |addonRuns {
+            |    cell(Platform.FABRIC, Integration.COBBLEMON)
+            |}
+            """.trimMargin()
+        build.build = FAKE_COBBLEMON + PRODUCTION_PROBE.replace("\"$CLIENT_ARCLIGHT\"", "")
+        build.files.putAll(fakeCobblemon())
+
+        val output = build.run("help").output
+
+        val client = probe(output, CLIENT_COBBLEMON)
+        val jvmArgs = client.getValue("jvm").split('|')
+        assertTrue("-Datlantis.trident.dev=${build.dir.canonicalPath}/build/libs/functional-addon.jar" in jvmArgs, "the client loads the addon as its jar: $jvmArgs")
+        assertTrue("-Datlantis.trident.watch=false" in jvmArgs, "the client does not watch the dev addon: $jvmArgs")
+
+        val dryRun = build.runAgain(CLIENT_COBBLEMON, "--dry-run").output
+        assertTrue(":jar SKIPPED" in dryRun, "the client builds the addon's jar first: $dryRun")
     }
 
     /**
@@ -104,7 +244,6 @@ class FabricRunsTest {
         assertEquals("0", client["mods"])
         assertEquals("run/fabric-cobblemon/client", client["dir"])
         assertEquals("--quickPlayMultiplayer|127.0.0.1:25614", client["program"], "the client joins the port of the cell")
-        assertEquals("", client["jvm"], "the client does not load the addon")
         assertEquals("true", client["untracked"], "the client starts each time, never up to date")
 
         val arclight = probe(output, CLIENT_ARCLIGHT)
@@ -320,6 +459,30 @@ class FabricRunsTest {
      * @return the arguments, without the quotes
      */
     private fun arguments(value: String): List<String> = Regex("\"[^\"]*\"|\\S+").findAll(value).map { it.value.removeSurrounding("\"") }.toList()
+
+    /**
+     * Makes an addon build with a client part: `"client": "optional"` and one client class.
+     *
+     * @param name the name of the folder of the build
+     * @return the build
+     */
+    private fun clientAddon(name: String): AddonBuild = AddonBuild(name).apply {
+        files[ADDON_JSON] = """{"id": "functional", "version": "1.0.0", "client": "optional"}"""
+        files["src/main/java/example/Example.java"] = "package example;\n\npublic final class Example {\n}\n"
+        files["src/client/java/example/ExampleClient.java"] = "package example;\n\npublic final class ExampleClient {\n}\n"
+    }
+
+    /**
+     * Reads the class path that a probe line prints for a source set.
+     *
+     * @param output the output of the build
+     * @param sourceSet the name of the source set
+     * @return the paths of the class path, with `/` as the separator
+     */
+    private fun classPath(output: String, sourceSet: String): List<String> {
+        val line = output.lines().firstOrNull { it.startsWith("PROBE-CLASSPATH $sourceSet\t") } ?: throw AssertionError("No class path of $sourceSet: $output")
+        return line.substringAfter('\t').split('|').filter(String::isNotEmpty)
+    }
 
     /**
      * Reads the probe line of a production run task.

@@ -1156,7 +1156,6 @@ public final class RecordCodec<T> {
          * @param accessor the accessor, as {@code (Object) -> Object}
          * @param codec the codec of the component
          */
-        private record Part(String where, MethodHandle accessor, ValueCodec codec) {
-        }
+        private record Part(String where, MethodHandle accessor, ValueCodec codec) {}
     }
 }

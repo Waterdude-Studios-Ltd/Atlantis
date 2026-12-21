@@ -1,0 +1,2 @@
+de.waterdu.tridentclient.client.ClientThing
+de.waterdu.tridentclient.client.ClientThing$Part

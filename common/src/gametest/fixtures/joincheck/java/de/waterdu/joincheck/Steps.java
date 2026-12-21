@@ -44,6 +44,12 @@ public final class Steps {
     public static final String SYNCED_AFTER_RECONFIGURE = "synced_after_reconfigure";
 
     /**
+     * Server: the integrated server of single player has the static Atlantis level {@code atlantis:example}, which the
+     * join check runner turns on in {@code atlantis.aon}.
+     */
+    public static final String STATIC_LEVEL = "static_level";
+
+    /**
      * Server: a client without Atlantis joined.
      */
     public static final String VANILLA_JOINED = "vanilla_joined";

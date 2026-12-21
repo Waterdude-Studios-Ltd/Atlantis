@@ -119,19 +119,34 @@ afterEvaluate {
 
 val addonEarlyFixture = configurations.named("addonEarlyFixture")
 val addonRefusedFixture = configurations.named("addonRefusedFixture")
+val addonClientFixture = configurations.named("addonClientFixture")
+
+/**
+ * The class load log of the GameTest server, in its run folder. `ClientPartGameTest` reads it to check that the server
+ * loads no client class of Atlantis. The log does not rotate (`filecount=0`), so it holds the lines of the start.
+ */
+val CLASS_LOAD_LOG = "class-load.log"
 
 tasks.withType<JavaExec>().matching { it.name == "runGameTest" }.configureEach {
     val runDir = layout.buildDirectory.dir("run/gameTest")
     val earlyFixture = addonEarlyFixture.get()
     val refusedFixture = addonRefusedFixture.get()
-    dependsOn(earlyFixture, refusedFixture)
+    val clientFixture = addonClientFixture.get()
+    dependsOn(earlyFixture, refusedFixture, clientFixture)
     jvmArgumentProviders.add(CommandLineArgumentProvider {
-        listOf("-Datlantis.trident.dev=" + earlyFixture.files.joinToString(File.pathSeparator), "-Datlantis.trident.watch=false")
+        listOf(
+            "-Datlantis.trident.dev=" + earlyFixture.files.joinToString(File.pathSeparator),
+            "-Datlantis.trident.watch=false",
+            "-Xlog:class+load=info:file=$CLASS_LOAD_LOG:uptime,level,tags:filecount=0",
+            "-Datlantis.test.classLoadLog=" + runDir.get().asFile.resolve(CLASS_LOAD_LOG).absolutePath
+        )
     })
     doFirst {
         runDir.get().asFile.let { dir ->
-            listOf("config", "world", "ops.json").forEach { dir.resolve(it).deleteRecursively() }
-            refusedFixture.singleFile.let { jar -> jar.copyTo(dir.resolve("config/atlantis/trident/${jar.name}")) }
+            listOf("config", "world", "ops.json", CLASS_LOAD_LOG).forEach { dir.resolve(it).deleteRecursively() }
+            listOf(refusedFixture, clientFixture).forEach { fixture ->
+                fixture.singleFile.let { jar -> jar.copyTo(dir.resolve("config/atlantis/trident/${jar.name}")) }
+            }
         }
     }
 }

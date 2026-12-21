@@ -12,16 +12,20 @@ import java.net.URISyntaxException;
 import java.net.URL;
 import java.net.URLConnection;
 import java.net.URLStreamHandler;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -30,13 +34,19 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
+import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
 
 /**
  * Holds the bytes of one generation of an addon, by entry name, such as {@code a/Main.class} or {@code addon.json}.
  * Each root of a source is a jar or a directory. A jar is read fully into memory when the source is created, so its
  * file can change later. A directory is read from disk on each lookup, so a dev addon always gives its newest bytes.
  * When more than one root has an entry, the first root wins.
+ * A source can exclude classes, such as the client classes of an addon on a dedicated server. An excluded class is
+ * absent from every read: {@link #read}, {@link #url}, {@link #urls}, {@link #origin}, {@link #entries},
+ * {@link #classNames}, {@link #classBytes}, {@link #syncTo} and the {@link #snapshot()}, also when its file is in a
+ * directory root.
  * A source also keeps the previous generation of the addon, so that a reload can compare the generations or restore
  * the previous one.
  */
@@ -44,14 +54,22 @@ public final class AddonSource {
 
     public static final String SCHEME = "trident";
 
+    /**
+     * The entry that lists the client classes of an addon: the binary name of each class, one on each line. The addon
+     * plugin writes it from the {@code client} source set.
+     */
+    public static final String CLIENT_CLASSES = "META-INF/atlantis/client-classes.txt";
+
     private static final String CLASS_SUFFIX = ".class";
     private static final String META_INF = "META-INF/";
     private static final String MODULE_INFO = "module-info.class";
+    private static final String BYTE_ORDER_MARK = "\uFEFF";
     private static final Pattern GENERATION_NAME = Pattern.compile("(.+)@\\d+");
 
     private final List<Root> roots;
     private final int generation;
     private final @Nullable AddonSource previous;
+    private final Set<String> excluded;
 
     /**
      * Creates the source.
@@ -59,11 +77,13 @@ public final class AddonSource {
      * @param roots the roots in lookup order
      * @param generation the generation number of the addon
      * @param previous the previous generation, or {@code null} if there is none
+     * @param excluded the entry names of the excluded classes
      */
-    private AddonSource(List<Root> roots, int generation, @Nullable AddonSource previous) {
+    private AddonSource(List<Root> roots, int generation, @Nullable AddonSource previous, Set<String> excluded) {
         this.roots = List.copyOf(roots);
         this.generation = generation;
         this.previous = previous;
+        this.excluded = Set.copyOf(excluded);
     }
 
     /**
@@ -73,7 +93,7 @@ public final class AddonSource {
      * @return the empty source
      */
     public static AddonSource empty(int generation) {
-        return new AddonSource(List.of(), generation, null);
+        return new AddonSource(List.of(), generation, null, Set.of());
     }
 
     /**
@@ -86,6 +106,20 @@ public final class AddonSource {
      * @throws UncheckedIOException if a jar cannot be read, or a path is neither a file nor a directory
      */
     public static AddonSource of(List<Path> paths, int generation) {
+        return AddonSource.of(paths, generation, Set.of());
+    }
+
+    /**
+     * Creates a source from the paths of an addon that excludes classes. Jars are read into memory. Directories are
+     * read on each lookup, and also once now for {@link #snapshot()}.
+     *
+     * @param paths the jars and directories of the addon
+     * @param generation the generation number of the addon
+     * @param excludedClasses the binary names of the classes that the source leaves out
+     * @return the source
+     * @throws UncheckedIOException if a jar cannot be read, or a path is neither a file nor a directory
+     */
+    public static AddonSource of(List<Path> paths, int generation, Collection<String> excludedClasses) {
         var roots = new ArrayList<Root>();
         for (var path : paths) {
             if (Files.isDirectory(path)) {
@@ -96,7 +130,10 @@ public final class AddonSource {
                 throw new UncheckedIOException(new IOException(path + " is neither a jar nor a directory"));
             }
         }
-        return new AddonSource(roots, generation, null);
+
+        var excluded = new HashSet<String>();
+        excludedClasses.forEach(className -> excluded.add(AddonSource.entryName(className)));
+        return new AddonSource(roots, generation, null, excluded);
     }
 
     /**
@@ -108,7 +145,7 @@ public final class AddonSource {
      * @return the source
      */
     public static AddonSource ofEntries(Path origin, Map<String, byte[]> entries, int generation) {
-        return new AddonSource(List.of(new Root(origin, Collections.unmodifiableMap(new TreeMap<>(entries)), null)), generation, null);
+        return new AddonSource(List.of(new Root(origin, Collections.unmodifiableMap(new TreeMap<>(entries)), null)), generation, null, Set.of());
     }
 
     /**
@@ -149,7 +186,7 @@ public final class AddonSource {
      * @return the copy
      */
     public AddonSource withGeneration(int generation, @Nullable AddonSource previous) {
-        return new AddonSource(this.roots, generation, previous == null ? null : previous.snapshot().detached());
+        return new AddonSource(this.roots, generation, previous == null ? null : previous.snapshot().detached(), this.excluded);
     }
 
     /**
@@ -157,7 +194,7 @@ public final class AddonSource {
      * created, so the snapshot of a live source holds the bytes of the generation as it became current, even if the
      * directory changed after that. A source with no directory gives itself.
      *
-     * @return a source with the same generation and previous generation whose entries never change
+     * @return a source with the same generation, previous generation and excluded classes whose entries never change
      */
     public AddonSource snapshot() {
         if (!this.isLive()) {
@@ -169,7 +206,7 @@ public final class AddonSource {
             roots.add(root.entries() != null ? root : new Root(root.path(), root.baseline(), null));
         }
 
-        return new AddonSource(roots, this.generation, this.previous);
+        return new AddonSource(roots, this.generation, this.previous, this.excluded);
     }
 
     /**
@@ -225,6 +262,10 @@ public final class AddonSource {
     public List<URL> urls(String entry) {
         var name = AddonSource.baseName(AddonSource.normalize(entry));
         var urls = new ArrayList<URL>();
+        if (this.excluded.contains(name)) {
+            return urls;
+        }
+
         for (var root : this.roots) {
             if (root.has(name)) {
                 urls.add(root.url(name, this.generation));
@@ -245,7 +286,7 @@ public final class AddonSource {
     }
 
     /**
-     * @return the names of all entries, sorted. Directory entries are left out.
+     * @return the names of all entries, sorted. Directory entries and excluded classes are left out.
      * @throws UncheckedIOException if a directory cannot be read
      */
     public Set<String> entries() {
@@ -253,6 +294,8 @@ public final class AddonSource {
         for (var root : this.roots) {
             entries.addAll(root.names());
         }
+
+        entries.removeAll(this.excluded);
         return entries;
     }
 
@@ -477,19 +520,114 @@ public final class AddonSource {
     }
 
     /**
+     * Reads a list of class names, such as {@value #CLIENT_CLASSES}: one binary name on each line. A UTF-8 byte order
+     * mark at the start is removed, blank lines are left out, and each name is trimmed. Each name must be a binary
+     * class name: parts separated by single dots, each made of Java identifier characters or {@code -} (for
+     * {@code package-info}). A glob such as {@code a.client.*} is not a name.
+     *
+     * @param bytes the content of the list, as UTF-8
+     * @return the class names
+     * @throws IllegalArgumentException if a line is not a binary class name. The message names the line.
+     */
+    public static Set<String> parseClassList(byte[] bytes) {
+        var text = new String(bytes, StandardCharsets.UTF_8);
+        if (text.startsWith(BYTE_ORDER_MARK)) {
+            text = text.substring(BYTE_ORDER_MARK.length());
+        }
+
+        var names = new LinkedHashSet<String>();
+        var lines = text.lines().toList();
+        for (var index = 0; index < lines.size(); index++) {
+            var line = lines.get(index).strip();
+            if (line.isEmpty()) {
+                continue;
+            }
+
+            if (!AddonSource.isBinaryClassName(line)) {
+                throw new IllegalArgumentException("Line " + (index + 1) + " is not a binary class name: \"" + line + "\"");
+            }
+
+            names.add(line);
+        }
+
+        return Collections.unmodifiableSet(names);
+    }
+
+    /**
+     * Checks if a text is a binary class name, as {@link #parseClassList(byte[])} defines it.
+     *
+     * @param name the text
+     * @return {@code true} if each part between the dots is not empty and has only Java identifier characters or
+     *     {@code -}
+     */
+    private static boolean isBinaryClassName(String name) {
+        for (var part : name.split("\\.", -1)) {
+            if (part.isEmpty() || !part.codePoints().allMatch(character -> character == '-' || Character.isJavaIdentifierPart(character))) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Writes a jar again without the entries of the classes. The other entries keep their order. Of two entries with
+     * the same name, only the first stays, as {@link #of(List, int)} reads them. The new jar replaces the jar in one
+     * step where the file system allows it.
+     *
+     * @param jar the jar to write again
+     * @param classNames the binary names of the classes to remove
+     * @throws IOException if the jar cannot be read or written
+     */
+    public static void removeClasses(Path jar, Collection<String> classNames) throws IOException {
+        var removed = new HashSet<String>();
+        classNames.forEach(className -> removed.add(AddonSource.entryName(className)));
+        var written = new HashSet<String>();
+        var temporary = Files.createTempFile(jar.toAbsolutePath().getParent(), jar.getFileName().toString() + ".", ".tmp");
+        try {
+            try (var input = new ZipInputStream(Files.newInputStream(jar)); var output = new ZipOutputStream(Files.newOutputStream(temporary))) {
+                for (var entry = input.getNextEntry(); entry != null; entry = input.getNextEntry()) {
+                    var name = entry.getName();
+                    if (removed.contains(AddonSource.normalize(name)) || !written.add(name)) {
+                        continue;
+                    }
+
+                    var copy = new ZipEntry(name);
+                    copy.setTime(entry.getTime());
+                    output.putNextEntry(copy);
+                    input.transferTo(output);
+                    output.closeEntry();
+                }
+            }
+
+            try {
+                Files.move(temporary, jar, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(temporary, jar, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(temporary);
+        }
+    }
+
+    /**
      * @return a copy of the source without its previous generation
      */
     private AddonSource detached() {
-        return this.previous == null ? this : new AddonSource(this.roots, this.generation, null);
+        return this.previous == null ? this : new AddonSource(this.roots, this.generation, null, this.excluded);
     }
 
     /**
      * Finds the first root that has an entry.
      *
      * @param entry the normalized name of the entry
-     * @return the root, or {@code null} if no root has the entry
+     * @return the root, or {@code null} if no root has the entry or the entry is an excluded class
      */
     private @Nullable Root root(String entry) {
+        if (this.excluded.contains(entry)) {
+            return null;
+        }
+
         for (var root : this.roots) {
             if (root.has(entry)) {
                 return root;

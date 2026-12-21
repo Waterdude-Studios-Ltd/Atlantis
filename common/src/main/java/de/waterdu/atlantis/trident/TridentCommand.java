@@ -439,8 +439,7 @@ public final class TridentCommand {
      * @param name the name of the change
      * @param future completes with the result of the change
      */
-    private record Change(String name, CompletableFuture<AddonReloader.Result> future) {
-    }
+    private record Change(String name, CompletableFuture<AddonReloader.Result> future) {}
 
     /**
      * The outcome of a completed change.
@@ -448,8 +447,7 @@ public final class TridentCommand {
      * @param result the result, or {@code null} if the change failed with an exception
      * @param err the exception, or {@code null}
      */
-    private record Outcome(AddonReloader.@Nullable Result result, @Nullable Throwable err) {
-    }
+    private record Outcome(AddonReloader.@Nullable Result result, @Nullable Throwable err) {}
 
     /**
      * Sends a gray message without the prefix to the source.

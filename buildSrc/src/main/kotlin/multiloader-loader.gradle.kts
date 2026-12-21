@@ -24,6 +24,9 @@ val addonEarlyFixture: Configuration = configurations.create("addonEarlyFixture"
 val addonRefusedFixture: Configuration = configurations.create("addonRefusedFixture") {
     isCanBeResolved = true
 }
+val addonClientFixture: Configuration = configurations.create("addonClientFixture") {
+    isCanBeResolved = true
+}
 val addonJoinCheckFixture: Configuration = configurations.create("addonJoinCheckFixture") {
     isCanBeResolved = true
 }
@@ -55,6 +58,7 @@ dependencies {
     commonGametestResources(project(path = commonPath, configuration = "commonGametestResources"))
     addonEarlyFixture(project(path = commonPath, configuration = "addonEarlyFixture"))
     addonRefusedFixture(project(path = commonPath, configuration = "addonRefusedFixture"))
+    addonClientFixture(project(path = commonPath, configuration = "addonClientFixture"))
     addonJoinCheckFixture(project(path = commonPath, configuration = "addonJoinCheckFixture"))
 
     "compileOnly"("org.jspecify:jspecify:1.0.0")
@@ -111,6 +115,19 @@ tasks {
 }
 
 if (is_atlantis) {
+    val processResources = tasks.named<ProcessResources>("processResources")
+    val checkClientIsolation = tasks.register<CheckClientIsolation>("checkClientIsolation") {
+        group = "verification"
+        description = "Checks that only the client package and the client mixins name de.waterdu.atlantis.client, which a dedicated server never loads."
+        dependsOn(processResources)
+        classes.from(sourceSets.main.get().output.classesDirs)
+        mixinConfigs.from(processResources.map { fileTree(it.destinationDir) { include("*.mixins.json") } })
+        marker.set(layout.buildDirectory.file("client-isolation/checked.txt"))
+    }
+    tasks.named("check") {
+        dependsOn(checkClientIsolation)
+    }
+
     tasks.withType<Jar>().matching { it.name == "jar" || it.name == "remapJar" }.configureEach {
         manifest {
             attributes(

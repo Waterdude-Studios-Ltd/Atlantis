@@ -25,8 +25,9 @@ import java.io.File
  * installer, and installs the universal Atlantis jar (with Fabric API on Arclight Fabric) and the integration into
  * `mods`, and Vault and EssentialsX into `plugins` for a Vault cell. The run starts the Arclight jar from the cache.
  *
- * - **Arclight NeoForge** runs on Mojang names, so the server loads the addon as the dev addon from its output folders
- *   and builds the addon's classes first. With hotswap on, Trident's file watcher sees a change of the folders.
+ * - **Arclight NeoForge** runs on Mojang names, so the server loads the addon as the dev addon from the output folders
+ *   of `main` and builds the addon's classes and the list of client classes first, so that the checks of the list fail
+ *   the run too. With hotswap on, Trident's file watcher sees a change of the folders.
  * - **Arclight Fabric** runs on intermediary names, and Atlantis remaps only jar addons, so the server loads the addon
  *   as its jar and builds the jar first. `addonReload` builds the jar too. Trident's file watcher does not see a new
  *   jar, so a change reaches the server only through `addonReload`.
@@ -82,7 +83,7 @@ object ArclightRuns {
         val arclightJar = PrepareAddonRun.downloadCache(this).resolve(download.fileName)
         val folder = layout.projectDirectory.dir(RunFolders.server(cell))
         val main = extensions.getByType<SourceSetContainer>().getByName(SourceSet.MAIN_SOURCE_SET_NAME)
-        val addon = if (cell.loadsAddonJar) JavaPlugin.JAR_TASK_NAME else main.classesTaskName
+        val addon = if (cell.loadsAddonJar) listOf(JavaPlugin.JAR_TASK_NAME) else listOf(main.classesTaskName, GENERATE_CLIENT_CLASSES)
         val task = tasks.register<JavaExec>(RunNames.serverTask(cell)) {
             group = GROUP
             description = if (cell.loadsAddonJar) {
@@ -135,4 +136,5 @@ object ArclightRuns {
     }
 
     private const val GROUP = "addon"
+    private const val GENERATE_CLIENT_CLASSES = "generateClientClasses"
 }

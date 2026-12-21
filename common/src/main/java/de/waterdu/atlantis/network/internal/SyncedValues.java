@@ -1200,8 +1200,7 @@ public final class SyncedValues {
      * @param bytes the encoded value
      * @param access the registries of the connection
      */
-    private record Kept(byte[] bytes, RegistryAccess access) {
-    }
+    private record Kept(byte[] bytes, RegistryAccess access) {}
 
     /**
      * One value of a {@code SYNC} message.
@@ -1209,8 +1208,7 @@ public final class SyncedValues {
      * @param id the ID of the value
      * @param bytes the encoded value
      */
-    private record Entry(String id, byte[] bytes) {
-    }
+    private record Entry(String id, byte[] bytes) {}
 
     /**
      * The per-player values of one player, and the ones that changed since the last flush. Change it only while

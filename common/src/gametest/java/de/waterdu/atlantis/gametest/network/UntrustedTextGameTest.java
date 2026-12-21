@@ -193,6 +193,5 @@ public final class UntrustedTextGameTest {
      *
      * @param text the text
      */
-    public record Title(Text text) {
-    }
+    public record Title(Text text) {}
 }

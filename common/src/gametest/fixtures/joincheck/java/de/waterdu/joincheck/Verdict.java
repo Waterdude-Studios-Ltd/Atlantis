@@ -339,6 +339,5 @@ public final class Verdict {
      * @param millis the time from the start of the side to the result, in milliseconds
      * @param detail what the step found
      */
-    private record Step(String name, boolean pass, long millis, String detail) {
-    }
+    private record Step(String name, boolean pass, long millis, String detail) {}
 }

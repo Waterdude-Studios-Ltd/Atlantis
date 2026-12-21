@@ -42,6 +42,15 @@ public interface TridentHost {
     List<ModInfo> mods();
 
     /**
+     * Checks if the game runs as a dedicated server. Trident asks this at discovery, before any Minecraft class
+     * loads, so an implementation must load no Minecraft class. On a dedicated server, Trident leaves out the client
+     * classes of each addon.
+     *
+     * @return {@code true} on a dedicated server, {@code false} on a client, also when it runs a single player world
+     */
+    boolean isDedicatedServer();
+
+    /**
      * Gets the version of any loaded mod, also of mods that {@link #mods()} leaves out, such as built-in mods, nested
      * mods and the modules of an API. By default, this reads {@link #mods()}.
      *
@@ -58,9 +67,12 @@ public interface TridentHost {
     }
 
     /**
-     * Makes the classes in the jars and directories loadable. By default, this creates a new class loader whose parent
-     * is the class loader of Atlantis.
+     * Makes the classes in the jars loadable. Trident gives only the shadow jar of each addon jar. The paths of a dev
+     * addon, directories or jars, come only through {@link #updateClassSource}, whose source leaves out the client
+     * classes on a dedicated server. By default, this creates a new class loader whose parent is the class loader of
+     * Atlantis.
      *
+     * @param jars the shadow jars of the addons
      * @return the class loader to load the addon classes with
      */
     default ClassLoader addToClassPath(List<Path> jars) {
@@ -79,8 +91,10 @@ public interface TridentHost {
     }
 
     /**
-     * Makes classes of the addon that are not loaded yet resolve to the bytes of its current generation. By default,
-     * this does nothing, so only classes of the first generation can load.
+     * Makes classes of the addon that are not loaded yet resolve to the bytes of its current generation. Trident also
+     * calls it for each addon right after {@link #addToClassPath}, and it is the only way that the classes of a dev
+     * addon reach the host. By default, this does nothing, so only classes of the first generation of an addon jar can
+     * load, and the classes of a dev addon cannot.
      *
      * @param container the addon with its new generation
      */

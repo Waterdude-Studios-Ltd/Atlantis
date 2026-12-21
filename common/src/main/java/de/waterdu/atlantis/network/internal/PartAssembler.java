@@ -219,8 +219,7 @@ public final class PartAssembler {
      * @param length the length of the whole body of the message
      * @param chunk the body bytes in this part
      */
-    record Part(int sequence, FrameKind kind, int index, int count, int length, byte[] chunk) {
-    }
+    record Part(int sequence, FrameKind kind, int index, int count, int length, byte[] chunk) {}
 
     /**
      * A message that waits for parts.

@@ -36,8 +36,9 @@ step.
 
 ## 1. Is an addon the right fit?
 
-An addon is server side only, compiles against `atlantis-common` and vanilla Minecraft only, and cannot register blocks,
-items, entities or menus (see [Limits of an addon](ADDON_STYLE_GUIDE.md#1-limits-of-an-addon)). If a mod needs any of
+An addon is server side only, unless it has a client part (see [Client part](ADDON_STYLE_GUIDE.md#client-part)). It
+compiles against `atlantis-common` and vanilla Minecraft only, and cannot register blocks, items, entities or menus
+(see [Limits of an addon](ADDON_STYLE_GUIDE.md#1-limits-of-an-addon)). If a mod needs any of
 those, it should stay a normal per-loader mod.
 
 ## 2. Project setup

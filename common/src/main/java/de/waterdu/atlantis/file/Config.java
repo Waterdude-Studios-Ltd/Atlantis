@@ -1254,6 +1254,5 @@ public class Config<T extends Configuration> {
      * @param filename the file name, from {@link #filename(Data)}
      * @param path the file name after the directory of the instance
      */
-    private record FileName(String filename, String path) {
-    }
+    private record FileName(String filename, String path) {}
 }

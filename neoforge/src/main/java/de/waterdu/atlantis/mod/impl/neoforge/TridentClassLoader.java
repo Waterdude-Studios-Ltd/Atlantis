@@ -10,6 +10,7 @@ import org.jspecify.annotations.Nullable;
 import java.io.IOException;
 import java.net.MalformedURLException;
 import java.net.URL;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.CodeSigner;
 import java.security.CodeSource;
@@ -65,8 +66,9 @@ public final class TridentClassLoader extends ClassLoader {
      * the fallback of {@code parent}, so that other mods can resolve addon classes. This only occurs if {@code parent}
      * is a {@link ModuleClassLoader}. Later calls add the paths to the same loader.
      *
-     * @param jars the jars and directories of the addons. Each path is a source of its own until
-     *     {@link #update(AddonContainer)} replaces it with the source of its addon.
+     * @param jars the jars and directories of the addons. Each jar is a source of its own until
+     *     {@link #update(AddonContainer)} replaces it with the source of its addon. A directory gets no source until
+     *     then, because only the source of its addon excludes the client classes in it on a dedicated server.
      * @param parent the parent class loader
      * @return the loader
      */
@@ -126,7 +128,9 @@ public final class TridentClassLoader extends ClassLoader {
     }
 
     /**
-     * Adds a source for each path that has none yet.
+     * Adds a source for each jar that has none yet. Directories are left out: Trident gives the source of their addon
+     * to {@link #update(AddonContainer)} at once, and only that source excludes the client classes of the addon on a
+     * dedicated server. A jar is a shadow copy that has no client classes there.
      *
      * @param paths the jars and directories
      */
@@ -134,7 +138,7 @@ public final class TridentClassLoader extends ClassLoader {
         synchronized (this.lock) {
             var updated = new LinkedHashMap<>(this.sources);
             for (var path : paths) {
-                if (this.sources.values().stream().noneMatch(source -> source.paths().contains(path))) {
+                if (Files.isRegularFile(path) && this.sources.values().stream().noneMatch(source -> source.paths().contains(path))) {
                     updated.putIfAbsent(PATH_KEY + path, AddonSource.of(List.of(path), 1));
                 }
             }

@@ -803,6 +803,14 @@ class EarlyMixinConfigsTest {
         public List<ModInfo> mods() {
             return List.of();
         }
+
+        /**
+         * @return {@code true}, because the locator tests run as a dedicated server
+         */
+        @Override
+        public boolean isDedicatedServer() {
+            return true;
+        }
     }
 
     /**

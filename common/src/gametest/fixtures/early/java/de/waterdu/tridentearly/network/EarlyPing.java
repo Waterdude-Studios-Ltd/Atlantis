@@ -8,5 +8,4 @@ import de.waterdu.atlantis.network.AddonMessage;
  * @param number a number
  * @param text a text
  */
-public record EarlyPing(int number, String text) implements AddonMessage {
-}
+public record EarlyPing(int number, String text) implements AddonMessage {}

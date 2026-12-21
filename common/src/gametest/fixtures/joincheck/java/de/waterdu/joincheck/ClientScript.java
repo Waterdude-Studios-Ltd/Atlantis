@@ -11,16 +11,16 @@ import de.waterdu.joincheck.network.JoinPing;
 import de.waterdu.joincheck.network.JoinPong;
 import de.waterdu.joincheck.network.JoinReconfigured;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.DisconnectedScreen;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
+import net.minecraft.client.gui.screens.worldselection.WorldCreationUiState;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.Difficulty;
-import net.minecraft.world.level.GameRules;
-import net.minecraft.world.level.GameType;
-import net.minecraft.world.level.LevelSettings;
-import net.minecraft.world.level.WorldDataConfiguration;
-import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
 import org.jspecify.annotations.Nullable;
 
@@ -42,7 +42,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *     step passed and {@link JoinDone} came, it checks that the client stays in the game for the hold time
  *     ({@code held}).</li>
  *     <li>In single player: first waits until the title screen is open, and creates and opens the flat world
- *     {@code joincheck}. Its integrated server runs the server side.</li>
+ *     {@code joincheck} through the screen of a new world, which shows the experimental settings warning for a world
+ *     that is not stable. Its integrated server runs the server side.</li>
  *     <li>On a vanilla server: records the join on a server with the brand {@code vanilla} ({@code joined}), and after
  *     the hold time checks that Atlantis sent no frame to the server ({@code nothing_sent}) and that the client is
  *     still connected ({@code held}).</li>
@@ -55,6 +56,7 @@ final class ClientScript {
     private static final long POLL_MILLIS = 250L;
     private static final String WORLD_NAME = "joincheck";
     private static final String VANILLA_BRAND = "vanilla";
+    private static final Component CREATE = Component.translatable("selectWorld.create");
 
     private final CellKind kind;
     private final JoinCheckProperties properties;
@@ -158,7 +160,10 @@ final class ClientScript {
     }
 
     /**
-     * Creates and opens the flat world {@code joincheck} once the title screen is open and no overlay covers it.
+     * Creates and opens the flat world {@code joincheck} once the title screen is open and no overlay covers it. It
+     * goes through the screen of a new world and its create button, as a player does, because only that path shows the
+     * experimental settings warning for a world whose settings are not stable. A warning, or any other screen that
+     * keeps the world closed, fails the check.
      *
      * @param minecraft the client
      */
@@ -170,14 +175,50 @@ final class ClientScript {
         this.worldCreated = true;
         TridentLogger.info("The join check creates the world {}", WORLD_NAME);
 
-        var settings = new LevelSettings(WORLD_NAME, GameType.CREATIVE, false, Difficulty.PEACEFUL, true, new GameRules(), WorldDataConfiguration.DEFAULT);
-        var options = new WorldOptions(0L, false, false);
-        minecraft.createWorldOpenFlows().createFreshLevel(WORLD_NAME, settings, options, registries -> registries.registryOrThrow(Registries.WORLD_PRESET).getOrThrow(WorldPresets.FLAT).createWorldDimensions(), new TitleScreen());
+        CreateWorldScreen.openFresh(minecraft, new TitleScreen());
+        if (minecraft.screen instanceof CreateWorldScreen screen) {
+            ClientScript.create(screen);
+        }
 
         if (minecraft.getSingleplayerServer() == null) {
             this.cancelPoll();
-            this.verdict.failWaiting("The client could not create and open the world " + WORLD_NAME);
+            this.verdict.failWaiting("The client could not create and open the world " + WORLD_NAME + ". It shows " + ClientScript.describe(minecraft.screen));
         }
+    }
+
+    /**
+     * Sets up the flat world {@code joincheck} in creative mode on the screen of a new world, and presses its create
+     * button.
+     *
+     * @param screen the screen of a new world
+     */
+    private static void create(CreateWorldScreen screen) {
+        var state = screen.getUiState();
+        state.setName(WORLD_NAME);
+        state.setGameMode(WorldCreationUiState.SelectedGameMode.CREATIVE);
+        state.setDifficulty(Difficulty.PEACEFUL);
+        state.setWorldType(new WorldCreationUiState.WorldTypeEntry(state.getSettings().worldgenLoadContext().registryOrThrow(Registries.WORLD_PRESET).getHolderOrThrow(WorldPresets.FLAT)));
+
+        for (var child : screen.children()) {
+            if (child instanceof Button button && button.getMessage().equals(CREATE)) {
+                button.onPress();
+                return;
+            }
+        }
+    }
+
+    /**
+     * Describes a screen for a detail.
+     *
+     * @param screen the screen, or {@code null} for no screen
+     * @return the class and the title of the screen, such as {@code ConfirmScreen "Experimental Settings"}
+     */
+    private static String describe(@Nullable Screen screen) {
+        if (screen == null) {
+            return "no screen";
+        }
+
+        return screen.getClass().getSimpleName() + " \"" + screen.getTitle().getString() + "\"";
     }
 
     /**

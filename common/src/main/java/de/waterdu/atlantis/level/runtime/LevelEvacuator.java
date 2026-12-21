@@ -35,8 +35,7 @@ final class LevelEvacuator {
      * @param yRot the yaw
      * @param xRot the pitch
      */
-    record Target(ServerLevel level, Vec3 position, float yRot, float xRot) {
-    }
+    record Target(ServerLevel level, Vec3 position, float yRot, float xRot) {}
 
     /**
      * Moves every player in the level to the exit target of the runtime level, and clears the respawn points of

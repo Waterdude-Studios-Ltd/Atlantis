@@ -101,4 +101,22 @@ class RegistryInjectEventPayloadTest {
         registry.freeze();
         assertThat(registry.get(probed)).isSameAs(probedValue);
     }
+
+    /**
+     * Checks that {@link RegistryInjectEventPayload#registeredKeys} holds each key that was registered through the
+     * payload, and not an existing entry that {@link RegistryInjectEventPayload#registerIfAbsent} only gives back.
+     */
+    @Test
+    void registeredKeysHoldOnlyWhatThePayloadRegistered() {
+        var registry = new MappedRegistry<DimensionType>(Registries.DIMENSION_TYPE, Lifecycle.stable());
+        registry.register(BuiltinDimensionTypes.OVERWORLD, dimensionType(384), RegistrationInfo.BUILT_IN);
+        var payload = new RegistryInjectEventPayload(registry, null);
+        var custom = ResourceKey.create(Registries.DIMENSION_TYPE, ResourceLocation.fromNamespaceAndPath("atlantis_test", "custom"));
+
+        assertThat(payload.registeredKeys()).isEmpty();
+        payload.registerIfAbsent(BuiltinDimensionTypes.OVERWORLD, dimensionType(256));
+        payload.register(custom, dimensionType(256));
+
+        assertThat(payload.registeredKeys()).containsExactly(custom);
+    }
 }

@@ -277,6 +277,31 @@ class JoinCheckRunnerTest {
         assertTrue(world.now in 21_000 until TIMEOUT, "The cell ended at ${world.now} ms")
     }
 
+    /**
+     * Checks that only the client of a single-player cell gets Atlantis settings, which turn on the static Atlantis
+     * level before the process starts, and that a client of another cell keeps the defaults.
+     */
+    @Test
+    fun onlyASingleCellTurnsOnTheStaticLevel() {
+        val single = JoinCell.parse("neoforge-single").single()
+        val world = FakeWorld()
+        var singleSettings: String? = null
+        world.onStart("client") { clientDir -> singleSettings = File(clientDir, "config/atlantis/atlantis.aon").takeIf { it.isFile }?.readText() }
+
+        world.runner(TIMEOUT).run(single, cellDir(single.name), mapOf("client" to spec))
+
+        assertEquals(JoinCheckRunner.SINGLE_SETTINGS, singleSettings)
+        assertTrue("create_default_atlantis_level: true" in JoinCheckRunner.SINGLE_SETTINGS.lines())
+
+        val pair = FakeWorld()
+        var pairSettings: File? = null
+        pair.onStart("server") { dir -> serverDone(dir) }
+        pair.onStart("client") { clientDir -> pairSettings = File(clientDir, "config/atlantis/atlantis.aon") }
+        pair.runner(TIMEOUT).run(cell, cellDir(), launches)
+
+        assertFalse(pairSettings!!.exists(), "a client of another cell gets Atlantis settings")
+    }
+
     /** Checks that a cell with a vanilla client passes on the server verdict alone, and stops the client before the server. */
     @Test
     fun aVanillaClientCellStopsTheClientWhenTheServerVerdictPasses() {

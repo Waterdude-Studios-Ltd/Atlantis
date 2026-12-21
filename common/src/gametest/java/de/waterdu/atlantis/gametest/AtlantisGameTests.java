@@ -15,6 +15,7 @@ import de.waterdu.atlantis.gametest.file.SettingsGameTest;
 import de.waterdu.atlantis.gametest.level.ChunkLoaderGameTest;
 import de.waterdu.atlantis.gametest.level.RuntimeLevelGameTest;
 import de.waterdu.atlantis.gametest.level.SchematicGameTest;
+import de.waterdu.atlantis.gametest.level.StableWorldGameTest;
 import de.waterdu.atlantis.gametest.loader.ModLoaderDelegateGameTest;
 import de.waterdu.atlantis.gametest.network.ClientCompatibilityGameTest;
 import de.waterdu.atlantis.gametest.network.FramesGameTest;
@@ -25,6 +26,7 @@ import de.waterdu.atlantis.gametest.network.UntrustedTextGameTest;
 import de.waterdu.atlantis.gametest.occasion.OccasionGameTest;
 import de.waterdu.atlantis.gametest.permission.PermissionsGameTest;
 import de.waterdu.atlantis.gametest.registry.RegistryExtGameTest;
+import de.waterdu.atlantis.gametest.trident.ClientPartGameTest;
 import de.waterdu.atlantis.gametest.trident.EarlyMixinGameTest;
 import de.waterdu.atlantis.gametest.trident.TridentGameTest;
 import de.waterdu.atlantis.gametest.ui.AtlantisUIGameTest;
@@ -75,6 +77,7 @@ public final class AtlantisGameTests {
             ChunkLoaderGameTest.class,
             RuntimeLevelGameTest.class,
             SchematicGameTest.class,
+            StableWorldGameTest.class,
             OccasionGameTest.class,
             ItemUtilsGameTest.class,
             ServerUtilsGameTest.class,
@@ -84,6 +87,7 @@ public final class AtlantisGameTests {
             PlayerDataGameTest.class,
             TridentGameTest.class,
             EarlyMixinGameTest.class,
+            ClientPartGameTest.class,
             ClientCompatibilityGameTest.class,
             FramesGameTest.class,
             UntrustedTextGameTest.class,

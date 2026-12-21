@@ -62,8 +62,7 @@ final class LevelCopier {
      * @param maxEntries the maximum number of entries in the archive
      * @param maxBytes the maximum number of bytes that are extracted
      */
-    record Limits(int maxEntries, long maxBytes) {
-    }
+    record Limits(int maxEntries, long maxBytes) {}
 
     /**
      * Where the dimension folder is in an archive.
@@ -71,8 +70,7 @@ final class LevelCopier {
      * @param worldSave {@code true} if the archive is a full world save with {@code level.dat}
      * @param prefix the path of the dimension folder in the archive, empty or ending with {@code /}
      */
-    record Layout(boolean worldSave, String prefix) {
-    }
+    record Layout(boolean worldSave, String prefix) {}
 
     /**
      * The values that a sample of the copied chunks found.
@@ -83,8 +81,7 @@ final class LevelCopier {
      * @param minBlockSection the lowest section with blocks other than air, or {@code null} if there is none
      * @param maxBlockSection the highest section with blocks other than air, or {@code null} if there is none
      */
-    record Sample(int chunks, int minDataVersion, int maxDataVersion, @Nullable Integer minBlockSection, @Nullable Integer maxBlockSection) {
-    }
+    record Sample(int chunks, int minDataVersion, int maxDataVersion, @Nullable Integer minBlockSection, @Nullable Integer maxBlockSection) {}
 
     /**
      * Copies the chunk data of a dimension folder into the staging folder. Symbolic links are skipped.

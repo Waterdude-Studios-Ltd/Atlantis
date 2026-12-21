@@ -33,7 +33,17 @@ public final class WorldFiles {
      * @return the folder {@code world/atlantis}
      */
     public static Path folder(MinecraftServer server) {
-        return server.getWorldPath(LevelResource.ROOT).resolve(FOLDER);
+        return WorldFiles.folder(server.getWorldPath(LevelResource.ROOT));
+    }
+
+    /**
+     * Gets the folder of the Atlantis files of a world folder.
+     *
+     * @param worldFolder the folder of the world
+     * @return the folder {@code <worldFolder>/atlantis}
+     */
+    public static Path folder(Path worldFolder) {
+        return worldFolder.resolve(FOLDER);
     }
 
     /**
@@ -66,9 +76,24 @@ public final class WorldFiles {
     public static void write(MinecraftServer server, String name, Object content) {
         var file = WorldFiles.folder(server).resolve(name);
         try {
+            WorldFiles.write(file, Atlantis.CONFIG.internal().gson().toJson(content));
+        } catch (RuntimeException e) {
+            AtlantisLogger.error("Failed to write " + file, e);
+        }
+    }
+
+    /**
+     * Writes text to a file through a temporary file in the same folder, and moves it into place. A failure is
+     * logged.
+     *
+     * @param file the file
+     * @param text the text to write
+     */
+    public static void write(Path file, String text) {
+        try {
             Files.createDirectories(file.getParent());
-            var temporary = Files.createTempFile(file.getParent(), name, ".tmp");
-            Files.writeString(temporary, Atlantis.CONFIG.internal().gson().toJson(content), StandardCharsets.UTF_8);
+            var temporary = Files.createTempFile(file.getParent(), file.getFileName().toString(), ".tmp");
+            Files.writeString(temporary, text, StandardCharsets.UTF_8);
 
             try {
                 Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
