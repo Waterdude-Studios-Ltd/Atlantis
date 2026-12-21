@@ -6,7 +6,10 @@
   "mixins": [
     "fabric.MixinFabricPlayerList"
   ],
-  "client": [],
+  "client": [
+    "fabric.MixinFabricMinecraftDisconnect",
+    "fabric.MixinFabricMinecraftSetScreen"
+  ],
   "server": [],
   "injectors": {
     "defaultRequire": 1

@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.client;
 
+import com.google.common.annotations.VisibleForTesting;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.trident.Addon;
 import de.waterdu.atlantis.trident.AddonContainer;
@@ -10,6 +11,9 @@ import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.trident.TridentLogger;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.client.player.LocalPlayer;
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 
@@ -18,6 +22,8 @@ import java.util.ArrayList;
  * dedicated server never loads it.
  */
 public final class AtlantisClient {
+
+    private static @Nullable JoinedServer joined;
 
     private AtlantisClient() {
         ExceptionUtils.throwCannotInstantiateClassException();
@@ -79,5 +85,55 @@ public final class AtlantisClient {
 
         AddonRegistries.markRestartRequired(addon.id(), AddonRegistries.CLIENT_PART);
         return true;
+    }
+
+    /**
+     * @return the connection that the client joined and did not leave, or {@code null} if there is none
+     */
+    static synchronized @Nullable JoinedServer joinedServer() {
+        return joined;
+    }
+
+    /**
+     * Remembers the connection as the joined connection, for {@link ClientDelegate#onLeaveServer}.
+     *
+     * @param connection the game connection
+     * @param player the player of the client
+     */
+    static synchronized void joinServer(ClientPacketListener connection, LocalPlayer player) {
+        joined = new JoinedServer(connection, player);
+    }
+
+    /**
+     * Forgets the joined connection if it is the given connection, or if no connection is given.
+     *
+     * @param connection the connection that the client leaves, or {@code null} for the joined connection
+     * @return the connection that the client left, or {@code null} if no connection matched
+     */
+    static synchronized @Nullable JoinedServer leaveServer(@Nullable ClientPacketListener connection) {
+        var left = joined;
+        if (left == null || (connection != null && connection != left.connection())) {
+            return null;
+        }
+
+        joined = null;
+        return left;
+    }
+
+    /**
+     * Forgets the joined connection. Use only in tests.
+     */
+    @VisibleForTesting
+    public static synchronized void resetForTesting() {
+        joined = null;
+    }
+
+    /**
+     * Holds a connection that the client joined, with the player of the join.
+     *
+     * @param connection the game connection
+     * @param player the player of the client
+     */
+    record JoinedServer(ClientPacketListener connection, LocalPlayer player) {
     }
 }
