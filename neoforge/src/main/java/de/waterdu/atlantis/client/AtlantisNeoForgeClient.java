@@ -28,8 +28,9 @@ public final class AtlantisNeoForgeClient {
     /**
      * Installs the NeoForge {@link ClientChannel}, runs {@link ClientNetwork#tick()} at the end of each client tick,
      * and registers the channel in the game of a server that is not NeoForge, at each login. Then it connects the
-     * client events to NeoForge. Last, it starts the client with {@link AtlantisClient#start(ClientDelegate)}, which
-     * runs the {@code @Addon.Client} method of each addon. NeoForge constructs this class during mod construction,
+     * client events to NeoForge, and listens to {@code RegisterKeyMappingsEvent} on the mod bus, to register the key
+     * bindings of the addons. Last, it starts the client with {@link AtlantisClient#start(ClientDelegate)}, which runs
+     * the {@code @Addon.Client} method of each addon. NeoForge constructs this class during mod construction,
      * after {@code AtlantisNeoForge}, which set the addons up, and before the client registration events, such as
      * {@code RegisterKeyMappingsEvent} and {@code RegisterClientReloadListenersEvent}.
      *

@@ -3,6 +3,7 @@ package de.waterdu.atlantis.client;
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.client.event.UClientEvent;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
@@ -54,6 +55,20 @@ public final class FabricClientDelegate implements ClientDelegate {
             }
         });
         ResourceManagerHelper.get(PackType.CLIENT_RESOURCES).registerReloadListener(new ReloadListener(this));
+    }
+
+    /**
+     * Creates the mapping of the key binding and registers it at once with {@link KeyBindingHelper}, which also adds
+     * its category to the sort order of the Controls screen. Checked against Fabric API 0.116.17: the helper throws
+     * once the options of the game exist; the {@code @Addon.Client} methods run in {@code onInitializeClient}, on the
+     * client main thread, before the options exist. Fabric API adds the mapping to the options at the start of
+     * {@code Options.load}, so the game reads its key from {@code options.txt}.
+     *
+     * @param binding the key binding
+     */
+    @Override
+    public void registerKeyMapping(KeyBinding binding) {
+        KeyBindingHelper.registerKeyBinding(binding.createMapping());
     }
 
     /**

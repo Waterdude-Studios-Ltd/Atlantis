@@ -65,8 +65,8 @@ public @interface Addon {
      * <p>
      * On NeoForge it runs on a mod loading worker thread during mod construction, at the same time as the construction
      * of other mods. On Fabric it runs on the main thread, in the constructor of {@code Minecraft}. Thus do not change
-     * game state that is not thread-safe there. Register key bindings only through the API of Atlantis, which is
-     * thread-safe.
+     * game state that is not thread-safe there. Register key bindings only here, through
+     * {@link de.waterdu.atlantis.client.KeyBindings}, which is thread-safe.
      */
     @Retention(RetentionPolicy.RUNTIME)
     @Target(ElementType.METHOD)

@@ -64,13 +64,30 @@ public interface ClientDelegate {
     }
 
     /**
-     * Emits {@link UClientEvent#CLIENT_TICK_POST}. The loader calls it at the end of each client tick.
+     * Emits {@link UClientEvent#CLIENT_TICK_POST}, then the press event of each key binding once for each click of its
+     * key since the last tick ({@link KeyBinding#onPress}). The loader calls it at the end of each client tick.
      *
      * @param minecraft the client
      */
     @ApiStatus.Internal
     default void onClientTickPost(Minecraft minecraft) {
         this.event(UClientEvent.CLIENT_TICK_POST).emit(new ClientTickEventPayload.Post(minecraft));
+        KeyBindings.firePresses(minecraft);
+    }
+
+    /**
+     * Gives a key binding of an addon to the loader. {@link KeyBindings} calls it once for each binding, while the
+     * {@code @Addon.Client} methods run, on the thread of that method. The loader creates the mapping with
+     * {@link KeyBinding#createMapping()} on the client main thread before the game reads {@code options.txt}, and
+     * registers it: Fabric at once, NeoForge in {@code RegisterKeyMappingsEvent}. The default throws, for a client
+     * that cannot register key bindings.
+     *
+     * @param binding the key binding
+     * @throws IllegalStateException if the loader cannot register the binding now
+     */
+    @ApiStatus.Internal
+    default void registerKeyMapping(KeyBinding binding) {
+        throw new IllegalStateException("This client cannot register the key binding " + binding.mappingName() + ".");
     }
 
     /**

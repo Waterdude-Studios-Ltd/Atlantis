@@ -7,16 +7,23 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
+import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 import net.neoforged.neoforge.common.NeoForge;
+import org.jspecify.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * The {@link ClientDelegate} of NeoForge. {@link AtlantisNeoForgeClient} installs it. The behavior is in the default
  * methods of {@link ClientDelegate}; this class only connects what NeoForge needs.
  */
 public final class NeoForgeClientDelegate implements ClientDelegate {
+
+    private @Nullable List<KeyBinding> pendingBindings = new ArrayList<>();
 
     /**
      * Creates the delegate.
@@ -40,6 +47,8 @@ public final class NeoForgeClientDelegate implements ClientDelegate {
      *     {@link ClientPlayerNetworkEvent.LoggingOut} from {@code Minecraft.disconnect}; NeoForge also fires the logout
      *     without a login, which {@link #onLeaveServer} ignores</li>
      *     <li>one reload listener, registered in {@link RegisterClientReloadListenersEvent} on the mod bus</li>
+     *     <li>the mappings of the key bindings of the addons, registered in {@link RegisterKeyMappingsEvent} on the
+     *     mod bus</li>
      * </ul>
      *
      * @param modBus the event bus of Atlantis
@@ -56,6 +65,45 @@ public final class NeoForgeClientDelegate implements ClientDelegate {
             this.onLeaveServer(player == null ? null : player.connection, player);
         });
         modBus.addListener(RegisterClientReloadListenersEvent.class, event -> event.registerReloadListener((ResourceManagerReloadListener) this::onResourcesReloaded));
+        modBus.addListener(RegisterKeyMappingsEvent.class, this::registerKeyMappings);
+    }
+
+    /**
+     * Records the key binding for {@link RegisterKeyMappingsEvent}. It runs on the mod loading worker thread of the
+     * {@code @Addon.Client} method, so it creates no mapping: the game keeps its mappings in maps that are not
+     * thread-safe.
+     *
+     * @param binding the key binding
+     * @throws IllegalStateException if {@link RegisterKeyMappingsEvent} fired already
+     */
+    @Override
+    public synchronized void registerKeyMapping(KeyBinding binding) {
+        var pending = this.pendingBindings;
+        if (pending == null) {
+            throw new IllegalStateException("NeoForge registered the key mappings already, so the key binding " + binding.mappingName() + " cannot be registered.");
+        }
+
+        pending.add(binding);
+    }
+
+    /**
+     * Creates the mapping of each recorded key binding and registers it. Checked against NeoForge 21.1.265:
+     * {@code ClientHooks.initClientHooks} fires the event on the client main thread, after mod construction and
+     * before {@code ClientModLoader.finishModLoading} loads {@code options.txt}, so the game reads the key of each
+     * mapping. The patched {@code KeyMapping.compareTo} sorts a category that the game does not know.
+     *
+     * @param event the event of NeoForge
+     */
+    private void registerKeyMappings(RegisterKeyMappingsEvent event) {
+        List<KeyBinding> bindings;
+        synchronized (this) {
+            bindings = this.pendingBindings == null ? List.of() : this.pendingBindings;
+            this.pendingBindings = null;
+        }
+
+        for (var binding : bindings) {
+            event.register(binding.createMapping());
+        }
     }
 
     /**

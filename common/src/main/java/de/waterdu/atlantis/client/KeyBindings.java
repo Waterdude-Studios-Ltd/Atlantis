@@ -1,0 +1,172 @@
+package de.waterdu.atlantis.client;
+
+import com.google.common.annotations.VisibleForTesting;
+import de.waterdu.atlantis.mod.Mods;
+import de.waterdu.atlantis.trident.Addon;
+import de.waterdu.atlantis.trident.AddonOwnership;
+import de.waterdu.atlantis.trident.TridentLogger;
+import de.waterdu.atlantis.util.java.ExceptionUtils;
+import net.minecraft.client.Minecraft;
+import org.jspecify.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
+
+/**
+ * Registers the key bindings of addons in a loader-neutral way. An addon registers its bindings only in its
+ * {@link Addon.Client} method; a registration at another time fails at once. The calls are thread-safe, because on
+ * NeoForge that method runs on a mod loading worker thread. Each binding shows in the Controls screen, keeps the key
+ * that the player sets, and fires its own press event, which {@link KeyBinding#onPress} listens to.
+ * <p>
+ * On Fabric the binding goes to the game at once. On NeoForge Atlantis records it, and creates and registers its
+ * mapping in {@code RegisterKeyMappingsEvent}, on the client main thread. The bindings stay until the game stops; see
+ * {@link KeyBinding}. A dedicated server never loads this class.
+ */
+public final class KeyBindings {
+
+    private static final Pattern NAME = Pattern.compile("[a-z][a-z0-9_]*");
+
+    private static final Map<String, KeyBinding> BINDINGS = new LinkedHashMap<>();
+    private static volatile List<KeyBinding> snapshot = List.of();
+    private static boolean open;
+
+    private KeyBindings() {
+        ExceptionUtils.throwCannotInstantiateClassException();
+    }
+
+    /**
+     * Registers a key binding of the calling addon in the category {@code key.categories.<addon id>}. The name of
+     * its mapping is {@code key.<addon id>.<name>}.
+     *
+     * @param name the name of the binding in the addon: lowercase letters, digits and underscores, starting with a
+     *     letter
+     * @param defaultKey the GLFW key code of the default key, such as {@code GLFW.GLFW_KEY_K}, or
+     *     {@code GLFW.GLFW_KEY_UNKNOWN} for no key
+     * @return the key binding
+     * @throws IllegalStateException if no addon calls it, if it is not called in the {@link Addon.Client} method of the
+     *     addon, if the name is not valid, or if the addon has a binding with that name already
+     */
+    public static KeyBinding register(String name, int defaultKey) {
+        return KeyBindings.record(name, defaultKey, null);
+    }
+
+    /**
+     * Registers a key binding of the calling addon in a category. The name of its mapping is
+     * {@code key.<addon id>.<name>}.
+     *
+     * @param name the name of the binding in the addon: lowercase letters, digits and underscores, starting with a
+     *     letter
+     * @param defaultKey the GLFW key code of the default key, such as {@code GLFW.GLFW_KEY_K}, or
+     *     {@code GLFW.GLFW_KEY_UNKNOWN} for no key
+     * @param category the translation key of the category, such as {@code key.categories.misc}
+     * @return the key binding
+     * @throws IllegalStateException if no addon calls it, if it is not called in the {@link Addon.Client} method of the
+     *     addon, if the name or the category is not valid, or if the addon has a binding with that name already
+     */
+    public static KeyBinding register(String name, int defaultKey, String category) {
+        return KeyBindings.record(name, defaultKey, category);
+    }
+
+    /**
+     * Gets the key bindings of an addon.
+     *
+     * @param addonId the ID of the addon
+     * @return the bindings of the addon, in the order of registration
+     */
+    public static List<KeyBinding> of(String addonId) {
+        var bindings = new ArrayList<KeyBinding>();
+        for (var binding : snapshot) {
+            if (binding.addonId().equals(addonId)) {
+                bindings.add(binding);
+            }
+        }
+        return List.copyOf(bindings);
+    }
+
+    /**
+     * Records a key binding of the calling addon and gives it to the client delegate.
+     *
+     * @param name the name of the binding in the addon
+     * @param defaultKey the GLFW key code of the default key
+     * @param category the translation key of the category, or {@code null} for {@code key.categories.<addon id>}
+     * @return the key binding
+     * @throws IllegalStateException if the registration is refused
+     */
+    private static KeyBinding record(String name, int defaultKey, @Nullable String category) {
+        var addonId = AddonOwnership.callerAddon();
+        if (addonId == null) {
+            throw new IllegalStateException("Only an addon can register a key binding, in its @Addon.Client method. The key binding " + name + " has no addon.");
+        }
+
+        if (!NAME.matcher(name).matches()) {
+            throw new IllegalStateException("Addon " + addonId + " cannot register the key binding \"" + name + "\": use only lowercase letters, digits and underscores, and start with a letter.");
+        }
+
+        var mappingName = KeyBinding.mappingName(addonId, name);
+        if (category != null && category.isBlank()) {
+            throw new IllegalStateException("Addon " + addonId + " cannot register the key binding " + mappingName + " with a blank category.");
+        }
+
+        synchronized (KeyBindings.class) {
+            if (!open) {
+                throw new IllegalStateException("Addon " + addonId + " cannot register the key binding " + mappingName + " now. Register key bindings only in the @Addon.Client method of the addon.");
+            }
+
+            if (BINDINGS.containsKey(mappingName)) {
+                throw new IllegalStateException("Addon " + addonId + " already registered the key binding " + mappingName + ".");
+            }
+
+            var binding = new KeyBinding(addonId, name, defaultKey, category == null ? "key.categories." + addonId : category);
+            Mods.client().registerKeyMapping(binding);
+            BINDINGS.put(mappingName, binding);
+            snapshot = List.copyOf(BINDINGS.values());
+            return binding;
+        }
+    }
+
+    /**
+     * Opens the time in which addons can register key bindings. {@link AtlantisClient#start(ClientDelegate)} calls it
+     * before it runs the {@link Addon.Client} methods.
+     */
+    static synchronized void open() {
+        open = true;
+    }
+
+    /**
+     * Ends the time in which addons can register key bindings, and logs the registered bindings.
+     * {@link AtlantisClient#start(ClientDelegate)} calls it after the {@link Addon.Client} methods ran, also when one
+     * threw.
+     */
+    static synchronized void close() {
+        open = false;
+        if (!BINDINGS.isEmpty()) {
+            TridentLogger.info("Registered {} key {}: {}", BINDINGS.size(), BINDINGS.size() == 1 ? "binding" : "bindings", String.join(", ", BINDINGS.keySet()));
+        }
+    }
+
+    /**
+     * Emits the press event of each key binding once for each click of its key since the last call.
+     * {@link ClientDelegate#onClientTickPost(Minecraft)} calls it at the end of each client tick, on the client main
+     * thread.
+     *
+     * @param minecraft the client
+     */
+    static void firePresses(Minecraft minecraft) {
+        for (var binding : snapshot) {
+            binding.firePresses(minecraft);
+        }
+    }
+
+    /**
+     * Removes all key bindings and ends the time of registration. Use only in tests.
+     */
+    @VisibleForTesting
+    public static synchronized void resetForTesting() {
+        BINDINGS.clear();
+        snapshot = List.of();
+        open = false;
+    }
+}

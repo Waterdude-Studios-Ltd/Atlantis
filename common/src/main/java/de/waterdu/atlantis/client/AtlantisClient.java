@@ -31,12 +31,13 @@ public final class AtlantisClient {
 
     /**
      * Installs the client delegate for {@link Mods#client()}, then calls the {@link Addon.Client} method of each loaded
-     * addon, in load order, as that addon for {@link AddonOwnership}. It skips an addon whose {@code client} value is
-     * {@code none}, and logs a warning if that addon has the method. After the method of an addon ran, also when it
-     * threw, the addon needs a restart to change ({@link AddonRegistries#CLIENT_PART}), because its client part cannot
-     * run again. An addon whose client class cannot load is logged as an error, and is not in the log of the started
-     * client parts. Each loader calls this last in its client entry point: Fabric in {@code onInitializeClient}, NeoForge
-     * in the constructor of its client mod class, during mod construction.
+     * addon, in load order, as that addon for {@link AddonOwnership}. Only while these methods run can addons register
+     * key bindings with {@link KeyBindings}. It skips an addon whose {@code client} value is {@code none}, and logs a
+     * warning if that addon has the method. After the method of an addon ran, also when it threw, the addon needs a
+     * restart to change ({@link AddonRegistries#CLIENT_PART}), because its client part cannot run again. An addon whose
+     * client class cannot load is logged as an error, and is not in the log of the started client parts. Each loader
+     * calls this last in its client entry point: Fabric in {@code onInitializeClient}, NeoForge in the constructor of
+     * its client mod class, during mod construction.
      *
      * @param delegate the client delegate of the loader
      * @throws IllegalStateException if the client already started
@@ -45,10 +46,15 @@ public final class AtlantisClient {
         Mods.installClient(delegate);
 
         var started = new ArrayList<String>();
-        for (var addon : Trident.addons()) {
-            if (AtlantisClient.runClientEntryPoint(addon)) {
-                started.add(addon.id());
+        KeyBindings.open();
+        try {
+            for (var addon : Trident.addons()) {
+                if (AtlantisClient.runClientEntryPoint(addon)) {
+                    started.add(addon.id());
+                }
             }
+        } finally {
+            KeyBindings.close();
         }
 
         if (!started.isEmpty()) {
@@ -121,11 +127,12 @@ public final class AtlantisClient {
     }
 
     /**
-     * Forgets the joined connection. Use only in tests.
+     * Forgets the joined connection and removes the key bindings. Use only in tests.
      */
     @VisibleForTesting
     public static synchronized void resetForTesting() {
         joined = null;
+        KeyBindings.resetForTesting();
     }
 
     /**
