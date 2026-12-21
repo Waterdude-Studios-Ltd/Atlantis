@@ -22,6 +22,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.level.dimension.DimensionType;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -109,11 +110,11 @@ public final class DimensionTypeDeclarations {
     /**
      * Gets the dimension types declared from code.
      *
-     * @return a copy of the declared dimension types, by key
+     * @return an unmodifiable copy of the declared dimension types, by key, in the order of their declaration
      */
     public static Map<ResourceLocation, DimensionType> declared() {
         synchronized (DECLARED) {
-            return Map.copyOf(DECLARED);
+            return Collections.unmodifiableMap(new LinkedHashMap<>(DECLARED));
         }
     }
 
@@ -133,7 +134,7 @@ public final class DimensionTypeDeclarations {
      * @param event the registry injection event
      * @return always {@link InteractionResult#PASS}
      */
-    private static InteractionResult onRegistryInject(RegistryInjectEventPayload event) {
+    static InteractionResult onRegistryInject(RegistryInjectEventPayload event) {
         if (!event.isForRegistry(Registries.DIMENSION_TYPE)) {
             return InteractionResult.PASS;
         }
@@ -152,7 +153,7 @@ public final class DimensionTypeDeclarations {
                 return;
             }
 
-            event.register(resourceKey, type);
+            event.register(resourceKey, DimensionTypeDeclarations.ownInstance(event, resourceKey, type));
         });
 
         if (!all.isEmpty()) {
@@ -281,6 +282,23 @@ public final class DimensionTypeDeclarations {
     public static DimensionType copyOf(DimensionType type) {
         var encoded = DimensionType.DIRECT_CODEC.encodeStart(JsonOps.INSTANCE, type).getOrThrow();
         return DimensionType.DIRECT_CODEC.parse(JsonOps.INSTANCE, encoded).getOrThrow();
+    }
+
+    /**
+     * Gets the instance of a dimension type to register under a key. A registry maps its values to keys and IDs by
+     * identity, so an instance that the registry already holds under another key is copied.
+     *
+     * @param event the registry injection event of the dimension type registry
+     * @param key the key to register
+     * @param type the dimension type, or {@code null}
+     * @return the dimension type, or a copy if the registry has no entry with the key but holds the instance
+     */
+    static @Nullable DimensionType ownInstance(RegistryInjectEventPayload event, ResourceKey<DimensionType> key, @Nullable DimensionType type) {
+        if (type == null || event.contains(key) || !event.containsValue(type)) {
+            return type;
+        }
+
+        return DimensionTypeDeclarations.copyOf(type);
     }
 
     /**

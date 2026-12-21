@@ -135,7 +135,7 @@ existed at startup:
 2. **Types declared at startup:**
    - From code, during mod initialization:
      `AtlantisLevelRegistry.declareDimensionType("mymod", "tall", new DimensionType(...))`. It throws while a server
-     runs.
+     runs. You can declare one instance under more than one key; Atlantis registers a copy for each later key.
    - From `config/atlantis/dimension_types.json`, a map from key to a dimension type in the format of data packs:
 
      ```json
