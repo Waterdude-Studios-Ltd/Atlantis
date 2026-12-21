@@ -52,7 +52,8 @@ public abstract class PlayerEventPayload implements EventPayload {
     }
 
     /**
-     * Holds the data of {@link UEvent#LOG_OUT}, which fires when a player logs out.
+     * Holds the data of {@link UEvent#LOG_OUT}, which fires when a player logs out. The player data of the player is in
+     * memory while the listeners run, after its logout callback, and is written after them.
      */
     public static class LogOut extends PlayerEventPayload {
 

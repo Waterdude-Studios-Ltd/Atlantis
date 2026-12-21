@@ -77,12 +77,15 @@ public class Config<T extends Configuration> {
     private final Set<UUID> filesToSave = Sets.newConcurrentHashSet();
     private final Map<UUID, Integer> savesInProgress = new ConcurrentHashMap<>();
     private final Set<CompletableFuture<Boolean>> writesInFlight = ConcurrentHashMap.newKeySet();
+    private final Set<Save> scheduledSaves = ConcurrentHashMap.newKeySet();
     private final Set<UUID> pendingEviction = ConcurrentHashMap.newKeySet();
+    private final Set<UUID> leaving = ConcurrentHashMap.newKeySet();
 
     private final List<Predicate<T>> putListeners = new ArrayList<>();
     private final List<Runnable> afterLoadTasks = new ArrayList<>();
 
     private final Map<String, String> readFailures = new ConcurrentHashMap<>();
+    private volatile boolean retired;
 
     /**
      * Creates a config and sets its configuration.
@@ -854,7 +857,8 @@ public class Config<T extends Configuration> {
      * and {@code Database} storages record failures.
      *
      * @return where each instance is stored, mapped to the error message: a file path relative to the config
-     *     directory of the owner, or {@code <table>/<uuid>} for a database row. The map is a copy, and it is empty if
+     *     directory of the owner, {@code <table>/<uuid>} for a database row, or {@code <table>} for a full read of a
+     *     table whose query failed. The map is a copy, and it is empty if
      *     every instance was read.
      */
     public Map<String, String> readFailures() {
@@ -966,7 +970,7 @@ public class Config<T extends Configuration> {
      */
     public CompletableFuture<Boolean> write(T specific, boolean immediate) {
         if (specific == null) {
-            return this.storage.write(this).whenComplete((b, err) -> Mods.modLoader().event(UEvent.WRITE_CONFIG).emit(new ConfigEventPayload.Write(this, this.cc.get())));
+            return this.track(this.storage.write(this)).whenComplete((b, err) -> Mods.modLoader().event(UEvent.WRITE_CONFIG).emit(new ConfigEventPayload.Write(this, this.cc.get())));
         } else if (specific.getClass().equals(this.classes.getConfigurationClass())) {
             if (this.isData()) {
                 this.updateIdentifier(specific);
@@ -978,13 +982,13 @@ public class Config<T extends Configuration> {
                     return CompletableFuture.completedFuture(true);
                 }
 
-                var write = this.beginSave(specific.uuid());
-                this.performSave(specific, write);
-                return write.whenComplete((b, err) -> Mods.modLoader().event(UEvent.WRITE_CONFIG).emit(new ConfigEventPayload.Write(this, specific)));
+                var save = this.beginSave(specific.uuid());
+                this.performSave(specific, save);
+                return save.done().whenComplete((b, err) -> Mods.modLoader().event(UEvent.WRITE_CONFIG).emit(new ConfigEventPayload.Write(this, specific)));
             }
 
             try {
-                return this.storage.writeSpecific(this, specific).whenComplete((b, err) -> Mods.modLoader().event(UEvent.WRITE_CONFIG).emit(new ConfigEventPayload.Write(this, specific)));
+                return this.track(this.storage.writeSpecific(this, specific)).whenComplete((b, err) -> Mods.modLoader().event(UEvent.WRITE_CONFIG).emit(new ConfigEventPayload.Write(this, specific)));
             } catch (InterruptedException ignored) {}
         }
         return CompletableFuture.completedFuture(false);
@@ -1012,28 +1016,95 @@ public class Config<T extends Configuration> {
     }
 
     /**
+     * Records a write until it ends, so that {@link #awaitWrites()} waits for it.
+     *
+     * @param write the write
+     * @return the same write
+     */
+    private CompletableFuture<Boolean> track(CompletableFuture<Boolean> write) {
+        if (write.isDone()) {
+            return write;
+        }
+
+        var done = new CompletableFuture<Boolean>();
+        this.writesInFlight.add(done);
+        write.whenComplete((success, err) -> {
+            this.writesInFlight.remove(done);
+            done.complete(Boolean.TRUE.equals(success) && err == null);
+        });
+
+        return write;
+    }
+
+    /**
      * Registers a save of player data before it runs, so that the data cannot be evicted while the save waits or
      * runs. When the save ends, a failed save is queued again, and the data is evicted if its eviction is pending and
      * nothing else waits to save it.
      *
      * @param uuid the UUID of the instance
-     * @return the future that the save completes with {@code true} on success
+     * @return the save
      */
-    private CompletableFuture<Boolean> beginSave(UUID uuid) {
-        var write = new CompletableFuture<Boolean>();
+    private Save beginSave(UUID uuid) {
+        var save = new Save(uuid, new CompletableFuture<>(), new CompletableFuture<>());
         this.savesInProgress.merge(uuid, 1, Integer::sum);
-        this.writesInFlight.add(write);
-        write.whenComplete((success, err) -> {
-            if (!Boolean.TRUE.equals(success) || err != null) {
+        this.writesInFlight.add(save.done());
+        save.write().whenComplete((success, err) -> {
+            var saved = Boolean.TRUE.equals(success) && err == null;
+            if (!saved) {
                 this.filesToSave.add(uuid);
             }
 
             this.savesInProgress.computeIfPresent(uuid, (key, count) -> count <= 1 ? null : count - 1);
-            this.writesInFlight.remove(write);
+            this.writesInFlight.remove(save.done());
             this.tryEvict(uuid);
+            save.done().complete(saved);
         });
 
-        return write;
+        return save;
+    }
+
+    /**
+     * Registers a save for each queued instance and takes the instances from the queue. Each save is registered before
+     * its instance leaves the queue, under the lock, so a login or an eviction never sees the unsaved data as saved.
+     *
+     * @param scheduled {@code true} if the saves run later, so that {@link #flushNow()} can run them earlier. After
+     *     {@link #retire()}, no save starts later, because the storage can be released.
+     * @return the saves
+     */
+    private List<Save> beginQueuedSaves(boolean scheduled) {
+        this.lock.lock();
+        try {
+            if (scheduled && this.retired) {
+                return List.of();
+            }
+
+            var saves = new ArrayList<Save>();
+            for (var uuid : Set.copyOf(this.filesToSave)) {
+                var save = this.beginSave(uuid);
+                saves.add(save);
+                if (scheduled) {
+                    this.scheduledSaves.add(save);
+                }
+
+                this.filesToSave.remove(uuid);
+            }
+
+            return saves;
+        } finally {
+            this.lock.unlock();
+        }
+    }
+
+    /**
+     * Runs a scheduled save, unless {@link #flushNow()} already ran it. The snapshot and its place in the write order
+     * are taken when the save runs, so a save that ran twice could write old data over newer data.
+     *
+     * @param save the save
+     */
+    private void performScheduled(Save save) {
+        if (this.scheduledSaves.remove(save)) {
+            this.performSave(this.uuidDataMap.get(save.uuid()), save);
+        }
     }
 
     /**
@@ -1041,9 +1112,10 @@ public class Config<T extends Configuration> {
      * with {@code false}.
      *
      * @param data the instance to write, or {@code null} if it is no longer in memory
-     * @param write the save from {@link #beginSave(UUID)}
+     * @param save the save from {@link #beginSave(UUID)}
      */
-    private void performSave(T data, CompletableFuture<Boolean> write) {
+    private void performSave(T data, Save save) {
+        var write = save.write();
         if (data == null) {
             write.complete(true);
             return;
@@ -1077,7 +1149,8 @@ public class Config<T extends Configuration> {
     /**
      * Prepares the player data of a player that joins. A pending eviction of the data is cancelled. If the eviction
      * setting applies, the data in memory is evicted so that it is read from storage again, but only if it is not
-     * queued for a save and no save of it waits or runs.
+     * queued for a save and no save of it waits or runs. Data that hides stored data and thus can never be saved is dropped
+     * (see {@link Storage#coversStoredData}).
      *
      * @param player the player that joins
      */
@@ -1086,6 +1159,13 @@ public class Config<T extends Configuration> {
         this.lock.lock();
         try {
             this.pendingEviction.remove(uuid);
+            this.leaving.remove(uuid);
+
+            if (this.uuidDataMap.containsKey(uuid) && this.storage.coversStoredData(uuid)) {
+                AtlantisLogger.warn("Dropped the data of {} that was made for the player {} while the stored data could not be read. The stored data is used again", this.name(), uuid);
+                this.filesToSave.remove(uuid);
+                this.evict(uuid);
+            }
 
             if (this.evicts() && !this.filesToSave.contains(uuid) && !this.savesInProgress.containsKey(uuid)) {
                 this.evict(uuid);
@@ -1096,34 +1176,55 @@ public class Config<T extends Configuration> {
     }
 
     /**
-     * Runs the logout callback for the player data in memory, then writes it. If the eviction setting applies, the
-     * data is evicted after the write, unless it is queued for a save again or the player joins first.
+     * Runs the logout callback for the player data in memory, before other code gets to know the logout. The next
+     * {@link #logout(ServerPlayer)} of the player does not run it again.
+     *
+     * @param player the player that leaves
+     */
+    void beginLogout(ServerPlayer player) {
+        var uuid = player.getUUID();
+        this.leaving.add(uuid);
+
+        var data = this.uuidDataMap.get(uuid);
+        if (data != null) {
+            this.classes().invokeLogoutCallback(this, (PlayerData) data, player);
+        }
+    }
+
+    /**
+     * Runs the logout callback for the player data in memory, unless {@link #beginLogout} ran it, then writes the data. If
+     * the eviction setting applies, the data is evicted after the write, unless it is queued for a save again or the
+     * player joins first.
      *
      * @param player the player that leaves
      * @return the future of the write, which completes with {@code true} if there was no data to write
      */
     public CompletableFuture<Boolean> logout(ServerPlayer player) {
         var uuid = player.getUUID();
+        var begun = this.leaving.remove(uuid);
         var data = this.uuidDataMap.get(uuid);
         if (data == null) {
             return CompletableFuture.completedFuture(true);
         }
 
-        this.classes().invokeLogoutCallback(this, (PlayerData) data, player);
-        var write = this.beginSave(uuid);
+        if (!begun) {
+            this.classes().invokeLogoutCallback(this, (PlayerData) data, player);
+        }
+
+        var save = this.beginSave(uuid);
         if (this.evicts()) {
             this.pendingEviction.add(uuid);
         }
 
         this.filesToSave.remove(uuid);
-        this.performSave(this.uuidDataMap.get(uuid), write);
-        write.thenAccept(success -> {
+        this.performSave(this.uuidDataMap.get(uuid), save);
+        save.done().thenAccept(success -> {
             if (!success) {
                 AtlantisLogger.error("Failed to save instance of {} with UUID {} at logout. It stays in memory and waits for the next save.", this.name(), uuid);
             }
         });
 
-        return write;
+        return save.done();
     }
 
     /**
@@ -1158,6 +1259,8 @@ public class Config<T extends Configuration> {
 
     /**
      * Writes the queued player data now, without a delay between writes and without a hand-off to the server thread.
+     * This includes the saves that {@link #asyncSave()} scheduled and that did not run yet: they run now, and not again
+     * at their time. It also starts the writes that the storage delayed, with {@link Storage#startDelayedWrites()}.
      * Each instance is serialized on the calling thread, and the storage writes it on its own threads. Use it when the
      * server thread waits for the result, for example while an addon is torn down. Data whose write fails is queued
      * again.
@@ -1165,26 +1268,81 @@ public class Config<T extends Configuration> {
      * @return a future that completes after every write ends, with {@code true} if every write was successful
      */
     public CompletableFuture<Boolean> flushNow() {
-        var uuids = new HashSet<>(this.filesToSave);
-        this.filesToSave.removeAll(uuids);
-
-        if (this.classes().playerDataClass() == null || uuids.isEmpty()) {
-            return CompletableFuture.completedFuture(true);
+        this.storage.startDelayedWrites();
+        var saves = this.beginQueuedSaves(false);
+        for (var save : this.scheduledSaves) {
+            if (this.scheduledSaves.remove(save)) {
+                saves.add(save);
+            }
         }
 
-        var writes = new ArrayList<CompletableFuture<Boolean>>();
-        for (var uuid : uuids) {
-            var write = this.beginSave(uuid);
-            writes.add(write);
-            this.performSave(this.uuidDataMap.get(uuid), write);
+        for (var save : saves) {
+            this.performSave(this.uuidDataMap.get(save.uuid()), save);
         }
 
-        return CompletableFuture.allOf(writes.toArray(CompletableFuture[]::new))
-                .thenApply(done -> writes.stream().allMatch(CompletableFuture::join));
+        return Config.allSaved(saves);
     }
 
     /**
-     * Gets a future of the writes of player data that wait or run now, for example the writes at logout.
+     * Gets a future of the results of the saves.
+     *
+     * @param saves the saves
+     * @return a future that completes after every save ends, with {@code true} if every save was successful
+     */
+    private static CompletableFuture<Boolean> allSaved(List<Save> saves) {
+        return CompletableFuture.allOf(saves.stream().map(Save::done).toArray(CompletableFuture[]::new))
+                .thenApply(done -> saves.stream().allMatch(save -> save.done().join()));
+    }
+
+    /**
+     * Queues the player data in memory of the UUIDs for a save, also when nothing changed it. A teardown calls it for
+     * the online players, because a logout also writes data that nothing saved.
+     *
+     * @param uuids the UUIDs of the players
+     */
+    void queueLoaded(Collection<UUID> uuids) {
+        this.lock.lock();
+        try {
+            for (var uuid : uuids) {
+                if (this.uuidDataMap.containsKey(uuid)) {
+                    this.filesToSave.add(uuid);
+                }
+            }
+        } finally {
+            this.lock.unlock();
+        }
+    }
+
+    /**
+     * Ends the use of this config, when its addon is torn down: writes the queued data with {@link #flushNow()}. From
+     * now on, no save waits for the server thread, which waits for the writes, and no login completes.
+     *
+     * @return a future that completes after every write of this config ends, with {@code true} if every queued save and
+     *     every write that still ran was successful
+     */
+    CompletableFuture<Boolean> retire() {
+        this.lock.lock();
+        try {
+            this.retired = true;
+        } finally {
+            this.lock.unlock();
+        }
+
+        var flushed = this.flushNow();
+        return flushed.thenCombine(this.awaitWrites(), (queued, running) -> queued && running);
+    }
+
+    /**
+     * @return {@code true} after the addon of this config was torn down. A new config can have its class then.
+     */
+    @ApiStatus.Internal
+    public boolean isRetired() {
+        return this.retired;
+    }
+
+    /**
+     * Gets a future of the writes of this config that wait or run now, for example the writes at logout and a write of
+     * the whole config.
      *
      * @return a future that completes after these writes end, with {@code true} if every write was successful
      */
@@ -1207,46 +1365,44 @@ public class Config<T extends Configuration> {
      * Writes the player data that {@link #write(Configuration, boolean)} queued.
      * Each write starts {@link Settings#getDataSaveDelay()} milliseconds after the previous one, except while the
      * server stops. While the server runs, each instance is serialized on the server thread, so that it cannot change
-     * during the serialization. Data whose write fails is queued again. While the server stops, the writes that are
-     * still in progress are written again.
+     * during the serialization. Data whose write fails is queued again. While the server stops, this is
+     * {@link #flushNow()}. After {@link #retire()}, it does nothing.
      *
      * @return a future that completes after every write ends, with {@code true} if every write was successful
      */
     public CompletableFuture<Boolean> asyncSave() {
-        var uuids = new HashSet<>(this.filesToSave);
-        this.filesToSave.removeAll(uuids);
-        var shuttingDown = Storage.SHUTTING_DOWN.get();
-        if (shuttingDown) {
-            uuids.addAll(this.savesInProgress.keySet());
+        if (Storage.SHUTTING_DOWN.get() && !this.retired) {
+            return this.flushNow();
         }
 
-        var pdc = this.classes().playerDataClass();
-        if (pdc == null || uuids.isEmpty()) {
-            return CompletableFuture.completedFuture(true);
-        }
-
-        var spacing = shuttingDown ? 0 : Settings.get().getDataSaveDelay();
+        var spacing = Settings.get().getDataSaveDelay();
         var delay = spacing * 2;
-        var writes = new ArrayList<CompletableFuture<Boolean>>();
-        for (var uuid : uuids) {
-            var write = this.beginSave(uuid);
-            writes.add(write);
-            Runnable save = () -> this.performSave(this.uuidDataMap.get(uuid), write);
+        var saves = this.beginQueuedSaves(true);
+        for (var save : saves) {
             Atlantis.THREAD_POOL.schedule(() -> {
                 var server = ServerUtils.server();
                 if (server != null && server.isRunning() && !Storage.SHUTTING_DOWN.get()) {
-                    server.execute(save);
+                    server.execute(() -> this.performScheduled(save));
                 } else {
-                    save.run();
+                    this.performScheduled(save);
                 }
             }, delay);
 
             delay += spacing;
         }
 
-        return CompletableFuture.allOf(writes.toArray(CompletableFuture[]::new))
-                .thenApply(done -> writes.stream().allMatch(write -> write.join()));
+        return Config.allSaved(saves);
     }
+
+    /**
+     * One save of player data.
+     *
+     * @param uuid the UUID of the instance
+     * @param write completes with the result of the storage write
+     * @param done completes with the same result after the config handled it: a failed save is queued again, and
+     *     evicted data is out of memory
+     */
+    private record Save(UUID uuid, CompletableFuture<Boolean> write, CompletableFuture<Boolean> done) {}
 
     /**
      * The file of an instance, as {@link #mapFile} recorded it.

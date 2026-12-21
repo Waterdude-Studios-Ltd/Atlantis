@@ -14,6 +14,7 @@ import de.waterdu.atlantis.file.auto.BasicData;
 import de.waterdu.atlantis.file.auto.FileBackedObject;
 import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.file.storage.Flatfile;
+import de.waterdu.atlantis.file.storage.Unavailable;
 import de.waterdu.atlantis.file.storage.Volatile;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
@@ -22,6 +23,8 @@ import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import de.waterdu.atlantis.test.TestModLoader;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.players.PlayerList;
 import net.minecraft.world.InteractionResult;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -31,6 +34,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static de.waterdu.atlantis.file.ConfigTestSupport.awaitContent;
@@ -38,6 +42,7 @@ import static de.waterdu.atlantis.file.ConfigTestSupport.awaitUntil;
 import static de.waterdu.atlantis.file.ConfigTestSupport.modDir;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -289,6 +294,165 @@ class AtlantisConfigFinderTest {
         assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(5));
         assertThat(writes).hasValue(1);
         verify(server, never()).execute(any());
+    }
+
+    /**
+     * Checks that the teardown of an addon writes player data whose autosave already started, at once and once: the
+     * tasks of the server thread that come after the teardown do not write it again.
+     *
+     * @param loader the test mod loader
+     */
+    @Test
+    void unregisteringAnAddonWritesSavesInProgress(TestModLoader loader) {
+        var tasks = new CopyOnWriteArrayList<Runnable>();
+        var server = mock(MinecraftServer.class);
+        when(server.isRunning()).thenReturn(true);
+        doAnswer(invocation -> tasks.add(invocation.getArgument(0))).when(server).execute(any());
+        loader.server(server);
+        var storage = new CountingStorage();
+        var config = StorageTestConfigs.registerFor("teardownaddon", SamplePlayerData.class, "players", storage);
+        var data = new SamplePlayerData(UUID.randomUUID());
+        config.put(data);
+        config.write(data);
+        config.asyncSave();
+        var start = System.nanoTime();
+
+        AtlantisConfigFinder.unregisterAddon("teardownaddon");
+
+        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(5));
+        assertThat(storage.writes).hasValue(1);
+        assertThat(config.queuedSaves()).isEmpty();
+
+        awaitUntil("the autosave handed its save to the server thread", () -> !tasks.isEmpty());
+        tasks.forEach(Runnable::run);
+        assertThat(storage.writes).hasValue(1);
+    }
+
+    /**
+     * Checks that an autosave that comes after the teardown of an addon starts no save, because the storage can be
+     * released: data whose last write failed stays queued, and nothing goes to the server thread.
+     *
+     * @param loader the test mod loader
+     */
+    @Test
+    void anAutosaveAfterTheTeardownStartsNoSave(TestModLoader loader) {
+        var server = mock(MinecraftServer.class);
+        when(server.isRunning()).thenReturn(true);
+        loader.server(server);
+        var writes = new AtomicInteger();
+        var config = StorageTestConfigs.registerFor("teardownaddon", SamplePlayerData.class, "players", new Volatile() {
+
+            /**
+             * Counts the write and fails it.
+             *
+             * @param config the config of the data
+             * @param data the data instance to write
+             * @param <T> the configuration type
+             * @return a future of {@code false}
+             */
+            @Override
+            public <T extends Configuration> CompletableFuture<Boolean> writeSpecific(Config<T> config, T data) {
+                writes.incrementAndGet();
+                return CompletableFuture.completedFuture(false);
+            }
+        });
+        var data = new SamplePlayerData(UUID.randomUUID());
+        config.write(data);
+        AtlantisConfigFinder.unregisterAddon("teardownaddon");
+
+        config.asyncSave();
+
+        assertThat(writes).hasValue(1);
+        assertThat(config.queuedSaves()).containsExactly(data.uuid());
+        verify(server, never()).execute(any());
+    }
+
+    /**
+     * Checks that the load of a mod counts as failed while one of its configs has no data, also if that config is player
+     * data that a load does not read, and that the failure is listed.
+     */
+    @Test
+    void aConfigWithoutItsDataFailsTheLoad() {
+        ConfigTestSupport.registerFor("no_data", SamplePlayerData.class, "players", new Unavailable("the test says so"));
+
+        AtlantisConfig.postRegistration("no_data");
+
+        assertThat(ConfigTestSupport.await(AtlantisConfig.loaded("no_data"))).isFalse();
+        assertThat(AtlantisConfig.readFailures("no_data")).containsOnlyKeys("players");
+        assertThat(ConfigTestSupport.await(AtlantisConfig.reload("no_data", List.of()))).isFalse();
+    }
+
+    /**
+     * Checks that the teardown of an addon writes the player data of the online players, also when nothing saved it,
+     * as a logout does.
+     *
+     * @param loader the test mod loader
+     */
+    @Test
+    void unregisteringAnAddonWritesTheDataOfOnlinePlayers(TestModLoader loader) {
+        var online = new SamplePlayerData(UUID.randomUUID());
+        var offline = new SamplePlayerData(UUID.randomUUID());
+        var player = mock(ServerPlayer.class);
+        when(player.getUUID()).thenReturn(online.uuid());
+        var players = mock(PlayerList.class);
+        when(players.getPlayers()).thenReturn(List.of(player));
+        var server = mock(MinecraftServer.class);
+        when(server.isRunning()).thenReturn(true);
+        when(server.getPlayerList()).thenReturn(players);
+        loader.server(server);
+        var storage = new CountingStorage();
+        var config = StorageTestConfigs.registerFor("teardownaddon", SamplePlayerData.class, "players", storage);
+        config.put(online);
+        config.put(offline);
+
+        AtlantisConfigFinder.unregisterAddon("teardownaddon");
+
+        assertThat(storage.written).containsExactly(online);
+    }
+
+    /**
+     * Checks that the teardown of an addon with much data does not space its writes, which would block the server
+     * thread and let the next generation read old files.
+     *
+     * @param loader the test mod loader
+     */
+    @Test
+    void unregisteringAnAddonDoesNotSpaceItsWrites(TestModLoader loader) {
+        var config = StorageTestConfigs.registerFor("teardownaddon", SampleData.class, "bulk", new Flatfile());
+        for (var i = 0; i < 400; i++) {
+            config.put(StorageTestConfigs.newData(i));
+        }
+
+        var start = System.nanoTime();
+
+        AtlantisConfigFinder.unregisterAddon("teardownaddon");
+
+        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(5));
+        assertThat(config.all()).hasSize(400).allSatisfy(data -> assertThat(loader.configDir().resolve("teardownaddon/bulk/" + data.uuid() + ".json")).exists());
+    }
+
+    /**
+     * Keeps data in memory, and records the instances that it writes.
+     */
+    private static final class CountingStorage extends Volatile {
+
+        private final AtomicInteger writes = new AtomicInteger();
+        private final List<Configuration> written = new CopyOnWriteArrayList<>();
+
+        /**
+         * Records the write and completes it at once.
+         *
+         * @param config the config of the data
+         * @param data the data instance to write
+         * @param <T> the configuration type
+         * @return a future of {@code true}
+         */
+        @Override
+        public <T extends Configuration> CompletableFuture<Boolean> writeSpecific(Config<T> config, T data) {
+            this.writes.incrementAndGet();
+            this.written.add(data);
+            return CompletableFuture.completedFuture(true);
+        }
     }
 
     /**

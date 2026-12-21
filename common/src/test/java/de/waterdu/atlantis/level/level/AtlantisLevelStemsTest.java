@@ -97,6 +97,30 @@ class AtlantisLevelStemsTest {
     }
 
     /**
+     * Checks that a file of saved level stems that cannot be read is kept under another name, and is not replaced by
+     * the level stems of now.
+     *
+     * @param world the world folder
+     * @throws IOException if the file cannot be written or read
+     */
+    @Test
+    void anUnreadableFileIsKept(@TempDir Path world) throws IOException {
+        writeSaved(world, "{\"level_stems\": [\"atlantis_test:lobby\"");
+        AtlantisLevelStems.openWorld(world);
+        load(Registries.LEVEL_STEM, ARENA);
+
+        AtlantisLevelStems.save(world, List.of(ARENA));
+
+        var file = AtlantisLevelStems.file(world);
+        assertThat(file).content().contains("arena");
+        try (var files = Files.list(file.getParent())) {
+            var broken = files.filter(path -> path.getFileName().toString().startsWith("level_stems.json.broken-")).toList();
+            assertThat(broken).hasSize(1);
+            assertThat(broken.getFirst()).content().contains("lobby");
+        }
+    }
+
+    /**
      * Checks that each load of the level stem registry replaces the keys of the load before it, as when a world with
      * Atlantis levels closes and a world without them opens.
      */

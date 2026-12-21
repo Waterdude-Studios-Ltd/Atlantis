@@ -612,12 +612,26 @@ Mark each config class with `@FileBackedObject(mod = ..., path = ...)`. Get conf
 - `PlayerData.onLogin(player)` runs on the server thread after the data of the player is in memory, for every
   storage. With database storage this is a later task than `LOG_IN`, so put work that needs the data of a joining
   player in `onLogin`, not in a `LOG_IN` listener.
+- A `LOG_OUT` listener can change the data of the player: the data is in memory, after `PlayerData.onLogout(player)`,
+  and the change is in the write of the logout.
+- A save in a `SERVER_STOPPING` or `SERVER_STOPPED` listener, also of a whole type (`CONFIG.save(Gym.class)`), is written
+  before the storages close, within the `shutdownSaveTimeout` setting. Prefer `SERVER_STOPPING`.
 - Data classes override `uuid()` and `identifier()`. Player data overrides `NamedData.name()`: the default returns the
   UUID.
 - With database storage, a data class can change after its table exists. When the table opens, Atlantis adds the
   columns of new fields, lets a column hold `NULL` when its field has `notNull = false`, lets a column that no field
   uses hold `NULL` (it keeps the column and its data), and drops a unique index whose field no longer has
-  `uniqueKey`. It logs each change. It does not change the type of a column or drop a column.
+  `uniqueKey`. It logs each change. It does not change the type of a column or drop a column. Rows that exist read a
+  new field as its default value. In a column with `notNull = false` and `uniqueKey`, they read `null`.
+- A save to a database never changes the row of another UUID. If another row already has the value of a `uniqueKey`
+  column, the save fails and is logged. Do not set `uniqueKey` on the name of player data: Atlantis ignores it, because
+  a player can take the old name of another player. `CONFIG.get(Player.class, name)` finds the player in the name cache
+  of the server. `CONFIG.config(Player.class).readNamedData(name)` does this too, and for a name that the cache does not
+  know it gives the stored data with the name and the lowest UUID, in files and in a database. The case of the name does
+  not matter, unless the database has a case-sensitive collation. The cache learns a name when a player joins the
+  server: if several servers share a database, a server that the new owner of a name never joined can still find the old
+  owner. Atlantis adds a plain index on the name to each player table, if the type of the column allows it (`VARCHAR`,
+  not the default `JSON`).
 - For the Atlantis record of a player, use `AtlantisData.get(uuid)`. For the head of a player, use
   `AtlantisData.headItem(uuid)`.
 - The economy is optional and asynchronous. `Mods.economy()` throws if there is no economy (for example, Cobblemon
@@ -635,7 +649,7 @@ start, and each reload.
 
 | Call | Gives |
 |---|---|
-| `CONFIG.loaded()` | a `CompletableFuture<Boolean>` of the newest load. It completes on the server thread when the reads are done, with `false` if a file failed to read. |
+| `CONFIG.loaded()` | a `CompletableFuture<Boolean>` of the newest load. It completes on the server thread when the reads are done, with `false` if a file failed to read or the data of a config is [not available](#a-storage-that-the-settings-choose). |
 | `CONFIG.isLoading()` | `true` before the first load starts, and while a load is in progress. Then data can be missing for a moment. |
 | `CONFIG.reload(Gym.class, EliteFour.class)` | reads the configs again as one load, and gives its future. With no classes, it reads all configs except player data, and first the lang file of the addon; if the lang file fails to read, the load fails. With classes, it does not read the lang file: also call `LangRegistry.reload(Strings.MOD)`, and if it gives `false`, report a failure. |
 | `CONFIG.config(Gym.class).readFailures()` | the files (and database rows, as `<table>/<uuid>`) that failed to read in the last full read and in later reads of one instance, such as the file of a player at login, with the error of each |
@@ -667,8 +681,13 @@ tidy of a torn-down addon does not change the files of the next setup.
     `null`. A failed database query completes with its `SQLException`. `CONFIG.now(...)` gives `null`.
   - At login, the player gets no data of that config until the next login, and Atlantis logs one line.
     `CONFIG.loadedData(Player.class, uuid)` gives `null`, as it can for any player whose data is not in memory yet,
-    so code that handles `null` there needs nothing new. Do not make new data for the player after a failed read:
-    the save of it is refused anyway, and the progress of that session is lost.
+    so code that handles `null` there needs nothing new. Do not make new data for the player after a failed read,
+    also not after a failed database query: if the player has stored data, the save of it is refused anyway, and the
+    progress of that session is lost. After a failed query, the next login of the player drops the new data and uses the
+    stored data again.
+  - After a reload whose database query failed, an object that your code still holds from before the reload cannot be saved
+    until a reload succeeds, because Atlantis cannot tell it from new data. Data that was read or saved since the start
+    of that reload saves as usual.
   - A stale copy of an instance, such as the old file after a rename, goes to `config/atlantis/bin/`.
 - **A start writes only what changed.** After the reads at server start, Atlantis writes each file whose bytes would
   change: a file that lacks a new field, or that is not in the form that Atlantis writes (other white space, key
@@ -698,7 +717,8 @@ to another storage without the admin, because the next start would read it from 
 |---|---|
 | No settings file yet, as on a new server | the choice of the defaults, such as files |
 | The settings file fails to read | none: the data is not available |
-| The method throws or gives `null`, for example because the database cannot be reached | none: the data is not available |
+| The method throws or gives `null` | none: the data is not available |
+| The storage does not open, for example because the database cannot be reached or its table cannot be made | none: the data is not available |
 | The method does not exist, or does not give a `Storage` | files, with an error (a fault of the code) |
 
 While the data is not available, Atlantis logs why, reads and writes nothing, and gives a joining player no data:

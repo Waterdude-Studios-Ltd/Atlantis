@@ -7,6 +7,7 @@ import com.google.gson.JsonParseException;
 import com.google.gson.JsonPrimitive;
 import com.google.gson.JsonSerializationContext;
 import com.google.gson.JsonSerializer;
+import de.waterdu.atlantis.AtlantisLogger;
 import net.minecraft.resources.ResourceLocation;
 
 import java.lang.reflect.Type;
@@ -18,7 +19,8 @@ import java.util.Locale;
 public class ResourceLocationTypeAdapter implements JsonSerializer<ResourceLocation>, JsonDeserializer<ResourceLocation> {
 
     /**
-     * Parses the string in lower case.
+     * Parses the string in lower case. A string that is not valid is logged, because the next save removes it from the
+     * file.
      *
      * @param json the JSON string
      * @param typeOfT the type to read
@@ -27,7 +29,12 @@ public class ResourceLocationTypeAdapter implements JsonSerializer<ResourceLocat
      */
     @Override
     public ResourceLocation deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context) throws JsonParseException {
-        return ResourceLocation.tryParse(json.getAsString().toLowerCase(Locale.ROOT));
+        var location = ResourceLocation.tryParse(json.getAsString().toLowerCase(Locale.ROOT));
+        if (location == null) {
+            AtlantisLogger.warn("\"{}\" is not a valid resource location. The next save removes it from the file.", json.getAsString());
+        }
+
+        return location;
     }
 
     /**

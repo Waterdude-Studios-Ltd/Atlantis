@@ -215,12 +215,14 @@ through `AddonContext`, open Atlantis UIs of the addon, and its lang texts. Tear
 2. Close the addon's UIs.
 3. `@Addon.Teardown`
 4. Undo the tracked registrations.
-5. Save and unregister the configs.
+5. Save and unregister the configs. The player data of the online players is written too, also without a `save()`.
+   `PlayerData.onLogout` does not run.
 6. Remove the bootstrap entries.
 
 Then init runs `@Addon.Setup`, the `@Entrypoint` methods and config registration. Trident replays the lifecycle events
 that the addon missed (`SERVER_STARTING`, `SERVER_STARTED`, `LOG_IN`) to the addon's listeners only, then calls
-`@Addon.Restore`.
+`@Addon.Restore`. Before the `LOG_IN` replay, and also when it is off, Atlantis reads the addon's player data of each
+online player. `PlayerData.onLogin` runs only when the replay is on.
 
 ### Rules
 

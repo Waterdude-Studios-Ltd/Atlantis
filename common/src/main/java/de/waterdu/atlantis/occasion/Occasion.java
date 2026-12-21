@@ -57,6 +57,7 @@ public class Occasion extends EventHandler<Occasion> {
 
     protected final Map<PlayerReference, LevelPosition> specificRecoveryPositions;
     protected final Map<PlayerReference, Long> logouts;
+    private final Set<PlayerReference> moved;
     protected final AtomicReference<LevelPosition> recoveryPosition;
 
     protected final AtomicReference<Consumer<Occasion>> onComplete;
@@ -89,7 +90,8 @@ public class Occasion extends EventHandler<Occasion> {
         this.currentMoment = new AtomicInteger(0);
         this.specificRecoveryPositions = new HashMap<>();
         this.logouts = new ConcurrentHashMap<>();
-        this.recoveryPosition = new AtomicReference<>(ServerUtils.spawnPoint());
+        this.moved = ConcurrentHashMap.newKeySet();
+        this.recoveryPosition = new AtomicReference<>();
         this.onComplete = new AtomicReference<>(occasion -> {});
         this.onTick = new AtomicReference<>((tick, occasion) -> {});
         this.onPlayerAdded = new AtomicReference<>((player, occasion) -> {});
@@ -451,6 +453,7 @@ public class Occasion extends EventHandler<Occasion> {
     private void removePlayer(@Nullable Moment moment, PlayerReference player) {
         this.memberSet.remove(player);
         this.logouts.remove(player);
+        this.moved.remove(player);
         OccasionManager.removePlayer(player, this);
         var recovery = this.recoveryPosition(player);
         if (player.entity() != null) {
@@ -492,7 +495,9 @@ public class Occasion extends EventHandler<Occasion> {
         if (moment != null) {
             var startPosition = moment.startPosition.get();
             if (startPosition != null) {
-                startPosition.teleport(PlayerReference.get(reference));
+                var player = PlayerReference.get(reference);
+                startPosition.teleport(player);
+                this.moved.add(player);
             }
         }
     }
@@ -508,6 +513,7 @@ public class Occasion extends EventHandler<Occasion> {
             if (startPosition != null) {
                 for (var reference : this.membersDirect()) {
                     startPosition.teleport(reference);
+                    this.moved.add(reference);
                 }
             }
         }
@@ -517,14 +523,33 @@ public class Occasion extends EventHandler<Occasion> {
      * Gets the position where the player goes when they are removed.
      *
      * @param reference any object that {@link PlayerReference#get(Object)} accepts
-     * @return the specific recovery position of the player, or the recovery position of the occasion when it has none
+     * @return the specific recovery position of the player, or the recovery position of the occasion when it has none.
+     *     If the occasion has none too, the spawn point of the overworld now.
      */
     public LevelPosition recoveryPosition(Object reference) {
         var recoveryPosition = this.specificRecoveryPositions.get(PlayerReference.get(reference));
-        if (recoveryPosition == null) {
-            return this.recoveryPosition.get();
+        if (recoveryPosition != null) {
+            return recoveryPosition;
         }
-        return recoveryPosition;
+
+        var shared = this.recoveryPosition.get();
+        return shared != null ? shared : ServerUtils.spawnPoint();
+    }
+
+    /**
+     * Checks if the occasion moves the member: it sent the member to the start of a moment, the current moment has a start
+     * position, or a recovery position was set for the member or the occasion. Another member, such as a player who waits
+     * in a queue, stays where they are.
+     *
+     * @param member the member
+     * @return {@code true} if the member must go to the recovery position when the occasion ends without them
+     */
+    boolean moves(PlayerReference member) {
+        var moment = this.currentMoment();
+        if (this.moved.contains(member) || moment != null && moment.startPosition.get() != null) {
+            return true;
+        }
+        return this.recoveryPosition.get() != null || this.specificRecoveryPositions.containsKey(member);
     }
 
     /**
@@ -709,7 +734,7 @@ public class Occasion extends EventHandler<Occasion> {
         }
 
         /**
-         * Sets where removed members go. The default is the overworld spawn point.
+         * Sets where removed members go. The default is the overworld spawn point at the time of the removal.
          */
         public Builder recoveryPosition(LevelPosition position) {
             this.occasion.recoveryPosition.set(position);

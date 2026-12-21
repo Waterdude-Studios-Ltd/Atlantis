@@ -13,10 +13,9 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Stores the recovery positions of players that were removed from an occasion while offline. The positions are
- * saved in {@code world/atlantis/occasions.json}, so that each world has its own, and the players are teleported when
- * they log in. An {@code occasions.json} of an older version in the config folder moves to the first world that
- * starts.
+ * Stores the recovery positions of players that were removed from an occasion while offline, or that an occasion had
+ * moved when the server stopped. The positions are saved in {@code world/atlantis/occasions.json}, so that each world has
+ * its own, and the players are teleported when they log in.
  */
 public class OccasionRecovery {
 
@@ -74,6 +73,20 @@ public class OccasionRecovery {
      */
     protected static void add(PlayerReference reference, int moment, LevelPosition recovery) {
         get().recovery.put(reference, Pair.of(moment, recovery));
+        write();
+    }
+
+    /**
+     * Stores the recovery positions of players and saves the file once. It replaces earlier entries of the players.
+     *
+     * @param recoveries the index of the moment and the position to teleport to, by player
+     */
+    protected static void addAll(Map<PlayerReference, Pair<Integer, LevelPosition>> recoveries) {
+        if (recoveries.isEmpty()) {
+            return;
+        }
+
+        get().recovery.putAll(recoveries);
         write();
     }
 

@@ -12,7 +12,9 @@ import de.waterdu.atlantis.file.datatypes.Configuration;
 import de.waterdu.atlantis.file.datatypes.Data;
 import de.waterdu.atlantis.file.datatypes.NamedData;
 import de.waterdu.atlantis.file.datatypes.PlayerData;
+import de.waterdu.atlantis.file.storage.Flatfile;
 import de.waterdu.atlantis.file.storage.Storage;
+import de.waterdu.atlantis.file.storage.Unavailable;
 import de.waterdu.atlantis.file.typeadapters.InterfaceTypeAdapter;
 import de.waterdu.atlantis.file.typeadapters.NumberListTypeAdapter;
 import de.waterdu.atlantis.file.typeadapters.ResourceLocationTypeAdapter;
@@ -489,7 +491,7 @@ public final class AtlantisConfig {
         }
 
         instance.reads = CompletableFuture.allOf(reads.toArray(CompletableFuture[]::new));
-        instance.loads.begin(reads, () -> read.stream().noneMatch(Config::hasReadFailures));
+        instance.loads.begin(reads, () -> instance.hasEveryStorage() && read.stream().noneMatch(Config::hasReadFailures));
 
         if (instance.readyLock.tryLock()) {
             instance.ready.set(true);
@@ -539,11 +541,20 @@ public final class AtlantisConfig {
      * configs.
      *
      * @param mod the mod ID
-     * @return a future of {@code true} if every read of the load was successful, or of {@code false} if a read threw
-     *     or a file failed to read (see {@link Config#readFailures()})
+     * @return a future of {@code true} if every read of the load was successful, or of {@code false} if a read threw,
+     *     a file failed to read (see {@link Config#readFailures()}), or the storage of a config, also of player data,
+     *     could not be opened
      */
     public static CompletableFuture<Boolean> loaded(String mod) {
         return AtlantisConfig.of(mod).loads.current();
+    }
+
+    /**
+     * @return {@code false} if the data of a config of this mod is not available, because its storage could not be
+     *     opened
+     */
+    private boolean hasEveryStorage() {
+        return this.configs.values().stream().noneMatch(config -> config.storage() instanceof Unavailable);
     }
 
     /**
@@ -595,7 +606,7 @@ public final class AtlantisConfig {
             reads.add(config.read(true));
         }
 
-        return instance.loads.begin(reads, () -> !langFailed && selected.stream().noneMatch(Config::hasReadFailures));
+        return instance.loads.begin(reads, () -> !langFailed && instance.hasEveryStorage() && selected.stream().noneMatch(Config::hasReadFailures));
     }
 
     /**
@@ -685,7 +696,11 @@ public final class AtlantisConfig {
      * Creates a {@link Config} for the configuration class and adds it to the mod. Fires
      * {@link UEvent#REGISTER_CONFIG}, whose listeners can change the path. If the class was registered before, for
      * example before a reload, the new config replaces the old one, and the old storage releases its resources
-     * unless the new config uses it too. Logs an error if the config fails to initialize.
+     * unless the new config uses it too.
+     * <p>
+     * If a storage other than {@link Flatfile} fails to open, for example because its database cannot be reached, the
+     * config registers with {@link Unavailable}, so that its data is not available and nothing replaces the stored
+     * data. A config that is already registered for the class stays then.
      *
      * @param mod the mod ID
      * @param path the path of the file or directory, relative to the config directory of the mod
@@ -713,7 +728,23 @@ public final class AtlantisConfig {
             var config = AtlantisConfig.of(mod);
             var specific = new Config<>(config, mod, clazz.getCanonicalName(), config.gson(), (T) instance, (Class<T>) clazz, storage, forceLoad, aon, order);
             var event = Mods.modLoader().event(UEvent.REGISTER_CONFIG).emit(new ConfigEventPayload.Register(specific, path));
-            specific.init(event.path());
+            try {
+                specific.init(event.path());
+            } catch (Exception e) {
+                if (storage instanceof Flatfile) {
+                    throw e;
+                }
+
+                AtlantisLogger.error("Failed to open the storage of " + specific.name(), e);
+                AtlantisConfig.releaseUnused(specific);
+                if (config.configs.containsKey(clazz.getCanonicalName())) {
+                    return;
+                }
+
+                specific = new Config<>(config, mod, clazz.getCanonicalName(), config.gson(), (T) instance, (Class<T>) clazz, new Unavailable("its storage could not be opened: " + e.getMessage()), forceLoad, aon, order);
+                specific.init(event.path());
+            }
+
             var previous = config.configs.put(clazz.getCanonicalName(), specific);
             AtlantisConfig.CLASS_TO_MOD.put(clazz, mod);
 
@@ -730,6 +761,28 @@ public final class AtlantisConfig {
             }
         } catch (Exception e) {
             AtlantisLogger.error("Failed to instantiate new {}:{} instance: {}", mod, clazz.getSimpleName(), e.getMessage());
+        }
+    }
+
+    /**
+     * Releases the resources of the storage of a config that failed to register, such as a connection pool, unless a
+     * registered config uses the storage.
+     *
+     * @param failed the config that failed to register
+     */
+    private static void releaseUnused(Config<? extends Configuration> failed) {
+        for (var instance : INSTANCES.values()) {
+            for (var config : instance.configs.values()) {
+                if (config.storage() == failed.storage()) {
+                    return;
+                }
+            }
+        }
+
+        try {
+            failed.destruct();
+        } catch (RuntimeException e) {
+            AtlantisLogger.error("Failed to release the storage of {}: {}", failed.name(), e.getMessage());
         }
     }
 
@@ -1080,6 +1133,19 @@ public final class AtlantisConfig {
     }
 
     /**
+     * Runs the logout callback of each player data config for the player, before the {@link UEvent#LOG_OUT} listeners.
+     * {@link #onPlayerLeave(ServerPlayer)} writes the data after them.
+     *
+     * @param player the player that leaves
+     */
+    @ApiStatus.Internal
+    public static void onPlayerLeaving(ServerPlayer player) {
+        for (var config : AtlantisConfig.PLAYER_CONFIGS) {
+            config.beginLogout(player);
+        }
+    }
+
+    /**
      * Tells the storage of each player data config that the player left.
      *
      * @param player the player that left
@@ -1092,7 +1158,8 @@ public final class AtlantisConfig {
 
     /**
      * Writes the queued player data of every config of every mod now with {@link Config#flushNow()}, then waits for
-     * the writes of player data that already run, such as the writes at logout.
+     * every write that already runs, such as the writes at logout and the writes of whole configs. A config that throws
+     * does not stop the others.
      *
      * @return a future that completes after every write ends, with {@code true} if every write was successful
      */
@@ -1104,7 +1171,12 @@ public final class AtlantisConfig {
 
         var saves = new ArrayList<CompletableFuture<Boolean>>();
         for (var config : configs) {
-            saves.add(config.flushNow());
+            try {
+                saves.add(config.flushNow());
+            } catch (RuntimeException e) {
+                AtlantisLogger.error("Failed to save " + config.name(), e);
+                saves.add(CompletableFuture.completedFuture(false));
+            }
         }
 
         for (var config : configs) {

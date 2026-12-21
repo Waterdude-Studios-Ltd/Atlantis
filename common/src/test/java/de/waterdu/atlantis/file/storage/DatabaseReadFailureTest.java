@@ -57,7 +57,7 @@ class DatabaseReadFailureTest {
         var created = new DatabaseFixtures.Record("steve");
         created.setUUID(uuid);
         assertThat(await(storage.writeSpecific(config, created))).isFalse();
-        verify(storage.statement, never()).execute();
+        verify(storage.statement, never()).executeUpdate();
     }
 
     /**
@@ -108,6 +108,62 @@ class DatabaseReadFailureTest {
         var read = storage.readFromUUID(config, UUID.randomUUID());
 
         assertThat(read).failsWithin(5, TimeUnit.SECONDS).withThrowableThat().havingCause().isInstanceOf(SQLException.class);
+    }
+
+    /**
+     * Checks that a column that fails to decode with an {@link Error}, such as a class of another mod that is gone,
+     * fails the read, records the row, and that no new data replaces it.
+     *
+     * @throws SQLException if a stub fails
+     */
+    @Test
+    void anErrorInADecoderIsNotAnEmptyResult() throws SQLException {
+        var uuid = UUID.randomUUID();
+        var row = StubDatabase.row(uuid, "[]");
+        when(row.getString("broken")).thenReturn("\"stored\"");
+        var storage = new StubDatabase(row);
+        var config = StorageTestConfigs.register(DatabaseFixtures.BrokenRecord.class, "records", storage);
+
+        var read = storage.readFromUUID(config, uuid);
+
+        assertThat(read).failsWithin(5, TimeUnit.SECONDS).withThrowableThat().havingCause().isInstanceOf(ReadFailureException.class);
+        assertThat(config.readFailures()).containsOnlyKeys(storage.table() + "/" + uuid);
+        var created = new DatabaseFixtures.BrokenRecord();
+        created.setUUID(uuid);
+        assertThat(await(storage.writeSpecific(config, created))).isFalse();
+    }
+
+    /**
+     * Checks that a delete of a row that failed to read ends its failure, so that new data for the UUID saves.
+     *
+     * @throws SQLException if a stub fails
+     */
+    @Test
+    void aDeletedRowIsNoLongerAFailure() throws SQLException {
+        var uuid = UUID.randomUUID();
+        var storage = new StubDatabase(StubDatabase.row(uuid, "[broken"));
+        var config = StorageTestConfigs.register(DatabaseFixtures.Record.class, "records", storage);
+        assertThat(storage.readFromUUID(config, uuid)).failsWithin(5, TimeUnit.SECONDS);
+
+        await(storage.deleteFromUUID(config, uuid));
+
+        assertThat(config.readFailures()).isEmpty();
+        var created = new DatabaseFixtures.Record("steve");
+        created.setUUID(uuid);
+        assertThat(await(storage.writeSpecific(config, created))).isTrue();
+    }
+
+    /**
+     * Checks that a full read whose query fails is recorded, so that the load of the mod counts as failed.
+     */
+    @Test
+    void aFailedFullReadIsRecorded() {
+        var storage = new StubDatabase(null);
+        var config = StorageTestConfigs.register(DatabaseFixtures.Record.class, "records", storage);
+
+        assertThat(await(config.read())).isFalse();
+
+        assertThat(config.readFailures()).containsOnlyKeys(storage.table());
     }
 
     /**
