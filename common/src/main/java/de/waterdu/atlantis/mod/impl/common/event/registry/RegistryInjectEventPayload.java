@@ -125,6 +125,21 @@ public class RegistryInjectEventPayload implements EventPayload {
     }
 
     /**
+     * Checks if the registry of this event holds an instance. A registry compares its values by identity, so an equal
+     * instance does not count. Do not register one instance under two keys: newer NeoForge versions refuse it (21.1.265
+     * throws, 21.1.100 does not), and otherwise the registry gives the last key and ID for both.
+     *
+     * @param value the instance
+     * @param <E> the type of the registry entries
+     * @return {@code true} if the instance is registered under any key
+     */
+    @SuppressWarnings("unchecked")
+    public <E> boolean containsValue(E value) {
+        var registry = (WritableRegistry<E>) this.registry;
+        return registry.getResourceKey(value).isPresent();
+    }
+
+    /**
      * Registers a value in the registry of this event with the registration info of Atlantis.
      *
      * @param key the resource location of the entry, parsed with {@link ResourceLocation#parse}
@@ -164,7 +179,8 @@ public class RegistryInjectEventPayload implements EventPayload {
 
     /**
      * Registers a value in the registry of this event. The type of the value is not checked against the registry. The
-     * key is added to {@link #registeredKeys()}.
+     * key is added to {@link #registeredKeys()}. Do not register one instance under two keys, see
+     * {@link #containsValue}.
      *
      * @param key the key of the entry
      * @param value the value to register

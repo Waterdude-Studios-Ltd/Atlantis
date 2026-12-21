@@ -88,7 +88,7 @@ public final class AtlantisLevel {
             if (event.isForRegistry(Registries.DIMENSION_TYPE)) {
                 var dimensionType = this.makeDimensionType();
                 if (dimensionType != null) {
-                    this.dimensionTypeHolder = event.registerIfAbsent(dimensionType.getA(), dimensionType.getB());
+                    this.dimensionTypeHolder = event.registerIfAbsent(dimensionType.getA(), DimensionTypeDeclarations.ownInstance(event, dimensionType.getA(), dimensionType.getB()));
                 }
             } else if (event.isForRegistry(Registries.LEVEL_STEM)) {
                 var location = this.level.key().location();

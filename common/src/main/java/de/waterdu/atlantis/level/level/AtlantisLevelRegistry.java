@@ -47,8 +47,6 @@ public final class AtlantisLevelRegistry {
     private static final ChunkGeneratorFunction NULL_CHUNK_GENERATOR_FUNCTION = (level, biomes, args) -> null;
     private static final LevelElementFunction<DimensionType> NULL_DIMENSION_TYPE_FUNCTION = (level, args) -> null;
 
-    private static final DimensionType DEFAULT_DIMENSION_TYPE_IMPL = new DimensionType(OptionalLong.empty(), true, false, false, true, 1.0, false, false, 0, 256, 256, BlockTags.INFINIBURN_OVERWORLD, BuiltinDimensionTypes.OVERWORLD_EFFECTS, 16, new DimensionType.MonsterSettings(false, false, ConstantInt.ZERO, 0));
-
     private static final Map<ResourceLocation, ChunkGeneratorFunction> CHUNK_GENERATORS = new HashMap<>();
     private static final Map<ResourceLocation, LevelElementFunction<DimensionType>> DIMENSION_TYPES = new HashMap<>();
 
@@ -88,11 +86,21 @@ public final class AtlantisLevelRegistry {
         VOID_STRUCTURE_GRID_CHUNK_GENERATOR = AtlantisLevelRegistry.putChunkGenerator(Atlantis.ID, "structure_grid", (level, biomes,args) -> new VoidStructureGridChunkGenerator(Integer.parseInt(args[0]), args[1], biomes));
         VOID_CHUNK_GENERATOR = AtlantisLevelRegistry.putChunkGenerator(Atlantis.ID, "void", (level, biomes, args) -> new AtlantisChunkGenerator(new FlatLevelGeneratorSettings(Optional.empty(), biomes.getter().getOrThrow(Biomes.THE_VOID), List.of())));
         OVERWORLD_DIMENSION_TYPE = AtlantisLevelRegistry.putDimensionType("minecraft", "overworld", (level, args) -> Pair.of(BuiltinDimensionTypes.OVERWORLD, null));
-        UNIQUE_OVERWORLD_DIMENSION_TYPE = AtlantisLevelRegistry.putDimensionType("atlantis", "unique", (level, args) -> Pair.of(ResourceKey.create(Registries.DIMENSION_TYPE, level.levelKey().location()), DEFAULT_DIMENSION_TYPE_IMPL));
+        UNIQUE_OVERWORLD_DIMENSION_TYPE = AtlantisLevelRegistry.putDimensionType("atlantis", "unique", (level, args) -> Pair.of(ResourceKey.create(Registries.DIMENSION_TYPE, level.levelKey().location()), AtlantisLevelRegistry.makeUniqueOverworld()));
     }
 
     private AtlantisLevelRegistry() {
         ExceptionUtils.throwCannotInstantiateClassException();
+    }
+
+    /**
+     * Creates the dimension type of a level with {@link #UNIQUE_OVERWORLD_DIMENSION_TYPE}. Each level needs an
+     * instance of its own, because a registry maps its values by identity.
+     *
+     * @return a new dimension type
+     */
+    private static DimensionType makeUniqueOverworld() {
+        return new DimensionType(OptionalLong.empty(), true, false, false, true, 1.0, false, false, 0, 256, 256, BlockTags.INFINIBURN_OVERWORLD, BuiltinDimensionTypes.OVERWORLD_EFFECTS, 16, new DimensionType.MonsterSettings(false, false, ConstantInt.ZERO, 0));
     }
 
     /**
@@ -216,7 +224,9 @@ public final class AtlantisLevelRegistry {
      *
      * @param namespace the namespace of the {@link ResourceLocation} key of this {@link DimensionType}
      * @param path the path of the {@link ResourceLocation} key of this {@link DimensionType}
-     * @param dimensionType function that converts {@link String} arguments to the {@link DimensionType}
+     * @param dimensionType function that converts {@link String} arguments to the {@link DimensionType}. If it gives
+     *     one instance for more than one key, the first level that registers uses the instance and the others use
+     *     copies.
      * @return the {@link ResourceLocation} key of this {@link DimensionType}
      */
     public static ResourceLocation registerDimensionType(String namespace, String path, LevelElementFunction<DimensionType> dimensionType) {
