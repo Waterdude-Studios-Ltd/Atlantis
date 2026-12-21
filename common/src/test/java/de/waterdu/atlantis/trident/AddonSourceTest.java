@@ -270,4 +270,31 @@ public class AddonSourceTest {
 
         assertThat(source.entriesUnder("data/a/")).containsOnlyKeys("data/a/one.json", "data/a/two.json");
     }
+
+    /**
+     * Checks that a class list that starts with a UTF-8 byte order mark gives the first name without it.
+     */
+    @Test
+    void aClassListLosesItsByteOrderMark() {
+        var bytes = "\uFEFFa.client.Screen\na.client.Screen$Part\n".getBytes(StandardCharsets.UTF_8);
+
+        assertThat(AddonSource.parseClassList(bytes)).containsExactly("a.client.Screen", "a.client.Screen$Part");
+    }
+
+    /**
+     * Checks that a class list refuses a line that is not a binary class name, such as a glob, a path or a name with
+     * an empty part, and names the line. The names of package infos and of Kotlin classes stay valid.
+     */
+    @Test
+    void aClassListRefusesALineThatIsNotABinaryClassName() {
+        for (var line : List.of("a.client.*", "a/client/Screen", "a..Screen", ".Screen", "a.Screen.", "a.client Screen", "a.Scr;een")) {
+            assertThatThrownBy(() -> AddonSource.parseClassList(("a.Main\n" + line + "\n").getBytes(StandardCharsets.UTF_8)))
+                    .as(line)
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("Line 2 is not a binary class name: \"" + line + "\"");
+        }
+
+        assertThat(AddonSource.parseClassList("a.package-info\na.HudKt$draw$1\n_a.$Hud\n".getBytes(StandardCharsets.UTF_8)))
+                .containsExactly("a.package-info", "a.HudKt$draw$1", "_a.$Hud");
+    }
 }

@@ -2,10 +2,12 @@ package de.waterdu.atlantis.trident;
 
 import com.google.testing.compile.JavaFileObjects;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
+import de.waterdu.atlantis.test.LogCapture;
 import de.waterdu.atlantis.test.TestModLoader;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapped;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
 import io.github.classgraph.ClassGraph;
+import org.apache.logging.log4j.Level;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -977,6 +979,75 @@ public class TridentTest {
     }
 
     /**
+     * Checks that Trident gives the host only the shadow jars of the addons to add to the class path, never the paths
+     * of a dev addon, also when one of them is a jar: the dev addon reaches the host only through
+     * {@link TridentHost#updateClassSource}, whose source leaves out the client classes on a dedicated server.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void aDevAddonReachesTheHostOnlyThroughItsClassSource(TestModLoader loader) throws IOException {
+        var entries = clientAddon(true);
+        var classes = new HashMap<String, byte[]>();
+        entries.forEach((name, bytes) -> {
+            if (name.endsWith(".class")) {
+                classes.put(name, bytes);
+            }
+        });
+
+        var root = loader.configDir().resolve("dev-jar");
+        var devJar = jar(root, "classes.jar", null, classes);
+        var resources = Files.createDirectories(root.resolve("resources"));
+        var list = resources.resolve(AddonSource.CLIENT_CLASSES);
+        Files.createDirectories(list.getParent());
+        Files.write(list, entries.get(AddonSource.CLIENT_CLASSES));
+        Files.writeString(resources.resolve(AddonMetadata.FILE_NAME), """
+                {"id": "a", "version": "1.0.0", "client": "optional"}
+                """);
+        jar(loader, "b.jar", """
+                {"id": "b", "version": "1.0.0"}
+                """, compile(Map.of("b.Main", MAIN.formatted("b"))));
+
+        System.setProperty(Trident.DEV_PROPERTY, devJar + File.pathSeparator + resources);
+        try {
+            bootstrap(loader);
+        } finally {
+            System.clearProperty(Trident.DEV_PROPERTY);
+        }
+
+        var dev = Objects.requireNonNull(Trident.container("a"));
+        var other = Objects.requireNonNull(Trident.container("b"));
+        assertThat(dev.source().paths()).containsExactly(devJar, resources);
+        assertThat(dev.source().classNames()).containsExactly("a.Main");
+        assertThat(loader.classPath()).containsExactlyElementsOf(other.source().paths()).doesNotContain(devJar, resources);
+        assertThat(CALLS).containsExactlyInAnyOrder("a", "b");
+    }
+
+    /**
+     * Checks that Trident skips an addon whose {@value AddonSource#CLIENT_CLASSES} has a line that is not a binary
+     * class name, such as a glob, with an error that names the list and the line.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void aClientClassListWithAGlobSkipsTheAddon(TestModLoader loader) throws IOException {
+        var entries = clientAddon(false);
+        entries.put(AddonSource.CLIENT_CLASSES, "a.client.*\n".getBytes(StandardCharsets.UTF_8));
+        jar(loader, "a.jar", """
+                {"id": "a", "version": "1.0.0", "client": "optional"}
+                """, entries);
+
+        try (var log = LogCapture.atlantis()) {
+            bootstrap(loader);
+
+            var errors = log.events(Level.ERROR).stream().map(event -> event.getMessage().getFormattedMessage()).toList();
+            assertThat(errors).contains("♆ Skipping a.jar, its " + AddonSource.CLIENT_CLASSES + " is not valid: Line 1 is not a binary class name: \"a.client.*\"");
+        }
+
+        assertThat(Trident.isLoaded("a")).isFalse();
+    }
+
+    /**
      * Compiles the classes of addon {@code a}: its main class, and a client class with a nested class and a nested
      * message record.
      *
@@ -1049,7 +1120,7 @@ public class TridentTest {
      *
      * @param loader the test loader
      */
-    static void bootstrap(TestModLoader loader) {
+    public static void bootstrap(TestModLoader loader) {
         loader.annotated(Bootstrapped.class, Trident.class);
         Bootstrapper.bootstrap(loader);
     }
@@ -1060,7 +1131,7 @@ public class TridentTest {
      * @param sources a map from each class name to its source
      * @return a map from each class file path, such as {@code a/Main.class}, to its bytes
      */
-    static Map<String, byte[]> compile(Map<String, String> sources) throws IOException {
+    public static Map<String, byte[]> compile(Map<String, String> sources) throws IOException {
         var compilation = javac().compile(sources.entrySet().stream()
                 .map(source -> JavaFileObjects.forSourceString(source.getKey(), source.getValue()))
                 .toList());
@@ -1104,7 +1175,7 @@ public class TridentTest {
      * @param classes a map from each class file path to its bytes
      * @return the path of the jar
      */
-    static Path jar(TestModLoader loader, String name, @Nullable String metadata, Map<String, byte[]> classes) throws IOException {
+    public static Path jar(TestModLoader loader, String name, @Nullable String metadata, Map<String, byte[]> classes) throws IOException {
         return jar(loader.configDir().resolve(Trident.DIRECTORY), name, metadata, classes);
     }
 

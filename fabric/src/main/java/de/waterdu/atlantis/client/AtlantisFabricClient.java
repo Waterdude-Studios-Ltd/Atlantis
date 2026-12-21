@@ -24,7 +24,10 @@ public final class AtlantisFabricClient implements ClientModInitializer {
      * Installs the Fabric {@link ClientChannel}, registers the client receivers of the channel for the configuration
      * phase and the game, and runs {@link ClientNetwork#tick()} at the end of each client tick. The receivers are also
      * what tells the server that this client can get the channel. Fabric runs the game receiver on the client main
-     * thread, maybe after the client dropped its player: then the frame is dropped.
+     * thread, maybe after the client dropped its player: then the frame is dropped. Last, it starts the client with
+     * {@link AtlantisClient#start(ClientDelegate)}, which runs the {@code @Addon.Client} method of each addon. Fabric
+     * runs every {@code client} entry point after every {@code main} entry point, so the addons are set up already,
+     * and before the options of the game exist, so the addons can still register key bindings.
      */
     @Override
     public void onInitializeClient() {
@@ -37,6 +40,7 @@ public final class AtlantisFabricClient implements ClientModInitializer {
             }
         });
         ClientTickEvents.END_CLIENT_TICK.register(__ -> ClientNetwork.tick());
+        AtlantisClient.start(new FabricClientDelegate());
     }
 
     /**

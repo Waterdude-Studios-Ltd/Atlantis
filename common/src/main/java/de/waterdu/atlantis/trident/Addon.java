@@ -54,4 +54,22 @@ public @interface Addon {
     @Target(ElementType.METHOD)
     @Documented
     @interface Restore {}
+
+    /**
+     * Marks the static, parameterless client entry point of an addon. It must be in a class of the {@code client}
+     * source set, and an addon has at most one. On a client, Atlantis calls it at the end of its own client setup, as
+     * the addon, in addon load order: on Fabric in {@code onInitializeClient}, on NeoForge during mod construction.
+     * Thus it runs before the client registrations of the loaders, such as key mappings. It runs only if the
+     * {@code client} value of the {@code addon.json} is {@code optional} or {@code required}. A dedicated server never
+     * calls it. After it ran, the addon needs a restart of the game to reinitialize, reload, hotswap or unload.
+     * <p>
+     * On NeoForge it runs on a mod loading worker thread during mod construction, at the same time as the construction
+     * of other mods. On Fabric it runs on the main thread, in the constructor of {@code Minecraft}. Thus do not change
+     * game state that is not thread-safe there. Register key bindings only through the API of Atlantis, which is
+     * thread-safe.
+     */
+    @Retention(RetentionPolicy.RUNTIME)
+    @Target(ElementType.METHOD)
+    @Documented
+    @interface Client {}
 }

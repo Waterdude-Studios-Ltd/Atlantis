@@ -18,6 +18,10 @@ import de.waterdu.atlantis.util.java.version.VersionRange;
 import io.github.classgraph.ClassGraph;
 import io.github.classgraph.ClassInfo;
 import org.jspecify.annotations.Nullable;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
+import org.objectweb.asm.tree.ClassNode;
 
 import java.io.File;
 import java.io.IOException;
@@ -47,6 +51,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.PriorityQueue;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.jar.JarFile;
 import java.util.regex.Pattern;
@@ -97,6 +102,7 @@ public final class Trident {
     private static final List<String> MOD_METADATA = List.of("META-INF/neoforge.mods.toml", "META-INF/mods.toml", "fabric.mod.json");
     private static final String MOD_TYPE = "FMLModType";
     private static final int SHADOW_HASH_LENGTH = 16;
+    private static final String CLIENT_DESCRIPTOR = Type.getDescriptor(Addon.Client.class);
     private static final Object LOCK = new Object();
 
     private static volatile Map<String, AddonContainer> addons = Map.of();
@@ -331,8 +337,9 @@ public final class Trident {
 
     /**
      * Checks that a new generation of a loaded addon can replace the current one: its ID is loaded, it supports this
-     * Atlantis version, its dependencies are met by the other loaded addons and mods, it does not depend on its own
-     * dependents, and the loaded addons that depend on it accept its new version.
+     * Atlantis version, its {@code client} value is the running one, its dependencies are met by the other loaded
+     * addons and mods, it does not depend on its own dependents, and the loaded addons that depend on it accept its new
+     * version.
      *
      * @param metadata the metadata of the new generation
      * @return the problems, or an empty list if the replacement is valid
@@ -350,6 +357,11 @@ public final class Trident {
 
         if (!metadata.atlantisRange().test(Atlantis.VERSION)) {
             problems.add("it requires Atlantis " + metadata.atlantis() + " but " + Atlantis.VERSION + " is installed");
+        }
+
+        var running = current.get(id).metadata().client();
+        if (metadata.client() != running) {
+            problems.add("its client value changes from " + running.value() + " to " + metadata.client().value() + ", which needs a restart");
         }
 
         var others = new LinkedHashMap<String, AddonMetadata>();
@@ -448,7 +460,8 @@ public final class Trident {
 
     /**
      * Adds an addon to the loaded addons and registers its classes with {@link AddonOwnership}. Its dependencies are
-     * loaded already, so it comes after them in load order. This does not change the class path or run the addon.
+     * loaded already, so it comes after them in load order. This does not change the class path or run the addon. An
+     * addon whose {@code client} value is {@code required} needs a restart to change from now on.
      *
      * @param container the addon to add
      * @throws IllegalStateException if an addon with the same ID is loaded
@@ -463,6 +476,7 @@ public final class Trident {
             updated.add(container);
             addons = Trident.order(updated);
             AddonOwnership.register(container.id(), container.classNames());
+            Trident.markRequiredOnClients(container);
         }
     }
 
@@ -513,8 +527,10 @@ public final class Trident {
     }
 
     /**
-     * Makes the classes of an addon that was not loaded at discovery loadable. It adds the paths of its source to the
-     * class path with {@link TridentHost#addToClassPath}, then calls {@link TridentHost#updateClassSource}.
+     * Makes the classes of an addon that was not loaded at discovery loadable. It adds the shadow jar of an addon jar
+     * to the class path with {@link TridentHost#addToClassPath}, then calls {@link TridentHost#updateClassSource}. The
+     * paths of a dev addon reach the host only through {@link TridentHost#updateClassSource} (see
+     * {@link #classPathJars(Collection)}).
      *
      * @param container the addon
      * @return the class loader that loads the addon classes
@@ -523,9 +539,41 @@ public final class Trident {
     public static ClassLoader addToClassPath(AddonContainer container) {
         var host = Trident.requireHost();
         synchronized (LOCK) {
-            classLoader = host.addToClassPath(container.source().paths());
+            classLoader = host.addToClassPath(Trident.classPathJars(List.of(container)));
             host.updateClassSource(container);
             return classLoader;
+        }
+    }
+
+    /**
+     * Gives the paths that Trident adds to the class path of the host: the shadow jar of each addon jar. The paths of
+     * a dev addon, directories or jars, are left out. They reach the host only through
+     * {@link TridentHost#updateClassSource}, whose source leaves out the client classes on a dedicated server, also
+     * those in a jar among the paths.
+     *
+     * @param containers the addons
+     * @return the shadow jars, in the order of the addons
+     */
+    private static List<Path> classPathJars(Collection<AddonContainer> containers) {
+        var jars = new ArrayList<Path>();
+        for (var container : containers) {
+            var paths = container.source().paths();
+            if (paths.size() == 1 && Files.isRegularFile(paths.getFirst())) {
+                jars.add(paths.getFirst());
+            }
+        }
+        return jars;
+    }
+
+    /**
+     * Marks an addon whose {@code client} value is {@code required} with
+     * {@link AddonRegistries#REQUIRED_ON_CLIENTS}, so that it needs a restart to change.
+     *
+     * @param container the addon
+     */
+    private static void markRequiredOnClients(AddonContainer container) {
+        if (container.metadata().client() == ClientPart.REQUIRED) {
+            AddonRegistries.markRestartRequired(container.id(), AddonRegistries.REQUIRED_ON_CLIENTS);
         }
     }
 
@@ -557,7 +605,7 @@ public final class Trident {
         }
 
         try {
-            classLoader = loader.addToClassPath(ordered.stream().flatMap(container -> container.source().paths().stream()).toList());
+            classLoader = loader.addToClassPath(Trident.classPathJars(ordered));
             ordered.forEach(loader::updateClassSource);
         } catch (RuntimeException e) {
             TridentLogger.error("Failed to add addons to the classpath", e);
@@ -573,7 +621,10 @@ public final class Trident {
 
         synchronized (LOCK) {
             addons = Collections.unmodifiableMap(containers);
-            containers.values().forEach(container -> AddonOwnership.register(container.id(), container.classNames()));
+            for (var container : containers.values()) {
+                AddonOwnership.register(container.id(), container.classNames());
+                Trident.markRequiredOnClients(container);
+            }
         }
 
         AddonMixins.register(containers.values());
@@ -1028,7 +1079,7 @@ public final class Trident {
      * dedicated server ({@link TridentHost#isDedicatedServer()}), a jar is written again without them before
      * {@link TridentHost#prepare} sees it, so the shadow copy never has them; for directories, the scan and the source
      * exclude them. This applies whatever the {@code client} value of the addon is. On each side the container records
-     * their names.
+     * their names. A client also finds the {@link Addon.Client} method in them.
      *
      * @param host the host that gives the config directory and the side, and prepares jars
      * @param paths the jar, or the directories of a dev addon
@@ -1039,10 +1090,14 @@ public final class Trident {
         var first = paths.getFirst();
         if (paths.size() != 1 || !Files.isRegularFile(first)) {
             try {
-                var clientClasses = Trident.readClientClasses(paths);
+                var clientClasses = Trident.readClientClasses(paths, first);
+                if (clientClasses == null) {
+                    return null;
+                }
+
                 var excluded = host.isDedicatedServer() ? clientClasses : Set.<String>of();
                 var scan = Trident.scanPaths(paths, first, annotations, excluded);
-                return scan == null ? null : scan.toContainer(paths, AddonSource.of(paths, 1, excluded), clientClasses);
+                return scan == null ? null : Trident.toContainer(host, scan, paths, AddonSource.of(paths, 1, excluded), clientClasses, first);
             } catch (IOException | RuntimeException e) {
                 TridentLogger.error("Skipping " + first.getFileName() + ", it could not be read", e);
                 return null;
@@ -1054,7 +1109,11 @@ public final class Trident {
             var staging = Files.createDirectories(host.configDir().resolve(STAGING));
             staged = Files.createTempFile(staging, "addon", ".jar");
             Files.copy(first, staged, StandardCopyOption.REPLACE_EXISTING);
-            var clientClasses = Trident.readClientClasses(List.of(staged));
+            var clientClasses = Trident.readClientClasses(List.of(staged), first);
+            if (clientClasses == null) {
+                return null;
+            }
+
             if (host.isDedicatedServer() && !clientClasses.isEmpty()) {
                 AddonSource.removeClasses(staged, clientClasses);
             }
@@ -1075,7 +1134,7 @@ public final class Trident {
                 Files.move(staged, shadow, StandardCopyOption.REPLACE_EXISTING);
             }
 
-            return scan.toContainer(paths, AddonSource.of(List.of(shadow), 1), clientClasses);
+            return Trident.toContainer(host, scan, paths, AddonSource.of(List.of(shadow), 1), clientClasses, first);
         } catch (IOException | RuntimeException e) {
             TridentLogger.error("Skipping " + first.getFileName() + ", it could not be read", e);
             return null;
@@ -1092,18 +1151,43 @@ public final class Trident {
 
     /**
      * Reads the {@value AddonSource#CLIENT_CLASSES} of an addon. The first jar or directory that has it wins, as in
-     * {@link AddonSource}.
+     * {@link AddonSource}. A list with a line that is not a binary class name is logged as an error, and the addon is
+     * skipped.
      *
      * @param paths the jars and directories of the addon
-     * @return the binary names of the client classes, or none if the addon has no list
+     * @param origin the path that names the addon in the log
+     * @return the binary names of the client classes, none if the addon has no list, or {@code null} if the list is
+     *     not valid
      * @throws IOException if a list or a jar cannot be read
      */
-    private static Set<String> readClientClasses(List<Path> paths) throws IOException {
+    private static @Nullable Set<String> readClientClasses(List<Path> paths, Path origin) throws IOException {
+        var list = Trident.readClientClassList(paths);
+        if (list == null) {
+            return Set.of();
+        }
+
+        try {
+            return AddonSource.parseClassList(list);
+        } catch (IllegalArgumentException e) {
+            TridentLogger.error("Skipping {}, its {} is not valid: {}", origin.getFileName(), AddonSource.CLIENT_CLASSES, e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Reads the bytes of the {@value AddonSource#CLIENT_CLASSES} of an addon. The first jar or directory that has it
+     * wins.
+     *
+     * @param paths the jars and directories of the addon
+     * @return the bytes of the list, or {@code null} if the addon has no list
+     * @throws IOException if a list or a jar cannot be read
+     */
+    private static byte @Nullable [] readClientClassList(List<Path> paths) throws IOException {
         for (var path : paths) {
             if (Files.isDirectory(path)) {
                 var list = path.resolve(AddonSource.CLIENT_CLASSES);
                 if (Files.isRegularFile(list)) {
-                    return AddonSource.parseClassList(Files.readAllBytes(list));
+                    return Files.readAllBytes(list);
                 }
 
                 continue;
@@ -1113,13 +1197,85 @@ public final class Trident {
                 var entry = zip.getEntry(AddonSource.CLIENT_CLASSES);
                 if (entry != null) {
                     try (var input = zip.getInputStream(entry)) {
-                        return AddonSource.parseClassList(input.readAllBytes());
+                        return input.readAllBytes();
                     }
                 }
             }
         }
 
-        return Set.of();
+        return null;
+    }
+
+    /**
+     * Creates the container of the first generation of an addon from its scan. On a client, it also finds the
+     * {@link Addon.Client} method of the addon, and reads only the client classes for it. An addon with more than one
+     * such method is logged as an error and skipped.
+     *
+     * @param host the host that gives the side
+     * @param scan the scan of the addon
+     * @param paths the jar or directories where Trident found the addon
+     * @param source the bytes of the addon
+     * @param clientClasses the binary names of the client classes of the addon
+     * @param origin the path that names the addon in the log
+     * @return the container, or {@code null} if the addon has more than one {@link Addon.Client} method
+     */
+    private static @Nullable AddonContainer toContainer(TridentHost host, Scan scan, List<Path> paths, AddonSource source, Set<String> clientClasses, Path origin) {
+        if (host.isDedicatedServer() || clientClasses.isEmpty()) {
+            return scan.toContainer(paths, source, clientClasses, null);
+        }
+
+        var methods = Trident.clientMethods(scan.metadata().id(), source, clientClasses);
+        if (methods.size() > 1) {
+            TridentLogger.error("Skipping addon {} ({}), it has more than one @Addon.Client method: {}", scan.metadata().id(), origin.getFileName(),
+                    methods.stream().map(ClientMethod::toString).collect(Collectors.joining(", ")));
+            return null;
+        }
+
+        return scan.toContainer(paths, source, clientClasses, methods.isEmpty() ? null : methods.getFirst().className());
+    }
+
+    /**
+     * Finds the static {@link Addon.Client} methods in the client classes of an addon with ASM. It reads no other
+     * class. A method that is not static does not count. Kotlin also puts the annotation on the instance method of a
+     * companion object, next to the static method that {@code @JvmStatic} adds; for any other method that is not
+     * static, such as one of a jar that was built without Atlantis' checks, it logs a warning.
+     *
+     * @param addonId the ID of the addon, for the log
+     * @param source the bytes of the addon
+     * @param clientClasses the binary names of the client classes
+     * @return the static methods, sorted by class name
+     */
+    private static List<ClientMethod> clientMethods(String addonId, AddonSource source, Set<String> clientClasses) {
+        var staticMethods = new ArrayList<ClientMethod>();
+        var instanceMethods = new ArrayList<ClientMethod>();
+        for (var className : new TreeSet<>(clientClasses)) {
+            var bytes = source.classBytes(className);
+            if (bytes == null) {
+                continue;
+            }
+
+            var node = new ClassNode();
+            new ClassReader(bytes).accept(node, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+            for (var method : node.methods) {
+                if (method.visibleAnnotations == null || method.visibleAnnotations.stream().noneMatch(annotation -> annotation.desc.equals(CLIENT_DESCRIPTOR))) {
+                    continue;
+                }
+
+                var found = new ClientMethod(className, method.name, method.desc);
+                if ((method.access & Opcodes.ACC_STATIC) != 0) {
+                    staticMethods.add(found);
+                } else {
+                    instanceMethods.add(found);
+                }
+            }
+        }
+
+        for (var method : instanceMethods) {
+            if (!staticMethods.contains(method.staticTwin())) {
+                TridentLogger.warn("Addon {} has the @Addon.Client method {}, which is not static, so it does not run. In Kotlin, add @JvmStatic to it.", addonId, method);
+            }
+        }
+        return staticMethods;
     }
 
     /**
@@ -1417,10 +1573,45 @@ public final class Trident {
          * @param paths the jar or directories where Trident found the addon
          * @param source the bytes of the addon
          * @param clientClassNames the binary names of the client classes of the addon
+         * @param clientEntryClass the name of the client class with the {@link Addon.Client} method, or {@code null}
          * @return the container
          */
-        AddonContainer toContainer(List<Path> paths, AddonSource source, Set<String> clientClassNames) {
-            return new AddonContainer(this.metadata, paths, this.mainClass, source, this.classNames, this.classes, this.messageTypes, clientClassNames);
+        AddonContainer toContainer(List<Path> paths, AddonSource source, Set<String> clientClassNames, @Nullable String clientEntryClass) {
+            return new AddonContainer(this.metadata, paths, this.mainClass, source, this.classNames, this.classes, this.messageTypes, clientClassNames, clientEntryClass);
+        }
+    }
+
+    /**
+     * Names an {@link Addon.Client} method that the scan of the client classes found.
+     *
+     * @param className the binary name of the class of the method
+     * @param name the name of the method
+     * @param descriptor the descriptor of the method, such as {@code ()V}
+     */
+    private record ClientMethod(String className, String name, String descriptor) {
+
+        private static final String COMPANION = "$Companion";
+
+        /**
+         * Gives the static method that Kotlin's {@code @JvmStatic} adds to the outer class for a method of a companion
+         * object.
+         *
+         * @return the static method with the same name and descriptor in the outer class, or {@code null} if this
+         *     method is not in a companion object
+         */
+        @Nullable ClientMethod staticTwin() {
+            if (!this.className.endsWith(COMPANION)) {
+                return null;
+            }
+            return new ClientMethod(this.className.substring(0, this.className.length() - COMPANION.length()), this.name, this.descriptor);
+        }
+
+        /**
+         * @return the class name, a dot and the method name
+         */
+        @Override
+        public String toString() {
+            return this.className + "." + this.name;
         }
     }
 }

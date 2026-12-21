@@ -32,6 +32,13 @@ import java.io.File
  * classes, and if a client class declares a synced value, because a dedicated server does not have the class and the
  * schema hash reads only the synced values of `main`. It warns if `client` is not `none` and the source set has no
  * classes.
+ *
+ * It also fails for what Atlantis' annotation processors refuse in the `client` source set, because Kotlin code gets
+ * no processor checks: `@Addon` and its `Setup`, `Teardown`, `Persist` and `Restore` methods, and classes that
+ * implement `AddonMessage` or `AddonRequest` directly, and `@Addon.Client` methods that would never run: not static
+ * (except the companion object method of a `@JvmStatic` pair) or not `()V`. It fails if the source set has more than
+ * one static `@Addon.Client` method, because an addon has at most one client entry point, and if a class name breaks
+ * the rule that Trident uses for the list, because Trident would skip the addon.
  */
 @DisableCachingByDefault(because = "Is cheaper than a cache lookup, and a cache hit would hide its warning")
 abstract class GenerateClientClasses : DefaultTask() {
@@ -60,8 +67,9 @@ abstract class GenerateClientClasses : DefaultTask() {
     /**
      * Checks the client classes against `addon.json` and writes the list.
      *
-     * @throws GradleException if `client` is `none` and the source set has classes, or if a client class declares a
-     *     synced value
+     * @throws GradleException if `client` is `none` and the source set has classes, if a client class has an
+     *     annotation or a message type that must be in `main`, if a client class declares a synced value, or if the
+     *     source set has more than one `@Addon.Client` method
      */
     @TaskAction
     fun generate() {
@@ -84,13 +92,114 @@ abstract class GenerateClientClasses : DefaultTask() {
             throw GradleException("$ADDON_JSON $setting, but the client source set has classes: ${summary(names)}. Set $CLIENT to \"optional\" or \"required\", or move the classes to main.")
         }
 
-        val declarations = names.mapNotNull { name -> syncedDeclaration(files.getValue(name))?.let { method -> "The client class $name declares a synced value with Synced.$method." } }
+        val badNames = names.filterNot { isBinaryClassName(it) }
+        if (badNames.isNotEmpty()) {
+            throw GradleException(badNames.joinToString("\n") { "The client class $it has a name that Trident refuses: each part between the dots may hold only Java identifier characters and -. Rename it." })
+        }
+
+        val nodes = names.associateWith { name -> readClass(files.getValue(name)) }
+        val staticClientMethods = names.flatMap { name -> annotatedClientMethods(name, nodes.getValue(name)).filter { it.isStatic }.map { it.signature } }.toSet()
+        val refusals = names.flatMap { name -> mainOnlyElements(name, nodes.getValue(name)) + clientMethodShapes(name, nodes.getValue(name), staticClientMethods) }
+        if (refusals.isNotEmpty()) {
+            throw GradleException(refusals.joinToString("\n"))
+        }
+
+        val declarations = names.mapNotNull { name -> syncedDeclaration(nodes.getValue(name))?.let { method -> "The client class $name declares a synced value with Synced.$method." } }
         if (declarations.isNotEmpty()) {
             throw GradleException(declarations.joinToString("\n") + " Synced values must be declared in main.")
         }
 
+        val entryPoints = staticClientMethods.map { it.first + "." + it.second }.sorted()
+        if (entryPoints.size > 1) {
+            throw GradleException("The client source set has more than one @Addon.Client method: ${entryPoints.joinToString()}. An addon has at most one.")
+        }
+
         output.resolve(LIST).apply { parentFile.mkdirs() }.writeText(names.joinToString("") { "$it\n" })
     }
+
+    /**
+     * Reads a class file.
+     *
+     * @param file the class file
+     * @return the class, without debug information and frames
+     */
+    private fun readClass(file: File): ClassNode = ClassNode().also { ClassReader(file.readBytes()).accept(it, ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES) }
+
+    /**
+     * Finds what Atlantis' annotation processors refuse in the `client` source set: the `@Addon` annotation, its
+     * lifecycle methods, and a direct implementation of `AddonMessage` or `AddonRequest`.
+     *
+     * @param name the binary name of the class
+     * @param node the class
+     * @return a message for each refused element, in the words of the processors
+     */
+    private fun mainOnlyElements(name: String, node: ClassNode): List<String> {
+        val refusals = mutableListOf<String>()
+        if (node.visibleAnnotations.orEmpty().any { it.desc == ADDON }) {
+            refusals += "@Addon class $name is in the client source set. It must be in main."
+        }
+
+        val methods = node.methods.flatMap { method -> method.visibleAnnotations.orEmpty().mapNotNull { MAIN_ONLY_METHODS[it.desc] }.map { label -> label to method.name } }
+        methods.distinct().forEach { (label, method) -> refusals += "@$label method $name.$method is in the client source set. It must be in main." }
+
+        if (node.interfaces.any { it in MESSAGE_TYPES }) {
+            refusals += "message $name is in the client source set. Messages must be in main."
+        }
+
+        return refusals
+    }
+
+    /**
+     * Finds the `@Addon.Client` methods of a class.
+     *
+     * @param name the binary name of the class
+     * @param node the class
+     * @return the annotated methods
+     */
+    private fun annotatedClientMethods(name: String, node: ClassNode): List<ClientMethod> = node.methods
+        .filter { method -> method.visibleAnnotations.orEmpty().any { it.desc == CLIENT_ENTRY_POINT } }
+        .map { method -> ClientMethod(Triple(name, method.name, method.desc), (method.access and Opcodes.ACC_STATIC) != 0) }
+
+    /**
+     * Finds the `@Addon.Client` methods of a class that would never run, in the words of Atlantis' annotation
+     * processor: a method that is not static, unless it is the method of a Kotlin companion object whose
+     * `@JvmStatic` method is in the outer class, and a static method that is not `()V`.
+     *
+     * @param name the binary name of the class
+     * @param node the class
+     * @param staticMethods the class name, method name and descriptor of each static `@Addon.Client` method of the
+     *     source set
+     * @return a message for each method of the wrong shape
+     */
+    private fun clientMethodShapes(name: String, node: ClassNode, staticMethods: Set<Triple<String, String, String>>): List<String> =
+        annotatedClientMethods(name, node).mapNotNull { method ->
+            val (_, methodName, descriptor) = method.signature
+            when {
+                !method.isStatic && name.endsWith(COMPANION) && Triple(name.removeSuffix(COMPANION), methodName, descriptor) in staticMethods -> null
+                !method.isStatic -> "client must be a static ()V method: $name.$methodName is not static. In Kotlin, add @JvmStatic to it."
+                descriptor != NO_ARGUMENTS -> "client must be a static ()V method: $name.$methodName is $descriptor."
+                else -> null
+            }
+        }
+
+    /**
+     * Checks a class name with the rule that Trident uses for the list: each part between the dots is not empty and has
+     * only Java identifier characters or `-` (for `package-info`).
+     *
+     * @param name the binary name of the class
+     * @return `true` if Trident accepts the name
+     */
+    private fun isBinaryClassName(name: String): Boolean = name.split('.').all { part ->
+        part.isNotEmpty() && part.codePoints().allMatch { it == '-'.code || Character.isJavaIdentifierPart(it) }
+    }
+
+    /**
+     * An `@Addon.Client` method of a class.
+     *
+     * @property signature the class name, the method name and the descriptor
+     * @property isStatic `true` if the method is static
+     */
+    private data class ClientMethod(val signature: Triple<String, String, String>, val isStatic: Boolean)
 
     /**
      * Finds the class files of the source set.
@@ -109,15 +218,13 @@ abstract class GenerateClientClasses : DefaultTask() {
     }
 
     /**
-     * Finds a call or a method reference that declares a synced value in a class file.
+     * Finds a call or a method reference that declares a synced value in a class.
      *
-     * @param file the class file
+     * @param node the class
      * @return the name of the first method of `Synced` that the class calls or references to declare a value, or `null`
      *     if it uses none
      */
-    private fun syncedDeclaration(file: File): String? {
-        val node = ClassNode()
-        ClassReader(file.readBytes()).accept(node, ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES)
+    private fun syncedDeclaration(node: ClassNode): String? {
         for (method in node.methods) {
             for (instruction in method.instructions) {
                 val found = when (instruction) {
@@ -164,6 +271,12 @@ abstract class GenerateClientClasses : DefaultTask() {
         const val META_INF = "META-INF/"
         const val SYNCED = "de/waterdu/atlantis/network/Synced"
         const val SHOWN_NAMES = 5
+        const val ADDON = "Lde/waterdu/atlantis/trident/Addon;"
+        const val CLIENT_ENTRY_POINT = "Lde/waterdu/atlantis/trident/Addon\$Client;"
+        const val COMPANION = "\$Companion"
+        const val NO_ARGUMENTS = "()V"
         val SYNCED_DECLARATIONS = setOf("perPlayer", "global")
+        val MAIN_ONLY_METHODS = listOf("Setup", "Teardown", "Persist", "Restore").associateBy { "Lde/waterdu/atlantis/trident/Addon\$$it;" }.mapValues { "Addon.${it.value}" }
+        val MESSAGE_TYPES = setOf("de/waterdu/atlantis/network/AddonMessage", "de/waterdu/atlantis/network/AddonRequest")
     }
 }

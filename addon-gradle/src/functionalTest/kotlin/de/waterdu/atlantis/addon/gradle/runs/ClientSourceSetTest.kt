@@ -309,6 +309,188 @@ class ClientSourceSetTest {
     }
 
     /**
+     * Checks that `@Addon` and its lifecycle annotations on Kotlin client classes fail the build, because Kotlin gets no
+     * check from Atlantis' annotation processors, with messages that name each class and method and say that they
+     * belong in `main`.
+     */
+    @Test
+    fun kotlinAddonAnnotationsInTheClientSourceSetAreRefused() {
+        val build = addon("client-addon-kotlin", "optional")
+        build.addonPluginRequest = KOTLIN_PLUGINS
+        build.files["src/client/kotlin/example/Hud.kt"] = """
+            |package example
+            |
+            |import com.google.gson.JsonElement
+            |import com.google.gson.JsonObject
+            |import de.waterdu.atlantis.trident.Addon
+            |
+            |@Addon
+            |object Hud {
+            |    @Addon.Setup
+            |    @JvmStatic
+            |    fun setup() {
+            |    }
+            |
+            |    @Addon.Teardown
+            |    @JvmStatic
+            |    fun teardown() {
+            |    }
+            |
+            |    @Addon.Persist
+            |    @JvmStatic
+            |    fun persist(): JsonElement = JsonObject()
+            |
+            |    @Addon.Restore
+            |    @JvmStatic
+            |    fun restore(state: JsonElement) {
+            |    }
+            |}
+            |""".trimMargin()
+
+        val output = build.fail("jar").output
+
+        assertTrue("@Addon class example.Hud is in the client source set. It must be in main." in output, output)
+        for (annotation in listOf("Setup", "Teardown", "Persist", "Restore")) {
+            val method = annotation.lowercase()
+            assertTrue("@Addon.$annotation method example.Hud.$method is in the client source set. It must be in main." in output, output)
+        }
+    }
+
+    /**
+     * Checks that Kotlin client classes that implement `AddonMessage` or `AddonRequest` fail the build, with messages
+     * that name each class and say that messages belong in `main`.
+     */
+    @Test
+    fun kotlinMessagesInTheClientSourceSetAreRefused() {
+        val build = addon("client-message-kotlin", "optional")
+        build.addonPluginRequest = KOTLIN_PLUGINS
+        build.files["src/client/kotlin/example/Ping.kt"] = """
+            |package example
+            |
+            |import de.waterdu.atlantis.network.AddonMessage
+            |import de.waterdu.atlantis.network.AddonRequest
+            |
+            |data class Ping(val count: Int) : AddonMessage
+            |
+            |data class Ask(val count: Int) : AddonRequest<Ping>
+            |""".trimMargin()
+
+        val output = build.fail("jar").output
+
+        assertTrue("message example.Ping is in the client source set. Messages must be in main." in output, output)
+        assertTrue("message example.Ask is in the client source set. Messages must be in main." in output, output)
+    }
+
+    /**
+     * Checks that a Kotlin `@Addon.Client` method in an object builds, and that two in the client source set fail the
+     * build with a message that names both.
+     */
+    @Test
+    fun kotlinClientEntryPointsAreChecked() {
+        val build = addon("client-entry-kotlin", "optional")
+        build.addonPluginRequest = KOTLIN_PLUGINS
+        build.files["src/client/kotlin/example/Hud.kt"] = """
+            |package example
+            |
+            |import de.waterdu.atlantis.trident.Addon
+            |
+            |object Hud {
+            |    @Addon.Client
+            |    @JvmStatic
+            |    fun client() {
+            |    }
+            |}
+            |""".trimMargin()
+
+        build.run("jar")
+        assertEquals("example.Hud\n", clientClasses(build))
+
+        build.files["src/client/kotlin/example/Overlay.kt"] = """
+            |package example
+            |
+            |import de.waterdu.atlantis.trident.Addon
+            |
+            |class Overlay {
+            |    companion object {
+            |        @Addon.Client
+            |        @JvmStatic
+            |        fun client() {
+            |        }
+            |    }
+            |}
+            |""".trimMargin()
+
+        val output = build.fail("jar").output
+
+        assertTrue("The client source set has more than one @Addon.Client method: example.Hud.client, example.Overlay.client. An addon has at most one." in output, output)
+    }
+
+    /**
+     * Checks that a Kotlin `@Addon.Client` method that would never run fails the build in the words of the Java
+     * processor: one in an object without `@JvmStatic`, which is not static, and a static one with a parameter.
+     */
+    @Test
+    fun kotlinClientMethodsOfTheWrongShapeAreRefused() {
+        val build = addon("client-entry-shape-kotlin", "optional")
+        build.addonPluginRequest = KOTLIN_PLUGINS
+        build.files["src/client/kotlin/example/Hud.kt"] = """
+            |package example
+            |
+            |import de.waterdu.atlantis.trident.Addon
+            |
+            |object Hud {
+            |    @Addon.Client
+            |    fun client() {
+            |    }
+            |}
+            |""".trimMargin()
+
+        val output = build.fail("jar").output
+
+        assertTrue("client must be a static ()V method: example.Hud.client is not static. In Kotlin, add @JvmStatic to it." in output, output)
+
+        build.files["src/client/kotlin/example/Hud.kt"] = """
+            |package example
+            |
+            |import de.waterdu.atlantis.trident.Addon
+            |
+            |object Hud {
+            |    @Addon.Client
+            |    @JvmStatic
+            |    fun client(count: Int) {
+            |    }
+            |}
+            |""".trimMargin()
+
+        val again = build.fail("jar").output
+
+        assertTrue("client must be a static ()V method: example.Hud.client is (I)V." in again, again)
+    }
+
+    /**
+     * Checks that a client class whose name Trident refuses at runtime fails the build and is named, here the class of
+     * an object in a Kotlin function whose back-ticked name has a space.
+     */
+    @Test
+    fun aClientClassNameThatTridentRefusesFailsTheBuild() {
+        val build = addon("client-class-name-kotlin", "optional")
+        build.addonPluginRequest = KOTLIN_PLUGINS
+        build.files["src/client/kotlin/example/Hud.kt"] = """
+            |package example
+            |
+            |fun `draw hud`(): Runnable = object : Runnable {
+            |    override fun run() {
+            |    }
+            |}
+            |""".trimMargin()
+
+        val output = build.fail("jar").output
+
+        val message = Regex("The client class example\\.HudKt\\S* hud\\S* has a name that Trident refuses: each part between the dots may hold only Java identifier characters and -\\. Rename it\\.")
+        assertTrue(message.containsMatchIn(output), output)
+    }
+
+    /**
      * Makes an addon build with a main class and an `addon.json`.
      *
      * @param name the name of the folder of the build
@@ -354,5 +536,6 @@ class ClientSourceSetTest {
     private companion object {
         const val TASK = "generateClientClasses"
         const val LIST = "META-INF/atlantis/client-classes.txt"
+        const val KOTLIN_PLUGINS = "kotlin(\"jvm\") version \"2.2.20\"\n    id(\"de.waterdu.atlantis.addon\")"
     }
 }

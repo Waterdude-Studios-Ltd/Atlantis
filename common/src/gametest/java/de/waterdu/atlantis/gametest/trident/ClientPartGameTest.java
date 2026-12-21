@@ -1,12 +1,16 @@
 package de.waterdu.atlantis.gametest.trident;
 
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
+import de.waterdu.atlantis.mod.Mods;
+import de.waterdu.atlantis.trident.Addon;
 import de.waterdu.atlantis.trident.AddonOwnership;
+import de.waterdu.atlantis.trident.AddonRegistries;
 import de.waterdu.atlantis.trident.AddonSource;
 import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapped;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
 import net.minecraft.gametest.framework.GameTestHelper;
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -15,7 +19,8 @@ import java.util.List;
  * Tests that a dedicated server leaves out the client classes of an addon. The GameTest runs of both loaders put the
  * jar of the fixture addon {@value #CLIENT_ID} in {@code config/atlantis/trident}. Its {@code client} is
  * {@code optional}, and its {@value AddonSource#CLIENT_CLASSES} lists {@value #CLIENT_CLASS} and a nested class. The
- * client class is {@link Bootstrapped}, and its entrypoint would set {@value #BOOTSTRAPPED}.
+ * client class is {@link Bootstrapped}, and its entrypoint would set {@value #BOOTSTRAPPED}. It also has an
+ * {@link Addon.Client} method, which would set {@value #CLIENT_RAN}.
  */
 public final class ClientPartGameTest {
 
@@ -50,6 +55,16 @@ public final class ClientPartGameTest {
     public static final String BOOTSTRAPPED = "atlantis.test.client_part_bootstrapped";
 
     /**
+     * The system property that the client entry point of the client class would set.
+     */
+    public static final String CLIENT_RAN = "atlantis.test.client_part_client";
+
+    /**
+     * The message of {@link Mods#client()} when no client delegate is installed.
+     */
+    private static final String NO_CLIENT = "Mods.client() is only available on a client after Atlantis' client setup.";
+
+    /**
      * Prevents instantiation.
      */
     private ClientPartGameTest() {}
@@ -57,7 +72,8 @@ public final class ClientPartGameTest {
     /**
      * Checks that the fixture addon loads and runs its setup method, and that the dedicated server cannot load its
      * client classes through the class loader of the addons, has no owner for them, has them in no scan and never
-     * bootstrapped them, but still knows their names from the list.
+     * bootstrapped them, but still knows their names from the list. The {@link Addon.Client} method did not run, the
+     * addon has no client entry point and can still change, and {@link Mods#client()} throws.
      *
      * @param helper the helper of the running test
      */
@@ -82,7 +98,26 @@ public final class ClientPartGameTest {
         Bootstrapper.forEachAnnotatedClass(Bootstrapped.class, annotated -> bootstrapped.add(annotated.clazz().getName()));
         helper.assertFalse(bootstrapped.contains(CLIENT_CLASS), "the bootstrap scan has the client class");
         helper.assertFalse(Boolean.getBoolean(BOOTSTRAPPED), "the entrypoint of the client class ran");
+        helper.assertFalse(Boolean.getBoolean(CLIENT_RAN), "the @Addon.Client method of the client class ran");
+        helper.assertTrue(container.clientEntryClass() == null, "the dedicated server found a client entry point");
+        helper.assertTrue(AddonRegistries.restartRequiredReason(CLIENT_ID) == null, "the fixture addon needs a restart on a dedicated server");
+        var error = ClientPartGameTest.clientError();
+        helper.assertTrue(NO_CLIENT.equals(error), "Mods.client() did not throw with the expected message, but gave: " + error);
         helper.succeed();
+    }
+
+    /**
+     * Calls {@link Mods#client()}, which must throw on a dedicated server.
+     *
+     * @return the message of the {@link IllegalStateException}, or {@code null} if it did not throw
+     */
+    private static @Nullable String clientError() {
+        try {
+            Mods.client();
+            return null;
+        } catch (IllegalStateException e) {
+            return e.getMessage();
+        }
     }
 
     /**

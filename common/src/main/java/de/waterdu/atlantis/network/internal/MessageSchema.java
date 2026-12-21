@@ -2,6 +2,7 @@ package de.waterdu.atlantis.network.internal;
 
 import de.waterdu.atlantis.network.MessageId;
 import de.waterdu.atlantis.network.AddonMessage;
+import de.waterdu.atlantis.trident.AddonContainer;
 import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import net.minecraft.resources.ResourceLocation;
@@ -60,8 +61,9 @@ public final class MessageSchema {
 
     /**
      * Gives the canonical text of a supported type for the schema of a loaded addon, as
-     * {@link #describe(Set, Type)} does with the class names that the scan of the addon found. Other addons do not
-     * change the text, also when they have classes with the same names.
+     * {@link #describe(Set, Type)} does with the class names that the scan of the addon found, without its client
+     * classes ({@link AddonContainer#sharedClassNames()}), so that a client and a dedicated server give the same text.
+     * Other addons do not change the text, also when they have classes with the same names.
      *
      * @param addonId the ID of the addon whose schema holds the type
      * @param type the type to describe
@@ -73,7 +75,7 @@ public final class MessageSchema {
         if (container == null) {
             throw new IllegalArgumentException("No addon with the ID \"" + addonId + "\" is loaded.");
         }
-        return describe(container.classNames(), type);
+        return describe(container.sharedClassNames(), type);
     }
 
     /**

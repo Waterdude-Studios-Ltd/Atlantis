@@ -30,6 +30,8 @@ import java.util.Set;
  * @param clientClassNames the binary names of the client classes of the addon, from its
  *     {@value AddonSource#CLIENT_CLASSES}. Each side has the list. A client also has the classes, so they are in
  *     {@code classNames} there; a dedicated server leaves them out of every other value.
+ * @param clientEntryClass the name of the client class with the {@link Addon.Client} method, or {@code null} if the
+ *     addon has none. Only a client looks for it, so it is always {@code null} on a dedicated server.
  */
 public record AddonContainer(
         AddonMetadata metadata,
@@ -39,7 +41,8 @@ public record AddonContainer(
         Set<String> classNames,
         Map<Class<? extends Annotation>, List<String>> classes,
         Set<String> messageTypes,
-        Set<String> clientClassNames
+        Set<String> clientClassNames,
+        @Nullable String clientEntryClass
 ) {
 
     /**
@@ -53,6 +56,7 @@ public record AddonContainer(
      * @param classes the binary names of the classes that have each annotation
      * @param messageTypes the binary names of the message records of the addon
      * @param clientClassNames the binary names of the client classes of the addon
+     * @param clientEntryClass the name of the client class with the {@link Addon.Client} method, or {@code null}
      */
     public AddonContainer {
         paths = List.copyOf(paths);
@@ -62,6 +66,22 @@ public record AddonContainer(
         classes = Map.copyOf(copy);
         messageTypes = Set.copyOf(messageTypes);
         clientClassNames = Set.copyOf(clientClassNames);
+    }
+
+    /**
+     * Creates the container of an addon that has no {@link Addon.Client} method.
+     *
+     * @param metadata the metadata from the {@code addon.json} of the addon
+     * @param paths the jar or directories of the addon
+     * @param mainClass the name of the {@link Addon} class, or {@code null} if the addon has none
+     * @param source the bytes of this generation of the addon
+     * @param classNames the binary names of all classes that the scan found
+     * @param classes the binary names of the classes that have each annotation
+     * @param messageTypes the binary names of the message records of the addon
+     * @param clientClassNames the binary names of the client classes of the addon
+     */
+    public AddonContainer(AddonMetadata metadata, List<Path> paths, @Nullable String mainClass, AddonSource source, Set<String> classNames, Map<Class<? extends Annotation>, List<String>> classes, Set<String> messageTypes, Set<String> clientClassNames) {
+        this(metadata, paths, mainClass, source, classNames, classes, messageTypes, clientClassNames, null);
     }
 
     /**
@@ -111,7 +131,7 @@ public record AddonContainer(
      * @return the container with the bytes
      */
     public AddonContainer withSource(AddonSource source) {
-        return new AddonContainer(this.metadata, this.paths, this.mainClass, source, this.classNames, this.classes, this.messageTypes, this.clientClassNames);
+        return new AddonContainer(this.metadata, this.paths, this.mainClass, source, this.classNames, this.classes, this.messageTypes, this.clientClassNames, this.clientEntryClass);
     }
 
     /**

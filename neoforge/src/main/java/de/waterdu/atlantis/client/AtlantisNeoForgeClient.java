@@ -26,12 +26,16 @@ public final class AtlantisNeoForgeClient {
 
     /**
      * Installs the NeoForge {@link ClientChannel}, runs {@link ClientNetwork#tick()} at the end of each client tick,
-     * and registers the channel in the game of a server that is not NeoForge, at each login.
+     * and registers the channel in the game of a server that is not NeoForge, at each login. Last, it starts the client
+     * with {@link AtlantisClient#start(ClientDelegate)}, which runs the {@code @Addon.Client} method of each addon.
+     * NeoForge constructs this class during mod construction, after {@code AtlantisNeoForge}, which set the addons up,
+     * and before the client registration events, such as {@code RegisterKeyMappingsEvent}.
      */
     public AtlantisNeoForgeClient() {
         ClientNetwork.install(new Channel());
         NeoForge.EVENT_BUS.addListener(ClientTickEvent.Post.class, __ -> ClientNetwork.tick());
         NeoForge.EVENT_BUS.addListener(ClientPlayerNetworkEvent.LoggingIn.class, event -> AtlantisNeoForgeClient.registerInGame(event.getPlayer().connection));
+        AtlantisClient.start(new NeoForgeClientDelegate());
     }
 
     /**

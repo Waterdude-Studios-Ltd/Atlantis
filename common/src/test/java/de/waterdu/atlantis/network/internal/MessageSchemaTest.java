@@ -125,6 +125,20 @@ class MessageSchemaTest {
     }
 
     /**
+     * Checks that an addon ID gives only the classes that a client and a dedicated server both have: a client class of
+     * the addon is described by its structure only, as {@link AddonSchemas} does.
+     */
+    @Test
+    void describeLeavesOutTheClientClassesOfTheAddon() {
+        var metadata = AddonMetadata.parse("{\"id\": \"skills\", \"version\": \"1.0.0\"}");
+        var classNames = Set.of(MessageSchemaTest.class.getName(), UnownedTypes.class.getName());
+        Trident.add(new AddonContainer(metadata, List.of(), null, AddonSource.empty(1), classNames, Map.of(), Set.of(), Set.of(UnownedTypes.class.getName())));
+
+        assertThat(MessageSchema.describe("skills", Facing.class))
+            .isEqualTo("Facing(direction: {DOWN, UP, NORTH, SOUTH, WEST, EAST}, label: (String))");
+    }
+
+    /**
      * Checks that the hash does not depend on the order of the descriptions.
      */
     @Test

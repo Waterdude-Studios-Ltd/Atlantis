@@ -417,4 +417,81 @@ class AddonValidatorTest {
         assertThat(compilation).hadErrorCount(1);
         assertThat(compilation).hadErrorContaining("setup must be a static ()V method");
     }
+
+    /**
+     * Checks that an {@link Addon.Client} method in {@code main} causes an error that names it and says that it must be
+     * in the {@code client} source set.
+     */
+    @Test
+    void addonClientInMainIsRefused() {
+        var compilation = compile("""
+                public class Sample {
+                    @Addon.Client
+                    static void client() {}
+                }
+                """);
+
+        assertThat(compilation).hadErrorCount(1);
+        assertThat(compilation).hadErrorContaining("@Addon.Client method test.Sample.client is in the main source set. It must be in client.")
+                .inFile(compilation.sourceFiles().getFirst()).onLineContaining("client()");
+    }
+
+    /**
+     * Checks that a static, no-argument, void {@link Addon.Client} method in a class of the {@code client} source set
+     * compiles without warnings, also outside an {@link Addon} class.
+     */
+    @Test
+    void acceptsClientMethodsInTheClientSourceSet() {
+        var compilation = compileClient("""
+                public class Sample {
+                    @Addon.Client
+                    private static void client() {}
+                }
+                """);
+
+        assertThat(compilation).succeededWithoutWarnings();
+    }
+
+    /**
+     * Checks that an {@link Addon.Client} method that is not static, takes parameters or returns a value is an error.
+     *
+     * @param method the source of the method after the annotation
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "void client() {}",
+            "static void client(String argument) {}",
+            "static int client() { return 0; }"
+    })
+    void rejectsOtherClientShapes(String method) {
+        var compilation = compileClient("""
+                public class Sample {
+                    @Addon.Client
+                    %s
+                }
+                """.formatted(method));
+
+        assertThat(compilation).hadErrorCount(1);
+        assertThat(compilation).hadErrorContaining("client must be a static ()V method");
+    }
+
+    /**
+     * Checks that two {@link Addon.Client} methods in one compilation cause an error on each, because an addon has at
+     * most one.
+     */
+    @Test
+    void rejectsMultipleClientMethods() {
+        var compilation = compileClient("""
+                public class Sample {
+                    @Addon.Client
+                    static void first() {}
+
+                    @Addon.Client
+                    static void second() {}
+                }
+                """);
+
+        assertThat(compilation).hadErrorCount(2);
+        assertThat(compilation).hadErrorContaining("an addon has at most one @Addon.Client method, but this compilation has 2: test.Sample.first, test.Sample.second");
+    }
 }

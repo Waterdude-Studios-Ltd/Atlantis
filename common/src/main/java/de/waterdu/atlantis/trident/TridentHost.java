@@ -67,9 +67,12 @@ public interface TridentHost {
     }
 
     /**
-     * Makes the classes in the jars and directories loadable. By default, this creates a new class loader whose parent
-     * is the class loader of Atlantis.
+     * Makes the classes in the jars loadable. Trident gives only the shadow jar of each addon jar. The paths of a dev
+     * addon, directories or jars, come only through {@link #updateClassSource}, whose source leaves out the client
+     * classes on a dedicated server. By default, this creates a new class loader whose parent is the class loader of
+     * Atlantis.
      *
+     * @param jars the shadow jars of the addons
      * @return the class loader to load the addon classes with
      */
     default ClassLoader addToClassPath(List<Path> jars) {
@@ -88,8 +91,10 @@ public interface TridentHost {
     }
 
     /**
-     * Makes classes of the addon that are not loaded yet resolve to the bytes of its current generation. By default,
-     * this does nothing, so only classes of the first generation can load.
+     * Makes classes of the addon that are not loaded yet resolve to the bytes of its current generation. Trident also
+     * calls it for each addon right after {@link #addToClassPath}, and it is the only way that the classes of a dev
+     * addon reach the host. By default, this does nothing, so only classes of the first generation of an addon jar can
+     * load, and the classes of a dev addon cannot.
      *
      * @param container the addon with its new generation
      */

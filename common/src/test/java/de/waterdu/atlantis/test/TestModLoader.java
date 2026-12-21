@@ -4,6 +4,9 @@ import de.waterdu.atlantis.mod.proxy.delegate.ModLoaderDelegate;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEventBus;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
 import de.waterdu.atlantis.permission.PermissionDefault;
+import de.waterdu.atlantis.trident.AddonContainer;
+import de.waterdu.atlantis.trident.Trident;
+import de.waterdu.atlantis.trident.TridentHost;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -16,6 +19,9 @@ import net.minecraft.world.level.block.state.BlockState;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.annotation.Annotation;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -40,6 +46,8 @@ public final class TestModLoader implements ModLoaderDelegate {
     private final Map<Class<? extends Annotation>, List<String>> annotatedClasses = new HashMap<>();
     private boolean dedicatedServer = true;
     private Consumer<Path> prepareListener = jar -> {};
+    private final List<Path> classPath = new ArrayList<>();
+    private @Nullable AddonClassLoader classLoader;
 
     /**
      * Creates a test loader. Only {@code atlantis} is loaded at first.
@@ -170,6 +178,48 @@ public final class TestModLoader implements ModLoaderDelegate {
     public Path prepare(Path jar) {
         this.prepareListener.accept(jar);
         return jar;
+    }
+
+    /**
+     * Creates a new class loader for the jars, as the default of {@link TridentHost} does, and records the jars.
+     *
+     * @param jars the jars that Trident adds to the class path
+     * @return the new class loader, whose parent is the class loader of Atlantis
+     */
+    @Override
+    public ClassLoader addToClassPath(List<Path> jars) {
+        this.classPath.addAll(jars);
+        var loader = new AddonClassLoader(Trident.jarsToURLs(jars), TridentHost.class.getClassLoader());
+        this.classLoader = loader;
+        return loader;
+    }
+
+    /**
+     * Adds the paths of a dev addon, which Trident does not give to {@link #addToClassPath(List)}, to the class loader
+     * that the last call of {@link #addToClassPath(List)} made. The paths are read as they are, without the exclusions
+     * of the source. A path that the loader has already is not added again. The shadow jar of an addon jar is in the
+     * class loader already, so this does nothing for it.
+     *
+     * @param container the addon with its new generation
+     */
+    @Override
+    public void updateClassSource(AddonContainer container) {
+        var loader = this.classLoader;
+        var paths = container.source().paths();
+        if (loader == null || (paths.size() == 1 && Files.isRegularFile(paths.getFirst()))) {
+            return;
+        }
+
+        for (var url : Trident.jarsToURLs(paths)) {
+            loader.add(url);
+        }
+    }
+
+    /**
+     * @return the jars that Trident gave to {@link #addToClassPath(List)}, in order
+     */
+    public List<Path> classPath() {
+        return List.copyOf(this.classPath);
     }
 
     /**
@@ -380,5 +430,30 @@ public final class TestModLoader implements ModLoaderDelegate {
     @Override
     public void reinstateLoaderForcedChunks(ServerLevel level, ForcedChunksSavedData data) {
         // noop
+    }
+
+    /**
+     * The class loader of the addons of a test. It can add paths after its creation.
+     */
+    private static final class AddonClassLoader extends URLClassLoader {
+
+        /**
+         * Creates the class loader.
+         *
+         * @param urls the URLs of the jars
+         * @param parent the parent class loader
+         */
+        private AddonClassLoader(URL[] urls, ClassLoader parent) {
+            super("trident", urls, parent);
+        }
+
+        /**
+         * Adds a jar or directory. A URL that the loader has already is ignored.
+         *
+         * @param url the URL of the jar or directory
+         */
+        private void add(URL url) {
+            this.addURL(url);
+        }
     }
 }

@@ -63,6 +63,7 @@ public final class AddonSource {
     private static final String CLASS_SUFFIX = ".class";
     private static final String META_INF = "META-INF/";
     private static final String MODULE_INFO = "module-info.class";
+    private static final String BYTE_ORDER_MARK = "\uFEFF";
     private static final Pattern GENERATION_NAME = Pattern.compile("(.+)@\\d+");
 
     private final List<Root> roots;
@@ -519,16 +520,54 @@ public final class AddonSource {
     }
 
     /**
-     * Reads a list of class names, such as {@value #CLIENT_CLASSES}: one binary name on each line. Blank lines are
-     * left out, and each name is trimmed.
+     * Reads a list of class names, such as {@value #CLIENT_CLASSES}: one binary name on each line. A UTF-8 byte order
+     * mark at the start is removed, blank lines are left out, and each name is trimmed. Each name must be a binary
+     * class name: parts separated by single dots, each made of Java identifier characters or {@code -} (for
+     * {@code package-info}). A glob such as {@code a.client.*} is not a name.
      *
      * @param bytes the content of the list, as UTF-8
      * @return the class names
+     * @throws IllegalArgumentException if a line is not a binary class name. The message names the line.
      */
     public static Set<String> parseClassList(byte[] bytes) {
+        var text = new String(bytes, StandardCharsets.UTF_8);
+        if (text.startsWith(BYTE_ORDER_MARK)) {
+            text = text.substring(BYTE_ORDER_MARK.length());
+        }
+
         var names = new LinkedHashSet<String>();
-        new String(bytes, StandardCharsets.UTF_8).lines().map(String::strip).filter(line -> !line.isEmpty()).forEach(names::add);
+        var lines = text.lines().toList();
+        for (var index = 0; index < lines.size(); index++) {
+            var line = lines.get(index).strip();
+            if (line.isEmpty()) {
+                continue;
+            }
+
+            if (!AddonSource.isBinaryClassName(line)) {
+                throw new IllegalArgumentException("Line " + (index + 1) + " is not a binary class name: \"" + line + "\"");
+            }
+
+            names.add(line);
+        }
+
         return Collections.unmodifiableSet(names);
+    }
+
+    /**
+     * Checks if a text is a binary class name, as {@link #parseClassList(byte[])} defines it.
+     *
+     * @param name the text
+     * @return {@code true} if each part between the dots is not empty and has only Java identifier characters or
+     *     {@code -}
+     */
+    private static boolean isBinaryClassName(String name) {
+        for (var part : name.split("\\.", -1)) {
+            if (part.isEmpty() || !part.codePoints().allMatch(character -> character == '-' || Character.isJavaIdentifierPart(character))) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

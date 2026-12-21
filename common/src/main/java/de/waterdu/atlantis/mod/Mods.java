@@ -3,6 +3,8 @@ package de.waterdu.atlantis.mod;
 import com.google.common.annotations.VisibleForTesting;
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.AtlantisLogger;
+import de.waterdu.atlantis.client.AtlantisClient;
+import de.waterdu.atlantis.client.ClientDelegate;
 import de.waterdu.atlantis.mod.impl.common.event.meta.RegisterModExtensionsEventPayload;
 import de.waterdu.atlantis.mod.impl.impactor.ImpactorProxy;
 import de.waterdu.atlantis.mod.impl.vault.VaultProxy;
@@ -14,6 +16,8 @@ import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapped;
 import de.waterdu.atlantis.util.bootstrap.Entrypoint;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import org.jetbrains.annotations.ApiStatus;
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -50,6 +54,9 @@ public final class Mods {
 
         ACTIVE_LOADER = loader;
     }
+
+    private static final String NO_CLIENT = "Mods.client() is only available on a client after Atlantis' client setup.";
+    private static volatile @Nullable ClientDelegate client;
 
     private static final Map<String, ModExtension> ACTIVE = new HashMap<>();
     private static final Map<Class<? extends ModProxy>, ModExtension> ACTIVE_BY_DELEGATE = new HashMap<>();
@@ -154,10 +161,12 @@ public final class Mods {
     }
 
     /**
-     * Deactivates all extensions, removes all registered extensions, and registers the built-in extensions again.
+     * Deactivates all extensions, removes the client delegate, removes all registered extensions, and registers the
+     * built-in extensions again.
      */
     @VisibleForTesting
     public static void resetForTesting() {
+        client = null;
         ACTIVE.clear();
         ACTIVE_BY_DELEGATE.clear();
         EXTENSIONS.values().forEach(Map::clear);
@@ -433,6 +442,40 @@ public final class Mods {
     @SuppressWarnings({"unchecked", "rawtypes"})
     public static <P extends EconomyDelegate<?>> void economyScope(Consumer<P> scope) {
         proxyScope(EconomyDelegate.class, (Consumer) scope);
+    }
+
+    /**
+     * Gets the client delegate, which gives the parts of the mod loader that are only on a client. Use it only in
+     * client code, such as the {@link de.waterdu.atlantis.trident.Addon.Client} method of an addon and the code that it
+     * calls. It is not available during {@link de.waterdu.atlantis.trident.Addon.Setup}, because on both loaders the
+     * client setup of Atlantis runs after the setup methods of the addons. A dedicated server loads
+     * {@link ClientDelegate}, because the bootstrap reads the methods of this class, but it never links or initializes
+     * it.
+     *
+     * @return the client delegate
+     * @throws IllegalStateException on a dedicated server, and on a client before the client entry point of Atlantis
+     *     ran
+     */
+    public static ClientDelegate client() {
+        var delegate = client;
+        if (delegate == null) {
+            throw new IllegalStateException(NO_CLIENT);
+        }
+        return delegate;
+    }
+
+    /**
+     * Installs the client delegate. Only {@link AtlantisClient#start(ClientDelegate)} calls it, once on a client.
+     *
+     * @param delegate the client delegate of the loader
+     * @throws IllegalStateException if a client delegate is installed already
+     */
+    @ApiStatus.Internal
+    public static synchronized void installClient(ClientDelegate delegate) {
+        if (client != null) {
+            throw new IllegalStateException("Atlantis' client setup already ran.");
+        }
+        client = delegate;
     }
 
     /**

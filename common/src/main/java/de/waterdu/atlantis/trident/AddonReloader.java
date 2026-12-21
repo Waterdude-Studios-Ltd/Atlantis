@@ -41,6 +41,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
@@ -182,6 +183,7 @@ public final class AddonReloader {
         return AddonReloader.enqueue(id, () -> {
             var current = AddonReloader.requireLoaded(id);
             AddonReloader.requireHotswapEnabled();
+            AddonReloader.requireNoClientPart("hotswap", id, List.of(id));
             var next = AddonReloader.scanNext(current);
             var problems = Trident.validateReplacement(next.metadata());
             if (!problems.isEmpty()) {
@@ -219,6 +221,7 @@ public final class AddonReloader {
     public static CompletableFuture<Result> reinit(String id, boolean force) {
         return AddonReloader.enqueue(id, () -> {
             AddonReloader.requireLoaded(id);
+            AddonReloader.requireNoClientPart("reinitialize", id, AddonReloader.withDependents(id));
             var ids = AddonReloader.affected(id, force);
             return () -> {
                 var log = new Log();
@@ -244,6 +247,7 @@ public final class AddonReloader {
         return AddonReloader.enqueue(id, () -> {
             var current = AddonReloader.requireLoaded(id);
             AddonReloader.requireHotswapEnabled();
+            AddonReloader.requireNoClientPart("reload", id, AddonReloader.withDependents(id));
             AddonReloader.requireNoRestart(id);
             var ids = AddonReloader.affected(id, force);
             var next = AddonReloader.scanNext(current);
@@ -339,13 +343,18 @@ public final class AddonReloader {
 
     /**
      * Checks a scanned addon for a load and gives the step that adds and sets it up. If the addon was unloaded, the
-     * load is its next generation.
+     * load is its next generation. On a client, an addon with an {@link Addon.Client} method that would run cannot
+     * load, because Atlantis runs client parts only when the game starts.
      *
      * @param scanned the scanned addon
      * @return the step that loads the addon
      * @throws Refused if the addon cannot load
      */
     private static Supplier<Result> prepareLoad(AddonContainer scanned) {
+        if (!Trident.requireHost().isDedicatedServer() && scanned.metadata().client() != ClientPart.NONE && scanned.clientEntryClass() != null) {
+            throw new Refused("Cannot load addon " + scanned.id() + ": it has a client part, which runs only when the game starts. Restart the game to load it.");
+        }
+
         var problems = Trident.validateAddition(scanned.metadata());
         if (!problems.isEmpty()) {
             throw new Refused("Cannot load addon " + scanned.id() + ": " + String.join("; ", problems));
@@ -562,6 +571,34 @@ public final class AddonReloader {
     }
 
     /**
+     * Checks that the client part of no addon that the change touches ran on this client.
+     *
+     * @param action the name of the change in the refusal, such as {@code reload}
+     * @param id the ID of the addon of the change
+     * @param ids the IDs of the addons that the change touches
+     * @throws Refused if the {@link Addon.Client} method of one of the addons ran
+     *     ({@link AddonRegistries#CLIENT_PART}), because it cannot run again
+     */
+    private static void requireNoClientPart(String action, String id, List<String> ids) {
+        var withClientPart = ids.stream().filter(other -> AddonRegistries.isRestartRequired(other, AddonRegistries.CLIENT_PART)).toList();
+        if (!withClientPart.isEmpty()) {
+            var subject = withClientPart.size() == 1 ? "the client part of " : "the client parts of ";
+            throw new Refused("Cannot " + action + " addon " + id + ": " + subject + String.join(", ", withClientPart) + " ran on this client, so a change needs a restart of the game");
+        }
+    }
+
+    /**
+     * @param id the ID of the addon
+     * @return the ID of the addon, then the IDs of its dependents in load order
+     */
+    private static List<String> withDependents(String id) {
+        var ids = new ArrayList<String>();
+        ids.add(id);
+        ids.addAll(Trident.dependentsOf(id));
+        return ids;
+    }
+
+    /**
      * Finds the addon and its dependents, and checks that they all allow a reinitialize.
      *
      * @param id the ID of the addon
@@ -570,10 +607,7 @@ public final class AddonReloader {
      * @throws Refused if an addon is not {@code reloadable} and {@code force} is {@code false}
      */
     private static List<String> affected(String id, boolean force) {
-        var ids = new ArrayList<String>();
-        ids.add(id);
-        ids.addAll(Trident.dependentsOf(id));
-
+        var ids = AddonReloader.withDependents(id);
         if (!force) {
             var refused = ids.stream().filter(other -> !AddonReloader.requireLoaded(other).metadata().reloadable()).toList();
             if (!refused.isEmpty()) {
@@ -686,18 +720,24 @@ public final class AddonReloader {
     }
 
     /**
-     * Compares the generations and checks that the JVM allows every change.
+     * Compares the generations and checks that the JVM allows every change. On a client, it refuses a change of a
+     * client class.
      *
      * @param current the current generation
      * @param next the next generation
      * @param registered the configs of the current generation that are registered with Mixin
      * @return the change to apply
-     * @throws Refused if the JVM does not allow a change
+     * @throws Refused if the JVM does not allow a change, or the change touches a client class on a client
      */
     private static CodeChange prepare(AddonContainer current, AddonContainer next, List<String> registered) {
         var oldBytes = new HashMap<String, byte[]>(STALE.getOrDefault(current.id(), Map.of()));
         oldBytes.putAll(current.source().snapshot().classBytes());
         var diff = AddonDiff.compute(oldBytes, next.source().snapshot().classBytes());
+        var clientClasses = AddonReloader.changedClientClasses(current, next, diff);
+        if (!clientClasses.isEmpty()) {
+            throw new Refused("Cannot change addon " + current.id() + ": it changes the client classes " + String.join(", ", clientClasses) + ", which need a restart of the game");
+        }
+
         var loaded = AddonReloader.loadedClassNames();
         Predicate<String> isLoaded = loaded == null ? name -> true : loaded::contains;
         var plan = AddonDiff.plan(diff, TridentInstrumentation.capabilities(), isLoaded);
@@ -718,6 +758,36 @@ public final class AddonReloader {
         }
 
         return new CodeChange(diff, plan, configs, Map.copyOf(oldBytes));
+    }
+
+    /**
+     * Finds the client classes that a change touches on a client: the added, removed and changed classes that either
+     * generation lists as client classes, and the classes that only one of the lists has. A client part runs once, so
+     * a change of it needs a restart. A dedicated server has no client class, so it finds none there.
+     *
+     * @param current the current generation
+     * @param next the next generation
+     * @param diff the differences of the classes
+     * @return the binary names of the touched client classes, sorted
+     */
+    private static Set<String> changedClientClasses(AddonContainer current, AddonContainer next, AddonDiff diff) {
+        if (Trident.requireHost().isDedicatedServer()) {
+            return Set.of();
+        }
+
+        var clientClasses = new HashSet<>(current.clientClassNames());
+        clientClasses.addAll(next.clientClassNames());
+        var changed = new TreeSet<String>();
+        for (var names : List.of(diff.added(), diff.removed(), diff.changed().keySet(), diff.mixins().keySet())) {
+            names.stream().filter(clientClasses::contains).forEach(changed::add);
+        }
+
+        for (var name : clientClasses) {
+            if (current.clientClassNames().contains(name) != next.clientClassNames().contains(name)) {
+                changed.add(name);
+            }
+        }
+        return changed;
     }
 
     /**

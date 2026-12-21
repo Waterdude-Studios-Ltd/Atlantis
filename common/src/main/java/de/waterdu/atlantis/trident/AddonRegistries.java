@@ -40,6 +40,17 @@ public final class AddonRegistries {
     public static final String SYNCED = "synced values";
     public static final String UNDO_ACTIONS = "undo actions";
 
+    /**
+     * The restart reason of an addon whose {@link Addon.Client} method ran on this client. Its client part cannot run
+     * again, so the addon cannot reinitialize, reload, hotswap or unload until the game restarts.
+     */
+    public static final String CLIENT_PART = "has a client part";
+
+    /**
+     * The restart reason of an addon whose {@code client} value is {@code required}.
+     */
+    public static final String REQUIRED_ON_CLIENTS = "is required on every client";
+
     private static final Map<String, Set<String>> RESTART_REQUIRED = new ConcurrentHashMap<>();
 
     private AddonRegistries() {
@@ -140,6 +151,18 @@ public final class AddonRegistries {
             return null;
         }
         return String.join(", ", new LinkedHashSet<>(reasons));
+    }
+
+    /**
+     * Checks if the addon needs a restart for one reason.
+     *
+     * @param addonId the ID of the addon
+     * @param reason the reason, such as {@link #CLIENT_PART}
+     * @return {@code true} if {@link #markRestartRequired(String, String)} recorded the reason for the addon
+     */
+    public static boolean isRestartRequired(String addonId, String reason) {
+        var reasons = RESTART_REQUIRED.get(addonId);
+        return reasons != null && reasons.contains(reason);
     }
 
     /**
