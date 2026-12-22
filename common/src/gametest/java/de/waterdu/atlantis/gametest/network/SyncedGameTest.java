@@ -158,7 +158,7 @@ public final class SyncedGameTest {
         var access = helper.getLevel().registryAccess();
         var sync = FrameWriter.write(FrameKind.SYNC, buffer -> VarInt.write(buffer, 0), access, PacketFlow.SERVERBOUND);
 
-        Frames.receiveOnServer(player.connection, sync.getFirst());
+        Frames.receiveOnServer(player.connection, new AtlantisFrame(sync.getFirst()));
 
         var state = Frames.frames(player.connection);
         helper.assertTrue(state != null, "the mock player has no frame state");

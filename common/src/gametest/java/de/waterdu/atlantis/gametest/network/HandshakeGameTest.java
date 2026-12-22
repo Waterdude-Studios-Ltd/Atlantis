@@ -6,6 +6,7 @@ import de.waterdu.atlantis.Settings;
 import de.waterdu.atlantis.file.AtlantisConfig;
 import de.waterdu.atlantis.file.AtlantisData;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
+import de.waterdu.atlantis.gametest.GameTestConnections;
 import de.waterdu.atlantis.gametest.GameTestPlayers;
 import de.waterdu.atlantis.gametest.trident.EarlyMixinGameTest;
 import de.waterdu.atlantis.level.runtime.RuntimeDimensionTypes;
@@ -235,13 +236,13 @@ public final class HandshakeGameTest {
                         helper.assertTrue(Handshake.advertised(state).contains(EarlyMixinGameTest.EARLY_ID), "the early fixture addon was not advertised");
 
                         for (var i = 0; i < BadFrames.LIMIT * 2; i++) {
-                            Frames.receiveOnServer(player.connection, frames.getFirst());
+                            Frames.receiveOnServer(player.connection, new AtlantisFrame(frames.getFirst()));
                         }
 
                         helper.assertValueEqual(state.badFrames().count(), 0, "bad frames of an advertised addon");
 
                         var other = FrameWriter.write(FrameKind.MESSAGE, buffer -> buffer.writeUtf("not_loaded:ping"), access, PacketFlow.SERVERBOUND);
-                        Frames.receiveOnServer(player.connection, other.getFirst());
+                        Frames.receiveOnServer(player.connection, new AtlantisFrame(other.getFirst()));
 
                         helper.assertValueEqual(state.badFrames().count(), 1, "bad frames of an addon that was never advertised");
                     }
@@ -303,6 +304,52 @@ public final class HandshakeGameTest {
         }
 
         helper.succeed();
+    }
+
+    /**
+     * Checks that a message to a player whose connection went back into configuration sends nothing and returns
+     * {@code false}, before and after the client acknowledged it, and that a message to the player of the new login goes
+     * out, but a message to the player object of before the reconfiguration does not.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void aMessageDuringAReconfigurationIsNotSent(GameTestHelper helper) {
+        var script = ConfigurationScript.start(helper);
+        script.joinWithTheChannel();
+        var info = new ClientInfo("10.0.0-gametest", Network.PROTOCOL, MessagesGameTest.earlyAddon());
+        var first = HandshakeGameTest.helloAndJoin(helper, script, info);
+        var old = first.connection;
+        var second = new AtomicReference<ServerPlayer>();
+        GameTestConnections.registerChannel(old, AtlantisFrame.ID);
+
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(Frames.canSend(old), "the player does not have the channel"))
+                .thenExecute(() -> {
+                    helper.assertTrue(Network.toClient(first, MessagesGameTest.ping(1, "before")), "a message before the reconfiguration was not sent");
+
+                    HandshakeGameTest.reconfigure(first);
+
+                    helper.assertTrue(Handshake.isEnabled(first.getUUID(), EarlyMixinGameTest.EARLY_ID), "the addon is off during the reconfiguration");
+                    helper.assertFalse(Network.toClient(first, MessagesGameTest.ping(2, "switching")), "a message before the acknowledgement was reported as sent");
+
+                    old.handleConfigurationAcknowledged(ServerboundConfigurationAcknowledgedPacket.INSTANCE);
+                    script.followReconfiguration();
+
+                    helper.assertFalse(Network.toClient(first, MessagesGameTest.ping(3, "configuring")), "a message in the configuration phase was reported as sent");
+
+                    script.joinWithTheChannel();
+                    second.set(HandshakeGameTest.helloAndJoin(helper, script, info));
+                    GameTestConnections.registerChannel(second.get().connection, AtlantisFrame.ID);
+                })
+                .thenWaitUntil(() -> helper.assertTrue(second.get() != null && Frames.canSend(second.get().connection), "the player of the new login does not have the channel"))
+                .thenExecute(() -> {
+                    helper.assertTrue(Network.toClient(second.get(), MessagesGameTest.ping(4, "after")), "a message after the new login was not sent");
+                    helper.assertFalse(Network.toClient(first, MessagesGameTest.ping(5, "old")), "a message to the old player object was reported as sent");
+
+                    script.close();
+                })
+                .thenSucceed();
     }
 
     /**
@@ -734,7 +781,18 @@ public final class HandshakeGameTest {
      * @return the player
      */
     private static ServerPlayer helloAndJoin(GameTestHelper helper, ConfigurationScript script, String version) {
-        var info = new ClientInfo(version, Network.PROTOCOL, Map.of("gametest", new ClientInfo.AddonInfo("1.0.0", 42L)));
+        return HandshakeGameTest.helloAndJoin(helper, script, new ClientInfo(version, Network.PROTOCOL, Map.of("gametest", new ClientInfo.AddonInfo("1.0.0", 42L))));
+    }
+
+    /**
+     * Sends a hello, ends the configuration, and checks that the player has the info of the hello.
+     *
+     * @param helper the helper of the running test
+     * @param script the script
+     * @param info the info of the client
+     * @return the player
+     */
+    private static ServerPlayer helloAndJoin(GameTestHelper helper, ConfigurationScript script, ClientInfo info) {
         script.hello(info);
 
         helper.assertTrue(script.helloTaskFinished(), "the hello task did not finish after the hello");

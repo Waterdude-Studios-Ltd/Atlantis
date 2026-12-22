@@ -35,10 +35,7 @@ public final class FrameReader {
      */
     public static @Nullable Frame read(byte[] data, RegistryAccess access, PartAssembler parts) {
         var flow = parts.flow();
-        var maxFrameSize = AtlantisFrame.maxFrameSize(flow);
-        if (data.length == 0 || data.length > maxFrameSize) {
-            throw new BadFrameException("A " + flow + " frame has " + data.length + " bytes, not 1 to " + maxFrameSize);
-        }
+        FrameReader.requireSize(data, flow);
 
         var kind = FrameKind.byId(data[0]);
         if (kind == null) {
@@ -52,6 +49,43 @@ public final class FrameReader {
         var part = readPart(data);
         var body = parts.accept(part);
         return body == null ? null : new Frame(part.kind(), flow, body(body, 0, body.length, access));
+    }
+
+    /**
+     * Checks the size of a frame against the frame cap of its direction.
+     *
+     * @param data the bytes of the frame
+     * @param flow the direction of the frame
+     * @throws BadFrameException if the frame is empty or larger than the cap
+     */
+    static void requireSize(byte[] data, PacketFlow flow) {
+        var maxFrameSize = AtlantisFrame.maxFrameSize(flow);
+        if (data.length == 0 || data.length > maxFrameSize) {
+            throw new BadFrameException("A " + flow + " frame has " + data.length + " bytes, not 1 to " + maxFrameSize);
+        }
+    }
+
+    /**
+     * Drops the message that a dropped frame belongs to, if the frame is a part, so that the parts of the message that
+     * came do not wait for a part that never comes. Call it for a frame that is not read because it is above the rate.
+     * Nothing limits the number of such frames, so it reads only the sequence ID, and never throws or logs.
+     *
+     * @param data the bytes of the dropped frame
+     * @param parts the assembler of the connection side and direction that got the frame
+     */
+    public static void abandon(byte[] data, PartAssembler parts) {
+        if (data.length == 0 || data[0] != FrameKind.PART.id()) {
+            return;
+        }
+
+        var sequence = 0;
+        for (var index = 1; index < data.length && index <= FrameWriter.MAX_VAR_INT_SIZE; index++) {
+            sequence |= (data[index] & 0x7F) << 7 * (index - 1);
+            if (data[index] >= 0) {
+                parts.abandon(sequence);
+                return;
+            }
+        }
     }
 
     /**

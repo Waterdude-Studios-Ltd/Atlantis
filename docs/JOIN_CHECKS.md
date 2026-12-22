@@ -53,8 +53,8 @@ moves the player into it, which reconfigures the connection. Then these steps ru
 |---|---|---|
 | server | `reconfigure` | the player is in the new level |
 | server | `client_kept` | `player.client()` still gives the client information |
-| server | `synced_after_reconfigure` | the value of the player is still 7, `JoinReconfigured` goes out, and the server sets 9 |
-| client | `synced_after_reconfigure` | the client still reads 7 when `JoinReconfigured` arrives, and then 9 arrives |
+| server | `synced_after_reconfigure` | the value of the player is still 7, `JoinReconfigured` goes out after the next tick, and the server sets 9 |
+| client | `synced_after_reconfigure` | 7 arrived from the server again before `JoinReconfigured`, the client reads 7 then, and then 9 arrives |
 
 **A vanilla peer.** Atlantis sends nothing on `atlantis:main` to a peer without the channel, and the join does not fail.
 

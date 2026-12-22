@@ -38,8 +38,8 @@ public final class Steps {
     public static final String CLIENT_KEPT = "client_kept";
 
     /**
-     * Server: the synced value kept 7 through the reconfiguration, and the server set it to 9. Client: the client read 7
-     * when {@code JoinReconfigured} came after the reconfiguration, and then 9 came.
+     * Server: the synced value kept 7 through the reconfiguration, and the server set it to 9. Client: 7 came from the
+     * server again after the reconfiguration, the client read it when {@code JoinReconfigured} came, and then 9 came.
      */
     public static final String SYNCED_AFTER_RECONFIGURE = "synced_after_reconfigure";
 

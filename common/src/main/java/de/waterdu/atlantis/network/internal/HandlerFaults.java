@@ -1,5 +1,7 @@
 package de.waterdu.atlantis.network.internal;
 
+import java.util.regex.Pattern;
+
 /**
  * Limits the warn lines for the handler faults of one connection, so that a peer that makes a handler fail again and
  * again cannot flood the log. The first fault is logged with its stack, and after that at most one fault each
@@ -19,6 +21,8 @@ public final class HandlerFaults {
      * The longest text of an error in the debug line of a fault that is not logged at the warn level.
      */
     public static final int MAX_DEBUG_LENGTH = 256;
+
+    private static final Pattern CONTROL = Pattern.compile("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]");
 
     private boolean anyLogged;
     private long lastLoggedMillis;
@@ -52,14 +56,26 @@ public final class HandlerFaults {
 
     /**
      * Gives the text of an error for the debug line of a fault that is not logged at the warn level: its class and
-     * message, without its stack, cut to {@link #MAX_DEBUG_LENGTH} characters.
+     * message, without its stack, cut to {@link #MAX_DEBUG_LENGTH} characters. The message can hold text of a peer, so each
+     * control character and line break becomes {@code ?}.
      *
      * @param error the error
      * @return the text
      */
     public static String describe(Throwable error) {
-        var text = error.toString();
-        return text.length() > MAX_DEBUG_LENGTH ? text.substring(0, MAX_DEBUG_LENGTH) : text;
+        return HandlerFaults.line(error.toString());
+    }
+
+    /**
+     * Makes a text that can hold text of a peer safe for one line of the log.
+     *
+     * @param text the text
+     * @return the text, cut to {@link #MAX_DEBUG_LENGTH} characters, with {@code ?} for each control character and line
+     *     break
+     */
+    static String line(String text) {
+        var cut = text.length() > MAX_DEBUG_LENGTH ? text.substring(0, MAX_DEBUG_LENGTH) : text;
+        return CONTROL.matcher(cut).replaceAll("?");
     }
 
     /**

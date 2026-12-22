@@ -31,13 +31,27 @@ import java.util.function.Consumer;
  * its message goes to the client. The teardown of an addon removes its handlers.
  *
  * <h2>Rate</h2>
- * A client sends at most 200 frames at once and 100 frames each second after that. A message or request that fits in
- * one frame is one frame, and a large one is one frame for each 32 KiB. A send above the limit returns {@code false},
- * or fails the request, and the server drops frames that come above it.
+ * The messages and requests of all addons of a client share two limits, because the server reads them on its thread:
+ * <ul>
+ *     <li>Bytes: at most 1.25 MiB at once, and 256 KiB each second after that. So one message of the largest size, 1 MiB,
+ *     can go at any time when the client sent little in the last seconds, also right after the join, and the next one
+ *     about 4 seconds later.</li>
+ *     <li>Frames: at most 200 at once, and 100 each second after that. A message or request that fits in one frame is one
+ *     frame, and a large one is one frame for each 32 KiB.</li>
+ * </ul>
+ * A send above a limit sends nothing and returns {@code false}, or fails the request: send it again later. The limits
+ * go on when the client leaves and joins again. {@code true} means that the message was sent, not that the server
+ * handled it: the server drops frames that come above its own, higher limits, without a sign to the client, and
+ * disconnects a client that stays above them. A client of this version stays below them by itself. The messages of the
+ * server to a client have no rate.
  *
  * <h2>Requests</h2>
  * A request waits up to 30 seconds for its reply. It fails with {@link AddonRequestException} when the handler fails,
- * when it times out, when the connection closes, or when its addon is torn down on either side.
+ * when it times out, when the connection closes, when the server reconfigures the player, such as before the player
+ * enters a level with a runtime dimension type, or when its addon is torn down on either side.
+ * {@link AddonRequestException#reason()} tells if the handler ran. After a timeout, a closed connection or a
+ * reconfiguration, the client cannot know it. So a request that must not run two times, such as a purchase, carries an
+ * ID that the server remembers, or the client reads the result from a synced value before it sends the request again.
  */
 public final class Network {
 
@@ -59,8 +73,8 @@ public final class Network {
      *
      * @param player the player
      * @param message the message, which is not an {@link AddonRequest}
-     * @return {@code true} if the message was sent, {@code false} if the client does not have the channel or the
-     *     messages of the addon are off for it
+     * @return {@code true} if the message was sent, {@code false} if the client does not have the channel, the
+     *     messages of the addon are off for it, or the player is an old object of a player who was reconfigured since
      * @throws IllegalArgumentException if the message is not a record of a loaded addon, is a request, or is larger
      *     than 8 MiB
      */
@@ -85,14 +99,31 @@ public final class Network {
      * Sends a message from this client to its server. Call it on a client.
      *
      * @param message the message, which is not an {@link AddonRequest}
-     * @return {@code true} if the message was sent, {@code false} if this client is not in the game, the server does
-     *     not have the channel or the addon with the same messages, this client sent more than 100 frames each second
-     *     (see the class Javadoc), and always on a dedicated server
+     * @return {@code true} if the message was sent, which does not say that the server handled it, {@code false} if
+     *     this client is not in the game, the server does
+     *     not have the channel or the addon with the same messages, the message would go above the rate of the client
+     *     (see the class Javadoc), and always on a dedicated server. {@link #serverHasAddon(String)} tells if a later
+     *     try can work.
      * @throws IllegalArgumentException if the message is not a record of a loaded addon, is a request, or is larger
      *     than 1 MiB
      */
     public static boolean toServer(AddonMessage message) {
         return MessageRegistry.toServer(message);
+    }
+
+    /**
+     * Checks if the server of this client has an addon with the same messages, so that its messages can go. After
+     * {@link #toServer(AddonMessage)} returned {@code false} or a request failed with
+     * {@link AddonRequestException.Reason#NOT_HANDLED}, it tells if a later try can work: {@code true} means that the
+     * client is above its rate or the channel is not ready yet, and {@code false} means that no message of the addon goes
+     * until the client joins again. Call it on a client.
+     *
+     * @param addonId the ID of the addon
+     * @return {@code true} if this client is in the game and the server has the addon with the same messages, and always
+     *     {@code false} on a dedicated server
+     */
+    public static boolean serverHasAddon(String addonId) {
+        return MessageRegistry.serverHasAddon(addonId);
     }
 
     /**
@@ -153,7 +184,7 @@ public final class Network {
      * @param <R> the type of the reply
      * @return the future of the reply, which completes on the client main thread. It fails with
      *     {@link AddonRequestException} at once if this client is not in the game, the server does not have the addon
-     *     with the same messages, this client sent more than 100 frames each second (see the class Javadoc), or on a
+     *     with the same messages, the request would go above the rate of the client (see the class Javadoc), or on a
      *     dedicated server.
      * @throws IllegalArgumentException if the request is not a record of a loaded addon, or is larger than 1 MiB
      */

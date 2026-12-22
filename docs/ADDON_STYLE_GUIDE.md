@@ -2061,9 +2061,16 @@ Send with `Network.toClient(player, message)`, `Network.toClients(message)` or, 
 - **Do not trust a message from a client.** Check that the player can do what the message asks, as for a click
   ([§6](#clicks)). The server removes the click and hover events from each `Text` of a client, and validates each
   `ItemStack`.
-- **Keep messages small.** A client sends at most 200 frames at once and 100 frames each second after that, and a
-  message that is larger than 32 KiB takes more than one frame. Above that rate, `toServer` returns `false`. A message
-  to the server is at most 1 MiB, and a message to a client at most 8 MiB.
+- **Keep messages small.** A message to the server is at most 1 MiB, and a message to a client at most 8 MiB.
+- **Stay below the rate of a client.** All addons of a client share it: at most 1.25 MiB at once and 256 KiB each second
+  after that, and at most 200 frames at once and 100 each second after that (a message takes one frame for each
+  32 KiB). One message of 1 MiB can go right after the join, and the next one about 4 seconds later. A new connection
+  does not reset the rate. Sends of the server have no rate.
+- **`false` from `toServer` means that nothing went.** Then `Network.serverHasAddon(id)` tells if a later try can work:
+  with `true`, the client is above its rate or the channel is not ready yet, so send again later. With `false`, the
+  server does not have the addon with the same messages, and nothing goes until the next join.
+- **`true` means sent, not handled.** The server drops what comes above its own, higher rate and tells nobody. A client
+  with this version of Atlantis stays below it. When the player must know the result, use a request.
 - **A send at `LOG_IN` can return `false` for a client of the other loader.** A NeoForge client on a Fabric server
   gets the channel some ticks after the join. For the state that a player needs at the join, use a synced value, or
   send again on a later tick while `player.client().hasAddon(id)` is true.
@@ -2082,11 +2089,57 @@ Network.request(new Balance(account)).thenAccept(balance -> ...);
 ```
 
 - The handler returns the reply, or a `CompletionStage` of it. A `null` reply fails the request.
-- The future completes on the client main thread. It fails with `AddonRequestException` when the handler fails, after
-  30 seconds without a reply, when the connection closes, or when the teardown of the addon runs on either side.
+- The future completes on the client main thread. It fails with `AddonRequestException`, whose `reason()` tells if the
+  handler ran:
+
+  | Reason | When | What to do |
+  |---|---|---|
+  | `REFUSED` | The handler refused the request. | Show the message to the player. |
+  | `NOT_HANDLED` | Nothing happened: above the rate, no channel, the addon is off, the server has no handler, or the handler said so. | Send again later if `Network.serverHasAddon(id)` is `true`. If it is `false`, wait for the next `JOIN_SERVER`, and send again if it is `true` then. |
+  | `UNKNOWN` | The handler possibly ran: 30 seconds without a reply, a closed connection, a reconfiguration of the player (such as for a runtime dimension type), a teardown of the addon, or a fault of the handler. | A request that only reads can go again. For one that changes something, see below. |
+
 - To give the player a reason, throw `AddonRequestException` in the handler. Its message goes to the client, so it must
   hold nothing that the player may not see. Any other exception stays in the server log, and the client gets only "The
-  handler of `<id>` failed".
+  handler of `<id>` failed", with `UNKNOWN`.
+- **A handler checks, refuses, and only then changes something.** It gives `REFUSED` (the default) or `NOT_HANDLED` only
+  if it changed nothing. After its first change, each failure is `UNKNOWN`:
+  `new AddonRequestException(message, Reason.UNKNOWN)`.
+- **A request that must not run two times, such as a purchase, never goes again as a new request after `UNKNOWN`.** Use
+  one of these patterns:
+  - **An ID of its own.** The client makes the ID one time for each purchase, and sends the same ID again. The server
+    saves the ID with the purchase, and gives the saved result for an ID that it knows:
+
+    ```java
+    public record Buy(UUID purchase, String item) implements AddonRequest<Integer> {}
+
+    Network.onRequest(Buy.class, (player, buy) -> {
+        var data = ShopData.of(player);
+        var known = data.purchases.get(buy.purchase());
+        if (known != null) {
+            return known;
+        }
+
+        if (data.points < PRICE) {
+            throw new AddonRequestException("You need more points.");
+        }
+
+        return data.buy(buy.purchase(), buy.item());
+    });
+    ```
+
+    `buy` takes the points and saves the ID in one step.
+
+  - **A synced result,** for a handler that does its work at once, not in a stage. The server syncs what the purchase
+    changes, such as the owned items. After `UNKNOWN`, the client reads the value and sends again only if the item is not
+    in it. `Network.serverHasAddon(id)` tells when the value is right:
+    - `true`, after a time-out or a fault of the handler: the client is still in the game and kept its values, and no
+      `onChange` comes if nothing changed. Wait one second, because a change goes at the end of a server tick, then read
+      `get()`.
+    - `false`, after a reconfiguration or a closed connection: wait for the first `onChange` of the value after the next
+      `JOIN_SERVER`. Before it, `get()` gives the default.
+
+    A server that stalls can still handle the first request after the time-out. If a second purchase must never happen,
+    use an ID.
 
 ### Synced values
 
@@ -2114,6 +2167,11 @@ The server calls `points.set(player, 10)` and `points.get(player)`. A client cal
 - **Set a new value; do not change a value after it was set.** The server sends the changes at the end of each tick,
   and only the last value. A new connection gets every value, defaults included. The values of a player go when the
   player logs out.
+- **A reconfiguration sends every value again.** The client forgets its values when the server reconfigures the player
+  or a proxy moves the player. `get()` then gives the default until the values come after the login, and `onChange` runs
+  for each value, also for one that did not change.
+- **Draw from `get()`, not from a copy that `onChange` keeps.** The listeners do not run when the client forgets its
+  values, so a copy stays old, for ever on a server without the addon. If you need a copy, reset it at `LEAVE_SERVER`.
 - **Remove a listener that ends before the addon,** such as the listener of a screen: `onChange` returns a
   `Synced.Listener` with `remove()`. The teardown removes the others.
 

@@ -28,4 +28,15 @@ class HandlerFaultsTest {
         assertThat(faults.logged()).isEqualTo(2);
         assertThat(faults.record(1_000 + 2 * HandlerFaults.LOG_INTERVAL_MILLIS)).isZero();
     }
+
+    /**
+     * Checks that the text of an error holds no line break or other control character of a peer, so that a client cannot
+     * write lines of its own into the log.
+     */
+    @Test
+    void theTextOfAnErrorIsOneLine() {
+        var text = HandlerFaults.describe(new BadFrameException("sent the unknown MESSAGE a:b\r\n[Server] fake\u2028line\u001B[31m"));
+
+        assertThat(text).endsWith("a:b??[Server] fake?line?[31m");
+    }
 }

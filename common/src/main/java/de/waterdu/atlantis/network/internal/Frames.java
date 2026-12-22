@@ -8,6 +8,7 @@ import de.waterdu.atlantis.util.java.ExceptionUtils;
 import io.netty.handler.codec.DecoderException;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.PacketListener;
+import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerCommonPacketListenerImpl;
@@ -63,8 +64,9 @@ import java.util.concurrent.Executor;
  * {@link VirtualMachineError} other than a {@link StackOverflowError} goes on. No other throwable of a frame reaches
  * the loader, no error of a decode stops the main thread, and no peer can flood the log.
  * <p>
- * A frame above the rate of {@link FrameRate} is dropped. At most one such frame each second counts as a bad frame,
- * so only a client that stays above the rate is disconnected.
+ * A frame above the frame rate or the byte rate of {@link FrameRate} is dropped, with the message that it is a part of.
+ * At most one such frame each second counts as a bad frame, so only a client that stays above the rate is disconnected.
+ * An empty frame and a frame that is larger than the frame cap are bad before the rate counts them.
  *
  * <h2>Sends</h2>
  * Each send asks the loader first if the peer has the channel, and sends nothing if not. All frames of one
@@ -125,6 +127,18 @@ public final class Frames {
     }
 
     /**
+     * Checks if the server sent the packet that starts the configuration phase through a listener. The client then
+     * drops the frames of the game, until the player logs in again with a new game listener. {@code LOG_OUT} fires
+     * before that packet, so its listeners can still send messages.
+     *
+     * @param listener the server listener of the connection
+     * @return {@code true} if a message of the game that goes out through the listener is lost
+     */
+    static boolean isSwitched(ServerCommonPacketListenerImpl listener) {
+        return ((MixinServerCommonPacketListenerImpl) (Object) listener).atlantis$isClosed();
+    }
+
+    /**
      * Sends one frame to the client of a connection.
      *
      * @param listener the server listener of the connection
@@ -171,19 +185,28 @@ public final class Frames {
      * frame on. It reads the frame there and runs its handler on the server thread.
      *
      * @param listener the server listener of the connection
-     * @param data the bytes of the frame
+     * @param payload the frame
      */
-    public static void receiveOnServer(ServerCommonPacketListenerImpl listener, byte[] data) {
+    public static void receiveOnServer(ServerCommonPacketListenerImpl listener, AtlantisFrame payload) {
         var state = Frames.frames(listener);
         if (state == null) {
             return;
         }
 
         var server = ((MixinServerCommonPacketListenerImpl) (Object) listener).atlantis$getServer();
-        var rate = state.frameRate().acquire(System.nanoTime());
+        var data = payload.data();
+        try {
+            FrameReader.requireSize(data, PacketFlow.SERVERBOUND);
+        } catch (BadFrameException e) {
+            Frames.badOnServer(listener, server, state, e);
+            return;
+        }
+
+        var rate = ReceiveRate.of(state, listener.getOwner().getId()).acquire(data.length, payload.receivedNanos());
         if (rate != FrameRate.Result.PASS) {
+            FrameReader.abandon(data, state.parts());
             if (rate == FrameRate.Result.DROP_AND_COUNT) {
-                Frames.badOnServer(listener, server, state, new BadFrameException("The client sent more than " + FrameRate.FRAMES_PER_SECOND + " frames each second"));
+                Frames.badOnServer(listener, server, state, new BadFrameException("The client sent more than " + FrameRate.FRAMES_PER_SECOND + " frames or " + FrameRate.BYTES_PER_SECOND + " bytes each second"));
             }
 
             return;
@@ -288,8 +311,8 @@ public final class Frames {
     }
 
     /**
-     * Drops the message parts that waited too long on each connection of the server, once a second. The server tick
-     * calls it.
+     * Drops the message parts that waited too long on each connection of the server, and the rates of players who left
+     * ({@link ReceiveRate#expire(long)}), once a second. The server tick calls it.
      *
      * @param server the server that ticks
      */
@@ -297,6 +320,8 @@ public final class Frames {
         if (server.getTickCount() % EXPIRE_INTERVAL_TICKS != 0) {
             return;
         }
+
+        ReceiveRate.expire(System.nanoTime());
 
         var listener = server.getConnection();
         if (listener == null) {
@@ -426,13 +451,25 @@ public final class Frames {
      */
     private static void badOnServer(ServerCommonPacketListenerImpl listener, MinecraftServer server, ConnectionFrames state, Throwable problem) {
         var name = listener.getOwner().getName();
-        AtlantisLogger.debug("Dropped a bad frame from {}: {}", name, problem.toString());
+        AtlantisLogger.debug("Dropped a bad frame from {}: {}", name, HandlerFaults.describe(problem));
         if (!state.badFrames().record(Frames.nowMillis()) || !state.startDisconnect()) {
             return;
         }
 
-        AtlantisLogger.warn("Disconnected {}: {} bad frames within {} seconds", name, BadFrames.LIMIT, BadFrames.WINDOW_MILLIS / 1000);
+        AtlantisLogger.warn("{}", Frames.disconnectLine(name, problem));
         Frames.onServerThread(server, () -> listener.disconnect(Strings.Network.TooManyBadMessages.format().compile()));
+    }
+
+    /**
+     * Gives the log line for a player who is disconnected for bad frames.
+     *
+     * @param name the name of the player
+     * @param problem what is wrong with the last bad frame. Its message can hold text of the client.
+     * @return the line
+     */
+    static String disconnectLine(String name, Throwable problem) {
+        var last = problem.getMessage() == null ? problem.toString() : problem.getMessage();
+        return "Disconnected " + name + ": " + BadFrames.LIMIT + " bad frames within " + BadFrames.WINDOW_MILLIS / 1000 + " seconds. The last one: " + HandlerFaults.line(last);
     }
 
     /**

@@ -37,8 +37,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *     <li>On a server with Atlantis: its value listener checks that the first value from the server is 0
  *     ({@code synced_default}), and then records 7 ({@code synced_value}). On {@link JoinPing} it checks that 0 came
  *     first and records the ping ({@code to_client}), sends {@link JoinPong}, and checks that the reply to
- *     {@link JoinEcho} is the nonce plus 1 ({@code request_reply}). In a reconfigure cell it reads 7 when
- *     {@link JoinReconfigured} comes, and 9 must come after that ({@code synced_after_reconfigure}). When each other
+ *     {@link JoinEcho} is the nonce plus 1 ({@code request_reply}). In a reconfigure cell 7 must come again before
+ *     {@link JoinReconfigured}, and 9 after it ({@code synced_after_reconfigure}). When each other
  *     step passed and {@link JoinDone} came, it checks that the client stays in the game for the hold time
  *     ({@code held}).</li>
  *     <li>In single player: first waits until the title screen is open, and creates and opens the flat world
@@ -65,10 +65,11 @@ final class ClientScript {
     private final AtomicBoolean tickQueued = new AtomicBoolean();
     private volatile @Nullable ScheduledFuture<?> poll;
     private @Nullable Long nonce;
-    private @Nullable Integer keptAfterReconfiguration;
+    private @Nullable Integer readAfterReconfiguration;
     private @Nullable ClientPacketListener heldListener;
     private long holdStartedAt;
     private boolean worldCreated;
+    private boolean sentAgain;
     private boolean done;
 
     /**
@@ -336,7 +337,7 @@ final class ClientScript {
 
     /**
      * Records the values that come from the server: the first must be the default 0, which the server sends at the
-     * join. Then it records 7, and 9 after the reconfiguration.
+     * join. Then it records 7, and after the reconfiguration that 7 came again, and 9.
      *
      * @param newValue the new value
      */
@@ -352,32 +353,36 @@ final class ClientScript {
 
         if (newValue == JoinCheck.SET_VALUE && !this.verdict.recorded(Steps.SYNCED_VALUE)) {
             this.verdict.record(Steps.SYNCED_VALUE, true, "The value " + newValue + " came from the server");
+        } else if (newValue == JoinCheck.SET_VALUE) {
+            this.sentAgain = true;
         } else if (newValue == JoinCheck.RECONFIGURED_VALUE && this.kind == CellKind.RECONFIGURE && !this.verdict.recorded(Steps.SYNCED_AFTER_RECONFIGURE)) {
-            var kept = this.keptAfterReconfiguration;
-            var detail = kept == null
+            var read = this.readAfterReconfiguration;
+            var detail = read == null
                     ? "The value " + newValue + " came from the server before JoinReconfigured"
-                    : "The client read " + kept + " after the reconfiguration, and then the value " + newValue + " came from the server";
-            this.verdict.record(Steps.SYNCED_AFTER_RECONFIGURE, kept != null, detail);
+                    : "The value " + read + " came again after the reconfiguration, and then the value " + newValue + " came from the server";
+            this.verdict.record(Steps.SYNCED_AFTER_RECONFIGURE, read != null, detail);
         }
 
         this.finishWhenDone();
     }
 
     /**
-     * Reads the synced value that the client kept through the reconfiguration. It must still be 7, because the server
-     * sends this message before it sets 9. Only the first message counts.
+     * Reads the synced value after the reconfiguration. It must be 7, and must have come from the server again, because
+     * the server sends this message after it sent the synced values again and before it sets 9. Only the first message
+     * counts.
      *
      * @param message the message
      */
     private void onReconfigured(JoinReconfigured message) {
-        if (!this.verdict.isRunning() || this.keptAfterReconfiguration != null) {
+        if (!this.verdict.isRunning() || this.readAfterReconfiguration != null) {
             return;
         }
 
-        var kept = this.value.get();
-        this.keptAfterReconfiguration = kept;
-        if (kept != JoinCheck.SET_VALUE) {
-            this.verdict.record(Steps.SYNCED_AFTER_RECONFIGURE, false, "After the reconfiguration the client reads " + kept + ", not " + JoinCheck.SET_VALUE);
+        var read = this.value.get();
+        this.readAfterReconfiguration = read;
+        if (read != JoinCheck.SET_VALUE || !this.sentAgain) {
+            var detail = "After the reconfiguration the client reads " + read + ", and " + JoinCheck.SET_VALUE + (this.sentAgain ? " came" : " did not come") + " from the server again";
+            this.verdict.record(Steps.SYNCED_AFTER_RECONFIGURE, false, detail);
         }
     }
 

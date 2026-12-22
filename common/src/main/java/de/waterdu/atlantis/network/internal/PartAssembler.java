@@ -13,7 +13,8 @@ import java.util.function.LongSupplier;
  * the message cap of the direction, so a peer that starts messages and never ends them holds at most one message cap.
  * A message whose parts do not all come within {@link #TIMEOUT_MILLIS} is dropped when the next part comes or when
  * {@link #expire()} runs. Parts that pass a cap or do not agree with each other are bad; the message they belong to is
- * dropped.
+ * dropped. A message that lost a part above the rate of the connection is dropped too ({@link #abandon(int)}), so that
+ * its bytes do not take the room of the next message.
  */
 public final class PartAssembler {
 
@@ -31,6 +32,7 @@ public final class PartAssembler {
     private final LongSupplier clock;
     private final Map<Integer, Pending> pending = new LinkedHashMap<>();
     private long held;
+    private @Nullable Integer abandoned;
 
     /**
      * Creates an assembler that uses the system clock.
@@ -75,6 +77,7 @@ public final class PartAssembler {
      *
      * @param part the part
      * @return the whole body of the message when this part completes it, or {@code null} while parts are missing
+     *     or if the message was abandoned
      * @throws BadFrameException if the part passes a cap, does not agree with the earlier parts of its message,
      *     starts a message when {@link #MAX_PENDING} messages wait, or makes the bytes that the assembler holds pass the
      *     message cap
@@ -82,6 +85,10 @@ public final class PartAssembler {
     synchronized byte @Nullable [] accept(Part part) {
         dropStale();
         check(part);
+
+        if (this.abandoned != null && this.abandoned == part.sequence()) {
+            return null;
+        }
 
         var message = this.pending.get(part.sequence());
         if (message == null) {
@@ -115,6 +122,17 @@ public final class PartAssembler {
     }
 
     /**
+     * Drops a message that lost a part, and ignores its parts that come later. The sender sends the parts of one
+     * message together, so only the last abandoned message can still get parts.
+     *
+     * @param sequence the sequence ID of the message
+     */
+    synchronized void abandon(int sequence) {
+        this.drop(sequence);
+        this.abandoned = sequence;
+    }
+
+    /**
      * Drops the messages that waited longer than {@link #TIMEOUT_MILLIS}. Call it from time to time, for example from
      * a tick, so that a peer that stops sending parts does not keep them.
      *
@@ -127,7 +145,7 @@ public final class PartAssembler {
     /**
      * @return the number of partial messages that the assembler holds
      */
-    synchronized int pending() {
+    public synchronized int pending() {
         return this.pending.size();
     }
 

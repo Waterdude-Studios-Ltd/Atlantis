@@ -49,6 +49,7 @@ public final class ClientNetwork {
     private static final int EXPIRE_INTERVAL_TICKS = 20;
 
     private static volatile @Nullable ClientChannel channel;
+    private static volatile FrameRate sendRate = FrameRate.forSending();
     private static volatile WeakReference<Connection> lastConnection = new WeakReference<>(null);
     private static int ticks;
 
@@ -69,6 +70,7 @@ public final class ClientNetwork {
      */
     public static void install(ClientChannel channel) {
         ClientNetwork.channel = channel;
+        ClientNetwork.sendRate = FrameRate.forSending();
         Frames.installClient(ClientNetwork::receive);
         Frames.handleOnClient(FrameKind.HELLO_REQUEST, ClientNetwork::onHelloRequest);
         Frames.handleOnClient(FrameKind.MESSAGE, ClientNetwork::onMessage);
@@ -121,31 +123,43 @@ public final class ClientNetwork {
         }
 
         var state = ClientNetwork.frames(listener);
-        if (state == null || !state.sendRate().tryAcquire(frames.size(), System.nanoTime())) {
+        if (state == null || !sendRate.tryAcquire(frames.size(), ClientNetwork.size(frames), System.nanoTime())) {
             return false;
         }
 
-        try {
-            state.sendAll(frames, frame -> channel.send(listener, frame));
-            return true;
-        } catch (UnsupportedOperationException e) {
-            AtlantisLogger.debug("Did not send frames to the server, which removed the channel: {}", e.toString());
-            return false;
-        }
+        return ClientNetwork.sendUnlimited(channel, listener, state, frames);
     }
 
     /**
-     * Forgets the addons whose messages were on for a connection, when a configuration of the connection starts. The
-     * server decides them again with its hello request. A server that does not send one, such as a server without
-     * Atlantis behind a proxy, or one whose hello timed out, leaves none on.
+     * Ends the game state of a connection when a configuration of the connection starts:
+     * <ul>
+     *     <li>It forgets the addons whose messages were on. The server decides them again with its hello request. A
+     *     server that does not send one, such as a server without Atlantis behind a proxy, or one whose hello timed out,
+     *     leaves none on.</li>
+     *     <li>It forgets the synced values, with {@link SyncedValues#onConfigurationStart(ConnectionFrames)}. The server
+     *     sends them again after the login.</li>
+     *     <li>It fails the requests that wait for a reply, with {@link Requests#onConfigurationStart()}.</li>
+     * </ul>
      *
      * @param connection the connection
      */
     public static void onConfigurationStart(Connection connection) {
         var state = ((FrameConnection) connection).atlantis$existingFrames();
-        var addons = state == null ? null : state.attached(ServerAddons.class);
+        if (state == null) {
+            return;
+        }
+
+        var addons = state.attached(ServerAddons.class);
         if (addons != null) {
             addons.enabled = Set.of();
+            addons.helloSent = false;
+        }
+
+        SyncedValues.onConfigurationStart(state);
+
+        var requests = state.attached(Requests.class);
+        if (requests != null) {
+            requests.onConfigurationStart();
         }
     }
 
@@ -189,6 +203,46 @@ public final class ClientNetwork {
         }
 
         Requests.expireAll(System.nanoTime());
+    }
+
+    /**
+     * @return the limits of the frames that this client sends on all its connections. The server keeps the limits of a
+     *     player across connections too, so a new connection of this client does not start with full ones.
+     */
+    static FrameRate sendRate() {
+        return sendRate;
+    }
+
+    /**
+     * Sends frames to the server as one unit, without a check of the rate.
+     *
+     * @param channel the channel of the loader, which the server has
+     * @param listener the client listener of the connection
+     * @param state the frame state of the connection
+     * @param frames the data of the frames, in the order to send them
+     * @return {@code true} if the frames were sent, {@code false} if the server removed the channel during the send
+     */
+    private static boolean sendUnlimited(ClientChannel channel, PacketListener listener, ConnectionFrames state, List<byte[]> frames) {
+        try {
+            state.sendAll(frames, frame -> channel.send(listener, frame));
+            return true;
+        } catch (UnsupportedOperationException e) {
+            AtlantisLogger.debug("Did not send frames to the server, which removed the channel: {}", e.toString());
+            return false;
+        }
+    }
+
+    /**
+     * @param frames the data of frames
+     * @return the number of bytes of all frames
+     */
+    private static long size(List<byte[]> frames) {
+        var size = 0L;
+        for (var frame : frames) {
+            size += frame.length;
+        }
+
+        return size;
     }
 
     /**
@@ -258,7 +312,8 @@ public final class ClientNetwork {
     /**
      * Handles the hello request of the server, on the client main thread: records the addons whose messages are on for
      * the connection, and replies with the hello of this client through the listener that got the request. A
-     * reconfiguration sends a new request on the same connection, which replaces the addons.
+     * reconfiguration sends a new request on the same connection, which replaces the addons. {@link #sendHello} sends
+     * the hello.
      *
      * @param listener the client listener of the connection
      * @param connection the frame state of the connection
@@ -277,7 +332,8 @@ public final class ClientNetwork {
             });
         }
 
-        connection.attachment(ServerAddons.class, ServerAddons::new).enabled = Set.copyOf(enabled);
+        var state = connection.attachment(ServerAddons.class, ServerAddons::new);
+        state.enabled = Set.copyOf(enabled);
 
         var addons = new HashMap<String, ClientInfo.AddonInfo>();
         local.forEach((id, hash) -> {
@@ -289,9 +345,31 @@ public final class ClientNetwork {
 
         var reply = new Hello.Reply(new ClientInfo(Atlantis.VERSION, Network.PROTOCOL, addons));
         var frames = FrameWriter.write(FrameKind.HELLO, reply::write, ClientNetwork.registryAccess(listener), PacketFlow.SERVERBOUND);
-        if (!ClientNetwork.send(listener, frames)) {
-            AtlantisLogger.debug("Could not send the Atlantis hello to the server, which does not have the channel");
+        if (!ClientNetwork.sendHello(listener, connection, state, frames)) {
+            AtlantisLogger.debug("Could not send the Atlantis hello to the server, which does not have the channel or asked for it again above the rate");
         }
+    }
+
+    /**
+     * Sends the hello of this client. The first hello of each configuration goes out also when this client is at its
+     * rate, such as after a large message just before a reconfiguration: without it, no messages would go until the next
+     * join. The larger burst of the server has room for it. An honest server asks once, so each other hello keeps to the
+     * rate.
+     *
+     * @param listener the client listener of the connection
+     * @param connection the frame state of the connection
+     * @param state the addons of the server, which record that the free hello of the configuration went
+     * @param frames the data of the frames of the hello
+     * @return {@code true} if the hello was sent
+     */
+    private static boolean sendHello(PacketListener listener, ConnectionFrames connection, ServerAddons state, List<byte[]> frames) {
+        var channel = ClientNetwork.channel;
+        if (state.helloSent || channel == null || !channel.canSend(listener)) {
+            return ClientNetwork.send(listener, frames);
+        }
+
+        state.helloSent = true;
+        return ClientNetwork.sendUnlimited(channel, listener, connection, frames);
     }
 
     /**
@@ -408,10 +486,12 @@ public final class ClientNetwork {
     }
 
     /**
-     * The addons whose messages are on for a connection, an attachment of the frame state of the connection.
+     * The addons whose messages are on for a connection, and whether the free hello of its configuration went, an
+     * attachment of the frame state of the connection.
      */
     private static final class ServerAddons {
 
         private volatile Set<String> enabled = Set.of();
+        private volatile boolean helloSent;
     }
 }

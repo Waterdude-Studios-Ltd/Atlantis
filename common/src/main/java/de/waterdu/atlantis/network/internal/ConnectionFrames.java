@@ -14,22 +14,20 @@ import java.util.function.Supplier;
 /**
  * The frame state of one side of one connection. Each {@code Connection} holds at most one, through
  * {@link FrameConnection}: it is made when the connection gets or sends its first frame, and dropped when the
- * connection handles its disconnection, in each phase. Thus no global state keeps a player after they leave.
+ * connection handles its disconnection, in each phase. Thus no global state keeps a player after they leave, except the
+ * {@link ReceiveRate} of the player, for some seconds.
  * <p>
  * It holds the {@link PartAssembler} of the direction that this side gets, the {@link BadFrames} of the peer, the
- * {@link FrameRate} that limits the frames of the peer and the one that limits the frames that this side sends, the
  * {@link HandlerFaults} that limit the warn lines of failed handlers, the lock that keeps the frames of one message
  * together on the wire, the count of the frames that this side sent, and the attachments of the tasks that use the
- * channel, such as the state of the handshake or the requests that wait for a reply. When the connection drops it,
- * each attachment that is {@link AutoCloseable} is closed.
+ * channel, such as the state of the handshake, the {@link ReceiveRate} or the requests that wait for a reply. When the
+ * connection drops it, each attachment that is {@link AutoCloseable} is closed.
  */
 public final class ConnectionFrames {
 
     private final PartAssembler parts;
     private final BadFrames badFrames = new BadFrames();
     private final HandlerFaults handlerFaults = new HandlerFaults();
-    private final FrameRate frameRate = FrameRate.forReceiving();
-    private final FrameRate sendRate = FrameRate.forSending();
     private final Object sendLock = new Object();
     private final Object attachmentLock = new Object();
     private final Map<Class<?>, Object> attachments = new HashMap<>();
@@ -72,20 +70,6 @@ public final class ConnectionFrames {
      */
     public HandlerFaults handlerFaults() {
         return this.handlerFaults;
-    }
-
-    /**
-     * @return the limit of the rate of the frames that this side gets
-     */
-    public FrameRate frameRate() {
-        return this.frameRate;
-    }
-
-    /**
-     * @return the limit of the rate of the frames that this side sends
-     */
-    public FrameRate sendRate() {
-        return this.sendRate;
     }
 
     /**

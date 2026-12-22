@@ -246,6 +246,16 @@ class FramesTest {
     }
 
     /**
+     * Checks that the log line of a disconnect names the problem of the last bad frame, in one line.
+     */
+    @Test
+    void theDisconnectLineNamesTheProblem() {
+        var line = Frames.disconnectLine("Water", new BadFrameException("Water sent the unknown MESSAGE a:b\nfake"));
+
+        assertThat(line).isEqualTo("Disconnected Water: 16 bad frames within 60 seconds. The last one: Water sent the unknown MESSAGE a:b?fake");
+    }
+
+    /**
      * Checks that the frame body is a registry buffer over the registries that the reader got.
      */
     @Test
