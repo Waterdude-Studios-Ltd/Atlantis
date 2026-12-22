@@ -32,6 +32,9 @@ dependencies {
     implementation("org.ow2.asm:asm-tree:9.8")
     implementation("org.ow2.asm:asm-analysis:9.8")
     implementation("com.electronwill.night-config:toml:3.8.3")
+    implementation("org.apache.maven:maven-artifact:3.8.5") {
+        isTransitive = false
+    }
 
     testImplementation(platform("org.junit:junit-bom:5.11.4"))
     testImplementation("org.junit.jupiter:junit-jupiter")
@@ -87,6 +90,10 @@ val generateVersions = tasks.register<WriteProperties>("generateVersions") {
     property("essentialsx", atlantis("essentialsx_version"))
 }
 
+sourceSets.test {
+    kotlin.srcDir("src/sharedTest/kotlin")
+}
+
 sourceSets.main {
     kotlin.srcDir("src/shared/kotlin")
     resources.srcDir(generateVersions.map { layout.buildDirectory.dir("generated/addon").get() })
@@ -98,6 +105,14 @@ java {
 
 tasks.test {
     useJUnitPlatform()
+}
+
+/**
+ * `kotlin-dsl` compiles a SAM conversion to a class. The test classes are compiled as those of an addon, with
+ * `invokedynamic`, because the permission scanner reads such classes.
+ */
+tasks.compileTestKotlin {
+    compilerOptions.freeCompilerArgs.add("-Xsam-conversions=indy")
 }
 
 val functionalTest: SourceSet = sourceSets.create("functionalTest") {

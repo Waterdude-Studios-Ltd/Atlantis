@@ -2,6 +2,7 @@ package de.waterdu.atlantis.addon.gradle
 
 import de.waterdu.atlantis.addon.gradle.lang.registerLangClass
 import de.waterdu.atlantis.addon.gradle.remote.GenerateUpdateJson
+import de.waterdu.atlantis.addon.gradle.remote.RestoreUpdateJson
 import de.waterdu.atlantis.addon.gradle.remote.UpdateJson
 import de.waterdu.atlantis.addon.gradle.remote.UploadUpdateJson
 import de.waterdu.atlantis.addon.gradle.runs.AddonClientElements
@@ -101,10 +102,10 @@ import java.net.URI
  *
  * The `addon { updates { } }` extension configures the addon's update JSON. `generateUpdateJson` writes it to
  * `build/addon/updates/<id>.json`, and `uploadUpdateJson` uploads it over SFTP. The upload reads the Gradle properties
- * `addon.updates.sftp.host`, `.port`, `.user`, `.password` and `.path`. Each one falls back to the `waterdude.sftp.*`
- * property of the same name (`waterdude.sftp.updatesPath` for the path), if it is set, for example in
- * `~/.gradle/gradle.properties`. Without a path, the upload fails. `-PnewUpdateJson` starts a new update JSON when the
- * URL is not set or the file does not exist yet.
+ * `addon.updates.sftp.host`, `.port`, `.user`, `.password` and `.path`, or the `waterdude.sftp.*` properties, for example
+ * from `~/.gradle/gradle.properties`, see [UpdateSftpSettings]. Without a path, the upload fails. `restoreUpdateJson`,
+ * which runs before each upload, restores a file whose upload was interrupted. `-PnewUpdateJson` starts a new update JSON
+ * when the URL is not set or the file does not exist yet.
  *
  * The `addon { hotswap { } }` extension configures hotswap for the server runs. By default, a server run loads
  * Atlantis' agent with `-javaagent` and turns on Trident's hotswap, reload and file watcher. It does not turn on Mixin's
@@ -441,7 +442,7 @@ class AddonPlugin : Plugin<Project> {
     }
 
     /**
-     * Adds the `generateUpdateJson` and `uploadUpdateJson` tasks.
+     * Adds the `generateUpdateJson`, `restoreUpdateJson` and `uploadUpdateJson` tasks.
      *
      * @param settings the settings of the addon's update JSON
      */
@@ -449,8 +450,7 @@ class AddonPlugin : Plugin<Project> {
         val processResources = tasks.named<ProcessResources>("processResources")
         val addonVersion = provider { version.toString() }
         fun flag(name: String): Provider<Boolean> = providers.gradleProperty(name).map { it != "false" }.orElse(false)
-        fun sftp(key: String, fallback: String = key): Provider<String> =
-            providers.gradleProperty("addon.updates.sftp.$key").orElse(providers.gradleProperty("waterdude.sftp.$fallback"))
+        val sftp = UpdateSftpSettings { providers.gradleProperty(it) }
 
         val generate = tasks.register<GenerateUpdateJson>("generateUpdateJson") {
             group = "addon"
@@ -469,16 +469,31 @@ class AddonPlugin : Plugin<Project> {
             outputDirectory.set(layout.buildDirectory.dir(UPDATES_DIR))
         }
 
+        val restore = tasks.register<RestoreUpdateJson>("restoreUpdateJson") {
+            group = "addon"
+            description = "Restores the update JSON on the SFTP server if its upload was interrupted. uploadUpdateJson runs it first. It changes the real server, unless -PdryRun is passed."
+            remotePath.set(sftp.path)
+            host.set(sftp.host)
+            port.set(sftp.port)
+            user.set(sftp.user)
+            password.set(sftp.password)
+            loginProperties.set(UpdateSftpSettings.PREFIX)
+            dryRun.set(flag("dryRun"))
+        }
+        generate.configure { mustRunAfter(restore) }
+
         tasks.register<UploadUpdateJson>("uploadUpdateJson") {
             group = "addon"
-            description = "Uploads the addon's update JSON over SFTP."
+            description = "Uploads the addon's update JSON over SFTP. It uploads to the real server, unless -PdryRun is passed."
+            dependsOn(restore)
             updates.set(generate.flatMap { it.outputDirectory })
-            remotePath.set(sftp("path", "updatesPath"))
+            remotePath.set(sftp.path)
             force.set(flag("force"))
-            host.set(sftp("host"))
-            port.set(sftp("port").orElse("22").map(String::toInt))
-            user.set(sftp("user"))
-            password.set(sftp("password"))
+            host.set(sftp.host)
+            port.set(sftp.port)
+            user.set(sftp.user)
+            password.set(sftp.password)
+            loginProperties.set(UpdateSftpSettings.PREFIX)
             dryRun.set(flag("dryRun"))
         }
     }

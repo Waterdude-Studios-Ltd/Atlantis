@@ -1,4 +1,4 @@
-import com.jcraft.jsch.ChannelSftp
+import de.waterdu.atlantis.addon.gradle.remote.RemoteFiles
 import de.waterdu.atlantis.addon.gradle.remote.VersionOrder
 import groovy.json.JsonOutput
 import groovy.xml.XmlParser
@@ -30,21 +30,43 @@ object MavenIndex {
     private val CHECKSUM = Regex("\\.(md5|sha1|sha256|sha512|asc)$")
     private val DATE = DateTimeFormatter.ISO_LOCAL_DATE.withZone(ZoneOffset.UTC)
 
-    fun update(sftp: ChannelSftp, root: String, view: RepositoryView, repositoryUrl: String, output: File, dryRun: Boolean, logger: Logger) {
-        val (html, count) = render(view, repositoryUrl)
+    /**
+     * Renders the page to a local file and uploads it.
+     *
+     * @param files the files of the server
+     * @param root the remote path of the repository
+     * @param view the repository to list
+     * @param repositoryUrl the public URL of the repository
+     * @param output the local file
+     * @param dryRun whether to upload nothing
+     * @param logger the logger
+     */
+    fun update(files: RemoteFiles, root: String, view: RepositoryView, repositoryUrl: String, output: File, dryRun: Boolean, logger: Logger) {
+        val (html, count) = render(view, repositoryUrl) { folder ->
+            logger.warn("The index does not show $folder: it has POMs, but no $METADATA. A publish of the artifact makes it again.")
+        }
         output.parentFile.mkdirs()
         output.writeText(html)
 
         if (dryRun) {
             logger.lifecycle("Would upload the index of $count artifact(s), preview at ${output.toURI()}")
         } else {
-            sftp.put(output.path, "${root.trimEnd('/')}/$INDEX")
+            files.put(output, "${root.trimEnd('/')}/$INDEX")
             logger.lifecycle("Updated the index of $count artifact(s)")
         }
     }
 
-    fun render(view: RepositoryView, repositoryUrl: String): Pair<String, Int> {
-        val described = crawl(view, "").map { describe(view, it) }
+    /**
+     * Renders the page.
+     *
+     * @param view the repository to list
+     * @param repositoryUrl the public URL of the repository
+     * @param onHidden gets the path of each folder that has versions with a POM but no metadata, which the page does not
+     *     show
+     * @return the page and the number of artifacts on it
+     */
+    fun render(view: RepositoryView, repositoryUrl: String, onHidden: (String) -> Unit = {}): Pair<String, Int> {
+        val described = crawl(view, "", onHidden).map { describe(view, it) }
         val byCoordinate = described.associateBy { "${it["group"]}:${it["artifact"]}" }
         val artifacts = described.map { artifact ->
             val implementation = byCoordinate[artifact["implementation"]] ?: return@map artifact
@@ -69,15 +91,30 @@ object MavenIndex {
         return template.replace(DATA_PLACEHOLDER, JsonOutput.toJson(data).replace("</", "<\\/")) to listed.size
     }
 
-    private fun crawl(view: RepositoryView, directory: String): List<String> {
+    /**
+     * Finds the folders of the artifacts, which have artifact metadata.
+     *
+     * @param view the repository
+     * @param directory the folder to start in
+     * @param onHidden gets the path of each folder that has versions with a POM but no metadata
+     * @return the folders of the artifacts, sorted
+     */
+    private fun crawl(view: RepositoryView, directory: String, onHidden: (String) -> Unit): List<String> {
         val entries = view.list(directory)
         if (entries.any { it.name == METADATA }) {
             return listOf(directory)
         }
-        return entries
+
+        val (versions, folders) = entries
             .filter { it.directory && !it.name.startsWith(".") }
-            .sortedBy { it.name }
-            .flatMap { crawl(view, if (directory.isEmpty()) it.name else "$directory/${it.name}") }
+            .map { if (directory.isEmpty()) it.name else "$directory/${it.name}" }
+            .sorted()
+            .partition { folder -> view.list(folder).any { !it.directory && it.name.endsWith(".pom") } }
+        if (versions.isNotEmpty()) {
+            onHidden(directory)
+        }
+
+        return folders.flatMap { crawl(view, it, onHidden) }
     }
 
     private fun describe(view: RepositoryView, directory: String): Map<String, Any?> {

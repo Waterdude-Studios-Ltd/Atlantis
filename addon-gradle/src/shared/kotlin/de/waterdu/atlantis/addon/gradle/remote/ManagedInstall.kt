@@ -45,11 +45,14 @@ object ManagedInstall {
      * Before it changes a file, the install lists the paths of the last install and of this one in the manifest. So
      * an install that fails midway still knows every file that it can have placed, and the next install removes them.
      *
+     * A file that is already at its place in [root] stays as it is. It belongs to the author, so the manifest does not
+     * list it, and no later install removes it.
+     *
      * @param root the game folder
      * @param folders the files to install, by the folder relative to [root] that they go into. Each file keeps its name.
      * @param linkFrom the folder whose files become hard links, such as a download cache that only this code writes,
      *     or `null` to copy every file
-     * @return the installed paths, relative to [root]
+     * @return the paths of the files, relative to [root]
      * @throws GradleException if a file does not exist, or two files would get the same path
      */
     fun install(root: File, folders: Map<String, Iterable<File>>, linkFrom: File? = null): List<String> {
@@ -71,18 +74,19 @@ object ManagedInstall {
         return withLock(root) {
             val manifest = root.resolve(MANIFEST)
             val previous = if (manifest.isFile) manifest.readLines().filter { it.isNotBlank() } else emptyList()
-            manifest.writeText((previous + placed.keys).distinct().joinToString("\n"))
+            val own = placed.filter { (path, file) -> isInPlace(file, root.resolve(path)) }.keys
+            manifest.writeText((previous + placed.keys - own).distinct().joinToString("\n"))
             for (path in previous - placed.keys) {
                 inside(root, path)?.delete()
             }
 
             val linkRoot = linkFrom?.toPath()?.toAbsolutePath()?.normalize()
-            for ((path, file) in placed) {
+            for ((path, file) in placed - own) {
                 val link = linkRoot != null && file.toPath().toAbsolutePath().normalize().startsWith(linkRoot)
                 place(file, root.resolve(path), link)
             }
 
-            manifest.writeText(placed.keys.joinToString("\n"))
+            manifest.writeText((placed.keys - own).joinToString("\n"))
             placed.keys.toList()
         }
     }
@@ -115,6 +119,17 @@ object ManagedInstall {
             }
         }
     }
+
+    /**
+     * Tells if a file is already at the path to install it at, also through a symbolic link to a folder. A hard link at
+     * another path is not in place.
+     *
+     * @param source the file to install
+     * @param target the path to install it at, with the name of [source]
+     * @return `true` if both are the same path
+     */
+    private fun isInPlace(source: File, target: File): Boolean =
+        target.exists() && source.absoluteFile.parentFile.canonicalFile == target.absoluteFile.parentFile.canonicalFile
 
     /**
      * Places one file.

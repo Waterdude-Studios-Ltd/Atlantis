@@ -152,7 +152,7 @@ abstract class GenerateUpdateJson : DefaultTask() {
                 logger.lifecycle("$source does not exist yet, the update JSON starts empty")
                 null
             } else {
-                throw GradleException("$source does not exist. Check the URL, or pass -PnewUpdateJson to start a new update JSON")
+                throw GradleException("$source does not exist. If an upload of it was interrupted, run restoreUpdateJson. Otherwise check the URL, or pass -PnewUpdateJson to start a new update JSON")
             }
         }
         val merged = UpdateJson.merge(UpdateJson.parse(fetched), release, force.get())

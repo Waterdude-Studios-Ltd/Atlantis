@@ -97,7 +97,7 @@ object ArclightRuns {
         RecordActiveRun.recordBefore(this, cell, task)
         val path = GenerateAddonIdeaRuns.taskPath(this, task.name)
         ideaRuns.configure {
-            gradleRuns.put(RunNames.serverIdeName(cell), path)
+            gradleRuns.put(RunNames.serverIdeName(project, cell), path)
             gameFolders.add(folder.asFile)
         }
         return task

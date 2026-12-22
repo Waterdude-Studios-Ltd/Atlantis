@@ -12,12 +12,13 @@ import java.util.Collections
 import kotlin.concurrent.thread
 
 /**
- * A fake RCON server on the loopback address, which records the commands it gets. It accepts any password. After
- * `stop`, it closes its port, as a server that stops does.
+ * A fake RCON server on the loopback address, which records the commands it gets. It accepts any password, unless
+ * [refuseLogin] is set. After `stop`, it closes its port, as a server that stops does.
  *
+ * @param refuseLogin whether the server refuses each password, as the server of another project does
  * @param answer gives the response to a command
  */
-class FakeRcon(private val answer: (String) -> String = { "" }) : Closeable {
+class FakeRcon(private val refuseLogin: Boolean = false, private val answer: (String) -> String = { "" }) : Closeable {
 
     private val server = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
     private val worker = thread(isDaemon = true) { serve() }
@@ -68,7 +69,7 @@ class FakeRcon(private val answer: (String) -> String = { "" }) : Closeable {
         while (true) {
             val packet = runCatching { read(input) }.getOrNull() ?: return
             if (packet.type == RconClient.TYPE_LOGIN) {
-                output.write(RconClient.encode(packet.id, RconClient.TYPE_COMMAND, ""))
+                output.write(RconClient.encode(if (refuseLogin) -1 else packet.id, RconClient.TYPE_COMMAND, ""))
                 continue
             }
 

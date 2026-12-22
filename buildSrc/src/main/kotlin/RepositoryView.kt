@@ -1,6 +1,4 @@
-import com.jcraft.jsch.ChannelSftp
-import de.waterdu.atlantis.addon.gradle.remote.list
-import de.waterdu.atlantis.addon.gradle.remote.read
+import de.waterdu.atlantis.addon.gradle.remote.RemoteFiles
 import java.io.File
 
 interface RepositoryView {
@@ -11,12 +9,31 @@ interface RepositoryView {
 
     fun read(path: String): String?
 
-    class Sftp(private val sftp: ChannelSftp, root: String) : RepositoryView {
+    /**
+     * The repository on the server. [RemoteFiles] restores each file whose upload was interrupted before the view lists
+     * or reads its folder.
+     *
+     * @param files the files of the server
+     * @param root the remote path of the repository
+     */
+    class Sftp(private val files: RemoteFiles, root: String) : RepositoryView {
         private val root = root.trimEnd('/')
 
-        override fun list(path: String) = sftp.list(resolve(path)).map { Entry(it.filename, it.attrs.isDir, it.attrs.mTime.toLong()) }
+        /**
+         * Lists a folder of the repository.
+         *
+         * @param path the path of the folder, relative to the repository
+         * @return the entries, without the leftovers of interrupted uploads
+         */
+        override fun list(path: String) = files.list(resolve(path)).map { Entry(it.name, it.directory, it.modified) }
 
-        override fun read(path: String) = sftp.read(resolve(path))
+        /**
+         * Reads a file of the repository.
+         *
+         * @param path the path of the file, relative to the repository
+         * @return the content of the file, or `null` if it does not exist
+         */
+        override fun read(path: String) = files.read(resolve(path))
 
         private fun resolve(path: String) = if (path.isEmpty()) root else "$root/$path"
     }

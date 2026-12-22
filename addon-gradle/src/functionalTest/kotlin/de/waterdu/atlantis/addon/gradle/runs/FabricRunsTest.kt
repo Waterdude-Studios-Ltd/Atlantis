@@ -468,6 +468,44 @@ class FabricRunsTest {
     }
 
     /**
+     * Checks that the runs of an addon in a subproject have the project path in their names, those that Loom writes and
+     * those that are Gradle tasks, that a server start in the IDE records the active cell, and that a new base port
+     * reaches the client run.
+     */
+    @Test
+    fun theRunsOfASubprojectNameTheirProject() {
+        val build = AddonBuild("subproject-runs")
+        build.settingsImports = IMPORTS
+        build.settings = """
+            |addonRuns {
+            |    cell(Platform.FABRIC, Integration.NONE)
+            |    cell(Platform.ARCLIGHT_FABRIC, Integration.NONE)
+            |}
+            |include("sub")
+            """.trimMargin()
+        build.addonPluginRequest = "id(\"de.waterdu.atlantis.addon\") apply false"
+        build.files["sub/build.gradle.kts"] = "plugins {\n    id(\"de.waterdu.atlantis.addon\")\n}\n"
+        build.files["sub/$ADDON_JSON"] = ADDON_METADATA
+
+        build.run("help", "-Didea.sync.active=true")
+        build.runAgain("help", "-Didea.sync.active=true")
+
+        val configs = build.dir.resolve(RUN_CONFIGURATIONS)
+        val server = configs.resolve("Addon_Server__Fabric__None____sub__sub.xml")
+        val client = configs.resolve("Addon_Client__Fabric__None____sub__sub.xml")
+        val arclight = configs.resolve("Addon_Server__Arclight_Fabric__None____sub_.xml")
+        assertEquals(setOf(server.name, client.name, arclight.name, "Addon_Client__Arclight_Fabric__None____sub__sub.xml"), configs.list()?.toSet())
+        assertTrue("name=\"Addon Server (Fabric, None) (:sub)\"" in server.readText(), server.readText())
+        assertTrue("name=\"Addon Server (Arclight Fabric, None) (:sub)\"" in arclight.readText(), arclight.readText())
+        assertTrue(":sub:prepareAddonRunFabricNone :sub:recordActiveRunFabricNone" in server.readText(), server.readText())
+
+        val properties = build.dir.resolve("gradle.properties")
+        properties.writeText(properties.readText() + "addon.runs.basePort=26000\n")
+        build.runAgain("help", "-Didea.sync.active=true")
+        assertEquals("--quickPlayMultiplayer 127.0.0.1:26010", option(client.readText(), "PROGRAM_PARAMETERS"))
+    }
+
+    /**
      * Checks that `addon.runs.basePort` moves the ports of the server and of the client's quick play, and that an empty
      * `addon.runs.serverIp` makes the server bind all addresses while the client joins the loopback address.
      */

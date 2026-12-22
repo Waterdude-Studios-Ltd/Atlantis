@@ -47,6 +47,7 @@ object UpdateJson {
     private const val PROMOS = "promos"
     private const val USER_AGENT = "Atlantis-addon-Gradle (+https://waterdu.de/)"
     private val TIMEOUT = Duration.ofSeconds(20)
+    private val FENCE = Regex("^\\s*(`{3,}|~{3,})(.*)$")
 
     /**
      * Parses an update JSON.
@@ -172,7 +173,7 @@ object UpdateJson {
     /**
      * Finds the section of a Markdown changelog for a version. The section starts at the first heading whose text
      * starts with the version (optionally in brackets or with a `v` prefix), and stops at the next heading of the same
-     * or a higher level.
+     * or a higher level. Lines in a fenced code block are not headings.
      *
      * @param markdown the Markdown changelog
      * @param version the version to find
@@ -181,7 +182,8 @@ object UpdateJson {
     fun changelogSection(markdown: String, version: String): String? {
         val heading = Regex("^(#{1,6})\\s+\\[?v?${Regex.escape(version)}]?(?![0-9A-Za-z.+-]).*$")
         val lines = markdown.lines()
-        val start = lines.indexOfFirst { heading.matches(it.trimEnd()) }
+        val code = codeLines(lines)
+        val start = lines.indices.firstOrNull { it !in code && heading.matches(lines[it].trimEnd()) } ?: -1
         if (start < 0) {
             return null
         }
@@ -190,9 +192,42 @@ object UpdateJson {
         val end = (start + 1 until lines.size).firstOrNull { index ->
             val line = lines[index]
             val depth = line.takeWhile { it == '#' }.length
-            depth in 1..level && line.getOrNull(depth)?.isWhitespace() == true
+            index !in code && depth in 1..level && line.getOrNull(depth)?.isWhitespace() == true
         } ?: lines.size
         return lines.subList(start + 1, end).joinToString("\n").trim()
+    }
+
+    /**
+     * Finds the lines of the fenced code blocks of a Markdown text, with their fences. As in CommonMark, a block opens
+     * with three or more backticks or tildes, closes with at least as many of the same character and no other text, and
+     * goes on to the end of the text if nothing closes it. A fence can have any indent, because a list item can hold it.
+     *
+     * @param lines the lines of the text
+     * @return the indices of the lines
+     */
+    private fun codeLines(lines: List<String>): Set<Int> {
+        val code = mutableSetOf<Int>()
+        var open: String? = null
+        lines.forEachIndexed { index, line ->
+            val (fence, text) = FENCE.find(line)?.destructured ?: run {
+                if (open != null) code += index
+                return@forEachIndexed
+            }
+
+            val opened = open
+            if (opened == null) {
+                if (fence[0] == '`' && '`' in text) {
+                    return@forEachIndexed
+                }
+
+                open = fence
+            } else if (fence[0] == opened[0] && fence.length >= opened.length && text.isBlank()) {
+                open = null
+            }
+            code += index
+        }
+
+        return code
     }
 
     /**

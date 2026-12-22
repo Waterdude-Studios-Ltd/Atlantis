@@ -14,6 +14,7 @@ import org.gradle.api.tasks.TaskAction
 import org.gradle.api.tasks.UntrackedTask
 import org.gradle.api.tasks.options.Option
 import java.io.IOException
+import java.net.SocketTimeoutException
 
 /**
  * Asks the running addon server to apply the addon's new classes. It talks to the server of the active cell, which is
@@ -78,7 +79,7 @@ abstract class AddonReload : DefaultTask() {
     abstract val force: Property<Boolean>
 
     /**
-     * How long to wait for the change to complete, in seconds. Defaults to 300.
+     * How long to wait for the server to start and complete the change, in seconds. Defaults to 300.
      */
     @get:Internal
     abstract val timeoutSeconds: Property<Int>
@@ -113,21 +114,44 @@ abstract class AddonReload : DefaultTask() {
                 append(" --force")
             }
         }
+        val client = connect(target, rcon)
         try {
-            RconClient(rcon.host, rcon.port).use { client ->
-                client.login(rcon.password)
+            client.use {
                 logger.lifecycle("> /$command")
-                val response = client.command(command).replace(FORMATTING, "").trim()
+                val wait = Wait(target)
+                val response = wait.send(client, command)
                 if (response.isNotEmpty()) {
                     logger.lifecycle(response)
                 }
 
                 val number = CHANGE.find(response)?.groupValues?.get(1)
                     ?: throw GradleException("The server did not start the change: ${response.ifEmpty { "no response" }}")
-                await(client, number)
+                await(client, number, wait)
             }
+        } catch (e: SocketTimeoutException) {
+            throw GradleException("${target.description.replaceFirstChar(Char::uppercaseChar)} did not answer in ${timeoutSeconds.get()} seconds. The command was sent, so the change can still complete: see the log of the server.", e)
         } catch (e: IOException) {
-            throw GradleException("Can't send '$command' over RCON to ${rcon.host}:${rcon.port}. Is ${target.description} running? (${e.message})", e)
+            throw GradleException("The connection to ${target.description} broke after '$command' was sent: ${e.message}. See the log of the server.", e)
+        }
+    }
+
+    /**
+     * Connects to RCON and logs in.
+     *
+     * @param target the server
+     * @param rcon the RCON settings of the server
+     * @return the logged-in client
+     * @throws GradleException if the server cannot be reached, refuses the password or does not answer
+     */
+    private fun connect(target: RunTarget, rcon: RunTarget.RconSettings): RconClient {
+        var client: RconClient? = null
+        try {
+            client = RconClient(rcon.host, rcon.port)
+            client.login(rcon.password)
+            return client
+        } catch (e: IOException) {
+            client?.close()
+            throw GradleException("Can't log in over RCON to ${rcon.host}:${rcon.port}. Is ${target.description} running? Nothing was sent. (${e.message})", e)
         }
     }
 
@@ -136,25 +160,72 @@ abstract class AddonReload : DefaultTask() {
      *
      * @param client the logged-in RCON client
      * @param number the change number
+     * @param wait the time that is left
      * @throws GradleException if the change fails, is unknown, or does not complete in time
      */
-    private fun await(client: RconClient, number: String) {
+    private fun await(client: RconClient, number: String, wait: Wait) {
         val command = "atlantis trident result $number"
-        val deadline = System.nanoTime() + timeoutSeconds.get() * 1_000_000_000L
         val finished = Regex("Change #$number \\(\\w+\\) finished\\.")
         while (true) {
             Thread.sleep(POLL_MILLIS)
-            val response = client.command(command).replace(FORMATTING, "").trim()
+            wait.notice()
+            if (wait.isOver()) {
+                throw GradleException("Change #$number is still running after ${timeoutSeconds.get()} seconds")
+            }
+
+            val response = wait.send(client, command)
             when {
-                response.contains(STILL_RUNNING) -> if (System.nanoTime() > deadline) {
-                    throw GradleException("Change #$number is still running after ${timeoutSeconds.get()} seconds")
-                }
+                response.contains(STILL_RUNNING) -> continue
                 finished.containsMatchIn(response) -> {
                     logger.lifecycle(response)
                     return
                 }
                 else -> throw GradleException(response.ifEmpty { "No result for change #$number" })
             }
+        }
+    }
+
+    /**
+     * The time that one reload can take. It logs once, after 10 seconds, that the task still waits.
+     *
+     * @param target the server
+     */
+    private inner class Wait(private val target: RunTarget) {
+
+        private val start = System.nanoTime()
+        private val deadline = start + timeoutSeconds.get() * NANOS_PER_SECOND
+        private var noticed = false
+
+        /**
+         * Tells if the time is over.
+         *
+         * @return `true` if it is
+         */
+        fun isOver(): Boolean = System.nanoTime() >= deadline
+
+        /**
+         * Logs that the task still waits, once, if it has waited for 10 seconds.
+         */
+        fun notice() {
+            if (noticed || System.nanoTime() - start < NOTICE_SECONDS * NANOS_PER_SECOND) {
+                return
+            }
+
+            noticed = true
+            logger.lifecycle("Still waiting for ${target.description}, for up to ${timeoutSeconds.get()} seconds.")
+        }
+
+        /**
+         * Sends a command and waits for its answer for the time that is left, because a server that applies a change
+         * answers only after it.
+         *
+         * @param client the logged-in RCON client
+         * @param command the command
+         * @return the answer, without formatting codes
+         */
+        fun send(client: RconClient, command: String): String {
+            val left = ((deadline - System.nanoTime()) / NANOS_PER_MILLI).coerceIn(1, Int.MAX_VALUE.toLong())
+            return client.command(command, left.toInt(), ::notice).replace(FORMATTING, "").trim()
         }
     }
 
@@ -172,6 +243,9 @@ abstract class AddonReload : DefaultTask() {
         const val DEFAULT_TIMEOUT_SECONDS = 300
 
         private const val POLL_MILLIS = 250L
+        private const val NOTICE_SECONDS = 10L
+        private const val NANOS_PER_MILLI = 1_000_000L
+        private const val NANOS_PER_SECOND = 1_000_000_000L
         private const val STILL_RUNNING = "is still running"
         private val ACTIONS = setOf("hotswap", "reinit", "reload")
         private val FORMATTING = Regex("§.")

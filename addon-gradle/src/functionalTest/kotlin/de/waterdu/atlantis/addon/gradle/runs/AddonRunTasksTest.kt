@@ -88,6 +88,94 @@ class AddonRunTasksTest {
     }
 
     /**
+     * Checks that `addonStop --all` stops and awaits the servers of the addon although the server of another project,
+     * which refuses the password, has the port of an earlier cell, and that it then fails and names that cell.
+     */
+    @Test
+    fun addonStopAllGoesOnAfterARefusedLogin() {
+        FakeRcon().use { fabric ->
+            FakeRcon(refuseLogin = true).use { other ->
+                FakeRcon().use { arclight ->
+                    val build = twoCells("stop-all-refused")
+                    build.files["run/neoforge-none/server/server.properties"] = fabric.serverProperties()
+                    build.files[FABRIC_PROPERTIES] = other.serverProperties()
+                    build.files[ARCLIGHT_PROPERTIES] = arclight.serverProperties()
+
+                    val output = build.fail("addonStop", "--all").output
+
+                    listOf(fabric, arclight).forEach { assertEquals(listOf("stop"), it.commands, "each server of the addon stops") }
+                    assertEquals(emptyList<String>(), other.commands)
+                    listOf("NeoForge, None", "Arclight Fabric, None").forEach { cell ->
+                        assertTrue("Stopped the server of the cell $cell." in output, output)
+                    }
+                    assertTrue("Could not log in over RCON to the server of the cell Fabric, None" in output, output)
+                }
+            }
+        }
+    }
+
+    /**
+     * Checks that `addonReload` waits for a server that answers after more than the 10 seconds of the login timeout, to
+     * the reload command and to the request for the result.
+     */
+    @Test
+    fun addonReloadWaitsForABusyServer() {
+        val busy = FakeRcon { command ->
+            Thread.sleep(11_000)
+            when (command) {
+                "atlantis trident reload functional" -> "Started the reload of functional as change #7."
+                "atlantis trident result 7" -> "Change #7 (reload) finished. Reloaded addon functional."
+                else -> "Unknown command."
+            }
+        }
+        busy.use {
+            val build = twoCells("reload-busy")
+            build.files["src/main/resources/addon.json"] = """{"id": "functional", "version": "1.0.0"}"""
+            build.files[FABRIC_PROPERTIES] = busy.serverProperties()
+
+            val output = build.run("addonReload", "--cell", FABRIC).output
+
+            assertTrue("Change #7 (reload) finished." in output, output)
+            assertEquals(1, Regex("Still waiting for the server of the cell Fabric, None").findAll(output).count(), output)
+        }
+    }
+
+    /**
+     * Checks what `addonReload` says when it gives up: nothing was sent if the login gets no answer, the change can still
+     * complete if the command gets none, and the change still runs if the server says so until the end.
+     */
+    @Test
+    fun addonReloadSaysWhatATimeoutMeans() {
+        val build = twoCells("reload-timeout")
+        build.build += "\ntasks.named<de.waterdu.atlantis.addon.gradle.AddonReload>(\"addonReload\") { timeoutSeconds.set(2) }\n"
+        build.files["src/main/resources/addon.json"] = """{"id": "functional", "version": "1.0.0"}"""
+        ServerSocket(0, 50, InetAddress.getLoopbackAddress()).use { silent ->
+            build.files[FABRIC_PROPERTIES] = "enable-rcon=true\nrcon.port=${silent.localPort}\nrcon.password=functional\n"
+
+            val output = build.fail("addonReload", "--cell", FABRIC).output
+
+            assertTrue("Nothing was sent" in output, output)
+            assertFalse("can still complete" in output, output)
+        }
+
+        FakeRcon { Thread.sleep(5_000).let { "" } }.use { hung ->
+            build.files[FABRIC_PROPERTIES] = hung.serverProperties()
+
+            val output = build.fail("addonReload", "--cell", FABRIC).output
+
+            assertTrue("can still complete" in output, output)
+        }
+
+        FakeRcon { command -> if ("result" in command) "Change #7 is still running." else "Started the reload of functional as change #7." }.use { slow ->
+            build.files[FABRIC_PROPERTIES] = slow.serverProperties()
+
+            val output = build.fail("addonReload", "--cell", FABRIC).output
+
+            assertTrue("Change #7 is still running after 2 seconds" in output, output)
+        }
+    }
+
+    /**
      * Checks that `addonReload` and `addonStop` no longer reach the server run of the plugin before cells: with two
      * selected cells and none active, both fail and name `--cell` and the cells, even if `run/server` has RCON set up.
      * The old `prepareAddonRun` task is gone too.

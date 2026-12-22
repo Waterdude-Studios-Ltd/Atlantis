@@ -2,10 +2,18 @@ package de.waterdu.atlantis.addon.gradle.permissions
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.function.ThrowingSupplier
 import org.junit.jupiter.api.io.TempDir
+import org.objectweb.asm.ClassWriter
+import org.objectweb.asm.Handle
+import org.objectweb.asm.MethodVisitor
+import org.objectweb.asm.Opcodes
+import org.objectweb.asm.Type
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 import javax.tools.ToolProvider
 import kotlin.io.path.extension
 import kotlin.io.path.readBytes
@@ -74,6 +82,234 @@ class PermissionScannerTest {
         assertTrue(result.nodes.isEmpty())
         assertEquals(1, result.dynamic.size)
         assertTrue(result.dynamic.single().startsWith("Sites#dynamic"))
+    }
+
+    /**
+     * Checks that a node that a lambda captures is followed to the method that makes the lambda: a node built at runtime
+     * is a dynamic site, a literal in a local variable is recorded with its captured default, and a parameter of the
+     * method is a forwarding wrapper. The same holds for a lambda in a lambda. A node that is a parameter of the lambda
+     * itself is a dynamic site, because no caller of it is a check site.
+     */
+    @Test
+    fun followsCapturedNodes() {
+        val result = scan(
+            """
+            public class Sites {
+                java.util.function.Predicate<Object> built(String name) {
+                    var node = "mod." + name;
+                    return source -> Permissions.check(source, node, PermissionDefault.ALL);
+                }
+
+                java.util.function.Predicate<Object> literal() {
+                    var node = "mod.literal";
+                    var fallback = PermissionDefault.ADMIN;
+                    return source -> Permissions.check(source, node, fallback);
+                }
+
+                java.util.function.Predicate<Object> forward(String node, PermissionDefault fallback) {
+                    return source -> this.toString() != null && Permissions.check(source, node, fallback);
+                }
+
+                java.util.function.Supplier<java.util.function.Predicate<Object>> nested(String name) {
+                    var first = "mod.nested";
+                    var second = name + ".nested";
+                    return () -> source -> Permissions.check(source, first, PermissionDefault.OWNER) || Permissions.check(source, second, PermissionDefault.OWNER);
+                }
+
+                void each(java.util.List<String> nodes, Object source) {
+                    nodes.forEach(node -> Permissions.check(source, node, PermissionDefault.ALL));
+                }
+            }
+            """
+        )
+
+        assertEquals(emptyList<String>(), result.errors)
+        assertEquals(mapOf("mod.literal" to "ADMIN", "mod.nested" to "OWNER"), result.nodes.associate { it.node to it.fallback })
+        assertEquals(3, result.dynamic.size, "${result.dynamic}")
+        assertEquals(listOf("built", "each", "nested"), result.dynamic.map { it.substringAfter("lambda$").substringBefore('$') }.sorted())
+    }
+
+    /**
+     * Checks that captured nodes are followed out of the lambdas that the Kotlin compiler makes too, and that a local
+     * function that makes a reference to itself does not stop the scan.
+     */
+    @Test
+    fun followsCapturedNodesInKotlin() {
+        val scanner = PermissionScanner()
+        for (name in listOf("KotlinSites", "KotlinSitesKt")) {
+            scanner.scan(KotlinSites::class.java.getResourceAsStream("$name.class")!!.use { it.readBytes() })
+        }
+        val result = scanner.result()
+
+        assertEquals(emptyList<String>(), result.errors)
+        assertTrue(result.nodes.isEmpty())
+        assertEquals(listOf("built", "repeated"), result.dynamic.map { it.substringAfter('#').substringBefore('$') }, "${result.dynamic}")
+    }
+
+    /**
+     * Checks a method that makes a reference to itself, which Kotlin 2.2 makes of a local function in a lambda that passes
+     * itself on, such as `repeated` in `KotlinSites.kt`. Later compilers put a method between the two, so the shape is
+     * generated here.
+     */
+    @Test
+    fun followsAFunctionThatPassesItselfOn() {
+        val name = "repeated\$lambda\$0\$schedule"
+
+        val result = scanInTime(generated(mapOf(name to listOf(name))))
+
+        assertEquals(emptyList<String>(), result.errors)
+        assertTrue(result.nodes.isEmpty())
+        assertEquals(listOf("Generated#$name: the node is not a constant"), result.dynamic)
+    }
+
+    /**
+     * Checks lambdas that make each other. Each of 40 lambdas makes all of them, so the number of paths between them is
+     * far too large to follow each one. The literal that one method outside gives them is found, and so is a dynamic site
+     * if no method outside makes one.
+     */
+    @Test
+    fun followsLambdasThatMakeEachOther() {
+        val names = List(40) { "lambda\$loop\$$it" }
+
+        val closed = scanInTime(generated(names.associateWith { names }))
+        assertTrue(closed.nodes.isEmpty())
+        assertEquals(40, closed.dynamic.size)
+
+        val open = scanInTime(generated(names.associateWith { names } + ("outside" to listOf(names.first()))))
+        assertEquals(listOf("mod.generated"), open.nodes.map { it.node })
+        assertEquals(40, open.nodes.single().sites.size)
+        assertTrue(open.dynamic.isEmpty(), "${open.dynamic}")
+    }
+
+    /**
+     * Checks a node that a chain of 5000 lambdas passes on, and a class with that many lambdas.
+     */
+    @Test
+    fun followsALongChainOfLambdas() {
+        val names = List(5_000) { "lambda\$chain\$$it" }
+        val calls = names.zipWithNext { inner, outer -> outer to listOf(inner) }.toMap() + (names.first() to emptyList()) + ("outside" to listOf(names.last()))
+
+        val result = scanInTime(generated(calls, sites = setOf(names.first())))
+
+        assertEquals(emptyList<String>(), result.errors)
+        assertEquals(listOf("mod.generated"), result.nodes.map { it.node })
+    }
+
+    /**
+     * Checks a literal that is copied through 2000 local variables.
+     */
+    @Test
+    fun followsALongChainOfLocalVariables() {
+        val count = 2_000
+        val writer = ClassWriter(ClassWriter.COMPUTE_MAXS)
+        writer.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, "Generated", null, "java/lang/Object", null)
+        writer.visitMethod(Opcodes.ACC_STATIC, "copies", "()V", null, null).apply {
+            visitCode()
+            visitLdcInsn("mod.generated")
+            visitVarInsn(Opcodes.ASTORE, 0)
+            repeat(count) {
+                visitVarInsn(Opcodes.ALOAD, it)
+                visitVarInsn(Opcodes.ASTORE, it + 1)
+            }
+            visitCheck { visitVarInsn(Opcodes.ALOAD, count) }
+            visitInsn(Opcodes.RETURN)
+            visitMaxs(0, 0)
+            visitEnd()
+        }
+
+        val result = scanInTime(writer.toByteArray())
+
+        assertEquals(listOf("mod.generated"), result.nodes.map { it.node })
+    }
+
+    /**
+     * Checks that a file that is not a class and a class whose code cannot be analyzed give an error that names them, and
+     * that the scan of the other classes goes on.
+     */
+    @Test
+    fun anErrorNamesItsClass() {
+        val writer = ClassWriter(0)
+        writer.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, "example/Broken", null, "java/lang/Object", null)
+        writer.visitMethod(Opcodes.ACC_STATIC, "broken", "()V", null, null).apply {
+            visitCode()
+            visitCheck { visitInsn(Opcodes.POP) }
+            visitInsn(Opcodes.RETURN)
+            visitMaxs(4, 0)
+            visitEnd()
+        }
+
+        val scanner = PermissionScanner()
+        scanner.scan(byteArrayOf(1, 2, 3), "example/NoClass.class")
+        scanner.scan(writer.toByteArray(), "example/Broken.class")
+        scanner.scan(generated(mapOf("lambda\$one" to emptyList(), "outside" to listOf("lambda\$one"))))
+        val result = scanner.result()
+
+        assertEquals(2, result.errors.size, "${result.errors}")
+        assertTrue("example/NoClass.class" in result.errors[0], result.errors[0])
+        assertTrue("example.Broken" in result.errors[1], result.errors[1])
+        assertEquals(listOf("mod.generated"), result.nodes.map { it.node })
+    }
+
+    /**
+     * Scans a class, and fails if that takes more than 30 seconds.
+     *
+     * @param bytes the bytes of the class file
+     * @return the result of the scan
+     */
+    private fun scanInTime(bytes: ByteArray): PermissionScanner.Result = assertTimeoutPreemptively(Duration.ofSeconds(30), ThrowingSupplier {
+        PermissionScanner().apply { scan(bytes) }.result()
+    })
+
+    /**
+     * Makes a class with static methods that make lambdas of each other. Each method whose name has `lambda` gets a node
+     * as its only parameter and passes it on. Each other method passes on `mod.generated`.
+     *
+     * @param methods the names of the methods, with the names of the methods that each one makes a lambda of
+     * @param sites the methods that check their node
+     * @return the bytes of the class file
+     */
+    private fun generated(methods: Map<String, List<String>>, sites: Set<String> = methods.keys.filter { "lambda" in it }.toSet()): ByteArray {
+        val factory = Handle(
+            Opcodes.H_INVOKESTATIC, "java/lang/invoke/LambdaMetafactory", "metafactory",
+            "(Ljava/lang/invoke/MethodHandles\$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/CallSite;", false
+        )
+        val run = Type.getMethodType("()V")
+        val writer = ClassWriter(ClassWriter.COMPUTE_MAXS)
+        writer.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, "Generated", null, "java/lang/Object", null)
+        for ((name, made) in methods) {
+            val lambda = "lambda" in name
+            writer.visitMethod(Opcodes.ACC_STATIC, name, if (lambda) "(Ljava/lang/String;)V" else "()V", null, null).apply {
+                val node = { if (lambda) visitVarInsn(Opcodes.ALOAD, 0) else visitLdcInsn("mod.generated") }
+                visitCode()
+                if (name in sites) {
+                    visitCheck(node)
+                }
+
+                for (other in made) {
+                    node()
+                    visitInvokeDynamicInsn("run", "(Ljava/lang/String;)Ljava/lang/Runnable;", factory, run, Handle(Opcodes.H_INVOKESTATIC, "Generated", other, "(Ljava/lang/String;)V", false), run)
+                    visitInsn(Opcodes.POP)
+                }
+                visitInsn(Opcodes.RETURN)
+                visitMaxs(0, 0)
+                visitEnd()
+            }
+        }
+
+        return writer.toByteArray()
+    }
+
+    /**
+     * Adds a check of a node.
+     *
+     * @param node adds the node
+     */
+    private fun MethodVisitor.visitCheck(node: () -> Unit) {
+        visitInsn(Opcodes.ACONST_NULL)
+        node()
+        visitFieldInsn(Opcodes.GETSTATIC, "de/waterdu/atlantis/permission/PermissionDefault", "ALL", "Lde/waterdu/atlantis/permission/PermissionDefault;")
+        visitMethodInsn(Opcodes.INVOKESTATIC, "de/waterdu/atlantis/permission/Permissions", "check", "(Ljava/lang/Object;Ljava/lang/String;Lde/waterdu/atlantis/permission/PermissionDefault;)Z", false)
+        visitInsn(Opcodes.POP)
     }
 
     /**

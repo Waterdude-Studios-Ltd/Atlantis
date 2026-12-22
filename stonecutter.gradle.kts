@@ -1,7 +1,7 @@
 import de.waterdu.atlantis.addon.gradle.remote.GenerateUpdateJson
+import de.waterdu.atlantis.addon.gradle.remote.RestoreUpdateJson
 import de.waterdu.atlantis.addon.gradle.remote.SftpTask
 import de.waterdu.atlantis.addon.gradle.remote.UpdateJson
-import de.waterdu.atlantis.addon.gradle.remote.UploadUpdateJson
 import joincheck.JoinCheck
 import joincheck.JoinCheckPrepare
 import joincheck.Side
@@ -136,42 +136,40 @@ tasks.matching { it.name.endsWith("ToStagingRepository") }.configureEach {
     mustRunAfter(cleanMavenStaging)
 }
 
-val uploadMaven = tasks.register<UploadMaven>("uploadMaven") {
+val restoreUpdateJson = tasks.register<RestoreUpdateJson>("restoreUpdateJson") {
     group = "publishing"
-    description = "Uploads the staged Atlantis (universal jar), loader and addon Gradle plugin artifacts to the Waterdude maven over SFTP."
-    dependsOn(cleanMavenStaging, stageAddonGradle, "publishUniversalPublicationToStagingRepository")
-    mustRunAfter(generateUpdateJson)
-    listOf("common", "fabric", "neoforge").forEach { dependsOn(":$it:$publishMinecraft:publishAllPublicationsToStagingRepository") }
-
+    description = "Restores Atlantis' update JSON on the server if its upload was interrupted. Each upload runs it first. It changes the real server, unless -PdryRun is passed."
     connection()
-    staging = layout.buildDirectory.dir(MAVEN_STAGING)
-    schema = layout.projectDirectory.file("common/src/main/resources/schemas/addon.schema.json")
-    mavenPath = providers.gradleProperty("waterdude.sftp.mavenPath")
-    schemaPath = providers.gradleProperty("waterdude.sftp.schemaPath")
-    repositoryUrl = providers.gradleProperty("waterdude.maven.url")
-    indexOutput = mavenIndex
-    force = flag("force")
-}
-
-val uploadUpdateJson = tasks.register<UploadUpdateJson>("uploadUpdateJson") {
-    group = "publishing"
-    description = "Uploads Atlantis' update JSON over SFTP."
-    mustRunAfter(uploadMaven)
-    connection()
-    updates = generateUpdateJson.flatMap { it.outputDirectory }
     remotePath = providers.gradleProperty("waterdude.sftp.updatesPath")
-    force = flag("force")
 }
 
-tasks.register("publishToMavenRemote") {
-    group = "publishing"
-    description = "Publishes Atlantis, its loader jars and the addon Gradle plugin to the Waterdude maven, and updates Atlantis' update JSON."
-    dependsOn(generateUpdateJson, uploadMaven, uploadUpdateJson)
-}
+registerPublishTasks(
+    generate = generateUpdateJson,
+    restore = restoreUpdateJson,
+    uploadStaging = {
+        dependsOn(cleanMavenStaging, stageAddonGradle, "publishUniversalPublicationToStagingRepository")
+        listOf("common", "fabric", "neoforge").forEach { dependsOn(":$it:$publishMinecraft:publishAllPublicationsToStagingRepository") }
+
+        connection()
+        staging = layout.buildDirectory.dir(MAVEN_STAGING)
+        schema = layout.projectDirectory.file("common/src/main/resources/schemas/addon.schema.json")
+        mavenPath = providers.gradleProperty("waterdude.sftp.mavenPath")
+        schemaPath = providers.gradleProperty("waterdude.sftp.schemaPath")
+        repositoryUrl = providers.gradleProperty("waterdude.maven.url")
+        indexOutput = mavenIndex
+        force = flag("force")
+    },
+    uploadUpdates = {
+        connection()
+        updates = generateUpdateJson.flatMap { it.outputDirectory }
+        remotePath = providers.gradleProperty("waterdude.sftp.updatesPath")
+        force = flag("force")
+    }
+)
 
 tasks.register<UpdateMavenIndex>("updateMavenIndex") {
     group = "publishing"
-    description = "Regenerates the index page of the Waterdude maven from the artifacts on the server."
+    description = "Regenerates the index page of the Waterdude maven from the artifacts on the server. It uploads the page for real, unless -PdryRun is passed."
 
     connection()
     mavenPath = providers.gradleProperty("waterdude.sftp.mavenPath")

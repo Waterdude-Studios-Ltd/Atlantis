@@ -292,7 +292,7 @@ class NeoForgeRunsPlugin : Plugin<Project> {
         neoForge.runs.register(RunNames.serverRun(cell)) {
             server()
             sourceSet.set(runSourceSet)
-            ideName.set(RunNames.serverIdeName(cell))
+            ideName.set(RunNames.serverIdeName(addonProject, cell))
             gameDirectory.set(addonProject.layout.projectDirectory.dir(RunFolders.server(cell)))
             systemProperties.put(HotswapArguments.DEV_PROPERTY, devAddon)
             programArgument(NOGUI)
@@ -321,7 +321,7 @@ class NeoForgeRunsPlugin : Plugin<Project> {
         neoForge.runs.register(RunNames.clientRun(cell)) {
             client()
             sourceSet.set(runSourceSet)
-            ideName.set(RunNames.clientIdeName(cell))
+            ideName.set(RunNames.clientIdeName(addonProject, cell))
             gameDirectory.set(addonProject.layout.projectDirectory.dir(RunFolders.client(cell)))
             systemProperties.put(HotswapArguments.DEV_PROPERTY, devAddon)
             systemProperties.put(HotswapArguments.WATCH_PROPERTY, "false")
