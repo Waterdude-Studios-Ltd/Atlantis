@@ -4,7 +4,6 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import de.waterdu.atlantis.AtlantisLogger;
 import org.jspecify.annotations.Nullable;
@@ -36,6 +35,9 @@ final class RuntimeLevelStore {
     static final String FILE_NAME = "runtime_levels.json";
 
     private final Path file;
+    private boolean broken;
+    private boolean blocked;
+    private boolean renameFailed;
     private final Map<String, Live> live = new LinkedHashMap<>();
     private final Map<String, Long> removed = new LinkedHashMap<>();
     private final Map<String, Definition> persistent = new LinkedHashMap<>();
@@ -147,7 +149,7 @@ final class RuntimeLevelStore {
 
     /**
      * Loads the store from the file. A file that cannot be read is renamed with the suffix {@code .broken-<time>} and
-     * the store starts empty. The file is never deleted.
+     * the store starts empty. The file is never deleted. If the rename fails, nothing is saved until it works.
      *
      * @param file the path of the file
      * @return the loaded store
@@ -178,21 +180,26 @@ final class RuntimeLevelStore {
                     store.removed.put(entry.getKey(), entry.getValue().getAsLong());
                 }
             }
-        } catch (IOException | JsonParseException | IllegalStateException | IllegalArgumentException | NullPointerException | UnsupportedOperationException e) {
-            var broken = file.resolveSibling(file.getFileName() + ".broken-" + System.currentTimeMillis());
-            AtlantisLogger.error("Cannot read " + file + ". It is renamed to " + broken.getFileName() + " and runtime levels start with an empty store.", e);
+        } catch (IOException | RuntimeException e) {
+            AtlantisLogger.error("Cannot read " + file + ". Runtime levels start with an empty store.", e);
             store.live.clear();
             store.persistent.clear();
             store.removed.clear();
-
-            try {
-                Files.move(file, broken);
-            } catch (IOException moveError) {
-                AtlantisLogger.error("Cannot rename " + file, moveError);
-            }
+            store.broken = true;
+            store.blocked = true;
+            store.setBrokenFileAside();
         }
 
         return store;
+    }
+
+    /**
+     * Checks if the file could not be read when the store was loaded.
+     *
+     * @return {@code true} if the store started empty because of a broken file
+     */
+    boolean wasBroken() {
+        return this.broken;
     }
 
     /**
@@ -262,7 +269,8 @@ final class RuntimeLevelStore {
     }
 
     /**
-     * Stores or replaces the definition of a persistent level.
+     * Stores or replaces the definition of a persistent level. If nothing can be saved because of a broken file, each
+     * call logs an error.
      *
      * @param key the level id
      * @param definition the definition
@@ -270,6 +278,10 @@ final class RuntimeLevelStore {
     synchronized void putDefinition(String key, Definition definition) {
         this.persistent.put(key, definition);
         this.save();
+
+        if (this.blocked) {
+            AtlantisLogger.error("The persistent runtime level {} is not stored, because the broken file {} cannot be renamed. The next start does not know the level. Rename or remove the file.", key, this.file);
+        }
     }
 
     /**
@@ -383,10 +395,38 @@ final class RuntimeLevelStore {
     }
 
     /**
+     * Renames the file that could not be read, so that a save does not replace it. The first failure is logged as an
+     * error. A file that is gone needs no rename.
+     *
+     * @return {@code true} if the store can be saved
+     */
+    private boolean setBrokenFileAside() {
+        var target = this.file.resolveSibling(this.file.getFileName() + ".broken-" + System.currentTimeMillis());
+        try {
+            if (Files.exists(this.file)) {
+                Files.move(this.file, target);
+                AtlantisLogger.warn("Renamed the broken file {} to {}", this.file, target.getFileName());
+            }
+
+            this.blocked = false;
+        } catch (IOException e) {
+            if (!this.renameFailed) {
+                this.renameFailed = true;
+                AtlantisLogger.error("Cannot rename the broken file " + this.file + ". Runtime levels are not saved until it is renamed or removed.", e);
+            }
+        }
+        return !this.blocked;
+    }
+
+    /**
      * Writes the store to a temporary file, then moves it over the file. A failure is logged, and the store in memory
-     * stays correct.
+     * stays correct. A broken file that could not be renamed is never replaced: the rename is tried again first.
      */
     private void save() {
+        if (this.blocked && !this.setBrokenFileAside()) {
+            return;
+        }
+
         try {
             Files.createDirectories(this.file.getParent());
             var temporary = this.file.resolveSibling(this.file.getFileName() + ".tmp");

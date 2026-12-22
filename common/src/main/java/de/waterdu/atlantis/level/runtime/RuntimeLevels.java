@@ -13,7 +13,6 @@ import de.waterdu.atlantis.level.schematic.Schematics;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.level.RuntimeLevelEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
-import de.waterdu.atlantis.trident.AddonContext;
 import de.waterdu.atlantis.trident.AddonLeakDetector;
 import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.trident.AddonRegistries;
@@ -25,6 +24,8 @@ import de.waterdu.atlantis.util.text.TextUtils;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.DoubleTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceKey;
@@ -53,10 +54,8 @@ import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.lang.ref.WeakReference;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -76,9 +75,12 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.Consumer;
 
 /**
  * Creates and removes levels while the server runs. Every change to the level map of the server runs on the server
@@ -107,7 +109,9 @@ public final class RuntimeLevels {
     private static volatile boolean stopping;
     private static volatile boolean insideTick;
     private static final Queue<Runnable> DEFERRED = new ConcurrentLinkedQueue<>();
-    private static final Set<CompletableFuture<RuntimeLevel>> CREATIONS = ConcurrentHashMap.newKeySet();
+    private static final Set<CompletableFuture<?>> OPERATIONS = ConcurrentHashMap.newKeySet();
+    private static final Queue<FutureTask<Void>> TRASH_MOVES = new ConcurrentLinkedQueue<>();
+    private static final Queue<CompletableFuture<Void>> FINISHED_REMOVALS = new ConcurrentLinkedQueue<>();
 
     private static final long DRAIN_NOW_LIMIT_MILLIS = 2000L;
 
@@ -135,14 +139,27 @@ public final class RuntimeLevels {
             return future;
         }
 
-        CREATIONS.add(future);
-        future.whenComplete((level, error) -> CREATIONS.remove(future));
+        RuntimeLevels.track(future);
+        var runtime = new RuntimeLevel(spec, owner, addonOwner);
+        runtime.recordTeardown(() -> RuntimeLevels.cancelForOwner(runtime));
 
-        if (!RuntimeLevels.queue(server, () -> RuntimeLevels.beginCreate(server, spec, owner, addonOwner, future))) {
+        if (!RuntimeLevels.queue(server, () -> RuntimeLevels.beginCreate(server, runtime, future))) {
+            runtime.forgetTeardown();
             future.completeExceptionally(new RuntimeLevelException(RuntimeLevelException.Reason.SERVER_STOPPING, "The server stops"));
         }
 
         return future;
+    }
+
+    /**
+     * Remembers the future of an operation until it is done, so that {@link #onServerStopped()} fails it if the
+     * operation cannot finish.
+     *
+     * @param future the future
+     */
+    static void track(CompletableFuture<?> future) {
+        OPERATIONS.add(future);
+        future.whenComplete((result, error) -> OPERATIONS.remove(future));
     }
 
     /**
@@ -187,6 +204,8 @@ public final class RuntimeLevels {
             return future;
         }
 
+        RuntimeLevels.track(future);
+
         if (!RuntimeLevels.queue(server, () -> RuntimeLevels.beginRemove(server, key, reason, options, future))) {
             future.completeExceptionally(new RuntimeLevelException(RuntimeLevelException.Reason.SERVER_STOPPING, "The server stops"));
         }
@@ -210,6 +229,7 @@ public final class RuntimeLevels {
             return future;
         }
 
+        RuntimeLevels.track(future);
         var queued = RuntimeLevels.queue(server, () -> {
             var runtime = LEVELS.get(key);
             var level = runtime == null ? null : runtime.level();
@@ -291,9 +311,10 @@ public final class RuntimeLevels {
     }
 
     /**
-     * Changes the saved data of a player who logs in, if the player logged out in a removed runtime level. The saved
-     * level becomes the overworld and the player is moved to the world spawn, without the vehicle it rode. A respawn
-     * point in a removed runtime level is cleared.
+     * Changes the saved data of a player who logs in, if the player logged out in a removed runtime level, or in a
+     * persistent one that is stored but not loaded, for example because its generator is missing. The saved level
+     * becomes the overworld and the player is moved to the world spawn. The vehicle it rode stays behind in a removed
+     * level, and comes along from a stored level. A respawn point in a removed runtime level is cleared.
      *
      * @param player the player who logs in, with its saved data already loaded
      * @param saved the saved data of the player, or {@code null} if the player has none
@@ -317,7 +338,13 @@ public final class RuntimeLevels {
         }
 
         var location = ResourceLocation.tryParse(saved.getString("Dimension"));
-        if (location == null || !RuntimeLevels.isRemovedLevel(ResourceKey.create(Registries.DIMENSION, location))) {
+        if (location == null) {
+            return saved;
+        }
+
+        var key = ResourceKey.create(Registries.DIMENSION, location);
+        var removed = RuntimeLevels.isRemovedLevel(key);
+        if (!removed && !RuntimeLevels.isStoredPersistent(key)) {
             return saved;
         }
 
@@ -325,10 +352,34 @@ public final class RuntimeLevels {
         player.moveTo(target.position(), target.yRot(), target.xRot());
         var changed = saved.copy();
         changed.putString("Dimension", Level.OVERWORLD.location().toString());
-        changed.remove("RootVehicle");
-        AtlantisLogger.info("{} logged out in the removed runtime level {} and logs in at the world spawn", player.getScoreboardName(), location);
+
+        if (removed) {
+            changed.remove("RootVehicle");
+        } else if (changed.contains("RootVehicle", Tag.TAG_COMPOUND)) {
+            RuntimeLevels.moveSavedEntity(changed.getCompound("RootVehicle").getCompound("Entity"), target.position());
+        }
+
+        AtlantisLogger.info("{} logged out in the runtime level {}, which is {}, and logs in at the world spawn", player.getScoreboardName(), location, removed ? "removed" : "stored but not loaded");
 
         return changed;
+    }
+
+    /**
+     * Changes the position of a saved entity and of every passenger of it, at any depth.
+     *
+     * @param entity the saved entity
+     * @param position the new position
+     */
+    private static void moveSavedEntity(CompoundTag entity, Vec3 position) {
+        var saved = new ListTag();
+        saved.add(DoubleTag.valueOf(position.x));
+        saved.add(DoubleTag.valueOf(position.y));
+        saved.add(DoubleTag.valueOf(position.z));
+        entity.put("Pos", saved);
+
+        for (var passenger : entity.getList(Entity.PASSENGERS_TAG, Tag.TAG_COMPOUND)) {
+            RuntimeLevels.moveSavedEntity((CompoundTag) passenger, position);
+        }
     }
 
     /**
@@ -426,18 +477,24 @@ public final class RuntimeLevels {
     }
 
     /**
-     * Checks the spec, records the level as busy and starts preparing its files.
+     * Checks the spec, records the level as busy and starts preparing its files. If a cancelled creation of the same
+     * level still prepares its files, this creation starts again when that one has ended.
      *
      * @param server the server
-     * @param spec the spec of the level
-     * @param owner the ID of the owner
-     * @param addonOwner the ID of the addon that owns the level, or {@code null} if a mod owns it
+     * @param runtime the runtime level to create
      * @param future the future of the creation
      */
-    private static void beginCreate(MinecraftServer server, RuntimeLevelSpec spec, String owner, @Nullable String addonOwner, CompletableFuture<RuntimeLevel> future) {
+    private static void beginCreate(MinecraftServer server, RuntimeLevel runtime, CompletableFuture<RuntimeLevel> future) {
+        var spec = runtime.spec();
+        var existing = LEVELS.get(spec.key());
+        if (existing != null && existing.isCancelled() && !runtime.isCancelled()) {
+            existing.whenFailed(() -> RuntimeLevels.queue(server, () -> RuntimeLevels.beginCreate(server, runtime, future)));
+            return;
+        }
+
         Prepared prepared;
-        var runtime = new RuntimeLevel(spec, owner, addonOwner);
         try {
+            RuntimeLevels.requireNotCancelled(runtime);
             prepared = RuntimeLevels.snapshotLiveSource(server, spec, RuntimeLevels.validate(server, spec));
 
             if (LEVELS.putIfAbsent(spec.key(), runtime) != null) {
@@ -447,28 +504,36 @@ public final class RuntimeLevels {
             RuntimeLevels.inheritStoredExpiry(runtime, prepared);
         } catch (RuntimeLevelException e) {
             AtlantisLogger.warn("Refused to create the runtime level {}: {} ({})", spec.key().location(), e.getMessage(), e.reason());
+            runtime.forgetTeardown();
             future.completeExceptionally(e);
             return;
-        }
-
-        if (addonOwner != null) {
-            AddonContext.of(addonOwner).record(() -> RuntimeLevels.cancelForOwner(runtime));
-            runtime.markTeardownRecorded();
         }
 
         CompletableFuture.runAsync(() -> RuntimeLevels.prepareFiles(server, runtime, prepared), IO).whenComplete((ignored, error) -> {
             if (error != null) {
                 var exception = RuntimeLevels.asException(error, RuntimeLevelException.Reason.IO_FAILED, "Cannot prepare the files of " + spec.key().location());
                 if (!RuntimeLevels.queue(server, () -> RuntimeLevels.failCreation(runtime, future, exception))) {
-                    RuntimeLevels.failCreation(runtime, future, exception);
+                    RuntimeLevels.failCreation(runtime, new CompletableFuture<>(), exception);
                 }
                 return;
             }
 
             if (!RuntimeLevels.queue(server, () -> RuntimeLevels.load(server, runtime, prepared, future))) {
-                RuntimeLevels.failCreation(runtime, future, new RuntimeLevelException(RuntimeLevelException.Reason.SERVER_STOPPING, "The server stops"));
+                RuntimeLevels.failCreation(runtime, new CompletableFuture<>(), new RuntimeLevelException(RuntimeLevelException.Reason.SERVER_STOPPING, "The server stops"));
             }
         });
+    }
+
+    /**
+     * Checks that the addon that creates a level was not torn down since the creation was requested.
+     *
+     * @param runtime the runtime level
+     * @throws RuntimeLevelException if the creation was cancelled
+     */
+    private static void requireNotCancelled(RuntimeLevel runtime) throws RuntimeLevelException {
+        if (runtime.isCancelled()) {
+            throw new RuntimeLevelException(RuntimeLevelException.Reason.OWNER_TORN_DOWN, "The addon " + runtime.addonOwner() + " was torn down before " + runtime.key().location() + " was added");
+        }
     }
 
     /**
@@ -775,7 +840,8 @@ public final class RuntimeLevels {
      * server thread before the first tick, so that players who log in find their level. A level whose generator or
      * dimension type is missing, or that fails for another reason, is skipped and its definition and files are kept.
      * A level that expired while the server was stopped is not created, and its definition is removed, also if its
-     * addon creates it. A definition whose key cannot be used is logged and kept.
+     * addon creates it. If a startup level uses the key of an expired level now, only the definition is removed. A
+     * definition whose key cannot be used is logged and kept.
      *
      * @param server the server that started
      */
@@ -797,12 +863,18 @@ public final class RuntimeLevels {
 
             var key = ResourceKey.create(Registries.DIMENSION, location);
             if (definition.expiresAt() != null && definition.expiresAt() <= now) {
+                if (server.getLevel(key) != null || AtlantisLevelStorage.instance().level(entry.getKey()) != null) {
+                    AtlantisLogger.warn("The stored runtime level {} expired, but a startup level uses its key now. Its definition is removed, and the level and its files are kept.", location);
+                    current.removeDefinition(entry.getKey());
+                    continue;
+                }
+
                 AtlantisLogger.info("The persistent runtime level {} expired while the server was stopped", location);
                 current.removeDefinition(entry.getKey());
                 current.markRemoved(entry.getKey());
 
                 if (definition.deleteFilesOnExpiry()) {
-                    RuntimeLevels.moveToTrash(server, key, server.storageSource.getDimensionPath(key));
+                    RuntimeLevels.moveToTrash(server, key, server.storageSource.getDimensionPath(key), kept -> {});
                 }
 
                 continue;
@@ -914,25 +986,23 @@ public final class RuntimeLevels {
             if (runtime.spec().storage() == StorageMode.PERSISTENT) {
                 var directory = server.storageSource.getDimensionPath(key);
                 RuntimeLevels.requireInside(RuntimeLevels.dimensionsRoot(server), directory);
-                runtime.setCreatedFolder(!Files.exists(directory));
+                var blockers = LevelFiles.blockers(directory);
+                var unused = blockers.isEmpty();
+                runtime.setCreatedFiles(unused);
 
-                if (!ownedFolder && !runtime.spec().reuseExistingFolder() && Files.isDirectory(directory)) {
-                    try (var entries = Files.list(directory)) {
-                        if (entries.findAny().isPresent()) {
-                            throw new IllegalStateException(new RuntimeLevelException(RuntimeLevelException.Reason.FOLDER_IN_USE, "The folder " + directory + " already contains data that no runtime level owns. Delete it, or use reuseExistingFolder() to keep it."));
-                        }
-                    }
+                if (!unused && !ownedFolder && !runtime.spec().reuseExistingFolder()) {
+                    throw new RuntimeLevelException(RuntimeLevelException.Reason.FOLDER_IN_USE, "The folder " + directory + " already contains files that no runtime level owns: " + LevelFiles.describe(blockers) + ". Move or delete only these files, or use reuseExistingFolder() to use them for the level.");
                 }
 
+                runtime.setDirectory(directory);
+
                 if (copy && !ownedFolder) {
-                    if (RuntimeLevels.hasData(directory)) {
-                        throw new RuntimeLevelException(RuntimeLevelException.Reason.FOLDER_IN_USE, "The folder " + directory + " already contains data, so nothing can be copied into it");
+                    if (!unused) {
+                        throw new RuntimeLevelException(RuntimeLevelException.Reason.FOLDER_IN_USE, "The folder " + directory + " already contains files, so nothing can be copied into it: " + LevelFiles.describe(blockers));
                     }
 
                     RuntimeLevels.copyInto(server, runtime, prepared, directory);
                 }
-
-                runtime.setDirectory(directory);
             } else {
                 var root = RuntimeLevels.transientRoot(server).resolve(key.location().getNamespace()).resolve(key.location().getPath() + "-" + UUID.randomUUID());
                 RuntimeLevels.requireInside(RuntimeLevels.transientRoot(server), root);
@@ -957,32 +1027,15 @@ public final class RuntimeLevels {
     }
 
     /**
-     * Checks if a folder exists and has any entry.
-     *
-     * @param folder the folder
-     * @return {@code true} if the folder has an entry
-     * @throws IOException if the folder cannot be listed
-     */
-    private static boolean hasData(Path folder) throws IOException {
-        if (!Files.isDirectory(folder)) {
-            return false;
-        }
-
-        try (var entries = Files.list(folder)) {
-            return entries.findAny().isPresent();
-        }
-    }
-
-    /**
      * Copies the chunk data of the source of a level into a staging folder in {@code world/atlantis/staging}, checks
      * it, and then moves it to the target. It runs on the file thread, so it reads the runtime levels and never the
-     * levels of the server. If any step fails, the staging folder is deleted and the target is not
-     * touched. Staging folders that a crash leaves behind are deleted at the next start.
+     * levels of the server. If any step fails, the staging folder is deleted, and {@link #failCreation} deletes what
+     * the last move brought to the target. Staging folders that a crash leaves behind are deleted at the next start.
      *
      * @param server the server
      * @param runtime the runtime level, whose source is a copy
      * @param prepared the resolved dimension type of the level
-     * @param target the folder of the level data, which must not contain data
+     * @param target the folder of the level data, which must not contain data of the level
      * @throws RuntimeLevelException if the source cannot be used
      * @throws IOException if the files cannot be copied
      */
@@ -1029,18 +1082,7 @@ public final class RuntimeLevels {
             var type = prepared.dimensionType().value();
             LevelCopier.check(staging, type.minY(), type.height(), allowHeightMismatch, description);
 
-            if (Files.isDirectory(target)) {
-                Files.delete(target);
-            }
-
-            Files.createDirectories(target.getParent());
-
-            try {
-                Files.move(staging, target, StandardCopyOption.ATOMIC_MOVE);
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(staging, target);
-            }
-
+            LevelFiles.place(staging, target);
             AtlantisLogger.info("Copied {} into the runtime level {} in {} ms", description.substring(4), runtime.key().location(), (System.nanoTime() - started) / 1_000_000);
         } catch (RuntimeLevelException | IOException | RuntimeException e) {
             RuntimeLevels.deleteRecursively(staging);
@@ -1067,9 +1109,7 @@ public final class RuntimeLevels {
                 throw new RuntimeLevelException(RuntimeLevelException.Reason.SERVER_STOPPING, "The server stops");
             }
 
-            if (runtime.isCancelled()) {
-                throw new RuntimeLevelException(RuntimeLevelException.Reason.OWNER_TORN_DOWN, "The addon " + runtime.addonOwner() + " was torn down before " + key.location() + " was added");
-            }
+            RuntimeLevels.requireNotCancelled(runtime);
 
             if (server.getLevel(key) != null) {
                 throw new RuntimeLevelException(RuntimeLevelException.Reason.KEY_IN_USE, "A level with the key " + key.location() + " was added in the meantime");
@@ -1097,8 +1137,7 @@ public final class RuntimeLevels {
                 runtime.setBorderListener(listener);
                 level.getWorldBorder().applySettings(server.overworld().getWorldBorder().createSettings());
             } else {
-                level.getWorldBorder().setCenter(0.0, 0.0);
-                level.getWorldBorder().setSize(borderSize);
+                runtime.setBorderListener(RuntimeLevelBorders.setUp(level, borderSize));
             }
 
             server.levels.put(key, level);
@@ -1199,8 +1238,8 @@ public final class RuntimeLevels {
     }
 
     /**
-     * Marks a creation as failed. It closes the temporary storage, deletes the temporary folder, deletes the folder of
-     * a persistent level if the creation made it, forgets the level in the store and fails the future.
+     * Marks a creation as failed. It closes the temporary storage, deletes the temporary folder, deletes the files of
+     * a persistent level if the creation made them, forgets the level in the store and fails the future.
      *
      * @param runtime the runtime level
      * @param future the future of the creation
@@ -1215,8 +1254,8 @@ public final class RuntimeLevels {
 
         RuntimeLevels.closeTemporaryStorage(runtime, false);
 
-        if (runtime.spec().storage() == StorageMode.PERSISTENT && runtime.createdFolder() && runtime.directory() != null) {
-            RuntimeLevels.deleteRecursively(runtime.directory());
+        if (runtime.spec().storage() == StorageMode.PERSISTENT && runtime.createdFiles() && runtime.directory() != null) {
+            LevelFiles.delete(runtime.directory());
         }
 
         var current = store;
@@ -1225,8 +1264,10 @@ public final class RuntimeLevels {
         }
 
         LEVELS.remove(runtime.key(), runtime);
+        runtime.forgetTeardown();
         AtlantisLogger.warn("Could not create the runtime level {}: {}", runtime.key().location(), error.getMessage());
         future.completeExceptionally(error);
+        runtime.markFailed();
     }
 
     /**
@@ -1275,13 +1316,9 @@ public final class RuntimeLevels {
             return;
         }
 
-        try {
-            var moved = LevelEvacuator.evacuate(runtime, level);
-            if (moved > 0) {
-                AtlantisLogger.info("Moved {} out of the runtime level {}", TextUtils.count(moved, "player", "players"), runtime.key().location());
-            }
-        } catch (RuntimeException e) {
-            AtlantisLogger.error("Cannot move every player out of the runtime level " + runtime.key().location(), e);
+        var moved = LevelEvacuator.evacuate(runtime, level);
+        if (moved > 0) {
+            AtlantisLogger.info("Moved {} out of the runtime level {}", TextUtils.count(moved, "player", "players"), runtime.key().location());
         }
 
         try {
@@ -1333,7 +1370,8 @@ public final class RuntimeLevels {
     /**
      * Records the removal of a level in the context of the addon that owns it, if the level is tied to its owner. If
      * an untied level uses classes of its addon, the addon is marked to need a restart, because the level would keep
-     * those classes in memory after a reload.
+     * those classes in memory after a reload. The context forgets an untied level, because a teardown does not remove
+     * it.
      *
      * @param runtime the runtime level
      * @param generator the chunk generator of the level
@@ -1345,12 +1383,11 @@ public final class RuntimeLevels {
         }
 
         if (runtime.spec().tiedToOwner()) {
-            if (!runtime.teardownRecorded()) {
-                AddonContext.of(addon).record(() -> RuntimeLevels.removeForOwner(runtime));
-            }
+            runtime.recordTeardown(() -> RuntimeLevels.removeForOwner(runtime));
             return;
         }
 
+        runtime.forgetTeardown();
         var usesAddonClasses = addon.equals(AddonOwnership.ownerOfObject(generator))
                 || (runtime.spec().source() instanceof LevelSource.GeneratorSupplier supplier && addon.equals(AddonOwnership.ownerOfObject(supplier.factory())));
         if (usesAddonClasses) {
@@ -1460,7 +1497,7 @@ public final class RuntimeLevels {
                 continue;
             }
 
-            if (!level.players().isEmpty()) {
+            if (!LevelEvacuator.playersIn(level).isEmpty()) {
                 LevelEvacuator.evacuate(runtime, level);
             }
 
@@ -1587,19 +1624,76 @@ public final class RuntimeLevels {
                 && ((reason == RemoveReason.REQUESTED && runtime.removeOptions().deleteFiles()) || (reason == RemoveReason.EXPIRED && runtime.spec().deleteFilesOnExpiry()));
         runtime.setState(RuntimeLevelState.REMOVED);
         LEVELS.remove(key, runtime);
+        runtime.forgetTeardown();
         AtlantisLogger.info("Removed the runtime level {} ({})", key.location(), reason);
         RuntimeLevels.emit(UEvent.RUNTIME_LEVEL_REMOVED, new RuntimeLevelEventPayload.Removed(runtime, reason));
         var removal = runtime.removal();
         if (trash) {
             var directory = runtime.directory();
-            IO.execute(() -> {
-                runtime.setTrashedTo(RuntimeLevels.moveToTrash(server, key, directory));
-
-                if (removal != null) {
-                    removal.complete(null);
+            RuntimeLevels.runTrashMove(server, () -> {
+                try {
+                    runtime.setTrashedTo(RuntimeLevels.moveToTrash(server, key, directory, runtime::setKeptFiles));
+                } finally {
+                    if (removal != null) {
+                        FINISHED_REMOVALS.add(removal);
+                    }
                 }
             });
         } else if (removal != null) {
+            removal.complete(null);
+        }
+    }
+
+    /**
+     * Runs a move to the trash on the file thread, then completes the finished removals on the server thread. While the
+     * server stops, it runs the move at once, because the game can end before the file thread is free.
+     *
+     * @param server the server
+     * @param move the move
+     */
+    static void runTrashMove(MinecraftServer server, Runnable move) {
+        var task = new FutureTask<Void>(move, null);
+        if (stopping) {
+            task.run();
+            RuntimeLevels.completeFinishedRemovals();
+            return;
+        }
+
+        TRASH_MOVES.add(task);
+        IO.execute(() -> {
+            task.run();
+            TRASH_MOVES.remove(task);
+            RuntimeLevels.betweenTicks(server, RuntimeLevels::completeFinishedRemovals);
+        });
+    }
+
+    /**
+     * Runs the moves to the trash that still wait for the file thread, and waits for a move that runs. Atlantis calls
+     * this on the server thread while the server stops.
+     */
+    static void finishTrashMoves() {
+        FutureTask<Void> task;
+        while ((task = TRASH_MOVES.poll()) != null) {
+            task.run();
+
+            try {
+                task.get();
+            } catch (ExecutionException e) {
+                AtlantisLogger.error("A move to the trash failed", e.getCause());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    /**
+     * Completes the removals whose files are in the trash. Runs on the server thread, because the callers of
+     * {@link #remove(ResourceKey, RemoveOptions)} expect their callbacks there.
+     */
+    private static void completeFinishedRemovals() {
+        CompletableFuture<Void> removal;
+        while ((removal = FINISHED_REMOVALS.poll()) != null) {
             removal.complete(null);
         }
     }
@@ -1613,19 +1707,16 @@ public final class RuntimeLevels {
      * @param level the server level
      */
     private static void disconnectRemainingPlayers(RuntimeLevel runtime, ServerLevel level) {
-        if (level.players().isEmpty()) {
-            return;
-        }
+        LevelEvacuator.evacuate(runtime, level);
 
-        try {
-            LevelEvacuator.evacuate(runtime, level);
-        } catch (RuntimeException e) {
-            AtlantisLogger.error("Cannot move the last players out of the runtime level " + runtime.key().location(), e);
-        }
-
-        for (var player : List.copyOf(level.players())) {
+        for (var player : LevelEvacuator.playersIn(level)) {
             AtlantisLogger.warn("{} could not be moved out of the runtime level {}, so it is disconnected", player.getScoreboardName(), runtime.key().location());
-            player.connection.disconnect(TextUtils.asComponent(Strings.Level.Removed.format()));
+
+            try {
+                LevelEvacuator.disconnect(player, TextUtils.asComponent(Strings.Level.Removed.format()));
+            } catch (RuntimeException e) {
+                AtlantisLogger.error("Cannot disconnect " + player.getScoreboardName() + " from the runtime level " + runtime.key().location(), e);
+            }
         }
     }
 
@@ -1706,34 +1797,34 @@ public final class RuntimeLevels {
         }
 
         RuntimeLevels.deleteRecursively(RuntimeLevels.stagingRoot(server));
-        RuntimeLevels.deleteOldStagingFolders(RuntimeLevels.dimensionsRoot(server));
+        LevelFiles.deleteOldStaging(RuntimeLevels.dimensionsRoot(server), location -> RuntimeLevels.isKnownLevel(server, loaded, location));
     }
 
     /**
-     * Deletes the staging folders that older versions made next to the level folders, named
-     * {@code <path>.staging-<uuid>}, and that a crash left behind.
+     * Checks if a key belongs to a level: a level of the world, of {@code levels.json} or of a data pack, or a runtime
+     * level that is stored or was removed. Each key counts if the store could not be read, because the store then does
+     * not know its levels.
      *
-     * @param dimensions the dimensions folder of the world
+     * @param server the server, whose levels do not have to be loaded yet
+     * @param store the store of the runtime levels
+     * @param location the location of the level key
+     * @return {@code true} if the key belongs to a level
      */
-    private static void deleteOldStagingFolders(Path dimensions) {
-        if (!Files.isDirectory(dimensions)) {
-            return;
-        }
-
-        try (var paths = Files.walk(dimensions, 5)) {
-            for (var folder : paths.filter(path -> Files.isDirectory(path) && path.getFileName().toString().contains(".staging-")).toList()) {
-                AtlantisLogger.info("Deleting the staging folder {} that an interrupted copy left behind", folder);
-                RuntimeLevels.deleteRecursively(folder);
-            }
-        } catch (IOException | RuntimeException e) {
-            AtlantisLogger.error("Cannot look for old staging folders in " + dimensions, e);
-        }
+    private static boolean isKnownLevel(MinecraftServer server, RuntimeLevelStore store, ResourceLocation location) {
+        var id = location.toString();
+        return store.wasBroken()
+                || server.getLevel(ResourceKey.create(Registries.DIMENSION, location)) != null
+                || server.registryAccess().registry(Registries.LEVEL_STEM).map(stems -> stems.containsKey(location)).orElse(false)
+                || AtlantisLevelStorage.instance().level(id) != null
+                || store.definition(id) != null
+                || store.isRemoved(id);
     }
 
     /**
      * Removes the runtime levels that are not persistent before the server saves and closes its levels. Atlantis
      * calls this when the server starts to stop. Players in them are moved out first, so that they are saved at
-     * their new position. Persistent levels stay, and the server saves and closes them with its other levels.
+     * their new position. Persistent levels stay, and the server saves and closes them with its other levels. The moves
+     * to the trash that still wait are finished too.
      *
      * @param server the server that stops
      */
@@ -1756,26 +1847,24 @@ public final class RuntimeLevels {
                 AtlantisLogger.error("Cannot remove the runtime level " + runtime.key().location() + " while the server stops", e);
             }
         }
+
+        RuntimeLevels.finishTrashMoves();
+        RuntimeLevels.completeFinishedRemovals();
     }
 
     /**
-     * Fails the operations that could not finish before the server stopped, creations included, and forgets the
+     * Fails the creations, removals and evacuations that could not finish before the server stopped, and forgets the
      * store. Atlantis calls this after the server stopped.
      */
     public static void onServerStopped() {
-        for (var creation : List.copyOf(CREATIONS)) {
-            creation.completeExceptionally(new RuntimeLevelException(RuntimeLevelException.Reason.SERVER_STOPPING, "The server stopped"));
+        for (var operation : List.copyOf(OPERATIONS)) {
+            operation.completeExceptionally(new RuntimeLevelException(RuntimeLevelException.Reason.SERVER_STOPPING, "The server stopped"));
         }
 
-        CREATIONS.clear();
+        OPERATIONS.clear();
         DEFERRED.clear();
 
         for (var runtime : List.copyOf(LEVELS.values())) {
-            var removal = runtime.removal();
-            if (removal != null) {
-                removal.completeExceptionally(new RuntimeLevelException(RuntimeLevelException.Reason.SERVER_STOPPING, "The server stopped"));
-            }
-
             if (runtime.state() == RuntimeLevelState.PREPARING || runtime.state() == RuntimeLevelState.LOADING) {
                 RuntimeLevels.closeTemporaryStorage(runtime, true);
             }
@@ -1789,46 +1878,42 @@ public final class RuntimeLevels {
 
     /**
      * Empties the trash of the world, where the folders of removed persistent levels are kept. The files are deleted
-     * on a separate thread.
+     * on a separate thread. The files of another level, which an older version moved to the trash with the level above
+     * its key, and folders that Atlantis did not make stay in the trash.
      *
      * @return a future with the number of folders that were deleted
      */
     public static CompletableFuture<Integer> purgeTrash() {
+        return RuntimeLevels.emptyTrash().thenApply(LevelFiles.Purged::deleted);
+    }
+
+    /**
+     * Empties the trash, as {@link #purgeTrash()} does, and also tells what stays in it.
+     *
+     * @return a future with what was deleted and what stays
+     */
+    static CompletableFuture<LevelFiles.Purged> emptyTrash() {
         var server = ServerUtils.server();
         if (server == null) {
             return CompletableFuture.failedFuture(new RuntimeLevelException(RuntimeLevelException.Reason.SERVER_NOT_RUNNING, "No server runs"));
         }
 
         var root = RuntimeLevels.trashRoot(server);
-        return CompletableFuture.supplyAsync(() -> {
-            var count = 0;
-            if (Files.isDirectory(root)) {
-                try (var namespaces = Files.list(root)) {
-                    for (var namespace : namespaces.toList()) {
-                        try (var entries = Files.list(namespace)) {
-                            count += (int) entries.count();
-                        }
-                    }
-                } catch (IOException e) {
-                    AtlantisLogger.error("Cannot list " + root, e);
-                }
-
-                RuntimeLevels.deleteRecursively(root);
-            }
-            return count;
-        }, IO);
+        return CompletableFuture.supplyAsync(() -> LevelFiles.purge(root, () -> !stopping), IO);
     }
 
     /**
-     * Moves the folder of a removed persistent level to the trash, under a name with the time and a random part. A
-     * failure is logged and the folder stays.
+     * Moves the files of a removed persistent level to a folder in the trash, whose name has the time and a random
+     * part. The files of the levels below its key, and files that Atlantis does not know, stay. A failure is logged,
+     * and the files stay where they were.
      *
      * @param server the server
      * @param key the key of the level
      * @param directory the folder of the level
+     * @param kept receives the relative paths of what stays in the folder of the level
      * @return the folder in the trash, or {@code null} if nothing was moved
      */
-    private static @Nullable Path moveToTrash(MinecraftServer server, ResourceKey<Level> key, Path directory) {
+    private static @Nullable Path moveToTrash(MinecraftServer server, ResourceKey<Level> key, Path directory, Consumer<List<String>> kept) {
         if (!Files.exists(directory)) {
             return null;
         }
@@ -1843,12 +1928,11 @@ public final class RuntimeLevels {
         var name = key.location().getPath() + "-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")) + "-" + UUID.randomUUID().toString().substring(0, 8);
         var target = RuntimeLevels.trashRoot(server).resolve(key.location().getNamespace()).resolve(name);
         try {
-            Files.createDirectories(target.getParent());
-            Files.move(directory, target);
+            kept.accept(LevelFiles.trash(directory, target));
             AtlantisLogger.info("Moved the files of the runtime level {} to {}", key.location(), target);
             return target;
         } catch (IOException e) {
-            AtlantisLogger.error("Cannot move the files of the runtime level " + key.location() + " to the trash. They stay at " + directory, e);
+            AtlantisLogger.error("Cannot move the files of the runtime level " + key.location() + " from " + directory + " to the trash", e);
             return null;
         }
     }

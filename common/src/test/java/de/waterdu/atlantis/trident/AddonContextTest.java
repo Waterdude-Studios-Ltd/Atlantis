@@ -65,6 +65,24 @@ class AddonContextTest {
     }
 
     /**
+     * Checks that a forgotten action does not run at the teardown, and that only that action is forgotten.
+     */
+    @Test
+    void aForgottenActionDoesNotRun() {
+        var context = AddonContext.of("addon_forget");
+        var order = new ArrayList<String>();
+        Runnable first = () -> order.add("first");
+        Runnable second = () -> order.add("second");
+        context.record(first);
+        context.record(second);
+
+        assertThat(context.forget(first)).isTrue();
+        assertThat(context.forget(first)).isFalse();
+        assertThat(context.teardown()).isZero();
+        assertThat(order).containsExactly("second");
+    }
+
+    /**
      * Checks that only the first teardown runs the undo actions.
      */
     @Test

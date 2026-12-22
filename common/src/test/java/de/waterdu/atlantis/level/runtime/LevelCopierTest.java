@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.level.runtime;
 
+import de.waterdu.atlantis.test.LogCapture;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import net.minecraft.SharedConstants;
 import net.minecraft.nbt.CompoundTag;
@@ -281,6 +282,42 @@ class LevelCopierTest {
         assertThat(dir.resolve("without/other")).doesNotExist();
         assertThat(dir.resolve("with/data/raids.dat")).exists();
         assertThat(dir.resolve("with/data/chunks.dat")).doesNotExist();
+    }
+
+    /**
+     * Checks that a copy of a folder or of an archive takes no file of a level whose folder is inside the folder of the
+     * copied level.
+     *
+     * @param dir a temporary directory
+     * @throws Exception if the test fails
+     */
+    @Test
+    void copiesLeaveOutOtherLevels(@TempDir Path dir) throws Exception {
+        var source = dir.resolve("source");
+        var entries = new LinkedHashMap<String, String>();
+        for (var file : List.of("region/r.0.0.mca", "region/region/r.0.0.mca", "data/raids.dat", "data/b/data/raids.dat", "data/region/r.0.0.mca")) {
+            Files.createDirectories(source.resolve(file).getParent());
+            Files.writeString(source.resolve(file), file);
+            entries.put(file, file);
+        }
+
+        entries.remove("data/region/r.0.0.mca");
+        zip(dir.resolve("level.zip"), entries);
+
+        try (var log = LogCapture.atlantis()) {
+            LevelCopier.copyFolder(source, dir.resolve("folder"), true);
+            LevelCopier.extractArchive(dir.resolve("level.zip"), null, dir.resolve("archive"), true, LIMITS);
+
+            assertThat(log.events(org.apache.logging.log4j.Level.INFO)).hasSize(2).allSatisfy(event -> assertThat(event.getMessage().getFormattedMessage()).contains("leaves this out", "region/region", "data/b"));
+        }
+
+        for (var copy : List.of("folder", "archive")) {
+            assertThat(dir.resolve(copy).resolve("region/r.0.0.mca")).exists();
+            assertThat(dir.resolve(copy).resolve("data/raids.dat")).exists();
+            assertThat(dir.resolve(copy).resolve("region/region")).doesNotExist();
+            assertThat(dir.resolve(copy).resolve("data/b")).doesNotExist();
+            assertThat(dir.resolve(copy).resolve("data/region")).doesNotExist();
+        }
     }
 
     /**

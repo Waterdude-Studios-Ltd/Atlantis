@@ -129,7 +129,8 @@ public final class AtlantisChunkLoader {
     }
 
     /**
-     * Force-loads the chunk and stores it as a transient chunk, so it unloads when the server starts again.
+     * Force-loads the chunk and stores it as a transient chunk, so it unloads when the server starts again. A chunk
+     * that is stored as permanent stays permanent.
      *
      * @param chunk the chunk to load
      * @return the same chunk
@@ -139,7 +140,8 @@ public final class AtlantisChunkLoader {
     }
 
     /**
-     * Force-loads the chunk and adds it to {@link AtlantisChunkStorage}.
+     * Force-loads the chunk and adds it to {@link AtlantisChunkStorage}. A chunk that is stored as permanent stays
+     * permanent, also after a transient load.
      *
      * @param permanent loads the chunk again after a restart. Otherwise, the chunk unloads when the server starts
      *     again.

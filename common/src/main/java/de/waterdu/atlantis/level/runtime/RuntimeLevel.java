@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.level.runtime;
 
+import de.waterdu.atlantis.trident.AddonContext;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
@@ -9,6 +10,10 @@ import org.jspecify.annotations.Nullable;
 
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -32,10 +37,13 @@ public final class RuntimeLevel {
     private RemoveOptions removeOptions = RemoveOptions.defaults();
     private @Nullable CompletableFuture<Void> removal;
     private int drainTicks;
-    private boolean createdFolder;
+    private boolean createdFiles;
     private volatile boolean cancelled;
-    private boolean teardownRecorded;
+    private volatile @Nullable Runnable teardown;
+    private final Set<UUID> evacuationFailures = new HashSet<>();
+    private final CompletableFuture<Void> failed = new CompletableFuture<>();
     private volatile @Nullable Path trashedTo;
+    private volatile List<String> keptFiles = List.of();
 
     /**
      * Creates the handle in the {@link RuntimeLevelState#PREPARING} state.
@@ -117,37 +125,74 @@ public final class RuntimeLevel {
     }
 
     /**
-     * Checks if the creation of this persistent level made its folder, so that a failed creation deletes it.
+     * Checks if the creation of this persistent level made all of its files, so that a failed creation deletes them.
      *
-     * @return {@code true} if the folder did not exist before the creation
+     * @return {@code true} if the level had no files before the creation
      */
-    boolean createdFolder() {
-        return this.createdFolder;
+    boolean createdFiles() {
+        return this.createdFiles;
     }
 
     /**
-     * Records whether the creation of this persistent level made its folder.
+     * Records whether the creation of this persistent level makes all of its files.
      *
-     * @param createdFolder {@code true} if the folder did not exist before the creation
+     * @param createdFiles {@code true} if the level had no files before the creation
      */
-    void setCreatedFolder(boolean createdFolder) {
-        this.createdFolder = createdFolder;
+    void setCreatedFiles(boolean createdFiles) {
+        this.createdFiles = createdFiles;
     }
 
     /**
-     * Checks if the teardown of the addon that owns this level was recorded when its creation began.
+     * Records an action in the context of the addon that owns this level, which runs when the addon is torn down. It
+     * does nothing if a mod owns the level, or if an action is recorded already.
      *
-     * @return {@code true} if the teardown is recorded
+     * @param action the action
      */
-    boolean teardownRecorded() {
-        return this.teardownRecorded;
+    void recordTeardown(Runnable action) {
+        if (this.addonOwner == null || this.teardown != null) {
+            return;
+        }
+
+        this.teardown = action;
+        AddonContext.of(this.addonOwner).record(action);
     }
 
     /**
-     * Records that the teardown of the addon that owns this level is recorded in its context.
+     * Forgets the action of {@link #recordTeardown(Runnable)}, because the level ended or no longer depends on its
+     * addon, so that the context does not keep the level in memory.
      */
-    void markTeardownRecorded() {
-        this.teardownRecorded = true;
+    void forgetTeardown() {
+        var action = this.teardown;
+        var context = this.addonOwner == null ? null : AddonContext.find(this.addonOwner);
+        if (action != null && context != null) {
+            context.forget(action);
+        }
+    }
+
+    /**
+     * Records that a player could not be moved out of this level.
+     *
+     * @param player the UUID of the player
+     * @return {@code true} if this is the first failure for the player
+     */
+    boolean markEvacuationFailed(UUID player) {
+        return this.evacuationFailures.add(player);
+    }
+
+    /**
+     * Runs an action when the creation of this level has failed and its key is free again.
+     *
+     * @param action the action, which runs on the thread that ends the creation
+     */
+    void whenFailed(Runnable action) {
+        this.failed.thenRun(action);
+    }
+
+    /**
+     * Tells the actions of {@link #whenFailed(Runnable)} that the creation has failed.
+     */
+    void markFailed() {
+        this.failed.complete(null);
     }
 
     /**
@@ -182,6 +227,24 @@ public final class RuntimeLevel {
      */
     void setTrashedTo(@Nullable Path trashedTo) {
         this.trashedTo = trashedTo;
+    }
+
+    /**
+     * Gets what stayed in the folder of this level when its files moved to the trash.
+     *
+     * @return the relative paths of the files and folders of other levels and of unknown files
+     */
+    List<String> keptFiles() {
+        return this.keptFiles;
+    }
+
+    /**
+     * Records what stayed in the folder of this level when its files moved to the trash.
+     *
+     * @param keptFiles the relative paths
+     */
+    void setKeptFiles(List<String> keptFiles) {
+        this.keptFiles = keptFiles;
     }
 
     /**
@@ -286,16 +349,17 @@ public final class RuntimeLevel {
     }
 
     /**
-     * Gets the listener that links the border of the level to the overworld border.
+     * Gets the listener on the overworld border. It links the border of the level to that border, or sends the own
+     * border of the level again.
      *
-     * @return the listener, or {@code null} if the level has its own border
+     * @return the listener, or {@code null} before the level is built
      */
     @Nullable BorderChangeListener borderListener() {
         return this.borderListener;
     }
 
     /**
-     * Sets the listener that links the border of the level to the overworld border.
+     * Sets the listener on the overworld border.
      *
      * @param borderListener the listener, or {@code null}
      */

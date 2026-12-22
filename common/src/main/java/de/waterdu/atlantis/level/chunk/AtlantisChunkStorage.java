@@ -55,15 +55,18 @@ public final class AtlantisChunkStorage {
     }
 
     /**
-     * Adds a chunk to the permanent or transient chunks and saves the file.
+     * Adds a chunk to the permanent or transient chunks and saves the file. A chunk is in one of the two only: a
+     * permanent load of a transient chunk makes it permanent, and a transient load of a permanent chunk keeps it
+     * permanent.
      *
      * @param chunk the chunk to add
      * @param permanent {@code true} to add the chunk to the permanent chunks, {@code false} for the transient chunks
      */
     public void addChunk(AtlantisChunk chunk, boolean permanent) {
         if (permanent) {
+            this.transientChunks.remove(chunk);
             this.permanentChunks.add(chunk);
-        } else {
+        } else if (!this.permanentChunks.contains(chunk)) {
             this.transientChunks.add(chunk);
         }
 
@@ -78,7 +81,8 @@ public final class AtlantisChunkStorage {
     }
 
     /**
-     * Reads the chunks of the world. Atlantis calls this when the server starts.
+     * Reads the chunks of the world. A chunk that an older version stored as permanent and as transient stays
+     * permanent. Atlantis calls this when the server starts.
      *
      * @param server the server that starts
      */
@@ -92,6 +96,7 @@ public final class AtlantisChunkStorage {
             loaded.transientChunks = new HashSet<>();
         }
 
+        loaded.transientChunks.removeAll(loaded.permanentChunks);
         instance = loaded;
     }
 

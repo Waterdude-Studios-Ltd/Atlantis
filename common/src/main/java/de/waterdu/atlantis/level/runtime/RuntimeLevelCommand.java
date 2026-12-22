@@ -21,6 +21,7 @@ import net.minecraft.commands.arguments.EntityArgument;
 import net.minecraft.commands.arguments.ResourceLocationArgument;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -30,6 +31,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CompletionException;
 import java.util.function.Consumer;
@@ -340,13 +342,37 @@ public final class RuntimeLevelCommand {
             } else if (!options.deleteFiles()) {
                 RuntimeLevelCommand.send(source, Tags.GREEN + "Removed " + Tags.WHITE + key.location() + Tags.GREEN + ". Its files are kept.");
             } else if (runtime.trashedTo() != null) {
-                RuntimeLevelCommand.send(source, Tags.GREEN + "Removed " + Tags.WHITE + key.location() + Tags.GREEN + ". Its files are in the trash until " + Tags.WHITE + "/atlantis level purge" + Tags.GREEN + ".");
+                RuntimeLevelCommand.send(source, RuntimeLevelCommand.trashedReply(key.location(), runtime.keptFiles()));
             } else {
                 RuntimeLevelCommand.send(source, Tags.RED + "Removed " + Tags.WHITE + key.location() + Tags.RED + ", but its files could not be moved to the trash! They stay in " + Tags.WHITE + TextUtils.escape(String.valueOf(runtime.directory())) + Tags.RED + "!");
             }
         }, source.getServer());
 
         return 1;
+    }
+
+    /**
+     * Makes the reply for a level whose files moved to the trash.
+     *
+     * @param location the location of the level key
+     * @param kept the relative paths of what stays in the folder of the level
+     * @return the reply, which names what stays
+     */
+    static String trashedReply(ResourceLocation location, List<String> kept) {
+        var reply = Tags.GREEN + "Removed " + Tags.WHITE + location + Tags.GREEN + ". Its files are in the trash until " + Tags.WHITE + "/atlantis level purge" + Tags.GREEN + ".";
+        return kept.isEmpty() ? reply : reply + Tags.GRAY + " Files of other levels and unknown files stay in its folder: " + Tags.WHITE + TextUtils.escape(LevelFiles.describe(kept)) + Tags.GRAY + ".";
+    }
+
+    /**
+     * Makes the reply for a purge of the trash.
+     *
+     * @param purged what was deleted and what stays
+     * @param trash the trash folder
+     * @return the reply, which gives the number of kept files and folders and says where to look
+     */
+    static String purgedReply(LevelFiles.Purged purged, Path trash) {
+        var reply = Tags.GREEN + "Deleted " + Tags.WHITE + TextUtils.count(purged.deleted(), "folder", "folders") + Tags.GREEN + " from the trash.";
+        return purged.kept().isEmpty() ? reply : reply + Tags.GRAY + " Kept " + Tags.WHITE + TextUtils.count(purged.kept().size(), "entry", "entries") + Tags.GRAY + " with files of other levels or unknown files. See the log and " + Tags.WHITE + TextUtils.escape(trash.normalize().toString()) + Tags.GRAY + ".";
     }
 
     /**
@@ -369,11 +395,11 @@ public final class RuntimeLevelCommand {
      */
     private static int purge(CommandContext<CommandSourceStack> context) {
         var source = context.getSource();
-        RuntimeLevels.purgeTrash().whenCompleteAsync((count, error) -> {
+        RuntimeLevels.emptyTrash().whenCompleteAsync((purged, error) -> {
             if (error != null) {
                 RuntimeLevelCommand.send(source, Tags.RED + "Could not empty the trash: " + Tags.GRAY + RuntimeLevelCommand.message(error));
             } else {
-                RuntimeLevelCommand.send(source, Tags.GREEN + "Deleted " + Tags.WHITE + count + Tags.GREEN + (count == 1 ? " folder" : " folders") + " from the trash.");
+                RuntimeLevelCommand.send(source, RuntimeLevelCommand.purgedReply(purged, RuntimeLevels.trashRoot(source.getServer())));
             }
         }, source.getServer());
         return 1;

@@ -28,6 +28,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.portal.DimensionTransition;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Map;
@@ -367,6 +368,19 @@ public final class RuntimeDimensionTypes {
     }
 
     /**
+     * Checks if a reconfiguration took a connection of an account out of the world, and the connection is not placed
+     * again yet. Unlike {@link #isReconfiguring(UUID)}, this stays {@code true} after the reconfiguration timed out.
+     *
+     * @param uuid the UUID of the account
+     * @param connection the connection
+     * @return {@code true} if the connection is out of the world for a reconfiguration
+     */
+    @ApiStatus.Internal
+    public static boolean isSwitched(UUID uuid, Connection connection) {
+        return SWITCHED.get(uuid) == connection;
+    }
+
+    /**
      * Gets the network connection of a player.
      *
      * @param player the player
@@ -459,7 +473,8 @@ public final class RuntimeDimensionTypes {
     }
 
     /**
-     * Forgets reconfigurations that did not finish in time. A reconfiguration whose connection is closed also forgets
+     * Forgets reconfigurations that did not finish in time. A client that answers later is still configured, and the
+     * player is placed where it was. A reconfiguration whose connection is closed also forgets
      * its player, who left. Atlantis calls this once per second.
      */
     static void expire() {
@@ -482,7 +497,7 @@ public final class RuntimeDimensionTypes {
                 return;
             }
 
-            AtlantisLogger.warn("The reconfiguration of the player {} did not finish in time. The player is placed where it was when it logs in again.", uuid);
+            AtlantisLogger.warn("The reconfiguration of the player {} did not finish in time. The player is placed where it was when it comes back.", uuid);
             if (pending.connection().isConnected()) {
                 PENDING.remove(uuid, pending);
             } else {

@@ -207,8 +207,9 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
      * memory), stores the recovery positions of the members of the occasions with
      * {@link OccasionManager#onServerStopping()}, and runs {@link #onPlayerLogout(ServerPlayer)} for each player that is
      * still online, so that the logout callbacks and writes run before the storages close.
-     * Then it removes the runtime levels that are not persistent with {@link RuntimeLevels}, and writes the queued
-     * data of every config. It waits for every write that waits or runs, the logout writes and the writes of whole
+     * Then it writes the queued data of every config, removes the runtime levels that are not persistent with
+     * {@link RuntimeLevels}, and writes the data that changed meanwhile, so that a slow move of level files never holds
+     * back the player data. It waits for every write that waits or runs, the logout writes and the writes of whole
      * configs included, up to {@link Settings#getShutdownSaveTimeout()} seconds. From the {@link UEvent#SERVER_STOPPING}
      * listeners on, the storages accept writes, although the server no longer runs. Further calls before the next start
      * do nothing, so a loader can call it from more than one hook.
@@ -235,6 +236,8 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
             }
         }
 
+        ServerSession.saveData();
+
         if (stoppingServer != null) {
             RuntimeLevels.onServerStopping(stoppingServer);
         }
@@ -245,11 +248,11 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     /**
      * Fires {@link UEvent#SERVER_STOPPED}, ends the runtime level operations and the runtime addon changes that did not
      * finish, forgets the handshakes and client infos, the requests that server handlers did not answer yet, the
-     * synced values of the players, the occasions, the chunk tickets and the files of the world, sets the global synced
-     * values back to their defaults, writes the data that was saved since {@link #onServerStopping()} and waits for it
-     * with the rest of the same time limit, then resets the server state of the storages for the next server start. On a
-     * dedicated server, the game ends after the stop, so the storages also release their resources. On a client, they
-     * release them when the game closes.
+     * synced values of the players, the occasions, the schematic history, the chunk tickets and the files of the
+     * world, sets the global synced values back to their defaults, writes the data that was saved since
+     * {@link #onServerStopping()} and waits for it with the rest of the same time limit, then resets the server state
+     * of the storages for the next server start. On a dedicated server, the game ends after the stop, so the storages
+     * also release their resources. On a client, they release them when the game closes.
      */
     default void onServerStopped() {
         this.event(UEvent.SERVER_STOPPED).emit(new ServerLifecycleEventPayload.Stopped(this.server()));
@@ -261,6 +264,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         MessageRegistry.onServerStopped();
         SyncedValues.onServerStopped();
         OccasionManager.onServerStopped();
+        Schematics.onServerStopped();
         AtlantisChunkLoader.onServerStopped();
         AtlantisChunkStorage.unload();
         OccasionRecovery.unload();

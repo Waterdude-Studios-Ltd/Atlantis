@@ -153,6 +153,17 @@ public final class AddonContext {
     }
 
     /**
+     * Forgets an undo action whose registration has ended, so that the context does not keep it until the teardown. The
+     * action is compared by identity.
+     *
+     * @param undo the action that was recorded
+     * @return {@code true} if the context had the action
+     */
+    public synchronized boolean forget(Runnable undo) {
+        return this.undo.removeIf(action -> action == undo);
+    }
+
+    /**
      * Records an action to run on teardown.
      *
      * @param action the action
