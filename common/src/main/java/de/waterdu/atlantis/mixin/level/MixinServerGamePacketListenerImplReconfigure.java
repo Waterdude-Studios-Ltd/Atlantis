@@ -46,20 +46,21 @@ public abstract class MixinServerGamePacketListenerImplReconfigure {
     }
 
     /**
-     * Starts the new configuration listener if Atlantis reconfigures this player. Login starts configuration on the
-     * network thread too, so this runs where the acknowledgement is handled.
+     * Starts the new configuration listener if Atlantis reconfigures this player, also if the client answers after the
+     * timeout of the reconfiguration, because it waits for the configuration as long as it is connected. Login starts
+     * configuration on the network thread too, so this runs where the acknowledgement is handled.
      *
      * @param packet the acknowledgement
      * @param ci the callback
      */
     @Inject(method = "handleConfigurationAcknowledged", at = @At("TAIL"))
     private void atlantis$startReconfiguration(ServerboundConfigurationAcknowledgedPacket packet, CallbackInfo ci) {
-        if (!RuntimeDimensionTypes.isReconfiguring(this.player.getUUID())) {
+        var connection = ((MixinServerCommonPacketListenerImpl) (Object) this).atlantis$getConnection();
+        if (!RuntimeDimensionTypes.isSwitched(this.player.getUUID(), connection)) {
             return;
         }
 
-        var listener = ((MixinServerCommonPacketListenerImpl) (Object) this).atlantis$getConnection().getPacketListener();
-        if (listener instanceof ServerConfigurationPacketListenerImpl configuration) {
+        if (connection.getPacketListener() instanceof ServerConfigurationPacketListenerImpl configuration) {
             configuration.startConfiguration();
         }
     }

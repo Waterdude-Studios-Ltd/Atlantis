@@ -80,7 +80,7 @@ final class LiveLevelCopy {
             try (var files = Files.list(dataFolder)) {
                 for (var file : files.filter(Files::isRegularFile).toList()) {
                     var name = file.getFileName().toString();
-                    if (!name.equals(FORCED_CHUNKS)) {
+                    if (!name.equals(FORCED_CHUNKS) && LevelFiles.isOwn(DATA + "/" + name)) {
                         data.put(name, Files.readAllBytes(file));
                     }
                 }

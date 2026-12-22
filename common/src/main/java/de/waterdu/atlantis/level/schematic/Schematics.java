@@ -5,12 +5,14 @@ import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.Settings;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import de.waterdu.atlantis.util.server.ServerUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
+import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
 import java.io.File;
@@ -242,9 +244,28 @@ public final class Schematics {
     }
 
     /**
-     * @return the newest history, which is removed from the list. null when the list is empty.
+     * Removes the newest history from the list. A history whose level is no longer a level of the running server is
+     * dropped, because the server waits forever for the chunks of a closed level.
+     *
+     * @return the newest history of a level of the running server, or {@code null} when there is none
      */
-    public static SchematicHistory pollHistory() {
-        return SCHEMATIC_HISTORY.pollLast();
+    public static @Nullable SchematicHistory pollHistory() {
+        var server = ServerUtils.server();
+        SchematicHistory history;
+        while ((history = SCHEMATIC_HISTORY.pollLast()) != null) {
+            if (server != null && server.getLevel(history.level().dimension()) == history.level()) {
+                return history;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Forgets every history, so that the levels of a stopped server are not kept in memory. Atlantis calls this after
+     * the server stopped.
+     */
+    @ApiStatus.Internal
+    public static void onServerStopped() {
+        SCHEMATIC_HISTORY.clear();
     }
 }

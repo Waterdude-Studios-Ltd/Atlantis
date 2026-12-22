@@ -1,14 +1,22 @@
 package de.waterdu.atlantis.level.runtime;
 
+import de.waterdu.atlantis.test.LogCapture;
+import org.apache.logging.log4j.Level;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Tests {@link RuntimeLevelStore}.
@@ -164,5 +172,80 @@ class RuntimeLevelStoreTest {
         try (var files = Files.list(dir)) {
             assertThat(files.map(path -> path.getFileName().toString())).anyMatch(name -> name.startsWith(RuntimeLevelStore.FILE_NAME + ".broken-"));
         }
+    }
+
+    /**
+     * Checks that a file with a value of the wrong JSON type is renamed, and that the store starts empty.
+     *
+     * @param content the content of the file
+     * @param dir a temporary directory
+     * @throws IOException if the file cannot be written
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"live\": []}", "{\"persistent\": 1}", "{\"removed\": \"x\"}", "{\"persistent\": {\"test:a\": {\"generator\": \"a:b\", \"args\": \"x\", \"dimension_type\": \"minecraft:overworld\", \"owner\": \"a\"}}}"})
+    void aWrongTypeInTheFileKeepsTheBrokenFile(String content, @TempDir Path dir) throws IOException {
+        var file = dir.resolve(RuntimeLevelStore.FILE_NAME);
+        Files.writeString(file, content);
+
+        var store = RuntimeLevelStore.load(file);
+
+        assertThat(store.definitions()).isEmpty();
+        assertThat(file).doesNotExist();
+
+        try (var files = Files.list(dir)) {
+            assertThat(files.map(path -> path.getFileName().toString())).singleElement().asString().startsWith(RuntimeLevelStore.FILE_NAME + ".broken-");
+        }
+    }
+
+    /**
+     * Checks that a broken file that cannot be renamed is never replaced: a save waits until the rename works, and then
+     * keeps the broken file and writes the new one. An empty file is broken too. Each persistent level that is created
+     * in that state repeats the error.
+     *
+     * @param content the content of the file
+     * @param dir a temporary directory
+     * @throws IOException if a file cannot be read or written
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"persistent\": broken", ""})
+    void aBrokenFileThatCannotBeRenamedIsNotReplaced(String content, @TempDir Path dir) throws IOException {
+        var file = dir.resolve(RuntimeLevelStore.FILE_NAME);
+        Files.writeString(file, content);
+        assumeTrue(Files.getFileStore(dir).supportsFileAttributeView("posix"));
+        var writable = Files.getPosixFilePermissions(dir);
+        Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("r-xr-xr-x"));
+        RuntimeLevelStore store;
+        try {
+            assumeFalse(Files.isWritable(dir));
+            store = RuntimeLevelStore.load(file);
+            store.markRemoved("test:first");
+
+            assertThat(Files.readString(file)).isEqualTo(content);
+
+            try (var log = LogCapture.atlantis()) {
+                store.putDefinition("test:level", new RuntimeLevelStore.Definition("atlantis:void", List.of(), "minecraft:overworld", null, "tester", null, false, true, false));
+                store.putDefinition("test:other", new RuntimeLevelStore.Definition("atlantis:void", List.of(), "minecraft:overworld", null, "tester", null, false, true, false));
+
+                assertThat(log.events(Level.ERROR)).extracting(event -> event.getMessage().getFormattedMessage())
+                        .satisfiesExactly(message -> assertThat(message).contains("test:level", RuntimeLevelStore.FILE_NAME), message -> assertThat(message).contains("test:other"));
+            }
+        } finally {
+            Files.setPosixFilePermissions(dir, writable);
+        }
+
+        assertThat(store.wasBroken()).isTrue();
+
+        store.markRemoved("test:second");
+
+        try (var files = Files.list(dir)) {
+            var broken = files.filter(path -> path.getFileName().toString().startsWith(RuntimeLevelStore.FILE_NAME + ".broken-")).toList();
+            assertThat(broken).hasSize(1);
+            assertThat(Files.readString(broken.getFirst())).isEqualTo(content);
+        }
+
+        var saved = RuntimeLevelStore.load(file);
+        assertThat(saved.wasBroken()).isFalse();
+        assertThat(saved.isRemoved("test:first")).isTrue();
+        assertThat(saved.isRemoved("test:second")).isTrue();
     }
 }

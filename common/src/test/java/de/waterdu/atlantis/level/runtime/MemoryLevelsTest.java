@@ -3,6 +3,7 @@ package de.waterdu.atlantis.level.runtime;
 import de.waterdu.atlantis.level.level.AtlantisLevelRegistry;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.border.WorldBorder;
 import net.minecraft.world.level.chunk.storage.RegionStorageInfo;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -65,6 +66,19 @@ class MemoryLevelsTest {
         assertThat(MemoryLevels.estimateChunks(64, 0)).isEqualTo(81);
         assertThat(MemoryLevels.estimateChunks(64, 10)).isEqualTo(29L * 29);
         assertThat(MemoryLevels.estimateChunks(65, 0)).isEqualTo(100);
+    }
+
+    /**
+     * Checks that the estimate of a border that is larger than the game allows is the estimate of the largest border,
+     * and does not overflow.
+     */
+    @Test
+    void estimateOfAHugeBorderDoesNotOverflow() {
+        var largest = MemoryLevels.estimateChunks(WorldBorder.MAX_SIZE, 10);
+
+        assertThat(largest).isGreaterThan(1_000_000_000_000L);
+        assertThat(MemoryLevels.estimateChunks(Double.MAX_VALUE, 10)).isEqualTo(largest);
+        assertThat(MemoryLevels.estimateChunks(Double.POSITIVE_INFINITY, 10)).isEqualTo(largest);
     }
 
     /**

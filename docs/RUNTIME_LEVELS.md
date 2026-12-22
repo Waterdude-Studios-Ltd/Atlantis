@@ -78,7 +78,7 @@ Built-in generators:
 
 ### Copies
 
-A copy takes only `region`, `entities` and `poi`, plus `data` if `CopyOptions.withIncludeData(true)`, but never
+A copy takes only the region files in `region`, `entities` and `poi`, plus `data` if `CopyOptions.withIncludeData(true)`, but never
 `data/chunks.dat`, so no forced chunks are copied. Chunks that the copy does not contain come from the generator of the
 options (default `atlantis:void`).
 
@@ -174,7 +174,7 @@ Other spec options:
 
 | Option | Effect |
 | --- | --- |
-| `worldBorder(size)` | Own world border centered on 0, 0. Without it, the border follows the overworld. |
+| `worldBorder(size)` | Own world border centered on 0, 0, which the players in the level see. A size above 59,999,970 blocks counts as that size. Without it, the border follows the overworld. |
 | `expireAfter(duration)`, `expireAt(instant)` | Removes the level when the time runs out (wall-clock time, also while the server is stopped). |
 | `deleteFilesOnExpiry()` | Moves the files of a persistent level to the trash when it expires. |
 | `exit(player -> position)` | Where players go when the level is removed. Default: the world spawn. |
@@ -195,25 +195,35 @@ Other spec options:
 4. Players who are still inside (for example because a plugin cancelled their teleport) are disconnected; they log in
    again at the world spawn.
 5. The loader level-unload event fires, the level is saved (persistent only) and closed.
-6. Files: a transient folder is deleted; a persistent folder is kept, or moved to
+6. Files: a transient folder is deleted; the files of a persistent level are kept, or moved to
    `world/atlantis/trash/<namespace>/<path>-<time>-<random>` with `deletingFiles()`. `RuntimeLevels.purgeTrash()`
-   empties the trash. If the move fails, the folder stays where it was and the error is logged; the removal still
-   completes.
+   empties the trash. If the move fails, the files go back to where they were and the error is logged; the removal
+   still completes.
 7. `RUNTIME_LEVEL_REMOVED` fires.
 
 `RuntimeLevels.evacuate(key)` moves the players out without removing the level.
 
+### Levels below another level
+
+A key can have `/` in its path, so the folder of `test:a/b` is inside the folder of `test:a`. Each level keeps its own
+files, in whichever order the two are made or deleted. Deleting a level takes only these files of its folder: the region
+files in `region`, `entities` and `poi`, the content of `data`, `uid.dat` and `atlantis_level.json`. The folders of other
+levels and files that Atlantis does not know stay. The log and the reply of the command name them.
+
 ## 6. Players
 
 - **Evacuation:** each player's menu is closed, it is dismounted, its Pokémon battle ends, its sent-out Pokémon are
-  recalled, and it is teleported to the exit of the level, or to a safe position at the world spawn. Respawn points in
+  recalled, and it is teleported to the exit of the level, or to a safe position at the world spawn. A player on the
+  death screen respawns there; when the server stops, it does not respawn, but is saved at the world spawn. Respawn points in
   a removed level are cleared (an evacuation without removal keeps them). An exit in a level whose runtime dimension
   type the player's client does not know yet is not used; the player goes to the world spawn.
 - **Entering:** players cannot enter a level that is being created or removed; they are sent to its exit instead.
-  Other entities are kept out.
+  Other entities are kept out, also when a command teleports them.
 - **Logging in:** a player who logged out in a runtime level that has since been removed logs in at the world spawn,
   not at its old coordinates in the overworld, and without the vehicle it rode. Atlantis remembers removed levels for
-  `runtime_levels_removed_key_retention_days`.
+  `runtime_levels_removed_key_retention_days`. A player who logged out in a persistent level that is stored but not
+  loaded, for example because its generator is missing, also logs in at the world spawn, with its vehicle, and keeps its
+  respawn point in the level.
 
 ## 7. Restarts and crashes
 
@@ -226,10 +236,12 @@ Other spec options:
 - **Expiry while stopped:** a persistent level that expired while the server was stopped is not created again, also
   if an addon owns it. Its stored spec is removed, and its files are kept (or moved to the trash with
   `deleteFilesOnExpiry()`). A later `create` with the same key then needs `reuseExistingFolder()` to use the kept
-  folder (`FOLDER_IN_USE` otherwise).
+  folder (`FOLDER_IN_USE` otherwise). If a startup level (`levels.json` or a data pack) uses the key when it expires, only
+  the stored spec is removed: the level and its files stay.
 - **Expiry and the same spec:** when an addon creates a persistent level again with a spec that matches the stored one,
   the level keeps the stored expiry time, so a restart or a reload does not extend it.
-- **Pending creations** fail with `SERVER_STOPPING` when the server stops.
+- **Pending creations, removals and evacuations** fail with `SERVER_STOPPING` when the server stops. A move to the trash
+  that still waits is finished first.
 - **Crash:** players who were in transient levels log in at the world spawn, and the next start cleans up.
 - **Stored specs:** creating a persistent level with a key that is stored must use the same generator, arguments,
   dimension type and border (`SPEC_MISMATCH` otherwise, unless `replaceStoredSpec()`). A matching spec uses the stored
@@ -245,7 +257,8 @@ server does not exist yet when `@Addon.Setup` runs, and Trident replays `SERVER_
 - A tied **persistent** level keeps its files and stored spec. Atlantis does not create it again at startup; the
   addon's next `create` with the same spec uses its folder. Its stored spec is not marked removed at startup, so players
   who logged out in it log in there again once the addon creates it.
-- A creation that is still running when its addon is torn down is cancelled and fails with `OWNER_TORN_DOWN`.
+- A creation that is still running when its addon is torn down is cancelled and fails with `OWNER_TORN_DOWN`. A new
+  creation of the same level waits until the cancelled one has ended.
 - An untied level (`tiedToOwner(false)`) stays when its addon is torn down. If its generator comes from a class of the
   addon, the addon is marked `restartRequired`, and Trident refuses to reload or unload it.
 - Unlike levels in `levels.json`, runtime levels do not mark an addon `restartRequired`. Registering a chunk generator
@@ -328,10 +341,10 @@ In `config/atlantis/atlantis.aon`:
 
 | Path | Content |
 | --- | --- |
-| `world/atlantis/runtime_levels.json` | Live levels, stored specs of persistent levels and removed levels. Written at once on each change. A file that cannot be read is renamed to `.broken-<time>`, never deleted. |
+| `world/atlantis/runtime_levels.json` | Live levels, stored specs of persistent levels and removed levels. Written at once on each change. A file that cannot be read, or that is empty, is renamed to `.broken-<time>`, never deleted. If the rename fails, nothing is saved until it works. |
 | `world/atlantis/transient/` | Folders of transient and in-memory levels. Deleted at startup. |
 | `world/atlantis/staging/` | Copies that are not checked yet. Deleted at startup. |
-| `world/atlantis/trash/` | Folders of removed persistent levels whose files were deleted. Emptied by `purge`. |
+| `world/atlantis/trash/` | Files of removed persistent levels whose files were deleted. Emptied by `purge`, except the files of another level that an older version moved there, and folders that Atlantis did not make. The reply gives their number. |
 | `world/dimensions/<namespace>/<path>` | Folders of persistent levels. |
 | `config/atlantis/dimension_types.json` | Dimension types declared at startup. |
 | `config/atlantis/levels/archives/` | Archives that commands can copy from. |
@@ -353,13 +366,13 @@ In `config/atlantis/atlantis.aon`:
 | `NOT_SUPPORTED` | A source that this version does not support. |
 | `LIMIT_REACHED` | `runtime_levels_max` is reached. |
 | `NOT_RUNTIME` | The level is not a runtime level. |
-| `FOLDER_IN_USE` | The folder of a persistent level has data that no stored spec owns. |
+| `FOLDER_IN_USE` | The folder of a persistent level has data that no stored spec owns. The folders of levels below its key and empty folders do not count. The message names the files. |
 | `SPEC_MISMATCH` | A persistent level with this key is stored with a different spec. |
 | `INVALID_SPEC` | For example an in-memory level without a fitting border, a different dimension type with the same key, or a key with an empty, `.` or `..` path segment. |
 | `SOURCE_LOADED`, `SOURCE_INVALID` | The level to copy is being created or removed, or the source does not exist or cannot be used. |
 | `ARCHIVE_INVALID` | An unsafe entry, no usable layout, or over a limit. |
 | `HEIGHT_MISMATCH`, `DATA_VERSION_NEWER` | The copied chunks do not fit the dimension type, or come from a newer game. |
-| `LOAD_FAILED`, `IO_FAILED` | Building the level, or file work, failed. Everything is rolled back, and a persistent folder is deleted only if this creation made it. |
+| `LOAD_FAILED`, `IO_FAILED` | Building the level, or file work, failed. Everything is rolled back, and the files of a persistent level are deleted only if this creation made them. |
 | `OWNER_TORN_DOWN` | The addon that creates the level was torn down before the level was live. |
 
 ## 16. Known limits

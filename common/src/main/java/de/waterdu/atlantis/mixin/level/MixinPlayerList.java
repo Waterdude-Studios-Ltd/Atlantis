@@ -5,14 +5,17 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import com.mojang.authlib.GameProfile;
 import de.waterdu.atlantis.level.runtime.RuntimeDimensionTypes;
+import de.waterdu.atlantis.level.runtime.RuntimeLevelBorders;
 import de.waterdu.atlantis.level.runtime.RuntimeLevels;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.players.PlayerList;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import java.util.Optional;
@@ -21,7 +24,8 @@ import java.util.Optional;
  * Moves a player who logs in to the world spawn if the player logged out in a runtime level that has since been
  * removed. Without this, the server would place the player in the overworld at the old coordinates. Places a player
  * at its target after a reconfiguration for a runtime dimension type, and hides its "joined the game" message. Counts
- * a connection in such a reconfiguration as a player in the world for the duplicate check of the login.
+ * a connection in such a reconfiguration as a player in the world for the duplicate check of the login. Sends the
+ * border of a runtime level that has its own.
  */
 @Mixin(PlayerList.class)
 public abstract class MixinPlayerList {
@@ -52,9 +56,22 @@ public abstract class MixinPlayerList {
      */
     @WrapOperation(method = "placeNewPlayer", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/players/PlayerList;broadcastSystemMessage(Lnet/minecraft/network/chat/Component;Z)V"))
     private void atlantis$hideReconfigurationJoin(PlayerList playerList, Component message, boolean overlay, Operation<Void> original, @Local(argsOnly = true) ServerPlayer player) {
-        if (!RuntimeDimensionTypes.isPlacedAfterReconfiguration(player.getUUID())) {
+        if (!RuntimeDimensionTypes.isPlacedAfterReconfiguration(player.getUUID()) && !RuntimeDimensionTypes.hasSwitchedConnection(player.getUUID())) {
             original.call(playerList, message, overlay);
         }
+    }
+
+    /**
+     * Sends the border of a runtime level that has its own border, because the game always sends the border of the
+     * overworld.
+     *
+     * @param player the player who entered the level
+     * @param level the level
+     * @param ci the callback info
+     */
+    @Inject(method = "sendLevelInfo", at = @At("TAIL"))
+    private void atlantis$sendRuntimeLevelBorder(ServerPlayer player, ServerLevel level, CallbackInfo ci) {
+        RuntimeLevelBorders.onLevelInfoSent(player, level);
     }
 
     /**

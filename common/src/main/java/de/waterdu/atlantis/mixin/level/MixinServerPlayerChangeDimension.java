@@ -33,7 +33,8 @@ public abstract class MixinServerPlayerChangeDimension {
     }
 
     /**
-     * Replaces a respawn into a level whose dimension type the client of the player does not have with a respawn at
+     * Replaces a respawn into a runtime level that does not accept players with a respawn at the exit target of that
+     * level, and a respawn into a level whose dimension type the client of the player does not have with a respawn at
      * the world spawn.
      *
      * @param keepInventory {@code true} if the player keeps its inventory
@@ -41,9 +42,10 @@ public abstract class MixinServerPlayerChangeDimension {
      * @param cir the callback that holds the respawn transition
      */
     @Inject(method = "findRespawnPositionAndUseSpawnBlock", at = @At("RETURN"), cancellable = true)
-    private void atlantis$redirectUnknownRespawn(boolean keepInventory, DimensionTransition.PostDimensionTransition postDimensionTransition, CallbackInfoReturnable<DimensionTransition> cir) {
+    private void atlantis$redirectRespawn(boolean keepInventory, DimensionTransition.PostDimensionTransition postDimensionTransition, CallbackInfoReturnable<DimensionTransition> cir) {
         var transition = cir.getReturnValue();
-        var redirected = RuntimeDimensionTypes.redirectUnknownRespawn((ServerPlayer) (Object) this, transition);
+        var player = (ServerPlayer) (Object) this;
+        var redirected = RuntimeDimensionTypes.redirectUnknownRespawn(player, RuntimeLevels.redirectRefusedEntry(player, transition));
         if (redirected != transition) {
             cir.setReturnValue(redirected);
         }

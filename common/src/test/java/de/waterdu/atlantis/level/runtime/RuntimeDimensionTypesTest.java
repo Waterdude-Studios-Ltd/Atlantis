@@ -92,6 +92,8 @@ class RuntimeDimensionTypesTest {
 
         assertThat(RuntimeDimensionTypes.isReconfiguring(left)).isFalse();
         assertThat(RuntimeDimensionTypes.isReconfiguring(staying)).isFalse();
+        assertThat(RuntimeDimensionTypes.isSwitched(staying, open)).isTrue();
+        assertThat(RuntimeDimensionTypes.isSwitched(staying, closed)).isFalse();
         assertThat(RuntimeDimensionTypes.knowsPlayer(left)).isFalse();
         assertThat(RuntimeDimensionTypes.knowsPlayer(staying)).isTrue();
     }

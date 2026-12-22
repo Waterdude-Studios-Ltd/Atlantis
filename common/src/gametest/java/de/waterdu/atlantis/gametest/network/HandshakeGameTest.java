@@ -355,6 +355,48 @@ public final class HandshakeGameTest {
     }
 
     /**
+     * Checks that a client that acknowledges a reconfiguration after its timeout is still configured and comes back,
+     * instead of waiting on the reconfiguration screen forever.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void aLateAcknowledgementStillStartsTheConfiguration(GameTestHelper helper) {
+        try (var script = ConfigurationScript.start(helper)) {
+            script.joinWithTheChannel();
+            var player = HandshakeGameTest.helloAndJoin(helper, script, "10.0.0-gametest");
+            HandshakeGameTest.reconfigure(player);
+            HandshakeGameTest.expireReconfigurations();
+            helper.assertFalse(RuntimeDimensionTypes.isReconfiguring(player.getUUID()), "the reconfiguration did not time out");
+            script.sent();
+
+            player.connection.handleConfigurationAcknowledged(ServerboundConfigurationAcknowledgedPacket.INSTANCE);
+            var before = script.sent().size();
+            script.followReconfiguration();
+            script.joinWithTheChannel();
+
+            helper.assertTrue(before > 0, "nothing was sent");
+            helper.assertValueEqual(script.helloRequests().size(), 1, "hello requests after the late acknowledgement");
+        }
+
+        helper.succeed();
+    }
+
+    /**
+     * Ends every reconfiguration as if its time ran out, through the package-private method of
+     * {@link RuntimeDimensionTypes}.
+     */
+    private static void expireReconfigurations() {
+        try {
+            var method = RuntimeDimensionTypes.class.getDeclaredMethod("expire", long.class);
+            method.setAccessible(true);
+            method.invoke(null, System.currentTimeMillis() + 1000);
+        } catch (ReflectiveOperationException e) {
+            throw new GameTestAssertException("Cannot end the reconfigurations: " + e);
+        }
+    }
+
+    /**
      * Checks that a second login of the same account while the first connection waits for the acknowledgement of a
      * reconfiguration stays online when the first connection closes. Vanilla lets the second login in, because the
      * reconfiguration took the first player out of the player list. The close of the first connection removes the

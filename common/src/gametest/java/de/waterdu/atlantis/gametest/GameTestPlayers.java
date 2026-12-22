@@ -16,6 +16,7 @@ import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.players.ServerOpListEntry;
 
 import java.util.UUID;
+import java.util.function.Function;
 
 /**
  * Mock players whose connection accepts writes from any thread.
@@ -43,9 +44,7 @@ public final class GameTestPlayers {
      * Logs in a player with the given profile. This lets a player who logged out log in again.
      */
     public static ServerPlayer mock(GameTestHelper helper, GameProfile profile) {
-        var cookie = CommonListenerCookie.createInitial(profile, false);
-        var server = helper.getLevel().getServer();
-        var player = new ServerPlayer(server, helper.getLevel(), cookie.gameProfile(), cookie.clientInformation()) {
+        return mock(helper, profile, cookie -> new ServerPlayer(helper.getLevel().getServer(), helper.getLevel(), cookie.gameProfile(), cookie.clientInformation()) {
             @Override
             public boolean isSpectator() {
                 return false;
@@ -55,9 +54,21 @@ public final class GameTestPlayers {
             public boolean isCreative() {
                 return true;
             }
-        };
-        var connection = GameTestPlayers.connection();
-        server.getPlayerList().placeNewPlayer(connection, player, cookie);
+        });
+    }
+
+    /**
+     * Logs in a player of a test's own class, for example one whose teleports fail.
+     *
+     * @param helper the helper of the running test
+     * @param profile the profile of the player
+     * @param factory creates the player from the cookie of its connection
+     * @return the player
+     */
+    public static ServerPlayer mock(GameTestHelper helper, GameProfile profile, Function<CommonListenerCookie, ServerPlayer> factory) {
+        var cookie = CommonListenerCookie.createInitial(profile, false);
+        var player = factory.apply(cookie);
+        helper.getLevel().getServer().getPlayerList().placeNewPlayer(GameTestPlayers.connection(), player, cookie);
 
         return player;
     }

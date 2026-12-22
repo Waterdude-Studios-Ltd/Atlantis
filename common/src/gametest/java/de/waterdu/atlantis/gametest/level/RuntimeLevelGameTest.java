@@ -89,7 +89,7 @@ public final class RuntimeLevelGameTest {
      * @param name a short name for the key
      * @return the builder
      */
-    private static RuntimeLevelSpec.Builder spec(String name) {
+    static RuntimeLevelSpec.Builder spec(String name) {
         return RuntimeLevelSpec.builder(AtlantisGameTests.NAMESPACE, "rt_" + name + "_" + UUID.randomUUID().toString().substring(0, 8))
                 .generator(AtlantisLevelRegistry.SUPERFLAT_CHUNK_GENERATOR, "minecraft:stone");
     }
@@ -102,7 +102,7 @@ public final class RuntimeLevelGameTest {
      * @param <T> the type of the result
      * @return the result
      */
-    private static <T> T result(GameTestHelper helper, CompletableFuture<T> future) {
+    static <T> T result(GameTestHelper helper, CompletableFuture<T> future) {
         helper.assertTrue(future.isDone(), "future not done");
         helper.assertFalse(future.isCompletedExceptionally(), "future failed: " + future.handle((value, error) -> String.valueOf(error)).join());
 
@@ -116,7 +116,7 @@ public final class RuntimeLevelGameTest {
      * @param future the future
      * @return the reason
      */
-    private static RuntimeLevelException.Reason failure(GameTestHelper helper, CompletableFuture<?> future) {
+    static RuntimeLevelException.Reason failure(GameTestHelper helper, CompletableFuture<?> future) {
         helper.assertTrue(future.isDone(), "future not done");
         helper.assertTrue(future.isCompletedExceptionally(), "future did not fail");
         var error = future.handle((value, e) -> e).join();
@@ -131,7 +131,7 @@ public final class RuntimeLevelGameTest {
      *
      * @param root the folder
      */
-    private static void delete(Path root) {
+    static void delete(Path root) {
         if (!Files.exists(root)) {
             return;
         }
@@ -469,7 +469,7 @@ public final class RuntimeLevelGameTest {
      * @param helper the helper of the running test
      * @return the JSON object of the definitions, by level id
      */
-    private static JsonObject definitions(GameTestHelper helper) {
+    static JsonObject definitions(GameTestHelper helper) {
         var file = helper.getLevel().getServer().getWorldPath(LevelResource.ROOT).resolve(RuntimeLevels.WORLD_FOLDER).resolve("runtime_levels.json");
         try {
             var root = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
@@ -557,7 +557,7 @@ public final class RuntimeLevelGameTest {
      * @param spec the spec
      * @return the future of the creation
      */
-    private static CompletableFuture<RuntimeLevel> createAs(String addonId, RuntimeLevelSpec spec) {
+    static CompletableFuture<RuntimeLevel> createAs(String addonId, RuntimeLevelSpec spec) {
         return AddonOwnership.runAs(addonId, () -> RuntimeLevels.create(spec));
     }
 
@@ -570,7 +570,7 @@ public final class RuntimeLevelGameTest {
      * @param key the key of the level
      * @param goneAfterTeardown receives {@code true} if the level was gone when the teardown returned
      */
-    private static void teardownBetweenTicks(GameTestHelper helper, String addonId, ResourceKey<Level> key, AtomicReference<Boolean> goneAfterTeardown) {
+    static void teardownBetweenTicks(GameTestHelper helper, String addonId, ResourceKey<Level> key, AtomicReference<Boolean> goneAfterTeardown) {
         var server = helper.getLevel().getServer();
         server.tell(new TickTask(server.getTickCount(), () -> {
             var detached = AddonContext.detach(addonId);

@@ -84,7 +84,8 @@ final class LevelCopier {
     record Sample(int chunks, int minDataVersion, int maxDataVersion, @Nullable Integer minBlockSection, @Nullable Integer maxBlockSection) {}
 
     /**
-     * Copies the chunk data of a dimension folder into the staging folder. Symbolic links are skipped.
+     * Copies the chunk data of a dimension folder into the staging folder. Symbolic links are skipped, and so are the
+     * files that do not belong to the level ({@link LevelFiles}), such as those of a level below its key.
      *
      * @param source the dimension folder to copy
      * @param staging the staging folder, which must not exist
@@ -93,18 +94,14 @@ final class LevelCopier {
      */
     static void copyFolder(Path source, Path staging, boolean includeData) throws IOException {
         Files.createDirectories(staging);
-        var folders = new ArrayList<>(FOLDERS);
-        if (includeData) {
-            folders.add(DATA);
-        }
 
-        for (var folder : folders) {
-            var from = source.resolve(folder);
-            if (!Files.isDirectory(from)) {
+        for (var entry : LevelFiles.entries(source)) {
+            var folder = entry.split("/")[0];
+            if (!FOLDERS.contains(folder) && !(includeData && folder.equals(DATA))) {
                 continue;
             }
 
-            try (var walk = Files.walk(from)) {
+            try (var walk = Files.walk(source.resolve(entry))) {
                 for (var path : walk.toList()) {
                     if (Files.isSymbolicLink(path)) {
                         continue;
@@ -126,6 +123,7 @@ final class LevelCopier {
             }
         }
 
+        LevelFiles.logLeftOut(source, LevelFiles.leftOut(source, includeData));
         var manifest = source.resolve(MANIFEST);
         if (Files.isRegularFile(manifest) && !Files.isSymbolicLink(manifest)) {
             Files.copy(manifest, staging.resolve(MANIFEST));
@@ -280,6 +278,7 @@ final class LevelCopier {
 
             Files.createDirectories(staging);
             var root = staging.toAbsolutePath().normalize();
+            var leftOut = new ArrayList<String>();
             var written = 0L;
             var buffer = new byte[65536];
             for (var entries = zip.entries(); entries.hasMoreElements(); ) {
@@ -291,6 +290,11 @@ final class LevelCopier {
 
                 var relative = name.substring(layout.prefix().length());
                 var top = relative.split("/")[0];
+                if (folders.contains(top) && !LevelFiles.isOwn(relative)) {
+                    leftOut.add(relative);
+                    continue;
+                }
+
                 var selected = (folders.contains(top) && !relative.equals(DATA + "/" + FORCED_CHUNKS)) || relative.equals(MANIFEST);
                 if (!selected) {
                     continue;
@@ -320,6 +324,8 @@ final class LevelCopier {
                     }
                 }
             }
+
+            LevelFiles.logLeftOut(archive, leftOut);
         }
     }
 

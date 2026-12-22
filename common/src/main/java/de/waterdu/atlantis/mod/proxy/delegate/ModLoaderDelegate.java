@@ -256,10 +256,10 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     /**
      * Fires {@link UEvent#SERVER_STOPPED}, ends the runtime level operations and the runtime addon changes that did not
      * finish, forgets the handshakes and client infos, the requests that server handlers did not answer yet, the
-     * synced values of the players, the occasions, the chunk tickets and the files of the world, sets the global synced
-     * values back to their defaults, then resets the server state of the storages for the next server start. On a
-     * dedicated server, the game ends after the stop, so the storages also release their resources. On a client, they
-     * release them when the game closes.
+     * synced values of the players, the occasions, the schematic history, the chunk tickets and the files of the
+     * world, sets the global synced values back to their defaults, then resets the server state of the storages for the
+     * next server start. On a dedicated server, the game ends after the stop, so the storages also release their
+     * resources. On a client, they release them when the game closes.
      */
     default void onServerStopped() {
         this.event(UEvent.SERVER_STOPPED).emit(new ServerLifecycleEventPayload.Stopped(this.server()));
@@ -271,6 +271,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
         MessageRegistry.onServerStopped();
         SyncedValues.onServerStopped();
         OccasionManager.onServerStopped();
+        Schematics.onServerStopped();
         AtlantisChunkLoader.onServerStopped();
         AtlantisChunkStorage.unload();
         OccasionRecovery.unload();
