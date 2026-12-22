@@ -13,10 +13,24 @@ import net.minecraft.resources.ResourceLocation;
  * The payload of the {@code atlantis:main} channel. Everything that Atlantis sends on the channel is one frame: the ID
  * of a {@link FrameKind} in the first byte, then the body. {@link FrameWriter} writes frames and {@link FrameReader}
  * reads them. The payload uses only vanilla types, so both loaders and common code share it.
+ * <p>
+ * The time is not on the wire. Both loaders decode a payload on the network thread, so it is the time when the frame
+ * came, also when Fabric hands the frame to the server thread later. {@link FrameRate} uses it. In single player no
+ * payload is decoded, and it is the time when the client made the frame.
  *
  * @param data the bytes of the frame
+ * @param receivedNanos when the frame was decoded or made, in nanoseconds from the origin of {@link System#nanoTime()}
  */
-public record AtlantisFrame(byte[] data) implements CustomPacketPayload {
+public record AtlantisFrame(byte[] data, long receivedNanos) implements CustomPacketPayload {
+
+    /**
+     * Creates a frame that this side made or got now.
+     *
+     * @param data the bytes of the frame
+     */
+    public AtlantisFrame(byte[] data) {
+        this(data, System.nanoTime());
+    }
 
     /**
      * The largest serverbound frame that a reader accepts, in bytes: the vanilla limit of a serverbound custom payload.

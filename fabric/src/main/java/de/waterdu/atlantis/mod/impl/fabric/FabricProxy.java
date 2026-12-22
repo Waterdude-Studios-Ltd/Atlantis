@@ -113,8 +113,8 @@ public class FabricProxy extends FabricTridentHost implements ModLoaderDelegate 
         PayloadTypeRegistry.playC2S().register(AtlantisFrame.TYPE, AtlantisFrame.STREAM_CODEC);
         PayloadTypeRegistry.playS2C().register(AtlantisFrame.TYPE, AtlantisFrame.STREAM_CODEC);
         ServerConfigurationConnectionEvents.CONFIGURE.register((handler, server) -> handler.addTask(new HelloTask(handler)));
-        ServerConfigurationNetworking.registerGlobalReceiver(AtlantisFrame.TYPE, (payload, context) -> Frames.receiveOnServer(context.networkHandler(), payload.data()));
-        ServerPlayNetworking.registerGlobalReceiver(AtlantisFrame.TYPE, (payload, context) -> Frames.receiveOnServer(context.player().connection, payload.data()));
+        ServerConfigurationNetworking.registerGlobalReceiver(AtlantisFrame.TYPE, (payload, context) -> Frames.receiveOnServer(context.networkHandler(), payload));
+        ServerPlayNetworking.registerGlobalReceiver(AtlantisFrame.TYPE, (payload, context) -> Frames.receiveOnServer(context.player().connection, payload));
     }
 
     /**

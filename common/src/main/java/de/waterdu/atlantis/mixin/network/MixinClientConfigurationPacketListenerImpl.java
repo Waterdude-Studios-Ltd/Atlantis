@@ -13,7 +13,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 /**
  * Tells {@link ClientNetwork} that a configuration of a connection starts: at the join, and at each reconfiguration,
  * for example when a proxy moves the player to another server. The client then forgets the addons whose messages were
- * on, until the hello request of the new configuration says them again.
+ * on, until the hello request of the new configuration says them again, forgets the synced values, and fails the
+ * requests that wait for a reply.
  */
 @Mixin(ClientConfigurationPacketListenerImpl.class)
 public abstract class MixinClientConfigurationPacketListenerImpl {

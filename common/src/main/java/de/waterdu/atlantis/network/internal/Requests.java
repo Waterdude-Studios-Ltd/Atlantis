@@ -2,6 +2,7 @@ package de.waterdu.atlantis.network.internal;
 
 import com.google.common.annotations.VisibleForTesting;
 import de.waterdu.atlantis.network.AddonRequestException;
+import de.waterdu.atlantis.network.AddonRequestException.Reason;
 import org.jspecify.annotations.Nullable;
 
 import java.time.Duration;
@@ -24,7 +25,8 @@ import java.util.function.Predicate;
  * Each request has a number, which its reply carries back. A request that gets no reply within {@link #TIMEOUT} fails
  * when {@link #expireAll(long)} runs, which the client tick calls. A table whose connection is no longer connected is
  * closed there too, for a connection that never handles its disconnection. The futures complete outside the lock of
- * the table. A teardown of an addon completes them on the client main thread.
+ * the table. A teardown of an addon completes them on the client main thread. The start of a configuration fails each
+ * request that waits ({@link #onConfigurationStart()}).
  */
 public final class Requests implements AutoCloseable {
 
@@ -107,7 +109,7 @@ public final class Requests implements AutoCloseable {
             }
         }
 
-        pending.future().completeExceptionally(new AddonRequestException("The connection to the server closed"));
+        pending.future().completeExceptionally(new AddonRequestException("The connection to the server closed", Reason.NOT_HANDLED));
         return 0;
     }
 
@@ -122,7 +124,7 @@ public final class Requests implements AutoCloseable {
     }
 
     /**
-     * Fails one request.
+     * Fails one request that this client could not send, with {@link Reason#NOT_HANDLED}.
      *
      * @param number the number of the request
      * @param message why the request failed
@@ -134,7 +136,7 @@ public final class Requests implements AutoCloseable {
             return false;
         }
 
-        removed.future().completeExceptionally(new AddonRequestException(message));
+        removed.future().completeExceptionally(new AddonRequestException(message, Reason.NOT_HANDLED));
         return true;
     }
 
@@ -146,6 +148,18 @@ public final class Requests implements AutoCloseable {
      */
     public int expire(long nowNanos) {
         return this.failAll(pending -> nowNanos - pending.sentNanos() >= TIMEOUT.toNanos(), "The request timed out after " + TIMEOUT.toSeconds() + " seconds");
+    }
+
+    /**
+     * Fails each request that waits, when the connection goes back into configuration. The server drops a request that
+     * comes after the start, and the client drops a reply that comes in the configuration phase, so no reply can be
+     * relied on. The server can still send a reply after the next login, which the client then drops. The table stays
+     * open, and the numbers go on, so a late reply never completes a request of the next login.
+     *
+     * @return the number of failed requests
+     */
+    public int onConfigurationStart() {
+        return this.failAll(pending -> true, "The player is reconfigured, so the reply is lost");
     }
 
     /**
@@ -174,12 +188,12 @@ public final class Requests implements AutoCloseable {
 
         OPEN.remove(this);
         for (var request : closing) {
-            request.future().completeExceptionally(new AddonRequestException("The connection to the server closed"));
+            request.future().completeExceptionally(new AddonRequestException("The connection to the server closed", Reason.UNKNOWN));
         }
     }
 
     /**
-     * Fails each request that matches.
+     * Fails each request that matches, with {@link Reason#UNKNOWN}: the server got it and possibly handled it.
      *
      * @param filter selects the requests to fail
      * @param message why the requests failed
@@ -199,7 +213,7 @@ public final class Requests implements AutoCloseable {
         }
 
         for (var request : failed) {
-            request.future().completeExceptionally(new AddonRequestException(message));
+            request.future().completeExceptionally(new AddonRequestException(message, Reason.UNKNOWN));
         }
 
         return failed.size();

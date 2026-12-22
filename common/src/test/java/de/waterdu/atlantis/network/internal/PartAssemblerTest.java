@@ -1,10 +1,14 @@
 package de.waterdu.atlantis.network.internal;
 
+import de.waterdu.atlantis.test.LogCapture;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import io.netty.buffer.Unpooled;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.VarInt;
 import net.minecraft.network.protocol.PacketFlow;
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.config.Configurator;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -43,6 +47,72 @@ class PartAssemblerTest {
         assertThat(frames).hasSize(3);
         assertThat(FramesTest.reassemble(List.of(frames.get(2), frames.get(0), frames.get(1)), PacketFlow.SERVERBOUND, FrameKind.REQUEST))
             .isEqualTo(body);
+    }
+
+    /**
+     * Checks that a message of the largest size that lost a part above the rate gives up its bytes at once, that its
+     * later parts are ignored, and that the next message of the largest size then passes without a bad frame.
+     */
+    @Test
+    void anAbandonedMessageDoesNotBlockTheNext() {
+        var body = FramesTest.randomBytes(1_048_576);
+        var lost = FrameWriter.write(FrameKind.MESSAGE, buffer -> buffer.writeBytes(body), ACCESS, PacketFlow.SERVERBOUND);
+        var next = FrameWriter.write(FrameKind.MESSAGE, buffer -> buffer.writeBytes(body), ACCESS, PacketFlow.SERVERBOUND);
+        var parts = new PartAssembler(PacketFlow.SERVERBOUND);
+        for (var index = 0; index < lost.size(); index++) {
+            if (index == 20) {
+                FrameReader.abandon(lost.get(index), parts);
+            } else {
+                assertThat(FrameReader.read(lost.get(index), ACCESS, parts)).isNull();
+            }
+        }
+
+        assertThat(parts.pending()).isZero();
+        assertThat(parts.held()).isZero();
+
+        FrameReader.Frame whole = null;
+        for (var data : next) {
+            whole = FrameReader.read(data, ACCESS, parts);
+        }
+
+        assertThat(whole).isNotNull();
+        assertThat(whole.body().readableBytes()).isEqualTo(body.length);
+    }
+
+    /**
+     * Checks that a dropped part with a malformed header logs nothing, because nothing limits the number of dropped
+     * frames.
+     */
+    @Test
+    void anAbandonedPartLogsNothing() {
+        var parts = new PartAssembler(PacketFlow.SERVERBOUND);
+        var level = LogManager.getLogger("Atlantis").getLevel();
+        Configurator.setLevel("Atlantis", Level.DEBUG);
+        try (var log = LogCapture.atlantis()) {
+            FrameReader.abandon(new byte[] {(byte) FrameKind.PART.id(), (byte) 0x80}, parts);
+
+            assertThat(log.events(Level.DEBUG)).isEmpty();
+        } finally {
+            Configurator.setLevel("Atlantis", level);
+        }
+    }
+
+    /**
+     * Checks that a dropped frame that is not a part, or whose part header is malformed, changes no message that waits.
+     */
+    @Test
+    void anAbandonedFrameThatIsNotAPartChangesNothing() {
+        var frames = FrameWriter.write(FrameKind.MESSAGE, buffer -> buffer.writeBytes(new byte[40_000]), ACCESS, PacketFlow.SERVERBOUND);
+        var parts = new PartAssembler(PacketFlow.SERVERBOUND);
+
+        assertThat(FrameReader.read(frames.getFirst(), ACCESS, parts)).isNull();
+
+        for (var data : List.of(new byte[0], new byte[] {(byte) FrameKind.MESSAGE.id(), 0}, new byte[] {(byte) FrameKind.PART.id(), (byte) 0x80},
+                new byte[] {(byte) FrameKind.PART.id(), -1, -1, -1, -1, -1, 1})) {
+            FrameReader.abandon(data, parts);
+        }
+
+        assertThat(FrameReader.read(frames.getLast(), ACCESS, parts)).isNotNull();
     }
 
     /**

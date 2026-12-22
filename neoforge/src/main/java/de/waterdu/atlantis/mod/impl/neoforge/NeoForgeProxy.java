@@ -177,7 +177,7 @@ public class NeoForgeProxy extends NeoForgeTridentHost implements ModLoaderDeleg
      */
     private static void receiveFrame(AtlantisFrame frame, IPayloadContext context) {
         if (context.flow() == PacketFlow.SERVERBOUND) {
-            Frames.receiveOnServer((ServerCommonPacketListenerImpl) context.listener(), frame.data());
+            Frames.receiveOnServer((ServerCommonPacketListenerImpl) context.listener(), frame);
         } else {
             Frames.receiveOnClient(context.listener(), frame.data());
         }

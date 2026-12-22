@@ -39,13 +39,17 @@ import java.util.function.Consumer;
  * <h2>Server</h2>
  * The server sets a value on any thread. The changes are sent once each server tick, at its end: the last value of each
  * value and player, and only if the client does not have it yet. A client gets the values only when it has the addon
- * with the same schema hash as the server. When its channel becomes usable, it gets every value. The values of a
- * player go when the player logs out. Do not change a value after it was set: set a new value.
+ * with the same schema hash as the server. When its channel becomes usable, it gets every value, and again after the
+ * server reconfigured the player. The values of a player go when the player logs out. Do not change a value after it
+ * was set: set a new value.
  *
  * <h2>Client</h2>
  * A client reads a value with {@link #get()}, which gives the default value until the first value comes from the
  * server, and listens to changes with {@link #onChange(Consumer)}. The listeners run on the client main thread, as the
- * addon that added them.
+ * addon that added them. When the server reconfigures the player, such as before the player enters a level with a
+ * runtime dimension type, or a proxy moves the player, the client forgets every value without a call of the listeners.
+ * So {@link #get()} gives the default value again until the values come after the next login, and the listeners then
+ * run for each value, also for one that did not change.
  *
  * <h2>Teardown</h2>
  * The teardown of an addon removes its values and their listeners. A value of the old code then does nothing.

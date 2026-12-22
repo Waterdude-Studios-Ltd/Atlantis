@@ -1,5 +1,7 @@
 package de.waterdu.atlantis.network;
 
+import de.waterdu.atlantis.client.network.ClientNetwork;
+import de.waterdu.atlantis.network.AddonRequestException.Reason;
 import de.waterdu.atlantis.network.internal.BadFrameException;
 import de.waterdu.atlantis.network.internal.ConnectionFrames;
 import de.waterdu.atlantis.network.internal.FrameKind;
@@ -177,6 +179,93 @@ class NetworkTest {
     }
 
     /**
+     * Checks the reason of each failure that the server sends: the reason that the handler gives, that no handler ran, or
+     * that a handler ran and possibly did its work.
+     */
+    @Test
+    void aFailedReplyTellsIfTheRequestWasHandled() {
+        assertThat(NetworkTest.reason(Network.request(new Score("no handler")))).isEqualTo(Reason.NOT_HANDLED);
+
+        AddonOwnership.runAs(POINTS, () -> {
+            Network.onRequest(Score.class, (player, score) -> switch (score.name()) {
+                case "refused" -> throw new AddonRequestException("You have no points yet.");
+                case "busy" -> throw new AddonRequestException("Try again later.", Reason.NOT_HANDLED);
+                case "null" -> null;
+                case "wrong" -> "not a number";
+                case "stage" -> CompletableFuture.failedFuture(new AddonRequestException("The bank did not answer.", Reason.UNKNOWN));
+                default -> throw new IllegalStateException("after the payment");
+            });
+        });
+
+        assertThat(NetworkTest.reason(Network.request(new Score("refused")))).isEqualTo(Reason.REFUSED);
+        assertThat(NetworkTest.reason(Network.request(new Score("busy")))).isEqualTo(Reason.NOT_HANDLED);
+        assertThat(NetworkTest.reason(Network.request(new Score("null")))).isEqualTo(Reason.UNKNOWN);
+        assertThat(NetworkTest.reason(Network.request(new Score("wrong")))).isEqualTo(Reason.UNKNOWN);
+        assertThat(NetworkTest.reason(Network.request(new Score("stage")))).isEqualTo(Reason.UNKNOWN);
+        assertThat(NetworkTest.reason(Network.request(new Score("fault")))).isEqualTo(Reason.UNKNOWN);
+
+        this.server.enabled = Set.of(SKILLS);
+
+        assertThat(NetworkTest.reason(Network.request(new Score("off")))).isEqualTo(Reason.NOT_HANDLED);
+    }
+
+    /**
+     * Checks the reason of a request that this client could not send, that is {@link Reason#NOT_HANDLED}, and of one
+     * whose reply never came, that is {@link Reason#UNKNOWN}: after a timeout, a reconfiguration, a disconnect and an
+     * unload of its addon.
+     */
+    @Test
+    void aRequestWithoutAReplyTellsIfItWasSent() {
+        var later = new CompletableFuture<Integer>();
+        AddonOwnership.runAs(POINTS, () -> Network.onRequest(Slow.class, (player, slow) -> later));
+
+        this.client.sends = false;
+        assertThat(NetworkTest.reason(Network.request(new Slow()))).isEqualTo(Reason.NOT_HANDLED);
+        this.client.sends = true;
+
+        var reconfigured = Network.request(new Slow());
+        ClientNetwork.onConfigurationStart(TestConnections.of(this.client.connection));
+        assertThat(NetworkTest.reason(reconfigured)).isEqualTo(Reason.UNKNOWN);
+
+        var timedOut = Network.request(new Slow());
+        Requests.expireAll(System.nanoTime() + Requests.TIMEOUT.plusSeconds(1).toNanos());
+        assertThat(NetworkTest.reason(timedOut)).isEqualTo(Reason.UNKNOWN);
+
+        var unloaded = Network.request(new Slow());
+        Requests.failAddon(POINTS);
+        assertThat(NetworkTest.reason(unloaded)).isEqualTo(Reason.UNKNOWN);
+
+        var closed = Network.request(new Slow());
+        Requests.resetForTesting();
+        assertThat(NetworkTest.reason(closed)).isEqualTo(Reason.UNKNOWN);
+        assertThat(NetworkTest.reason(Network.request(new Slow()))).isEqualTo(Reason.NOT_HANDLED);
+
+        this.client.enabled = Set.of(SKILLS);
+        assertThat(NetworkTest.reason(Network.request(new Slow()))).isEqualTo(Reason.NOT_HANDLED);
+    }
+
+    /**
+     * Checks that a client can tell a message that is refused for now, because of the rate, from one that the server
+     * never takes: the server does not have the addon, or this client is not in the game.
+     */
+    @Test
+    void aClientTellsLaterFromNever() {
+        this.client.sends = false;
+
+        assertThat(Network.toServer(new Ping(1, ""))).isFalse();
+        assertThat(Network.serverHasAddon(POINTS)).isTrue();
+
+        this.client.enabled = Set.of(SKILLS);
+
+        assertThat(Network.toServer(new Ping(1, ""))).isFalse();
+        assertThat(Network.serverHasAddon(POINTS)).isFalse();
+
+        MessageRegistry.installClient(() -> null);
+
+        assertThat(Network.serverHasAddon(SKILLS)).isFalse();
+    }
+
+    /**
      * Checks that a request handler can return a future, and that the reply goes when the future completes.
      */
     @Test
@@ -313,7 +402,8 @@ class NetworkTest {
     /**
      * Checks that a message or request that comes while the game listener of the player does not accept messages, such
      * as between {@code switchToConfig} and the acknowledgement of the client, runs no handler, gets no reply and is
-     * not counted as a bad frame, as vanilla drops the packets of the game then.
+     * not counted as a bad frame, as vanilla drops the packets of the game then. The request fails as soon as the
+     * configuration starts on the client, not after the timeout.
      */
     @Test
     void aFrameWhileTheListenerDoesNotAcceptMessagesIsDropped() {
@@ -333,6 +423,40 @@ class NetworkTest {
         assertThat(this.calls).isEmpty();
         assertThat(reply).isNotDone();
         assertThat(this.server.connection.badFrames().count()).isZero();
+
+        ClientNetwork.onConfigurationStart(TestConnections.of(this.client.connection));
+
+        assertThat(reply).isCompletedExceptionally();
+        assertThatThrownBy(reply::get).cause().isInstanceOf(AddonRequestException.class).hasMessageContaining("reconfigured");
+    }
+
+    /**
+     * Checks that the start of a configuration fails each request that waits, that a reply to one of them that comes
+     * after the new login is dropped, and that a request after the new login gets its own reply.
+     */
+    @Test
+    void aRequestAfterAReconfigurationGetsItsOwnReply() throws Exception {
+        var stages = new ArrayList<CompletableFuture<Integer>>();
+        AddonOwnership.runAs(POINTS, () -> Network.onRequest(Slow.class, (player, slow) -> {
+            var stage = new CompletableFuture<Integer>();
+            stages.add(stage);
+            return stage;
+        }));
+        var before = Network.request(new Slow());
+
+        ClientNetwork.onConfigurationStart(TestConnections.of(this.client.connection));
+
+        assertThat(before).isCompletedExceptionally();
+
+        var after = Network.request(new Slow());
+        stages.getFirst().complete(1);
+
+        assertThat(after).isNotDone();
+
+        stages.getLast().complete(2);
+
+        assertThat(after.get()).isEqualTo(2);
+        assertThat(this.client.connection.badFrames().count()).isZero();
     }
 
     /**
@@ -423,17 +547,19 @@ class NetworkTest {
     }
 
     /**
-     * Checks that a server teardown fails a request whose handler did not answer yet, and that a later answer sends
-     * nothing.
+     * Checks that a server teardown fails a request whose handler did not answer yet, that the reply says that the
+     * handler possibly did its work, and that a later answer sends nothing.
      */
     @Test
     void teardownFailsARequestThatWaitsOnTheServer() {
         var later = new CompletableFuture<Integer>();
         AddonOwnership.runAs(POINTS, () -> Network.onRequest(Slow.class, (player, slow) -> later));
         var replies = new AtomicInteger();
+        var statuses = new ArrayList<Byte>();
         var forward = this.server.onSend;
         this.server.onSend = frame -> {
             replies.incrementAndGet();
+            statuses.add(frame.body().getByte(frame.body().readerIndex() + 1));
             forward.accept(frame);
         };
         var reply = Network.request(new Slow());
@@ -443,6 +569,7 @@ class NetworkTest {
 
         assertThatThrownBy(reply::get).cause().isInstanceOf(AddonRequestException.class).hasMessage("Addon points was unloaded");
         assertThat(replies).hasValue(1);
+        assertThat(statuses).containsExactly(MessageRegistry.REPLY_UNKNOWN);
     }
 
     /**
@@ -490,6 +617,17 @@ class NetworkTest {
 
         assertThat(this.calls).containsExactly("second");
         assertThat(MessageRegistry.countOwnedBy(POINTS)).isEqualTo(1);
+    }
+
+    /**
+     * Gives the reason of a request that failed.
+     *
+     * @param reply the future of the reply
+     * @return the reason
+     */
+    private static Reason reason(CompletableFuture<?> reply) {
+        assertThat(reply).isCompletedExceptionally();
+        return ((AddonRequestException) reply.exceptionNow()).reason();
     }
 
     /**
@@ -617,6 +755,7 @@ class NetworkTest {
         private Set<String> enabled = Set.of(POINTS, SKILLS);
         private Set<String> advertised = Set.of(POINTS, SKILLS);
         private boolean accepting = true;
+        private boolean sends = true;
         private Consumer<FrameReader.Frame> onSend = frame -> {};
 
         /**
@@ -668,10 +807,14 @@ class NetworkTest {
          * Reads the frames with the assembler of the other direction, and passes each whole frame on.
          *
          * @param frames the data of the frames
-         * @return {@code true}
+         * @return {@code true}, or {@code false} if the side cannot send, such as above the rate
          */
         @Override
         public boolean send(List<byte[]> frames) {
+            if (!this.sends) {
+                return false;
+            }
+
             var flow = this.connection.receiving() == PacketFlow.SERVERBOUND ? PacketFlow.CLIENTBOUND : PacketFlow.SERVERBOUND;
             var parts = new ConnectionFrames(flow).parts();
             for (var data : frames) {

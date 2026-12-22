@@ -151,7 +151,7 @@ public final class MessagesGameTest {
         AddonOwnership.runAs(EarlyMixinGameTest.EARLY_ID, () -> Network.onServer(type, (sender, message) ->
                 calls.add(server.isSameThread() + " " + AddonOwnership.callerAddon() + " " + (sender == player) + " " + message.equals(ping))));
         var frames = MessageRegistry.write(FrameKind.MESSAGE, 0, MessageRegistry.type(type), ping, server.registryAccess(), PacketFlow.SERVERBOUND);
-        var network = new Thread(() -> frames.forEach(data -> Frames.receiveOnServer(player.connection, data)), "Atlantis GameTest network");
+        var network = new Thread(() -> frames.forEach(data -> Frames.receiveOnServer(player.connection, new AtlantisFrame(data))), "Atlantis GameTest network");
         network.start();
 
         helper.startSequence()
@@ -176,12 +176,12 @@ public final class MessagesGameTest {
         var otherAddon = FrameWriter.write(FrameKind.MESSAGE, buffer -> buffer.writeUtf("not_loaded:ping"), access, PacketFlow.SERVERBOUND);
 
         for (var i = 0; i < BadFrames.LIMIT - 1; i++) {
-            Frames.receiveOnServer(player.connection, (i % 2 == 0 ? unknown : otherAddon).getFirst());
+            Frames.receiveOnServer(player.connection, new AtlantisFrame((i % 2 == 0 ? unknown : otherAddon).getFirst()));
         }
 
         helper.assertTrue(connection.getDisconnectionDetails() == null, "the player is to be disconnected below the limit");
 
-        Frames.receiveOnServer(player.connection, unknown.getFirst());
+        Frames.receiveOnServer(player.connection, new AtlantisFrame(unknown.getFirst()));
 
         var expected = Strings.Network.TooManyBadMessages.format().compile().getString();
         helper.succeedWhen(() -> {
@@ -227,7 +227,7 @@ public final class MessagesGameTest {
     /**
      * @return the addons of a client that has the early fixture addon with the schema hash of this server
      */
-    private static Map<String, ClientInfo.AddonInfo> earlyAddon() {
+    static Map<String, ClientInfo.AddonInfo> earlyAddon() {
         return Map.of(EarlyMixinGameTest.EARLY_ID, new ClientInfo.AddonInfo("1.0.0", AddonSchemas.hash(EarlyMixinGameTest.EARLY_ID)));
     }
 

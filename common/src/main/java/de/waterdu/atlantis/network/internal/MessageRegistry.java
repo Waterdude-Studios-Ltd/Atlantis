@@ -9,6 +9,7 @@ import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.network.AddonMessage;
 import de.waterdu.atlantis.network.AddonRequest;
 import de.waterdu.atlantis.network.AddonRequestException;
+import de.waterdu.atlantis.network.AddonRequestException.Reason;
 import de.waterdu.atlantis.trident.AddonContext;
 import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.trident.Trident;
@@ -52,7 +53,8 @@ import java.util.function.Supplier;
  *     message ID, then the record.</li>
  *     <li>{@link FrameKind#REPLY}, from the server only: the number of the request (VarInt), a status byte, then the
  *     reply value for {@link #REPLY_OK}, or the message of the failure (string, at most
- *     {@link #MAX_FAILURE_LENGTH} characters) for {@link #REPLY_FAILED}.</li>
+ *     {@link #MAX_FAILURE_LENGTH} characters) for {@link #REPLY_REFUSED}, {@link #REPLY_NOT_HANDLED} and
+ *     {@link #REPLY_UNKNOWN}.</li>
  * </ul>
  *
  * <h2>Checks</h2>
@@ -64,7 +66,8 @@ import java.util.function.Supplier;
  * whose addon has no handler for it, such as while the addon reloads, is dropped without counting, and such a request
  * gets a failed reply. On the server, a message or request that comes while the game listener of the player does not
  * accept messages, such as between {@code switchToConfig} and the acknowledgement of the client, is dropped without
- * counting and without a reply.
+ * counting and without a reply. The client fails its requests itself when its configuration starts
+ * ({@link Requests#onConfigurationStart()}), and drops a reply that comes later.
  *
  * <h2>Threads and owners</h2>
  * {@link Frames} runs the dispatch on the server thread or the client main thread. Each handler runs there as its
@@ -72,7 +75,9 @@ import java.util.function.Supplier;
  * {@link VirtualMachineError} that is not a {@link StackOverflowError}, is the fault of its addon, never of the peer:
  * it is logged through {@link TridentLogger#logFor} with the {@link HandlerFaults} of the connection. A failed request
  * handler sends a failed reply that names only the request, so that no detail of the server reaches the client. Only
- * the message of an {@link AddonRequestException} goes to the client, as the reason that the addon gives.
+ * the message and the {@link Reason} of an {@link AddonRequestException} go to the client, as the addon gives them.
+ * Each other failure after the handler started has {@link Reason#UNKNOWN}, because the handler possibly did its work, and
+ * each failure before it has {@link Reason#NOT_HANDLED}.
  *
  * <h2>Teardown</h2>
  * {@link #removeAddon(String)} removes the handlers of an addon, fails the requests of the addon that wait for a reply
@@ -96,9 +101,19 @@ public final class MessageRegistry {
     public static final byte REPLY_OK = 0;
 
     /**
-     * The status byte of a reply that holds the message of a failure.
+     * The status byte of a reply that holds the message of a failure with {@link Reason#REFUSED}.
      */
-    public static final byte REPLY_FAILED = 1;
+    public static final byte REPLY_REFUSED = 1;
+
+    /**
+     * The status byte of a reply that holds the message of a failure with {@link Reason#NOT_HANDLED}.
+     */
+    public static final byte REPLY_NOT_HANDLED = 2;
+
+    /**
+     * The status byte of a reply that holds the message of a failure with {@link Reason#UNKNOWN}.
+     */
+    public static final byte REPLY_UNKNOWN = 3;
 
     /**
      * The most requests of one connection that server handlers answer later at one time. A request past it gets a
@@ -256,15 +271,15 @@ public final class MessageRegistry {
      *
      * @param player the player
      * @param message the message
-     * @return {@code true} if the message was sent, {@code false} if the client does not have the channel or the
-     *     messages of the addon are off for it
+     * @return {@code true} if the message was sent, {@code false} if the client does not have the channel, the
+     *     messages of the addon are off for it, or the player object is of before a reconfiguration
      * @throws IllegalArgumentException if the message type is not valid or is a request, or the message is larger
      *     than the clientbound message cap
      */
     public static boolean toClient(ServerPlayer player, Object message) {
         var type = MessageRegistry.messageType(message);
         var listener = player.connection;
-        if (listener == null || !Handshake.isEnabled(player.getUUID(), type.addonId()) || !Frames.canSend(listener)) {
+        if (listener == null || Frames.isSwitched(listener) || !Handshake.isEnabled(player.getUUID(), type.addonId()) || !Frames.canSend(listener)) {
             return false;
         }
 
@@ -305,7 +320,8 @@ public final class MessageRegistry {
      *
      * @param message the message
      * @return {@code true} if the message was sent, {@code false} on a dedicated server, when this client is not in
-     *     the game, the server does not have the channel, or the messages of the addon are off for the server
+     *     the game, the server does not have the channel, the messages of the addon are off for the server, or the
+     *     message would go above the rate of {@link FrameRate}
      * @throws IllegalArgumentException if the message type is not valid or is a request, or the message is larger
      *     than the serverbound message cap
      */
@@ -320,13 +336,24 @@ public final class MessageRegistry {
     }
 
     /**
+     * Checks if the messages of an addon are on for the server of this client.
+     *
+     * @param addonId the ID of the addon
+     * @return {@code true} if this client is in the game and the messages of the addon are on for the server
+     */
+    public static boolean serverHasAddon(String addonId) {
+        var peer = MessageRegistry.serverOfClient();
+        return peer != null && peer.isEnabled(addonId);
+    }
+
+    /**
      * Sends a request from this client to its server.
      *
      * @param request the request
      * @return the future of the reply. It fails with {@link AddonRequestException} at once on a dedicated server, when
      *     this client is not in the game or the messages of the addon are off for the server, and later when the
      *     handler on the server fails, the request times out after {@link Requests#TIMEOUT}, the connection closes or
-     *     the addon is torn down.
+     *     goes back into configuration, or the addon is torn down.
      * @throws IllegalArgumentException if the request type is not valid or is not a request, or the request is larger
      *     than the serverbound message cap
      */
@@ -339,13 +366,13 @@ public final class MessageRegistry {
         var future = new CompletableFuture<Object>();
         var peer = MessageRegistry.serverOfClient();
         if (peer == null || !peer.isEnabled(type.addonId())) {
-            future.completeExceptionally(new AddonRequestException("The server does not have addon " + type.addonId() + " with the messages of this client"));
+            future.completeExceptionally(new AddonRequestException("The server does not have addon " + type.addonId() + " with the messages of this client", Reason.NOT_HANDLED));
             return future;
         }
 
         var frames = peer.frames();
         if (frames == null) {
-            future.completeExceptionally(new AddonRequestException("The connection to the server closed"));
+            future.completeExceptionally(new AddonRequestException("The connection to the server closed", Reason.NOT_HANDLED));
             return future;
         }
 
@@ -364,7 +391,7 @@ public final class MessageRegistry {
         }
 
         if (!peer.send(data)) {
-            requests.fail(number, "The request could not be sent: the server does not have the channel, or this client sent more than " + FrameRate.FRAMES_PER_SECOND + " frames each second");
+            requests.fail(number, "The request could not be sent: the server does not have the channel, or this client sent too much in a short time");
         }
 
         return future;
@@ -424,7 +451,7 @@ public final class MessageRegistry {
         if (!MessageRegistry.isKnown(id, addonId, frame.kind(), peer)) {
             AtlantisLogger.debug("Dropped the {} {} from {}: the messages of addon {} are off for the connection", frame.kind(), id, peer.name(), addonId);
             if (request) {
-                MessageRegistry.sendFailure(peer, number, "The messages of addon " + addonId + " are off for this client");
+                MessageRegistry.sendFailure(peer, number, Reason.NOT_HANDLED, "The messages of addon " + addonId + " are off for this client");
             }
 
             return;
@@ -434,7 +461,7 @@ public final class MessageRegistry {
         if (handler == null) {
             AtlantisLogger.debug("Dropped the {} {} from {}: addon {} has no server handler for it", frame.kind(), id, peer.name(), addonId);
             if (request) {
-                MessageRegistry.sendFailure(peer, number, "Addon " + addonId + " has no handler for " + id);
+                MessageRegistry.sendFailure(peer, number, Reason.NOT_HANDLED, "Addon " + addonId + " has no handler for " + id);
             }
 
             return;
@@ -455,7 +482,7 @@ public final class MessageRegistry {
             Frames.rethrowIfFatal(e);
             MessageRegistry.handlerFailed(connection, addonId, "The server handler of " + id + " failed for " + peer.name(), e);
             if (request) {
-                MessageRegistry.sendFailure(peer, number, MessageRegistry.failureMessage(id, e));
+                MessageRegistry.sendFailure(peer, number, MessageRegistry.failureReason(e), MessageRegistry.failureMessage(id, e));
             }
 
             return;
@@ -635,21 +662,24 @@ public final class MessageRegistry {
 
         Object value;
         try {
-            if (status == REPLY_FAILED) {
+            var reason = switch (status) {
+                case REPLY_OK -> null;
+                case REPLY_REFUSED -> Reason.REFUSED;
+                case REPLY_NOT_HANDLED -> Reason.NOT_HANDLED;
+                case REPLY_UNKNOWN -> Reason.UNKNOWN;
+                default -> throw new BadFrameException("The reply to " + pending.id() + " has the unknown status " + status);
+            };
+            if (reason != null) {
                 var message = frame.read(buffer -> buffer.readUtf(MAX_FAILURE_LENGTH));
                 frame.requireFullyRead();
-                pending.future().completeExceptionally(new AddonRequestException(message));
+                pending.future().completeExceptionally(new AddonRequestException(message, reason));
                 return;
-            }
-
-            if (status != REPLY_OK) {
-                throw new BadFrameException("The reply to " + pending.id() + " has the unknown status " + status);
             }
 
             value = pending.reply().decode(frame.body(), frame.flow());
             frame.requireFullyRead();
         } catch (RuntimeException e) {
-            pending.future().completeExceptionally(new AddonRequestException("The reply to " + pending.id() + " cannot be read"));
+            pending.future().completeExceptionally(new AddonRequestException("The reply to " + pending.id() + " cannot be read", Reason.UNKNOWN));
             throw e;
         }
 
@@ -671,7 +701,7 @@ public final class MessageRegistry {
     private static void replyLater(Peer peer, ConnectionFrames connection, MessageType type, int number, CompletionStage<?> stage) {
         var waiting = connection.attachment(Waiting.class, Waiting::new);
         if (waiting.isFull()) {
-            MessageRegistry.sendFailure(peer, number, "The server has too many requests of this client that wait");
+            MessageRegistry.sendFailure(peer, number, Reason.UNKNOWN, "The server has too many requests of this client that wait");
             return;
         }
 
@@ -705,7 +735,7 @@ public final class MessageRegistry {
 
             var cause = error instanceof CompletionException && error.getCause() != null ? error.getCause() : error;
             MessageRegistry.handlerFailed(target.connection(), target.type().addonId(), "The server handler of " + target.type().id() + " failed for " + target.peer().name(), cause);
-            MessageRegistry.sendFailure(target.peer(), target.number(), MessageRegistry.failureMessage(target.type().id(), cause));
+            MessageRegistry.sendFailure(target.peer(), target.number(), MessageRegistry.failureReason(cause), MessageRegistry.failureMessage(target.type().id(), cause));
         });
     }
 
@@ -720,7 +750,7 @@ public final class MessageRegistry {
      */
     private static void reply(Peer peer, ConnectionFrames connection, MessageType type, int number, @Nullable Object value) {
         if (value == null) {
-            MessageRegistry.sendFailure(peer, number, "The handler of " + type.id() + " gave no reply");
+            MessageRegistry.sendFailure(peer, number, Reason.UNKNOWN, "The handler of " + type.id() + " gave no reply");
             return;
         }
 
@@ -735,7 +765,7 @@ public final class MessageRegistry {
         } catch (Throwable e) {
             Frames.rethrowIfFatal(e);
             MessageRegistry.handlerFailed(connection, type.addonId(), "The reply of " + type.id() + " to " + peer.name() + " cannot be sent", e);
-            MessageRegistry.sendFailure(peer, number, "The server could not send the reply to " + type.id());
+            MessageRegistry.sendFailure(peer, number, Reason.UNKNOWN, "The server could not send the reply to " + type.id());
             return;
         }
 
@@ -747,15 +777,31 @@ public final class MessageRegistry {
      *
      * @param peer the client
      * @param number the number of the request
+     * @param reason what the failure tells about the request
      * @param message why the request failed, cut to {@link #MAX_FAILURE_LENGTH} characters
      */
-    private static void sendFailure(Peer peer, int number, String message) {
+    private static void sendFailure(Peer peer, int number, Reason reason, String message) {
+        var status = switch (reason) {
+            case REFUSED -> REPLY_REFUSED;
+            case NOT_HANDLED -> REPLY_NOT_HANDLED;
+            case UNKNOWN -> REPLY_UNKNOWN;
+        };
         var cut = message.length() > MAX_FAILURE_LENGTH ? message.substring(0, MAX_FAILURE_LENGTH) : message;
         peer.send(FrameWriter.write(FrameKind.REPLY, buffer -> {
             VarInt.write(buffer, number);
-            buffer.writeByte(REPLY_FAILED);
+            buffer.writeByte(status);
             buffer.writeUtf(cut, MAX_FAILURE_LENGTH);
         }, peer.registryAccess(), PacketFlow.CLIENTBOUND));
+    }
+
+    /**
+     * Gives the reason of a failed reply. Only an {@link AddonRequestException} tells that a handler did not do its work.
+     *
+     * @param error the error of the handler
+     * @return the reason
+     */
+    private static Reason failureReason(Throwable error) {
+        return error instanceof AddonRequestException failure ? failure.reason() : Reason.UNKNOWN;
     }
 
     /**
@@ -1120,7 +1166,7 @@ public final class MessageRegistry {
                     var claimed = answer.claim();
                     waiting.answers.remove(answer);
                     if (claimed != null) {
-                        MessageRegistry.sendFailure(claimed.peer(), claimed.number(), "Addon " + addonId + " was unloaded");
+                        MessageRegistry.sendFailure(claimed.peer(), claimed.number(), Reason.UNKNOWN, "Addon " + addonId + " was unloaded");
                     }
                 }
             }

@@ -55,8 +55,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *     {@link JoinPing} ({@code handshake}). It records {@link JoinPong} ({@code to_server}) and answers
  *     {@link JoinEcho} with the nonce plus 1 ({@code request}), then sets the synced value to 7 ({@code synced_set}).
  *     For a reconfigure cell, it then adds a dimension type and a transient level with it, moves the player there
- *     ({@code reconfigure}), and at the next login checks the client info ({@code client_kept}) and the synced value,
- *     sends {@link JoinReconfigured}, and sets the value to 9 ({@code synced_after_reconfigure}). At the end it sends
+ *     ({@code reconfigure}), and at the next login checks the client info ({@code client_kept}) and the synced value.
+ *     After one whole tick more, whose end sends the synced values again, it sends {@link JoinReconfigured}, and sets
+ *     the value to 9 ({@code synced_after_reconfigure}). At the end it sends
  *     {@link JoinDone} and checks that the player stays connected for the hold time ({@code held}).</li>
  *     <li>For a vanilla client: records the join ({@code vanilla_joined}), and after the hold time checks that
  *     Atlantis sent no frame to the client ({@code nothing_sent}) and that the client is still connected
@@ -387,8 +388,8 @@ final class ServerScript {
 
     /**
      * Checks the player after its reconfiguration: the client info still has the addon, and the synced value is still
-     * 7. Then sends {@link JoinReconfigured}, so that the client reads its value before 9 comes, sets the value to 9,
-     * and continues with the end after the next tick.
+     * 7. Then continues with {@link #setValueAfterReconfiguration()} after the next whole tick, whose end sends the
+     * synced values to the client again.
      *
      * @param player the player after its reconfiguration
      */
@@ -410,6 +411,19 @@ final class ServerScript {
         var kept = this.value.get(player);
         if (kept != JoinCheck.SET_VALUE) {
             this.verdict.record(Steps.SYNCED_AFTER_RECONFIGURE, false, "After the reconfiguration the value is " + kept + ", not " + JoinCheck.SET_VALUE);
+            return;
+        }
+
+        this.afterNextTick(player.server, this::setValueAfterReconfiguration);
+    }
+
+    /**
+     * Sends {@link JoinReconfigured}, so that the client reads its value before 9 comes, sets the value to 9, and
+     * continues with the end after the next tick. Runs on the server thread.
+     */
+    private void setValueAfterReconfiguration() {
+        var player = this.player();
+        if (player == null || !this.verdict.isRunning()) {
             return;
         }
 

@@ -1,5 +1,7 @@
 package de.waterdu.atlantis.network;
 
+import com.mojang.serialization.Lifecycle;
+import de.waterdu.atlantis.client.network.ClientNetwork;
 import de.waterdu.atlantis.network.internal.ConnectionFrames;
 import de.waterdu.atlantis.network.internal.FrameKind;
 import de.waterdu.atlantis.network.internal.FrameReader;
@@ -13,13 +15,23 @@ import de.waterdu.atlantis.test.AddonClasses;
 import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.trident.AddonRegistries;
 import de.waterdu.atlantis.trident.Trident;
+import io.netty.buffer.Unpooled;
+import net.minecraft.core.MappedRegistry;
+import net.minecraft.core.RegistrationInfo;
+import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.data.registries.VanillaRegistries;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.PacketListener;
+import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.VarInt;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.enchantment.Enchantments;
 import org.apache.logging.log4j.Level;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
@@ -35,6 +47,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -254,13 +267,14 @@ class SyncedTest {
     }
 
     /**
-     * Checks that the login after a reconfiguration, which keeps the connection and the values of the player, sends only
-     * what differs from what the client of the connection already has.
+     * Checks that a reconfiguration, which keeps the connection and the values of the player on the server, clears the
+     * values of the client, and that the login after it sends every value again.
      */
     @Test
-    void reconfigurationKeepsWhatTheClientHas() {
+    void aReconfigurationSendsEveryValueAgain() {
         var points = AddonOwnership.runAs(POINTS, PointsAddon::points);
         var motd = AddonOwnership.runAs(POINTS, PointsAddon::motd);
+        this.listen(points);
         SyncedValues.login(this.viewer.server, this.viewer.uuid());
         points.set(this.player, 4);
         motd.set("Same");
@@ -268,20 +282,82 @@ class SyncedTest {
 
         assertThat(this.viewer.sent).hasSize(1);
 
-        SyncedValues.logout(this.player.getUUID(), true);
-        SyncedValues.login(this.viewer.server, this.viewer.uuid());
-        SyncedValues.flush(List.of(this.viewer));
+        this.viewer.reconfigure();
 
-        assertThat(this.viewer.sent).hasSize(1);
+        assertThat(points.get()).isZero();
+        assertThat(motd.get()).isEqualTo("hi");
 
-        points.set(this.player, 6);
-        SyncedValues.logout(this.player.getUUID(), true);
-        SyncedValues.login(this.viewer.server, this.viewer.uuid());
         SyncedValues.flush(List.of(this.viewer));
 
         assertThat(this.viewer.sent).hasSize(2);
+        assertThat(points.get()).isEqualTo(4);
+        assertThat(motd.get()).isEqualTo("Same");
+        assertThat(this.calls).containsExactly("points 4", "points 4");
+
+        points.set(this.player, 6);
+        this.viewer.reconfigure();
+        SyncedValues.flush(List.of(this.viewer));
+
+        assertThat(this.viewer.sent).hasSize(3);
         assertThat(points.get()).isEqualTo(6);
         assertThat(motd.get()).isEqualTo("Same");
+    }
+
+    /**
+     * Checks that a value with an object of a synchronized registry, an enchanted stack, holds the object of the new
+     * registries after a reconfiguration gave the client new ones, so that the client can encode the value again.
+     */
+    @Test
+    void aValueHoldsTheRegistriesOfTheNewConfiguration() {
+        var prize = AddonOwnership.runAs(POINTS, PointsAddon::prize);
+        var server = SyncedTest.enchantments();
+        var stack = new ItemStack(Items.DIAMOND_SWORD);
+        stack.enchant(server.registryOrThrow(Registries.ENCHANTMENT).getHolderOrThrow(Enchantments.SHARPNESS), 5);
+        this.viewer.serverAccess = server;
+        this.viewer.clientAccess = SyncedTest.enchantments();
+        prize.set(this.player, stack);
+        SyncedValues.flush(List.of(this.viewer));
+
+        assertThat(prize.get().getEnchantments().size()).isEqualTo(1);
+
+        var renewed = SyncedTest.enchantments();
+        this.viewer.reconfigure();
+        this.viewer.clientAccess = renewed;
+        SyncedValues.flush(List.of(this.viewer));
+        var sharpness = renewed.registryOrThrow(Registries.ENCHANTMENT).getHolderOrThrow(Enchantments.SHARPNESS);
+
+        assertThat(prize.get().getEnchantments().getLevel(sharpness)).isEqualTo(5);
+        assertThatCode(() -> ItemStack.STREAM_CODEC.encode(new RegistryFriendlyByteBuf(Unpooled.buffer(), renewed), prize.get())).doesNotThrowAnyException();
+    }
+
+    /**
+     * Checks that a client that a proxy moved to another server on the same connection gives the default value until
+     * the first value of that server comes, not the value of the first server, also when both servers have the addon.
+     */
+    @Test
+    void anotherServerBehindAProxyStartsWithTheDefault() {
+        var points = AddonOwnership.runAs(POINTS, PointsAddon::points);
+        points.set(this.player, 5);
+        SyncedValues.flush(List.of(this.viewer));
+
+        assertThat(points.get()).isEqualTo(5);
+
+        ClientNetwork.onConfigurationStart(TestConnections.of(this.viewer.client));
+
+        assertThat(points.get()).isZero();
+    }
+
+    /**
+     * Checks that a value that came before its declaration is forgotten too when a configuration starts, because it
+     * holds the old registries.
+     */
+    @Test
+    void aReconfigurationForgetsAKeptValue() {
+        this.viewer.client(SyncedTest.sync(POINTS + ":points", 11));
+
+        ClientNetwork.onConfigurationStart(TestConnections.of(this.viewer.client));
+
+        assertThat(AddonOwnership.runAs(POINTS, PointsAddon::points).get()).isZero();
     }
 
     /**
@@ -358,8 +434,8 @@ class SyncedTest {
 
     /**
      * Checks that the client gives the default value while the addon of a value is off for its connection, such as
-     * after a proxy moved the player to a server without the addon, and that a reconfiguration on the same server,
-     * which turns the addon on again and sends nothing, still gives the value that the client kept.
+     * after a proxy moved the player to a server without the addon, and gives the value again after a reconfiguration
+     * on the same server, which turns the addon on and sends the value again.
      */
     @Test
     void clientGivesTheDefaultWhileTheAddonIsOff() {
@@ -374,11 +450,10 @@ class SyncedTest {
         assertThat(points.get()).isZero();
 
         this.viewer.enabled = Set.of(POINTS, OTHER);
-        SyncedValues.logout(this.player.getUUID(), true);
-        SyncedValues.login(this.viewer.server, this.viewer.uuid());
+        this.viewer.reconfigure();
         SyncedValues.flush(List.of(this.viewer));
 
-        assertThat(this.viewer.sent).hasSize(1);
+        assertThat(this.viewer.sent).hasSize(2);
         assertThat(points.get()).isEqualTo(5);
     }
 
@@ -612,6 +687,24 @@ class SyncedTest {
     }
 
     /**
+     * Makes registries with the vanilla enchantments, as a configuration gives them to a client: each call makes new
+     * holders.
+     *
+     * @return the registries
+     */
+    private static RegistryAccess enchantments() {
+        var enchantments = new MappedRegistry<>(Registries.ENCHANTMENT, Lifecycle.stable());
+        VanillaRegistries.createLookup().lookupOrThrow(Registries.ENCHANTMENT).listElements()
+                .forEach(holder -> enchantments.register(holder.key(), holder.value(), RegistrationInfo.BUILT_IN));
+        enchantments.freeze();
+
+        var all = new ArrayList<Registry<?>>();
+        SyncedTest.access().registries().forEach(entry -> all.add(entry.value()));
+        all.add(enchantments);
+        return new RegistryAccess.ImmutableRegistryAccess(all).freeze();
+    }
+
+    /**
      * The class of the addon {@value #POINTS} that declares its synced values.
      */
     static final class PointsAddon {
@@ -640,6 +733,13 @@ class SyncedTest {
          */
         static Synced.PerPlayer<Score> score() {
             return Synced.perPlayer(POINTS, "score", Score.class, new Score("", 0));
+        }
+
+        /**
+         * @return a new declaration of the per-player value {@code prize}
+         */
+        static Synced.PerPlayer<ItemStack> prize() {
+            return Synced.perPlayer(POINTS, "prize", ItemStack.class, ItemStack.EMPTY);
         }
     }
 
@@ -679,6 +779,8 @@ class SyncedTest {
         private final ConnectionFrames server = new ConnectionFrames(PacketFlow.SERVERBOUND);
         private final ConnectionFrames client = new ConnectionFrames(PacketFlow.CLIENTBOUND);
         private final List<List<byte[]>> sent = new ArrayList<>();
+        private RegistryAccess serverAccess = SyncedTest.access();
+        private RegistryAccess clientAccess = SyncedTest.access();
         private boolean canSend = true;
         private Set<String> enabled = Set.of(POINTS, OTHER);
 
@@ -732,11 +834,11 @@ class SyncedTest {
         }
 
         /**
-         * @return the registries of the test connections
+         * @return the registries of the server
          */
         @Override
         public RegistryAccess registryAccess() {
-            return access();
+            return this.serverAccess;
         }
 
         /**
@@ -768,13 +870,22 @@ class SyncedTest {
         }
 
         /**
+         * Puts the player back into configuration and logs it in again on the same connection, on both sides.
+         */
+        void reconfigure() {
+            SyncedValues.logout(this.uuid, true);
+            ClientNetwork.onConfigurationStart(TestConnections.of(this.client));
+            SyncedValues.login(this.server, this.uuid);
+        }
+
+        /**
          * Reads frames as the client and applies each whole {@code SYNC} frame.
          *
          * @param frames the data of the frames
          */
         void client(List<byte[]> frames) {
             for (var data : frames) {
-                var frame = FrameReader.read(data, access(), this.client.parts());
+                var frame = FrameReader.read(data, this.clientAccess, this.client.parts());
                 if (frame != null) {
                     SyncedValues.receiveOnClient(this.client, frame, this.enabled::contains);
                 }

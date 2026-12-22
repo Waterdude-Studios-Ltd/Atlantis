@@ -156,8 +156,11 @@ existed at startup:
    `dimension_types.json` with `"atlantis:source": "runtime"`, so it is declared at the next start. A player whose
    client does not have the type yet is **reconfigured** before it enters a level with it: the client shows a
    "reconfiguring" screen, the player entity is replaced (the loader and Atlantis logout and login events fire, but no
-   join or leave message is shown), and the player is placed in the level. Players who never enter such a level are
-   never reconfigured. A type cannot be removed until a restart, even if the creation of its level fails.
+   join or leave message is shown), and the player is placed in the level. For addons with a client part, the open
+   requests of the client fail with `UNKNOWN`, because the server possibly handled them, and its synced values go back to
+   their defaults until the server sends them again, about one tick after the login (see "Networking" in
+   `ADDON_STYLE_GUIDE.md`). Players who never enter such a level are never reconfigured. A type cannot be removed until
+   a restart, even if the creation of its level fails.
 
 A level cannot use `AtlantisLevelRegistry.UNIQUE_OVERWORLD_DIMENSION_TYPE` (a new type per level key); declare a type
 instead.

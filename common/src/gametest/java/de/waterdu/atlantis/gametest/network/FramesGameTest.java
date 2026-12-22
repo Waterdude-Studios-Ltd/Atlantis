@@ -26,6 +26,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.ServiceConfigurationError;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -40,6 +41,10 @@ public final class FramesGameTest {
     private static final int HANDLER_FAULTS = 100;
 
     private static final int FLOOD = 1000;
+
+    private static final int LARGE_FLOOD = 8;
+
+    private static final int STALL_SECONDS = 30;
 
     /**
      * Prevents instantiation.
@@ -120,7 +125,7 @@ public final class FramesGameTest {
         var player = GameTestPlayers.mock(helper);
         var bad = FramesGameTest.badFrames();
         for (var i = 0; i < BadFrames.LIMIT - 1; i++) {
-            Frames.receiveOnServer(player.connection, bad.get(i % bad.size()));
+            Frames.receiveOnServer(player.connection, new AtlantisFrame(bad.get(i % bad.size())));
         }
 
         helper.assertTrue(FramesGameTest.connection(player).isConnected(), "the player was disconnected below the limit");
@@ -139,7 +144,7 @@ public final class FramesGameTest {
         var connection = FramesGameTest.connection(player);
         var bad = FramesGameTest.badFrames();
         for (var i = 0; i < BadFrames.LIMIT; i++) {
-            Frames.receiveOnServer(player.connection, bad.get(i % bad.size()));
+            Frames.receiveOnServer(player.connection, new AtlantisFrame(bad.get(i % bad.size())));
         }
 
         var expected = Strings.Network.TooManyBadMessages.format().compile().getString();
@@ -166,7 +171,7 @@ public final class FramesGameTest {
 
         try {
             for (var i = 0; i < HANDLER_FAULTS; i++) {
-                Frames.receiveOnServer(player.connection, new byte[] {(byte) FrameKind.MESSAGE.id()});
+                Frames.receiveOnServer(player.connection, new AtlantisFrame(new byte[] {(byte) FrameKind.MESSAGE.id()}));
             }
         } finally {
             Frames.handleOnServer(FrameKind.MESSAGE, previous);
@@ -199,7 +204,7 @@ public final class FramesGameTest {
 
         try {
             for (var i = 0; i < BadFrames.LIMIT * 2; i++) {
-                Frames.receiveOnServer(player.connection, new byte[] {(byte) FrameKind.SYNC.id()});
+                Frames.receiveOnServer(player.connection, new AtlantisFrame(new byte[] {(byte) FrameKind.SYNC.id()}));
             }
         } finally {
             Frames.handleOnServer(FrameKind.SYNC, previous);
@@ -226,7 +231,7 @@ public final class FramesGameTest {
 
         try {
             for (var i = 0; i < FLOOD; i++) {
-                Frames.receiveOnServer(player.connection, new byte[] {(byte) FrameKind.SYNC.id()});
+                Frames.receiveOnServer(player.connection, new AtlantisFrame(new byte[] {(byte) FrameKind.SYNC.id()}));
             }
         } finally {
             Frames.handleOnServer(FrameKind.SYNC, previous);
@@ -235,6 +240,123 @@ public final class FramesGameTest {
         helper.assertTrue(calls.get() >= FrameRate.RECEIVE_BURST && calls.get() < FLOOD, "frames within the rate: " + calls.get());
         helper.assertTrue(FramesGameTest.frames(player).badFrames().count() <= 1, "bad frames: " + FramesGameTest.frames(player).badFrames().count());
         helper.assertTrue(FramesGameTest.connection(player).getDisconnectionDetails() == null, "the burst is to disconnect the player");
+        helper.succeed();
+    }
+
+    /**
+     * Checks that a message of the largest size reaches its handler, that more of them at once go only up to the byte
+     * burst, that no message waits for a dropped part, that the dropped frames count as at most one bad frame, and that
+     * the player stays connected.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void largeMessagesAboveTheByteRateAreDropped(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var body = new byte[AtlantisFrame.MAX_SERVERBOUND_MESSAGE_SIZE];
+        var calls = new AtomicInteger();
+        var previous = Frames.handleOnServer(FrameKind.SYNC, (listener, connection, frame) -> calls.incrementAndGet());
+
+        try {
+            FramesGameTest.receive(player, FramesGameTest.write(helper, body));
+
+            helper.assertValueEqual(calls.get(), 1, "calls after one message of the largest size");
+
+            for (var i = 0; i < LARGE_FLOOD; i++) {
+                FramesGameTest.receive(player, FramesGameTest.write(helper, body));
+            }
+        } finally {
+            Frames.handleOnServer(FrameKind.SYNC, previous);
+        }
+
+        helper.assertTrue(calls.get() <= 2, "messages within the byte rate: " + calls.get());
+        helper.assertValueEqual(FramesGameTest.frames(player).parts().pending(), 0, "messages that wait for a dropped part");
+        helper.assertTrue(FramesGameTest.frames(player).badFrames().count() <= 1, "bad frames: " + FramesGameTest.frames(player).badFrames().count());
+        helper.assertTrue(FramesGameTest.connection(player).getDisconnectionDetails() == null, "the flood is to disconnect the player");
+        helper.succeed();
+    }
+
+    /**
+     * Checks that frames that are larger than the serverbound frame cap, and empty frames, count as bad frames also when
+     * they come above the rate, so that they disconnect the player.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void oversizeFramesCountAboveTheRate(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var oversize = new byte[AtlantisFrame.MAX_CLIENTBOUND_FRAME_SIZE];
+        for (var i = 0; i < BadFrames.LIMIT - 1; i++) {
+            Frames.receiveOnServer(player.connection, new AtlantisFrame(oversize));
+        }
+
+        helper.assertValueEqual(FramesGameTest.frames(player).badFrames().count(), BadFrames.LIMIT - 1, "bad frames");
+
+        Frames.receiveOnServer(player.connection, new AtlantisFrame(new byte[0]));
+        helper.succeedWhen(() -> helper.assertTrue(FramesGameTest.connection(player).getDisconnectionDetails() != null, "oversize frames did not disconnect the player"));
+    }
+
+    /**
+     * Checks that the rate counts the time when a frame came on the network thread, not when the server thread got to it:
+     * the messages of a client at its rate, which all wait for a server that stalled, all reach their handler.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void aStallOfTheServerCostsNoMessage(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        var body = new byte[FrameRate.BYTES_PER_SECOND / 2];
+        var calls = new AtomicInteger();
+        var start = System.nanoTime() - TimeUnit.SECONDS.toNanos(STALL_SECONDS);
+        var previous = Frames.handleOnServer(FrameKind.SYNC, (listener, connection, frame) -> calls.incrementAndGet());
+
+        try {
+            for (var second = 0; second < STALL_SECONDS; second++) {
+                for (var data : FramesGameTest.write(helper, body)) {
+                    Frames.receiveOnServer(player.connection, new AtlantisFrame(data, start + TimeUnit.SECONDS.toNanos(second)));
+                }
+            }
+        } finally {
+            Frames.handleOnServer(FrameKind.SYNC, previous);
+        }
+
+        helper.assertValueEqual(calls.get(), STALL_SECONDS, "messages of the stall");
+        helper.assertValueEqual(FramesGameTest.frames(player).badFrames().count(), 0, "bad frames");
+        helper.succeed();
+    }
+
+    /**
+     * Checks that a player who disconnects and joins again does not get a new burst, and that another player does.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void aReconnectKeepsTheRate(GameTestHelper helper) {
+        var body = new byte[AtlantisFrame.MAX_SERVERBOUND_MESSAGE_SIZE];
+        var calls = new AtomicInteger();
+        var previous = Frames.handleOnServer(FrameKind.SYNC, (listener, connection, frame) -> calls.incrementAndGet());
+
+        try {
+            var first = GameTestPlayers.mock(helper);
+            FramesGameTest.receive(first, FramesGameTest.write(helper, body));
+            FramesGameTest.receive(first, FramesGameTest.write(helper, new byte[body.length - FrameRate.BYTES_PER_SECOND / 2]));
+
+            helper.assertValueEqual(calls.get(), 2, "messages of the first connection");
+
+            GameTestPlayers.logOut(first);
+
+            var again = GameTestPlayers.mock(helper, first.getGameProfile());
+            FramesGameTest.receive(again, FramesGameTest.write(helper, body));
+
+            helper.assertValueEqual(calls.get(), 2, "messages after the player joined again");
+
+            FramesGameTest.receive(GameTestPlayers.mock(helper), FramesGameTest.write(helper, body));
+
+            helper.assertValueEqual(calls.get(), 3, "messages with the one of another player");
+        } finally {
+            Frames.handleOnServer(FrameKind.SYNC, previous);
+        }
+
         helper.succeed();
     }
 
@@ -253,7 +375,7 @@ public final class FramesGameTest {
 
         try {
             for (var i = 0; i < BadFrames.LIMIT; i++) {
-                Frames.receiveOnServer(player.connection, new byte[] {(byte) FrameKind.MESSAGE.id(), 1, 2});
+                Frames.receiveOnServer(player.connection, new AtlantisFrame(new byte[] {(byte) FrameKind.MESSAGE.id(), 1, 2}));
             }
         } finally {
             Frames.handleOnServer(FrameKind.MESSAGE, previous);
@@ -285,7 +407,7 @@ public final class FramesGameTest {
 
         try {
             for (var i = 0; i < BadFrames.LIMIT; i++) {
-                Frames.receiveOnServer(player.connection, new byte[] {(byte) FrameKind.MESSAGE.id()});
+                Frames.receiveOnServer(player.connection, new AtlantisFrame(new byte[] {(byte) FrameKind.MESSAGE.id()}));
             }
         } finally {
             Frames.handleOnServer(FrameKind.MESSAGE, previous);
@@ -354,6 +476,17 @@ public final class FramesGameTest {
     }
 
     /**
+     * Writes a serverbound message as frames.
+     *
+     * @param helper the helper of the running test
+     * @param body the body of the message
+     * @return the data of the frames
+     */
+    private static List<byte[]> write(GameTestHelper helper, byte[] body) {
+        return FrameWriter.write(FrameKind.SYNC, buffer -> buffer.writeBytes(body), helper.getLevel().registryAccess(), PacketFlow.SERVERBOUND);
+    }
+
+    /**
      * Passes frames to the server as the loaders do.
      *
      * @param player the player who sends the frames
@@ -361,7 +494,7 @@ public final class FramesGameTest {
      */
     private static void receive(ServerPlayer player, List<byte[]> frames) {
         for (var frame : frames) {
-            Frames.receiveOnServer(player.connection, frame);
+            Frames.receiveOnServer(player.connection, new AtlantisFrame(frame));
         }
     }
 

@@ -220,11 +220,13 @@ public final class Handshake {
     }
 
     /**
-     * Forgets the info of every player and every handshake. Atlantis calls it when the server stopped.
+     * Forgets the info of every player, every handshake and the rates of the players ({@link ReceiveRate}). Atlantis
+     * calls it when the server stopped.
      */
     public static void onServerStopped() {
         PLAYERS.clear();
         WAITING.clear();
+        ReceiveRate.clear();
     }
 
     /**

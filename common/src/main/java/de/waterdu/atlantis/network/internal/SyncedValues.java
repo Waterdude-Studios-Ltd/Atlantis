@@ -62,11 +62,10 @@ import java.util.function.Supplier;
  * <p>
  * A new connection, and a connection after each {@code LOG_IN}, which a reconfiguration fires again, gets the full
  * state: on the first tick where the loader says that its client can get frames, every value of each addon that is on
- * for it that the connection never sent, also a value that is the default value, and every value that differs from
- * what the connection sent last. This tick is the login tick for a client that has the channel at the
- * login. A NeoForge client on a Fabric server registers the channel only in the game, so it gets the full state on the
- * first tick after its register comes. Values that the server set before then are not lost, because the full state
- * reads the values that the server holds then.
+ * for it, also a value that is the default value or that the connection sent before the reconfiguration. This tick is
+ * the login tick for a client that has the channel at the login. A NeoForge client on a Fabric server registers the
+ * channel only in the game, so it gets the full state on the first tick after its register comes. Values that the
+ * server set before then are not lost, because the full state reads the values that the server holds then.
  *
  * <h2>Players</h2>
  * The per-player values of a player are kept by UUID, never with the player object. {@code LOG_OUT} removes them,
@@ -77,6 +76,9 @@ import java.util.function.Supplier;
  * <h2>Clients</h2>
  * A client keeps the values that it got as an attachment of its connection, so they go with the connection.
  * {@link Synced#get()} gives them only while their addon is on for the connection, and otherwise the default value.
+ * The start of a configuration of the connection clears them ({@link #onConfigurationStart(ConnectionFrames)}),
+ * because the client can get new registries or another server then. Until the first {@code SYNC} after the next login,
+ * {@link Synced#get()} gives the default value, and that {@code SYNC} runs the listeners for each value again.
  * {@link #receiveOnClient} drops, at the debug level, a value that the client does not know or whose addon is off for
  * the connection, and a value that it cannot decode, and applies the others. A value that the schema of its addon has
  * but that the addon did not declare yet is kept until the declaration, with one warning. A set or a listener on a
@@ -376,7 +378,23 @@ public final class SyncedValues {
     }
 
     /**
-     * Marks that the connection of a player gets the full state again, on the next tick where its client can get
+     * Forgets the values that this client got on a connection, when a configuration of the connection starts. The
+     * configuration can give the client new registries, so a value that holds an object of the old ones, such as an
+     * enchanted stack, is no longer usable, and it can lead to another server behind a proxy. The server sends every
+     * value again after the login. No listener runs.
+     *
+     * @param connection the frame state of the connection
+     */
+    public static void onConfigurationStart(ConnectionFrames connection) {
+        var values = connection.attached(ClientValues.class);
+        if (values != null) {
+            values.values.clear();
+            values.kept.clear();
+        }
+    }
+
+    /**
+     * Marks that the connection of a player gets every value again, on the next tick where its client can get
      * frames, and makes the connection the owner of the values of the player. Atlantis calls it at {@code LOG_IN}, on
      * the server thread.
      *
@@ -391,8 +409,9 @@ public final class SyncedValues {
     }
 
     /**
-     * Marks that a connection gets the full state again, and makes it the owner of the values of its player, as a
-     * login does.
+     * Marks that a connection gets every value again, forgets what it sent, and makes it the owner of the values of its
+     * player, as a login does. A connection that logs in again was reconfigured, and its client forgot its values
+     * ({@link #onConfigurationStart(ConnectionFrames)}).
      *
      * @param frames the frame state of the connection
      * @param player the UUID of the player of the connection
@@ -401,6 +420,7 @@ public final class SyncedValues {
     public static void login(ConnectionFrames frames, UUID player) {
         var session = frames.attachment(Session.class, () -> new Session(player));
         session.ready = false;
+        session.sent.clear();
         synchronized (LOCK) {
             var state = PLAYERS.get(player);
             if (state != null) {
@@ -834,10 +854,9 @@ public final class SyncedValues {
     }
 
     /**
-     * Gives the value that the client got last. The client keeps its values through a configuration of its connection,
-     * so that a reconfiguration on the same server keeps them, but gives them only while the addon is on for the
-     * connection: after a proxy moved the player to a server without the addon, or the server unloaded it, the client
-     * gives the default value.
+     * Gives the value that the client got last since the last configuration of its connection. It gives the value only
+     * while the addon is on for the connection: after the server unloaded the addon and the client got a new hello
+     * request without it, the client gives the default value.
      *
      * @param synced the value
      * @return the value, or the default value if the client got none on its connection or the addon of the value is
