@@ -1,0 +1,12 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "de.waterdu.atlantis.gametest.pixelmon.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "MixinPacketRecorder"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

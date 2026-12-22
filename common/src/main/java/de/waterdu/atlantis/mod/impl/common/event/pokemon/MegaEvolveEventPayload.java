@@ -8,7 +8,8 @@ import net.minecraft.server.level.ServerPlayer;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Holds the data of {@link UEvent#POKEMON_MEGA_EVOLVE}, which fires when a Pokémon mega evolves.
+ * Holds the data of {@link UEvent#POKEMON_MEGA_EVOLVE}, which fires once when a Pokémon mega evolves. An
+ * ultra burst counts as one. Other changes of the form do not fire it.
  */
 public class MegaEvolveEventPayload extends PokemonEventPayload {
 

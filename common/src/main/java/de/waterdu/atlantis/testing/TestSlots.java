@@ -44,7 +44,7 @@ final class TestSlots {
     }
 
     /**
-     * Puts a Pokémon in a slot.
+     * Puts a Pokémon in a slot. If another slot holds this object, that slot is emptied, as on a Pokémon mod.
      *
      * @param slot the slot
      * @param pokemon the Pokémon, or {@code null} to empty the slot
@@ -54,6 +54,12 @@ final class TestSlots {
     synchronized @Nullable UPokemon<?> set(int slot, @Nullable UPokemon<?> pokemon) {
         var index = Objects.checkIndex(slot, this.slots.length);
         var previous = this.slots[index];
+        for (var i = 0; pokemon != null && i < this.slots.length; i++) {
+            if (this.slots[i] == pokemon) {
+                this.slots[i] = null;
+            }
+        }
+
         this.slots[index] = pokemon;
         return previous;
     }

@@ -10,6 +10,9 @@ import de.waterdu.atlantis.util.java.collection.UnaryMap;
 import de.waterdu.atlantis.util.java.collection.UnaryPair;
 import de.waterdu.atlantis.util.text.TextUtils;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
@@ -19,6 +22,7 @@ import java.util.regex.Pattern;
 public class PokemonSpecificationSerializer {
 
     private static final String SPECIES_SPEC = "species";
+    private static final char QUOTE = '"';
 
     private PokemonSpecificationSerializer() {
         ExceptionUtils.throwCannotInstantiateClassException();
@@ -56,7 +60,8 @@ public class PokemonSpecificationSerializer {
     /**
      * Converts a spec string to a JSON object. If the first part is the name of a species, it is written as the ID of
      * the species, which has no spaces. Each other part is split at its first delimiter only. A part without a value
-     * becomes {@code true}, or {@code false} if it starts with {@code !}. An empty spec gives an empty object.
+     * becomes {@code true}, or {@code false} if it starts with {@code !}. An empty spec gives an empty object. A value in
+     * double quotes can have spaces, and keeps its quotes.
      *
      * @param spec the spec string, with parts separated by spaces
      * @return the JSON object
@@ -67,10 +72,10 @@ public class PokemonSpecificationSerializer {
             return new JsonObject();
         }
 
-        var split = trimmed.split(" +");
-        var map = UnaryMap.<String>create(split.length);
-        for (var i = 0; i < split.length; i++) {
-            var pair = split[i].split(Pattern.quote(delimiter()), 2);
+        var split = PokemonSpecificationSerializer.split(trimmed);
+        var map = UnaryMap.<String>create(split.size());
+        for (var i = 0; i < split.size(); i++) {
+            var pair = split.get(i).split(Pattern.quote(delimiter()), 2);
             if (i == 0 && pair.length == 1 && Mods.pokemon().hasSpecies(pair[0])) {
                 map.put(SPECIES_SPEC, Mods.pokemon().species(pair[0]).id());
             } else {
@@ -79,6 +84,37 @@ public class PokemonSpecificationSerializer {
         }
 
         return PokemonSpecificationSerializer.serialize(map);
+    }
+
+    /**
+     * Splits a spec at the spaces that are not in double quotes. A quote that is never closed is a normal character.
+     *
+     * @param spec the spec string
+     * @return the parts, without empty ones
+     */
+    private static List<String> split(String spec) {
+        var parts = new ArrayList<String>();
+        var part = new StringBuilder();
+        var quoted = false;
+        for (var i = 0; i < spec.length(); i++) {
+            var character = spec.charAt(i);
+            if (character == QUOTE) {
+                quoted = !quoted && spec.indexOf(QUOTE, i + 1) >= 0;
+            }
+
+            if (character != ' ' || quoted) {
+                part.append(character);
+            } else if (!part.isEmpty()) {
+                parts.add(part.toString());
+                part.setLength(0);
+            }
+        }
+
+        if (!part.isEmpty()) {
+            parts.add(part.toString());
+        }
+
+        return parts;
     }
 
     /**
@@ -96,21 +132,56 @@ public class PokemonSpecificationSerializer {
     }
 
     /**
-     * Converts a JSON object back to a spec string, in the order of its keys.
+     * Converts a JSON object back to a spec string, in the order of its keys. Before 10.0.0, a quoted value with spaces was
+     * cut at its first space, and the other words became flags of their own. Such words are joined with the value again.
      *
      * @param object the JSON object
      * @return the configurable Pokémon of the spec string
      */
     public static ConfigurablePokemon deserialize(JsonObject object) {
         var builder = new StringBuilder();
-        for (var entry : object.asMap().entrySet()) {
+        var entries = List.copyOf(object.asMap().entrySet());
+        var open = 0;
+        for (var i = 0; i < entries.size(); i++) {
+            var entry = entries.get(i);
             if (!builder.isEmpty()) {
                 builder.append(" ");
             }
 
+            if (open > 0) {
+                builder.append(entry.getKey());
+                open--;
+                continue;
+            }
+
             builder.append(SpecValue.parse(entry.getKey(), entry.getValue()).toFullSpec());
+            open = PokemonSpecificationSerializer.cutWords(entries, i);
         }
         return ConfigurablePokemon.of(builder.toString());
+    }
+
+    /**
+     * Counts the flags after a value that are the rest of it. The value starts with a quote and has no other, and the last
+     * of the flags ends with one.
+     *
+     * @param entries the entries of the JSON object
+     * @param index the index of the value
+     * @return the number of flags, or {@code 0} if the value is complete
+     */
+    private static int cutWords(List<Map.Entry<String, JsonElement>> entries, int index) {
+        var value = entries.get(index).getValue().getAsString();
+        if (value.isEmpty() || value.charAt(0) != QUOTE || value.indexOf(QUOTE, 1) >= 0) {
+            return 0;
+        }
+
+        for (var i = index + 1; i < entries.size() && entries.get(i).getValue().getAsString().equals("true"); i++) {
+            var word = entries.get(i).getKey();
+            if (word.indexOf(QUOTE) >= 0) {
+                return word.indexOf(QUOTE) == word.length() - 1 ? i - index : 0;
+            }
+        }
+
+        return 0;
     }
 
     /**

@@ -1,10 +1,13 @@
 package de.waterdu.atlantis.lang;
 
 import de.waterdu.atlantis.file.Message;
+import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import de.waterdu.atlantis.util.text.Placeholder;
+import de.waterdu.atlantis.util.text.ShownText;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -12,6 +15,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * Tests how {@link LangEntry} gets its texts from {@link LangRegistry} or from its defaults.
  */
+@MinecraftBootstrapped
 class LangEntryTest {
 
     private static final String MOD = "testmod";
@@ -124,5 +128,18 @@ class LangEntryTest {
         assertThat(entry.mod()).isEqualTo(MOD);
         assertThat(entry.path()).isEqualTo("a");
         assertThat(entry).hasToString("testmod:a");
+    }
+
+    /**
+     * Checks that an owner's text with a {@code §} code compiles after a prefix with tags.
+     */
+    @Test
+    void sectionCodesCompileAfterAPrefixWithTags() {
+        var prefix = Message.of("<black>[<gradient:red:gold>Test</gradient>]<gray> ");
+        var entry = LangEntry.of(MOD, "failed", Message.of("§cFailed"), new LangPrefixes(prefix, prefix, prefix));
+
+        for (var text : List.of(entry.prefixed(), entry.success(), entry.warning())) {
+            assertThat(ShownText.of(text.compile())).endsWith("red\"Failed\"");
+        }
     }
 }

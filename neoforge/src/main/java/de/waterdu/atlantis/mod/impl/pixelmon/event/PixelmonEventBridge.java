@@ -24,6 +24,7 @@ import com.pixelmonmod.pixelmon.api.events.pokemon.SetNicknameEvent;
 import com.pixelmonmod.pixelmon.api.events.spawning.SpawnEvent;
 import com.pixelmonmod.pixelmon.api.pokemon.Pokemon;
 import com.pixelmonmod.pixelmon.battles.controller.BattleController;
+import com.pixelmonmod.pixelmon.battles.controller.participants.PixelmonWrapper;
 import com.pixelmonmod.pixelmon.entities.pixelmon.PixelmonEntity;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.battle.ActiveBattles;
@@ -48,19 +49,23 @@ import de.waterdu.atlantis.mod.impl.common.event.pokemon.SendOutEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.pokemon.SpawnEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.pokemon.StarterChosenEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.pokemon.TradeEventPayload;
+import de.waterdu.atlantis.mod.impl.pixelmon.HeldItemChanges;
 import de.waterdu.atlantis.mod.impl.pixelmon.wrapper.pokemon.battle.PixelmonBattle;
 import de.waterdu.atlantis.mod.impl.pixelmon.wrapper.pokemon.battle.PixelmonBattleParticipant;
 import de.waterdu.atlantis.mod.impl.pixelmon.wrapper.pokemon.battle.PixelmonBattleResult;
 import de.waterdu.atlantis.mod.impl.pixelmon.wrapper.pokemon.entity.PixelmonPokemonEntity;
 import de.waterdu.atlantis.mod.impl.pixelmon.wrapper.pokemon.pokemon.PixelmonPokemon;
 import de.waterdu.atlantis.mod.impl.pixelmon.wrapper.pokemon.pokemon.properties.PixelmonPokeBall;
+import de.waterdu.atlantis.mod.impl.pixelmon.wrapper.pokemon.storage.PixelmonSlots;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.BattleEndReason;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.UBattleParticipant;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.UBattleResult;
 import de.waterdu.atlantis.util.config.Key;
+import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import net.minecraft.server.level.ServerPlayer;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
 import org.jspecify.annotations.Nullable;
 
@@ -81,10 +86,20 @@ public final class PixelmonEventBridge {
      * Subscribes to the Pixelmon events. Each handler emits the matching {@link UEvent}. For cancelable events, a
      * canceled payload cancels the Pixelmon event. Changed values, such as the new level, go back to the Pixelmon
      * event.
+     * <p>
+     * After all other listeners, an evolution is canceled if no storage holds the Pokémon, for example because a listener
+     * took it out. Pixelmon would else start it without an entity, and the player could not close the evolution screen.
+     * This also applies to an event without a player, for which Pixelmon starts no evolution, but leaves an entity that it
+     * spawned for it in the world.
+     * <p>
+     * A mega evolution in a battle fires the event once, for {@code MegaEvolutionEvent.Battle} and after all other listeners.
+     * Pixelmon posts {@code MegaEvolutionEvent.Post} up to two more times for it, and also for each other change of the
+     * form with an animation, such as a nectar.
      *
      * @param bus the Pixelmon event bus
      */
     public static void register(IEventBus bus) {
+        HeldItemChanges.register(bus);
         bus.addListener(CaptureEvent.StartCapture.class, event -> {
             var payload = emit(UEvent.POKEMON_CAPTURE_START, new CaptureEventPayload.Start(
                     event, event.getPlayer(), pokemon(event.getPokemon()), new PixelmonPokeBall(event.getPokeBall()), entity(event.getPokemon())
@@ -126,12 +141,21 @@ public final class PixelmonEventBridge {
                 event.setCanceled(true);
             }
         });
+        bus.addListener(EventPriority.LOWEST, false, EvolveEvent.Pre.class, event -> {
+            if (!PixelmonSlots.isHeld(event.getPokemon())) {
+                event.setCanceled(true);
+            }
+        });
         bus.addListener(EvolveEvent.Post.class, event -> emit(UEvent.POKEMON_EVOLVE_POST, new EvolveEventPayload.Post(event, event.getPlayer(), pokemon(event.getPokemon()))));
-        bus.addListener(MegaEvolutionEvent.Battle.class, event -> {
+        bus.addListener(EventPriority.LOWEST, false, MegaEvolutionEvent.Battle.class, event -> {
             var wrapper = event.getPixelmonWrapper();
             emit(UEvent.POKEMON_MEGA_EVOLVE, new MegaEvolveEventPayload(event, event.getPlayer(), pokemon(wrapper), wrapper.bc == null ? null : new PixelmonBattle(wrapper.bc)));
         });
-        bus.addListener(MegaEvolutionEvent.Post.class, event -> emit(UEvent.POKEMON_MEGA_EVOLVE, new MegaEvolveEventPayload(event, event.getPlayer(), pokemon(event.getPokemon()), null)));
+        bus.addListener(MegaEvolutionEvent.Post.class, event -> {
+            if (!(event.getPokemon() instanceof PixelmonWrapper) && event.getPokemon().getForm().isMegaForm()) {
+                emit(UEvent.POKEMON_MEGA_EVOLVE, new MegaEvolveEventPayload(event, event.getPlayer(), pokemon(event.getPokemon()), null));
+            }
+        });
 
         bus.addListener(LevelUpEvent.Pre.class, event -> {
             var payload = emit(UEvent.POKEMON_LEVEL_UP, new LevelUpEventPayload(event, event.getPlayer(), pokemon(event.getPokemon()), event.getBeforeLevel(), event.getAfterLevel()));
@@ -199,6 +223,11 @@ public final class PixelmonEventBridge {
             if (PokemonReceivedEvent.Constants.STARTER.equals(event.getCause())
                     && emit(UEvent.POKEMON_STARTER_CHOSEN, new StarterChosenEventPayload(event, event.getPlayer(), pokemon(event.getPokemon()))).cancelled()) {
                 event.setCanceled(true);
+                Mods.pokemon().setChosenStarter(PlayerReference.get(event.getPlayer()), false);
+                return;
+            }
+
+            if (PokemonReceivedEvent.Constants.EVOLUTION.equals(event.getCause())) {
                 return;
             }
 
@@ -218,14 +247,27 @@ public final class PixelmonEventBridge {
             }
         });
         bus.addListener(HeldItemChangedEvent.Pre.class, event -> {
+            if (HeldItemChanges.isRestoring()) {
+                return;
+            }
+
             var payload = emit(UEvent.POKEMON_HELD_ITEM_PRE, new HeldItemEventPayload.Pre(event, event.getPlayer(), pokemon(event.getPokemon()), event.getHeldItem()));
             if (payload.cancelled()) {
                 event.setCanceled(true);
             } else {
-                event.setHeldItem(payload.item());
+                event.setHeldItem(payload.item() == event.getHeldItem() ? payload.item() : payload.item().copyWithCount(1));
             }
         });
-        bus.addListener(HeldItemChangedEvent.Post.class, event -> emit(UEvent.POKEMON_HELD_ITEM_POST, new HeldItemEventPayload.Post(event, event.getPlayer(), pokemon(event.getPokemon()), event.getHeldItem())));
+        bus.addListener(HeldItemChangedEvent.Post.class, event -> {
+            if (HeldItemChanges.isRestoring()) {
+                return;
+            }
+
+            var payload = new HeldItemEventPayload.Post(event, event.getPlayer(), pokemon(event.getPokemon()), event.getHeldItem());
+            if (!HeldItemChanges.holdPost(event.getPokemon(), () -> emit(UEvent.POKEMON_HELD_ITEM_POST, payload))) {
+                emit(UEvent.POKEMON_HELD_ITEM_POST, payload);
+            }
+        });
     }
 
     /**

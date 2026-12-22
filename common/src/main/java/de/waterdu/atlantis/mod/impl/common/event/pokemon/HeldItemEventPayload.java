@@ -37,6 +37,8 @@ public abstract class HeldItemEventPayload extends PokemonEventPayload {
 
     /**
      * Holds the data of {@link UEvent#POKEMON_HELD_ITEM_PRE}, which fires before the held item of a Pokémon changes.
+     * The change is also refused, without the event after it, if a listener moves the offered item or the held item, for
+     * example because it closes the screen of the player.
      */
     public static class Pre extends HeldItemEventPayload implements Cancellable {
 
@@ -63,7 +65,8 @@ public abstract class HeldItemEventPayload extends PokemonEventPayload {
         }
 
         /**
-         * Sets the item that the Pokémon gets.
+         * Sets the item that the Pokémon gets instead of the offered one. The offered item is still used up. The Pokémon
+         * gets a copy with a count of 1, so the given stack does not change.
          *
          * @param item the new held item
          */
@@ -72,7 +75,7 @@ public abstract class HeldItemEventPayload extends PokemonEventPayload {
         }
 
         /**
-         * Cancels the event. The Pokémon mod then cancels its own event.
+         * Cancels the event. The Pokémon keeps its item, and the player keeps the offered one.
          */
         @Override
         public void cancel() {
@@ -90,6 +93,8 @@ public abstract class HeldItemEventPayload extends PokemonEventPayload {
 
     /**
      * Holds the data of {@link UEvent#POKEMON_HELD_ITEM_POST}, which fires after the held item of a Pokémon changes.
+     * It fires once for each change that stays. For an exchange between two Pokémon on Pixelmon, it fires when both have
+     * their new item, and not at all if a listener cancels one of the changes.
      */
     public static class Post extends HeldItemEventPayload {
 

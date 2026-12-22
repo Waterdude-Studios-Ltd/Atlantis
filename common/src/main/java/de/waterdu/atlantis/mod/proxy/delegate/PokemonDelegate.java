@@ -321,15 +321,38 @@ public interface PokemonDelegate extends ModProxy {
     List<? extends UMoveCategory<?>> moveCategories();
 
     /**
-     * If the tag is not valid, logs an error and returns a Pokémon of the mod's placeholder species.
+     * If the tag is not valid, logs an error and returns a Pokémon of the mod's placeholder species. Do not save the
+     * placeholder, because it is not the Pokémon of the tag. To find out if a tag can be read, use
+     * {@link #parsePokemon(CompoundTag)}. To keep a Pokémon in a file, use {@link StoredPokemon}.
      */
     UPokemon<?> pokemonFromTag(CompoundTag tag);
 
     /**
      * Reads JSON written by {@link UPokemon#toJson()}. If the JSON is not valid, logs an error and returns a Pokémon of
-     * the mod's placeholder species.
+     * the mod's placeholder species. Do not save the placeholder, because it is not the Pokémon of the JSON. To find out
+     * if JSON can be read, use {@link #parsePokemon(JsonElement)}.
      */
     UPokemon<?> pokemonFromJson(JsonElement json);
+
+    /**
+     * Reads a tag written by {@link UPokemon#toCompoundTag()}, and throws if that is not possible, for example because the
+     * species, a Poké Ball or a nature does not exist now. The tag does not change.
+     *
+     * @param tag the tag of the Pokémon
+     * @return the Pokémon
+     * @throws IllegalArgumentException if the mod cannot read the tag
+     */
+    UPokemon<?> parsePokemon(CompoundTag tag);
+
+    /**
+     * Reads JSON written by {@link UPokemon#toJson()}, and throws if that is not possible, as
+     * {@link #parsePokemon(CompoundTag)} does.
+     *
+     * @param json the JSON of the Pokémon
+     * @return the Pokémon
+     * @throws IllegalArgumentException if the mod cannot read the JSON
+     */
+    UPokemon<?> parsePokemon(JsonElement json);
 
     /**
      * Wraps the entity if it is a Pokémon entity.
@@ -413,12 +436,13 @@ public interface PokemonDelegate extends ModProxy {
      * <p>Call the start methods on the server thread. Then, on both mods, the battle has started, or failed to start,
      * before the method returns, so the future is already complete. The exception is Pixelmon's team selection
      * ({@link BattleSettings#teamSelectTime()} above 0 with both teams {@code null}): the future completes when both
-     * players have chosen. If the selection stops first, the future completes with {@code null} on the server thread:
-     * when Pixelmon cancels the selection, when either player logs out (in {@code LOG_OUT}, so the player is still in
-     * the player list), when a listener cancels the start after the selection ({@code POKEMON_BATTLE_START_PRE}), and
-     * when the server stops (in {@code SERVER_STOPPING}). The selection screens that are still open close. The future never stays incomplete. A battle that Pixelmon starts after the future completed with
-     * {@code null} ends at once with {@link BattleEndReason#OTHER}. Do not rely on more than the future: check
-     * {@code hasDisconnected()} in the callback.
+     * players have chosen. All settings apply to the selected Pokémon. If the selection stops first, the future completes
+     * with {@code null} on the server thread, and the selection screens that are still open close: when a player does not
+     * confirm in the time of the settings, when either player logs out (in {@code LOG_OUT}, so the player is still in the player list), when the battle cannot start after the selection
+     * (for example because a player is in another battle, or a listener cancels {@code POKEMON_BATTLE_START_PRE}),
+     * when Pixelmon fails, and when the server stops (in {@code SERVER_STOPPING}). If a player has too few usable Pokémon for the format, no selection
+     * opens, and the future is complete with {@code null}. The future never stays incomplete. Do not rely on more than the
+     * future: check {@code hasDisconnected()} in the callback.
      */
     CompletableFuture<@Nullable UBattle<?>> startPlayerBattle(ServerPlayer player1, @Nullable List<? extends UPokemon<?>> team1, ServerPlayer player2, @Nullable List<? extends UPokemon<?>> team2, BattleSettings settings);
 

@@ -174,4 +174,25 @@ class AddonTestingPokemonTest {
             }
         }
     }
+
+    /**
+     * Checks that a Pokémon that is set to another slot of a party moves, as on a Pokémon mod.
+     */
+    @Test
+    void setMovesAPokemonOfTheSameStorage() {
+        var slots = new TestSlots(3);
+        UPokemon<?> first = mock(UPokemon.class);
+        UPokemon<?> second = mock(UPokemon.class);
+        slots.fill(first, second);
+
+        assertThat((Object) slots.set(0, second)).isSameAs(first);
+        assertThat((Object) slots.get(1)).isNull();
+        slots.set(1, first);
+        slots.swap(0, 1);
+        slots.swap(1, 2);
+
+        assertThat((Object) slots.get(0)).isSameAs(first);
+        assertThat((Object) slots.get(1)).isNull();
+        assertThat((Object) slots.get(2)).isSameAs(second);
+    }
 }

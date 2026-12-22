@@ -23,6 +23,7 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerLookAtPacket;
+import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 import net.minecraft.network.protocol.game.ClientboundSoundPacket;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
@@ -759,5 +760,36 @@ public final class LevelUtilsGameTest {
      */
     private static <T> String serialize(Gson gson, T value, Class<T> type) {
         return JsonParser.parseString(gson.toJson(Configurable.of(value), configurableOf(type))).getAsString();
+    }
+
+    /**
+     * Checks that {@link EntityUtils#setVelocity} and {@link EntityUtils#addVelocity} send the motion to a player whose
+     * velocity they change, because the client of the player controls the movement.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void velocityHelpersReachThePlayer(GameTestHelper helper) {
+        var player = GameTestPlayers.mock(helper);
+        helper.startSequence()
+                .thenIdle(2)
+                .thenExecute(() -> {
+                    GameTestConnections.sent(player);
+                    EntityUtils.setVelocity(player, 0, 1, 0);
+                })
+                .thenWaitUntil(() -> helper.assertTrue(receivedMotion(player), "setVelocity sent no motion to the player"))
+                .thenExecute(() -> EntityUtils.addVelocity(player, 0, 1, 0))
+                .thenWaitUntil(() -> helper.assertTrue(receivedMotion(player), "addVelocity sent no motion to the player"))
+                .thenSucceed();
+    }
+
+    /**
+     * Reads the packets that were sent to a player and looks for the motion of that player.
+     *
+     * @param player the player
+     * @return {@code true} if the player got its own motion since the last read
+     */
+    private static boolean receivedMotion(ServerPlayer player) {
+        return GameTestConnections.sent(player).stream().anyMatch(packet -> packet instanceof ClientboundSetEntityMotionPacket motion && motion.getId() == player.getId());
     }
 }

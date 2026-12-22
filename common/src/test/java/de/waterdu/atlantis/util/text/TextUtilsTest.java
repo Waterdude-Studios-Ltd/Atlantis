@@ -1,6 +1,7 @@
 package de.waterdu.atlantis.util.text;
 
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
+import java.util.Random;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import org.junit.jupiter.api.Test;
@@ -13,6 +14,7 @@ import java.util.List;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 
 /**
  * Tests {@link TextUtils}.
@@ -500,5 +502,109 @@ class TextUtilsTest {
     @CsvSource({"0, 0th", "1, 1st", "2, 2nd", "3, 3rd", "4, 4th", "11, 11th", "12, 12th", "13, 13th", "21, 21st", "22, 22nd", "101, 101st", "111, 111th", "-1, -1st"})
     void ordinalsUseTheEnglishSuffix(long number, String expected) {
         assertThat(TextUtils.ordinal(number)).isEqualTo(expected);
+    }
+
+    /**
+     * Checks the look of a {@code §} code next to a formatting tag: it is read as in a text without tags.
+     *
+     * @param in the string to compile
+     * @param shown the look that a client shows
+     */
+    @ParameterizedTest(name = "{0}")
+    @CsvSource(delimiter = '|', quoteCharacter = '`', textBlock = """
+            <red>§bHi                                | aqua"Hi"
+            <red>a</red> §lx                         | red"a" none" " none+bold"x"
+            <black>[<gray>A</gray>] §cFailed         | black"[" gray"A" black"] " red"Failed"
+            <red>&§bHi                               | red"&" aqua"Hi"
+            <red>&&§bHi                              | red"&" aqua"Hi"
+            <red>§#00ff00Hi                          | #00ff00"Hi"
+            <red>§zHi                                | red"Hi"
+            <gray>\\\\§bHi                           | gray"\\" aqua"Hi"
+            """)
+    void sectionCodesNextToTagsCompile(String in, String shown) {
+        assertThat(ShownText.of(TextUtils.compile(in))).isEqualTo(shown);
+    }
+
+    /**
+     * Checks that an escaped text and a filled value with {@code §} compile next to tags, and that the {@code §} stays
+     * formatting.
+     */
+    @Test
+    void escapedAndFilledSectionCodesCompile() {
+        var name = Placeholder.of("name");
+
+        assertThat(ShownText.of(TextUtils.compile(Tags.WHITE + TextUtils.escape("§cBob")))).isEqualTo("red\"Bob\"");
+        assertThat(ShownText.of(TextUtils.format("<gray>Hi %name%", name.with("\\§cBob")).compile())).isEqualTo("gray\"Hi \\\" red\"Bob\"");
+        assertThat(ShownText.of(TextUtils.format("<gray>Hi §b%name%", name.with("Bob")).compile())).isEqualTo("gray\"Hi \" aqua\"Bob\"");
+        assertThat(TextUtils.format("<gray>%name%all", name.with("Bob§")).compile().getString()).startsWith("Bob");
+        assertThat(TextUtils.format("<gray>%name%all", name.with(TextUtils.escape("Bob§"))).compile().getString()).startsWith("Bob");
+    }
+
+    /**
+     * Checks over many generated mixes of tags, escapes and codes that {@link TextUtils#compile},
+     * {@link TextUtils#escape}, {@link TextUtils#format} and {@link TextUtils#plain} never throw, that a text without a
+     * tag equals {@link TextUtils#colorize}, and that no mix adds a click or hover event.
+     */
+    @Test
+    void generatedMixesNeverThrowOrAddEvents() {
+        var parts = List.of(
+                "<red>", "</red>", "<bold>", "</bold>", "<!italic>", "<reset>", "<r>", "<#12ab34>", "<newline>", "<br>",
+                "<gradient:red:blue>", "</gradient>", "<gradient:§c:blue>", "<gradient:red:blue:9>", "<rainbow:!2>", "</rainbow>",
+                "<transition:red:blue:0.5>", "<font:uniform>", "<font:§a>", "<font:A b>", "<color:nope>", "<atlantis_value>",
+                "</atlantis_value>", "<atlantis_legacy:b>", "<atlantis_legacy:§>", "<atlantis_legacy>", "</atlantis_legacy>",
+                "<click:run_command:'/op §cme'>", "<hover:show_text:'§cHi <red>x'>", "<insert:x>", "<unknown>",
+                "<", ">", "/", ":", "'", "\"", "\\", "\\\\", "\\<", "\\[", "[", "]", "[lo]",
+                "&", "&&", "&a", "&L", "&r", "&#ff0000", "&#@FF0000-0000FF", "&#1", "§", "§§", "§c", "§K", "§r", "§#00ff00",
+                "§#@FF0000-0000FF", "§x", "&§", "§&", "\uFDD0", "\uFDD0c", "%name%", "%", "a", "b", "Bob", " ", "0", "\n", "é", "\uD83D\uDE00", "\uD83D"
+        );
+        var random = new Random(20261221);
+        var name = Placeholder.of("name");
+        for (var i = 0; i < 60_000; i++) {
+            var first = mix(parts, random);
+            var second = mix(parts, random);
+            assertThatCode(() -> {
+                var escaped = TextUtils.escape(second);
+                for (var text : List.of(first, escaped, Tags.WHITE + second, Tags.WHITE + escaped)) {
+                    var compiled = TextUtils.compile(text);
+                    assertNoEvents(compiled);
+                    TextUtils.plain(text);
+                }
+
+                assertNoEvents(TextUtils.format(first, name.with(second)).compile());
+                assertNoEvents(TextUtils.format(first, name.with(escaped)).compile());
+                if (first.indexOf('<') < 0) {
+                    assertThat(TextUtils.compile(first)).isEqualTo(TextUtils.colorize(first));
+                }
+            }).as("'%s' with '%s'", first, second).doesNotThrowAnyException();
+        }
+    }
+
+    /**
+     * Joins random parts.
+     *
+     * @param parts the parts to choose from
+     * @param random the source of the choices
+     * @return the joined parts
+     */
+    private static String mix(List<String> parts, Random random) {
+        var mix = new StringBuilder();
+        var count = random.nextInt(8);
+        for (var i = 0; i < count; i++) {
+            mix.append(parts.get(random.nextInt(parts.size())));
+        }
+        return mix.toString();
+    }
+
+    /**
+     * Asserts that no part of a component has a click event, a hover event or an insertion.
+     *
+     * @param component the component
+     */
+    private static void assertNoEvents(Component component) {
+        var style = component.getStyle();
+        assertThat(style.getClickEvent()).isNull();
+        assertThat(style.getHoverEvent()).isNull();
+        assertThat(style.getInsertion()).isNull();
+        component.getSiblings().forEach(TextUtilsTest::assertNoEvents);
     }
 }

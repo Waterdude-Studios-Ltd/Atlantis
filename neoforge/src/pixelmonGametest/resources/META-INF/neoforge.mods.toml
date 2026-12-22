@@ -1,0 +1,26 @@
+modLoader = "javafml"
+loaderVersion = "[1,)"
+license = "All Rights Reserved"
+
+[[mods]]
+modId = "atlantis_pixelmon_test"
+version = "1.0.0"
+displayName = "Atlantis Pixelmon GameTests"
+description = "GameTests for the Pixelmon integration. Only present in the Pixelmon GameTest run."
+
+[[mixins]]
+config = "atlantis_pixelmon_test.mixins.json"
+
+[[dependencies.atlantis_pixelmon_test]]
+modId = "atlantis_test"
+type = "required"
+versionRange = "*"
+ordering = "AFTER"
+side = "BOTH"
+
+[[dependencies.atlantis_pixelmon_test]]
+modId = "pixelmon"
+type = "required"
+versionRange = "*"
+ordering = "AFTER"
+side = "BOTH"

@@ -32,6 +32,7 @@ import de.waterdu.atlantis.mod.impl.cobblemon.wrapper.pokemon.pokemon.properties
 import de.waterdu.atlantis.mod.impl.cobblemon.wrapper.pokemon.pokemon.properties.moves.CobblemonMoveset;
 import de.waterdu.atlantis.mod.impl.cobblemon.wrapper.pokemon.pokemon.properties.stats.CobblemonEVs;
 import de.waterdu.atlantis.mod.impl.cobblemon.wrapper.pokemon.pokemon.properties.stats.CobblemonIVs;
+import de.waterdu.atlantis.mod.impl.util.StoreChanges;
 import de.waterdu.atlantis.mod.object.ModObjectKey;
 import de.waterdu.atlantis.mod.wrapper.pokemon.pokemon.UPokemon;
 import de.waterdu.atlantis.mod.wrapper.pokemon.pokemon.properties.UAbility;
@@ -44,6 +45,7 @@ import de.waterdu.atlantis.mod.wrapper.pokemon.pokemon.properties.USpecies;
 import de.waterdu.atlantis.mod.wrapper.pokemon.pokemon.properties.UStatus;
 import de.waterdu.atlantis.mod.wrapper.pokemon.pokemon.properties.UTeraType;
 import de.waterdu.atlantis.mod.wrapper.pokemon.pokemon.properties.stats.UStat;
+import de.waterdu.atlantis.util.concurrency.Concurrency;
 import de.waterdu.atlantis.util.server.ServerUtils;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
@@ -55,6 +57,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 /**
  * Wraps a Cobblemon Pokémon.
@@ -62,6 +65,8 @@ import java.util.UUID;
 public class CobblemonPokemon extends UPokemon<Pokemon> {
 
     public static final ModObjectKey TYPE = new ModObjectKey(Cobblemon.MODID, "pokemon");
+
+    private static final StoreChanges<Object> CHANGES = new StoreChanges<>();
 
     /**
      * Creates a wrapper for a Cobblemon Pokémon.
@@ -238,13 +243,24 @@ public class CobblemonPokemon extends UPokemon<Pokemon> {
     }
 
     /**
-     * Sets the experience of the Pokémon and updates its level to match.
+     * Sets the experience of the Pokémon and updates its level to match. The experience is limited to that of the maximum
+     * level. Cobblemon keeps the experience of a Pokémon at the maximum level as it is, so such a Pokémon gets its new
+     * level first.
      *
      * @param experience the new total experience
      */
     @Override
     public void setExperience(int experience) {
-        this.dereference().setExperienceAndUpdateLevel(experience);
+        var pokemon = this.dereference();
+        var group = pokemon.getExperienceGroup();
+        var maxLevel = Cobblemon.INSTANCE.getConfig().getMaxPokemonLevel();
+        var limited = Math.clamp(experience, 0, group.getExperience(maxLevel));
+        var level = group.getLevel(limited);
+        if (pokemon.getLevel() == maxLevel && level < maxLevel) {
+            pokemon.setLevel(level);
+        }
+
+        pokemon.setExperienceAndUpdateLevel(limited);
     }
 
     /**
@@ -646,11 +662,60 @@ public class CobblemonPokemon extends UPokemon<Pokemon> {
     }
 
     /**
-     * @return the Cobblemon persistent data tag of the Pokémon
+     * Gets the Cobblemon persistent data tag of the Pokémon. Cobblemon saves a storage only if one of its Pokémon was
+     * marked, so this marks the Pokémon. The save runs later, so it includes a change that the caller makes at once.
+     *
+     * @return the tag
      */
     @Override
     public CompoundTag persistentData() {
+        this.markChanged();
         return this.dereference().getPersistentData();
+    }
+
+    /**
+     * Changes the Cobblemon persistent data tag of the Pokémon, then marks the Pokémon for the save.
+     *
+     * @param edit changes the tag
+     */
+    @Override
+    public void editPersistentData(Consumer<CompoundTag> edit) {
+        try {
+            edit.accept(this.dereference().getPersistentData());
+        } finally {
+            this.markChanged();
+        }
+    }
+
+    /**
+     * Marks the storage of the Pokémon for the save, on the server thread, because Cobblemon tells its observers on the
+     * calling thread. Does nothing for a Pokémon without a storage.
+     */
+    private void markChanged() {
+        var pokemon = this.dereference();
+        if (pokemon.getStoreCoordinates().get() == null) {
+            return;
+        }
+
+        var server = ServerUtils.server();
+        if (server == null || server.isSameThread()) {
+            CobblemonPokemon.emitChange(pokemon);
+        } else {
+            Concurrency.sync(() -> CobblemonPokemon.emitChange(pokemon));
+        }
+    }
+
+    /**
+     * Tells the storage of a Pokémon that the Pokémon changed. An observer of the storage can read tags: see
+     * {@link StoreChanges}.
+     *
+     * @param pokemon the Cobblemon Pokémon
+     */
+    private static void emitChange(Pokemon pokemon) {
+        var coordinates = pokemon.getStoreCoordinates().get();
+        if (coordinates != null) {
+            CHANGES.tell(coordinates.getStore(), () -> pokemon.onChange(null));
+        }
     }
 
     /**
@@ -670,10 +735,10 @@ public class CobblemonPokemon extends UPokemon<Pokemon> {
      *
      * @param level the level to spawn the entity in
      * @param position the position to spawn the entity at
-     * @return the entity of the Pokémon
+     * @return the entity of the Pokémon, or {@code null} if the level refused it
      */
     @Override
-    public CobblemonPokemonEntity spawn(ServerLevel level, Vec3 position) {
+    public @Nullable CobblemonPokemonEntity spawn(ServerLevel level, Vec3 position) {
         var existing = this.entity();
         if (existing != null) {
             return existing;
@@ -681,9 +746,7 @@ public class CobblemonPokemon extends UPokemon<Pokemon> {
 
         var entity = new PokemonEntity(level, this.dereference(), CobblemonEntities.POKEMON);
         entity.moveTo(position.x, position.y, position.z, entity.getYRot(), entity.getXRot());
-        level.addFreshEntity(entity);
-
-        return new CobblemonPokemonEntity(entity);
+        return level.addFreshEntity(entity) ? new CobblemonPokemonEntity(entity) : null;
     }
 
     /**

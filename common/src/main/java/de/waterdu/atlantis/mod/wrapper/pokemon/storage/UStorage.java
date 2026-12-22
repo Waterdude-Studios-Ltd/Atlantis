@@ -50,7 +50,11 @@ public interface UStorage<P extends UPokemon<?>> {
     boolean add(UPokemon<?> pokemon);
 
     /**
-     * Removes the Pokémon from this storage.
+     * Removes the Pokémon from this storage. On the server thread, a Pokémon that is sent out is recalled at once. Unless
+     * another storage holds it, it has no owner afterwards, so you can spawn it as a wild Pokémon. If it was evolving on
+     * Pixelmon, the owner goes in the next tick. In a {@code POKEMON_EVOLVE_PRE} listener, spawn it one tick later, because
+     * Pixelmon takes the entity that it knew out of the world after the listeners. On another thread, all this happens on
+     * the server thread later.
      *
      * @param pokemon the Pokémon to remove
      * @return {@code true} if the Pokémon was removed

@@ -30,6 +30,7 @@ import net.minecraft.server.network.ServerCommonPacketListenerImpl;
 import net.minecraft.server.network.ServerConfigurationPacketListenerImpl;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.ItemAttributeModifiers;
 import net.minecraft.world.level.ForcedChunksSavedData;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -194,6 +195,17 @@ public class NeoForgeProxy extends NeoForgeTridentHost implements ModLoaderDeleg
     @Override
     public boolean canReceiveFrames(ServerCommonPacketListenerImpl listener) {
         return listener.getConnection().isConnected() && listener.hasChannel(AtlantisFrame.TYPE);
+    }
+
+    /**
+     * Gets the default attribute modifiers from the NeoForge method that takes the stack.
+     *
+     * @param stack the stack
+     * @return the default modifiers of the item for the stack
+     */
+    @Override
+    public ItemAttributeModifiers defaultAttributeModifiers(ItemStack stack) {
+        return stack.getItem().getDefaultAttributeModifiers(stack);
     }
 
     /**

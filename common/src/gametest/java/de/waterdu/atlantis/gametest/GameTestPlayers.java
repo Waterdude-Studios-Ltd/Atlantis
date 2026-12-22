@@ -7,6 +7,7 @@ import io.netty.channel.ChannelFuture;
 import io.netty.channel.ChannelHandler;
 import io.netty.channel.ChannelPromise;
 import io.netty.channel.embedded.EmbeddedChannel;
+import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.Connection;
 import net.minecraft.network.chat.Component;
@@ -14,6 +15,7 @@ import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.players.ServerOpListEntry;
+import net.minecraft.world.level.GameType;
 
 import java.util.UUID;
 import java.util.function.Function;
@@ -24,6 +26,7 @@ import java.util.function.Function;
 public final class GameTestPlayers {
 
     private static final int OPERATOR_LEVEL = 4;
+    private static final BlockPos INSIDE = new BlockPos(2, 2, 2);
 
     /**
      * Prevents instantiation.
@@ -70,6 +73,25 @@ public final class GameTestPlayers {
         var player = factory.apply(cookie);
         helper.getLevel().getServer().getPlayerList().placeNewPlayer(GameTestPlayers.connection(), player, cookie);
 
+        return player;
+    }
+
+    /**
+     * Logs in a player with a random profile who is in survival mode, inside the test structure.
+     *
+     * @param helper the helper of the running test
+     * @param connection the connection of the player, for example {@link #connection()}
+     * @return the player
+     */
+    public static ServerPlayer survival(GameTestHelper helper, Connection connection) {
+        var uuid = UUID.randomUUID();
+        var cookie = CommonListenerCookie.createInitial(new GameProfile(uuid, "p" + uuid.toString().substring(0, 8)), false);
+        var server = helper.getLevel().getServer();
+        var player = new ServerPlayer(server, helper.getLevel(), cookie.gameProfile(), cookie.clientInformation());
+        server.getPlayerList().placeNewPlayer(connection, player, cookie);
+        player.setGameMode(GameType.SURVIVAL);
+        var position = helper.absoluteVec(INSIDE.getCenter());
+        player.teleportTo(position.x, position.y, position.z);
         return player;
     }
 

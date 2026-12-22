@@ -45,8 +45,10 @@ import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -60,6 +62,16 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class FakePokemonDelegate implements PokemonDelegate {
 
     private static final ModObjectKey TYPE = new ModObjectKey("atlantis_test", "pokemon");
+
+    /**
+     * The names of the species that do not exist now, in lower case. A Pokémon of such a species cannot be read.
+     */
+    public final Set<String> missingSpecies = new HashSet<>();
+
+    /**
+     * The string between the key and the value of a spec part. Pixelmon has {@code :}, Cobblemon has {@code =}.
+     */
+    public String delimiter = ":";
 
     /**
      * The number of calls to {@link #spec(String...)}.
@@ -163,11 +175,11 @@ public final class FakePokemonDelegate implements PokemonDelegate {
     }
 
     /**
-     * @return {@code :}, the delimiter between a requirement and its value
+     * @return {@link #delimiter}
      */
     @Override
     public String specDelimiter() {
-        return ":";
+        return this.delimiter;
     }
 
     /**
@@ -479,13 +491,69 @@ public final class FakePokemonDelegate implements PokemonDelegate {
     }
 
     /**
+     * Reads a Pokémon from a tag.
+     *
+     * @param tag the tag that {@link Pokemon#toCompoundTag()} wrote
+     * @return the new Pokémon, or a new MissingNo. if the tag cannot be read
+     */
+    @Override
+    public Pokemon pokemonFromTag(CompoundTag tag) {
+        try {
+            return this.parsePokemon(tag);
+        } catch (IllegalArgumentException e) {
+            return this.placeholder();
+        }
+    }
+
+    /**
+     * Reads a Pokémon from JSON.
+     *
+     * @param json the JSON object that {@link Pokemon#toJson()} wrote
+     * @return the new Pokémon, or a new MissingNo. if the JSON cannot be read
+     */
+    @Override
+    public Pokemon pokemonFromJson(JsonElement json) {
+        try {
+            return this.parsePokemon(json);
+        } catch (IllegalArgumentException e) {
+            return this.placeholder();
+        }
+    }
+
+    /**
+     * Creates the Pokémon that stands for one that cannot be read, as the real mods do.
+     *
+     * @return a new MissingNo. with a random UUID
+     */
+    private Pokemon placeholder() {
+        return new Pokemon(UUID.randomUUID(), this.species("missingno"), false);
+    }
+
+    /**
+     * Checks that a species exists.
+     *
+     * @param species the name of the species
+     * @return the name
+     * @throws IllegalArgumentException if it is one of the {@link #missingSpecies}
+     */
+    private String existing(String species) {
+        if (this.missingSpecies.contains(species.toLowerCase(Locale.ROOT))) {
+            throw new IllegalArgumentException("Unknown species " + species);
+        }
+
+        return species;
+    }
+
+    /**
      * Reads a Pokémon from the {@code uuid}, {@code species} and {@code shiny} keys of the tag.
      *
      * @param tag the tag that {@link Pokemon#toCompoundTag()} wrote
      * @return the new Pokémon
+     * @throws IllegalArgumentException if the species does not exist
      */
     @Override
-    public Pokemon pokemonFromTag(CompoundTag tag) {
+    public Pokemon parsePokemon(CompoundTag tag) {
+        this.existing(tag.getString("species"));
         return new Pokemon(tag.getUUID("uuid"), this.species(tag.getString("species")), tag.getBoolean("shiny"));
     }
 
@@ -494,10 +562,16 @@ public final class FakePokemonDelegate implements PokemonDelegate {
      *
      * @param json the JSON object that {@link Pokemon#toJson()} wrote
      * @return the new Pokémon
+     * @throws IllegalArgumentException if the JSON is not an object or the species does not exist
      */
     @Override
-    public Pokemon pokemonFromJson(JsonElement json) {
+    public Pokemon parsePokemon(JsonElement json) {
+        if (!json.isJsonObject()) {
+            throw new IllegalArgumentException("Not an object");
+        }
+
         var object = json.getAsJsonObject();
+        this.existing(object.get("species").getAsString());
         return new Pokemon(UUID.fromString(object.get("uuid").getAsString()), this.species(object.get("species").getAsString()), object.get("shiny").getAsBoolean());
     }
 

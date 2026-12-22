@@ -1638,7 +1638,8 @@ error in a constant does not compile, and a typing error in a literal shows as t
 - Lore lines of buttons are not italic unless a line sets italic. Do not start a lore line with `<reset>`.
 - An owner's legacy codes still compile, so an old file keeps its look. Do not write them yourself, and do not tell
   owners to use them.
-- Put names and other text that players can change through `TextUtils.escape`, so that tags in that text stay text.
+- Put names and other text that players can change through `TextUtils.escape`, so that tags and `&` codes in that text
+  stay text. A `§` in it stays formatting.
 - **Do not change stored text.** Gson makes `Text` values that can change, and `prepend(...)` and `append(...)`
   change them. A getter of a stored `Text` gives a copy with `immutable()`, on which `prepend` makes a new text.
   Without the copy, each call adds the color again, and the next save writes it to the file. AquaGyms'
@@ -2077,6 +2078,22 @@ A hotswap or reload that changes the messages or the synced values of an addon i
 - **Find species with `Mods.pokemon().species(name)` and `hasSpecies(name)`.** They take each spelling that a player
   types or that a list shows (`Mr. Mime`, `mr_mime`, `Nidoran♀`, `Ho-Oh`) on both mods. To compare species names
   yourself, compare `SpeciesNames.key(name)`.
+- **Write custom data with `editPersistentData`.** `pokemon.editPersistentData(tag -> tag.putBoolean("sold", true))`
+  marks the Pokémon for the save. `persistentData()` is for reads: Cobblemon does not save a change to a tag that the
+  addon kept.
+- **`party.remove(...)`, `party.set(...)` and the same methods of the PC recall the Pokémon that leaves** and take its
+  owner, so `party.remove(pokemon)` and then `pokemon.spawn(...)` releases it. Call them on the server thread.
+  `spawn(...)` gives `null` when the level refuses the entity. In a `POKEMON_EVOLVE_PRE` listener, spawn it one tick
+  later, because Pixelmon takes the entity that it knew out of the world after the listeners.
+- **Store a Pokémon as `StoredPokemon`**, in configs and in data files: `StoredPokemon.of(pokemon)`, `actual()`, and
+  `set(pokemon)` after a change. It keeps the saved data also while the mod cannot read it, for example because a data
+  pack with its species is missing. Then `isReadable()` is `false` and `actual()` gives a placeholder, which is never
+  saved. A field of type `UPokemon` has no such protection: one Pokémon that the mod cannot read makes the read of the
+  whole file fail until an admin repairs it. To read a tag or JSON yourself, use `Mods.pokemon().parsePokemon(...)`,
+  which throws. `pokemonFromTag` and `pokemonFromJson` give a placeholder, so never save their result.
+- **A cancelled `POKEMON_HELD_ITEM_PRE` keeps all items where they are**, on both mods. `payload.setItem(stack)` gives the
+  Pokémon a copy of another item, and the offered item is used up. A listener can close the screen or change the
+  inventory: the change is then refused if the offered item or the held item moved.
 - **Store your own types, not the types of the mod.** AquaGyms stores types as its `TypeHelper` enum, and converts
   from `UElementalType.name()`.
 - **Name Pokémon items with `PokemonItems`.** Never type the ID of a mod item. Each constant knows its ID in
@@ -2131,6 +2148,11 @@ Mods.pokemon().startTrainerBattle(player, chosenTeam, trainer, new TrainerSettin
   Showdown text that exist nowhere. Set `cloneTeams(true)`, or `cloneTeam(side, true)` for one side, so that the
   battle does not change the originals. Side `0` is the first player of `startPlayerBattle` or the player of
   `startTrainerBattle`; side `1` is the second player. A trainer always battles with copies.
+- **Full heal.** `fullHeal(true)` heals the Pokémon that fight. On a side with copies, only the copies are healed. On a side
+  without, the real Pokémon are healed for good before the battle, and have the damage of that battle after it. There is
+  no second heal at the end.
+- **Team selection.** With `teamSelectTime` above `0` and no given teams, Pixelmon's selection screen opens first. All
+  settings, also `cloneTeams`, `teamSize`, `format` and `teamPreview`, apply to the selected Pokémon.
 - **Experience with copies.** A copy earns the experience, not the real Pokémon. To level the real Pokémon of a side,
   set `experience(true)` and `keepExperience(side, true)`. When the battle ends, each real Pokémon gains what its copy
   earned, with the level-ups, moves and evolutions of the mod, and nothing else of the copy goes back. The rules of the
@@ -2150,9 +2172,10 @@ Mods.pokemon().startTrainerBattle(player, chosenTeam, trainer, new TrainerSettin
   battle does not start, for example because a player is in a battle, a clause fails or a listener cancels it. Start
   battles on the server thread: then the future is complete when the call returns, on both mods (from Atlantis
   9.4.0). On Pixelmon with a team selection screen, it completes after the selection. If the selection stops first, it
-  completes with `null`: when Pixelmon cancels the selection, when either player logs out, when a listener cancels the
-  start, and when the server stops. It never stays incomplete, so an addon needs no timer of its own for it. Check
-  `hasDisconnected()` in the callback.
+  completes with `null`: when a player does not confirm in `teamSelectTime`, when either player logs out, when the
+  battle cannot start after the selection (a player is in another battle, or a listener cancels the start), and when the
+  server stops. If a player has too few usable Pokémon for the format, no screen opens. It never stays incomplete, so an
+  addon needs no timer of its own for it. Check `hasDisconnected()` in the callback.
 - **Know your battles.** Do not put NBT markers on entities to find your battles later. Keep a map in memory: put the
   challenger in a pending map before the start, move it to an active map with the key `battle.id()` in
   `POKEMON_BATTLE_START_POST`, and remove it in `POKEMON_BATTLE_END`. See AquaGyms' `GymBattles`. Remove the pending
@@ -2630,7 +2653,8 @@ addon plugin do. Use `127.0.0.1`, because `localhost` can resolve to IPv6, which
 - [ ] The addon works for a client without it. Server handlers check what a client asks. Synced values are declared
   in the setup method, in static fields that are not final ([§11](#11-networking)).
 - [ ] No Pokémon mod classes. Features of one mod are behind `supports(...)`, config defaults suit the installed mod,
-  and data stores types of the addon, not types of the mod ([§12](#12-pokémon-mods)).
+  and data stores types of the addon, not types of the mod. A Pokémon is stored as `StoredPokemon`
+  ([§12](#12-pokémon-mods)).
 - [ ] No ID of a Pokémon mod item is typed: items come from `PokemonItems`, and `PokemonItem.of(...)` only for an item
   that it does not list ([§12](#12-pokémon-mods)).
 - [ ] The addon finds its battles in a map in memory, not by NBT markers ([§12](#battles)).

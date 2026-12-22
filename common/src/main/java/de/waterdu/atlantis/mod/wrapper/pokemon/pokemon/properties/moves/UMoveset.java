@@ -34,7 +34,8 @@ public abstract class UMoveset<T, M extends UMove<?>> extends ModWrapper<T> {
 
     /**
      * @param slot the slot, from 0 to 3
-     * @param move the move to put in the slot, or {@code null} to remove the move in the slot
+     * @param move the move to put in the slot, or {@code null} to remove the move in the slot as {@link #remove(int)}
+     *     does, so the later moves move up one slot
      */
     public abstract void set(int slot, @Nullable UMoveTemplate<?> move);
 
@@ -49,7 +50,7 @@ public abstract class UMoveset<T, M extends UMove<?>> extends ModWrapper<T> {
      * Removes the move in the slot. The later moves move up one slot, so the empty slot is at the end. This is the
      * same on every Pokémon mod.
      *
-     * @param slot the slot, from 0 to 3
+     * @param slot the slot, from 0 to 3. Nothing changes for another slot.
      */
     public abstract void remove(int slot);
 

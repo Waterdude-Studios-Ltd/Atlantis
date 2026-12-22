@@ -6,13 +6,16 @@ import com.cobblemon.mod.common.api.battles.model.PokemonBattle;
 import com.cobblemon.mod.common.api.battles.model.actor.ActorType;
 import com.cobblemon.mod.common.api.battles.model.actor.BattleActor;
 import com.cobblemon.mod.common.api.events.CobblemonEvents;
+import com.cobblemon.mod.common.api.events.pokemon.HeldItemEvent;
 import com.cobblemon.mod.common.api.pokemon.experience.BattleExperienceSource;
 import com.cobblemon.mod.common.api.reactive.Observable;
 import com.cobblemon.mod.common.entity.pokemon.PokemonEntity;
 import com.cobblemon.mod.common.pokemon.Pokemon;
+import com.cobblemon.mod.common.pokemon.activestate.ActivePokemonState;
 import com.cobblemon.mod.common.trade.PlayerTradeParticipant;
 import com.cobblemon.mod.common.trade.TradeParticipant;
 import com.cobblemon.mod.common.util.PlayerExtensionsKt;
+import com.google.common.collect.MapMaker;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.cobblemon.CobblemonProxy;
 import de.waterdu.atlantis.mod.impl.cobblemon.wrapper.pokemon.battle.CobblemonBattle;
@@ -69,6 +72,8 @@ import java.util.function.Function;
 public final class CobblemonEventBridge {
 
     private static final Map<UUID, UUID> OWNERS = new ConcurrentHashMap<>();
+    private static final Map<Pokemon, Integer> LEVEL_UP_EXPERIENCE = new MapMaker().weakKeys().makeMap();
+    private static final Map<Pokemon, Boolean> RECALLED = new MapMaker().weakKeys().makeMap();
 
     private CobblemonEventBridge() {
         ExceptionUtils.throwCannotInstantiateClassException();
@@ -79,26 +84,25 @@ public final class CobblemonEventBridge {
      * canceled payload cancels the Cobblemon event. Changed values, such as the new level, go back to the Cobblemon
      * event. {@link UEvent#POKEMON_RECEIVED} fires only when a Pokémon gets a new owner, not when Cobblemon moves it
      * between the party and the PC; the owners of the Pokémon of online players are known from their login.
+     * {@link CobblemonCaptures} fires the event for a failed capture, and {@link CobblemonHeldItems} applies the result of the
+     * held item event. That event reaches the Atlantis listeners after all others, and not if another mod canceled it.
      */
     public static void register() {
+        CobblemonCaptures.register();
         on(CobblemonEvents.THROWN_POKEBALL_HIT, event -> {
             if (event.getPokeBall().getOwner() instanceof ServerPlayer player) {
                 var entity = new CobblemonPokemonEntity(event.getPokemon());
                 var payload = emit(UEvent.POKEMON_CAPTURE_START, new CaptureEventPayload.Start(event, player, entity.pokemon(), new CobblemonPokeBall(event.getPokeBall().getPokeBall()), entity));
                 if (payload.cancelled()) {
                     event.cancel();
+                } else {
+                    CobblemonCaptures.follow(event, player, event.getPokeBall(), event.getPokemon());
                 }
             }
         });
         on(CobblemonEvents.POKEMON_CAPTURED, event -> emit(UEvent.POKEMON_CAPTURE_SUCCESS, new CaptureEventPayload.Success(
                 event, event.getPlayer(), pokemon(event.getPokemon()), new CobblemonPokeBall(event.getPokeBallEntity().getPokeBall()), null
         )));
-        on(CobblemonEvents.POKE_BALL_CAPTURE_CALCULATED, event -> {
-            if (!event.getCaptureResult().isSuccessfulCapture() && event.getThrower() instanceof ServerPlayer player) {
-                var entity = new CobblemonPokemonEntity(event.getPokemonEntity());
-                emit(UEvent.POKEMON_CAPTURE_FAIL, new CaptureEventPayload.Fail(event, player, entity.pokemon(), new CobblemonPokeBall(event.getPokeBallEntity().getPokeBall()), entity));
-            }
-        });
 
         on(CobblemonEvents.BATTLE_STARTED_PRE, event -> {
             if (emit(UEvent.POKEMON_BATTLE_START_PRE, new BattleEventPayload.StartPre(event, new CobblemonBattle(event.getBattle()))).cancelled()) {
@@ -150,7 +154,9 @@ public final class CobblemonEventBridge {
         on(CobblemonEvents.LEVEL_UP_EVENT, event -> {
             var payload = emit(UEvent.POKEMON_LEVEL_UP, new LevelUpEventPayload(event, event.getPokemon().getOwnerPlayer(), pokemon(event.getPokemon()), event.getOldLevel(), event.getNewLevel()));
             event.setNewLevel(payload.newLevel());
+            LEVEL_UP_EXPERIENCE.put(event.getPokemon(), event.getPokemon().getExperience());
         });
+        on(CobblemonEvents.EXPERIENCE_GAINED_EVENT_POST, event -> keepLevelUpExperience(event.getPokemon()));
         on(CobblemonEvents.EXPERIENCE_GAINED_EVENT_PRE, event -> {
             if (event.getSource() instanceof BattleExperienceSource source && !CobblemonProxy.givesExperience(source.getBattle())) {
                 event.cancel();
@@ -170,10 +176,18 @@ public final class CobblemonEventBridge {
                 event.setExperience(payload.experience());
             }
         });
-        on(CobblemonEvents.FRIENDSHIP_UPDATED, event -> emit(UEvent.POKEMON_FRIENDSHIP_CHANGE, new FriendshipEventPayload(
-                event, event.getPokemon().getOwnerPlayer(), pokemon(event.getPokemon()), event.getPokemon().getFriendship(), event.getNewFriendship()
-        )));
-        on(CobblemonEvents.POKEMON_FAINTED, event -> emit(UEvent.POKEMON_FAINT, new FaintEventPayload(event, event.getPokemon().getOwnerPlayer(), pokemon(event.getPokemon()))));
+        on(CobblemonEvents.FRIENDSHIP_UPDATED, event -> {
+            if (exists(event.getPokemon()) && event.getPokemon().getFriendship() != event.getNewFriendship()) {
+                emit(UEvent.POKEMON_FRIENDSHIP_CHANGE, new FriendshipEventPayload(
+                        event, event.getPokemon().getOwnerPlayer(), pokemon(event.getPokemon()), event.getPokemon().getFriendship(), event.getNewFriendship()
+                ));
+            }
+        });
+        on(CobblemonEvents.POKEMON_FAINTED, event -> {
+            if (exists(event.getPokemon())) {
+                emit(UEvent.POKEMON_FAINT, new FaintEventPayload(event, event.getPokemon().getOwnerPlayer(), pokemon(event.getPokemon())));
+            }
+        });
         on(CobblemonEvents.HATCH_EGG_POST, event -> emit(UEvent.POKEMON_EGG_HATCH, new EggHatchEventPayload(event, event.getPlayer(), pokemon(event.getPokemon()))));
 
         on(CobblemonEvents.POKEMON_SENT_PRE, event -> {
@@ -184,7 +198,12 @@ public final class CobblemonEventBridge {
         on(CobblemonEvents.POKEMON_SENT_POST, event -> emit(UEvent.POKEMON_SEND_OUT_POST, new SendOutEventPayload.Post(
                 event, event.getPokemon().getOwnerPlayer(), pokemon(event.getPokemon()), new CobblemonPokemonEntity(event.getPokemonEntity())
         )));
-        on(CobblemonEvents.POKEMON_RECALL_POST, event -> emit(UEvent.POKEMON_RECALL, new RecallEventPayload(event, event.getPokemon().getOwnerPlayer(), pokemon(event.getPokemon()))));
+        on(CobblemonEvents.POKEMON_RECALL_PRE, event -> RECALLED.put(event.getPokemon(), event.getPokemon().getState() instanceof ActivePokemonState));
+        on(CobblemonEvents.POKEMON_RECALL_POST, event -> {
+            if (Boolean.TRUE.equals(RECALLED.remove(event.getPokemon()))) {
+                emit(UEvent.POKEMON_RECALL, new RecallEventPayload(event, event.getPokemon().getOwnerPlayer(), pokemon(event.getPokemon())));
+            }
+        });
         on(CobblemonEvents.ENTITY_SPAWN, event -> {
             if (event.getEntity() instanceof PokemonEntity entity && emit(UEvent.POKEMON_SPAWN, new SpawnEventPayload(event, new CobblemonPokemonEntity(entity))).cancelled()) {
                 event.cancel();
@@ -251,15 +270,47 @@ public final class CobblemonEventBridge {
                 event.setNickname(changed == null || changed.isEmpty() ? null : Component.literal(changed));
             }
         });
-        on(CobblemonEvents.HELD_ITEM_PRE, event -> {
+        CobblemonEvents.HELD_ITEM_PRE.subscribe(Priority.HIGHEST, (Consumer<HeldItemEvent.Pre>) CobblemonHeldItems::begin);
+        CobblemonEvents.HELD_ITEM_PRE.subscribe(Priority.LOWEST, (Consumer<HeldItemEvent.Pre>) event -> {
+            if (event.isCanceled()) {
+                return;
+            }
+
             var payload = emit(UEvent.POKEMON_HELD_ITEM_PRE, new HeldItemEventPayload.Pre(event, event.getPokemon().getOwnerPlayer(), pokemon(event.getPokemon()), event.getReceiving()));
-            if (payload.cancelled()) {
-                event.cancel();
-            } else {
-                event.setReceiving(payload.item());
+            CobblemonHeldItems.end(event, payload.cancelled(), payload.item());
+        });
+        CobblemonEvents.HELD_ITEM_POST.subscribe(Priority.LOWEST, (Consumer<HeldItemEvent.Post>) event -> {
+            if (!CobblemonHeldItems.isUnchanged(event)) {
+                emit(UEvent.POKEMON_HELD_ITEM_POST, new HeldItemEventPayload.Post(event, event.getPokemon().getOwnerPlayer(), pokemon(event.getPokemon()), event.getReceived()));
+                CobblemonHeldItems.finish(event);
             }
         });
-        on(CobblemonEvents.HELD_ITEM_POST, event -> emit(UEvent.POKEMON_HELD_ITEM_POST, new HeldItemEventPayload.Post(event, event.getPokemon().getOwnerPlayer(), pokemon(event.getPokemon()), event.getReceived())));
+    }
+
+    /**
+     * Checks if a Pokémon is in a store or in the world. Cobblemon also posts events for a Pokémon that it only reads or
+     * copies, while it sets its values.
+     *
+     * @param pokemon the Pokémon
+     * @return {@code true} if the Pokémon is in a store or has an entity
+     */
+    private static boolean exists(Pokemon pokemon) {
+        return pokemon.getStoreCoordinates().get() != null || pokemon.getEntity() != null;
+    }
+
+    /**
+     * Gives a Pokémon its experience back when a listener kept its level below the one that the experience gives. Cobblemon
+     * then sets the experience to the start of the level. The Pokémon keeps at most one point less than the next level
+     * needs, because more would change the level.
+     *
+     * @param pokemon the Pokémon that gained experience
+     */
+    private static void keepLevelUpExperience(Pokemon pokemon) {
+        var experience = LEVEL_UP_EXPERIENCE.remove(pokemon);
+        var group = pokemon.getExperienceGroup();
+        if (experience != null && pokemon.getLevel() < group.getLevel(experience) && pokemon.canLevelUpFurther()) {
+            pokemon.setExperienceAndUpdateLevel(Math.min(experience, group.getExperience(pokemon.getLevel() + 1) - 1));
+        }
     }
 
     /**

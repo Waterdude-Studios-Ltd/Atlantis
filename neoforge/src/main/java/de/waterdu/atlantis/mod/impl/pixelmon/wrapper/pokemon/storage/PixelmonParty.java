@@ -3,6 +3,7 @@ package de.waterdu.atlantis.mod.impl.pixelmon.wrapper.pokemon.storage;
 import com.pixelmonmod.pixelmon.Pixelmon;
 import com.pixelmonmod.pixelmon.api.events.PokemonRetrievedEvent;
 import com.pixelmonmod.pixelmon.api.storage.PartyStorage;
+import com.pixelmonmod.pixelmon.api.storage.StoragePosition;
 import de.waterdu.atlantis.mod.impl.pixelmon.wrapper.pokemon.pokemon.PixelmonPokemon;
 import de.waterdu.atlantis.mod.object.ModObjectKey;
 import de.waterdu.atlantis.mod.wrapper.pokemon.pokemon.UPokemon;
@@ -71,36 +72,32 @@ public class PixelmonParty extends UParty<PartyStorage, PixelmonPokemon> {
     }
 
     /**
-     * Adds the Pokémon to the party.
+     * Adds the Pokémon to the party. A Pokémon that the party already holds stays in its slot.
      *
      * @param pokemon the Pokémon to add
-     * @return {@code true} if Pixelmon added the Pokémon, or {@code false} if the party is not loaded
+     * @return {@code true} if the party holds the Pokémon or Pixelmon added it, or {@code false} if the party is not loaded
      */
     @Override
     public boolean add(UPokemon<?> pokemon) {
-        return this.isLoaded() && this.dereference().add(PixelmonPokemon.unwrap(pokemon));
+        if (!this.isLoaded()) {
+            return false;
+        }
+
+        var added = PixelmonPokemon.unwrap(pokemon);
+        return new PixelmonSlots(this.dereference()).holds(added) || this.dereference().add(added);
     }
 
     /**
-     * Removes the Pokémon from its slot in the party.
+     * Removes the Pokémon from its slot in the party. A sent-out Pokémon is retrieved, and a running evolution ends. Unless
+     * another storage holds the Pokémon, it then has no owner, or in the next tick if an evolution ended. On another
+     * thread, all this happens on the server thread later.
      *
      * @param pokemon the Pokémon to remove
      * @return {@code false} if the party is not loaded or does not hold the Pokémon
      */
     @Override
     public boolean remove(UPokemon<?> pokemon) {
-        if (!this.isLoaded()) {
-            return false;
-        }
-
-        var party = this.dereference();
-        var position = party.getPosition(PixelmonPokemon.unwrap(pokemon));
-        if (position == null) {
-            return false;
-        }
-
-        party.set(position, null);
-        return true;
+        return this.isLoaded() && new PixelmonSlots(this.dereference()).remove(PixelmonPokemon.unwrap(pokemon));
     }
 
     /**
@@ -126,7 +123,8 @@ public class PixelmonParty extends UParty<PartyStorage, PixelmonPokemon> {
     }
 
     /**
-     * Puts the Pokémon in the slot. Does nothing if the party is not loaded.
+     * Puts the Pokémon in the slot. A Pokémon of another slot moves, and the Pokémon that was in the slot is retrieved
+     * and has no owner, as {@link #remove} describes. Does nothing if the party is not loaded.
      *
      * @param slot the index of the slot
      * @param pokemon the Pokémon to put in the slot, or {@code null} to empty the slot
@@ -138,9 +136,8 @@ public class PixelmonParty extends UParty<PartyStorage, PixelmonPokemon> {
             return null;
         }
 
-        var old = this.get(slot);
-        this.dereference().set(slot, pokemon == null ? null : PixelmonPokemon.unwrap(pokemon));
-        return old;
+        var position = new StoragePosition(PartyStorage.PARTY_BOX_INDEX, slot);
+        return PixelmonPokemon.of(new PixelmonSlots(this.dereference()).set(position, pokemon == null ? null : PixelmonPokemon.unwrap(pokemon)));
     }
 
     /**

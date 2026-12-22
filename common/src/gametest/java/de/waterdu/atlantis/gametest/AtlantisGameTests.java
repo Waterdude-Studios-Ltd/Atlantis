@@ -57,6 +57,11 @@ public final class AtlantisGameTests {
 
     public static final String NAMESPACE = "atlantis_test";
 
+    /**
+     * The system property that turns the shared tests off, for the runs that test an integration with another mod.
+     */
+    private static final String SHARED_TESTS = "atlantis.test.shared";
+
     private static final List<Class<?>> TEST_CLASSES = List.of(
             SmokeGameTest.class,
             ActuallyHurtGameTest.class,
@@ -105,17 +110,33 @@ public final class AtlantisGameTests {
 
     /**
      * Registers the GameTest level once, then creates a test function for each {@link AtlantisGameTest} method that
-     * runs on the running loader. The methods of each class are sorted by name.
+     * runs on the running loader. The methods of each class are sorted by name. If the system property
+     * {@code atlantis.test.shared} is {@code false}, there are no functions.
      *
      * @param loaderClasses the test classes of the running loader, which run after the shared test classes
      * @return the test functions of all test classes
      */
     public static List<TestFunction> collect(Class<?>... loaderClasses) {
+        if ("false".equals(System.getProperty(SHARED_TESTS))) {
+            return List.of();
+        }
+
         GameTestLevels.registerOnce();
-        var loader = AtlantisGameTest.Loader.running();
-        var functions = new ArrayList<TestFunction>();
         var classes = new ArrayList<Class<?>>(TEST_CLASSES);
         classes.addAll(List.of(loaderClasses));
+        return AtlantisGameTests.functions(classes);
+    }
+
+    /**
+     * Creates a test function for each {@link AtlantisGameTest} method of the classes that runs on the running loader.
+     * The methods of each class are sorted by name.
+     *
+     * @param classes the test classes
+     * @return the test functions
+     */
+    public static List<TestFunction> functions(List<Class<?>> classes) {
+        var loader = AtlantisGameTest.Loader.running();
+        var functions = new ArrayList<TestFunction>();
 
         for (var testClass : classes) {
             var methods = new ArrayList<>(List.of(testClass.getDeclaredMethods()));

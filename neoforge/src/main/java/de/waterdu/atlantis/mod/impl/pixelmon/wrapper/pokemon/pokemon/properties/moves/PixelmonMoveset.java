@@ -41,7 +41,7 @@ public class PixelmonMoveset extends UMoveset<Moveset, PixelmonMove> {
         }
 
         var move = this.dereference().get(slot);
-        return move == null ? null : new PixelmonMove(move);
+        return move == null ? null : new PixelmonMove(move, this.dereference());
     }
 
     /**
@@ -89,11 +89,12 @@ public class PixelmonMoveset extends UMoveset<Moveset, PixelmonMove> {
     }
 
     /**
-     * Removes all moves from the moveset.
+     * Removes all moves from the moveset and sends it to the player that owns the Pokémon.
      */
     @Override
     public void clear() {
         this.dereference().clear();
+        this.dereference().tryNotifyPokemon();
     }
 
     /**
@@ -106,7 +107,7 @@ public class PixelmonMoveset extends UMoveset<Moveset, PixelmonMove> {
         var moves = new ArrayList<PixelmonMove>();
         for (var move : this.dereference()) {
             if (move != null) {
-                moves.add(new PixelmonMove(move));
+                moves.add(new PixelmonMove(move, this.dereference()));
             }
         }
         return moves;

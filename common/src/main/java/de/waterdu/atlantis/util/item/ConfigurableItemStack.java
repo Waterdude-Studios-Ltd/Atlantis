@@ -35,6 +35,7 @@ import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -422,10 +423,10 @@ public class ConfigurableItemStack {
      * See {@link ItemUtils#drop(ItemStack, LevelPosition, Player, Consumer)}.
      *
      * @param position the position to drop the stack at
-     * @param modifier runs before the entity spawns
-     * @return the item entity
+     * @param modifier runs for each entity before it spawns
+     * @return the item entities, or an empty list if the stack is empty
      */
-    public @Nullable ItemEntity drop(LevelPosition position, Consumer<ItemEntity> modifier) {
+    public List<ItemEntity> drop(LevelPosition position, Consumer<ItemEntity> modifier) {
         return ItemUtils.drop(this, position, modifier);
     }
 
@@ -435,10 +436,10 @@ public class ConfigurableItemStack {
      *
      * @param position the position to drop the stack at
      * @param owner the thrower of the item, or {@code null} for no owner
-     * @param modifier runs before the entity spawns
-     * @return the item entity
+     * @param modifier runs for each entity before it spawns
+     * @return the item entities, or an empty list if the stack is empty
      */
-    public @Nullable ItemEntity drop(LevelPosition position, @Nullable Player owner, Consumer<ItemEntity> modifier) {
+    public List<ItemEntity> drop(LevelPosition position, @Nullable Player owner, Consumer<ItemEntity> modifier) {
         return ItemUtils.drop(this, position, owner, modifier);
     }
 
@@ -459,7 +460,7 @@ public class ConfigurableItemStack {
      *
      * @param player the player that gets the stack
      * @param onGive runs if the inventory takes the full stack
-     * @param onDrop runs if an item entity is dropped
+     * @param onDrop runs for each item entity that is dropped
      * @return {@code true} if the inventory takes the full stack
      */
     public boolean giveOrDrop(Player player, Consumer<ItemStack> onGive, Consumer<ItemEntity> onDrop) {

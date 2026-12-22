@@ -74,6 +74,28 @@ fabricApi {
     }
 }
 
+val cobblemonGametest: SourceSet = sourceSets.create("cobblemonGametest") {
+    val main = sourceSets.main.get()
+    val gametest = sourceSets.getByName("gametest")
+    compileClasspath += main.compileClasspath + main.output + gametest.output
+    runtimeClasspath += main.runtimeClasspath + main.output + gametest.output
+}
+
+/**
+ * Whether this build runs the GameTests of the Cobblemon integration. Loom remaps each mod dependency when it configures
+ * the project, so only such a build gets the Fabric jar of Cobblemon.
+ */
+val runsCobblemonGameTest = gradle.startParameter.taskNames.any { it.substringAfterLast(":") == "runCobblemonGameTest" }
+
+if (runsCobblemonGameTest) {
+    loom.createRemapConfigurations(cobblemonGametest)
+    dependencies {
+        "modCobblemonGametestRuntimeOnly"("com.cobblemon:fabric:${commonMod.cobblemon}") {
+            exclude(group = "net.fabricmc", module = "fabric-loader")
+        }
+    }
+}
+
 loom {
     mixin {
         useLegacyMixinAp = false
@@ -88,9 +110,22 @@ loom {
         register(commonMod.id) {
             sourceSet(sourceSets.main.get())
         }
+        register("atlantis_cobblemon_test") {
+            sourceSet(cobblemonGametest)
+        }
     }
 
     runs {
+        if (runsCobblemonGameTest) {
+            register("cobblemonGameTest") {
+                server()
+                source(cobblemonGametest)
+                runDir("build/run/cobblemonGameTest")
+                property("fabric-api.gametest")
+                property("atlantis.test.shared", "false")
+                ideConfigGenerated(false)
+            }
+        }
         getByName("client") {
             client()
             configName = "Fabric Client"
@@ -147,6 +182,19 @@ tasks.withType<JavaExec>().matching { it.name == "runGameTest" }.configureEach {
             listOf(refusedFixture, clientFixture).forEach { fixture ->
                 fixture.singleFile.let { jar -> jar.copyTo(dir.resolve("config/atlantis/trident/${jar.name}")) }
             }
+        }
+    }
+}
+
+tasks.withType<JavaExec>().matching { it.name == "runCobblemonGameTest" }.configureEach {
+    group = "verification"
+    description = "Runs the GameTests of the Cobblemon integration, with the Fabric jar of Cobblemon. Not part of check."
+    val runDir = layout.buildDirectory.dir("run/cobblemonGameTest")
+    doFirst {
+        runDir.get().asFile.let { dir ->
+            listOf("config", "world").forEach { dir.resolve(it).deleteRecursively() }
+            dir.mkdirs()
+            dir.resolve("eula.txt").writeText("eula=true\n")
         }
     }
 }

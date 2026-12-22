@@ -8,6 +8,7 @@ import net.minecraft.server.level.ServerPlayer;
 
 /**
  * Holds the data of {@link UEvent#POKEMON_FRIENDSHIP_CHANGE}, which fires when the friendship of a Pokémon changes.
+ * On Cobblemon, it fires only for a Pokémon in a store or in the world, not for one that is only read or copied.
  */
 public class FriendshipEventPayload extends PokemonEventPayload {
 

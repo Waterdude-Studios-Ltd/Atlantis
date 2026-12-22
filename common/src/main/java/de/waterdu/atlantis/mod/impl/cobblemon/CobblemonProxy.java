@@ -94,6 +94,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 
 /**
  * Implements {@link PokemonDelegate} with Cobblemon.
@@ -560,14 +561,12 @@ public class CobblemonProxy implements PokemonDelegate {
      */
     @Override
     public CobblemonPokemon pokemonFromTag(CompoundTag tag) {
-        Pokemon pokemon;
         try {
-            pokemon = Pokemon.Companion.loadFromNBT(ServerUtils.registryAccess(), tag);
-        } catch (Exception e) {
+            return this.parsePokemon(tag);
+        } catch (IllegalArgumentException e) {
             AtlantisLogger.error("Failed to parse Cobblemon Pokémon data from tag: {}, {}", e.getMessage(), tag);
-            pokemon = this.fallbackSpecies().create(5);
+            return new CobblemonPokemon(this.fallbackSpecies().create(5));
         }
-        return new CobblemonPokemon(pokemon);
     }
 
     /**
@@ -579,14 +578,53 @@ public class CobblemonProxy implements PokemonDelegate {
      */
     @Override
     public CobblemonPokemon pokemonFromJson(JsonElement json) {
-        Pokemon pokemon;
         try {
-            pokemon = Pokemon.Companion.loadFromJSON(ServerUtils.registryAccess(), json.getAsJsonObject());
-        } catch (Exception e) {
+            return this.parsePokemon(json);
+        } catch (IllegalArgumentException e) {
             AtlantisLogger.error("Failed to parse Cobblemon Pokémon data from json: {}, {}", e.getMessage(), json);
-            pokemon = this.fallbackSpecies().create(5);
+            return new CobblemonPokemon(this.fallbackSpecies().create(5));
         }
-        return new CobblemonPokemon(pokemon);
+    }
+
+    /**
+     * Loads a Pokémon from NBT.
+     *
+     * @param tag the NBT of the Pokémon
+     * @return the loaded Pokémon
+     * @throws IllegalArgumentException if Cobblemon cannot read the tag, for example because the species is missing or the
+     *     level is above the maximum of the config
+     */
+    @Override
+    public CobblemonPokemon parsePokemon(CompoundTag tag) {
+        return this.parse(() -> Pokemon.Companion.loadFromNBT(ServerUtils.registryAccess(), tag));
+    }
+
+    /**
+     * Loads a Pokémon from JSON.
+     *
+     * @param json the JSON object of the Pokémon
+     * @return the loaded Pokémon
+     * @throws IllegalArgumentException if the JSON is not an object, or Cobblemon cannot read it
+     */
+    @Override
+    public CobblemonPokemon parsePokemon(JsonElement json) {
+        return this.parse(() -> Pokemon.Companion.loadFromJSON(ServerUtils.registryAccess(), json.getAsJsonObject()));
+    }
+
+    /**
+     * Loads a Pokémon and turns each failure into one kind of exception. Kotlin code can throw checked exceptions without
+     * declaring them, so this catches every exception.
+     *
+     * @param load loads the Pokémon
+     * @return the loaded Pokémon
+     * @throws IllegalArgumentException if the load fails
+     */
+    private CobblemonPokemon parse(Supplier<Pokemon> load) {
+        try {
+            return new CobblemonPokemon(load.get());
+        } catch (Exception e) {
+            throw new IllegalArgumentException("Cobblemon cannot read the Pokémon: " + e, e);
+        }
     }
 
     /**
@@ -638,11 +676,12 @@ public class CobblemonProxy implements PokemonDelegate {
      */
     @Override
     public CompletableFuture<@Nullable UBattle<?>> startPlayerBattle(ServerPlayer player1, @Nullable List<? extends UPokemon<?>> team1, ServerPlayer player2, @Nullable List<? extends UPokemon<?>> team2, BattleSettings settings) {
-        var party1 = this.battleParty(player1, team1, settings, 0);
-        var party2 = this.battleParty(player2, team2, settings, 1);
+        var heal = settings.fullHeal() && !this.isInBattle(player1) && !this.isInBattle(player2);
+        var party1 = this.battleParty(player1, team1, settings, 0, heal);
+        var party2 = this.battleParty(player2, team2, settings, 1, heal);
         BattleStartResult result;
         try {
-            result = BattleBuilder.INSTANCE.pvp1v1(player1, player2, null, null, this.battleFormat(settings), this.cloneParties(settings), settings.fullHeal(),
+            result = BattleBuilder.INSTANCE.pvp1v1(player1, player2, null, null, this.battleFormat(settings), this.cloneParties(settings), false,
                     player -> player.getUUID().equals(player1.getUUID()) ? party1.store() : party2.store());
         } finally {
             party1.restore().run();
@@ -697,11 +736,11 @@ public class CobblemonProxy implements PokemonDelegate {
         }
 
         var original = npc.getParty();
-        var party = this.battleParty(player, team, settings, 0);
+        var party = this.battleParty(player, team, settings, 0, settings.fullHeal() && !this.isInBattle(player));
         BattleStartResult result;
         try {
             npc.setParty(temporary);
-            result = BattleBuilder.INSTANCE.pvn(player, npc, null, this.battleFormat(settings), this.cloneParties(settings), settings.fullHeal(), party.store());
+            result = BattleBuilder.INSTANCE.pvn(player, npc, null, this.battleFormat(settings), this.cloneParties(settings), false, party.store());
         } finally {
             npc.setParty(original);
             party.restore().run();
@@ -902,13 +941,19 @@ public class CobblemonProxy implements PokemonDelegate {
      * each copy, so that {@code CobblemonEventBridge} gives the experience of the copy to the real Pokémon when the
      * battle ends.
      *
+     * <p>A full heal is done here and not by Cobblemon, which heals only the Pokémon that fight. These are copies when a
+     * level cap applies, also on a side that does not clone its team, so the real Pokémon would not be healed. Here, a side
+     * that does not clone its team heals the real Pokémon first, and the copies are made from them.
+     *
      * @param player the player
      * @param team the team of the player, or {@code null} for their party
      * @param settings the battle settings
      * @param side the side of the player, {@code 0} or {@code 1}
+     * @param heal {@code true} to heal the team, which must not happen when Cobblemon refuses the battle because a player is in
+     *     another one
      * @return the party and the action that puts the store places of the real Pokémon back
      */
-    private BattleParty battleParty(ServerPlayer player, @Nullable List<? extends UPokemon<?>> team, BattleSettings settings, int side) {
+    private BattleParty battleParty(ServerPlayer player, @Nullable List<? extends UPokemon<?>> team, BattleSettings settings, int side, boolean heal) {
         var party = Cobblemon.INSTANCE.getStorage().getParty(player);
         var members = new ArrayList<UPokemon<?>>();
         if (team == null) {
@@ -917,6 +962,11 @@ public class CobblemonProxy implements PokemonDelegate {
             }
         } else {
             members.addAll(team);
+        }
+
+        var size = Math.min(members.size(), Math.clamp(settings.teamSize(), 0, 6));
+        if (heal && !settings.cloneTeam(side)) {
+            members.subList(0, size).forEach(UPokemon::heal);
         }
 
         var capped = settings.hasLevelCap() && !settings.raiseToCap() && members.stream().anyMatch(pokemon -> pokemon.level() > settings.levelCap());
@@ -929,12 +979,16 @@ public class CobblemonProxy implements PokemonDelegate {
         var keep = clone && settings.experience() && settings.keepsExperience(side);
         var store = new PartyStore(UUID.randomUUID());
         var restores = new ArrayList<Runnable>();
-        for (var slot = 0; slot < Math.min(members.size(), Math.min(settings.teamSize(), 6)); slot++) {
+        for (var slot = 0; slot < size; slot++) {
             Pokemon pokemon;
             if (copies) {
                 var copy = members.get(slot).copy();
                 if (capped && copy.level() > settings.levelCap()) {
                     copy.setLevel(settings.levelCap());
+                }
+
+                if (heal) {
+                    copy.heal();
                 }
 
                 pokemon = CobblemonPokemon.unwrap(copy);

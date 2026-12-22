@@ -60,8 +60,7 @@ public final class PlayerReference {
 
     private final UUID uuid;
     private final ResettableLazy<String> name;
-    private final ResettableLazy<Lookup> entity;
-    private volatile @Nullable ServerPlayer known;
+    private final CachedLookup<ServerPlayer> entity;
 
     /**
      * Creates a reference. Off the server thread, the lazy player lookup blocks until the server thread finds the
@@ -72,21 +71,24 @@ public final class PlayerReference {
     private PlayerReference(UUID uuid) {
         this.uuid = uuid;
         this.name = ResettableLazy.of(() -> UUIDNameCache.get(uuid));
-        this.entity = ResettableLazy.of(() -> {
-            var known = this.known;
-            if (known != null && !known.isRemoved()) {
-                return new Lookup(known);
-            }
+        this.entity = new CachedLookup<>(() -> PlayerReference.findPlayer(uuid), player -> !player.isRemoved());
+    }
 
-            var server = ServerUtils.server();
-            if (server == null || server.isSameThread()) {
-                return new Lookup(ServerUtils.player(uuid));
-            }
+    /**
+     * Finds an online player. Off the server thread, this blocks until the server thread finds the player.
+     *
+     * @param uuid the UUID of the player
+     * @return the player, or {@code null} when the player is offline or no server runs
+     */
+    private static @Nullable ServerPlayer findPlayer(UUID uuid) {
+        var server = ServerUtils.server();
+        if (server == null || server.isSameThread()) {
+            return ServerUtils.player(uuid);
+        }
 
-            var future = new CompletableFuture<Lookup>();
-            Concurrency.sync(() -> future.complete(new Lookup(ServerUtils.player(uuid))));
-            return future.join();
-        });
+        var future = new CompletableFuture<@Nullable ServerPlayer>();
+        Concurrency.sync(() -> future.complete(ServerUtils.player(uuid)));
+        return future.join();
     }
 
     /**
@@ -185,14 +187,7 @@ public final class PlayerReference {
      * @return the online player, or {@code null} when the player is offline or no server runs
      */
     public @Nullable ServerPlayer entity() {
-        var entity = this.entity.get().player();
-        if (entity == null || !entity.isRemoved()) {
-            return entity;
-        }
-
-        this.entity.reset();
-        entity = this.entity.get().player();
-        return entity == null || entity.isRemoved() ? null : entity;
+        return this.entity.get();
     }
 
     /**
@@ -434,7 +429,6 @@ public final class PlayerReference {
      * Clears the cached name and player. Atlantis calls this when the player logs out.
      */
     public void reset() {
-        this.known = null;
         this.name.reset();
         this.entity.reset();
     }
@@ -443,8 +437,8 @@ public final class PlayerReference {
      * {@link #reset()}, then caches this player. Atlantis calls this on login, respawn and dimension change.
      */
     public void reset(ServerPlayer player) {
-        this.reset();
-        this.known = player;
+        this.name.reset();
+        this.entity.set(player);
     }
 
     /**
@@ -485,13 +479,6 @@ public final class PlayerReference {
     /**
      * Serializes a reference to a JSON string of its UUID and deserializes it from one.
      */
-    /**
-     * The result of a lookup of the online player, kept until {@link #reset()}.
-     *
-     * @param player the online player, or {@code null} if the player was offline
-     */
-    private record Lookup(@Nullable ServerPlayer player) {}
-
     public static class TypeAdapter implements JsonSerializer<PlayerReference>, JsonDeserializer<PlayerReference> {
 
         /**

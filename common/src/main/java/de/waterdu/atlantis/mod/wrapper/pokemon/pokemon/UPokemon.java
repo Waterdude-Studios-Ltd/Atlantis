@@ -28,6 +28,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 /**
  * Wraps a Pokémon from the Pokémon mod.
@@ -421,9 +422,22 @@ public abstract class UPokemon<T> extends ModWrapper<T> {
     public abstract boolean isUltraBeast();
 
     /**
-     * @return the Pokémon's own tag for custom data. Changes to it are saved with the Pokémon.
+     * Gets the Pokémon's own tag for custom data. Use this to read, and {@link #editPersistentData(Consumer)} to write. A
+     * change that is made at once is saved with the Pokémon. A change to a tag that was kept for longer is not saved on
+     * every Pokémon mod.
+     *
+     * @return the tag, not a copy
      */
     public abstract CompoundTag persistentData();
+
+    /**
+     * Changes the Pokémon's own tag for custom data, and marks the Pokémon so that its storage saves the change.
+     *
+     * @param edit changes the tag. It runs once, before this method returns.
+     */
+    public void editPersistentData(Consumer<CompoundTag> edit) {
+        edit.accept(this.persistentData());
+    }
 
     /**
      * Gets the entity of the Pokémon in the world.
@@ -433,9 +447,14 @@ public abstract class UPokemon<T> extends ModWrapper<T> {
     public abstract @Nullable UPokemonEntity<?> entity();
 
     /**
-     * If the Pokémon already has an entity, returns that entity and spawns nothing.
+     * Spawns an entity for the Pokémon. If the Pokémon already has an entity, also in another level, returns that entity
+     * and spawns nothing.
+     *
+     * @param level the level to spawn the entity in
+     * @param position the position to spawn the entity at
+     * @return the entity, or {@code null} if the level refused it, for example because a mod canceled the spawn
      */
-    public abstract UPokemonEntity<?> spawn(ServerLevel level, Vec3 position);
+    public abstract @Nullable UPokemonEntity<?> spawn(ServerLevel level, Vec3 position);
 
     /**
      * Creates a copy of the Pokémon.

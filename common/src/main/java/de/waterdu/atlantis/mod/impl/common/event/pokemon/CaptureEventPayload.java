@@ -119,7 +119,8 @@ public abstract class CaptureEventPayload extends PokemonEventPayload {
     }
 
     /**
-     * Holds the data of {@link UEvent#POKEMON_CAPTURE_FAIL}, which fires when a capture fails.
+     * Holds the data of {@link UEvent#POKEMON_CAPTURE_FAIL}, which fires when a capture fails: when the Pokémon breaks out
+     * of the ball, or on Cobblemon also when the ball or the Pokémon goes away before that.
      */
     public static class Fail extends CaptureEventPayload {
 

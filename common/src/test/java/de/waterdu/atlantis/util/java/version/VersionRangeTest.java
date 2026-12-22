@@ -42,7 +42,8 @@ class VersionRangeTest {
 
     /**
      * Checks that a range matches a version as expected. Covers wildcards, comparisons, tilde and caret ranges,
-     * ranges joined by spaces and alternatives joined by {@code ||}.
+     * ranges joined by spaces and alternatives joined by {@code ||}. A tilde or caret range does not match the
+     * pre-releases of the next version.
      *
      * @param range the range to parse
      * @param version the version to test
@@ -74,6 +75,16 @@ class VersionRangeTest {
             ">=1.0.0 <2.0.0, 2.1.0, false",
             "^1.0.0 || ^3.0.0, 3.2.0, true",
             "^1.0.0 || ^3.0.0, 2.2.0, false",
+            "^10.0.0, 11.0.0-beta.1, false",
+            "^10.0.0, 11.0.0-0, false",
+            "^10.0.0, 10.9.0-beta.1, true",
+            "^11.0.0-beta.1, 11.0.0-beta.2, true",
+            "^0.2.3, 0.3.0-rc.1, false",
+            "^0.0.3, 0.0.4-rc.1, false",
+            "~1.2.0, 1.3.0-rc.1, false",
+            "~1.2.0, 1.2.9-rc.1, true",
+            "~1, 2.0.0-rc.1, false",
+            "<11.0.0, 11.0.0-beta.1, true",
     })
     void matchesVersions(String range, String version, boolean matches) {
         assertThat(VersionRange.parse(range).test(version)).isEqualTo(matches);

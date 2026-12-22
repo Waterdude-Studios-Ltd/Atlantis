@@ -43,11 +43,15 @@ public class CobblemonMoveset extends UMoveset<MoveSet, CobblemonMove> {
      * Puts a new move from the given template into a slot.
      *
      * @param slot the slot to change
-     * @param move the template of the new move, or {@code null} to empty the slot
+     * @param move the template of the new move, or {@code null} to remove the move in the slot. The later moves move up.
      */
     @Override
     public void set(int slot, @Nullable UMoveTemplate<?> move) {
-        this.dereference().setMove(slot, move == null ? null : ((MoveTemplate) move.dereference()).create());
+        if (move == null) {
+            this.remove(slot);
+        } else {
+            this.dereference().setMove(slot, ((MoveTemplate) move.dereference()).create());
+        }
     }
 
     /**
@@ -65,18 +69,23 @@ public class CobblemonMoveset extends UMoveset<MoveSet, CobblemonMove> {
     }
 
     /**
-     * Removes the move in the given slot. The later moves move up one slot, as on Pixelmon.
+     * Removes the move in the given slot. The later moves move up one slot, as on Pixelmon. Does nothing if the slot is
+     * out of range.
      *
      * @param slot the slot to empty
      */
     @Override
     public void remove(int slot) {
+        if (slot < 0 || slot >= SIZE) {
+            return;
+        }
+
         var moves = this.dereference();
-        for (var i = slot; i < 3; i++) {
+        for (var i = slot; i < SIZE - 1; i++) {
             moves.setMove(i, moves.get(i + 1));
         }
 
-        moves.setMove(3, null);
+        moves.setMove(SIZE - 1, null);
     }
 
     /**

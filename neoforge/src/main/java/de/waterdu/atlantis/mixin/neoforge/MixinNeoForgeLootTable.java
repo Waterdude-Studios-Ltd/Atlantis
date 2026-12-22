@@ -21,7 +21,8 @@ public abstract class MixinNeoForgeLootTable {
     /**
      * Emits LOOT_TABLE_PRE, rolls the table with the global loot modifiers, then emits LOOT_TABLE_POST with the drops.
      * Drops that a LOOT_TABLE_PRE listener adds come first. If a listener cancels LOOT_TABLE_PRE, the table does not
-     * roll. If a listener cancels LOOT_TABLE_POST, the table gives no drops.
+     * roll. If a listener cancels LOOT_TABLE_POST, the table gives no drops. A drop with more items than its maximum stack
+     * size is split at the end, as the common mixin lets vanilla do for the drops of listeners on Fabric.
      *
      * @param context the loot context
      * @param original rolls the table and applies the global loot modifiers
@@ -44,7 +45,9 @@ public abstract class MixinNeoForgeLootTable {
                 return new ObjectArrayList<>();
             }
 
-            return drops;
+            var stacks = new ObjectArrayList<ItemStack>();
+            drops.forEach(LootTable.createStackSplitter(context.getLevel(), stacks::add));
+            return stacks;
         } finally {
             LootRolls.exit();
         }
