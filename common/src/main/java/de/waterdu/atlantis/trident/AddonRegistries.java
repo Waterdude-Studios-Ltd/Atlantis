@@ -51,6 +51,12 @@ public final class AddonRegistries {
      */
     public static final String REQUIRED_ON_CLIENTS = "is required on every client";
 
+    /**
+     * The restart reason of an addon whose failed change could not be undone.
+     */
+    public static final String UNDO_FAILED = "a failed change could not be undone";
+
+    private static final Set<String> NO_CONTENT = Set.of(CLIENT_PART, REQUIRED_ON_CLIENTS, UNDO_FAILED);
     private static final Map<String, Set<String>> RESTART_REQUIRED = new ConcurrentHashMap<>();
 
     private AddonRegistries() {
@@ -181,14 +187,15 @@ public final class AddonRegistries {
     }
 
     /**
-     * Checks if the addon registered content that a world can hold: it has a restart reason other than its client part,
-     * such as a listener of registry injection, a chunk generator or a dimension type.
+     * Checks if the addon registered content that a world can hold: it has a restart reason other than its client part
+     * and a failed undo, such as a listener of registry injection, a chunk generator, a dimension type, or a runtime level
+     * that stays and uses the classes of the addon.
      *
      * @param addonId the ID of the addon
      * @return {@code true} if the addon registered such content
      */
     static boolean hasContent(String addonId) {
-        return RESTART_REQUIRED.getOrDefault(addonId, Set.of()).stream().anyMatch(reason -> !reason.equals(CLIENT_PART) && !reason.equals(REQUIRED_ON_CLIENTS));
+        return RESTART_REQUIRED.getOrDefault(addonId, Set.of()).stream().anyMatch(reason -> !NO_CONTENT.contains(reason));
     }
 
     /**

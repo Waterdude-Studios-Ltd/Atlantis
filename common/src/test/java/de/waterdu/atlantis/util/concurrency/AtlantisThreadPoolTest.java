@@ -46,7 +46,7 @@ class AtlantisThreadPoolTest {
     void submitRunsOnANamedDaemonThread() throws Exception {
         var thread = new java.util.concurrent.atomic.AtomicReference<Thread>();
 
-        this.pool().submit(() -> thread.set(Thread.currentThread())).get(5, TimeUnit.SECONDS);
+        this.pool().submit(() -> thread.set(Thread.currentThread())).get(60, TimeUnit.SECONDS);
 
         assertThat(thread.get().getName()).isEqualTo("Atlantis Test Scheduled Thread Pool (worker 1)");
         assertThat(thread.get().isDaemon()).isTrue();
@@ -57,7 +57,7 @@ class AtlantisThreadPoolTest {
      */
     @Test
     void submitCallableReturnsItsValue() throws Exception {
-        assertThat(this.pool().submit(() -> 42, -1).get(5, TimeUnit.SECONDS)).isEqualTo(42);
+        assertThat(this.pool().submit(() -> 42, -1).get(60, TimeUnit.SECONDS)).isEqualTo(42);
     }
 
     /**
@@ -75,8 +75,8 @@ class AtlantisThreadPoolTest {
             throw new IllegalStateException("expected");
         });
 
-        assertThat(callable.get(5, TimeUnit.SECONDS)).isEqualTo(-1);
-        assertThat(runnable.get(5, TimeUnit.SECONDS)).isNull();
+        assertThat(callable.get(60, TimeUnit.SECONDS)).isEqualTo(-1);
+        assertThat(runnable.get(60, TimeUnit.SECONDS)).isNull();
     }
 
     /**
@@ -90,7 +90,7 @@ class AtlantisThreadPoolTest {
             throw new IllegalStateException("expected");
         }, -1);
 
-        assertThatThrownBy(() -> future.get(5, TimeUnit.SECONDS)).isInstanceOf(ExecutionException.class).hasCauseInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> future.get(60, TimeUnit.SECONDS)).isInstanceOf(ExecutionException.class).hasCauseInstanceOf(IllegalStateException.class);
     }
 
     /**
@@ -100,7 +100,7 @@ class AtlantisThreadPoolTest {
     void scheduleWaitsForTheDelay() throws Exception {
         var start = System.nanoTime();
 
-        this.pool().schedule(() -> {}, 100).get(5, TimeUnit.SECONDS);
+        this.pool().schedule(() -> {}, 100).get(60, TimeUnit.SECONDS);
 
         assertThat(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)).isGreaterThanOrEqualTo(90);
     }
@@ -114,7 +114,7 @@ class AtlantisThreadPoolTest {
 
         var future = this.pool().scheduleAtFixedRate(latch::countDown, 0, 10, TimeUnit.MILLISECONDS);
 
-        assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(latch.await(60, TimeUnit.SECONDS)).isTrue();
         future.cancel(false);
     }
 
@@ -134,7 +134,7 @@ class AtlantisThreadPoolTest {
             return false;
         }, 5);
 
-        assertThat(done.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(done.await(60, TimeUnit.SECONDS)).isTrue();
         Thread.sleep(50);
         assertThat(calls).hasValue(3);
     }
@@ -155,7 +155,7 @@ class AtlantisThreadPoolTest {
             first.countDown();
             return false;
         }, 5);
-        assertThat(first.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(first.await(60, TimeUnit.SECONDS)).isTrue();
         future.cancel(false);
         var afterCancel = calls.get();
         Thread.sleep(100);

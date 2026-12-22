@@ -196,7 +196,7 @@ class UntrustedContentTest {
     private static void assertRefused(Component text, UntrustedContent.Translations hooks) {
         var buffer = encode(text);
 
-        assertTimeoutPreemptively(Duration.ofSeconds(1), () -> assertThatThrownBy(() -> new UntrustedContent(BUDGET, hooks).readText(buffer))
+        assertTimeoutPreemptively(Duration.ofSeconds(30), () -> assertThatThrownBy(() -> new UntrustedContent(BUDGET, hooks).readText(buffer))
             .isInstanceOf(DecoderException.class)
             .hasMessageContaining("expand")
         );

@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.gametest.trident;
 
+import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.trident.Addon;
 import de.waterdu.atlantis.trident.AddonOwnership;
@@ -75,7 +76,8 @@ public final class ClientPartGameTest {
      */
     public static final String DEV_CLIENT_CLASS = "de.waterdu.tridentearly.client.EarlyClientThing";
 
-    private static final Pattern CLIENT_CLASS_LOAD = Pattern.compile("\\] (de\\.waterdu\\.atlantis\\.client\\.\\S+)");
+    private static final Pattern CLASS_LOAD = Pattern.compile("\\] (de\\.waterdu\\.atlantis\\.\\S+)");
+    private static final String CLIENT_PACKAGE = "de.waterdu.atlantis.client.";
 
     /**
      * Prevents instantiation.
@@ -140,7 +142,8 @@ public final class ClientPartGameTest {
 
     /**
      * Checks that the dedicated server loaded no class of {@code de.waterdu.atlantis.client}. It reads the class load
-     * log that the GameTest tasks of both loaders write, so it fails in a run without that log, such as an IDE run.
+     * log that the GameTest tasks of both loaders write, so it fails in a run without that log, such as an IDE run, and with
+     * a log in another form, in which it does not find the main class of Atlantis.
      *
      * @param helper the helper of the running test
      * @throws IOException if the log cannot be read
@@ -155,9 +158,11 @@ public final class ClientPartGameTest {
 
         var loaded = new ArrayList<String>();
         try (var lines = Files.lines(path, StandardCharsets.UTF_8)) {
-            lines.map(CLIENT_CLASS_LOAD::matcher).filter(Matcher::find).forEach(matcher -> loaded.add(matcher.group(1)));
+            lines.map(CLASS_LOAD::matcher).filter(Matcher::find).forEach(matcher -> loaded.add(matcher.group(1)));
         }
 
+        helper.assertTrue(loaded.contains(Atlantis.class.getName()), "the class load log does not name the main class of Atlantis, so its form changed");
+        loaded.removeIf(name -> !name.startsWith(CLIENT_PACKAGE));
         helper.assertTrue(loaded.isEmpty(), "the dedicated server loaded client classes of Atlantis: " + loaded);
         helper.succeed();
     }

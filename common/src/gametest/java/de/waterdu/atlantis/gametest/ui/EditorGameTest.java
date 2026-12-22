@@ -35,7 +35,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.IntStream;
 
 /**
@@ -301,7 +300,7 @@ public final class EditorGameTest {
     public static void aConfirmedButtonRunsOnTheSecondClick(GameTestHelper helper) {
         var player = GameTestPlayers.mock(helper);
         var runs = new AtomicInteger();
-        var armedAt = new AtomicLong();
+        var clock = TestClock.of(player);
         var button = ConfirmedButtons.confirmed(Button.builder().name("Delete").item(Items.BARRIER).index(4), click -> runs.incrementAndGet());
         AtlantisUI.open(player, AtlantisUI.createPage(PageOptions.builder().rows(1).build(), button.build()));
 
@@ -309,13 +308,12 @@ public final class EditorGameTest {
                 .thenWaitUntil(() -> EditorGameTest.unlocked(player))
                 .thenExecute(() -> EditorGameTest.click(player, 4))
                 .thenWaitUntil(() -> helper.assertValueEqual(EditorGameTest.name(player, 4), "Click again to confirm", "armed name"))
-                .thenExecute(() -> {
-                    helper.assertValueEqual(runs.get(), 0, "runs after one click");
-                    armedAt.set(System.currentTimeMillis());
-                })
-                .thenWaitUntil(() -> helper.assertTrue(System.currentTimeMillis() - armedAt.get() >= 300, "waiting past the double click delay"))
+                .thenExecute(() -> helper.assertValueEqual(runs.get(), 0, "runs after one click"))
                 .thenWaitUntil(() -> EditorGameTest.unlocked(player))
-                .thenExecute(() -> EditorGameTest.click(player, 4))
+                .thenExecute(() -> {
+                    clock.advance(400);
+                    EditorGameTest.click(player, 4);
+                })
                 .thenWaitUntil(() -> helper.assertValueEqual(runs.get(), 1, "runs after the second click"))
                 .thenWaitUntil(() -> helper.assertValueEqual(EditorGameTest.name(player, 4), "Delete", "name after the action"))
                 .thenSucceed();
@@ -330,6 +328,7 @@ public final class EditorGameTest {
     @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
     public static void confirmedButtonsShowTheTextsOfTheAddon(GameTestHelper helper) {
         var player = GameTestPlayers.mock(helper);
+        TestClock.of(player);
         var runs = new AtomicInteger();
         var shiftRuns = new AtomicInteger();
         var confirmed = ConfirmedButtons.confirmed(Button.builder().name("Leave").item(Items.BARRIER).index(4), "Zweimal klicken", "Nochmal klicken", click -> runs.incrementAndGet());

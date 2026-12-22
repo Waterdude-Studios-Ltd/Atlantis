@@ -4,6 +4,7 @@ import com.mojang.authlib.GameProfile;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.gametest.GameTestConnections;
 import de.waterdu.atlantis.gametest.GameTestPlayers;
+import de.waterdu.atlantis.gametest.GameTestWaits;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.ui.api.AtlantisUI;
@@ -48,7 +49,6 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
@@ -531,7 +531,7 @@ public final class PageEndGameTest {
     public static void aSlowQuestionShowsBeforeTheRefusedPage(GameTestHelper helper) {
         var player = GameTestPlayers.mock(helper);
         var question = new QuestionPage(true);
-        question.build = new CountDownLatch(1);
+        question.holdTheBuild(helper);
         var page = new ItemPage(false);
         page.question = question;
         AtlantisUI.open(player, page);
@@ -615,8 +615,7 @@ public final class PageEndGameTest {
         var addon = "atlantis_built_page_test";
         var player = GameTestPlayers.mock(helper);
         var page = new QuestionPage(true);
-        page.build = new CountDownLatch(1);
-        var builtAt = new AtomicLong();
+        page.holdTheBuild(helper);
 
         AddonOwnership.runAs(addon, () -> {
             AtlantisUI.open(player, page);
@@ -626,8 +625,7 @@ public final class PageEndGameTest {
 
         helper.startSequence()
                 .thenWaitUntil(() -> helper.assertTrue(page.built, "the page is not built"))
-                .thenExecute(() -> builtAt.set(System.currentTimeMillis()))
-                .thenWaitUntil(() -> helper.assertTrue(System.currentTimeMillis() - builtAt.get() >= 500, "waiting for the page to open"))
+                .thenWaitUntil(GameTestWaits.settled(helper))
                 .thenExecute(() -> helper.assertTrue(AtlantisUI.openPage(player) == null, "the page opened after the teardown"))
                 .thenExecute(() -> AddonOwnership.runAs(addon, () -> {
                     AtlantisUI.open(player, page);
@@ -733,10 +731,10 @@ public final class PageEndGameTest {
         helper.startSequence()
                 .thenWaitUntil(() -> PageEndGameTest.shows(helper, player, page))
                 .thenExecute(() -> {
-                    page.build = new CountDownLatch(1);
+                    page.holdTheBuild(helper);
                     helper.assertTrue(AtlantisUI.refresh(player, page), "the page does not refresh");
                     AtlantisUI.close(player);
-                    ChatPrompt.builder().build().ask(player, answer -> {}, ends::add);
+                    ChatPrompt.builder().timeout(null).build().ask(player, answer -> {}, ends::add);
                     page.build.countDown();
                 })
                 .thenIdle(200)
@@ -991,6 +989,17 @@ public final class PageEndGameTest {
         }
 
         /**
+         * Makes the next build of the page wait until the test opens the latch or ends.
+         *
+         * @param helper the GameTest helper
+         */
+        private void holdTheBuild(GameTestHelper helper) {
+            var latch = new CountDownLatch(1);
+            this.build = latch;
+            GameTestWaits.atTheEnd(helper, latch::countDown);
+        }
+
+        /**
          * Gets the options of the page.
          *
          * @param player the player who sees the page
@@ -1012,7 +1021,7 @@ public final class PageEndGameTest {
             var latch = this.build;
             if (latch != null) {
                 try {
-                    latch.await(1, TimeUnit.MINUTES);
+                    latch.await(10, TimeUnit.MINUTES);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                 }

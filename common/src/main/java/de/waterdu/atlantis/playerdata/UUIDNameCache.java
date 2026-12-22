@@ -60,24 +60,25 @@ public class UUIDNameCache implements Configuration {
     }
 
     /**
-     * Adds the name and the UUID, and removes the old entries of both. Saves the cache only when something changes.
-     * Ignores an empty name and a name that is equal to the UUID.
+     * Adds the name and the UUID, and removes the old entries of both. The case of the name does not matter for this,
+     * because two players cannot have names that differ only in case. Saves the cache only when something changes.
+     * Ignores an empty name and a name that is equal to the UUID. Call it only for a name that the player has now, as at a
+     * join. For a name from stored data, use {@link #addIfUnknown}.
      *
      * @param name the name of the player
      * @param uuid the UUID of the player
      */
     public static void add(String name, UUID uuid) {
-        if (name.isEmpty() || name.equalsIgnoreCase(uuid.toString())) {
+        if (!UUIDNameCache.isName(name, uuid)) {
             return;
         }
 
-        if (!uuid.equals(UUIDNameCache.get(name)) || !name.equals(UUIDNameCache.get(uuid))) {
-            var instance = UUIDNameCache.get();
+        var instance = UUIDNameCache.get();
+        if (!uuid.equals(UUIDNameCache.get(name)) || !name.equals(UUIDNameCache.get(uuid)) || instance.map.keySet().stream().anyMatch(other -> other.equalsIgnoreCase(name) && !other.equals(name))) {
             synchronized (instance) {
-                var previousOwner = instance.map.put(name, uuid);
-                if (previousOwner != null && !previousOwner.equals(uuid)) {
-                    instance.inverse.remove(previousOwner, name);
-                }
+                instance.map.put(name, uuid);
+                instance.map.keySet().removeIf(other -> other.equalsIgnoreCase(name) && !other.equals(name));
+                instance.inverse.entrySet().removeIf(entry -> entry.getValue().equalsIgnoreCase(name) && !entry.getKey().equals(uuid));
 
                 var previousName = instance.inverse.put(uuid, name);
                 if (previousName != null && !previousName.equals(name)) {
@@ -87,6 +88,43 @@ public class UUIDNameCache implements Configuration {
 
             UUIDNameCache.write();
         }
+    }
+
+    /**
+     * Adds the name and the UUID only if the cache knows neither of them. Stored data can be older than the cache: its
+     * player can have another name now, and its name can belong to another player. Thus, it changes no entry. The case of
+     * the name does not matter. Ignores the same names as {@link #add(String, UUID)}.
+     *
+     * @param name the name in the stored data
+     * @param uuid the UUID of the player
+     */
+    public static void addIfUnknown(String name, UUID uuid) {
+        if (!UUIDNameCache.isName(name, uuid)) {
+            return;
+        }
+
+        var instance = UUIDNameCache.get();
+        synchronized (instance) {
+            if (!UUIDNameCache.get(uuid).isEmpty() || UUIDNameCache.find(name) != null) {
+                return;
+            }
+
+            instance.map.put(name, uuid);
+            instance.inverse.put(uuid, name);
+        }
+
+        UUIDNameCache.write();
+    }
+
+    /**
+     * Checks if the cache can hold a name.
+     *
+     * @param name the name of the player
+     * @param uuid the UUID of the player
+     * @return {@code false} for an empty name and for a name that is equal to the UUID
+     */
+    private static boolean isName(String name, UUID uuid) {
+        return !name.isEmpty() && !name.equalsIgnoreCase(uuid.toString());
     }
 
     /**
@@ -100,7 +138,7 @@ public class UUIDNameCache implements Configuration {
 
     /**
      * Finds the player who has the name now, as far as this server knows. An entry changes only when a player joins this
-     * server.
+     * server. Stored data can only add a player and a name that are not in the cache.
      *
      * @param name the name. An entry with the same case is preferred, else the case does not matter, as in Minecraft.
      * @return the UUID, or {@code null} when the name is not in the cache or the cache is not loaded

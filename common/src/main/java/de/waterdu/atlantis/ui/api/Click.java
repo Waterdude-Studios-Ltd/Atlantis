@@ -2,6 +2,7 @@ package de.waterdu.atlantis.ui.api;
 
 import de.waterdu.atlantis.Settings;
 import de.waterdu.atlantis.ui.internal.Buttons;
+import de.waterdu.atlantis.ui.internal.PageClock;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.inventory.AbstractContainerMenu;
@@ -47,7 +48,7 @@ public record Click(
      * @param style the click style
      */
     public Click(Click click, Button button, Style style) {
-        this(click.player, click.buttons, click.index, click.page, click.group, button, style, Rate.SINGLE, System.currentTimeMillis());
+        this(click.player, click.buttons, click.index, click.page, click.group, button, style, Rate.SINGLE, Click.now(click.player));
     }
 
     /**
@@ -62,7 +63,7 @@ public record Click(
      * @param style the click style
      */
     public Click(PlayerReference player, Buttons buttons, int index, int page, int group, Button button, Style style) {
-        this(player, buttons, index, page, group, button, style, Rate.SINGLE, System.currentTimeMillis());
+        this(player, buttons, index, page, group, button, style, Rate.SINGLE, Click.now(player));
     }
 
     /**
@@ -94,11 +95,21 @@ public record Click(
             PlayerReference player, Buttons buttons, int index, int page, int group, Button button, Style style,
             @Nullable Click previous
     ) {
-        var time = System.currentTimeMillis();
+        var time = Click.now(player);
         if (previous != null && previous.index == index && doubleClickTest(button, style, Rate.SINGLE, time, previous.button, previous.style, previous.rate, previous.time)) {
             return new Click(player, buttons, index, page, group, button, style, Rate.DOUBLE, time);
         }
         return new Click(player, buttons, index, page, group, button, style, Rate.SINGLE, time);
+    }
+
+    /**
+     * Gets the time of a click that a player makes now.
+     *
+     * @param player the player, or {@code null} for a click without a player, such as in a unit test
+     * @return the time, in milliseconds since the epoch
+     */
+    private static long now(@Nullable PlayerReference player) {
+        return player == null ? System.currentTimeMillis() : PageClock.millis(player.uuid());
     }
 
     /**

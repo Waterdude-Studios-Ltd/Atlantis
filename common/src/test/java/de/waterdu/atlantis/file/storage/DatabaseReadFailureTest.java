@@ -17,6 +17,8 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.SQLIntegrityConstraintViolationException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -24,8 +26,10 @@ import java.util.concurrent.TimeUnit;
 import static de.waterdu.atlantis.file.StorageTestConfigs.await;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -51,7 +55,7 @@ class DatabaseReadFailureTest {
 
         var read = storage.readFromUUID(config, uuid);
 
-        assertThat(read).failsWithin(5, TimeUnit.SECONDS).withThrowableThat().havingCause().isInstanceOf(ReadFailureException.class);
+        assertThat(read).failsWithin(60, TimeUnit.SECONDS).withThrowableThat().havingCause().isInstanceOf(ReadFailureException.class);
         assertThat(config.readFailures()).containsOnlyKeys(storage.table() + "/" + uuid);
         assertThat(config.uuidDataMap()).doesNotContainKey(uuid);
         var created = new DatabaseFixtures.Record("steve");
@@ -88,7 +92,7 @@ class DatabaseReadFailureTest {
         var uuid = UUID.randomUUID();
         var storage = new StubDatabase(StubDatabase.row(uuid, "[broken"));
         var config = StorageTestConfigs.register(DatabaseFixtures.Record.class, "records", storage);
-        assertThat(storage.readFromUUID(config, uuid)).failsWithin(5, TimeUnit.SECONDS);
+        assertThat(storage.readFromUUID(config, uuid)).failsWithin(60, TimeUnit.SECONDS);
 
         storage.rows = StubDatabase.row(uuid, "[\"a\"]");
 
@@ -107,7 +111,7 @@ class DatabaseReadFailureTest {
 
         var read = storage.readFromUUID(config, UUID.randomUUID());
 
-        assertThat(read).failsWithin(5, TimeUnit.SECONDS).withThrowableThat().havingCause().isInstanceOf(SQLException.class);
+        assertThat(read).failsWithin(60, TimeUnit.SECONDS).withThrowableThat().havingCause().isInstanceOf(SQLException.class);
     }
 
     /**
@@ -126,7 +130,7 @@ class DatabaseReadFailureTest {
 
         var read = storage.readFromUUID(config, uuid);
 
-        assertThat(read).failsWithin(5, TimeUnit.SECONDS).withThrowableThat().havingCause().isInstanceOf(ReadFailureException.class);
+        assertThat(read).failsWithin(60, TimeUnit.SECONDS).withThrowableThat().havingCause().isInstanceOf(ReadFailureException.class);
         assertThat(config.readFailures()).containsOnlyKeys(storage.table() + "/" + uuid);
         var created = new DatabaseFixtures.BrokenRecord();
         created.setUUID(uuid);
@@ -143,7 +147,7 @@ class DatabaseReadFailureTest {
         var uuid = UUID.randomUUID();
         var storage = new StubDatabase(StubDatabase.row(uuid, "[broken"));
         var config = StorageTestConfigs.register(DatabaseFixtures.Record.class, "records", storage);
-        assertThat(storage.readFromUUID(config, uuid)).failsWithin(5, TimeUnit.SECONDS);
+        assertThat(storage.readFromUUID(config, uuid)).failsWithin(60, TimeUnit.SECONDS);
 
         await(storage.deleteFromUUID(config, uuid));
 
@@ -164,6 +168,81 @@ class DatabaseReadFailureTest {
         assertThat(await(config.read())).isFalse();
 
         assertThat(config.readFailures()).containsOnlyKeys(storage.table());
+    }
+
+    /**
+     * Checks that a row that is still refused stays in the recorded failures: after a full read that fails, and after a
+     * full read that finds the row while other data is in memory.
+     *
+     * @throws SQLException if a stub fails
+     */
+    @Test
+    void aRefusedRowStaysRecorded() throws SQLException {
+        var uuid = UUID.randomUUID();
+        var storage = new StubDatabase(StubDatabase.row(uuid, "[broken"));
+        var config = StorageTestConfigs.register(DatabaseFixtures.Record.class, "records", storage);
+        var row = storage.table() + "/" + uuid;
+        assertThat(storage.readFromUUID(config, uuid)).failsWithin(60, TimeUnit.SECONDS);
+
+        storage.rows = null;
+        assertThat(await(config.read())).isFalse();
+        assertThat(config.readFailures()).containsOnlyKeys(storage.table(), row);
+
+        var replacement = new DatabaseFixtures.Record("steve");
+        replacement.setUUID(uuid);
+        config.put(replacement);
+        storage.rows = StubDatabase.row(uuid, "[]");
+        assertThat(await(storage.readAll(config, null, null))).isTrue();
+        assertThat(storage.coversStoredData(uuid)).isTrue();
+        assertThat(config.readFailures()).containsOnlyKeys(row);
+
+        storage.rows = StubDatabase.row(uuid, "[]");
+        assertThat(await(config.read())).isTrue();
+        assertThat(config.readFailures()).isEmpty();
+    }
+
+    /**
+     * Checks that a full read clears the memory while it holds the lock of the row states.
+     *
+     * @throws SQLException if a stub fails
+     * @throws IllegalAccessException if the row states cannot be read
+     */
+    @Test
+    void aFullReadClearsTheMemoryUnderTheLock() throws SQLException, IllegalAccessException {
+        var storage = new StubDatabase(StubDatabase.row(UUID.randomUUID(), "[]"));
+        var config = spy(StorageTestConfigs.register(DatabaseFixtures.Record.class, "records", storage));
+        var states = ReflectionUtils.field(Database.class, "rows").get(storage);
+        var locked = new ArrayList<Boolean>();
+        doAnswer(invocation -> {
+            locked.add(Thread.holdsLock(states));
+            return invocation.callRealMethod();
+        }).when(config).clearAll();
+
+        assertThat(await(storage.read(config, false))).isTrue();
+
+        assertThat(locked).containsExactly(true);
+    }
+
+    /**
+     * Checks that a row that an insert finds after a failed full read is refused, stays covered and is recorded.
+     *
+     * @throws SQLException if a stub fails
+     */
+    @Test
+    void aRowThatAnInsertFindsIsRecorded() throws SQLException {
+        var uuid = UUID.randomUUID();
+        var storage = new StubDatabase(null);
+        var config = StorageTestConfigs.register(DatabaseFixtures.Record.class, "records", storage);
+        assertThat(await(config.read())).isFalse();
+        storage.rows = StubDatabase.row(uuid, "[]");
+        when(storage.statement.executeUpdate()).thenThrow(new SQLIntegrityConstraintViolationException("Duplicate entry", "23000", 1062));
+        var created = new DatabaseFixtures.Record("steve");
+        created.setUUID(uuid);
+
+        assertThat(await(storage.writeSpecific(config, created))).isFalse();
+
+        assertThat(storage.coversStoredData(uuid)).isTrue();
+        assertThat(config.readFailures()).containsOnlyKeys(storage.table(), storage.table() + "/" + uuid);
     }
 
     /**

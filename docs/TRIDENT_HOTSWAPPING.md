@@ -289,7 +289,9 @@ that is off keeps, at the start and after a reinit or reload that fails:
   world. What a failed setup did not register before it threw is missing.
 - **What the content can need stays:** the configs and the static state of the addon, and of each addon that it depends
   on, directly or through others. So `@Addon.Teardown` and the `onTeardown` actions of these addons do not run before
-  their next teardown. Threads that such an addon started without `AddonContext` run on.
+  their next teardown. Threads that such an addon started without `AddonContext` run on. One limit: a reinit or reload
+  calls the teardown first, so if the setup then fails early, the content that stays can miss the state that the teardown
+  cleared, until a setup succeeds or the server restarts.
 - **Everything else goes.** An addon that no content needs is torn down completely.
 
 On NeoForge, every listener of the mod event bus (`Mods.modLoader().modEventBus()`) counts as registry content, also one

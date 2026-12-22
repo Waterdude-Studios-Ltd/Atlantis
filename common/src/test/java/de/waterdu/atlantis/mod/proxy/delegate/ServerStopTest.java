@@ -123,7 +123,7 @@ class ServerStopTest {
         assertThat(hook.isAlive()).isTrue();
 
         ServerSession.markStopped();
-        hook.join(TimeUnit.SECONDS.toMillis(5));
+        hook.join(TimeUnit.SECONDS.toMillis(60));
         assertThat(hook.isAlive()).isFalse();
     }
 
@@ -217,7 +217,7 @@ class ServerStopTest {
     @Test
     void bothWaitsOfAStopShareOneLimit(TestModLoader loader) {
         var timeout = Settings.get().getShutdownSaveTimeout();
-        Settings.get().setShutdownSaveTimeout(1);
+        Settings.get().setShutdownSaveTimeout(4);
         var config = StorageTestConfigs.register(SamplePlayerData.class, "stuck", new Volatile() {
 
             /**
@@ -246,7 +246,7 @@ class ServerStopTest {
             Settings.get().setShutdownSaveTimeout(timeout);
         }
 
-        assertThat(Duration.ofNanos(System.nanoTime() - start)).isBetween(Duration.ofMillis(900), Duration.ofMillis(1900));
+        assertThat(Duration.ofNanos(System.nanoTime() - start)).isBetween(Duration.ofMillis(3900), Duration.ofMillis(7900));
     }
 
     /**

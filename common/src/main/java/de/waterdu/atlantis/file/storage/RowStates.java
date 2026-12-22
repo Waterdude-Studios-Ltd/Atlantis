@@ -123,19 +123,35 @@ final class RowStates {
      * Records that an insert found that an unread row exists.
      *
      * @param uuid the UUID of the row
+     * @return {@code true} if the row is covered now
      */
-    synchronized void covered(UUID uuid) {
+    synchronized boolean covered(UUID uuid) {
         if (this.of(uuid) == State.UNREAD) {
             this.rows.put(uuid, State.COVERED);
         }
+
+        return this.of(uuid) == State.COVERED;
     }
 
     /**
-     * Starts a full read, after the memory was cleared.
+     * Checks if the row has a failure of its own, also after a full read started.
      *
+     * @param uuid the UUID of the row
+     * @return {@code true} if the row has a state of its own that is not {@link State#KNOWN}
+     */
+    synchronized boolean hasFailure(UUID uuid) {
+        return this.rows.getOrDefault(uuid, State.KNOWN) != State.KNOWN;
+    }
+
+    /**
+     * Starts a full read and clears the memory in the same step, so that no read of a row can end between the two and
+     * count as a read from before the start.
+     *
+     * @param clearMemory removes all instances from memory. It must not take a lock.
      * @return the number of the read, for {@link #endFullRead} and {@link #failFullRead}
      */
-    synchronized long startFullRead() {
+    synchronized long startFullRead(Runnable clearMemory) {
+        clearMemory.run();
         this.rows.values().removeIf(state -> state == State.KNOWN);
         this.fullRead++;
         return this.fullRead;

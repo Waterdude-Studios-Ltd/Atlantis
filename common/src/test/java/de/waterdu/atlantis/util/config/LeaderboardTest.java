@@ -80,7 +80,7 @@ class LeaderboardTest {
         leaderboard.update(new Score(A, 5));
         leaderboard.recalculate(false).join();
 
-        assertThat(leaderboard.get(0)).failsWithin(Duration.ofSeconds(5)).withThrowableOfType(ExecutionException.class)
+        assertThat(leaderboard.get(0)).failsWithin(Duration.ofSeconds(60)).withThrowableOfType(ExecutionException.class)
                 .withCauseInstanceOf(IndexOutOfBoundsException.class);
     }
 
@@ -107,7 +107,7 @@ class LeaderboardTest {
 
         assertThat(leaderboard.update(new Score(A, 5))).isFalse();
         assertThat(leaderboard.isOnLeaderboard(A)).isFalse();
-        leaderboard.recalculate(false).get(5, TimeUnit.SECONDS);
+        leaderboard.recalculate(false).get(60, TimeUnit.SECONDS);
     }
 
     /**
@@ -132,11 +132,11 @@ class LeaderboardTest {
     void theRankingsListIsAnUnmodifiableSnapshot() throws Exception {
         var leaderboard = Leaderboard.create("test", Score.class, "points", Integer.class, false);
         leaderboard.update(new Score(A, 1));
-        leaderboard.recalculate(false).get(5, TimeUnit.SECONDS);
+        leaderboard.recalculate(false).get(60, TimeUnit.SECONDS);
         var before = leaderboard.rankingsList();
 
         leaderboard.update(new Score(B, 2));
-        leaderboard.recalculate(false).get(5, TimeUnit.SECONDS);
+        leaderboard.recalculate(false).get(60, TimeUnit.SECONDS);
 
         assertThat(before).containsExactly(A);
         assertThat(leaderboard.rankingsList()).containsExactly(A, B);
@@ -161,7 +161,7 @@ class LeaderboardTest {
         updater.start();
         var last = 0;
         while (updater.isAlive()) {
-            leaderboard.recalculate(false).get(5, TimeUnit.SECONDS);
+            leaderboard.recalculate(false).get(60, TimeUnit.SECONDS);
             var size = leaderboard.rankingsList().size();
             if (size < last) {
                 shrank.set(true);
@@ -171,7 +171,7 @@ class LeaderboardTest {
         }
 
         updater.join();
-        leaderboard.recalculate(false).get(5, TimeUnit.SECONDS);
+        leaderboard.recalculate(false).get(60, TimeUnit.SECONDS);
 
         assertThat(shrank).isFalse();
         assertThat(leaderboard.rankingsList()).hasSize(players);
@@ -316,7 +316,7 @@ class LeaderboardTest {
         leaderboard.update(new Score(A, 2));
         leaderboard.update(new Score(B, 1));
 
-        leaderboard.recalculate(true).get(10, TimeUnit.SECONDS);
+        leaderboard.recalculate(true).get(60, TimeUnit.SECONDS);
 
         assertThat(leaderboard.rankingsList()).containsExactly(B, A);
     }

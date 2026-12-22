@@ -19,6 +19,7 @@ import de.waterdu.atlantis.mod.wrapper.pokemon.battle.BattleSettings;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.UBattle;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.server.ServerUtils;
+import de.waterdu.atlantis.util.text.TextUtils;
 import it.unimi.dsi.fastutil.ints.IntList;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
@@ -29,8 +30,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
@@ -48,6 +51,8 @@ final class PixelmonTeamSelections {
     private static final long TICKS_PER_SECOND = 20;
     private static final Component SELECT_TEAM = Component.translatable("gui.battlerules.selectteam");
     private static final List<Selection> OPEN = new CopyOnWriteArrayList<>();
+    private static final int SHORT_SELECTION_SECONDS = 10;
+    private static final Set<Integer> WARNED_TIMES = ConcurrentHashMap.newKeySet();
 
     private PixelmonTeamSelections() {
         ExceptionUtils.throwCannotInstantiateClassException();
@@ -85,7 +90,14 @@ final class PixelmonTeamSelections {
      * @return the battle, or {@code null} if the battle did not start
      */
     static CompletableFuture<@Nullable UBattle<?>> open(ServerPlayer first, ServerPlayer second, BattleSettings settings, Start start) {
-        var selection = new Selection(List.of(new Side(first, settings), new Side(second, settings)), settings, start);
+        Selection selection;
+        try {
+            selection = new Selection(List.of(new Side(first, settings), new Side(second, settings)), settings, start);
+        } catch (RuntimeException | LinkageError e) {
+            AtlantisLogger.error("Failed to make the Pixelmon team selection", e);
+            return CompletableFuture.completedFuture(null);
+        }
+
         var server = ServerUtils.server();
         if (server == null || server.isSameThread()) {
             selection.open();
@@ -124,6 +136,7 @@ final class PixelmonTeamSelections {
         private final TeamSelectionRules limits;
         private final boolean preview;
         private final Start start;
+        private final int seconds;
         private long ticksLeft;
         private final CompletableFuture<@Nullable UBattle<?>> future = new CompletableFuture<>();
 
@@ -140,16 +153,24 @@ final class PixelmonTeamSelections {
             this.limits = TeamSelectionRules.of(settings);
             this.preview = settings.teamPreview();
             this.start = start;
-            this.ticksLeft = settings.teamSelectTime() * TICKS_PER_SECOND;
+            this.seconds = settings.teamSelectTime();
+            this.ticksLeft = this.seconds * TICKS_PER_SECOND;
         }
 
         /**
-         * Counts one server tick, and stops the selection when its time is over.
+         * Counts one server tick, and stops the selection when its time is over. A time that is too short to select a team
+         * gives one warning for each value, because Pixelmon's screen shows no timer.
          */
         private void tick() {
-            if (--this.ticksLeft <= 0) {
-                this.stop(null);
+            if (--this.ticksLeft > 0) {
+                return;
             }
+
+            if (this.seconds < SHORT_SELECTION_SECONDS && WARNED_TIMES.add(this.seconds)) {
+                AtlantisLogger.warn("A Pixelmon team selection ended without a battle after {}, the teamSelectTime of its battle settings. Players see no timer, so give them more time", TextUtils.count(this.seconds, "second", "seconds"));
+            }
+
+            this.stop(null);
         }
 
         /**
@@ -268,9 +289,9 @@ final class PixelmonTeamSelections {
          * Starts the battle with the selected teams, and closes the screens if it does not start.
          */
         private void startBattle() {
-            this.close();
             CompletableFuture<@Nullable UBattle<?>> battle;
             try {
+                this.close();
                 var first = this.sides.get(0);
                 var second = this.sides.get(1);
                 battle = this.start.start(first.player(), first.team(), second.player(), second.team());
@@ -294,9 +315,14 @@ final class PixelmonTeamSelections {
          * @param leaving the player who logs out and needs no packet, or {@code null}
          */
         private void stop(@Nullable ServerPlayer leaving) {
-            this.close();
-            this.closeScreens(leaving);
-            this.future.complete(null);
+            try {
+                this.close();
+            } catch (RuntimeException | LinkageError e) {
+                AtlantisLogger.error("Failed to end the Pixelmon team selection", e);
+            } finally {
+                this.closeScreens(leaving);
+                this.future.complete(null);
+            }
         }
 
         /**

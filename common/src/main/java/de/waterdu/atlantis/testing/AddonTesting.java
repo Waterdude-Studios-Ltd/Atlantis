@@ -228,7 +228,9 @@ public final class AddonTesting {
      * the button run, on the calling thread. The click has no shown buttons ({@link Click#buttons()} is
      * {@code null}), so a handler that changes the shown page of the click, such as {@link Click#next()}, fails here.
      * Each click is a single click, and its time is more than a second after the click before it, so two calls confirm a
-     * button of {@code ConfirmedButtons.confirmed}.
+     * button of {@code ConfirmedButtons.confirmed}. After some quick calls, this time is ahead of the real time: do not
+     * sleep to let a confirmation run out, and do not mix these calls with real container clicks of the same player, which
+     * then count as too early.
      *
      * @param page the page
      * @param player the player who clicks

@@ -407,7 +407,7 @@ public class Config<T extends Configuration> {
 
     /**
      * Puts the instance in memory without a type check. A put listener can stop it.
-     * For player data, also adds the name to {@link UUIDNameCache}.
+     * For player data, also adds the name to {@link UUIDNameCache}, if the cache knows neither the name nor the player.
      *
      * @param data must implement {@link Data}
      * @param force replaces an instance that has the same UUID. If not set, the existing instance stays.
@@ -432,7 +432,7 @@ public class Config<T extends Configuration> {
 
                     if (data instanceof PlayerData playerData) {
                         if (!playerData.uuid().equals(Util.NIL_UUID) && !playerData.name().isEmpty()) {
-                            UUIDNameCache.add(playerData.name(), playerData.uuid());
+                            UUIDNameCache.addIfUnknown(playerData.name(), playerData.uuid());
                         }
                     }
                 }

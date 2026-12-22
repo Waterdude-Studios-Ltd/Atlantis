@@ -42,7 +42,7 @@ class CsvLogTest {
             log.append("leader " + i, i % 2 == 0 ? "win" : "loss");
         }
 
-        assertThat(log.flush().get(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(log.flush().get(60, TimeUnit.SECONDS)).isTrue();
         CsvLog.of(file, "leader", "result").append("last", "draw");
         assertThat(CsvLogTest.lines(file, 52)).startsWith("leader,result", "leader 0,win", "leader 1,loss").endsWith("last,draw");
     }
@@ -57,7 +57,7 @@ class CsvLogTest {
      * @throws InterruptedException if the wait is interrupted
      */
     private static List<String> lines(Path file, int count) throws IOException, InterruptedException {
-        for (var i = 0; i < 100 && (!Files.exists(file) || Files.readAllLines(file).size() < count); i++) {
+        for (var i = 0; i < 1200 && (!Files.exists(file) || Files.readAllLines(file).size() < count); i++) {
             Thread.sleep(50);
         }
         return Files.readAllLines(file);

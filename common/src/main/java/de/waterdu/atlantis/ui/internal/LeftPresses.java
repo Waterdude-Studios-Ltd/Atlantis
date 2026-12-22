@@ -14,6 +14,11 @@ import org.jspecify.annotations.Nullable;
  * <p>
  * Thus, the {@code PICKUP_ALL} is extra if the last two presses are quick and both picked the item up. If the lock dropped
  * the second one, the {@code PICKUP_ALL} takes its place.
+ * <p>
+ * The server does not see the time of the client, so the limit for quick presses is longer than that of the client. Thus, a
+ * row of clicks with uneven pauses can lose a press if the ping is between the pauses: with a ping of 200 ms and presses at
+ * 0, 300 and 450 ms, the client sends the first two and a {@code PICKUP_ALL} for the third, which counts as extra here. No
+ * press runs twice in this case. A shorter limit would let a double click run three times on a slow connection.
  */
 final class LeftPresses {
 

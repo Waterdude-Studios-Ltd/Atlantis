@@ -3,6 +3,7 @@ package de.waterdu.atlantis.ui.api;
 import de.waterdu.atlantis.Settings;
 import de.waterdu.atlantis.Strings;
 import de.waterdu.atlantis.ui.internal.AtlantisContainerMenuInternal;
+import de.waterdu.atlantis.ui.internal.PageClock;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
 import org.jspecify.annotations.Nullable;
 
@@ -20,7 +21,7 @@ public final class ConfirmedButtons {
 
     private static final long LATENCY = 50;
     /**
-     * The time of the last shift click of each player on a button of {@link #shiftConfirmed}, in milliseconds.
+     * The time of the last shift click of each online player on a button of {@link #shiftConfirmed}, in milliseconds.
      */
     private static final Map<UUID, Long> SHIFT_CLICKS = new ConcurrentHashMap<>();
 
@@ -86,7 +87,7 @@ public final class ConfirmedButtons {
                         case IGNORED -> {}
                     }
                 })
-                .updateTask(5, (updated, tick, task) -> confirmation.expire(System.currentTimeMillis()).forEach(player -> button.setViewerName(player, null)));
+                .updateTask(5, (updated, tick, task) -> confirmation.expire(PageClock::millis).forEach(player -> button.setViewerName(player, null)));
     }
 
     /**
@@ -152,7 +153,15 @@ public final class ConfirmedButtons {
     private static boolean isFirstShiftClick(Click click) {
         var pause = ConfirmedButtons.pause();
         var last = SHIFT_CLICKS.put(click.player().uuid(), click.time());
-        SHIFT_CLICKS.values().removeIf(time -> click.time() - time > pause);
         return !click.rate().isDouble() && (last == null || click.time() - last >= pause);
+    }
+
+    /**
+     * Forgets the last shift click of a player who logs out.
+     *
+     * @param player the UUID of the player
+     */
+    static void forget(UUID player) {
+        SHIFT_CLICKS.remove(player);
     }
 }

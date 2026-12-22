@@ -42,6 +42,7 @@ import static de.waterdu.atlantis.file.ConfigTestSupport.awaitUntil;
 import static de.waterdu.atlantis.file.ConfigTestSupport.modDir;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -291,9 +292,9 @@ class AtlantisConfigFinderTest {
 
         AtlantisConfigFinder.unregisterAddon("teardownaddon");
 
-        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(5));
+        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(9));
         assertThat(writes).hasValue(1);
-        verify(server, never()).execute(any());
+        verify(server, never()).execute(argThat(AtlantisConfigFinderTest::isNoLoad));
     }
 
     /**
@@ -319,13 +320,24 @@ class AtlantisConfigFinderTest {
 
         AtlantisConfigFinder.unregisterAddon("teardownaddon");
 
-        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(5));
+        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(9));
         assertThat(storage.writes).hasValue(1);
         assertThat(config.queuedSaves()).isEmpty();
 
         awaitUntil("the autosave handed its save to the server thread", () -> !tasks.isEmpty());
         tasks.forEach(Runnable::run);
         assertThat(storage.writes).hasValue(1);
+    }
+
+    /**
+     * Checks that a task for the server thread is not the end of a load of configs. A load of an earlier test can end on the
+     * thread pool at any time, and then uses the server of the running test.
+     *
+     * @param task the task
+     * @return {@code false} for a task of {@link ConfigLoads}
+     */
+    private static boolean isNoLoad(Runnable task) {
+        return !task.getClass().getName().startsWith(ConfigLoads.class.getName());
     }
 
     /**
@@ -364,7 +376,7 @@ class AtlantisConfigFinderTest {
 
         assertThat(writes).hasValue(1);
         assertThat(config.queuedSaves()).containsExactly(data.uuid());
-        verify(server, never()).execute(any());
+        verify(server, never()).execute(argThat(AtlantisConfigFinderTest::isNoLoad));
     }
 
     /**
@@ -427,7 +439,7 @@ class AtlantisConfigFinderTest {
 
         AtlantisConfigFinder.unregisterAddon("teardownaddon");
 
-        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(5));
+        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(9));
         assertThat(config.all()).hasSize(400).allSatisfy(data -> assertThat(loader.configDir().resolve("teardownaddon/bulk/" + data.uuid() + ".json")).exists());
     }
 

@@ -164,6 +164,10 @@ tasks.withType<Test>().configureEach {
     })
 }
 
+tasks.withType<Test>().matching { it.name != "integrationTest" }.configureEach {
+    jvmArgs(offlineArguments)
+}
+
 tasks.named<Test>("test") {
     useJUnitPlatform {
         excludeTags("integration")

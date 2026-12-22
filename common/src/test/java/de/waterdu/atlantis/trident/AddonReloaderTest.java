@@ -796,6 +796,7 @@ public class AddonReloaderTest {
                 assertThat(result.success()).isFalse();
                 assertThat(result.messages().getLast()).isEqualTo("Cannot change addon a: it changes the client classes a.client.Screen, which need a restart of the game!");
             });
+            assertThat(loader.classSourceUpdates()).as("generations that the class loader got").containsExactly(Trident.container("a"));
             assertThat(CALLS).containsExactly("a.setup");
 
             TridentTest.jar(loader, "a.jar", json, before);
@@ -1051,7 +1052,7 @@ public class AddonReloaderTest {
             assertThat(reload.messages()).containsExactly("Cannot reload addon a: " + CLIENT_API_PROBLEM + "!");
             assertThat(Trident.container("a")).isSameAs(live);
             assertThat(AddonReloader.state("a")).isEqualTo(AddonReloader.State.LOADED);
-            assertThat(Trident.classLoader().getResource("a/Hud.class")).isNull();
+            assertThat(loader.classSourceUpdates()).as("generations that the class loader got").containsExactly(live);
             assertThat(CALLS).containsExactly("a.setup");
 
             TridentTest.jar(loader, "a.jar", json, before);

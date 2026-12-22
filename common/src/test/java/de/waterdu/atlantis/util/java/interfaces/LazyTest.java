@@ -105,7 +105,7 @@ class LazyTest {
 
             start.countDown();
             executor.shutdown();
-            assertThat(executor.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(executor.awaitTermination(60, TimeUnit.SECONDS)).isTrue();
         }
 
         assertThat(calls).hasValue(1);

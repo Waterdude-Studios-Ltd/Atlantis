@@ -5,6 +5,7 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.ToLongFunction;
 
 /**
  * Holds the state of a button that needs two clicks, for each player: the first click arms it for a time, and a second
@@ -74,13 +75,13 @@ final class Confirmation {
     /**
      * Disarms the button for each player whose time ran out.
      *
-     * @param now the current time, in milliseconds
+     * @param now gives the current time for a player, in milliseconds
      * @return the UUIDs of the players whose time ran out now
      */
-    synchronized Set<UUID> expire(long now) {
+    synchronized Set<UUID> expire(ToLongFunction<UUID> now) {
         var expired = new HashSet<UUID>();
         this.armed.forEach((player, state) -> {
-            if (now >= state.until()) {
+            if (now.applyAsLong(player) >= state.until()) {
                 expired.add(player);
             }
         });

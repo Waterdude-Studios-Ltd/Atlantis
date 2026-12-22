@@ -346,7 +346,8 @@ final class LevelFiles {
 
     /**
      * Moves a complete copy from its staging folder to the folder of its level. The folder can hold other levels, which
-     * stay as they are. If the copy stops half way, the files in the folder make a new creation of the level fail with
+     * stay as they are. A folder without files that is in the way of a folder of the copy is deleted. If the copy stops half
+     * way, the files in the folder make a new creation of the level fail with
      * {@link RuntimeLevelException.Reason#FOLDER_IN_USE}, so a part of a copy is never used as a level.
      *
      * @param staging the staging folder
@@ -366,7 +367,12 @@ final class LevelFiles {
         }
 
         for (var entry : LevelFiles.entries(staging)) {
-            LevelFiles.move(staging.resolve(entry), LevelFiles.resolve(target, entry));
+            var to = LevelFiles.resolve(target, entry);
+            if (Files.isDirectory(to, LinkOption.NOFOLLOW_LINKS) && !LevelFiles.holdsLevel(to) && !LevelFiles.hasFiles(to)) {
+                RuntimeLevels.deleteRecursively(to);
+            }
+
+            LevelFiles.move(staging.resolve(entry), to);
         }
 
         RuntimeLevels.deleteRecursively(staging);

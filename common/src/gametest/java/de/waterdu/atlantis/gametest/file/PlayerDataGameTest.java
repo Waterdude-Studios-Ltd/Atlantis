@@ -6,6 +6,7 @@ import de.waterdu.atlantis.file.AtlantisData;
 import de.waterdu.atlantis.file.ReadFailureException;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.gametest.GameTestPlayers;
+import de.waterdu.atlantis.gametest.GameTestWaits;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.playerdata.AtlantisPlayer;
 import de.waterdu.atlantis.playerdata.UUIDNameCache;
@@ -18,6 +19,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -29,6 +31,7 @@ public final class PlayerDataGameTest {
 
     private static final String BATCH = "atlantis_player_data";
     private static final int TIMEOUT = 100000;
+    private static final long MARKED_LOGIN = 1234567890123L;
 
     /**
      * Prevents instantiation.
@@ -113,7 +116,7 @@ public final class PlayerDataGameTest {
 
         helper.startSequence()
                 .thenWaitUntil(() -> helper.assertTrue(read.get(), "storage has not answered"))
-                .thenIdle(20)
+                .thenWaitUntil(GameTestWaits.settled(helper))
                 .thenExecute(() -> helper.assertFalse(Atlantis.CONFIG.contains(AtlantisPlayer.class, uuid), "player data was created"))
                 .thenSucceed();
     }
@@ -142,7 +145,8 @@ public final class PlayerDataGameTest {
     }
 
     /**
-     * Checks that the player data file of a player exists after the player logs out.
+     * Checks that the logout writes the player data: a change right before it is in the file when the writes that ran after
+     * the logout ended. The change is not queued, so the autosave does not write it.
      *
      * @param helper the helper of the running test
      */
@@ -152,12 +156,24 @@ public final class PlayerDataGameTest {
         var player = GameTestPlayers.mock(helper, profile);
         var file = Mods.modLoader().configDir().resolve(Atlantis.ID).resolve("players").resolve(profile.getId() + ".json");
         var data = new AtomicReference<AtlantisPlayer>();
+        var written = new AtomicReference<CompletableFuture<Boolean>>();
         AtlantisData.get(player).thenAccept(data::set);
 
         helper.startSequence()
                 .thenWaitUntil(() -> helper.assertTrue(data.get() != null, "no player data"))
-                .thenExecute(() -> GameTestPlayers.logOut(player))
-                .thenWaitUntil(() -> helper.assertTrue(Files.exists(file), "player data not saved to " + file))
+                .thenExecute(() -> {
+                    data.get().setLastLogin(MARKED_LOGIN);
+                    GameTestPlayers.logOut(player);
+                    written.set(Atlantis.CONFIG.config(AtlantisPlayer.class).awaitWrites());
+                })
+                .thenWaitUntil(() -> helper.assertTrue(written.get().isDone(), "the writes did not end"))
+                .thenExecute(() -> {
+                    try {
+                        helper.assertTrue(Files.readString(file).contains(String.valueOf(MARKED_LOGIN)), "the file does not have the data of the logout");
+                    } catch (IOException e) {
+                        throw new GameTestAssertException("The logout did not write " + file + ": " + e);
+                    }
+                })
                 .thenSucceed();
     }
 
@@ -197,7 +213,7 @@ public final class PlayerDataGameTest {
                 .thenIdle(10)
                 .thenExecute(() -> GameTestPlayers.logOut(player))
                 .thenExecute(() -> Atlantis.CONFIG.config(AtlantisPlayer.class).flushNow())
-                .thenIdle(20)
+                .thenWaitUntil(GameTestWaits.settled(helper))
                 .thenExecute(() -> {
                     try {
                         helper.assertTrue(Arrays.equals(Files.readAllBytes(file), bytes), "the broken file changed");

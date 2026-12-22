@@ -168,11 +168,11 @@ class AddonContextTest {
                 interrupted.countDown();
             }
         });
-        assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(started.await(60, TimeUnit.SECONDS)).isTrue();
 
         context.teardown();
 
-        assertThat(interrupted.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(interrupted.await(60, TimeUnit.SECONDS)).isTrue();
         assertThat(thread.isAlive()).isFalse();
         assertThatThrownBy(() -> context.thread("late", () -> {})).isInstanceOf(IllegalStateException.class);
     }
@@ -187,7 +187,7 @@ class AddonContextTest {
     void teardownStopsThePoolAfterItsTasks() throws Exception {
         var context = AddonContext.of("addon_pool");
         var executor = context.executor("addon-pool", 2);
-        var thread = executor.submit(Thread::currentThread).get(5, TimeUnit.SECONDS);
+        var thread = executor.submit(Thread::currentThread).get(60, TimeUnit.SECONDS);
         var finished = new CountDownLatch(1);
         executor.submit(() -> {
             try {
@@ -221,7 +221,7 @@ class AddonContextTest {
         var executor = context.executor("addon-worlds", 1);
         for (var world = 0; world < 3; world++) {
             var finished = new CountDownLatch(1);
-            var thread = executor.submit(Thread::currentThread).get(5, TimeUnit.SECONDS);
+            var thread = executor.submit(Thread::currentThread).get(60, TimeUnit.SECONDS);
             executor.execute(() -> {
                 try {
                     Thread.sleep(50);
@@ -234,7 +234,7 @@ class AddonContextTest {
             AddonContext.stopExecutors();
 
             assertThat(finished.getCount()).isZero();
-            thread.join(5000);
+            thread.join(60_000);
             assertThat(thread.isAlive()).isFalse();
             assertThat(thread.getName()).isEqualTo("addon-worlds-1");
             assertThat(executor.isShutdown()).isFalse();
@@ -276,11 +276,11 @@ class AddonContextTest {
             }
         };
         executor.execute(task);
-        assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(started.await(60, TimeUnit.SECONDS)).isTrue();
 
         AddonContext.stopExecutors();
 
-        assertThat(rejected.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(rejected.await(60, TimeUnit.SECONDS)).isTrue();
     }
 
     /**

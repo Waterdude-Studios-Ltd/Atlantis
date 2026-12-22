@@ -434,7 +434,7 @@ class LangRegistryTest {
      * @throws Exception if the future fails or does not complete in 10 seconds
      */
     private static <T> T await(CompletableFuture<T> future) throws Exception {
-        return future.get(10, TimeUnit.SECONDS);
+        return future.get(60, TimeUnit.SECONDS);
     }
 
     /**

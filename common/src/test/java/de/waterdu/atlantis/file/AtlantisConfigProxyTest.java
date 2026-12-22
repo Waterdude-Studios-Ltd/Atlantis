@@ -290,11 +290,12 @@ class AtlantisConfigProxyTest {
             "PLAYER_DATA,   SamplePlayerData",
     })
     void loadAllReadsTheMatchingConfigs(DataType type, String expected) {
-        registerOneOfEachType();
+        var calls = registerOneOfEachType();
         var read = recordConfigs(UEvent.READ_CONFIG);
 
         proxy().loadAll(type);
 
+        assertThat(calls).containsExactlyInAnyOrder(expected.split(";"));
         awaitUntil("every matching config is read", () -> read.size() >= expected.split(";").length);
         assertThat(read).containsExactlyInAnyOrder(expected.split(";"));
     }
@@ -309,14 +310,17 @@ class AtlantisConfigProxyTest {
     @CsvSource({
             "ALL,           SampleConfiguration;SampleData;SamplePlayerData",
             "CONFIGURATION, SampleConfiguration",
+            "ALL_DATA,      SampleData;SamplePlayerData",
+            "DATA,          SampleData",
             "PLAYER_DATA,   SamplePlayerData",
     })
     void saveAllWritesTheMatchingConfigs(DataType type, String expected) {
-        registerOneOfEachType();
+        var calls = registerOneOfEachType();
         var written = recordConfigs(UEvent.WRITE_CONFIG);
 
         proxy().saveAll(type);
 
+        assertThat(calls).containsExactlyInAnyOrder(expected.split(";"));
         awaitUntil("every matching config is written", () -> written.size() >= expected.split(";").length);
         assertThat(written).containsExactlyInAnyOrder(expected.split(";"));
     }
@@ -336,22 +340,73 @@ class AtlantisConfigProxyTest {
             "PLAYER_DATA,   SamplePlayerData",
     })
     void staticLoadAllAgreesWithTheProxy(DataType type, String expected) {
-        registerOneOfEachType();
+        var calls = registerOneOfEachType();
         var read = recordConfigs(UEvent.READ_CONFIG);
 
         AtlantisConfig.loadAll(ConfigFixtures.MOD, type);
 
+        assertThat(calls).containsExactlyInAnyOrder(expected.split(";"));
         awaitUntil("every matching config is read", () -> read.size() >= expected.split(";").length);
         assertThat(read).containsExactlyInAnyOrder(expected.split(";"));
     }
 
     /**
      * Registers a configuration, a data config and a player data config, each with volatile storage.
+     *
+     * @return the simple names of the configs that were read or written since then. A read or a write is in the list when the
+     *     call that starts it returns, before its event.
      */
-    private static void registerOneOfEachType() {
-        register(SampleConfiguration.class, new Volatile());
-        register(SampleData.class, new Volatile());
-        register(SamplePlayerData.class, new Volatile());
+    private static List<String> registerOneOfEachType() {
+        var calls = Collections.synchronizedList(new ArrayList<String>());
+        register(SampleConfiguration.class, new RecordingStorage(calls));
+        register(SampleData.class, new RecordingStorage(calls));
+        register(SamplePlayerData.class, new RecordingStorage(calls));
+        calls.clear();
+        return calls;
+    }
+
+    /**
+     * Keeps data in memory, and records the configs that are read and written as a whole.
+     */
+    private static final class RecordingStorage extends Volatile {
+
+        private final List<String> calls;
+
+        /**
+         * Creates the storage.
+         *
+         * @param calls receives the simple name of the configuration class for each call
+         */
+        private RecordingStorage(List<String> calls) {
+            this.calls = calls;
+        }
+
+        /**
+         * Records the read, then reads as {@link Volatile} does.
+         *
+         * @param config the config to read
+         * @param skipNulls ignored
+         * @param <T> the configuration type
+         * @return the future of the read
+         */
+        @Override
+        public <T extends Configuration> CompletableFuture<Boolean> read(Config<T> config, boolean skipNulls) {
+            this.calls.add(config.classes().simpleName());
+            return super.read(config, skipNulls);
+        }
+
+        /**
+         * Records the write, then writes as {@link Volatile} does.
+         *
+         * @param config the config to write
+         * @param <T> the configuration type
+         * @return the future of the write
+         */
+        @Override
+        public <T extends Configuration> CompletableFuture<Boolean> write(Config<T> config) {
+            this.calls.add(config.classes().simpleName());
+            return super.write(config);
+        }
     }
 
     /**

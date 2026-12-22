@@ -27,7 +27,10 @@ import java.util.function.Consumer;
  */
 public final class AtlantisCommandGameTest {
 
-    private static final List<String> SUBCOMMANDS = List.of("mods", "reload", "logpages", "schematics", "decorate", "testpage", "levelinfo", "goto");
+    private static final List<String> SUBCOMMANDS = List.of("mods", "reload", "permissions", "logpages", "schematics", "decorate", "testpage", "levelinfo", "goto", "trident", "level");
+    private static final List<String> PLAYER_SUBCOMMANDS = List.of("prompt");
+    private static final List<String> OWNER_SUBCOMMANDS = List.of("trident", "level");
+    private static final int GAMEMASTER_LEVEL = 2;
     private static final String SOURCE_COMMAND = "atlantis_test_command_source";
     private static final List<String> SEEN_SOURCES = new ArrayList<>();
 
@@ -60,7 +63,10 @@ public final class AtlantisCommandGameTest {
     }
 
     /**
-     * Checks that a player who is not an operator can run {@code /atlantis}, but none of its subcommands.
+     * Checks that a player who is not an operator can run {@code /atlantis}, but none of its subcommands except
+     * {@code prompt}, which answers a question that Atlantis asked the player in the chat. An operator of level 4 can run
+     * each of them, and one of level 2 all but those that need level 4. The subcommands come from the command tree, so the
+     * test covers a new one too.
      *
      * @param helper the helper of the running test
      * @throws CommandSyntaxException if the player cannot run {@code /atlantis}
@@ -72,12 +78,22 @@ public final class AtlantisCommandGameTest {
 
         execute(helper, "atlantis", source);
 
-        for (var name : SUBCOMMANDS) {
-            try {
-                execute(helper, "atlantis " + name, source);
-                helper.fail("a non-operator could run /atlantis " + name);
-            } catch (CommandSyntaxException expected) {
+        var children = helper.getLevel().getServer().getCommands().getDispatcher().getRoot().getChild("atlantis").getChildren();
+        for (var child : children) {
+            helper.assertValueEqual(child.canUse(source), PLAYER_SUBCOMMANDS.contains(child.getName()), "/atlantis " + child.getName() + " for a player who is no operator");
+        }
+
+        try {
+            for (var level : List.of(GAMEMASTER_LEVEL, GameTestPlayers.OPERATOR_LEVEL)) {
+                GameTestPlayers.op(player, level);
+                var operator = player.createCommandSourceStack();
+                for (var child : children) {
+                    var expected = level == GameTestPlayers.OPERATOR_LEVEL || !OWNER_SUBCOMMANDS.contains(child.getName());
+                    helper.assertValueEqual(child.canUse(operator), expected, "/atlantis " + child.getName() + " for an operator of level " + level);
+                }
             }
+        } finally {
+            GameTestPlayers.deop(player);
         }
 
         helper.succeed();

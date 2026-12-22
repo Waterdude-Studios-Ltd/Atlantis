@@ -339,11 +339,12 @@ public final class MessageRegistry {
      * Checks if the messages of an addon are on for the server of this client.
      *
      * @param addonId the ID of the addon
-     * @return {@code true} if this client is in the game and the messages of the addon are on for the server
+     * @return {@code true} if this client is in the game, its connection is open, and the messages of the addon are on for
+     *     the server
      */
     public static boolean serverHasAddon(String addonId) {
         var peer = MessageRegistry.serverOfClient();
-        return peer != null && peer.isEnabled(addonId);
+        return peer != null && peer.isConnected() && peer.isEnabled(addonId);
     }
 
     /**

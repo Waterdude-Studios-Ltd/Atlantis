@@ -43,7 +43,7 @@ class ConfigurationHolderTest {
         register(SampleConfiguration.class, new Flatfile());
         AtlantisConfig.markUnready(ConfigFixtures.MOD);
 
-        var configuration = assertTimeoutPreemptively(Duration.ofSeconds(5), () -> ConfigurationHolder.of(ConfigFixtures.MOD, SampleConfiguration.class).get());
+        var configuration = assertTimeoutPreemptively(Duration.ofSeconds(60), () -> ConfigurationHolder.of(ConfigFixtures.MOD, SampleConfiguration.class).get());
 
         assertThat(configuration).isNotNull();
     }

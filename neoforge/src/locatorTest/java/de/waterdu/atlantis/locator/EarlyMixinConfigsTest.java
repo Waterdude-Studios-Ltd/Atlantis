@@ -660,6 +660,60 @@ class EarlyMixinConfigsTest {
     }
 
     /**
+     * Checks that {@link AddonJarLocator#isAddon} and {@link Trident#isModsFolderAddon} agree on a jar with each marker of a
+     * mod, on an addon, on a jar without an {@code addon.json} and on a file that is no jar, and that both copies have the
+     * same list of markers and the same names of the manifest attribute and of the system property.
+     *
+     * @throws ReflectiveOperationException if a constant cannot be read
+     */
+    @Test
+    void theLocatorAndTridentAgreeOnAddonJars() throws IOException, ReflectiveOperationException {
+        for (var constant : List.of("MOD_METADATA", "MOD_TYPE", "MODS_PROPERTY")) {
+            assertThat(constant(AddonJarLocator.class, constant)).as(constant).isEqualTo(constant(Trident.class, constant));
+        }
+
+        var addon = "{\"id\": \"a\", \"version\": \"1.0.0\"}";
+        var expected = new LinkedHashMap<Path, Boolean>();
+        expected.put(jar(this.mods, "addon.jar", Map.of("addon.json", addon)), true);
+        expected.put(jar(this.mods, "plain.jar", Map.of("a.txt", "a")), false);
+        for (var marker : List.of("META-INF/neoforge.mods.toml", "META-INF/mods.toml", "fabric.mod.json")) {
+            expected.put(jar(this.mods, marker.replace('/', '_') + ".jar", Map.of("addon.json", addon, marker, "")), false);
+        }
+
+        var typed = this.mods.resolve("typed.jar");
+        var manifest = new Manifest();
+        manifest.getMainAttributes().put(Attributes.Name.MANIFEST_VERSION, "1.0");
+        manifest.getMainAttributes().putValue("FMLModType", "LIBRARY");
+        try (var output = new JarOutputStream(Files.newOutputStream(typed), manifest)) {
+            output.putNextEntry(new JarEntry("addon.json"));
+            output.write(addon.getBytes(StandardCharsets.UTF_8));
+            output.closeEntry();
+        }
+
+        expected.put(typed, false);
+        expected.put(Files.writeString(this.mods.resolve("broken.jar"), "no jar"), false);
+
+        expected.forEach((jar, isAddon) -> {
+            assertThat(AddonJarLocator.isAddon(jar)).as("locator, " + jar.getFileName()).isEqualTo(isAddon);
+            assertThat(Trident.isModsFolderAddon(jar)).as("Trident, " + jar.getFileName()).isEqualTo(isAddon);
+        });
+    }
+
+    /**
+     * Reads a constant, which can be private.
+     *
+     * @param type the class
+     * @param name the name of the constant
+     * @return the value
+     * @throws ReflectiveOperationException if there is no such constant
+     */
+    private static Object constant(Class<?> type, String name) throws ReflectiveOperationException {
+        var field = type.getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(null);
+    }
+
+    /**
      * @return the Trident folder in the temporary config folder
      */
     private Path tridentFolder() {

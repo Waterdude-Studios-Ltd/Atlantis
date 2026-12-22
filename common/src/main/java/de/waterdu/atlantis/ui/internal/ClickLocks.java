@@ -44,7 +44,7 @@ public final class ClickLocks {
      * Checks if the player is locked. A lock whose handlers run for too long is removed first, with one warning.
      *
      * @param uuid the UUID of the player
-     * @param now the current time, from {@link System#nanoTime()}
+     * @param now the current time, from {@link PageClock#nanos}
      * @return {@code true} if a click of the player must have no effect
      */
     static boolean isLocked(UUID uuid, long now) {
@@ -63,7 +63,7 @@ public final class ClickLocks {
      * @param uuid the UUID of the player
      * @param page the page of the click
      * @param owner the ID of the addon that the page belongs to, or {@code null}
-     * @param now the current time, from {@link System#nanoTime()}
+     * @param now the current time, from {@link PageClock#nanos}
      * @return the lock
      */
     static ClickLock lock(UUID uuid, Page page, @Nullable String owner, long now) {
@@ -187,7 +187,7 @@ public final class ClickLocks {
          * @param uuid the UUID of the player
          * @param page the page of the click
          * @param owner the ID of the addon that the page belongs to, or {@code null}
-         * @param startedAt the time of the click, from {@link System#nanoTime()}
+         * @param startedAt the time of the click, from {@link PageClock#nanos}
          */
         private ClickLock(UUID uuid, Page page, @Nullable String owner, long startedAt) {
             this.uuid = uuid;

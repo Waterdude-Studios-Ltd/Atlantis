@@ -3,6 +3,7 @@ package de.waterdu.atlantis.ui.api;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.testing.AddonTesting;
 import de.waterdu.atlantis.util.entity.PlayerReference;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.Items;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -12,6 +13,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * Tests {@link ConfirmedButtons} without a server.
@@ -79,6 +82,29 @@ class ConfirmedButtonsTest {
         this.click(this.first, 410, Click.Rate.SINGLE);
 
         assertThat(this.runs).containsExactly("first", "second", "first");
+    }
+
+    /**
+     * Checks that a click of another player long after does not forget the shift click of a player, and that
+     * {@link AtlantisUI#onPlayerLogout} does.
+     */
+    @Test
+    void onlyALogoutForgetsAShiftClick() {
+        var leaving = this.player;
+        this.click(this.first, 0, Click.Rate.SINGLE);
+        this.player = AddonTesting.player();
+        this.click(this.first, 100_000, Click.Rate.SINGLE);
+        this.player = leaving;
+        this.click(this.second, 200, Click.Rate.SINGLE);
+
+        assertThat(this.runs).containsExactly("first", "first");
+
+        var entity = mock(ServerPlayer.class);
+        when(entity.getUUID()).thenReturn(leaving.uuid());
+        AtlantisUI.onPlayerLogout(entity);
+        this.click(this.second, 200, Click.Rate.SINGLE);
+
+        assertThat(this.runs).containsExactly("first", "first", "second");
     }
 
     /**

@@ -1,10 +1,13 @@
 package de.waterdu.atlantis.gametest.pixelmon;
 
+import com.pixelmonmod.pixelmon.Pixelmon;
+import com.pixelmonmod.pixelmon.api.events.HeldItemChangedEvent;
 import com.pixelmonmod.pixelmon.api.pokemon.Pokemon;
 import com.pixelmonmod.pixelmon.comm.packetHandlers.SetHeldItemPacket;
 import com.pixelmonmod.pixelmon.comm.packetHandlers.pc.SwapHeldItemPacket;
 import com.pixelmonmod.pixelmon.comm.packetHandlers.pc.WithdrawHeldItemPacket;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
+import de.waterdu.atlantis.mod.impl.pixelmon.HeldItemChanges;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerPlayer;
@@ -12,8 +15,11 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.neoforged.bus.api.EventPriority;
 
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Tests that no item is lost or duplicated when a player changes the held item of a Pokémon and a listener of
@@ -275,6 +281,106 @@ public final class PixelmonHeldItemGameTest {
         helper.assertTrue(first.getHeldItem() != second.getHeldItem(), "two Pokémon share one stack");
         helper.assertValueEqual(replacement.getCount(), 5, "count of the stack of the listener");
         helper.succeed();
+    }
+
+    /**
+     * Checks that an exchange for which Pixelmon posts no event still takes the offered item, and that the Pokémon keeps its
+     * item if the offered item is not on the cursor.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void anExchangeWithoutAnEventKeepsTheTotal(GameTestHelper helper) {
+        var player = PixelmonFixture.player(helper);
+        var pokemon = PixelmonFixture.give(player, "pikachu");
+        var held = new ItemStack(Items.EMERALD);
+        pokemon.setHeldItem(held);
+        player.inventoryMenu.setCarried(new ItemStack(Items.DIAMOND, 2));
+
+        var changed = HeldItemChanges.exchange(player, pokemon, new ItemStack(Items.DIAMOND), null, PixelmonHeldItemGameTest::setWithoutEvent);
+
+        helper.assertTrue(changed, "the held item did not change");
+        PixelmonHeldItemGameTest.expect(helper, pokemon.getHeldItem(), new ItemStack(Items.DIAMOND), "held item");
+        PixelmonHeldItemGameTest.expect(helper, player.inventoryMenu.getCarried(), new ItemStack(Items.DIAMOND), "cursor");
+        helper.assertValueEqual(PixelmonHeldItemGameTest.count(player, Items.EMERALD), 1, "old held items in the inventory");
+
+        changed = HeldItemChanges.exchange(player, pokemon, new ItemStack(Items.GOLD_INGOT), null, PixelmonHeldItemGameTest::setWithoutEvent);
+
+        helper.assertFalse(changed, "the Pokémon got an item that the player does not have");
+        PixelmonHeldItemGameTest.expect(helper, pokemon.getHeldItem(), new ItemStack(Items.DIAMOND), "held item after the refusal");
+        PixelmonHeldItemGameTest.expect(helper, player.inventoryMenu.getCarried(), new ItemStack(Items.DIAMOND), "cursor after the refusal");
+        helper.assertValueEqual(PixelmonHeldItemGameTest.count(player, Items.EMERALD), 1, "emeralds after the refusal");
+        helper.succeed();
+    }
+
+    /**
+     * Checks that the Atlantis event after a change fires if a listener of another mod throws after the change, and that a
+     * swap whose first change throws changes nothing.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void aListenerThatThrowsLosesNoEventAndNoItem(GameTestHelper helper) {
+        var player = PixelmonFixture.player(helper);
+        var first = PixelmonFixture.give(player, "pikachu");
+        var second = PixelmonFixture.give(player, "eevee");
+        first.setHeldItem(new ItemStack(Items.EMERALD));
+        second.setHeldItem(new ItemStack(Items.DIAMOND));
+        var changes = new AtomicInteger();
+        var fails = new AtomicBoolean(true);
+        PixelmonFixture.listen(UEvent.POKEMON_HELD_ITEM_POST, payload -> payload.pokemon().uuid().equals(first.getUUID()), payload -> changes.incrementAndGet());
+        Pixelmon.EVENT_BUS.addListener(EventPriority.LOWEST, HeldItemChangedEvent.Post.class, event -> {
+            if (event.getPokemon() == first && fails.getAndSet(false)) {
+                throw new IllegalStateException("The GameTest throws after the change");
+            }
+        });
+
+        PixelmonHeldItemGameTest.assertThrows(helper, () -> HeldItemChanges.swap(player, first, second, Pokemon::setHeldItem));
+        PixelmonHeldItemGameTest.expect(helper, first.getHeldItem(), new ItemStack(Items.EMERALD), "first held item");
+        PixelmonHeldItemGameTest.expect(helper, second.getHeldItem(), new ItemStack(Items.DIAMOND), "second held item");
+        helper.assertValueEqual(changes.get(), 0, "events of the swap");
+
+        fails.set(true);
+        player.inventoryMenu.setCarried(new ItemStack(Items.GOLD_INGOT));
+        PixelmonHeldItemGameTest.assertThrows(helper, () -> HeldItemChanges.exchange(player, first, new ItemStack(Items.GOLD_INGOT), null, Pokemon::setHeldItem));
+        PixelmonHeldItemGameTest.expect(helper, first.getHeldItem(), new ItemStack(Items.GOLD_INGOT), "held item after the exchange");
+        PixelmonHeldItemGameTest.expect(helper, player.inventoryMenu.getCarried(), new ItemStack(Items.EMERALD), "cursor after the exchange");
+        helper.assertValueEqual(changes.get(), 1, "events of the exchange");
+        helper.succeed();
+    }
+
+    /**
+     * Checks that an action throws the error of the test.
+     *
+     * @param helper the helper of the running test
+     * @param action the action
+     */
+    private static void assertThrows(GameTestHelper helper, Runnable action) {
+        try {
+            action.run();
+        } catch (IllegalStateException expected) {
+            return;
+        }
+
+        helper.fail("the error of the listener is lost");
+    }
+
+    /**
+     * Sets the held item as Pixelmon does on a thread on which it posts no event.
+     *
+     * @param pokemon the Pokémon
+     * @param item the new held item
+     * @return {@code true}
+     */
+    private static boolean setWithoutEvent(Pokemon pokemon, ItemStack item) {
+        try {
+            var field = Pokemon.class.getDeclaredField("heldItem");
+            field.setAccessible(true);
+            field.set(pokemon, item);
+            return true;
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
     }
 
     /**

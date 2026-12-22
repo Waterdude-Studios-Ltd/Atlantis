@@ -636,8 +636,8 @@ class DatabaseIntegrationTest {
     }
 
     /**
-     * Checks that a name column with a type that cannot have an index is skipped with one line that says so, and that an
-     * index that another server added in the meantime is not a failure.
+     * Checks that a name column with a type that cannot have an index is skipped without a line above the debug level,
+     * because many tables can have it, and that an index that another server added in the meantime is not a failure.
      *
      * @throws Exception if a storage operation fails
      */
@@ -650,7 +650,7 @@ class DatabaseIntegrationTest {
 
             assertThat(config.storage()).isInstanceOf(Database.class);
             assertThat(log.events(Level.WARN)).filteredOn(event -> event.getMessage().getFormattedMessage().contains("index")).isEmpty();
-            assertThat(log.events(Level.INFO)).extracting(event -> event.getMessage().getFormattedMessage()).filteredOn(message -> message.contains("cannot have an index")).hasSize(1);
+            assertThat(log.events(Level.INFO)).filteredOn(event -> event.getMessage().getFormattedMessage().contains("index")).isEmpty();
         }
 
         var raced = "raced_" + TABLES.incrementAndGet();

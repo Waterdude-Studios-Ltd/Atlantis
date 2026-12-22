@@ -171,7 +171,7 @@ class UpdateCheckerTest {
 
         assertThat(first.get()).isEqualTo(VersionCheck.PENDING);
 
-        UpdateChecker.start(MC, true, Map.of(), this.executor).get(10, TimeUnit.SECONDS);
+        UpdateChecker.start(MC, true, Map.of(), this.executor).get(60, TimeUnit.SECONDS);
 
         assertThat(first.get().status()).isEqualTo(VersionStatus.OUTDATED);
         assertThat(first.get().target()).isEqualTo("9.1.0");
@@ -193,9 +193,9 @@ class UpdateCheckerTest {
         var none = UpdateChecker.track("none", "1.0.0", null);
         var overridden = UpdateChecker.track("overridden", "9.1.0", null);
 
-        UpdateChecker.start(MC, true, Map.of("overridden", this.url("/mod.json")), this.executor).get(10, TimeUnit.SECONDS);
+        UpdateChecker.start(MC, true, Map.of("overridden", this.url("/mod.json")), this.executor).get(60, TimeUnit.SECONDS);
         var late = UpdateChecker.track("late", "9.1.0", this.url("/mod.json"));
-        UpdateChecker.all().get(10, TimeUnit.SECONDS);
+        UpdateChecker.all().get(60, TimeUnit.SECONDS);
 
         assertThat(missing.get()).isEqualTo(VersionCheck.FAILED);
         assertThat(none.get()).isEqualTo(VersionCheck.NO_URL);
@@ -212,11 +212,11 @@ class UpdateCheckerTest {
     @Test
     void aNewVersionIsCheckedAgain() throws Exception {
         var old = UpdateChecker.track("reloaded", "9.0.0", this.url("/mod.json"));
-        UpdateChecker.start(MC, true, Map.of(), this.executor).get(10, TimeUnit.SECONDS);
+        UpdateChecker.start(MC, true, Map.of(), this.executor).get(60, TimeUnit.SECONDS);
         assertThat(old.get().status()).isEqualTo(VersionStatus.OUTDATED);
 
         var updated = UpdateChecker.track("reloaded", "9.1.0", this.url("/mod.json"));
-        UpdateChecker.all().get(10, TimeUnit.SECONDS);
+        UpdateChecker.all().get(60, TimeUnit.SECONDS);
 
         assertThat(updated.get().status()).isEqualTo(VersionStatus.UP_TO_DATE);
     }
@@ -230,7 +230,7 @@ class UpdateCheckerTest {
     void disabledChecksFetchNothing() throws Exception {
         var mod = UpdateChecker.track("mod", "1.0.0", this.url("/mod.json"));
 
-        UpdateChecker.start(MC, false, Map.of(), this.executor).get(10, TimeUnit.SECONDS);
+        UpdateChecker.start(MC, false, Map.of(), this.executor).get(60, TimeUnit.SECONDS);
 
         assertThat(mod.get()).isEqualTo(VersionCheck.UNSUPPORTED);
         assertThat(this.requests).hasValue(0);

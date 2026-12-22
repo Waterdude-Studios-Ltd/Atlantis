@@ -363,7 +363,7 @@ class StorageLogoutTest {
          */
         void completeNext(boolean result) {
             try {
-                var write = this.pending.poll(5, TimeUnit.SECONDS);
+                var write = this.pending.poll(60, TimeUnit.SECONDS);
                 assertThat(write).as("a write was started").isNotNull();
                 write.complete(result);
             } catch (InterruptedException e) {

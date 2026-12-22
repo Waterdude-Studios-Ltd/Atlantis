@@ -79,7 +79,9 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 /**
@@ -107,6 +109,7 @@ public final class RuntimeLevels {
 
     private static volatile @Nullable RuntimeLevelStore store;
     private static volatile boolean stopping;
+    private static final AtomicInteger STOPS = new AtomicInteger();
     private static volatile boolean insideTick;
     private static final Queue<Runnable> DEFERRED = new ConcurrentLinkedQueue<>();
     private static final Set<CompletableFuture<?>> OPERATIONS = ConcurrentHashMap.newKeySet();
@@ -543,19 +546,19 @@ public final class RuntimeLevels {
      * @param generator the chunk generator
      * @param ownedFolder {@code true} if the store has a definition for the level, so its folder belongs to it
      * @param live the saved state of a loaded level to copy, or {@code null} if the source is not a loaded level
-     * @param liveRuntime the runtime level of a loaded source, or {@code null} if the source is not a runtime level
+     * @param stillLoaded tells if the source is still the loaded level
      */
-    private record Prepared(Holder<DimensionType> dimensionType, ChunkGenerator generator, boolean ownedFolder, LiveLevelCopy.@Nullable Source live, @Nullable RuntimeLevel liveRuntime) {
+    private record Prepared(Holder<DimensionType> dimensionType, ChunkGenerator generator, boolean ownedFolder, LiveLevelCopy.@Nullable Source live, BooleanSupplier stillLoaded) {
 
         /**
          * Copies these values with the saved state of a loaded level to copy.
          *
          * @param live the saved state of the loaded level
-         * @param liveRuntime the runtime level of the source, or {@code null} if the source is not a runtime level
+         * @param stillLoaded tells if the source is still the loaded level
          * @return the new values
          */
-        Prepared withLive(LiveLevelCopy.Source live, @Nullable RuntimeLevel liveRuntime) {
-            return new Prepared(this.dimensionType, this.generator, this.ownedFolder, live, liveRuntime);
+        Prepared withLive(LiveLevelCopy.Source live, BooleanSupplier stillLoaded) {
+            return new Prepared(this.dimensionType, this.generator, this.ownedFolder, live, stillLoaded);
         }
     }
 
@@ -583,10 +586,24 @@ public final class RuntimeLevels {
         var sourceRuntime = LEVELS.get(copy.source());
         var folder = sourceRuntime != null && sourceRuntime.directory() != null ? sourceRuntime.directory() : server.storageSource.getDimensionPath(copy.source());
         try {
-            return prepared.withLive(LiveLevelCopy.snapshot(level, folder, copy.options().includeData()), sourceRuntime);
+            return prepared.withLive(LiveLevelCopy.snapshot(level, folder, copy.options().includeData()), RuntimeLevels.whileLoaded(level, sourceRuntime));
         } catch (IOException e) {
             throw new RuntimeLevelException(RuntimeLevelException.Reason.IO_FAILED, "Cannot read the saved data of the level " + copy.source().location() + ": " + e.getMessage(), e);
         }
+    }
+
+    /**
+     * Creates a check for the copy of a loaded level, which reads the level on the file thread. Call it on the server
+     * thread before the copy is queued. A level of a server that stopped stays closed, also after the next start in the same
+     * process, and each read of a closed level waits until its time is over.
+     *
+     * @param level the level to copy
+     * @param runtime the runtime level of the source, or {@code null} if the source is not a runtime level
+     * @return a check that is {@code true} until the server stops or the runtime level is removed
+     */
+    static BooleanSupplier whileLoaded(ServerLevel level, @Nullable RuntimeLevel runtime) {
+        var running = RuntimeLevels.untilTheStop();
+        return () -> running.getAsBoolean() && (runtime == null || runtime.level() == level);
     }
 
     /**
@@ -671,7 +688,7 @@ public final class RuntimeLevels {
         var dimensionType = server.registryAccess().registryOrThrow(Registries.DIMENSION_TYPE).getHolder(spec.dimensionType())
                 .orElseThrow(() -> new RuntimeLevelException(RuntimeLevelException.Reason.UNKNOWN_DIMENSION_TYPE, "The dimension type " + spec.dimensionType().location() + " is not registered. Declare it at startup with AtlantisLevelRegistry.declareDimensionType or in dimension_types.json."));
         var ownedFolder = RuntimeLevels.checkStoredDefinition(spec);
-        return new Prepared(dimensionType, RuntimeLevels.makeGenerator(server, spec), ownedFolder, null, null);
+        return new Prepared(dimensionType, RuntimeLevels.makeGenerator(server, spec), ownedFolder, null, () -> false);
     }
 
     /**
@@ -1050,8 +1067,7 @@ public final class RuntimeLevels {
                 var live = prepared.live();
                 description = "The loaded level " + copy.source().location();
                 allowHeightMismatch = copy.options().allowHeightMismatch();
-                var liveRuntime = prepared.liveRuntime();
-                LiveLevelCopy.copy(live, staging, () -> !stopping && (liveRuntime == null || liveRuntime.level() == live.level()));
+                LiveLevelCopy.copy(live, staging, prepared.stillLoaded());
             } else if (runtime.spec().source() instanceof LevelSource.CopyLevel copy) {
                 var from = server.storageSource.getDimensionPath(copy.source());
                 var sourceRuntime = LEVELS.get(copy.source());
@@ -1830,6 +1846,7 @@ public final class RuntimeLevels {
      */
     public static void onServerStopping(MinecraftServer server) {
         stopping = true;
+        STOPS.incrementAndGet();
 
         for (var runtime : List.copyOf(LEVELS.values())) {
             try {
@@ -1899,7 +1916,29 @@ public final class RuntimeLevels {
         }
 
         var root = RuntimeLevels.trashRoot(server);
-        return CompletableFuture.supplyAsync(() -> LevelFiles.purge(root, () -> !stopping), IO);
+        var goOn = RuntimeLevels.untilTheStop();
+        return CompletableFuture.supplyAsync(() -> LevelFiles.purge(root, goOn), IO);
+    }
+
+    /**
+     * Creates a check for file work that must end when the server stops. It also ends the work after the next start in
+     * the same process, so that work of the last world does not hold up the next one in single player. Call it when the work
+     * is requested, not on the file thread, because work that waits there can start after the next start.
+     *
+     * @return a check that is {@code true} until the server stops
+     */
+    static BooleanSupplier untilTheStop() {
+        var stops = STOPS.get();
+        return () -> !stopping && stops == STOPS.get();
+    }
+
+    /**
+     * Checks if the server stops.
+     *
+     * @return {@code true} from the stop of the server until the next start
+     */
+    static boolean isStopping() {
+        return stopping;
     }
 
     /**

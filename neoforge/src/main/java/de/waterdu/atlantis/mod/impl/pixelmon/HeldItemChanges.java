@@ -58,7 +58,7 @@ public final class HeldItemChanges {
                 event.setCanceled(false);
                 event.setHeldItem(restored);
             } else if (!event.isCanceled()) {
-                current.committed = current.commit.getAsBoolean();
+                current.committed = current.pokemon.getHeldItem() == current.held && current.commit.getAsBoolean();
                 event.setCanceled(!current.committed);
             }
         });
@@ -105,7 +105,7 @@ public final class HeldItemChanges {
         var creative = player.isCreative();
         var held = pokemon.getHeldItem();
         var offered = item.copy();
-        var change = new Change(pokemon, () -> pokemon.getHeldItem() == held && (creative || HeldItemChanges.takeFromCursor(player, offered)));
+        var change = new Change(pokemon, held, () -> creative || HeldItemChanges.takeFromCursor(player, offered));
         var changed = change.run(item, setter, () -> {
             if (!creative) {
                 HeldItemChanges.give(player, change.changed ? held : change.committed ? offered.copy() : ItemStack.EMPTY, true);
@@ -129,7 +129,7 @@ public final class HeldItemChanges {
      */
     public static boolean withdraw(ServerPlayer player, Pokemon pokemon, BiPredicate<Pokemon, ItemStack> setter) {
         var held = pokemon.getHeldItem();
-        var change = new Change(pokemon, () -> pokemon.getHeldItem() == held && HeldItemChanges.isPresent(player));
+        var change = new Change(pokemon, held, () -> HeldItemChanges.isPresent(player));
         var changed = change.run(ItemStack.EMPTY, setter, () -> HeldItemChanges.give(player, change.changed ? held : ItemStack.EMPTY, false));
         if (!changed) {
             HeldItemChanges.refresh(player, pokemon, true);
@@ -151,34 +151,43 @@ public final class HeldItemChanges {
     public static boolean swap(ServerPlayer player, Pokemon first, Pokemon second, BiPredicate<Pokemon, ItemStack> setter) {
         var firstHeld = first.getHeldItem();
         var secondHeld = second.getHeldItem();
-        var firstChange = new Change(first, () -> first.getHeldItem() == firstHeld && second.getHeldItem() == secondHeld);
-        var secondChange = new Change(second, () -> second.getHeldItem() == secondHeld);
-        var changed = false;
+        var firstChange = new Change(first, firstHeld, () -> second.getHeldItem() == secondHeld);
+        var secondChange = new Change(second, secondHeld, () -> true);
         try {
             if (firstChange.set(secondHeld, setter)) {
-                var placed = first.getHeldItem();
-                try {
-                    changed = secondChange.set(firstHeld, setter);
-                } finally {
-                    changed = secondChange.changed;
-                    if (!changed && first.getHeldItem() == placed) {
-                        HeldItemChanges.restore(first, firstHeld, setter);
-                    } else if (!changed) {
-                        HeldItemChanges.give(player, firstHeld, false);
-                    }
-                }
+                secondChange.set(firstHeld, setter);
             }
         } finally {
-            if (changed) {
+            if (secondChange.changed) {
                 firstChange.firePost();
                 secondChange.firePost();
             } else {
+                if (firstChange.changed) {
+                    HeldItemChanges.takeBack(player, firstChange, setter);
+                }
+
                 HeldItemChanges.refresh(player, first, false);
                 HeldItemChanges.refresh(player, second, false);
             }
         }
 
-        return changed;
+        return secondChange.changed;
+    }
+
+    /**
+     * Undoes the first change of an exchange whose second change did not take place, because a listener canceled it or a
+     * listener of another mod threw an error.
+     *
+     * @param player the player
+     * @param change the first change
+     * @param setter changes the held item
+     */
+    private static void takeBack(ServerPlayer player, Change change, BiPredicate<Pokemon, ItemStack> setter) {
+        if (change.pokemon.getHeldItem() == change.placed) {
+            HeldItemChanges.restore(change.pokemon, change.held, setter);
+        } else {
+            HeldItemChanges.give(player, change.held, false);
+        }
     }
 
     /**
@@ -191,7 +200,7 @@ public final class HeldItemChanges {
     private static void restore(Pokemon pokemon, ItemStack item, BiPredicate<Pokemon, ItemStack> setter) {
         restored = item;
         try {
-            new Change(pokemon, () -> true).set(item, setter);
+            new Change(pokemon, pokemon.getHeldItem(), () -> true).set(item, setter);
         } finally {
             restored = null;
         }
@@ -300,26 +309,31 @@ public final class HeldItemChanges {
     private static final class Change {
 
         private final Pokemon pokemon;
+        private final ItemStack held;
         private final BooleanSupplier commit;
         private HeldItemChangedEvent.@Nullable Pre event;
         private boolean committed;
         private boolean changed;
+        private ItemStack placed = ItemStack.EMPTY;
         private @Nullable Runnable post;
 
         /**
          * Creates a change that did not start.
          *
          * @param pokemon the Pokémon
+         * @param held the item that the Pokémon holds before the change. The change is canceled if a listener replaced it.
          * @param commit runs after the last listener; it takes the offered item, or gives {@code false} to cancel the change
          */
-        private Change(Pokemon pokemon, BooleanSupplier commit) {
+        private Change(Pokemon pokemon, ItemStack held, BooleanSupplier commit) {
             this.pokemon = pokemon;
+            this.held = held;
             this.commit = commit;
         }
 
         /**
          * Changes the held item, moves the other items, and then fires the Atlantis event. The items move also if a listener
-         * of another mod throws.
+         * of another mod throws after the change. The event fires then only if the listener of Atlantis ran before that
+         * one: Pixelmon's bus calls no more listeners after an error, so {@link #holdPost} got no event.
          *
          * @param item the new held item
          * @param setter changes the held item
@@ -331,30 +345,40 @@ public final class HeldItemChanges {
                 this.set(item, setter);
             } finally {
                 settle.run();
+                this.firePost();
             }
 
-            this.firePost();
             return this.changed;
         }
 
         /**
-         * Changes the held item. If a listener of another mod throws after the change, it still counts.
+         * Changes the held item. If a listener of another mod throws after the change, it still counts. If Pixelmon posted no
+         * event, for example because it was called on another thread, the offered item is taken after the change. If it is
+         * not there, the Pokémon gets its old item back.
          *
          * @param item the new held item
          * @param setter changes the held item
          * @return {@code true} if the held item changed
          */
         private boolean set(ItemStack item, BiPredicate<Pokemon, ItemStack> setter) {
-            var before = this.pokemon.getHeldItem();
             var outer = current;
             current = this;
             try {
                 this.changed = setter.test(this.pokemon, item);
             } catch (RuntimeException e) {
-                this.changed = this.committed && this.pokemon.getHeldItem() != before;
+                this.changed = this.committed && this.pokemon.getHeldItem() != this.held;
                 throw e;
             } finally {
                 current = outer;
+                this.placed = this.pokemon.getHeldItem();
+            }
+
+            if (this.changed && !this.committed && restored == null) {
+                this.committed = this.commit.getAsBoolean();
+                if (!this.committed) {
+                    HeldItemChanges.restore(this.pokemon, this.held, setter);
+                    this.changed = false;
+                }
             }
 
             return this.changed;

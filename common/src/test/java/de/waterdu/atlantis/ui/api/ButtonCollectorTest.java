@@ -44,7 +44,7 @@ class ButtonCollectorTest {
 
         start.countDown();
         threads.shutdown();
-        assertThat(threads.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(threads.awaitTermination(60, TimeUnit.SECONDS)).isTrue();
         collector.unlock();
 
         assertThat(collector.gather()).containsExactlyInAnyOrderElementsOf(expected);

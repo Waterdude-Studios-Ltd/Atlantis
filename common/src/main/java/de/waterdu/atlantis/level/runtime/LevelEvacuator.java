@@ -134,7 +134,7 @@ final class LevelEvacuator {
         var online = player.server.getPlayerList().getPlayer(player.getUUID()) == player;
         var current = player;
         if (online && (player.isRemoved() || player.isDeadOrDying())) {
-            if (runtime.removeReason() == RemoveReason.SHUTDOWN) {
+            if (runtime.removeReason() == RemoveReason.SHUTDOWN || RuntimeLevels.isStopping()) {
                 LevelEvacuator.placeAtSpawn(player);
                 return true;
             }
@@ -156,7 +156,8 @@ final class LevelEvacuator {
 
     /**
      * Disconnects a player whose respawn threw an error. If the respawn already put the new player entity into the
-     * player list, the connection gets it first, so that the logout removes that entity.
+     * player list, the connection gets it first, so that the logout removes that entity. A player who died in a hardcore
+     * world is a spectator then, as after a respawn without an error.
      *
      * @param player the player entity from before the respawn
      */
@@ -168,7 +169,29 @@ final class LevelEvacuator {
         }
 
         AtlantisLogger.warn("{} is disconnected, because its respawn outside a runtime level failed", player.getScoreboardName());
-        LevelEvacuator.disconnect(connection.player, TextUtils.asComponent(Strings.Level.Removed.format()));
+
+        try {
+            if (connection.player != player && player.isDeadOrDying()) {
+                LevelEvacuator.endHardcoreLife(connection.player);
+            }
+        } finally {
+            LevelEvacuator.disconnect(connection.player, TextUtils.asComponent(Strings.Level.Removed.format()));
+        }
+    }
+
+    /**
+     * Makes a player who respawned after a death a spectator if the world is hardcore, as the game does.
+     *
+     * @param respawned the new player entity
+     */
+    private static void endHardcoreLife(ServerPlayer respawned) {
+        var server = respawned.server;
+        if (!server.isHardcore()) {
+            return;
+        }
+
+        respawned.setGameMode(GameType.SPECTATOR);
+        respawned.level().getGameRules().getRule(GameRules.RULE_SPECTATORSGENERATECHUNKS).set(false, server);
     }
 
     /**
@@ -185,9 +208,8 @@ final class LevelEvacuator {
         var respawned = server.getPlayerList().respawn(player, !dead, dead ? Entity.RemovalReason.KILLED : Entity.RemovalReason.CHANGED_DIMENSION);
         connection.player = respawned;
 
-        if (dead && server.isHardcore()) {
-            respawned.setGameMode(GameType.SPECTATOR);
-            respawned.level().getGameRules().getRule(GameRules.RULE_SPECTATORSGENERATECHUNKS).set(false, server);
+        if (dead) {
+            LevelEvacuator.endHardcoreLife(respawned);
         }
 
         return respawned;

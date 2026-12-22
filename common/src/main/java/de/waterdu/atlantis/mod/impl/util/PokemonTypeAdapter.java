@@ -17,10 +17,11 @@ import java.lang.reflect.Type;
 public class PokemonTypeAdapter implements JsonDeserializer<UPokemon<?>>, JsonSerializer<UPokemon<?>> {
 
     /**
-     * What an admin must do about a Pokémon that cannot be read. It is part of the error in the log.
+     * What an admin must do about a Pokémon that cannot be read. It is part of the error in the log. The read of a file ends
+     * at the first such Pokémon.
      */
     public static final String REPAIR = "Bring back what is missing, such as the data pack of its species or the old limits in the config of the Pokémon mod, "
-            + "or remove the Pokémon from the data, then reload or restart";
+            + "or remove the Pokémon from the data, then reload or restart. The error names only the first such Pokémon of the data";
 
     /**
      * Reads a Pokémon from JSON with the Pokémon delegate. Data that the mod cannot read makes the read of the whole file

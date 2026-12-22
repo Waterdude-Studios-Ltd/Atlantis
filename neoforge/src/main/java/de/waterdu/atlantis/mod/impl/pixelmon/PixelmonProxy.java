@@ -432,7 +432,8 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
     }
 
     /**
-     * Loads a Pokémon from NBT. Pixelmon removes some old keys from the tag that it reads, so it gets a copy.
+     * Loads a Pokémon from NBT. Pixelmon removes some old keys from the tag that it reads, so it gets a copy. The error
+     * names the UUID, because the tag has it only as four numbers.
      *
      * @param tag the NBT of the Pokémon
      * @return the loaded Pokémon
@@ -443,7 +444,8 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
         try {
             return new PixelmonPokemon(PokemonFactory.create(tag.copy(), ServerUtils.registryAccess()));
         } catch (RuntimeException e) {
-            throw new IllegalArgumentException("Pixelmon cannot read the Pokémon: " + e, e);
+            var uuid = tag.hasUUID("UUID") ? " " + tag.getUUID("UUID") : "";
+            throw new IllegalArgumentException("Pixelmon cannot read the Pokémon" + uuid + ": " + e, e);
         }
     }
 
@@ -1152,16 +1154,21 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
 
     /**
      * Does what Pixelmon's own full heal does besides the heal: the held items come back after the battle, also if the
-     * config of Pixelmon does not return them, and the players have their Terastal energy again.
+     * config of Pixelmon does not return them, and the players have their Terastal energy again. A failure is logged, because
+     * the battle runs already.
      *
      * @param battle the battle, before its first tick
      */
     private static void restorePlayers(BattleController battle) {
-        for (var participant : battle.getPlayers()) {
-            participant.getStorage().restoreTerastalEnergy();
-            for (var fighter : participant.allPokemon) {
-                fighter.enableReturnHeldItem();
+        try {
+            for (var participant : battle.getPlayers()) {
+                participant.getStorage().restoreTerastalEnergy();
+                for (var fighter : participant.allPokemon) {
+                    fighter.enableReturnHeldItem();
+                }
             }
+        } catch (RuntimeException | LinkageError e) {
+            AtlantisLogger.error("Failed to restore the Terastal energy or the held items after the full heal of a Pixelmon battle", e);
         }
     }
 
@@ -1202,7 +1209,8 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
 
     /**
      * Takes the amount from the Pixelmon bank account of the player, on the server thread. Fails for a negative
-     * amount and when the balance is lower than the amount, because Pixelmon's own {@code take} checks neither.
+     * amount and when the balance is lower than the amount, because Pixelmon's own {@code take} does not check the balance,
+     * and takes a negative amount such as {@code -0.5}, whose {@code intValue} is not negative.
      *
      * @param player the player to withdraw from
      * @param amount the amount to withdraw

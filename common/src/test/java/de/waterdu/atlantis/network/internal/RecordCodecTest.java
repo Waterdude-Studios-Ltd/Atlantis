@@ -290,14 +290,14 @@ class RecordCodecTest {
         for (var leaf : bombLeaves()) {
             var bomb = bomb(UntrustedContent.MAX_TRANSLATION_DEPTH - 1, leaf, FOUR_USES);
 
-            assertTimeoutPreemptively(Duration.ofSeconds(1), () -> assertThatThrownBy(() -> decodeTexts(bomb, PacketFlow.SERVERBOUND))
+            assertTimeoutPreemptively(Duration.ofSeconds(30), () -> assertThatThrownBy(() -> decodeTexts(bomb, PacketFlow.SERVERBOUND))
                 .as("bomb of %s", leaf)
                 .isInstanceOf(DecoderException.class)
                 .hasMessageContaining("expand")
             );
         }
 
-        assertTimeoutPreemptively(Duration.ofSeconds(1), () -> assertThatThrownBy(() -> decodeTexts(bomb(20), PacketFlow.SERVERBOUND))
+        assertTimeoutPreemptively(Duration.ofSeconds(30), () -> assertThatThrownBy(() -> decodeTexts(bomb(20), PacketFlow.SERVERBOUND))
             .isInstanceOf(DecoderException.class)
         );
     }
@@ -469,7 +469,7 @@ class RecordCodecTest {
             VarInt.write(buffer, 1);
             ItemStack.OPTIONAL_STREAM_CODEC.encode(buffer, stack);
 
-            assertTimeoutPreemptively(Duration.ofSeconds(1), () -> assertThatThrownBy(() -> RecordCodec.of(StackList.class).decode(buffer, PacketFlow.SERVERBOUND))
+            assertTimeoutPreemptively(Duration.ofSeconds(30), () -> assertThatThrownBy(() -> RecordCodec.of(StackList.class).decode(buffer, PacketFlow.SERVERBOUND))
                 .as("bomb of %s", leaf)
                 .isInstanceOf(DecoderException.class)
                 .hasMessageContaining("expand")

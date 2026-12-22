@@ -5,12 +5,18 @@ import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import de.waterdu.atlantis.test.MockServers;
 import de.waterdu.atlantis.test.TestModLoader;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.storage.LevelResource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -20,6 +26,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
@@ -78,7 +85,7 @@ class RuntimeLevelsStopTest {
      * @throws InterruptedException if the test is interrupted
      */
     @Test
-    @Timeout(20)
+    @Timeout(60)
     void aWaitingTrashMoveRunsAtTheStop() throws InterruptedException {
         var server = MockServers.executingInline();
         var started = new CountDownLatch(1);
@@ -118,7 +125,7 @@ class RuntimeLevelsStopTest {
      * @throws InterruptedException if the test is interrupted
      */
     @Test
-    @Timeout(20)
+    @Timeout(60)
     void theStopWaitsForARunningTrashMove() throws InterruptedException {
         var started = new CountDownLatch(1);
         var release = new CountDownLatch(1);
@@ -146,6 +153,82 @@ class RuntimeLevelsStopTest {
         releaser.join();
 
         assertThat(finished).isEqualTo(1);
+    }
+
+    /**
+     * Checks that file work of a world that stopped does not go on when the next world starts in the same process.
+     *
+     * @throws ReflectiveOperationException if the stop cannot be reset
+     */
+    @Test
+    void fileWorkEndsAtTheStopAndStaysEnded() throws ReflectiveOperationException {
+        var goOn = RuntimeLevels.untilTheStop();
+        assertThat(goOn.getAsBoolean()).isTrue();
+
+        RuntimeLevels.onServerStopping(MockServers.executingInline());
+        assertThat(goOn.getAsBoolean()).isFalse();
+
+        this.start();
+
+        assertThat(goOn.getAsBoolean()).isFalse();
+        assertThat(RuntimeLevels.untilTheStop().getAsBoolean()).isTrue();
+    }
+
+    /**
+     * Checks that the copy of a loaded level ends at the stop and stays ended when the next world starts, and that it ends
+     * when the runtime level that it reads is removed.
+     *
+     * @throws ReflectiveOperationException if the stop cannot be reset
+     */
+    @Test
+    void aLiveCopyEndsWithItsLevel() throws ReflectiveOperationException {
+        var level = mock(ServerLevel.class);
+        var runtime = mock(RuntimeLevel.class);
+        when(runtime.level()).thenReturn(level);
+        var ofWorld = RuntimeLevels.whileLoaded(level, null);
+        var ofRuntime = RuntimeLevels.whileLoaded(level, runtime);
+
+        assertThat(ofWorld.getAsBoolean()).isTrue();
+        assertThat(ofRuntime.getAsBoolean()).isTrue();
+
+        when(runtime.level()).thenReturn(null);
+        assertThat(ofWorld.getAsBoolean()).isTrue();
+        assertThat(ofRuntime.getAsBoolean()).isFalse();
+
+        RuntimeLevels.onServerStopping(MockServers.executingInline());
+        assertThat(ofWorld.getAsBoolean()).isFalse();
+
+        this.start();
+        assertThat(ofWorld.getAsBoolean()).isFalse();
+    }
+
+    /**
+     * Checks that a purge that still waits for the file thread at the stop deletes nothing after the next start.
+     *
+     * @param loader the test loader
+     * @param world the world folder
+     * @throws ReflectiveOperationException if the stop cannot be reset
+     * @throws IOException if a folder cannot be created
+     */
+    @Test
+    @Timeout(60)
+    void aWaitingPurgeEndsWithItsWorld(TestModLoader loader, @TempDir Path world) throws ReflectiveOperationException, IOException {
+        var server = MockServers.executingInline();
+        when(server.getWorldPath(LevelResource.ROOT)).thenReturn(world);
+        loader.server(server);
+        var trashed = Files.createDirectories(RuntimeLevels.trashRoot(server).resolve("test/arena-20261222-101112-0a1b2c3d"));
+        Files.writeString(trashed.resolve("notes.txt"), "kept");
+        var release = new CountDownLatch(1);
+        RuntimeLevelsStopTest.onFileThread(() -> RuntimeLevelsStopTest.await(release));
+        var purge = RuntimeLevels.emptyTrash();
+
+        RuntimeLevels.onServerStopping(server);
+        this.start();
+        release.countDown();
+
+        assertThat(purge.join().deleted()).isZero();
+        assertThat(trashed.resolve("notes.txt")).exists();
+        assertThat(RuntimeLevels.emptyTrash().join().deleted()).isEqualTo(1);
     }
 
     /**

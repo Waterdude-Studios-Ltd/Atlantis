@@ -51,6 +51,7 @@ import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.levelgen.flat.FlatLevelGeneratorSettings;
 import net.minecraft.world.level.portal.DimensionTransition;
 import net.minecraft.world.level.storage.LevelResource;
+import net.minecraft.world.phys.Vec3;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -76,7 +77,11 @@ import java.util.zip.ZipOutputStream;
 public final class RuntimeLevelGameTest {
 
     private static final String BATCH = "atlantis_runtime_levels";
-    private static final int TIMEOUT = 400;
+    /**
+     * The files are made on another thread, and a GameTest server ticks as fast as it can, so a few hundred ticks can be
+     * over before a slow disk answers.
+     */
+    private static final int TIMEOUT = 100000;
 
     /**
      * Prevents instantiation.
@@ -420,8 +425,9 @@ public final class RuntimeLevelGameTest {
     }
 
     /**
-     * Checks that a player who tries to enter a level that is being removed is sent to the world spawn. The drain
-     * can be over before the test sees it, so the check runs only while the level drains.
+     * Checks that a player who tries to enter a level that drains is sent to the world spawn, and that another entity
+     * stays where it is. The attempt runs right after the start of the removal, before the level can close, because the
+     * tasks between two ticks run in their order.
      *
      * @param helper the helper of the running test
      */
@@ -431,14 +437,15 @@ public final class RuntimeLevelGameTest {
         var spec = spec("guard").build();
         var created = RuntimeLevels.create(spec);
         var player = GameTestPlayers.mock(helper);
+        var pig = helper.spawn(EntityType.PIG, new BlockPos(1, 2, 1));
         var removed = new AtomicReference<CompletableFuture<Void>>();
-        var level = new AtomicReference<RuntimeLevel>();
+        var tried = new AtomicReference<RuntimeLevelState>();
 
         helper.startSequence()
                 .thenWaitUntil(() -> helper.assertTrue(created.isDone(), "not created"))
                 .thenExecute(() -> {
-                    level.set(result(helper, created));
-                    var serverLevel = level.get().level();
+                    var level = result(helper, created);
+                    var serverLevel = level.level();
                     for (int x = -3; x <= 3; x++) {
                         for (int z = -3; z <= 3; z++) {
                             serverLevel.getChunk(x, z);
@@ -446,16 +453,19 @@ public final class RuntimeLevelGameTest {
                     }
 
                     removed.set(RuntimeLevels.remove(spec.key()));
-                })
-                .thenWaitUntil(() -> helper.assertTrue(level.get().state() != RuntimeLevelState.LIVE, "removal did not start"))
-                .thenExecute(() -> {
-                    var serverLevel = level.get().level();
-                    if (serverLevel != null) {
+                    server.tell(new TickTask(server.getTickCount(), () -> {
                         player.teleportTo(serverLevel, 0.5, -59, 0.5, 0, 0);
-                        helper.assertTrue(player.level() == server.overworld(), "player entered a level that is being removed");
-                    }
+                        pig.changeDimension(new DimensionTransition(serverLevel, new Vec3(0.5, -59, 0.5), Vec3.ZERO, 0, 0, DimensionTransition.DO_NOTHING));
+                        tried.set(level.state());
+                    }));
                 })
-                .thenWaitUntil(() -> helper.assertTrue(removed.get() != null && removed.get().isDone(), "not removed"))
+                .thenWaitUntil(() -> helper.assertTrue(tried.get() != null, "no attempt to enter the level"))
+                .thenExecute(() -> {
+                    helper.assertTrue(tried.get() == RuntimeLevelState.DRAINING || tried.get() == RuntimeLevelState.REMOVING, "the level was " + tried.get() + " at the attempt");
+                    helper.assertTrue(player.level() == server.overworld(), "player entered a level that is being removed");
+                    helper.assertTrue(pig.isAlive() && !pig.isRemoved() && pig.level() == helper.getLevel(), "the entity did not stay in its level");
+                })
+                .thenWaitUntil(() -> helper.assertTrue(removed.get().isDone(), "not removed"))
                 .thenExecute(() -> {
                     result(helper, removed.get());
                     GameTestPlayers.logOut(player);

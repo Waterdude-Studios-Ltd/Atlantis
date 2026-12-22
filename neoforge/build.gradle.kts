@@ -181,6 +181,10 @@ val addonFailedFixture = configurations.named("addonFailedFixture")
  */
 val CLASS_LOAD_LOG = "class-load.log"
 
+tasks.withType<JavaExec>().matching { it.name == "runGameTestServer" || it.name == "runPixelmonGameTestServer" }.configureEach {
+    jvmArgs(offlineArguments)
+}
+
 tasks.withType<JavaExec>().matching { it.name == "runGameTestServer" }.configureEach {
     val runDir = layout.buildDirectory.dir("run/gameTest")
     val earlyFixture = addonEarlyFixture.get()

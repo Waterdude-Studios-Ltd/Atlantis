@@ -16,6 +16,7 @@ import com.pixelmonmod.pixelmon.entities.pixelmon.PixelmonEntity;
 import com.pixelmonmod.pixelmon.entities.pixelmon.helpers.EvolutionQueryList;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.mod.Mods;
+import de.waterdu.atlantis.mod.impl.pixelmon.PixelmonProxy;
 import de.waterdu.atlantis.mod.impl.util.StoredPokemon;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.BattleEndReason;
@@ -33,6 +34,7 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 /**
@@ -46,6 +48,35 @@ public final class PixelmonStorageGameTest {
      * Prevents instantiation.
      */
     private PixelmonStorageGameTest() {}
+
+    /**
+     * Checks that Pixelmon's economy refuses negative withdrawals and deposits, and that it books positive amounts. Pixelmon
+     * itself refuses only an amount whose {@link BigDecimal#intValue()} is negative, so it would book a part of a dollar and
+     * a very large amount the other way round.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest(timeoutTicks = 2000)
+    public static void aNegativeAmountMovesNoMoney(GameTestHelper helper) {
+        var player = PlayerReference.get(PixelmonFixture.player(helper));
+        var economy = new PixelmonProxy();
+        var amount = BigDecimal.valueOf(100);
+        var deposit = economy.deposit(player, amount);
+
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(deposit.isDone(), "the deposit did not end"))
+                .thenExecute(() -> {
+                    helper.assertTrue(deposit.join().successful(), "the deposit failed");
+                    var before = economy.balance(player).join();
+
+                    for (var negative : List.of("-100", "-0.5", "-3000000000")) {
+                        helper.assertFalse(economy.withdraw(player, new BigDecimal(negative)).join().successful(), "a withdrawal of " + negative + " worked");
+                        helper.assertFalse(economy.deposit(player, new BigDecimal(negative)).join().successful(), "a deposit of " + negative + " worked");
+                        helper.assertTrue(economy.balance(player).join().compareTo(before) == 0, "the balance changed with " + negative);
+                    }
+                })
+                .thenSucceed();
+    }
 
     /**
      * Checks that a removed Pokémon is recalled and has no owner at once.
@@ -388,7 +419,7 @@ public final class PixelmonStorageGameTest {
 
     /**
      * Checks that a readable Pokémon reads back the same, and that the type adapter fails for each kind of data that
-     * Pixelmon cannot read, so that the storage keeps the file.
+     * Pixelmon cannot read, so that the storage keeps the file. The error names the UUID of the Pokémon.
      *
      * @param helper the helper of the running test
      */
@@ -409,6 +440,13 @@ public final class PixelmonStorageGameTest {
                 continue;
             }
             helper.fail("The type adapter read " + json);
+        }
+
+        try {
+            Mods.pokemon().parsePokemon(unknown);
+            helper.fail("Pixelmon read an unknown species");
+        } catch (IllegalArgumentException e) {
+            helper.assertTrue(e.getMessage().contains(pokemon.uuid().toString()), "the error does not name the Pokémon: " + e.getMessage());
         }
 
         helper.assertValueEqual(Mods.pokemon().pokemonFromTag(unknown).species().name(), "MissingNo", "species of the placeholder");

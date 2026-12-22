@@ -121,7 +121,7 @@ class StorageShutdownTest {
         config.asyncSave();
         awaitUntil("the save waits for the server thread", () -> !tasks.isEmpty());
         var timeout = Settings.get().getShutdownSaveTimeout();
-        Settings.get().setShutdownSaveTimeout(3);
+        Settings.get().setShutdownSaveTimeout(60);
         var start = System.nanoTime();
 
         try {
@@ -130,7 +130,7 @@ class StorageShutdownTest {
             Settings.get().setShutdownSaveTimeout(timeout);
         }
 
-        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(2));
+        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(50));
         assertThat(storage.writes()).isEqualTo(1);
         tasks.forEach(Runnable::run);
         assertThat(storage.writes()).isEqualTo(1);

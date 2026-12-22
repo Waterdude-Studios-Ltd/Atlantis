@@ -3,6 +3,7 @@ package de.waterdu.atlantis.gametest.loader;
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.gametest.GameTestPlayers;
+import de.waterdu.atlantis.level.runtime.RuntimeLevels;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.wrapper.modloader.mod.VersionStatus;
 import de.waterdu.atlantis.permission.PermissionDefault;
@@ -52,6 +53,19 @@ public final class ModLoaderDelegateGameTest {
     public static void serverStartingHasTheServer(GameTestHelper helper) {
         helper.assertValueEqual(ServerStartingRecorder.starts(), 1, "SERVER_STARTING count");
         helper.assertTrue(ServerStartingRecorder.server() == helper.getLevel().getServer(), "SERVER_STARTING server");
+        helper.succeed();
+    }
+
+    /**
+     * Checks that a persistent runtime level that is stored exists again before the first tick, so that players who logged
+     * out in it find it.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void aStoredLevelExistsBeforeTheFirstTick(GameTestHelper helper) {
+        helper.assertTrue(ServerStartingRecorder.hadTheStoredLevel(), "the stored level did not exist before the first tick");
+        helper.assertTrue(RuntimeLevels.isRuntime(ServerStartingRecorder.STORED_LEVEL), "the stored level is no runtime level");
         helper.succeed();
     }
 

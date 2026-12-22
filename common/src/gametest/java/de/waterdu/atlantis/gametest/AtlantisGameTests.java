@@ -135,12 +135,14 @@ public final class AtlantisGameTests {
 
     /**
      * Creates a test function for each {@link AtlantisGameTest} method of the classes that runs on the running loader.
-     * The methods of each class are sorted by name.
+     * The methods of each class are sorted by name. Also installs the {@link OfflineLogFilter}, because each GameTest run
+     * collects its tests here.
      *
      * @param classes the test classes
      * @return the test functions
      */
     public static List<TestFunction> functions(List<Class<?>> classes) {
+        OfflineLogFilter.installOnce();
         var loader = AtlantisGameTest.Loader.running();
         var functions = new ArrayList<TestFunction>();
 

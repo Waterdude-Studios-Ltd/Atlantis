@@ -228,16 +228,17 @@ public final class FramesGameTest {
         var player = GameTestPlayers.mock(helper);
         var calls = new AtomicInteger();
         var previous = Frames.handleOnServer(FrameKind.SYNC, (listener, connection, frame) -> calls.incrementAndGet());
+        var start = System.nanoTime();
 
         try {
             for (var i = 0; i < FLOOD; i++) {
-                Frames.receiveOnServer(player.connection, new AtlantisFrame(new byte[] {(byte) FrameKind.SYNC.id()}));
+                Frames.receiveOnServer(player.connection, new AtlantisFrame(new byte[] {(byte) FrameKind.SYNC.id()}, start));
             }
         } finally {
             Frames.handleOnServer(FrameKind.SYNC, previous);
         }
 
-        helper.assertTrue(calls.get() >= FrameRate.RECEIVE_BURST && calls.get() < FLOOD, "frames within the rate: " + calls.get());
+        helper.assertValueEqual(calls.get(), FrameRate.RECEIVE_BURST, "frames within the rate");
         helper.assertTrue(FramesGameTest.frames(player).badFrames().count() <= 1, "bad frames: " + FramesGameTest.frames(player).badFrames().count());
         helper.assertTrue(FramesGameTest.connection(player).getDisconnectionDetails() == null, "the burst is to disconnect the player");
         helper.succeed();
@@ -252,18 +253,19 @@ public final class FramesGameTest {
      */
     @AtlantisGameTest
     public static void largeMessagesAboveTheByteRateAreDropped(GameTestHelper helper) {
+        var now = System.nanoTime();
         var player = GameTestPlayers.mock(helper);
         var body = new byte[AtlantisFrame.MAX_SERVERBOUND_MESSAGE_SIZE];
         var calls = new AtomicInteger();
         var previous = Frames.handleOnServer(FrameKind.SYNC, (listener, connection, frame) -> calls.incrementAndGet());
 
         try {
-            FramesGameTest.receive(player, FramesGameTest.write(helper, body));
+            FramesGameTest.receive(player, FramesGameTest.write(helper, body), now);
 
             helper.assertValueEqual(calls.get(), 1, "calls after one message of the largest size");
 
             for (var i = 0; i < LARGE_FLOOD; i++) {
-                FramesGameTest.receive(player, FramesGameTest.write(helper, body));
+                FramesGameTest.receive(player, FramesGameTest.write(helper, body), now);
             }
         } finally {
             Frames.handleOnServer(FrameKind.SYNC, previous);
@@ -332,25 +334,26 @@ public final class FramesGameTest {
      */
     @AtlantisGameTest
     public static void aReconnectKeepsTheRate(GameTestHelper helper) {
+        var now = System.nanoTime();
         var body = new byte[AtlantisFrame.MAX_SERVERBOUND_MESSAGE_SIZE];
         var calls = new AtomicInteger();
         var previous = Frames.handleOnServer(FrameKind.SYNC, (listener, connection, frame) -> calls.incrementAndGet());
 
         try {
             var first = GameTestPlayers.mock(helper);
-            FramesGameTest.receive(first, FramesGameTest.write(helper, body));
-            FramesGameTest.receive(first, FramesGameTest.write(helper, new byte[body.length - FrameRate.BYTES_PER_SECOND / 2]));
+            FramesGameTest.receive(first, FramesGameTest.write(helper, body), now);
+            FramesGameTest.receive(first, FramesGameTest.write(helper, new byte[body.length - FrameRate.BYTES_PER_SECOND / 2]), now);
 
             helper.assertValueEqual(calls.get(), 2, "messages of the first connection");
 
             GameTestPlayers.logOut(first);
 
             var again = GameTestPlayers.mock(helper, first.getGameProfile());
-            FramesGameTest.receive(again, FramesGameTest.write(helper, body));
+            FramesGameTest.receive(again, FramesGameTest.write(helper, body), now);
 
             helper.assertValueEqual(calls.get(), 2, "messages after the player joined again");
 
-            FramesGameTest.receive(GameTestPlayers.mock(helper), FramesGameTest.write(helper, body));
+            FramesGameTest.receive(GameTestPlayers.mock(helper), FramesGameTest.write(helper, body), now);
 
             helper.assertValueEqual(calls.get(), 3, "messages with the one of another player");
         } finally {
@@ -493,8 +496,19 @@ public final class FramesGameTest {
      * @param frames the data of the frames
      */
     private static void receive(ServerPlayer player, List<byte[]> frames) {
+        FramesGameTest.receive(player, frames, System.nanoTime());
+    }
+
+    /**
+     * Passes frames to the server that all came at one time, so that a slow machine gives the player no more of the rate.
+     *
+     * @param player the player who sends the frames
+     * @param frames the data of the frames
+     * @param arrivedAt the time when the frames came, from {@link System#nanoTime()}
+     */
+    private static void receive(ServerPlayer player, List<byte[]> frames, long arrivedAt) {
         for (var frame : frames) {
-            Frames.receiveOnServer(player.connection, new AtlantisFrame(frame));
+            Frames.receiveOnServer(player.connection, new AtlantisFrame(frame, arrivedAt));
         }
     }
 

@@ -134,9 +134,10 @@ class ChatPromptTest {
      */
     @Test
     void aPromptTimesOut() {
+        var before = System.nanoTime();
         this.ask(NUMBER);
 
-        ChatPrompt.expire(System.nanoTime());
+        ChatPrompt.expire(before + Duration.ofSeconds(9).toNanos());
         assertThat(this.ends).isEmpty();
 
         ChatPrompt.expire(System.nanoTime() + Duration.ofSeconds(11).toNanos());
