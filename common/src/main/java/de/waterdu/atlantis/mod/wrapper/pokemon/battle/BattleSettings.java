@@ -117,14 +117,27 @@ public final class BattleSettings {
     }
 
     /**
-     * @return whether the Pokémon are fully healed for the battle
+     * Checks if the Pokémon that fight get full health, full PP and no status before the battle. On a side that battles with
+     * copies ({@link #cloneTeam(int)}), only the copies are healed. On the other side, the real Pokémon are healed, and this
+     * is permanent: after the battle, they have the damage, the status and the used PP of that battle. There is no second
+     * heal at the end. Pokémon that do not fight, because of {@link #teamSize()} or a selection, are not healed. If a
+     * listener cancels the start, the real Pokémon are healed already. Both mods do the same.
+     *
+     * <p>On Pixelmon, a battle with a full heal also gives the held items of the players back at its end, whatever Pixelmon's
+     * config says, and restores the Terastal energy of the players.
+     *
+     * @return {@code true} if the Pokémon are fully healed for the battle
      */
     public boolean fullHeal() {
         return this.fullHeal;
     }
 
     /**
-     * @return whether the players see the teams of the other side before the battle
+     * Checks if the players see the teams of the other side before the battle. This also applies to the team selection
+     * screen. It only decides what the screens show: on Pixelmon, the client gets the other team with the selection in both
+     * cases, so do not use it to keep a team secret.
+     *
+     * @return {@code true} to show the teams
      */
     public boolean teamPreview() {
         return this.teamPreview;
@@ -132,8 +145,11 @@ public final class BattleSettings {
 
     /**
      * Seconds that the players have to select their team in the mod's team selection screen, or {@link #NONE} to skip
-     * the screen. Pixelmon gets the time in its {@code TEAM_SELECT} battle context; whether its client shows a timer
-     * depends on Pixelmon, so on Pixelmon treat a value above 0 mainly as turning the screen on.
+     * the screen. The selection ends after this time in server ticks: if a player did not confirm, the battle does not
+     * start. Pixelmon gets the time in its {@code TEAM_SELECT} battle context, but its client may show no timer. Each player
+     * selects at least as many Pokémon as the {@link #format()} has on the field, and at most {@link #teamSize()}. A fainted
+     * Pokémon can be selected only with {@link #fullHeal()}. All other settings apply to the selected Pokémon as without a
+     * selection.
      *
      * @return the time in seconds, or {@link #NONE}
      */

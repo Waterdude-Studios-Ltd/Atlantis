@@ -88,6 +88,25 @@ public final class LootTableGameTest {
     }
 
     /**
+     * Checks that drops of a pre and a post listener with more items than a stack can have are split into stacks, on both
+     * loaders.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void addedDropsAreSplitIntoStacks(GameTestHelper helper) {
+        var origin = origin(helper);
+        listenPre(origin, payload -> payload.addDrops(new ItemStack(Items.DIAMOND, 128)));
+        listenPost(origin, payload -> payload.addDrops(new ItemStack(Items.DIAMOND_SWORD, 2)));
+
+        var drops = roll(helper, origin);
+
+        assertDrops(helper, drops, Items.DIAMOND, Items.DIAMOND, Items.DIRT, Items.DIAMOND_SWORD, Items.DIAMOND_SWORD);
+        helper.assertValueEqual(drops.stream().map(ItemStack::getCount).toList(), List.of(64, 64, 1, 1, 1), "counts");
+        helper.succeed();
+    }
+
+    /**
      * Checks that the loot table drops nothing when a listener cancels the post event.
      *
      * @param helper the helper of the running test

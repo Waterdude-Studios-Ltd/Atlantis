@@ -87,7 +87,9 @@ public final class PixelmonSlots extends PokemonSlots<Pokemon, StoragePosition> 
 
     /**
      * Queues a task for the server thread. It never runs at once, because Pixelmon code that still needs the owner, such
-     * as a step of an evolution, can be what runs now. With tick {@code 0}, a server that lags does not hold it back.
+     * as a step of an evolution, can be what runs now. With tick {@code 0}, the task itself does not wait when the server
+     * lags, but tasks of other mods that are in front of it in the queue can hold it back for a few ticks. Nothing depends
+     * on the exact tick.
      *
      * @param task the task
      */

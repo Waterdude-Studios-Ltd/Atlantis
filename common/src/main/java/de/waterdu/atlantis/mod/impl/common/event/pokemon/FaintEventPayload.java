@@ -7,7 +7,8 @@ import net.minecraft.server.level.ServerPlayer;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Holds the data of {@link UEvent#POKEMON_FAINT}, which fires after a Pokémon faints.
+ * Holds the data of {@link UEvent#POKEMON_FAINT}, which fires after a Pokémon faints. On Cobblemon, it
+ * fires only for a Pokémon in a store or in the world, not for one that is only read or copied.
  */
 public class FaintEventPayload extends PokemonEventPayload {
 

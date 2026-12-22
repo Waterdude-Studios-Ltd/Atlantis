@@ -60,6 +60,16 @@ val gametest: SourceSet = sourceSets.create("gametest") {
     runtimeClasspath += main.runtimeClasspath + main.output
 }
 
+val pixelmonGametest: SourceSet = sourceSets.create("pixelmonGametest") {
+    val main = sourceSets.main.get()
+    compileClasspath += main.compileClasspath + main.output + gametest.output
+    runtimeClasspath += main.runtimeClasspath + main.output + gametest.output
+}
+
+dependencies {
+    pixelmonGametest.runtimeOnlyConfigurationName("pixelmon:Pixelmon-${commonMod.mc}-${commonMod.pixelmon}-universal:${commonMod.pixelmon}")
+}
+
 val locator: SourceSet = sourceSets.create("locator") {
     compileClasspath += sourceSets.main.get().compileClasspath
 }
@@ -118,6 +128,14 @@ neoForge {
             systemProperty("neoforge.enabledGameTestNamespaces", "atlantis_test")
             ideName = "NeoForge GameTest Server (${project.path})"
         }
+        register("pixelmonGameTestServer") {
+            type = "gameTestServer"
+            sourceSet = pixelmonGametest
+            gameDirectory = project.file("build/run/pixelmonGameTest")
+            systemProperty("neoforge.enabledGameTestNamespaces", "atlantis_test")
+            systemProperty("atlantis.test.shared", "false")
+            ideName = "NeoForge Pixelmon GameTest Server (${project.path})"
+        }
     }
 
     parchment {
@@ -137,6 +155,14 @@ neoForge {
         register("atlantis_locator") {
             sourceSet(locator)
         }
+        register("atlantis_pixelmon_test") {
+            sourceSet(pixelmonGametest)
+        }
+    }
+
+    runs.configureEach {
+        val withPixelmon = name == "pixelmonGameTestServer"
+        loadedMods.set(mods.matching { it.name != "atlantis_pixelmon_test" || withPixelmon })
     }
 }
 
@@ -175,5 +201,14 @@ tasks.withType<JavaExec>().matching { it.name == "runGameTestServer" }.configure
                 fixture.singleFile.let { jar -> jar.copyTo(dir.resolve("config/atlantis/trident/${jar.name}")) }
             }
         }
+    }
+}
+
+tasks.withType<JavaExec>().matching { it.name == "runPixelmonGameTestServer" }.configureEach {
+    group = "verification"
+    description = "Runs the GameTests of the Pixelmon integration, with the Pixelmon jar that the build compiles against. Not part of check."
+    val runDir = layout.buildDirectory.dir("run/pixelmonGameTest")
+    doFirst {
+        listOf("config", "world").forEach { runDir.get().asFile.resolve(it).deleteRecursively() }
     }
 }

@@ -54,7 +54,8 @@ public class LevelUpEventPayload extends PokemonEventPayload implements Cancella
     }
 
     /**
-     * Sets the level that the Pokémon gets.
+     * Sets the level that the Pokémon gets. With a level below the one that the experience gives, the Pokémon keeps its
+     * experience, on Cobblemon up to one point below the next level.
      *
      * @param newLevel the new level
      */
@@ -63,7 +64,8 @@ public class LevelUpEventPayload extends PokemonEventPayload implements Cancella
     }
 
     /**
-     * Cancels the event. The Pokémon then stays at its old level.
+     * Cancels the event. The Pokémon then stays at its old level and keeps its experience, on Cobblemon up to one point
+     * below the next level. The next experience that it gets fires this event again.
      */
     @Override
     public void cancel() {

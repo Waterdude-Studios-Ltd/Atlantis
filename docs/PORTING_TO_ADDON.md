@@ -613,6 +613,7 @@ Forge `Event` subclasses posted on a private `IEventBus` become Atlantis payload
 | Pixelmon | Atlantis |
 |---|---|
 | `Pokemon` | `UPokemon<?>` |
+| a `Pokemon`, its NBT or its JSON in a config or data class | `StoredPokemon`: `StoredPokemon.of(pokemon)`, `.actual()`. It keeps the data of a Pokémon that the mod cannot read now; a `UPokemon` field makes the read of the file fail |
 | `StorageProxy.getParty(player)` / `getPCForPlayer` | `Mods.pokemon().party(PlayerReference.get(player))` / `.pc(...)` |
 | `party.getAll()` (with nulls) / `getTeam()` | `party.all()` (no nulls), `party.get(slot)` |
 | `PixelmonSpecies.fromName(name)` | `Mods.pokemon().hasSpecies(name)` then `.species(name)` |

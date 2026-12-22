@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "atlantis_cobblemon_test",
+  "version": "1.0.0",
+  "name": "Atlantis Cobblemon GameTests",
+  "description": "GameTests for the Cobblemon integration. Only present in the Cobblemon GameTest run.",
+  "license": "All Rights Reserved",
+  "environment": "*",
+  "entrypoints": {
+    "fabric-gametest": [
+      "de.waterdu.atlantis.gametest.cobblemon.AtlantisCobblemonGameTests"
+    ]
+  },
+  "depends": {
+    "atlantis_test": "*",
+    "cobblemon": "*"
+  }
+}

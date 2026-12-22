@@ -1,0 +1,17 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "de.waterdu.atlantis.mixin.pixelmon",
+  "plugin": "de.waterdu.atlantis.mod.impl.pixelmon.mixin.PixelmonMixinPlugin",
+  "compatibilityLevel": "JAVA_${javaVersion}",
+  "mixins": [
+    "MixinSetHeldItemPacket",
+    "MixinSwapHeldItemPacket",
+    "MixinWithdrawHeldItemPacket"
+  ],
+  "client": [],
+  "server": [],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

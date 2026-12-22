@@ -8,6 +8,8 @@ import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -98,5 +100,57 @@ class PokemonSpecificationSerializerTest {
     @Test
     void emptyObjectDeserializesToAnEmptySpec() {
         assertThat(PokemonSpecificationSerializer.deserialize(new JsonObject()).originalSpec()).isEmpty();
+    }
+
+    /**
+     * Checks that a spec with a value in quotes is the same after it was written and read, with two words, a word that
+     * occurs twice, the delimiter in the value, and several spaces.
+     *
+     * @param spec the spec
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "pikachu nickname=\"Big Pika\" level=50",
+            "pikachu nickname=\"The Big Big One\" shiny=true level=50",
+            "pikachu nickname=\"a=b c=d\" level=50",
+            "pikachu nickname=\"Two  spaces\" level=50",
+            "pikachu nickname=\"Pika\" level=50",
+            "pikachu level=50 nickname=\"Big Pika\""
+    })
+    void quotedValuesRoundTrip(String spec) {
+        this.delegate.delimiter = "=";
+
+        var first = PokemonSpecificationSerializer.deserialize(PokemonSpecificationSerializer.serialize(spec)).originalSpec();
+        var second = PokemonSpecificationSerializer.deserialize(PokemonSpecificationSerializer.serialize(first)).originalSpec();
+
+        assertThat(first).isEqualTo(spec);
+        assertThat(second).isEqualTo(spec);
+    }
+
+    /**
+     * Checks that a quote that is never closed does not join the rest of the spec.
+     */
+    @Test
+    void anOpenQuoteIsANormalCharacter() {
+        this.delegate.delimiter = "=";
+
+        assertThat(PokemonSpecificationSerializer.serialize("pikachu nickname=\"Big level=50").get("level").getAsInt()).isEqualTo(50);
+    }
+
+    /**
+     * Checks that a value that an older version cut at its spaces is joined again, and that other flags stay flags.
+     */
+    @Test
+    void cutQuotedValuesAreJoined() {
+        this.delegate.delimiter = "=";
+        var cut = JsonParser.parseString("""
+                {"species": "pikachu", "nickname": "\\"The", "Big": true, "One\\"": true, "level": 50, "shiny": true}
+                """).getAsJsonObject();
+        var open = JsonParser.parseString("""
+                {"species": "pikachu", "nickname": "\\"The", "shiny": true, "level": 50}
+                """).getAsJsonObject();
+
+        assertThat(PokemonSpecificationSerializer.deserialize(cut).originalSpec()).isEqualTo("pikachu nickname=\"The Big One\" level=50 shiny=true");
+        assertThat(PokemonSpecificationSerializer.deserialize(open).originalSpec()).isEqualTo("pikachu nickname=\"The shiny=true level=50");
     }
 }

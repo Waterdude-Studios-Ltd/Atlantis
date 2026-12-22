@@ -33,8 +33,8 @@ import com.pixelmonmod.pixelmon.api.storage.StorageProxy;
 import com.pixelmonmod.pixelmon.api.texture.type.PlayerSkinURLTextureProvider;
 import com.pixelmonmod.pixelmon.battles.BattleRegistry;
 import com.pixelmonmod.pixelmon.battles.api.BattleBuilder;
-import com.pixelmonmod.pixelmon.battles.api.rules.teamselection.TeamSelectionRegistry;
 import com.pixelmonmod.pixelmon.battles.attacks.ImmutableAttack;
+import com.pixelmonmod.pixelmon.battles.controller.BattleController;
 import com.pixelmonmod.pixelmon.battles.controller.ai.BattleAI;
 import com.pixelmonmod.pixelmon.battles.controller.participants.BattleParticipant;
 import com.pixelmonmod.pixelmon.battles.controller.participants.EntityParticipant;
@@ -109,10 +109,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 /**
  * Implements {@link PokemonDelegate} and {@link EconomyDelegate} with Pixelmon. The economy accounts are the Pixelmon
@@ -406,14 +406,12 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
      */
     @Override
     public PixelmonPokemon pokemonFromTag(CompoundTag tag) {
-        Pokemon pokemon;
         try {
-            pokemon = PokemonFactory.create(tag, ServerUtils.registryAccess());
-        } catch (Exception e) {
+            return this.parsePokemon(tag);
+        } catch (IllegalArgumentException e) {
             AtlantisLogger.error("Failed to parse Pixelmon Pokémon data from tag: {}, {}", e.getMessage(), tag);
-            pokemon = PokemonFactory.create(PixelmonSpecies.MISSINGNO.getValueUnsafe());
+            return this.placeholder();
         }
-        return new PixelmonPokemon(pokemon);
     }
 
     /**
@@ -426,11 +424,52 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
     @Override
     public PixelmonPokemon pokemonFromJson(JsonElement json) {
         try {
-            return this.pokemonFromTag(TagParser.parseTag(json.getAsString()));
-        } catch (CommandSyntaxException | RuntimeException e) {
+            return this.parsePokemon(json);
+        } catch (IllegalArgumentException e) {
             AtlantisLogger.error("Failed to parse Pixelmon Pokémon data from json: {}, {}", e.getMessage(), json);
-            return new PixelmonPokemon(PokemonFactory.create(PixelmonSpecies.MISSINGNO.getValueUnsafe()));
+            return this.placeholder();
         }
+    }
+
+    /**
+     * Loads a Pokémon from NBT. Pixelmon removes some old keys from the tag that it reads, so it gets a copy.
+     *
+     * @param tag the NBT of the Pokémon
+     * @return the loaded Pokémon
+     * @throws IllegalArgumentException if Pixelmon cannot read the tag, for example because it does not know the species
+     */
+    @Override
+    public PixelmonPokemon parsePokemon(CompoundTag tag) {
+        try {
+            return new PixelmonPokemon(PokemonFactory.create(tag.copy(), ServerUtils.registryAccess()));
+        } catch (RuntimeException e) {
+            throw new IllegalArgumentException("Pixelmon cannot read the Pokémon: " + e, e);
+        }
+    }
+
+    /**
+     * Loads a Pokémon from a JSON string that holds SNBT.
+     *
+     * @param json the JSON string with the SNBT of the Pokémon
+     * @return the loaded Pokémon
+     * @throws IllegalArgumentException if the JSON is not a string, or Pixelmon cannot read the SNBT
+     */
+    @Override
+    public PixelmonPokemon parsePokemon(JsonElement json) {
+        try {
+            return this.parsePokemon(TagParser.parseTag(json.getAsString()));
+        } catch (CommandSyntaxException | IllegalStateException | UnsupportedOperationException e) {
+            throw new IllegalArgumentException("The JSON is not a string with SNBT: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Creates the Pokémon that stands for one that cannot be read.
+     *
+     * @return a new MissingNo.
+     */
+    private PixelmonPokemon placeholder() {
+        return new PixelmonPokemon(PokemonFactory.create(PixelmonSpecies.MISSINGNO.getValueUnsafe()));
     }
 
     /**
@@ -745,14 +784,15 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
      */
     @Override
     public CompletableFuture<@Nullable UBattle<?>> startWildBattle(ServerPlayer player, UPokemonEntity<?> wild) {
-        return this.start(BattleBuilder.builder().registryAccess(ServerUtils.registryAccess()).teamOne(new PlayerParticipant(player)).teamTwo(new WildPixelmonParticipant((PixelmonEntity) wild.dereference())));
+        return this.start(false, () -> BattleBuilder.builder().registryAccess(ServerUtils.registryAccess()).teamOne(new PlayerParticipant(player)).teamTwo(new WildPixelmonParticipant((PixelmonEntity) wild.dereference())));
     }
 
     /**
      * Starts a battle between two players. If the settings have a team select time and neither team is given, the
-     * players select their teams first, and they cannot close the selection. Then the future completes when the battle
-     * starts, or with {@code null} when the selection stops: Pixelmon cancels it, a player of it logs out, a listener
-     * refuses the start, or the server stops (see {@link PixelmonTeamSelections}).
+     * players select their teams first, and they cannot close the selection. Then the battle starts with the selected
+     * Pokémon as if they were the given teams, so that all settings apply. The future completes when the battle starts, or
+     * with {@code null} when the selection stops or the battle cannot start (see {@link PixelmonTeamSelections}). For a player
+     * who is in a battle, nothing happens, so that a full heal does not change the Pokémon of that battle.
      *
      * @param player1 the first player
      * @param team1 the team of the first player, or {@code null} for their party
@@ -763,16 +803,17 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
      */
     @Override
     public CompletableFuture<@Nullable UBattle<?>> startPlayerBattle(ServerPlayer player1, @Nullable List<? extends UPokemon<?>> team1, ServerPlayer player2, @Nullable List<? extends UPokemon<?>> team2, BattleSettings settings) {
-        var builder = this.battleBuilder(settings)
-                .teamOne(new PlayerParticipant(player1, this.battleTeam(player1, team1, settings, 0)))
-                .teamTwo(new PlayerParticipant(player2, this.battleTeam(player2, team2, settings, 1)));
-        if (settings.teamSelectTime() <= 0 || team1 != null || team2 != null) {
-            return this.start(builder);
+        if (settings.teamSelectTime() > 0 && team1 == null && team2 == null) {
+            return PixelmonTeamSelections.open(player1, player2, settings, (first, firstTeam, second, secondTeam) -> this.startPlayerBattle(first, firstTeam, second, secondTeam, settings));
         }
 
-        var pending = PixelmonTeamSelections.pending(Set.of(player1.getUUID(), player2.getUUID()));
-        builder.teamSelection(true).teamSelectionBuilder(TeamSelectionRegistry.builder().notCloseable().cancelConsumer(selection -> pending.cancel()));
-        return pending.follow(this.start(builder));
+        if (this.isInBattle(player1) || this.isInBattle(player2)) {
+            return CompletableFuture.completedFuture(null);
+        }
+
+        return this.start(settings.fullHeal(), () -> this.battleBuilder(settings)
+                .teamOne(new PlayerParticipant(player1, this.battleTeam(player1, team1, settings, 0)))
+                .teamTwo(new PlayerParticipant(player2, this.battleTeam(player2, team2, settings, 1))));
     }
 
     /**
@@ -789,7 +830,7 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
      */
     @Override
     public CompletableFuture<@Nullable UBattle<?>> startTrainerBattle(ServerPlayer player, @Nullable List<? extends UPokemon<?>> team, UTrainer<?> trainer, TrainerSettings trainerSettings, BattleSettings settings) {
-        if (!(trainer instanceof PixelmonTrainer pixelmonTrainer) || trainer.isInBattle()) {
+        if (!(trainer instanceof PixelmonTrainer pixelmonTrainer) || trainer.isInBattle() || this.isInBattle(player)) {
             return CompletableFuture.completedFuture(null);
         }
 
@@ -817,7 +858,7 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
                 .canMega(gimmick == EnumOldGenMode.Mega || gimmick == EnumOldGenMode.Both)
                 .canDynamax(gimmick == EnumOldGenMode.Dynamax || gimmick == EnumOldGenMode.Both)
                 .build();
-        return this.start(this.battleBuilder(settings)
+        return this.start(settings.fullHeal(), () -> this.battleBuilder(settings)
                 .teamOne(new PlayerParticipant(player, this.battleTeam(player, team, settings, 0)))
                 .teamTwo(participant));
     }
@@ -994,6 +1035,10 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
      * side, the Pokémon are copies. If the side also keeps its experience, {@link BattleCopies} remembers each copy,
      * so that {@code PixelmonEventBridge} gives the experience of the copy to the real Pokémon when the battle ends.
      *
+     * <p>A full heal is done here, on the copies or for good on the real Pokémon, because a battle Pokémon takes the health,
+     * the PP and the status when the battle is created. Pixelmon's own {@code FULL_HEAL} heals the whole party of each
+     * player on the first tick, and never the Pokémon that fight. {@link #restorePlayers} does the rest of it.
+     *
      * @param player the player
      * @param team the team of the player, or {@code null} for the team of their party
      * @param settings the battle settings
@@ -1007,16 +1052,16 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
         var result = new ArrayList<Pokemon>();
         for (var pokemon : members) {
             if (result.size() < settings.teamSize()) {
-                if (!clone) {
-                    result.add(pokemon);
-                    continue;
+                var fighter = clone ? PokemonFactory.copy(pokemon) : pokemon;
+                if (keep) {
+                    BattleCopies.track(fighter, new PixelmonPokemon(pokemon), new PixelmonPokemon(fighter).experience());
                 }
 
-                var copy = PokemonFactory.copy(pokemon);
-                if (keep) {
-                    BattleCopies.track(copy, new PixelmonPokemon(pokemon), new PixelmonPokemon(copy).experience());
+                if (settings.fullHeal()) {
+                    fighter.heal();
                 }
-                result.add(copy);
+
+                result.add(fighter);
             }
         }
 
@@ -1024,8 +1069,8 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
     }
 
     /**
-     * Creates a battle builder that applies the settings. These are the full heal, team preview, format, level cap,
-     * turn time, gimmick, experience and battle clauses.
+     * Creates a battle builder that applies the settings. These are the team preview, format, level cap, turn time,
+     * gimmick, experience and battle clauses. {@link #battleTeam} applies the others.
      *
      * <p>On the server thread, the battle starts in the call of {@code start()}, as on Cobblemon. Pixelmon's
      * {@code startSync()} goes through {@code MinecraftServer.execute}, which runs at once on the server thread, but
@@ -1038,7 +1083,6 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
     private BattleBuilder battleBuilder(BattleSettings settings) {
         var builder = BattleBuilder.builder()
                 .registryAccess(ServerUtils.registryAccess())
-                .set(ContextKeys.FULL_HEAL, settings.fullHeal())
                 .set(ContextKeys.TEAM_PREVIEW, settings.teamPreview())
                 .setBattleType(switch (settings.format()) {
                     case SINGLES -> BattleType.SINGLE;
@@ -1082,19 +1126,42 @@ public class PixelmonProxy implements PokemonDelegate, EconomyDelegate<BankAccou
     }
 
     /**
-     * Starts the battle and wraps it. If the start throws, logs an error.
+     * Starts the battle and wraps it. If the teams cannot be made or the start fails, logs an error.
      *
-     * @param builder the battle builder
+     * @param fullHeal {@code true} if the settings heal the Pokémon
+     * @param builder makes the battle builder with its teams
      * @return the battle, or {@code null} if the battle did not start
      */
-    private CompletableFuture<@Nullable UBattle<?>> start(BattleBuilder builder) {
+    private CompletableFuture<@Nullable UBattle<?>> start(boolean fullHeal, Supplier<BattleBuilder> builder) {
         try {
-            return builder.start()
-                    .<@Nullable UBattle<?>>thenApply(battle -> battle == null ? null : new PixelmonBattle(battle))
-                    .exceptionally(e -> null);
-        } catch (Exception e) {
-            AtlantisLogger.error("Failed to start Pixelmon battle: {}", e.getMessage());
+            return builder.get().start().<@Nullable UBattle<?>>thenApply(battle -> {
+                if (battle != null && fullHeal) {
+                    PixelmonProxy.restorePlayers(battle);
+                }
+
+                return battle == null ? null : new PixelmonBattle(battle);
+            }).exceptionally(e -> {
+                AtlantisLogger.error("Failed to start Pixelmon battle", e);
+                return null;
+            });
+        } catch (Exception | LinkageError e) {
+            AtlantisLogger.error("Failed to start Pixelmon battle", e);
             return CompletableFuture.completedFuture(null);
+        }
+    }
+
+    /**
+     * Does what Pixelmon's own full heal does besides the heal: the held items come back after the battle, also if the
+     * config of Pixelmon does not return them, and the players have their Terastal energy again.
+     *
+     * @param battle the battle, before its first tick
+     */
+    private static void restorePlayers(BattleController battle) {
+        for (var participant : battle.getPlayers()) {
+            participant.getStorage().restoreTerastalEnergy();
+            for (var fighter : participant.allPokemon) {
+                fighter.enableReturnHeldItem();
+            }
         }
     }
 

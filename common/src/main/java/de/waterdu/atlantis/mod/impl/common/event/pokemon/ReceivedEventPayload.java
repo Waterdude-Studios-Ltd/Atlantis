@@ -9,7 +9,8 @@ import org.jspecify.annotations.Nullable;
 import java.util.UUID;
 
 /**
- * Holds the data of {@link UEvent#POKEMON_RECEIVED}, which fires when a player receives a Pokémon.
+ * Holds the data of {@link UEvent#POKEMON_RECEIVED}, which fires when a player receives a Pokémon. An
+ * evolution, and a move between the party and the PC, do not fire it.
  */
 public class ReceivedEventPayload extends PokemonEventPayload {
 

@@ -2,6 +2,7 @@ package de.waterdu.atlantis.mod.impl.util;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonParseException;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.FakePokemonDelegate;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
@@ -10,8 +11,11 @@ import net.minecraft.nbt.CompoundTag;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Tests {@link StoredPokemon}.
@@ -156,11 +160,47 @@ class StoredPokemonTest {
     }
 
     /**
-     * Checks that the type adapter reads an invalid SNBT string as an empty slot.
+     * Checks that the type adapter fails for each JSON that is not a string with a tag, so that the storage keeps the file.
+     *
+     * @param json the JSON
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"\"{not snbt\"", "\"pikachu\"", "{\"species\": \"pikachu\"}", "[]"})
+    void anInvalidTagFailsToRead(String json) {
+        assertThatThrownBy(() -> this.gson.fromJson(json, StoredPokemon.class)).isInstanceOf(JsonParseException.class).hasMessageContaining("not a valid tag");
+    }
+
+    /**
+     * Checks that a tag that the mod cannot read gives a placeholder and stays as it is, also in another stored Pokémon that
+     * gets the placeholder, and that a real Pokémon replaces it.
      */
     @Test
-    void invalidTagDeserializesToEmpty() {
-        assertThat(this.gson.fromJson("\"{not snbt\"", StoredPokemon.class).isEmpty()).isTrue();
+    void anUnreadableTagIsNeverReplacedByThePlaceholder() {
+        var tag = this.delegate.spec("eevee shiny").create().toCompoundTag();
+        var json = this.gson.toJson(StoredPokemon.of(tag.copy()));
+        this.delegate.missingSpecies.add("eevee");
+        var stored = StoredPokemon.of(tag);
+
+        assertThat(stored.isReadable()).isFalse();
+        assertThat(stored.actual().species().name()).isEqualTo("Missingno");
+        stored.set(stored.actual());
+
+        assertThat(this.gson.toJson(stored)).isEqualTo(json);
+        assertThat(this.gson.toJson(StoredPokemon.of(stored.actual()))).isEqualTo(json);
+
+        var pokemon = this.delegate.spec("mew").create();
+        stored.set(pokemon);
+        assertThat(stored.isReadable()).isTrue();
+        assertThat(this.gson.toJson(stored)).isEqualTo(this.gson.toJson(StoredPokemon.of(pokemon.toCompoundTag())));
+    }
+
+    /**
+     * Checks that a stored Pokémon that can be read is readable, and an empty one is not.
+     */
+    @Test
+    void onlyAReadablePokemonIsReadable() {
+        assertThat(StoredPokemon.of(this.delegate.spec("eevee").create().toCompoundTag()).isReadable()).isTrue();
+        assertThat(StoredPokemon.empty().isReadable()).isFalse();
     }
 
     /**

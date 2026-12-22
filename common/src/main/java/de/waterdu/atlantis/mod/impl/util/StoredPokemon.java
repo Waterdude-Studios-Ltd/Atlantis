@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.mod.impl.util;
 
+import com.google.common.collect.MapMaker;
 import com.google.gson.JsonDeserializationContext;
 import com.google.gson.JsonDeserializer;
 import com.google.gson.JsonElement;
@@ -8,7 +9,6 @@ import com.google.gson.JsonPrimitive;
 import com.google.gson.JsonSerializationContext;
 import com.google.gson.JsonSerializer;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
-import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.wrapper.pokemon.parsing.UPokemonSpec;
 import de.waterdu.atlantis.mod.wrapper.pokemon.pokemon.UPokemon;
@@ -17,13 +17,22 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.TagParser;
 
 import java.lang.reflect.Type;
+import java.util.Map;
 import java.util.UUID;
 
 /**
  * Stores a Pokémon as a tag, so that it can be saved in configs and data files. The Pokémon is read from the tag on
  * first use.
+ *
+ * <p>A Pokémon that the mod cannot read now, for example because its species is missing, does not stop the read of the
+ * file. {@link #actual()} then gives a placeholder, and the tag stays as it is, also when the placeholder is stored again.
  */
 public class StoredPokemon {
+
+    /**
+     * The tag that each placeholder stands for. The keys are the Pokémon of the mod, by identity.
+     */
+    private static final Map<Object, CompoundTag> PLACEHOLDERS = new MapMaker().weakKeys().makeMap();
 
     private CompoundTag tag;
     private UPokemon<?> pokemon;
@@ -143,7 +152,7 @@ public class StoredPokemon {
 
     /**
      * Stores a copy of the Pokémon as a tag. The tag does not follow later changes to the Pokémon. To save them, call
-     * this method again.
+     * this method again. A placeholder from {@link #actual()} stores the tag that could not be read, not the placeholder.
      *
      * @param pokemon the Pokémon to store. Null clears this.
      */
@@ -152,7 +161,8 @@ public class StoredPokemon {
             this.tag = null;
             this.pokemon = null;
         } else {
-            this.tag = pokemon.toCompoundTag();
+            var unreadable = PLACEHOLDERS.get(pokemon.dereference());
+            this.tag = unreadable == null ? pokemon.toCompoundTag() : unreadable;
             this.pokemon = pokemon;
         }
     }
@@ -165,7 +175,10 @@ public class StoredPokemon {
     }
 
     /**
-     * @return the stored Pokémon, or null if this is empty. The first call reads it from the tag and caches it.
+     * Gets the stored Pokémon. The first call reads it from the tag and caches it. If the mod cannot read the tag, it logs
+     * an error and this gives a placeholder. {@link #isReadable()} tells the two apart.
+     *
+     * @return the stored Pokémon, or {@code null} if this is empty
      */
     public UPokemon<?> actual() {
         if (this.isEmpty()) {
@@ -173,10 +186,35 @@ public class StoredPokemon {
         }
 
         if (this.pokemon == null) {
-            this.pokemon = Mods.pokemon().pokemonFromTag(this.tag);
+            this.pokemon = this.read();
         }
 
         return this.pokemon;
+    }
+
+    /**
+     * Reads the tag, and remembers the placeholder that stands for a tag that the mod cannot read.
+     *
+     * @return the Pokémon of the tag, or a placeholder
+     */
+    private UPokemon<?> read() {
+        try {
+            return Mods.pokemon().parsePokemon(this.tag);
+        } catch (IllegalArgumentException e) {
+            var placeholder = Mods.pokemon().pokemonFromTag(this.tag);
+            PLACEHOLDERS.put(placeholder.dereference(), this.tag);
+            return placeholder;
+        }
+    }
+
+    /**
+     * Checks if {@link #actual()} gives the stored Pokémon and not a placeholder.
+     *
+     * @return {@code true} if this holds a Pokémon that the mod can read
+     */
+    public boolean isReadable() {
+        var actual = this.actual();
+        return actual != null && !PLACEHOLDERS.containsKey(actual.dereference());
     }
 
     /**
@@ -239,24 +277,28 @@ public class StoredPokemon {
     public static class TypeAdapter implements JsonSerializer<StoredPokemon>, JsonDeserializer<StoredPokemon> {
 
         /**
-         * Reads a stored Pokémon from the string form of its tag. Logs an error if the tag cannot be parsed.
+         * Reads a stored Pokémon from the string form of its tag. The mod reads the Pokémon later, on first use. A string
+         * that is not a tag makes the read of the whole file fail, so that the file keeps it.
          *
          * @param json the JSON string
          * @param typeOfT the type to read
          * @param context the deserialization context
-         * @return the stored Pokémon, which is empty if the string is null, empty or not a valid tag
+         * @return the stored Pokémon, which is empty if the string is null or empty
+         * @throws JsonParseException if the JSON is not a string with a valid tag
          */
         @Override
         public StoredPokemon deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context) throws JsonParseException {
-            if (json.isJsonNull() || json.getAsString().isEmpty()) {
+            if (json.isJsonNull()) {
                 return new StoredPokemon();
-            } else {
-                try {
-                    return new StoredPokemon(TagParser.parseTag(json.getAsString()));
-                } catch (CommandSyntaxException e) {
-                    AtlantisLogger.error("Failed to parse StoredPokemon tag: {}", e.getMessage());
-                    return new StoredPokemon();
-                }
+            }
+
+            try {
+                var text = json.getAsString();
+                return text.isEmpty() ? new StoredPokemon() : new StoredPokemon(TagParser.parseTag(text));
+            } catch (CommandSyntaxException | IllegalStateException | UnsupportedOperationException e) {
+                throw new JsonParseException(
+                        "A stored Pokémon is not a valid tag: " + e.getMessage() + ". Correct or remove its text in the data, then reload or restart. The text is " + json, e
+                );
             }
         }
 
