@@ -141,6 +141,55 @@ class UpdateJsonTest {
     }
 
     /**
+     * Checks that lines in a code block neither start nor end a section, whatever fence the block has, and that a
+     * shorter fence, another fence or a fence with text does not close it.
+     */
+    @Test
+    fun aChangelogSectionKeepsItsCodeBlocks() {
+        val body = """
+            ```md
+            ## 1.1.0
+            ```
+            ````toml
+            # Enable it
+            ```
+            # Still in the block
+            ~~~~
+            ````
+            ~~~ sh
+            # A comment
+            ~~~ sh
+            ## 0.9.0
+            ~~~
+            - Last line
+        """.trimIndent()
+        val markdown = "```\n## 1.0.0\nAn example\n```\n\n## 1.0.0\n$body\n\n## 0.9.0\n- Older\n"
+
+        assertEquals(body, UpdateJson.changelogSection(markdown, "1.0.0"))
+        assertEquals("- Older", UpdateJson.changelogSection(markdown, "0.9.0"))
+        assertNull(UpdateJson.changelogSection(markdown, "1.1.0"))
+    }
+
+    /**
+     * Checks that a line with inline code that starts with three backticks does not open a code block.
+     */
+    @Test
+    fun inlineCodeOpensNoCodeBlock() {
+        assertEquals("```a``` is new", UpdateJson.changelogSection("## 1.0.0\n```a``` is new\n## 0.9.0\n- Older", "1.0.0"))
+    }
+
+    /**
+     * Checks that `<mc>-latest` moves from `beta9` to `beta10`.
+     */
+    @Test
+    fun movesLatestToATwoDigitBeta() {
+        val nine = UpdateJson.merge(emptyMap(), release("1.0.0-beta9", false), false)
+        val ten = UpdateJson.merge(nine, release("1.0.0-beta10", false), false)
+
+        assertEquals("1.0.0-beta10", entries(ten, "promos")["1.21.1-latest"])
+    }
+
+    /**
      * Creates a release for Minecraft 1.21.1.
      *
      * @param version the version of the release

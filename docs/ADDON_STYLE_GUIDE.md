@@ -182,7 +182,10 @@ addon {
 - `./gradlew generateUpdateJson` reads the file at the URL, adds this version, and writes the result to
   `build/addon/updates/<id>.json`. For the first version, when the URL gives 404, add `-PnewUpdateJson`.
 - `./gradlew uploadUpdateJson` uploads the file over SFTP, with the Gradle properties `addon.updates.sftp.host`,
-  `.port`, `.user`, `.password` and `.path`. Keep them in `~/.gradle/gradle.properties`, never in the project.
+  `.port`, `.user`, `.password` and `.path`. Keep them in `~/.gradle/gradle.properties`, never in the project. If the
+  host is another server than `waterdude.sftp.host`, set the user and the password too.
+- If an upload is interrupted, run `uploadUpdateJson` again. It first runs `restoreUpdateJson`, which restores the file
+  on the server.
 - Both tasks take `-PdryRun` (read, but write nothing to the server) and `-Pforce` (replace a version that the file
   already has).
 - `updates { }` also sets `homepage`, `changelog` (the text, before `changelogFile`), `recommended` (default: `true`
@@ -462,7 +465,8 @@ addonRuns {
     runs that start a Gradle task use the settings of that task.
 - Stop a server with `./gradlew addonStop`. It saves the worlds (see
   [Trident hotswapping](TRIDENT_HOTSWAPPING.md#8-development-with-the-addon-plugin)). `./gradlew addonStop --all`
-  stops each running server of the addon, also of a cell that is no longer selected. If you cancel a Gradle run,
+  stops each running server of the addon, also of a cell that is no longer selected. If a server refuses the login, such
+  as the server of another project on the same port, the task stops the others and then fails. If you cancel a Gradle run,
   Gradle ends the game JVM, and a Fabric server does not save.
 
 **Mods and addons that you add.**

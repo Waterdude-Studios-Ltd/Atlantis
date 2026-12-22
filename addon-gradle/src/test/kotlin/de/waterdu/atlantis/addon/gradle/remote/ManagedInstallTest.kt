@@ -100,6 +100,42 @@ class ManagedInstallTest {
     }
 
     /**
+     * Checks that a file that is already at its place in the game folder stays, also through a symbolic link to the
+     * folder and after the build no longer names it, because it belongs to the author.
+     */
+    @Test
+    fun aFileThatIsAlreadyInTheGameFolderStays() {
+        val root = dir.resolve("server")
+        val own = file(root.resolve("mods/own.jar"), "own")
+        val link = Files.createSymbolicLink(dir.resolve("link").toPath(), root.toPath()).toFile()
+
+        ManagedInstall.install(root, mapOf("mods" to listOf(own)))
+        assertEquals("own", own.readText())
+        ManagedInstall.install(root, mapOf("mods" to listOf(link.resolve("mods/own.jar"))))
+        assertEquals("own", own.readText())
+
+        val client = dir.resolve("client")
+        ManagedInstall.install(client, mapOf("mods" to listOf(own)))
+        assertEquals("own", client.resolve("mods/own.jar").readText(), "another game folder gets a copy")
+
+        ManagedInstall.install(root, emptyMap())
+        assertEquals("own", own.readText(), "the file of the author is not managed")
+    }
+
+    /**
+     * Checks that a managed file that the build then names as its own source stays.
+     */
+    @Test
+    fun aManagedFileThatBecomesItsOwnSourceStays() {
+        val root = dir.resolve("server")
+        ManagedInstall.install(root, mapOf("mods" to listOf(file(dir.resolve("sources/a.jar"), "a"))))
+
+        ManagedInstall.install(root, mapOf("mods" to listOf(root.resolve("mods/a.jar"))))
+
+        assertEquals("a", root.resolve("mods/a.jar").readText())
+    }
+
+    /**
      * Writes a file and its folders.
      *
      * @param file the file

@@ -81,10 +81,12 @@ Plugin Portal. If `pluginManagement.repositories` lists repositories without it,
   Java constants and
   Kotlin `const val` count as constants.
 - The build fails if a node is not valid, or if two checks give one node different defaults.
-- A check whose node comes from a parameter of its method is a wrapper and is skipped.
+- A constant in a local variable counts too, also when a lambda captures it.
+- A check whose node comes from a parameter of its method is a wrapper and is skipped. In a lambda, this is the method
+  that makes the lambda.
 - `AddonCommand.requires(node, default)` is a check method too, and it also declares its node when the command is
   built, so a node that is not a constant needs no `@DynamicPermissions` method.
-- A check whose node is built at runtime is listed at the end of the task. Run with `--info` to see each one.
+- A check whose node is built at runtime, or is a parameter of a lambda, is listed at the end of the task. Run with `--info` to see each one.
 
 ### Nodes that are not known at compile time
 

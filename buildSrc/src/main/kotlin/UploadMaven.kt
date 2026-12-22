@@ -1,9 +1,7 @@
 import com.jcraft.jsch.ChannelSftp
+import de.waterdu.atlantis.addon.gradle.remote.RemoteFiles
 import de.waterdu.atlantis.addon.gradle.remote.SftpTask
 import de.waterdu.atlantis.addon.gradle.remote.VersionOrder
-import de.waterdu.atlantis.addon.gradle.remote.mkdirs
-import de.waterdu.atlantis.addon.gradle.remote.putAtomic
-import de.waterdu.atlantis.addon.gradle.remote.read
 import groovy.xml.XmlParser
 import groovy.xml.XmlUtil
 import org.gradle.api.GradleException
@@ -30,6 +28,12 @@ import java.time.format.DateTimeFormatter
  * server only with [force]. Each file goes to a temporary name and then replaces the target, and the metadata comes
  * after its checksums. Then, the task regenerates the repository's index page. With [dryRun], the task reads the server
  * but writes nothing.
+ *
+ * Before the task reads a folder, it restores the files whose upload was interrupted, and stops if that fails, see
+ * [RemoteFiles]. Metadata that is missing next to version folders is made again from these folders.
+ *
+ * The addon schema has one public copy for all versions, so only a publish of the highest release replaces it, or any
+ * publish with [force] or while there is no release.
  */
 @DisableCachingByDefault(because = "Uploads to a remote server")
 abstract class UploadMaven : SftpTask() {
@@ -55,8 +59,143 @@ abstract class UploadMaven : SftpTask() {
     @get:Internal
     abstract val indexOutput: RegularFileProperty
 
+    /**
+     * Uploads the staged artifacts and updates the index page.
+     */
     @TaskAction
     fun upload() {
+        stagedArtifacts()
+        withSftp { sftp -> upload(sftp) }
+    }
+
+    /**
+     * Uploads the staged artifacts and updates the index page over a connected channel.
+     *
+     * @param sftp the connected channel
+     */
+    internal fun upload(sftp: ChannelSftp) {
+        val root = staging.get().asFile
+        val artifacts = stagedArtifacts()
+        val server = RemoteFiles(sftp, dryRun.get(), logger)
+        val uploads = mutableListOf<ArtifactUpload>()
+        val conflicts = mutableListOf<String>()
+        var highestRelease = true
+        for (local in artifacts) {
+            val relative = local.relativeTo(root).invariantSeparatorsPath
+            val remote = "${mavenPath.get().trimEnd('/')}/$relative"
+            val staged = XmlParser().parse(local.resolve(METADATA))
+            val group = staged.text("groupId")!!
+            val artifact = staged.text("artifactId")!!
+            val new = staged.versions()
+            val metadata = server.read("$remote/$METADATA")
+            val existing = metadata?.let { XmlParser().parseText(it).versions() } ?: versionFolders(server, remote)
+            if (metadata == null && existing.isNotEmpty()) {
+                logger.warn("$remote has no $METADATA. It is made again from the version folders: ${existing.joinToString()}")
+            }
+
+            val all = existing + new.filterNot { it in existing }
+            writeMetadata(local.resolve(METADATA), group, artifact, all)
+            highestRelease = highestRelease && hasHighestRelease(new, all)
+
+            val files = mutableListOf<Pair<File, String>>()
+            for (version in new) {
+                val stagedFiles = local.resolve(version).listFiles().orEmpty().filter { it.isFile }.sorted()
+                val changed = stagedFiles.associateWith { compareWithRemote(server, it, "$remote/$version/${it.name}") }.filterValues { it != RemoteState.SAME }
+                val published = if (metadata == null) RemoteState.DIFFERENT in changed.values else changed.isNotEmpty()
+                if (version in existing && !VersionOrder.isSnapshot(version) && published) {
+                    conflicts += "$group:$artifact:$version"
+                }
+
+                changed.keys.forEach { files += it to "$remote/$version/${it.name}" }
+            }
+            uploads += ArtifactUpload(local, remote, group, artifact, new, existing, all, metadata, files)
+        }
+
+        if (conflicts.isNotEmpty() && !force.get()) {
+            throw GradleException("Already published, bump the version or pass -Pforce:\n  ${conflicts.joinToString("\n  ")}")
+        }
+
+        val schemaFile = schema.get().asFile
+        val schemaTarget = "${schemaPath.get().trimEnd('/')}/${schemaFile.name}"
+        val schemaUpload = if (highestRelease || force.get()) listOf(schemaFile to schemaTarget) else emptyList()
+        if (schemaUpload.isEmpty()) {
+            logger.lifecycle("$schemaTarget stays as it is, because this is not the highest release. Pass -Pforce to replace it.")
+        }
+
+        var count = 0
+        for (upload in uploads) {
+            count += put(server, root, upload.files)
+            if (!dryRun.get()) {
+                mergeAgain(server, upload)
+            }
+
+            count += put(server, root, upload.metadataFiles())
+        }
+        count += put(server, root, schemaUpload)
+        logger.lifecycle("${if (dryRun.get()) "Would upload" else "Uploaded"} $count file(s) for ${artifacts.size} artifact(s) to ${host.get()}")
+
+        val remote = RepositoryView.Sftp(server, mavenPath.get())
+        val view = if (dryRun.get()) RepositoryView.Overlay(RepositoryView.Local(root), remote) else remote
+        MavenIndex.update(server, mavenPath.get(), view, repositoryUrl.get(), indexOutput.get().asFile, dryRun.get(), logger)
+    }
+
+    /**
+     * Uploads files, or logs them in a dry run.
+     *
+     * @param server the files of the server
+     * @param root the folder of the staged repository
+     * @param files the local files with their remote paths, in order
+     * @return the number of files
+     */
+    private fun put(server: RemoteFiles, root: File, files: List<Pair<File, String>>): Int {
+        for ((file, target) in files) {
+            if (dryRun.get()) {
+                logger.lifecycle("Would upload ${file.relativeToOrSelf(root)} -> $target")
+                continue
+            }
+
+            server.put(file, target)
+            logger.info("Uploaded $target")
+        }
+
+        return files.size
+    }
+
+    /**
+     * Reads the metadata of an artifact again right before it is replaced, because the upload of the files takes long, and
+     * adds the versions that another publisher added since. The server has no lock, so two publishers that write the
+     * metadata of one artifact within the same few seconds can still lose a version.
+     *
+     * @param server the files of the server
+     * @param upload the artifact, whose files are uploaded
+     * @throws GradleException if another publisher replaces the metadata now, or added the same version
+     */
+    private fun mergeAgain(server: RemoteFiles, upload: ArtifactUpload) {
+        val current = server.read("${upload.remote}/$METADATA")
+        if (current == upload.metadata) {
+            return
+        }
+
+        if (current == null) {
+            throw GradleException("${upload.remote}/$METADATA is gone, because another publish replaces it at the same time. Run the task again.")
+        }
+
+        val versions = XmlParser().parseText(current).versions()
+        val taken = upload.new.filter { it in versions && it !in upload.existing && !VersionOrder.isSnapshot(it) }
+        if (taken.isNotEmpty() && !force.get()) {
+            throw GradleException("Another publish added ${taken.joinToString()} of ${upload.group}:${upload.artifact} at the same time. Check its files, then run the task again.")
+        }
+
+        writeMetadata(upload.local.resolve(METADATA), upload.group, upload.artifact, versions + upload.all.filterNot { it in versions })
+    }
+
+    /**
+     * Finds the folders of the staged artifacts.
+     *
+     * @return the folders, sorted
+     * @throws GradleException if nothing is staged
+     */
+    private fun stagedArtifacts(): List<File> {
         val root = staging.get().asFile
         val artifacts = root.walkTopDown()
             .filter { it.name == METADATA && XmlParser().parse(it).isArtifactMetadata() }
@@ -67,60 +206,32 @@ abstract class UploadMaven : SftpTask() {
             throw GradleException("Nothing staged in $root")
         }
 
-        withSftp { sftp ->
-            val uploads = mutableListOf<Pair<File, String>>()
-            val conflicts = mutableListOf<String>()
-            for (local in artifacts) {
-                val relative = local.relativeTo(root).invariantSeparatorsPath
-                val remote = "${mavenPath.get().trimEnd('/')}/$relative"
-                val staged = XmlParser().parse(local.resolve(METADATA))
-                val group = staged.text("groupId")!!
-                val artifact = staged.text("artifactId")!!
-                val new = staged.versions()
-                val existing = sftp.read("$remote/$METADATA")?.let { XmlParser().parseText(it).versions() } ?: emptyList()
+        return artifacts
+    }
 
-                val all = existing + new.filterNot { it in existing }
-                writeMetadata(local.resolve(METADATA), group, artifact, all)
+    /**
+     * Finds the versions of an artifact by its folders on the server. A folder without a POM is not a version, because
+     * its upload did not end.
+     *
+     * @param server the files of the server
+     * @param artifact the remote path of the artifact
+     * @return the versions, lowest first
+     */
+    private fun versionFolders(server: RemoteFiles, artifact: String): List<String> = server.list(artifact)
+        .filter { folder -> folder.directory && server.list("$artifact/${folder.name}").any { !it.directory && it.name.endsWith(".pom") } }
+        .map { it.name }
+        .sortedWith(VersionOrder)
 
-                for (version in new) {
-                    val files = local.resolve(version).listFiles().orEmpty().filter { it.isFile }.sorted()
-                    val changed = files.filterNot { sameAsRemote(sftp, it, "$remote/$version/${it.name}") }
-                    if (version in existing && !VersionOrder.isSnapshot(version) && changed.isNotEmpty()) {
-                        conflicts += "$group:$artifact:$version"
-                    }
-
-                    changed.forEach { uploads += it to "$remote/$version/${it.name}" }
-                }
-
-                local.listFiles { file -> file.name.startsWith(METADATA) }.orEmpty()
-                    .sortedWith(compareBy<File> { it.name == METADATA }.thenBy { it.name })
-                    .forEach { uploads += it to "$remote/${it.name}" }
-            }
-
-            if (conflicts.isNotEmpty() && !force.get()) {
-                throw GradleException("Already published, bump the version or pass -Pforce:\n  ${conflicts.joinToString("\n  ")}")
-            }
-
-            val schemaFile = schema.get().asFile
-            uploads += schemaFile to "${schemaPath.get().trimEnd('/')}/${schemaFile.name}"
-
-            for ((file, target) in uploads) {
-                if (dryRun.get()) {
-                    logger.lifecycle("Would upload ${file.relativeToOrSelf(root)} -> $target")
-                    continue
-                }
-
-                sftp.mkdirs(target.substringBeforeLast('/'))
-                sftp.putAtomic(file.path, target)
-                logger.info("Uploaded $target")
-            }
-
-            logger.lifecycle("${if (dryRun.get()) "Would upload" else "Uploaded"} ${uploads.size} file(s) for ${artifacts.size} artifact(s) to ${host.get()}")
-
-            val remote = RepositoryView.Sftp(sftp, mavenPath.get())
-            val view = if (dryRun.get()) RepositoryView.Overlay(RepositoryView.Local(root), remote) else remote
-            MavenIndex.update(sftp, mavenPath.get(), view, repositoryUrl.get(), indexOutput.get().asFile, dryRun.get(), logger)
-        }
+    /**
+     * Tells if the highest release of an artifact is one of the staged versions.
+     *
+     * @param new the staged versions
+     * @param all all versions of the artifact, on the server and staged
+     * @return `true` if it is, or if the artifact has no release
+     */
+    private fun hasHighestRelease(new: List<String>, all: List<String>): Boolean {
+        val highest = VersionOrder.highest(all.filter(VersionOrder::isRelease)) ?: return true
+        return new.any { VersionOrder.isRelease(it) && VersionOrder.compare(it, highest) == 0 }
     }
 
     /**
@@ -162,20 +273,63 @@ abstract class UploadMaven : SftpTask() {
     }
 
     /**
-     * Checks if the server already has the file with the same content, by its `.sha1` file there.
+     * Compares a staged file with the one on the server, by the `.sha1` file there.
      *
-     * @param sftp the SFTP channel
+     * @param server the files of the server
      * @param file the staged file
      * @param target the remote path of the file
-     * @return `true` if the remote SHA-1 matches the staged file
+     * @return the state of the remote file. A file without a `.sha1` file counts as missing, because its upload did not
+     *     end.
      */
-    private fun sameAsRemote(sftp: ChannelSftp, file: File, target: String): Boolean {
-        if (file.name.endsWith(".sha1") || file.name.endsWith(".md5") || file.name.endsWith(".sha256") || file.name.endsWith(".sha512")) {
-            return sftp.read(target)?.trim() == file.readText().trim()
-        }
+    private fun compareWithRemote(server: RemoteFiles, file: File, target: String): RemoteState {
+        val checksum = CHECKSUMS.keys.any { file.name.endsWith(".$it") }
+        val remote = server.read(if (checksum) target else "$target.sha1")?.trim() ?: return RemoteState.MISSING
+        val local = if (checksum) file.readText().trim() else MessageDigest.getInstance("SHA-1").digest(file.readBytes()).joinToString("") { "%02x".format(it) }
+        return if (remote.equals(local, ignoreCase = true)) RemoteState.SAME else RemoteState.DIFFERENT
+    }
 
-        val remote = sftp.read("$target.sha1")?.trim() ?: return false
-        return remote.equals(MessageDigest.getInstance("SHA-1").digest(file.readBytes()).joinToString("") { "%02x".format(it) }, ignoreCase = true)
+    /**
+     * A staged artifact and what to upload of it.
+     *
+     * @property local the staged folder
+     * @property remote the remote path of the artifact
+     * @property group the group ID
+     * @property artifact the artifact ID
+     * @property new the staged versions
+     * @property existing the versions on the server
+     * @property all the versions of both
+     * @property metadata the metadata on the server when the task started, or `null` if there was none
+     * @property files the changed files of the versions, with their remote paths
+     */
+    private class ArtifactUpload(
+        val local: File,
+        val remote: String,
+        val group: String,
+        val artifact: String,
+        val new: List<String>,
+        val existing: List<String>,
+        val all: List<String>,
+        val metadata: String?,
+        val files: List<Pair<File, String>>
+    ) {
+
+        /**
+         * Gives the metadata files, checksums first, so that clients never see new metadata with old checksums for long.
+         *
+         * @return the files with their remote paths
+         */
+        fun metadataFiles(): List<Pair<File, String>> = local.listFiles { file -> file.name.startsWith(METADATA) }.orEmpty()
+            .sortedWith(compareBy<File> { it.name == METADATA }.thenBy { it.name })
+            .map { it to "$remote/${it.name}" }
+    }
+
+    /**
+     * What the server has for a staged file.
+     */
+    private enum class RemoteState {
+        SAME,
+        DIFFERENT,
+        MISSING
     }
 
     private companion object {

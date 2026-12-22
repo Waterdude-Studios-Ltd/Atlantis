@@ -25,6 +25,9 @@ dependencies {
     implementation("org.ow2.asm:asm-tree:9.8")
     implementation("org.ow2.asm:asm-analysis:9.8")
     implementation("com.electronwill.night-config:toml:3.8.3")
+    implementation("org.apache.maven:maven-artifact:3.8.5") {
+        isTransitive = false
+    }
 
     testImplementation(platform("org.junit:junit-bom:5.11.4"))
     testImplementation("org.junit.jupiter:junit-jupiter")
@@ -33,6 +36,10 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+}
+
+sourceSets.test {
+    kotlin.srcDir("../addon-gradle/src/sharedTest/kotlin")
 }
 
 sourceSets.main {

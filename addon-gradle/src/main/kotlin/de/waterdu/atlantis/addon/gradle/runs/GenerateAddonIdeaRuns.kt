@@ -415,6 +415,19 @@ abstract class GenerateAddonIdeaRuns : DefaultTask() {
         internal fun fileName(name: String): String = name.replace(Regex("[^a-zA-Z0-9\$_]"), "_") + ".xml"
 
         /**
+         * Gives the file name of a run configuration that Loom writes. In a subproject, Loom adds the project path to the
+         * end of the name.
+         *
+         * @param project the project of the run
+         * @param name the name of the run
+         * @return the file name, for example `Addon_Server__Fabric__None____addon__addon.xml` in the project `:addon`
+         */
+        internal fun loomFileName(project: Project, name: String): String {
+            val suffix = if (project == project.rootProject) "" else project.path.replace(':', '_')
+            return fileName(name).removeSuffix(".xml") + suffix + ".xml"
+        }
+
+        /**
          * Gives the XML of an IntelliJ Gradle run configuration.
          *
          * @param name the name of the run

@@ -19,7 +19,8 @@ import java.io.IOException
  * task passes and says so. [RunTarget.resolve] gives the order in which the task finds the cell.
  *
  * With `--all`, it stops each running server of the addon project: it sends `stop` to the server of each cell whose RCON
- * answers, also a cell that is no longer selected, and then waits for all of them.
+ * answers, also a cell that is no longer selected, and then waits for all of them. A server that refuses the login, such
+ * as the server of another project on the same port, does not hold up the others: the task fails after they stopped.
  */
 @UntrackedTask(because = "it talks to a running server")
 abstract class AddonStop : DefaultTask() {
@@ -92,8 +93,18 @@ abstract class AddonStop : DefaultTask() {
         } else {
             listOf(RunTarget.resolve(directory, cell.orNull, activeRun.get().asFile, cells.get(), basePort.get()))
         }
-        val stopping = targets.mapNotNull(::sendStop)
-        if (stopping.isEmpty()) {
+        val refused = mutableListOf<IOException>()
+        val problems = mutableListOf<String>()
+        val stopping = targets.mapNotNull { target ->
+            try {
+                sendStop(target)
+            } catch (e: IOException) {
+                refused += e
+                problems += "Could not log in over RCON to ${target.description}: ${e.message}."
+                null
+            }
+        }
+        if (stopping.isEmpty() && problems.isEmpty()) {
             val nothing = if (all.get()) "no server of the addon is running" else "${targets.single().description} is not running"
             logger.lifecycle("Nothing to stop: $nothing.")
             return
@@ -110,7 +121,11 @@ abstract class AddonStop : DefaultTask() {
 
         if (failed.isNotEmpty()) {
             val names = failed.joinToString(" and ") { it.first.description }
-            throw GradleException("${names.replaceFirstChar(Char::uppercaseChar)} did not stop in ${timeoutSeconds.get()} seconds.")
+            problems += "${names.replaceFirstChar(Char::uppercaseChar)} did not stop in ${timeoutSeconds.get()} seconds."
+        }
+
+        if (problems.isNotEmpty()) {
+            throw GradleException(problems.joinToString("\n"), refused.firstOrNull())
         }
     }
 
@@ -120,7 +135,7 @@ abstract class AddonStop : DefaultTask() {
      * @param target the server
      * @return the server and its RCON connection, which waits for the server to close it, or `null` if the server does
      *     not run
-     * @throws GradleException if the server refuses the RCON password
+     * @throws IOException if the login fails
      */
     private fun sendStop(target: RunTarget): Pair<RunTarget, RconClient>? {
         val rcon = target.rcon() ?: return null
@@ -134,7 +149,7 @@ abstract class AddonStop : DefaultTask() {
             client.login(rcon.password)
         } catch (e: IOException) {
             client.close()
-            throw GradleException("Could not log in over RCON to ${rcon.host}:${rcon.port}: ${e.message}", e)
+            throw IOException("${e.message} at ${rcon.host}:${rcon.port}", e)
         }
 
         runCatching { client.command("stop") }.onFailure { e -> logger.info("No answer to stop: ${e.message}") }

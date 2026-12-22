@@ -19,7 +19,7 @@ import java.nio.charset.StandardCharsets
  * @param port the RCON port of the server
  * @param timeoutMillis the connect and read timeout, in milliseconds
  */
-class RconClient(host: String, port: Int, timeoutMillis: Int = DEFAULT_TIMEOUT) : Closeable {
+class RconClient(host: String, port: Int, private val timeoutMillis: Int = DEFAULT_TIMEOUT) : Closeable {
 
     private val socket = Socket()
     private val input: DataInputStream
@@ -48,15 +48,20 @@ class RconClient(host: String, port: Int, timeoutMillis: Int = DEFAULT_TIMEOUT) 
     }
 
     /**
-     * Runs a console command.
+     * Runs a console command. The server runs it on its main thread and answers after it, so a busy server answers late.
      *
      * @param command the command, without a leading slash
+     * @param answerMillis how long to wait for the answer, in milliseconds. After a timeout, the client cannot be used
+     *     again.
+     * @param onWait runs about once a second until the answer comes
      * @return the output of the command
+     * @throws SocketTimeoutException if the server does not answer in time
      * @throws IOException if the connection fails
      */
-    fun command(command: String): String {
+    fun command(command: String, answerMillis: Int = timeoutMillis, onWait: () -> Unit = {}): String {
         val id = send(TYPE_COMMAND, command)
-        val response = read()
+        val first = awaitAnswer(answerMillis, onWait)
+        val response = read(first)
         if (response.id != id) {
             throw IOException("Unexpected RCON response ID ${response.id}, expected $id")
         }
@@ -110,13 +115,44 @@ class RconClient(host: String, port: Int, timeoutMillis: Int = DEFAULT_TIMEOUT) 
     }
 
     /**
+     * Waits for the first byte of an answer.
+     *
+     * @param answerMillis how long to wait, in milliseconds
+     * @param onWait runs about once a second until the byte comes
+     * @return the byte
+     * @throws SocketTimeoutException if no byte comes in time
+     */
+    private fun awaitAnswer(answerMillis: Int, onWait: () -> Unit): Byte {
+        val deadline = System.nanoTime() + answerMillis * NANOS_PER_MILLI
+        try {
+            while (true) {
+                val left = ((deadline - System.nanoTime()) / NANOS_PER_MILLI).coerceIn(1, WAIT_MILLIS)
+                socket.soTimeout = left.toInt()
+                try {
+                    return input.readByte()
+                } catch (e: SocketTimeoutException) {
+                    if (System.nanoTime() >= deadline) {
+                        throw e
+                    }
+
+                    onWait()
+                }
+            }
+        } finally {
+            socket.soTimeout = timeoutMillis
+        }
+    }
+
+    /**
      * Reads a packet.
      *
+     * @param first the first byte of the packet
      * @return the packet
      */
-    private fun read(): Packet {
+    private fun read(first: Byte = input.readByte()): Packet {
         val header = ByteArray(Int.SIZE_BYTES)
-        input.readFully(header)
+        header[0] = first
+        input.readFully(header, 1, header.size - 1)
         val length = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN).int
         if (length < MIN_LENGTH || length > MAX_LENGTH) {
             throw IOException("Invalid RCON packet length $length")
@@ -146,6 +182,7 @@ class RconClient(host: String, port: Int, timeoutMillis: Int = DEFAULT_TIMEOUT) 
         private const val MAX_LENGTH = 1 shl 20
         private const val BUFFER_SIZE = 4096
         private const val POLL_MILLIS = 500
+        private const val WAIT_MILLIS = 1_000L
         private const val NANOS_PER_MILLI = 1_000_000L
 
         /**

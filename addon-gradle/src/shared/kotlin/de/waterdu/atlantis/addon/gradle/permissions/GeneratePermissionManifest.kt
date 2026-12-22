@@ -49,7 +49,7 @@ abstract class GeneratePermissionManifest : DefaultTask() {
         val scanner = PermissionScanner()
         classes.asFileTree.matching { include("**/*.class") }.visit {
             if (!isDirectory) {
-                scanner.scan(file.readBytes())
+                scanner.scan(file.readBytes(), path)
             }
         }
 

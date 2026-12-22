@@ -155,7 +155,8 @@ object FabricRuns {
 
         loom.runs.create(RunNames.serverRun(cell)) {
             server()
-            configName = RunNames.serverIdeName(cell)
+            configName = RunNames.serverIdeName(project, cell)
+            appendProjectPathToConfigName.set(false)
             source(addonRun)
             runDir(RunFolders.server(cell))
             ideConfigGenerated(true)
@@ -167,7 +168,7 @@ object FabricRuns {
         }
         RecordActiveRun.recordBefore(this, cell, task)
         val before = "${GenerateAddonIdeaRuns.taskPath(this, prepare.name)} ${RecordActiveRun.taskPath(this, cell)}"
-        val fileName = GenerateAddonIdeaRuns.fileName(RunNames.serverIdeName(cell))
+        val fileName = GenerateAddonIdeaRuns.loomFileName(this, RunNames.serverIdeName(this, cell))
         ideaRuns.configure {
             gameFolders.add(layout.projectDirectory.dir(RunFolders.server(cell)).asFile)
             beforeRuns.put(fileName, before)
@@ -193,12 +194,14 @@ object FabricRuns {
             tasks.named(addonRunClient.classesTaskName) { dependsOn(prepare) }
         } else {
             val path = GenerateAddonIdeaRuns.taskPath(this, prepare.name)
-            ideaRuns.configure { beforeRuns.put(GenerateAddonIdeaRuns.fileName(RunNames.clientIdeName(cell)), path) }
+            val clientFile = GenerateAddonIdeaRuns.loomFileName(this, RunNames.clientIdeName(this, cell))
+            ideaRuns.configure { beforeRuns.put(clientFile, path) }
         }
 
         loom.runs.create(RunNames.clientRun(cell)) {
             client()
-            configName = RunNames.clientIdeName(cell)
+            configName = RunNames.clientIdeName(project, cell)
+            appendProjectPathToConfigName.set(false)
             source(addonRunClient)
             runDir(RunFolders.client(cell))
             ideConfigGenerated(true)
@@ -209,7 +212,7 @@ object FabricRuns {
             group = GROUP
             dependsOn(prepare)
         }
-        val fileName = GenerateAddonIdeaRuns.fileName(RunNames.clientIdeName(cell))
+        val fileName = GenerateAddonIdeaRuns.loomFileName(this, RunNames.clientIdeName(this, cell))
         ideaRuns.configure {
             gameFolders.add(layout.projectDirectory.dir(RunFolders.client(cell)).asFile)
             loomRuns.add(fileName)
@@ -242,7 +245,7 @@ object FabricRuns {
             jvmArgs.add(provider { "-D${HotswapArguments.DEV_PROPERTY}=${jar.get().archiveFile.get().asFile.absolutePath}" })
         }
         RecordActiveRun.recordBefore(this, cell, task)
-        addGradleRun(ideaRuns, RunNames.serverIdeName(cell), task, RunFolders.server(cell))
+        addGradleRun(ideaRuns, RunNames.serverIdeName(project, cell), task, RunFolders.server(cell))
         return task
     }
 
@@ -267,7 +270,7 @@ object FabricRuns {
             jvmArgs.add(provider { "-D${HotswapArguments.DEV_PROPERTY}=${jar.get().archiveFile.get().asFile.absolutePath}" })
             jvmArgs.add(HotswapArguments.NO_WATCH)
         }
-        addGradleRun(ideaRuns, RunNames.clientIdeName(cell), task, RunFolders.client(cell))
+        addGradleRun(ideaRuns, RunNames.clientIdeName(project, cell), task, RunFolders.client(cell))
     }
 
     /**
