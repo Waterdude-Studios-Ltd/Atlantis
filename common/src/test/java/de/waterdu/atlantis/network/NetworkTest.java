@@ -266,6 +266,19 @@ class NetworkTest {
     }
 
     /**
+     * Checks that the server does not have the addon for a client whose connection closed, although the player is still
+     * there until the client handles the disconnection. A client that reads a synced value after a failed request asks this.
+     */
+    @Test
+    void aClosedConnectionHasNoAddon() {
+        assertThat(Network.serverHasAddon(POINTS)).isTrue();
+
+        this.client.accepting = false;
+
+        assertThat(Network.serverHasAddon(POINTS)).isFalse();
+    }
+
+    /**
      * Checks that a request handler can return a future, and that the reply goes when the future completes.
      */
     @Test

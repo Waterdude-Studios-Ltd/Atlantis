@@ -26,9 +26,9 @@ class ConfirmationTest {
         assertThat(this.click(500)).isEqualTo(Confirmation.Result.CONFIRMED);
         assertThat(this.confirmation.isArmed(this.player, 500)).isFalse();
         assertThat(this.click(2000)).isEqualTo(Confirmation.Result.ARMED);
-        assertThat(this.confirmation.expire(2500)).isEmpty();
-        assertThat(this.confirmation.expire(3000)).containsExactly(this.player);
-        assertThat(this.confirmation.expire(3100)).isEmpty();
+        assertThat(this.confirmation.expire(player -> 2500)).isEmpty();
+        assertThat(this.confirmation.expire(player -> 3000)).containsExactly(this.player);
+        assertThat(this.confirmation.expire(player -> 3100)).isEmpty();
         assertThat(this.click(3100)).isEqualTo(Confirmation.Result.ARMED);
     }
 

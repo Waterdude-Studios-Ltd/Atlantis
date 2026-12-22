@@ -1,9 +1,9 @@
 package de.waterdu.atlantis.gametest.ui;
 
-import de.waterdu.atlantis.Settings;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.gametest.GameTestConnections;
 import de.waterdu.atlantis.gametest.GameTestPlayers;
+import de.waterdu.atlantis.gametest.GameTestWaits;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
@@ -39,7 +39,6 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -114,7 +113,7 @@ public final class PageClickGameTest {
                     PageClickGameTest.click(player, 0, ClickType.PICKUP);
                     player.doCloseContainer();
                 })
-                .thenIdle(50)
+                .thenWaitUntil(GameTestWaits.settled(helper))
                 .thenExecute(() -> helper.assertValueEqual(runs.get(), 0, "runs of the button"))
                 .thenSucceed();
     }
@@ -130,12 +129,13 @@ public final class PageClickGameTest {
         var player = GameTestPlayers.mock(helper);
         var runs = new AtomicInteger();
         var hold = new CountDownLatch(1);
+        GameTestWaits.atTheEnd(helper, hold::countDown);
         var page = AtlantisUI.createPage(
                 PageOptions.builder().rows(1).build(),
                 Button.builder().item(Items.EMERALD).index(0).async().onClick(click -> {
                     runs.incrementAndGet();
                     try {
-                        hold.await(1, TimeUnit.MINUTES);
+                        hold.await(10, TimeUnit.MINUTES);
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
                     }
@@ -155,7 +155,7 @@ public final class PageClickGameTest {
                 .thenWaitUntil(() -> helper.assertTrue(PageClickGameTest.container(player) != menu.get(), "the page did not refresh"))
                 .thenIdle(20)
                 .thenExecute(() -> PageClickGameTest.click(player, 0, ClickType.PICKUP))
-                .thenIdle(20)
+                .thenWaitUntil(GameTestWaits.settled(helper))
                 .thenExecute(() -> {
                     helper.assertValueEqual(runs.get(), 1, "runs while the first handler runs");
                     hold.countDown();
@@ -199,12 +199,13 @@ public final class PageClickGameTest {
         var player = GameTestPlayers.mock(helper);
         var started = new CountDownLatch(1);
         var hold = new CountDownLatch(1);
+        GameTestWaits.atTheEnd(helper, hold::countDown);
         var page = AtlantisUI.createPage(
                 PageOptions.builder().rows(1).build(),
                 Button.builder().item(Items.EMERALD).index(0).async().onClick(click -> {
                     started.countDown();
                     try {
-                        hold.await(1, TimeUnit.MINUTES);
+                        hold.await(10, TimeUnit.MINUTES);
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
                     }
@@ -269,8 +270,8 @@ public final class PageClickGameTest {
     @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
     public static void aDoubleClickDoesNotConfirm(GameTestHelper helper) {
         var player = GameTestPlayers.mock(helper);
+        var clock = TestClock.of(player);
         var runs = new AtomicInteger();
-        var last = new AtomicLong();
         var button = ConfirmedButtons.confirmed(Button.builder().name("Delete").item(Items.BARRIER).index(4), click -> runs.incrementAndGet());
         AtlantisUI.open(player, AtlantisUI.createPage(PageOptions.builder().rows(1).build(), button.build()));
 
@@ -278,19 +279,27 @@ public final class PageClickGameTest {
                 .thenWaitUntil(() -> PageClickGameTest.unlocked(player))
                 .thenExecute(() -> PageClickGameTest.click(player, 4, ClickType.PICKUP))
                 .thenWaitUntil(() -> PageClickGameTest.unlocked(player))
-                .thenExecute(() -> PageClickGameTest.click(player, 4, ClickType.PICKUP))
+                .thenExecute(() -> {
+                    clock.advance(150);
+                    PageClickGameTest.click(player, 4, ClickType.PICKUP);
+                })
                 .thenWaitUntil(() -> PageClickGameTest.unlocked(player))
-                .thenExecute(() -> PageClickGameTest.click(player, 4, ClickType.PICKUP_ALL))
+                .thenExecute(() -> {
+                    clock.advance(80);
+                    PageClickGameTest.click(player, 4, ClickType.PICKUP_ALL);
+                })
                 .thenWaitUntil(() -> PageClickGameTest.unlocked(player))
                 .thenExecute(() -> {
                     helper.assertValueEqual(runs.get(), 0, "runs after a double click");
+                    clock.advance(100);
                     PageClickGameTest.click(player, 4, ClickType.PICKUP);
-                    last.set(System.currentTimeMillis());
                 })
                 .thenWaitUntil(() -> PageClickGameTest.unlocked(player))
-                .thenExecute(() -> helper.assertValueEqual(runs.get(), 0, "runs after three quick clicks"))
-                .thenWaitUntil(() -> helper.assertTrue(System.currentTimeMillis() - last.get() >= 400, "waiting for the pause"))
-                .thenExecute(() -> PageClickGameTest.click(player, 4, ClickType.PICKUP))
+                .thenExecute(() -> {
+                    helper.assertValueEqual(runs.get(), 0, "runs after three quick clicks");
+                    clock.advance(400);
+                    PageClickGameTest.click(player, 4, ClickType.PICKUP);
+                })
                 .thenWaitUntil(() -> helper.assertValueEqual(runs.get(), 1, "runs after the pause"))
                 .thenSucceed();
     }
@@ -303,20 +312,19 @@ public final class PageClickGameTest {
     @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
     public static void aDoubleClickWithALateSecondPressDoesNotConfirm(GameTestHelper helper) {
         var player = GameTestPlayers.mock(helper);
+        var clock = TestClock.of(player);
         var runs = new AtomicInteger();
-        var armed = new AtomicLong();
         var button = ConfirmedButtons.confirmed(Button.builder().name("Delete").item(Items.BARRIER).index(4), click -> runs.incrementAndGet());
         AtlantisUI.open(player, AtlantisUI.createPage(PageOptions.builder().rows(1).build(), button.build()));
 
         helper.startSequence()
                 .thenWaitUntil(() -> PageClickGameTest.unlocked(player))
-                .thenExecute(() -> {
-                    PageClickGameTest.click(player, 4, ClickType.PICKUP);
-                    armed.set(System.currentTimeMillis());
-                })
-                .thenWaitUntil(() -> helper.assertTrue(System.currentTimeMillis() - armed.get() >= 400, "waiting for the release"))
+                .thenExecute(() -> PageClickGameTest.click(player, 4, ClickType.PICKUP))
                 .thenWaitUntil(() -> PageClickGameTest.unlocked(player))
-                .thenExecute(() -> PageClickGameTest.click(player, 4, ClickType.PICKUP_ALL))
+                .thenExecute(() -> {
+                    clock.advance(400);
+                    PageClickGameTest.click(player, 4, ClickType.PICKUP_ALL);
+                })
                 .thenIdle(5)
                 .thenWaitUntil(() -> PageClickGameTest.unlocked(player))
                 .thenExecute(() -> helper.assertValueEqual(runs.get(), 0, "runs after the double click"))
@@ -335,7 +343,8 @@ public final class PageClickGameTest {
         var second = GameTestPlayers.mock(helper);
         var confirms = new AtomicInteger();
         var presses = new AtomicInteger();
-        var clickedAt = new AtomicLong();
+        TestClock.of(first);
+        TestClock.of(second);
         var page = AtlantisUI.createPage(
                 PageOptions.builder().rows(1).build(),
                 ConfirmedButtons.confirmed(Button.builder().name("Delete").item(Items.BARRIER).index(4), click -> confirms.incrementAndGet()).build(),
@@ -347,12 +356,8 @@ public final class PageClickGameTest {
         helper.startSequence()
                 .thenWaitUntil(() -> PageClickGameTest.unlocked(first))
                 .thenWaitUntil(() -> PageClickGameTest.unlocked(second))
-                .thenExecute(() -> {
-                    PageClickGameTest.click(first, 4, ClickType.PICKUP);
-                    clickedAt.set(System.currentTimeMillis());
-                })
+                .thenExecute(() -> PageClickGameTest.click(first, 4, ClickType.PICKUP))
                 .thenWaitUntil(() -> helper.assertValueEqual(PageClickGameTest.name(first, 4), "Click again to confirm", "name for the first player"))
-                .thenWaitUntil(() -> helper.assertTrue(System.currentTimeMillis() - clickedAt.get() >= 400, "waiting for the pause"))
                 .thenExecute(() -> {
                     helper.assertValueEqual(PageClickGameTest.name(second, 4), "Delete", "name for the second player");
                     PageClickGameTest.click(second, 4, ClickType.PICKUP);
@@ -368,7 +373,7 @@ public final class PageClickGameTest {
                 .thenWaitUntil(() -> helper.assertValueEqual(presses.get(), 2, "presses of two players"))
                 .thenWaitUntil(() -> PageClickGameTest.unlocked(first))
                 .thenExecute(() -> PageClickGameTest.click(first, 0, ClickType.PICKUP))
-                .thenIdle(20)
+                .thenWaitUntil(GameTestWaits.settled(helper))
                 .thenExecute(() -> {
                     helper.assertValueEqual(presses.get(), 2, "presses after a second press");
                     first.doCloseContainer();
@@ -390,6 +395,7 @@ public final class PageClickGameTest {
         var player = GameTestPlayers.mock(helper);
         var singles = new AtomicInteger();
         var doubles = new AtomicInteger();
+        TestClock.of(player);
         var page = AtlantisUI.createPage(
                 PageOptions.builder().rows(1).build(),
                 Button.builder().item(Items.STONE).index(0).build(),
@@ -517,6 +523,7 @@ public final class PageClickGameTest {
                 new Row("eight left, high ping", 0, List.of(Packet.PRESS, Packet.ALL, Packet.PUT_BACK, Packet.PRESS, Packet.ALL, Packet.PUT_BACK, Packet.PRESS, Packet.ALL), 8, 3, 5)
         );
         var player = GameTestPlayers.mock(helper);
+        var clock = TestClock.of(player);
         var sequence = helper.startSequence();
         for (var row : rows) {
             var runs = new ConcurrentHashMap<String, Integer>();
@@ -532,7 +539,10 @@ public final class PageClickGameTest {
                     .thenWaitUntil(() -> helper.assertTrue(AtlantisUI.openPage(player) == page, "the page is not open"));
             for (var packet : row.packets()) {
                 sequence.thenWaitUntil(() -> PageClickGameTest.unlocked(player))
-                        .thenExecute(() -> PageClickGameTest.send(player, 4, row.mouse(), packet));
+                        .thenExecute(() -> {
+                            clock.advance(100);
+                            PageClickGameTest.send(player, 4, row.mouse(), packet);
+                        });
             }
 
             sequence.thenIdle(5)
@@ -558,6 +568,7 @@ public final class PageClickGameTest {
     @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
     public static void aQuickClickOnAnotherButtonRunsIt(GameTestHelper helper) {
         var player = GameTestPlayers.mock(helper);
+        TestClock.of(player);
         var runs = new ConcurrentLinkedQueue<Integer>();
         AtlantisUI.open(player, AtlantisUI.createPage(
                 PageOptions.builder().rows(1).build(),
@@ -583,6 +594,7 @@ public final class PageClickGameTest {
     @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
     public static void aShiftDoubleClickRunsAShiftConfirmedButtonOnce(GameTestHelper helper) {
         var player = GameTestPlayers.mock(helper);
+        TestClock.of(player);
         var runs = new ConcurrentLinkedQueue<Integer>();
         AtlantisUI.open(player, AtlantisUI.createPage(
                 PageOptions.builder().rows(1).build(),
@@ -594,11 +606,11 @@ public final class PageClickGameTest {
                 .thenWaitUntil(() -> PageClickGameTest.unlocked(player))
                 .thenExecute(() -> PageClickGameTest.send(player, 4, 0, Packet.SHIFT))
                 .thenWaitUntil(() -> PageClickGameTest.unlocked(player))
-                .thenExecute(() -> PageClickGameTest.withLongDoubleClick(() -> {
+                .thenExecute(() -> {
                     PageClickGameTest.send(player, 3, 0, Packet.SHIFT);
                     PageClickGameTest.send(player, 4, 0, Packet.SHIFT);
-                }))
-                .thenIdle(20)
+                })
+                .thenWaitUntil(GameTestWaits.settled(helper))
                 .thenExecute(() -> helper.assertTrue(List.copyOf(runs).equals(List.of(4)), "runs: " + runs))
                 .thenSucceed();
     }
@@ -618,14 +630,13 @@ public final class PageClickGameTest {
         helper.startSequence()
                 .thenWaitUntil(() -> PageClickGameTest.unlocked(player))
                 .thenExecute(() -> PageClickGameTest.container(player).clicked(AtlantisContainerMenuInternal.OUTSIDE_SCREEN_INDEX, 1, ClickType.THROW, player))
-                .thenIdle(50)
+                .thenWaitUntil(GameTestWaits.settled(helper))
                 .thenExecute(() -> helper.assertTrue(AtlantisUI.openPage(player) == editor, "another page opened"))
                 .thenSucceed();
     }
 
     /**
-     * Sends a click packet of the client for a slot of the open page. The double-click delay is one minute during the
-     * click, so that a slow server does not change its rate.
+     * Sends a click packet of the client for a slot of the open page.
      *
      * @param player the player
      * @param slot the slot
@@ -640,24 +651,7 @@ public final class PageClickGameTest {
             case SHIFT -> ClickType.QUICK_MOVE;
         };
         var cursor = packet == Packet.PRESS || packet == Packet.ALL ? menu.getSlot(slot).getItem().copy() : ItemStack.EMPTY;
-        PageClickGameTest.withLongDoubleClick(() -> player.connection.handleContainerClick(new ServerboundContainerClickPacket(menu.containerId, menu.getStateId(), slot, mouse, type, cursor, new Int2ObjectOpenHashMap<>())));
-    }
-
-    /**
-     * Runs a task with a double-click delay of one minute, and sets the delay back after it, also if the task throws. The
-     * rate of a click is found in the task that handles it.
-     *
-     * @param task the task
-     */
-    static void withLongDoubleClick(Runnable task) {
-        var settings = Settings.get();
-        var delay = settings.getDoubleClickDelay();
-        settings.setDoubleClickDelay(TimeUnit.MINUTES.toMillis(1));
-        try {
-            task.run();
-        } finally {
-            settings.setDoubleClickDelay(delay);
-        }
+        player.connection.handleContainerClick(new ServerboundContainerClickPacket(menu.containerId, menu.getStateId(), slot, mouse, type, cursor, new Int2ObjectOpenHashMap<>()));
     }
 
     /**
@@ -762,7 +756,7 @@ public final class PageClickGameTest {
                     PageClickGameTest.container(player).clicked(3, 1, ClickType.PICKUP, player);
                 })
                 .thenWaitUntil(() -> helper.assertTrue(player.containerMenu == player.inventoryMenu, "the editor is still open"))
-                .thenIdle(50)
+                .thenWaitUntil(GameTestWaits.settled(helper))
                 .thenExecute(() -> helper.assertTrue(AtlantisUI.openPage(player) == null, "the palette opened"))
                 .thenSucceed();
     }

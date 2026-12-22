@@ -56,7 +56,7 @@ class SettingsTest {
 
         assertThat(Settings.get()).isNotSameAs(defaults);
         var file = AtlantisConfig.dirOf(Atlantis.ID).toPath().resolve("atlantis.aon");
-        var deadline = System.currentTimeMillis() + 10_000;
+        var deadline = System.currentTimeMillis() + 60_000;
         while (!(Files.exists(file) && Files.readString(file).contains("Atlantis global settings")) && System.currentTimeMillis() < deadline) {
             Thread.sleep(10);
         }

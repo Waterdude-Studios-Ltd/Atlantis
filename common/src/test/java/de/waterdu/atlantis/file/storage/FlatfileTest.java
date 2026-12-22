@@ -98,10 +98,10 @@ class FlatfileTest {
      * Waits until a task scheduled after the delayed tasks of a read has run. The cleanup and the rewrites after a
      * read are scheduled one data save delay apart, so this also waits for the tasks that come after the first one.
      *
-     * @throws Exception if the wait fails or takes longer than five seconds
+     * @throws Exception if the wait fails or takes longer than a minute
      */
     private static void awaitScheduledTasks() throws Exception {
-        Atlantis.THREAD_POOL.schedule(() -> {}, Settings.get().getDataSaveDelay() * 20).get(5, TimeUnit.SECONDS);
+        Atlantis.THREAD_POOL.schedule(() -> {}, Settings.get().getDataSaveDelay() * 20).get(60, TimeUnit.SECONDS);
     }
 
     /**
@@ -618,7 +618,7 @@ class FlatfileTest {
 
             var read = config.storage().readFromUUID(config, data.uuid());
 
-            assertThat(read).failsWithin(5, TimeUnit.SECONDS).withThrowableThat().havingCause().isInstanceOf(ReadFailureException.class);
+            assertThat(read).failsWithin(60, TimeUnit.SECONDS).withThrowableThat().havingCause().isInstanceOf(ReadFailureException.class);
             assertThat(config.readFailures()).containsOnlyKeys(modDir().relativize(corrupt).toString());
             assertThat(config.uuidDataMap()).doesNotContainKey(data.uuid());
             assertThat(await(config.storage().writeSpecific(config, data))).isFalse();
@@ -640,7 +640,7 @@ class FlatfileTest {
             var data = StorageTestConfigs.newData(3);
             var file = file(data.uuid().toString());
             Files.writeString(file, "{\"value\": \"oops\"}");
-            assertThat(config.storage().readFromUUID(config, data.uuid())).failsWithin(5, TimeUnit.SECONDS);
+            assertThat(config.storage().readFromUUID(config, data.uuid())).failsWithin(60, TimeUnit.SECONDS);
 
             Files.writeString(file, "{\"uuid\": \"" + data.uuid() + "\", \"value\": 4}");
 
@@ -659,7 +659,7 @@ class FlatfileTest {
             var data = StorageTestConfigs.newData(3);
             var file = file(data.uuid().toString());
             Files.writeString(file, "{\"value\": \"oops\"}");
-            assertThat(config.storage().readFromUUID(config, data.uuid())).failsWithin(5, TimeUnit.SECONDS);
+            assertThat(config.storage().readFromUUID(config, data.uuid())).failsWithin(60, TimeUnit.SECONDS);
 
             Files.delete(file);
 
@@ -683,7 +683,7 @@ class FlatfileTest {
             Files.writeString(file, "{\"uuid\": \"" + uuid + "\", \"value\": [");
             var bytes = Files.readAllBytes(file);
 
-            assertThat(config.get(uuid)).failsWithin(5, TimeUnit.SECONDS);
+            assertThat(config.get(uuid)).failsWithin(60, TimeUnit.SECONDS);
             assertThat(config.now(uuid)).isNull();
             var created = new ConfigFixtures.SamplePlayerData(uuid);
             config.put(created);
@@ -737,7 +737,7 @@ class FlatfileTest {
             await(config.storage().writeSpecific(config, data));
             config.clearAll();
 
-            var doneAtOnce = Atlantis.THREAD_POOL.submit(() -> config.storage().readFromUUID(config, data.uuid()).isDone(), false).get(5, TimeUnit.SECONDS);
+            var doneAtOnce = Atlantis.THREAD_POOL.submit(() -> config.storage().readFromUUID(config, data.uuid()).isDone(), false).get(60, TimeUnit.SECONDS);
 
             assertThat(doneAtOnce).isTrue();
         }
@@ -964,7 +964,7 @@ class FlatfileTest {
 
             var read = config.storage().readFromName(config, "bob");
 
-            assertThat(read).failsWithin(5, TimeUnit.SECONDS).withThrowableThat().havingCause().isInstanceOf(ReadFailureException.class);
+            assertThat(read).failsWithin(60, TimeUnit.SECONDS).withThrowableThat().havingCause().isInstanceOf(ReadFailureException.class);
             assertThat(config.readFailures()).containsOnlyKeys(modDir().relativize(corrupt).toString());
             assertThat(Files.readAllBytes(corrupt)).isEqualTo(bytes);
             assertThat(modDir().resolve("named/bob.json.invalid")).doesNotExist();

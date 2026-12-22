@@ -70,6 +70,7 @@ public final class UntrustedTextGameTest {
             var translation = loader.componentTranslation(PERCENT_BEFORE);
 
             helper.assertTrue(components.isEmpty() || texts, "only some lang entries parse as texts: " + components.keySet());
+            helper.assertTrue(texts == (AtlantisGameTest.Loader.running() == AtlantisGameTest.Loader.NEOFORGE), "lang entries that parse as texts: " + components.keySet());
             helper.assertTrue(texts == (translation != null), "the loader hook gives " + translation + " with texts " + texts);
             if (translation != null) {
                 var inserted = loader.insertedArgument(translation.getSiblings().getFirst().getContents());

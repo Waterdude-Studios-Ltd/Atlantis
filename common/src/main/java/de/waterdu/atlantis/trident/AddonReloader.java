@@ -1540,7 +1540,8 @@ public final class AddonReloader {
     /**
      * Runs the setup of an addon only for the content that needs it, before {@link #turnOff} turns the addon off: a
      * dependency of the addon is not set up, so the addon cannot run, but its teardown cleared what the content needs.
-     * It does what the start does for such an addon, so it replays no lifecycle events. A failure is logged.
+     * It does what the start does for such an addon, so it replays no lifecycle events. A failure is logged. Without a
+     * failure, the new content replaces the old one, whose state the teardown ended.
      *
      * @param container the addon
      * @return the main class if its {@link Addon.Setup} ran, else {@code null}
@@ -1555,6 +1556,10 @@ public final class AddonReloader {
             AddonReloader.runSetup(container, main, null, false, setupRan, failures);
         } catch (ClassNotFoundException | RuntimeException | LinkageError e) {
             failures.add(e);
+        }
+
+        if (failures.isEmpty()) {
+            AddonReloader.settleContent(id, true);
         }
 
         failures.forEach(failure -> TridentLogger.warn("Failed to set up addon {} for its registry content: {}", id, AddonReloader.data(failure).plain()));
@@ -2190,7 +2195,7 @@ public final class AddonReloader {
             }
 
             if (failed > 0) {
-                AddonRegistries.markRestartRequired(this.addonId, "a failed change could not be undone");
+                AddonRegistries.markRestartRequired(this.addonId, AddonRegistries.UNDO_FAILED);
                 log.add("Could not undo {} of the failed change, addon {} needs a restart!", TridentMessage.count(failed, "step", "steps"), this.addonId);
             }
         }

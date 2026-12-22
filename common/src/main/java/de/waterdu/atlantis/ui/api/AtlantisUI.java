@@ -474,6 +474,7 @@ public final class AtlantisUI {
         AtlantisUI.OPEN_SEQUENCE.remove(uuid);
         ClickLocks.release(uuid);
         CreativeSlotGuard.forget(uuid);
+        ConfirmedButtons.forget(uuid);
     }
 
     /**

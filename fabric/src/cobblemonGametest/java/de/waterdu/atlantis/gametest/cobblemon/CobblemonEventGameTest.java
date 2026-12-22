@@ -3,14 +3,22 @@ package de.waterdu.atlantis.gametest.cobblemon;
 import com.cobblemon.mod.common.CobblemonEntities;
 import com.cobblemon.mod.common.api.Priority;
 import com.cobblemon.mod.common.api.events.CobblemonEvents;
+import com.cobblemon.mod.common.api.events.pokemon.HeldItemEvent;
 import com.cobblemon.mod.common.api.pokeball.PokeBalls;
 import com.cobblemon.mod.common.api.pokeball.catching.CaptureContext;
 import com.cobblemon.mod.common.api.pokemon.experience.CommandExperienceSource;
+import com.cobblemon.mod.common.api.storage.party.PartyPosition;
+import com.cobblemon.mod.common.client.storage.ClientParty;
 import com.cobblemon.mod.common.entity.pokeball.EmptyPokeBallEntity;
 import com.cobblemon.mod.common.entity.pokemon.PokemonEntity;
 import com.cobblemon.mod.common.pokemon.Pokemon;
 import com.google.gson.JsonObject;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
+import de.waterdu.atlantis.gametest.AtlantisGameTests;
+import de.waterdu.atlantis.gametest.GameTestWaits;
+import de.waterdu.atlantis.level.level.AtlantisLevelRegistry;
+import de.waterdu.atlantis.level.runtime.RuntimeLevelSpec;
+import de.waterdu.atlantis.level.runtime.RuntimeLevels;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerPlayer;
@@ -18,17 +26,21 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 /**
  * Tests that the Cobblemon events reach the loader-neutral events once and with the right meaning, and that listeners
  * that cancel or change them lose and duplicate nothing.
  */
 public final class CobblemonEventGameTest {
+
+    private static final int LEVEL_TIMEOUT = 100_000;
 
     /**
      * Prevents instantiation.
@@ -183,6 +195,140 @@ public final class CobblemonEventGameTest {
 
         helper.assertValueEqual(friendship.get(), before, "friendship events after a copy and a read");
         helper.assertValueEqual(faints.get(), 1, "faint events after a copy and a read");
+        helper.succeed();
+    }
+
+    /**
+     * Checks that a Pokémon without a store fires the friendship and faint events for its entity on the server side, and not
+     * for an entity on the client side, whose values the server sends. The entity is in a runtime level of this test, which
+     * says that it is on the client side for the time of the change, so no other test sees it.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest(timeoutTicks = LEVEL_TIMEOUT)
+    public static void theEntityOfTheClientFiresNothing(GameTestHelper helper) {
+        var spec = RuntimeLevelSpec.builder(AtlantisGameTests.NAMESPACE, "client_side_" + UUID.randomUUID()).generator(AtlantisLevelRegistry.VOID_CHUNK_GENERATOR).build();
+        var created = RuntimeLevels.create(spec);
+        GameTestWaits.atTheEnd(helper, () -> RuntimeLevels.remove(spec.key()));
+        var pokemon = CobblemonFixture.pokemon("pikachu");
+        var events = CobblemonEventGameTest.countChanges(pokemon);
+
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(created.isDone(), "the level is not created"))
+                .thenExecute(() -> {
+                    var level = created.join().level();
+                    level.setChunkForced(0, 0, true);
+                    pokemon.sendOut(level, new Vec3(8, 64, 8), null, sent -> {
+                        sent.setNoGravity(true);
+                        return kotlin.Unit.INSTANCE;
+                    });
+                })
+                .thenWaitUntil(() -> helper.assertTrue(pokemon.getEntity() != null, "the Pokémon is not in the level"))
+                .thenExecute(() -> {
+                    events.set(0);
+                    CobblemonEventGameTest.onTheClientSide(created.join().level(), () -> CobblemonEventGameTest.faint(pokemon));
+                    helper.assertTrue(pokemon.getEntity() != null, "the entity is gone");
+                    helper.assertValueEqual(events.get(), 0, "events of the client side");
+
+                    pokemon.setCurrentHealth(pokemon.getMaxHealth());
+                    CobblemonEventGameTest.faint(pokemon);
+                    helper.assertTrue(events.get() >= 2, "events of the server side: " + events.get());
+                })
+                .thenSucceed();
+    }
+
+    /**
+     * Checks that the copy of a Pokémon in the party that a client holds fires no friendship and no faint event, and that a
+     * Pokémon in a party of the server does.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void thePartyOfTheClientFiresNothing(GameTestHelper helper) {
+        var player = CobblemonFixture.player(helper);
+        var pokemon = CobblemonFixture.pokemon("pikachu");
+        var party = new ClientParty(player.getUUID(), 6);
+        party.set(new PartyPosition(0), pokemon);
+        var events = CobblemonEventGameTest.countChanges(pokemon);
+
+        CobblemonEventGameTest.faint(pokemon);
+        helper.assertTrue(party.get(0) == pokemon, "the party of the client does not hold the Pokémon");
+        helper.assertValueEqual(events.get(), 0, "events of the party of the client");
+
+        pokemon.setCurrentHealth(pokemon.getMaxHealth());
+        CobblemonFixture.party(player).add(pokemon);
+        CobblemonEventGameTest.faint(pokemon);
+        helper.assertTrue(events.get() >= 2, "events of the party of the server: " + events.get());
+        helper.succeed();
+    }
+
+    /**
+     * Counts the friendship and faint events of a Pokémon.
+     *
+     * @param pokemon the Pokémon
+     * @return the number of events so far
+     */
+    private static AtomicInteger countChanges(Pokemon pokemon) {
+        var events = new AtomicInteger();
+        CobblemonFixture.listen(UEvent.POKEMON_FRIENDSHIP_CHANGE, payload -> payload.pokemon().uuid().equals(pokemon.getUuid()), payload -> events.incrementAndGet());
+        CobblemonFixture.listen(UEvent.POKEMON_FAINT, payload -> payload.pokemon().uuid().equals(pokemon.getUuid()), payload -> events.incrementAndGet());
+        return events;
+    }
+
+    /**
+     * Changes the friendship of a Pokémon, and then lets it faint.
+     *
+     * @param pokemon the Pokémon, which has health
+     */
+    private static void faint(Pokemon pokemon) {
+        pokemon.setFriendship(pokemon.getFriendship() == 200 ? 100 : 200, true);
+        pokemon.setCurrentHealth(0);
+    }
+
+    /**
+     * Runs an action while a level says that it is on the client side.
+     *
+     * @param level the level, which no other test uses
+     * @param action the action
+     */
+    private static void onTheClientSide(Level level, Runnable action) {
+        try {
+            var field = Level.class.getField("isClientSide");
+            field.setAccessible(true);
+            field.setBoolean(level, true);
+            try {
+                action.run();
+            } finally {
+                field.setBoolean(level, false);
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    /**
+     * Checks that a listener of another mod can take the offered item itself and give the Pokémon a stack of its own.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void aListenerCanTakeTheOfferedItemItself(GameTestHelper helper) {
+        var player = CobblemonFixture.player(helper);
+        var pokemon = CobblemonFixture.give(player, "pikachu");
+        var entity = CobblemonFixture.sendOut(helper, pokemon);
+        CobblemonEvents.HELD_ITEM_PRE.subscribe(Priority.NORMAL, (Consumer<HeldItemEvent.Pre>) event -> {
+            if (event.getPokemon() == pokemon) {
+                event.getReceiving().shrink(1);
+                event.setReceiving(new ItemStack(Items.GOLD_INGOT));
+                event.setDecrement(false);
+            }
+        });
+        player.getInventory().setItem(player.getInventory().selected, new ItemStack(Items.DIAMOND));
+
+        entity.offerHeldItem(player, player.getMainHandItem());
+
+        helper.assertValueEqual(CobblemonEventGameTest.count(player, Items.DIAMOND), 0, "offered items that are left");
+        helper.assertTrue(pokemon.heldItem().is(Items.GOLD_INGOT), "held item: " + pokemon.heldItem());
         helper.succeed();
     }
 

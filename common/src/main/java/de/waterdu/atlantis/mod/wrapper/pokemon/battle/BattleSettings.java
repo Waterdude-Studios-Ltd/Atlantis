@@ -146,10 +146,10 @@ public final class BattleSettings {
     /**
      * Seconds that the players have to select their team in the mod's team selection screen, or {@link #NONE} to skip
      * the screen. The selection ends after this time in server ticks: if a player did not confirm, the battle does not
-     * start. Pixelmon gets the time in its {@code TEAM_SELECT} battle context, but its client may show no timer. Each player
-     * selects at least as many Pokémon as the {@link #format()} has on the field, and at most {@link #teamSize()}. A fainted
-     * Pokémon can be selected only with {@link #fullHeal()}. All other settings apply to the selected Pokémon as without a
-     * selection.
+     * start. Pixelmon gets the time in its {@code TEAM_SELECT} battle context, but its client may show no timer, so a
+     * selection that ends after less than 10 seconds logs a warning. Each player selects at least as many Pokémon as the
+     * {@link #format()} has on the field, and at most {@link #teamSize()}. A fainted Pokémon can be selected only with
+     * {@link #fullHeal()}. All other settings apply to the selected Pokémon as without a selection.
      *
      * @return the time in seconds, or {@link #NONE}
      */

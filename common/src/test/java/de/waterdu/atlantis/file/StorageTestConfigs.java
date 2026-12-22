@@ -174,7 +174,7 @@ public final class StorageTestConfigs {
     }
 
     /**
-     * Waits up to 10 seconds for the future to complete.
+     * Waits up to a minute for the future to complete.
      *
      * @param future the future to wait for
      * @param <T> the result type of the future
@@ -186,7 +186,7 @@ public final class StorageTestConfigs {
     }
 
     /**
-     * Waits up to 10 seconds until the condition is {@code true}.
+     * Waits up to a minute until the condition is {@code true}.
      *
      * @param description what the condition waits for, used in the failure message
      * @param condition the condition to wait for

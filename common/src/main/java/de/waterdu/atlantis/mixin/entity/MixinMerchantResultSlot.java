@@ -1,5 +1,6 @@
 package de.waterdu.atlantis.mixin.entity;
 
+import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.entity.VillagerTradeEventPayload;
 import de.waterdu.atlantis.mod.impl.common.event.entity.VillagerTradeGate;
@@ -213,6 +214,10 @@ abstract class MixinMerchantResultSlot extends Slot implements VillagerTradeGate
      * Takes back a result that other code moved before it asked. What is missing in the stack was moved into the inventory,
      * so that count is removed there. The result slot stays empty until the next tick, which ends the loop of a shift
      * click.
+     * <p>
+     * Atlantis cannot know where a menu of another mod puts items. If the menu moved the result into slots of its own, equal
+     * items of the player are removed in its place, or the player keeps the result and a warning is logged. If other code
+     * gives a stack that is smaller than the result but moved nothing, the difference is removed too.
      *
      * @param player the player who trades
      * @param stack the part of the result that was not moved
@@ -224,7 +229,10 @@ abstract class MixinMerchantResultSlot extends Slot implements VillagerTradeGate
         var isRest = stack.isEmpty() || ItemStack.isSameItemSameComponents(stack, result);
         var moved = isRest ? result.getCount() - stack.getCount() : 0;
         if (moved > 0) {
-            player.getInventory().clearOrCountMatchingItems(it -> ItemStack.isSameItemSameComponents(it, result), moved, player.inventoryMenu.getCraftSlots());
+            var removed = player.getInventory().clearOrCountMatchingItems(it -> ItemStack.isSameItemSameComponents(it, result), moved, player.inventoryMenu.getCraftSlots());
+            if (removed < moved) {
+                AtlantisLogger.warn("A canceled trade of {} could not be undone completely: the menu {} moved {} of {}, and only {} came back", player.getScoreboardName(), player.containerMenu.getClass().getName(), moved, result.getItem(), removed);
+            }
         }
 
         if (!stack.isEmpty()) {

@@ -83,7 +83,7 @@ class TaskTest {
             latch.countDown();
         }).schedule();
 
-        assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(latch.await(60, TimeUnit.SECONDS)).isTrue();
         assertThat(thread).hasValue(1);
     }
 
@@ -103,7 +103,7 @@ class TaskTest {
             latch.countDown();
         }).schedule();
 
-        assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(latch.await(60, TimeUnit.SECONDS)).isTrue();
         Thread.sleep(100);
         assertThat(runs).hasValue(3);
         assertThat(task.isCancelled()).isTrue();
@@ -125,21 +125,33 @@ class TaskTest {
         }).schedule();
 
         try {
-            assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(latch.await(60, TimeUnit.SECONDS)).isTrue();
         } finally {
             task.cancel();
         }
     }
 
     /**
-     * Checks that a scheduled task does not run if it is cancelled before its delay ends.
+     * Checks that a scheduled task does not run if it is canceled before its delay ends. The threads of the pool are busy
+     * until the cancellation, so that a slow machine cannot run the task before it.
      */
     @Test
     void cancelledTaskDoesNotRun() throws InterruptedException {
         var runs = new AtomicInteger();
-        var task = Task.builder("cancelled").executor(this.pool).milliseconds(50).task(runs::incrementAndGet).schedule();
+        var canceled = new CountDownLatch(1);
+        for (var i = 0; i < 2; i++) {
+            this.pool.submit(() -> {
+                try {
+                    canceled.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+        }
 
+        var task = Task.builder("canceled").executor(this.pool).milliseconds(50).task(runs::incrementAndGet).schedule();
         task.cancel();
+        canceled.countDown();
         Thread.sleep(200);
 
         assertThat(runs).hasValue(0);

@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -72,7 +73,7 @@ class RowStatesTest {
         var written = new UUID(0, 4);
         var late = new UUID(0, 5);
         this.rows.known(before);
-        var read = this.rows.startFullRead();
+        var read = this.rows.startFullRead(() -> {});
         this.rows.found(ROW, () -> true);
         this.rows.written(written, () -> true);
         this.rows.written(late, () -> false);
@@ -93,9 +94,9 @@ class RowStatesTest {
     @Test
     void aFullReadEndsTheFailures() {
         var broken = new UUID(0, 3);
-        this.rows.failFullRead(this.rows.startFullRead());
+        this.rows.failFullRead(this.rows.startFullRead(() -> {}));
         this.rows.broken(OTHER);
-        var read = this.rows.startFullRead();
+        var read = this.rows.startFullRead(() -> {});
         this.rows.found(ROW, () -> false);
         this.rows.broken(broken);
 
@@ -111,15 +112,72 @@ class RowStatesTest {
      */
     @Test
     void onlyTheNewestFullReadCounts() {
-        var first = this.rows.startFullRead();
-        var second = this.rows.startFullRead();
+        var first = this.rows.startFullRead(() -> {});
+        var second = this.rows.startFullRead(() -> {});
         this.rows.endFullRead(second, Set.of());
 
         this.rows.failFullRead(first);
         assertThat(this.rows.of(ROW)).isEqualTo(State.KNOWN);
 
-        this.rows.failFullRead(this.rows.startFullRead());
+        this.rows.failFullRead(this.rows.startFullRead(() -> {}));
         this.rows.endFullRead(first, Set.of());
         assertThat(this.rows.of(ROW)).isEqualTo(State.UNREAD);
+    }
+
+    /**
+     * Checks that a broken row that decodes again while other data is in memory is covered, and that this does not count
+     * as the end of its failure.
+     */
+    @Test
+    void aBrokenRowBecomesCovered() {
+        this.rows.broken(ROW);
+
+        assertThat(this.rows.found(ROW, () -> false)).isFalse();
+
+        assertThat(this.rows.of(ROW)).isEqualTo(State.COVERED);
+        assertThat(this.rows.hasFailure(ROW)).isTrue();
+    }
+
+    /**
+     * Checks that an insert that finds a row covers it only if the row is unread, by its own state or by that of the
+     * table.
+     */
+    @Test
+    void anInsertThatFindsARowCoversAnUnreadRow() {
+        assertThat(this.rows.covered(ROW)).isFalse();
+        assertThat(this.rows.of(ROW)).isEqualTo(State.KNOWN);
+
+        this.rows.unread(ROW, () -> false);
+        assertThat(this.rows.covered(ROW)).isTrue();
+        assertThat(this.rows.of(ROW)).isEqualTo(State.COVERED);
+
+        this.rows.broken(ROW);
+        assertThat(this.rows.covered(ROW)).isFalse();
+        assertThat(this.rows.of(ROW)).isEqualTo(State.BROKEN);
+
+        this.rows.failFullRead(this.rows.startFullRead(() -> {}));
+        assertThat(this.rows.hasFailure(OTHER)).isFalse();
+        assertThat(this.rows.covered(OTHER)).isTrue();
+        assertThat(this.rows.of(OTHER)).isEqualTo(State.COVERED);
+    }
+
+    /**
+     * Checks that a full read clears the memory under the lock of the states, before it forgets the known rows, so that a
+     * read of a row ends either before both or after both.
+     */
+    @Test
+    void aFullReadClearsTheMemoryInOneStep() {
+        var locked = new AtomicBoolean();
+        this.rows.known(ROW);
+
+        var read = this.rows.startFullRead(() -> {
+            locked.set(Thread.holdsLock(this.rows));
+            this.rows.known(OTHER);
+        });
+        this.rows.failFullRead(read);
+
+        assertThat(locked).isTrue();
+        assertThat(this.rows.of(ROW)).isEqualTo(State.UNREAD);
+        assertThat(this.rows.of(OTHER)).isEqualTo(State.UNREAD);
     }
 }

@@ -25,7 +25,11 @@ import java.util.function.Function;
  */
 public final class GameTestPlayers {
 
-    private static final int OPERATOR_LEVEL = 4;
+    /**
+     * The highest operator level.
+     */
+    public static final int OPERATOR_LEVEL = 4;
+
     private static final BlockPos INSIDE = new BlockPos(2, 2, 2);
 
     /**
@@ -114,9 +118,19 @@ public final class GameTestPlayers {
      * @param player the player to make an operator
      */
     public static void op(ServerPlayer player) {
+        GameTestPlayers.op(player, OPERATOR_LEVEL);
+    }
+
+    /**
+     * Makes the player an operator of a level.
+     *
+     * @param player the player to make an operator
+     * @param level the operator level, from 1 to 4
+     */
+    public static void op(ServerPlayer player, int level) {
         var list = player.server.getPlayerList();
         var profile = player.getGameProfile();
-        list.getOps().add(new ServerOpListEntry(profile, OPERATOR_LEVEL, list.getOps().canBypassPlayerLimit(profile)));
+        list.getOps().add(new ServerOpListEntry(profile, level, list.getOps().canBypassPlayerLimit(profile)));
         list.sendPlayerPermissionLevel(player);
     }
 

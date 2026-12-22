@@ -143,6 +143,30 @@ class UploadMavenTest {
     }
 
     /**
+     * Checks that a publish writes nothing if another publisher added the same version after this one compared the files.
+     */
+    @Test
+    fun aVersionThatAnotherPublisherAddedIsNotReplaced() {
+        val sftp = FakeSftp()
+        publish(sftp, "1.0.0")
+        val metadata = "$ARTIFACT/maven-metadata.xml"
+        val jar = "$ARTIFACT/1.1.0/example-1.1.0.jar"
+        var reads = 0
+        sftp.beforeOperation = { operation ->
+            if (operation == "get $metadata" && ++reads == 2) {
+                sftp.write(jar, "other jar")
+                sftp.write(metadata, sftp.text(metadata)!!.replace("</versions>", "<version>1.1.0</version></versions>"))
+            }
+        }
+
+        val error = assertThrows(GradleException::class.java) { publish(sftp, "1.1.0") }
+
+        assertTrue("at the same time" in error.message.orEmpty(), error.message)
+        assertEquals("other jar", sftp.text(jar))
+        assertNull(sftp.text("$ARTIFACT/1.1.0/example-1.1.0.pom"), "a file of this publish is on the server")
+    }
+
+    /**
      * Checks that `updateMavenIndex` restores an old copy anywhere in the repository, does not list the files of a broken
      * upload, and does not list a folder with POMs but without metadata, such as an old upload by hand, until a publish
      * makes its metadata again.

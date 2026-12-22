@@ -288,7 +288,7 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
         }
 
         if (leftPress) {
-            this.leftPresses.press(slot, System.currentTimeMillis(), used);
+            this.leftPresses.press(slot, PageClock.millis(this.inventory.player().uuid()), used);
         } else if (clickTypeIn != ClickType.SWAP && (outside || clickTypeIn != ClickType.THROW)) {
             this.leftPresses.clear();
         }
@@ -381,7 +381,7 @@ public class AtlantisContainerMenuInternal extends AbstractContainerMenu impleme
      */
     private boolean pressButton(final int slot, final Button button, final Click click) {
         var player = this.inventory.player();
-        var now = System.nanoTime();
+        var now = PageClock.nanos(player.uuid());
         if (ClickLocks.isLocked(player.uuid(), now) || !this.inventory.usePress(button)) {
             return false;
         }

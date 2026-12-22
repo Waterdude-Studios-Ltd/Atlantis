@@ -255,6 +255,75 @@ public class AddonFailureTest {
     }
 
     /**
+     * Checks that the content of an addon whose library fails comes from its newest setup, because the teardown ended the
+     * objects that the listeners of the older setup are bound to.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void theContentOfTheNewestSetupStays(TestModLoader loader) throws Exception {
+        AddonFailureTest.addon(loader, "lib", "");
+        TridentTest.jar(loader, "top.jar", "{\"id\": \"top\", \"version\": \"1.0.0\", \"reloadable\": true, \"depends\": {\"lib\": \"*\"}}", TridentTest.compile(Map.of("top.Main", """
+                package top;
+
+                import de.waterdu.atlantis.trident.Addon;
+
+                @Addon
+                public class Main {
+                    static int setups;
+                    static Manager manager;
+
+                    @Addon.Setup
+                    static void setup() {
+                        manager = new Manager(++setups);
+                        de.waterdu.atlantis.trident.AddonFailureTest.addLevel(manager::level);
+                    }
+
+                    @Addon.Teardown
+                    static void teardown() {
+                        manager.ended = true;
+                    }
+
+                    static final class Manager {
+                        final int number;
+                        boolean ended;
+
+                        Manager(int number) {
+                            this.number = number;
+                        }
+
+                        String level() {
+                            return this.ended ? "top:ended" : "top:setup_" + this.number;
+                        }
+                    }
+                }
+                """)));
+        TridentTest.bootstrap(loader);
+        assertThat(AddonFailureTest.loadLevels()).containsExactly("top:setup_1");
+        System.setProperty(FAIL, "lib");
+
+        var failed = AddonReloader.reinit("lib", false).get(30, TimeUnit.SECONDS);
+
+        assertThat(failed.success()).isFalse();
+        assertThat(AddonReloader.state("top")).isEqualTo(AddonReloader.State.FAILED);
+        assertThat(AddonFailureTest.loadLevels()).containsExactly("top:setup_2");
+    }
+
+    /**
+     * Checks which restart reasons count as registry content.
+     */
+    @Test
+    void aFailedUndoIsNoContent() {
+        AddonRegistries.markRestartRequired("undone", AddonRegistries.UNDO_FAILED);
+        AddonRegistries.markRestartRequired("undone", AddonRegistries.CLIENT_PART);
+        AddonRegistries.markRestartRequired("generator", "registered the chunk generator a:b");
+
+        assertThat(AddonRegistries.hasContent("undone")).isFalse();
+        assertThat(AddonRegistries.hasContent("generator")).isTrue();
+        assertThat(AddonRegistries.restartRequiredReason("undone")).contains(AddonRegistries.UNDO_FAILED);
+    }
+
+    /**
      * Checks that a reinitialize that fails after a good start keeps what the level needs, as the start does.
      *
      * @param loader the test loader

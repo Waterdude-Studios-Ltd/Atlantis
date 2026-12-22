@@ -5,6 +5,7 @@ import de.waterdu.atlantis.file.AtlantisData;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.gametest.GameTestConnections;
 import de.waterdu.atlantis.gametest.GameTestPlayers;
+import de.waterdu.atlantis.gametest.GameTestWaits;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.meta.PageEventPayload;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
@@ -49,7 +50,6 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
@@ -214,7 +214,7 @@ public final class AtlantisUIGameTest {
 
         helper.startSequence()
                 .thenWaitUntil(() -> helper.assertTrue(fired.get(), "CONSTRUCT_PAGE did not fire"))
-                .thenIdle(10)
+                .thenWaitUntil(GameTestWaits.settled(helper))
                 .thenExecute(() -> helper.assertTrue(player.containerMenu == player.inventoryMenu, "the page opened"))
                 .thenSucceed();
     }
@@ -252,7 +252,7 @@ public final class AtlantisUIGameTest {
 
         helper.startSequence()
                 .thenExecute(() -> helper.assertTrue(AtlantisUI.waitingPage(player) == page, "page not queued"))
-                .thenIdle(10)
+                .thenWaitUntil(GameTestWaits.settled(helper))
                 .thenExecute(() -> {
                     helper.assertTrue(player.containerMenu == other, "page opened over another screen");
                     player.containerMenu = player.inventoryMenu;
@@ -290,7 +290,7 @@ public final class AtlantisUIGameTest {
                     helper.assertFalse(AtlantisUI.isOpenOrWaiting(player, page::equals), "the dropped page is found");
                     player.containerMenu = player.inventoryMenu;
                 })
-                .thenIdle(10)
+                .thenWaitUntil(GameTestWaits.settled(helper))
                 .thenExecute(() -> helper.assertTrue(AtlantisUI.openPage(player) == null, "the dropped page opened"))
                 .thenExecute(() -> AtlantisUI.open(player, kept))
                 .thenWaitUntil(() -> helper.assertTrue(AtlantisUI.openPage(player) == kept, "the page did not open"))
@@ -352,7 +352,7 @@ public final class AtlantisUIGameTest {
     @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
     public static void anAddedDecorationStaysOnThatOpenOnly(GameTestHelper helper) {
         var player = GameTestPlayers.mock(helper);
-        Atlantis.CONFIG.put(new Decorations(DecoratedPage.class.getName(), Map.of(5, ConfigurableItemStack.of(Items.GOLD_BLOCK))));
+        Atlantis.CONFIG.put(new Decorations(ReopenedDecoratedPage.class.getName(), Map.of(5, ConfigurableItemStack.of(Items.GOLD_BLOCK))));
         AtlantisData.mapDecorations();
         var added = new AtomicBoolean();
         listen(UEvent.DECORATE_PAGE, player, payload -> {
@@ -363,13 +363,13 @@ public final class AtlantisUIGameTest {
 
         var first = new AtomicReference<AbstractContainerMenu>();
 
-        AtlantisUI.open(player, new DecoratedPage());
+        AtlantisUI.open(player, new ReopenedDecoratedPage());
 
         helper.startSequence()
                 .thenWaitUntil(() -> helper.assertTrue(container(helper, player).atlantisInventory().getItem(7).is(Items.DIAMOND), "added decoration missing"))
                 .thenExecute(() -> {
                     first.set(player.containerMenu);
-                    AtlantisUI.open(player, new DecoratedPage());
+                    AtlantisUI.open(player, new ReopenedDecoratedPage());
                 })
                 .thenWaitUntil(() -> helper.assertTrue(player.containerMenu != first.get(), "the page did not open again"))
                 .thenExecute(() -> helper.assertFalse(container(helper, player).atlantisInventory().getItem(7).is(Items.DIAMOND), "the decoration stayed for the next open"))
@@ -428,14 +428,13 @@ public final class AtlantisUIGameTest {
                 .thenWaitUntil(() -> unlocked(helper, player))
                 .thenExecute(() -> container(helper, player).clicked(2, 0, ClickType.PICKUP, player))
                 .thenWaitUntil(() -> helper.assertTrue(fired.get(), "PRESS_PAGE did not fire"))
-                .thenIdle(10)
+                .thenWaitUntil(GameTestWaits.settled(helper))
                 .thenExecute(() -> helper.assertValueEqual(clicks.get(), 0, "actions of a cancelled press"))
                 .thenSucceed();
     }
 
     /**
-     * Checks that a second click within the double click delay runs the double click action. The delay is
-     * one minute during each click.
+     * Checks that a second click within the double click delay runs the double click action.
      *
      * @param helper the GameTest helper
      */
@@ -444,14 +443,11 @@ public final class AtlantisUIGameTest {
         var player = GameTestPlayers.mock(helper);
         var doubles = new AtomicInteger();
         var singles = new AtomicInteger();
-        var singleClickedAt = new AtomicLong();
+        var clock = TestClock.of(player);
         var page = AtlantisUI.createPage(
                 PageOptions.builder().build(),
                 Button.builder().item(Items.STONE).index(0)
-                        .onLeftClick(__ -> {
-                            singleClickedAt.set(System.currentTimeMillis());
-                            singles.incrementAndGet();
-                        })
+                        .onLeftClick(__ -> singles.incrementAndGet())
                         .onLeftDoubleClick(__ -> doubles.incrementAndGet())
                         .build()
         );
@@ -460,11 +456,13 @@ public final class AtlantisUIGameTest {
 
         helper.startSequence()
                 .thenWaitUntil(() -> unlocked(helper, player))
-                .thenExecute(() -> PageClickGameTest.withLongDoubleClick(() -> container(helper, player).clicked(0, 0, ClickType.PICKUP, player)))
+                .thenExecute(() -> container(helper, player).clicked(0, 0, ClickType.PICKUP, player))
                 .thenWaitUntil(() -> helper.assertValueEqual(singles.get(), 1, "single clicks"))
-                .thenWaitUntil(() -> helper.assertTrue(System.currentTimeMillis() - singleClickedAt.get() >= 250, "waiting for the click's lock"))
                 .thenWaitUntil(() -> unlocked(helper, player))
-                .thenExecute(() -> PageClickGameTest.withLongDoubleClick(() -> container(helper, player).clicked(0, 0, ClickType.PICKUP, player)))
+                .thenExecute(() -> {
+                    clock.advance(200);
+                    container(helper, player).clicked(0, 0, ClickType.PICKUP, player);
+                })
                 .thenWaitUntil(() -> helper.assertValueEqual(doubles.get(), 1, "double clicks"))
                 .thenSucceed();
     }
@@ -1267,6 +1265,12 @@ public final class AtlantisUIGameTest {
      * An empty page that the decoration test configures decorations for.
      */
     public static final class DecoratedPage implements Page {}
+
+    /**
+     * An empty page that another decoration test configures decorations for. Each page class can have only one
+     * {@link Decorations}.
+     */
+    public static final class ReopenedDecoratedPage implements Page {}
 
     /**
      * A page with one button at index 1 in group 1, so that group 0 has no button at that index.

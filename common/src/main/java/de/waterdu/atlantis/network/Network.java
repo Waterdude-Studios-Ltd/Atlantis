@@ -119,8 +119,8 @@ public final class Network {
      * until the client joins again. Call it on a client.
      *
      * @param addonId the ID of the addon
-     * @return {@code true} if this client is in the game and the server has the addon with the same messages, and always
-     *     {@code false} on a dedicated server
+     * @return {@code true} if this client is in the game with an open connection and the server has the addon with the same
+     *     messages, and always {@code false} on a dedicated server
      */
     public static boolean serverHasAddon(String addonId) {
         return MessageRegistry.serverHasAddon(addonId);

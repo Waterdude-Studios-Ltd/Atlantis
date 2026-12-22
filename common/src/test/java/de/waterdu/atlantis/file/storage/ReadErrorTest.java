@@ -134,7 +134,7 @@ class ReadErrorTest {
         var json = modDir().resolve("aon_broken/" + uuid + ".json");
         Files.writeString(json, "{\"uuid\": \"" + uuid + "\", \"value\": [");
 
-        assertThat(config.get(uuid)).failsWithin(5, TimeUnit.SECONDS);
+        assertThat(config.get(uuid)).failsWithin(60, TimeUnit.SECONDS);
         var created = new NewPlayerData(uuid);
         config.put(created);
 

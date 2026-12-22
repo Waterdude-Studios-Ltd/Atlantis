@@ -124,6 +124,10 @@ abstract class UploadMaven : SftpTask() {
 
         var count = 0
         for (upload in uploads) {
+            if (!dryRun.get() && upload.files.isNotEmpty()) {
+                mergeAgain(server, upload)
+            }
+
             count += put(server, root, upload.files)
             if (!dryRun.get()) {
                 mergeAgain(server, upload)
@@ -162,12 +166,13 @@ abstract class UploadMaven : SftpTask() {
     }
 
     /**
-     * Reads the metadata of an artifact again right before it is replaced, because the upload of the files takes long, and
-     * adds the versions that another publisher added since. The server has no lock, so two publishers that write the
-     * metadata of one artifact within the same few seconds can still lose a version.
+     * Reads the metadata of an artifact again, and adds the versions that another publisher added since. This runs before
+     * the first file of the artifact, so that a publish of the same version stops before it replaces a file, and right
+     * before the metadata is replaced, because the upload of the files takes long. The server has no lock, so two
+     * publishers that write to one artifact within the same few seconds can still lose a version or mix their files.
      *
      * @param server the files of the server
-     * @param upload the artifact, whose files are uploaded
+     * @param upload the artifact
      * @throws GradleException if another publisher replaces the metadata now, or added the same version
      */
     private fun mergeAgain(server: RemoteFiles, upload: ArtifactUpload) {

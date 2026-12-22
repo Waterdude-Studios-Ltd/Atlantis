@@ -288,14 +288,20 @@ public final class CobblemonEventBridge {
     }
 
     /**
-     * Checks if a Pokémon is in a store or in the world. Cobblemon also posts events for a Pokémon that it only reads or
-     * copies, while it sets its values.
+     * Checks if a Pokémon is in a store or in the world of the server. Cobblemon also posts events for a Pokémon that it
+     * only reads or copies, while it sets its values, and for the copies of the client, when the server sends new values.
+     * Checked in Cobblemon 1.8.3: the party and the PC of the client are no stores.
      *
      * @param pokemon the Pokémon
-     * @return {@code true} if the Pokémon is in a store or has an entity
+     * @return {@code true} if the Pokémon is in a store or has an entity on the server side
      */
     private static boolean exists(Pokemon pokemon) {
-        return pokemon.getStoreCoordinates().get() != null || pokemon.getEntity() != null;
+        if (pokemon.getStoreCoordinates().get() != null) {
+            return true;
+        }
+
+        var entity = pokemon.getEntity();
+        return entity != null && !entity.level().isClientSide();
     }
 
     /**

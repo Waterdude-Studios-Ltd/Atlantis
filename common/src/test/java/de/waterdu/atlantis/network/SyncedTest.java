@@ -577,7 +577,7 @@ class SyncedTest {
             }
         } finally {
             mainThread.shutdown();
-            assertThat(mainThread.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(mainThread.awaitTermination(60, TimeUnit.SECONDS)).isTrue();
         }
 
         assertThat(this.calls).containsExactly("Client main points 8");

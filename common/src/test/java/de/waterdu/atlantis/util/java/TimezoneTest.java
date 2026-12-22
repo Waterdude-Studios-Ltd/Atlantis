@@ -5,7 +5,6 @@ import com.google.gson.GsonBuilder;
 import org.junit.jupiter.api.Test;
 
 import java.time.DateTimeException;
-import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
@@ -33,13 +32,15 @@ class TimezoneTest {
     }
 
     /**
-     * Checks that {@link Timezone#now()} for UTC is within five seconds of the current UTC time.
+     * Checks that {@link Timezone#now()} for UTC is the current UTC time.
      */
     @Test
     void nowIsInTheZone() {
+        var before = LocalDateTime.now(ZoneOffset.UTC);
+
         var now = Timezone.UTC.now();
 
-        assertThat(Duration.between(now, LocalDateTime.now(ZoneOffset.UTC)).abs()).isLessThan(Duration.ofSeconds(5));
+        assertThat(now).isBetween(before, LocalDateTime.now(ZoneOffset.UTC));
     }
 
     /**

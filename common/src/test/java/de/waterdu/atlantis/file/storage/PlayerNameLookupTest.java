@@ -1,17 +1,20 @@
 package de.waterdu.atlantis.file.storage;
 
+import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.file.Config;
 import de.waterdu.atlantis.file.ConfigFixtures.SamplePlayerData;
 import de.waterdu.atlantis.file.StorageTestConfigs;
 import de.waterdu.atlantis.playerdata.UUIDNameCache;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
+import net.minecraft.Util;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.util.Map;
 import java.util.UUID;
 
 import static de.waterdu.atlantis.file.StorageTestConfigs.await;
@@ -72,16 +75,98 @@ class PlayerNameLookupTest {
     }
 
     /**
-     * Checks that the player that the cache names is found in a file that is not named after the UUID.
+     * Checks that no other file is searched if the player that the cache names has no file with the UUID as its name,
+     * because a login does not read such a file either.
      *
      * @throws IOException if a file cannot be written
      */
     @Test
-    void theFileOfThePlayerCanHaveAnyName() throws IOException {
+    void aPlayerWithoutAFileStartsNoSearch() throws IOException {
         this.write("Alex", LOW, "Alex");
         UUIDNameCache.add("Alex", LOW);
 
-        assertThat(await(this.config.storage().readFromName(this.config, "Alex")).uuid()).isEqualTo(LOW);
+        assertThat(await(this.config.storage().readFromName(this.config, "Alex"))).isNull();
+        assertThat(this.config.all()).isEmpty();
+    }
+
+    /**
+     * Checks that a new owner of a name replaces the old owner in the cache, also if the names differ in case, and that
+     * a player whose name changes only in case has one entry.
+     */
+    @Test
+    void aNameHasOneOwnerInAnyCase() {
+        UUIDNameCache.add("Steve", LOW);
+
+        UUIDNameCache.add("STEVE", HIGH);
+
+        assertThat(UUIDNameCache.find("Steve")).isEqualTo(HIGH);
+        assertThat(UUIDNameCache.find("steve")).isEqualTo(HIGH);
+        assertThat(UUIDNameCache.get(LOW)).isEmpty();
+
+        UUIDNameCache.add("steve", HIGH);
+
+        assertThat(UUIDNameCache.find("STEVE")).isEqualTo(HIGH);
+        assertThat(UUIDNameCache.get(HIGH)).isEqualTo("steve");
+        assertThat(UUIDNameCache.get("STEVE")).isEqualTo(Util.NIL_UUID);
+    }
+
+    /**
+     * Checks that old data of a former owner of a name takes the name neither from its owner nor the present name from
+     * the former owner, and that it adds a name and a player that the cache does not know.
+     *
+     * @throws IOException if a file cannot be written
+     */
+    @Test
+    void storedDataChangesNoEntry() throws IOException {
+        var unknown = UUID.randomUUID();
+        this.write(LOW.toString(), LOW, "steve");
+        this.write(unknown.toString(), unknown, "Alex");
+        UUIDNameCache.add("Steve", HIGH);
+
+        assertThat(await(this.config.get(LOW)).name()).isEqualTo("steve");
+        assertThat(UUIDNameCache.find("steve")).isEqualTo(HIGH);
+        assertThat(UUIDNameCache.get(HIGH)).isEqualTo("Steve");
+        assertThat(UUIDNameCache.get(LOW)).isEmpty();
+
+        assertThat(await(this.config.get(unknown)).name()).isEqualTo("Alex");
+        assertThat(UUIDNameCache.find("alex")).isEqualTo(unknown);
+
+        UUIDNameCache.add("Herobrine", unknown);
+        this.config.evict(unknown);
+        assertThat(await(this.config.get(unknown)).name()).isEqualTo("Alex");
+        assertThat(UUIDNameCache.get(unknown)).isEqualTo("Herobrine");
+        assertThat(UUIDNameCache.find("Alex")).isNull();
+    }
+
+    /**
+     * Checks that a join removes the entry of a former owner that an older version left in the file, also if the entry of
+     * the player does not change.
+     *
+     * @throws ReflectiveOperationException if the entries cannot be read
+     */
+    @Test
+    void aJoinRemovesAnOldPairThatDiffersInCase() throws ReflectiveOperationException {
+        UUIDNameCache.add("STEVE", HIGH);
+        PlayerNameLookupTest.entries().put("Steve", LOW);
+        assertThat(UUIDNameCache.find("Steve")).isEqualTo(LOW);
+
+        UUIDNameCache.add("STEVE", HIGH);
+
+        assertThat(UUIDNameCache.find("Steve")).isEqualTo(HIGH);
+        assertThat(PlayerNameLookupTest.entries()).containsOnlyKeys("STEVE");
+    }
+
+    /**
+     * Gets the entries that the name cache saves.
+     *
+     * @return the UUIDs by name
+     * @throws ReflectiveOperationException if the field cannot be read
+     */
+    @SuppressWarnings("unchecked")
+    private static Map<String, UUID> entries() throws ReflectiveOperationException {
+        var field = UUIDNameCache.class.getDeclaredField("map");
+        field.setAccessible(true);
+        return (Map<String, UUID>) field.get(Atlantis.CONFIG.get(UUIDNameCache.class));
     }
 
     /**

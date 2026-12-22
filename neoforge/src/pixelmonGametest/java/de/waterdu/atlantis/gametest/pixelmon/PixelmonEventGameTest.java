@@ -10,6 +10,7 @@ import com.pixelmonmod.pixelmon.entities.pixelmon.helpers.EvolutionQuery;
 import com.pixelmonmod.pixelmon.enums.EnumMegaItem;
 import com.pixelmonmod.pixelmon.init.registry.ItemRegistration;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
+import de.waterdu.atlantis.mod.impl.pixelmon.event.ClientThread;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.mod.wrapper.pokemon.battle.BattleEndReason;
@@ -23,6 +24,7 @@ import net.minecraft.world.item.ItemStack;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * Tests that the Pixelmon events reach the loader-neutral events once and with the right meaning.
@@ -33,6 +35,47 @@ public final class PixelmonEventGameTest {
      * Prevents instantiation.
      */
     private PixelmonEventGameTest() {}
+
+    /**
+     * Checks which thread counts as the client thread, for the events that Pixelmon's editor screen also posts there. The
+     * GameTest server has no client, so the server stands for the event loop of the client.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void onlyTheLoopOfTheClientIsTheClientThread(GameTestHelper helper) {
+        var server = helper.getLevel().getServer();
+
+        helper.assertTrue(ClientThread.isCurrent(true, () -> server), "the thread of the loop does not count");
+        helper.assertFalse(CompletableFuture.supplyAsync(() -> ClientThread.isCurrent(true, () -> server)).join(), "another thread counts");
+        helper.assertFalse(ClientThread.isCurrent(true, () -> null), "a client that did not start counts");
+        helper.assertFalse(ClientThread.isCurrent(false, () -> {
+            throw new IllegalStateException("A dedicated server asks for the client");
+        }), "a dedicated server counts");
+        helper.succeed();
+    }
+
+    /**
+     * Checks that the friendship and faint events fire on the server thread.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest
+    public static void friendshipAndFaintFireOnTheServer(GameTestHelper helper) {
+        var player = PixelmonFixture.player(helper);
+        var pokemon = PixelmonFixture.give(player, "pikachu");
+        var friendship = new AtomicInteger();
+        var faints = new AtomicInteger();
+        PixelmonFixture.listen(UEvent.POKEMON_FRIENDSHIP_CHANGE, payload -> payload.pokemon().uuid().equals(pokemon.getUUID()), payload -> friendship.incrementAndGet());
+        PixelmonFixture.listen(UEvent.POKEMON_FAINT, payload -> payload.pokemon().uuid().equals(pokemon.getUUID()), payload -> faints.incrementAndGet());
+
+        pokemon.setFriendship(200);
+        pokemon.setHealth(0);
+
+        helper.assertTrue(friendship.get() >= 1, "no friendship event");
+        helper.assertValueEqual(faints.get(), 1, "faint events");
+        helper.succeed();
+    }
 
     /**
      * Checks that one mega evolution in a battle fires {@link UEvent#POKEMON_MEGA_EVOLVE} once, with the battle, also

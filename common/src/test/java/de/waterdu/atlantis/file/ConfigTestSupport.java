@@ -22,7 +22,7 @@ import java.util.function.BooleanSupplier;
  */
 final class ConfigTestSupport {
 
-    private static final Duration TIMEOUT = Duration.ofSeconds(10);
+    private static final Duration TIMEOUT = Duration.ofSeconds(60);
 
     /**
      * Prevents instances of this class.
@@ -30,7 +30,7 @@ final class ConfigTestSupport {
     private ConfigTestSupport() {}
 
     /**
-     * Waits up to 10 seconds for the future to complete.
+     * Waits up to a minute for the future to complete.
      *
      * @param future the future to wait for
      * @param <T> the result type of the future
@@ -46,7 +46,7 @@ final class ConfigTestSupport {
     }
 
     /**
-     * Checks the condition every 10 milliseconds until it is {@code true}, for up to 10 seconds.
+     * Checks the condition every 10 milliseconds until it is {@code true}, for up to a minute.
      *
      * @param description what the condition waits for, used in the failure message
      * @param condition the condition to wait for

@@ -2,6 +2,7 @@ package de.waterdu.atlantis.gametest.event;
 
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.gametest.GameTestConnections;
+import de.waterdu.atlantis.gametest.GameTestLog;
 import de.waterdu.atlantis.gametest.GameTestPlayers;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.EventPayload;
@@ -386,6 +387,27 @@ public final class VillagerTradeGameTest {
     }
 
     /**
+     * Checks the known limit of the undo: if a menu of another mod keeps the result, a canceled trade cannot take it back,
+     * and a warning names the menu. One click gives one result at most.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest(batch = TOTAL_BATCH)
+    public static void anUndoThatFindsNoItemsIsLogged(GameTestHelper helper) {
+        var trade = Trade.create(helper).withMenu(KeepingMenu::new);
+        trade.listen(UEvent.VILLAGER_TRADE_PRE, VillagerTradeEventPayload::cancel);
+
+        try (var log = new GameTestLog()) {
+            trade.menu.clicked(RESULT_SLOT, 0, ClickType.QUICK_MOVE, trade.player);
+
+            helper.assertValueEqual(((KeepingMenu) trade.menu).kept, 1, "results that the menu kept");
+            helper.assertValueEqual(log.count(KeepingMenu.class.getName()), 1L, "warnings that name the menu");
+        }
+
+        helper.succeed();
+    }
+
+    /**
      * Checks that a number key fires no event while a drag is open, because the menu then only ends the drag.
      *
      * @param helper the helper of the running test
@@ -714,6 +736,46 @@ public final class VillagerTradeGameTest {
                 slot.setChanged();
             }
 
+            slot.onTake(player, stack);
+            return original;
+        }
+    }
+
+    /**
+     * A merchant menu whose shift click moves the result into a place of its own, not into the inventory of the player.
+     */
+    private static final class KeepingMenu extends MerchantMenu {
+
+        private int kept;
+
+        /**
+         * @param id the ID of the menu
+         * @param inventory the inventory of the player
+         * @param merchant the merchant
+         */
+        private KeepingMenu(int id, Inventory inventory, Merchant merchant) {
+            super(id, inventory, merchant);
+        }
+
+        /**
+         * Keeps the result and then tells the slot.
+         *
+         * @param player the player who clicks
+         * @param index the clicked slot, always the result slot
+         * @return the result before the move, or an empty stack if there is none
+         */
+        @Override
+        public ItemStack quickMoveStack(Player player, int index) {
+            var slot = this.slots.get(index);
+            if (!slot.hasItem()) {
+                return ItemStack.EMPTY;
+            }
+
+            var stack = slot.getItem();
+            var original = stack.copy();
+            this.kept += stack.getCount();
+            stack.setCount(0);
+            slot.setByPlayer(ItemStack.EMPTY);
             slot.onTake(player, stack);
             return original;
         }

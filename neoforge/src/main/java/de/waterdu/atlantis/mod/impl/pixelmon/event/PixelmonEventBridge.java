@@ -95,6 +95,9 @@ public final class PixelmonEventBridge {
      * A mega evolution in a battle fires the event once, for {@code MegaEvolutionEvent.Battle} and after all other listeners.
      * Pixelmon posts {@code MegaEvolutionEvent.Post} up to two more times for it, and also for each other change of the
      * form with an animation, such as a nectar.
+     * <p>
+     * The friendship and faint events do not fire on the client thread: Pixelmon's Pokémon editor screen changes copies of
+     * the Pokémon there, and the server fires the events when it applies the changes.
      *
      * @param bus the Pixelmon event bus
      */
@@ -179,10 +182,18 @@ public final class PixelmonEventBridge {
                 event.setExperience(payload.experience());
             }
         });
-        bus.addListener(FriendshipChangedEvent.class, event -> emit(UEvent.POKEMON_FRIENDSHIP_CHANGE, new FriendshipEventPayload(
-                event, event.getPokemon().getOwnerPlayer(), pokemon(event.getPokemon()), event.getPreviousFriendshipAmount(), event.getActualNextFriendshipAmount()
-        )));
-        bus.addListener(PixelmonFaintEvent.Post.class, event -> emit(UEvent.POKEMON_FAINT, new FaintEventPayload(event, event.getPlayer(), pokemon(event.getPokemon()))));
+        bus.addListener(FriendshipChangedEvent.class, event -> {
+            if (!ClientThread.isCurrent()) {
+                emit(UEvent.POKEMON_FRIENDSHIP_CHANGE, new FriendshipEventPayload(
+                        event, event.getPokemon().getOwnerPlayer(), pokemon(event.getPokemon()), event.getPreviousFriendshipAmount(), event.getActualNextFriendshipAmount()
+                ));
+            }
+        });
+        bus.addListener(PixelmonFaintEvent.Post.class, event -> {
+            if (!ClientThread.isCurrent()) {
+                emit(UEvent.POKEMON_FAINT, new FaintEventPayload(event, event.getPlayer(), pokemon(event.getPokemon())));
+            }
+        });
         bus.addListener(EggHatchEvent.Post.class, event -> emit(UEvent.POKEMON_EGG_HATCH, new EggHatchEventPayload(event, event.getPlayer(), pokemon(event.getPokemon()))));
 
         bus.addListener(PokemonSendOutEvent.Pre.class, event -> {

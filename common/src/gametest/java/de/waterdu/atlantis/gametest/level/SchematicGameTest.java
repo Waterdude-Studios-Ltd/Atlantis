@@ -25,6 +25,7 @@ import net.minecraft.world.level.block.ChestBlock;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -295,17 +296,47 @@ public final class SchematicGameTest {
     }
 
     /**
-     * Checks that the schematic is still listed after {@code /atlantis schematics reload}.
+     * Checks that {@code /atlantis schematics reload} loads a new file, keeps the schematic whose file is still there, and
+     * forgets the schematic of a deleted file.
      *
      * @param helper the helper of the running test
      */
     @AtlantisGameTest(batch = COMMAND_BATCH, timeoutTicks = TIMEOUT)
     public static void reloadCommandLoadsTheSchematics(GameTestHelper helper) {
+        var added = NAME + "_added";
+        var file = Mods.modLoader().configDir().resolve(Atlantis.ID).resolve("schematics").resolve(added + ".schem");
+
         helper.startSequence()
                 .thenWaitUntil(() -> loaded(helper))
-                .thenExecute(() -> execute(helper, "atlantis schematics reload"))
-                .thenWaitUntil(() -> helper.assertTrue(Schematics.ids().contains(NAME), "schematic not listed after a reload"))
+                .thenExecute(() -> {
+                    writeFixture(file);
+                    helper.assertFalse(Schematics.ids().contains(added), "schematic listed before the reload");
+                    execute(helper, "atlantis schematics reload");
+                })
+                .thenWaitUntil(() -> helper.assertTrue(Schematics.ids().contains(added), "new schematic not listed after a reload"))
+                .thenExecute(() -> {
+                    helper.assertTrue(Schematics.ids().contains(NAME), "schematic not listed after a reload");
+                    RuntimeLevelGameTest.delete(file);
+                    execute(helper, "atlantis schematics reload");
+                })
+                .thenWaitUntil(() -> helper.assertFalse(Schematics.ids().contains(added), "deleted schematic still listed after a reload"))
+                .thenExecute(() -> helper.assertTrue(Schematics.ids().contains(NAME), "schematic not listed after the second reload"))
                 .thenSucceed();
+    }
+
+    /**
+     * Writes the fixture schematic to a file.
+     *
+     * @param file the file
+     * @throws UncheckedIOException if the file cannot be written
+     */
+    private static void writeFixture(Path file) {
+        try {
+            Files.createDirectories(file.getParent());
+            NbtIo.writeCompressed(fixture(), file);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     /**
@@ -317,15 +348,8 @@ public final class SchematicGameTest {
      */
     private static void loaded(GameTestHelper helper) {
         if (WRITTEN.compareAndSet(false, true)) {
-            var dir = Mods.modLoader().configDir().resolve(Atlantis.ID).resolve("schematics");
-            var file = dir.resolve(NAME + ".schem");
-            try {
-                Files.createDirectories(dir);
-                NbtIo.writeCompressed(fixture(), file);
-            } catch (IOException e) {
-                throw new UncheckedIOException(e);
-            }
-
+            var file = Mods.modLoader().configDir().resolve(Atlantis.ID).resolve("schematics").resolve(NAME + ".schem");
+            writeFixture(file);
             Schematics.load(file.toFile());
         }
 

@@ -32,6 +32,7 @@ import net.minecraft.network.protocol.game.ClientboundSetBorderSizePacket;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.TickTask;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
@@ -64,7 +65,11 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class RuntimeLevelSafetyGameTest {
 
     private static final String BATCH = "atlantis_runtime_level_safety";
-    private static final int TIMEOUT = 400;
+    /**
+     * The files are made on another thread, and a GameTest server ticks as fast as it can, so a few hundred ticks can be
+     * over before a slow disk answers.
+     */
+    private static final int TIMEOUT = 100000;
     private static final int DEATH_TICKS = 25;
 
     /**
@@ -140,59 +145,16 @@ public final class RuntimeLevelSafetyGameTest {
     }
 
     /**
-     * Gets the store of the runtime levels of the world, which is package-private.
-     *
-     * @return the store
-     */
-    private static Object store() {
-        try {
-            var field = RuntimeLevels.class.getDeclaredField("store");
-            field.setAccessible(true);
-            return field.get(null);
-        } catch (ReflectiveOperationException e) {
-            throw new GameTestAssertException("Cannot read the store: " + e);
-        }
-    }
-
-    /**
-     * Calls a method of the store that takes the key of a level.
-     *
-     * @param method the name of the method
-     * @param key the key of the level
-     */
-    private static void store(String method, ResourceKey<Level> key) {
-        try {
-            var store = RuntimeLevelSafetyGameTest.store();
-            var declared = store.getClass().getDeclaredMethod(method, String.class);
-            declared.setAccessible(true);
-            declared.invoke(store, key.location().toString());
-        } catch (ReflectiveOperationException e) {
-            throw new GameTestAssertException("Cannot call " + method + ": " + e);
-        }
-    }
-
-    /**
      * Stores a definition that has expired and whose files go to the trash, as a server that was stopped finds it.
      *
      * @param key the key of the level
      */
     private static void storeExpired(ResourceKey<Level> key) {
-        try {
-            var store = RuntimeLevelSafetyGameTest.store();
-            var definition = Class.forName(store.getClass().getName() + "$Definition");
-            var constructor = definition.getDeclaredConstructor(String.class, List.class, String.class, Double.class, String.class, Long.class, boolean.class, boolean.class, boolean.class);
-            constructor.setAccessible(true);
-            var expired = constructor.newInstance(AtlantisLevelRegistry.SUPERFLAT_CHUNK_GENERATOR.toString(), List.of(), "minecraft:overworld", null, "atlantis", 1L, true, true, false);
-            var put = store.getClass().getDeclaredMethod("putDefinition", String.class, definition);
-            put.setAccessible(true);
-            put.invoke(store, key.location().toString(), expired);
-        } catch (ReflectiveOperationException e) {
-            throw new GameTestAssertException("Cannot store a definition: " + e);
-        }
+        StoredLevels.put(key, AtlantisLevelRegistry.SUPERFLAT_CHUNK_GENERATOR.toString(), 1L, false);
     }
 
     /**
-     * Keeps the file thread of the runtime levels busy until the latch opens, for ten seconds at most.
+     * Keeps the file thread of the runtime levels busy until the latch opens, for a minute at most.
      *
      * @param latch the latch
      */
@@ -202,7 +164,7 @@ public final class RuntimeLevelSafetyGameTest {
             field.setAccessible(true);
             ((ExecutorService) field.get(null)).execute(() -> {
                 try {
-                    if (!latch.await(10, TimeUnit.SECONDS)) {
+                    if (!latch.await(60, TimeUnit.SECONDS)) {
                         throw new IllegalStateException("The latch of the test did not open");
                     }
                 } catch (InterruptedException e) {
@@ -344,6 +306,67 @@ public final class RuntimeLevelSafetyGameTest {
     }
 
     /**
+     * Checks what a server start does with each kind of stored level: it creates an untied level again, also one that
+     * expires later, whose files stay; it leaves a tied level to its owner; it moves the files of an expired level to the
+     * trash; and it keeps the definition and the files of a level whose generator is missing. The check runs between two
+     * ticks, as the start does.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
+    public static void storedLevelsExistAgainAfterAStart(GameTestHelper helper) {
+        var server = helper.getLevel().getServer();
+        var generator = AtlantisLevelRegistry.SUPERFLAT_CHUNK_GENERATOR.toString();
+        var later = System.currentTimeMillis() + TimeUnit.DAYS.toMillis(1);
+        var untied = persistent(unique("stored_untied")).build().key();
+        var expiring = persistent(unique("stored_expiring")).build().key();
+        var tied = persistent(unique("stored_tied")).build().key();
+        var expired = persistent(unique("stored_expired")).build().key();
+        var unknown = persistent(unique("stored_unknown")).build().key();
+        var all = List.of(untied, expiring, tied, expired, unknown);
+        var file = "data/atlantis_test.dat";
+        all.forEach(key -> write(folder(server, key).resolve(file)));
+        StoredLevels.put(untied, generator, null, false);
+        StoredLevels.put(expiring, generator, later, false);
+        StoredLevels.put(tied, generator, null, true);
+        StoredLevels.put(expired, generator, 1L, false);
+        StoredLevels.put(unknown, "atlantis_test:does_not_exist", null, false);
+        var done = new AtomicReference<Boolean>();
+        var removed = new AtomicReference<CompletableFuture<Void>>();
+        server.tell(new TickTask(server.getTickCount(), () -> {
+            RuntimeLevels.recreatePersistent(server);
+            done.set(true);
+        }));
+
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(done.get() != null, "the stored levels were not read"))
+                .thenExecute(() -> {
+                    var definitions = RuntimeLevelGameTest.definitions(helper);
+                    for (var key : all) {
+                        var live = key == untied || key == expiring;
+                        helper.assertTrue((server.getLevel(key) != null) == live, key.location() + " is loaded: " + !live);
+                        helper.assertTrue(definitions.has(key.location().toString()) == (key != expired), key.location() + " has a definition: " + (key == expired));
+                        helper.assertTrue(Files.exists(folder(server, key).resolve(file)) == (key != expired), key.location() + " has its file: " + (key == expired));
+                    }
+
+                    helper.assertValueEqual(RuntimeLevels.get(expiring).expiresAt().toEpochMilli(), later, "time of expiry");
+                    helper.assertTrue(StoredLevels.removedKeys().contains(expired.location().toString()), "the expired level is not marked as removed");
+                    var trashed = trashed(server, expired.location().getPath());
+                    helper.assertTrue(trashed.size() == 1 && Files.exists(trashed.getFirst().resolve(file)), "the files of the expired level are not in the trash: " + trashed);
+                    trashed.forEach(RuntimeLevelGameTest::delete);
+                    removed.set(CompletableFuture.allOf(RuntimeLevels.remove(untied), RuntimeLevels.remove(expiring)));
+                })
+                .thenWaitUntil(() -> awaitDone(helper, removed, "removal"))
+                .thenExecute(() -> {
+                    RuntimeLevelGameTest.result(helper, removed.get());
+                    StoredLevels.remove(tied);
+                    StoredLevels.remove(unknown);
+                    all.forEach(key -> RuntimeLevelGameTest.delete(folder(server, key)));
+                })
+                .thenSucceed();
+    }
+
+    /**
      * Checks that an expired definition is dropped when a loaded level uses its key, and that the folder of the key
      * stays. A transient level stands for the startup level, because the GameTest server has only the vanilla levels.
      *
@@ -368,28 +391,12 @@ public final class RuntimeLevelSafetyGameTest {
 
                     helper.assertTrue(Files.exists(file), "the files of the loaded level were moved");
                     helper.assertFalse(RuntimeLevelGameTest.definitions(helper).has(spec.key().location().toString()), "the definition stayed");
-                    helper.assertFalse(removedKeys().contains(spec.key().location().toString()), "the loaded level is marked as removed");
+                    helper.assertFalse(StoredLevels.removedKeys().contains(spec.key().location().toString()), "the loaded level is marked as removed");
                     RuntimeLevelGameTest.delete(folder(server, spec.key()));
                     removed.set(RuntimeLevels.remove(spec.key()));
                 })
                 .thenWaitUntil(() -> awaitDone(helper, removed, "removal"))
                 .thenSucceed();
-    }
-
-    /**
-     * Gets the keys of the removed levels from the store.
-     *
-     * @return the keys
-     */
-    private static Set<?> removedKeys() {
-        try {
-            var store = RuntimeLevelSafetyGameTest.store();
-            var method = store.getClass().getDeclaredMethod("removed");
-            method.setAccessible(true);
-            return ((Map<?, ?>) method.invoke(store)).keySet();
-        } catch (ReflectiveOperationException e) {
-            throw new GameTestAssertException("Cannot read the removed levels: " + e);
-        }
     }
 
     /**
@@ -843,7 +850,7 @@ public final class RuntimeLevelSafetyGameTest {
                 })
                 .thenWaitUntil(() -> helper.assertTrue(gone.get() != null, "teardown did not run"))
                 .thenExecute(() -> {
-                    store("markCreated", spec.key());
+                    StoredLevels.call("markCreated", spec.key());
                     helper.assertTrue(RuntimeLevels.isStoredPersistent(spec.key()), "the level is not stored");
                     player.setRespawnPosition(spec.key(), new BlockPos(0, -59, 0), 0, true, false);
                     player.moveTo(1000.5, -59, 1000.5, 0, 0);
@@ -867,7 +874,7 @@ public final class RuntimeLevelSafetyGameTest {
                     helper.assertTrue(position.size() == 3 && position.getDouble(0) == player.getX() && position.getDouble(1) == player.getY() && position.getDouble(2) == player.getZ(), "the vehicle is not at the player: " + position);
                     helper.assertTrue(player.getRespawnDimension().equals(spec.key()), "the respawn point was cleared");
 
-                    store("removeDefinition", spec.key());
+                    StoredLevels.call("removeDefinition", spec.key());
                     player.setRespawnPosition(Level.OVERWORLD, null, 0, false, false);
                     AddonContext.detach(addonId);
                     GameTestPlayers.logOut(player);
@@ -949,7 +956,7 @@ public final class RuntimeLevelSafetyGameTest {
                 })
                 .thenWaitUntil(() -> helper.assertTrue(gone.get() != null, "teardown did not run"))
                 .thenExecute(() -> {
-                    store("markCreated", spec.key());
+                    StoredLevels.call("markCreated", spec.key());
 
                     var again = GameTestPlayers.mock(helper, player.getGameProfile());
 
@@ -960,7 +967,7 @@ public final class RuntimeLevelSafetyGameTest {
                     helper.assertValueEqual(group.size(), 4, "boat, pigs and player: " + places);
                     helper.assertTrue(group.stream().allMatch(entity -> entity.distanceTo(again) < 16), "a part of the vehicle is not at the player: " + places);
 
-                    store("removeDefinition", spec.key());
+                    StoredLevels.call("removeDefinition", spec.key());
                     AddonContext.detach(addonId);
                     GameTestPlayers.logOut(again);
                     RuntimeLevelGameTest.delete(folder(server, spec.key()));

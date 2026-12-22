@@ -71,6 +71,20 @@ class LeftPressesTest {
     }
 
     /**
+     * Records a known limit: in a row of clicks with uneven pauses at a ping between the pauses, the {@code PICKUP_ALL}
+     * stands for the third press, which the client did not send, but counts as extra. The press is lost, and none runs
+     * twice.
+     */
+    @Test
+    void anUnevenRowOfClicksLosesAPress() {
+        var client = new Client(200, new Random(0));
+        client.click(new int[]{0, 300, 450}, 60);
+
+        assertThat(client.sent).containsExactly(0, 1, 2);
+        assertThat(client.runs).containsExactly(0, 1);
+    }
+
+    /**
      * The mouse handling of the vanilla container screen on one slot with a button item, and a server that empties the
      * cursor after each click.
      */
@@ -119,6 +133,29 @@ class LeftPressesTest {
                 time += gap + this.random.nextDouble(-10, 10);
             }
 
+            this.run();
+        }
+
+        /**
+         * Clicks the slot at given times, and runs until nothing is left to do.
+         *
+         * @param times the times of the presses
+         * @param hold the time between a press and its release
+         */
+        private void click(int[] times, int hold) {
+            for (var index = 0; index < times.length; index++) {
+                var press = index;
+                this.at(times[index], () -> this.press(press));
+                this.at(times[index] + hold, () -> this.release(press));
+            }
+
+            this.run();
+        }
+
+        /**
+         * Runs the events in the order of their times until none is left.
+         */
+        private void run() {
             while (!this.events.isEmpty()) {
                 this.now = this.events.peek().time();
                 this.events.poll().action().run();

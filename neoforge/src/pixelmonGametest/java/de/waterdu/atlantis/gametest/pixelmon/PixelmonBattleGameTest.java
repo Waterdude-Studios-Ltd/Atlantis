@@ -16,6 +16,8 @@ import com.pixelmonmod.pixelmon.comm.packetHandlers.battles.rules.selection.Reje
 import com.pixelmonmod.pixelmon.comm.packetHandlers.battles.rules.selection.ShowTeamSelectPacket;
 import com.pixelmonmod.pixelmon.comm.packetHandlers.battles.rules.selection.UnconfirmTeamSelectPacket;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
+import de.waterdu.atlantis.gametest.GameTestLog;
+import de.waterdu.atlantis.gametest.GameTestWaits;
 import de.waterdu.atlantis.gametest.GameTestPlayers;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
@@ -44,6 +46,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public final class PixelmonBattleGameTest {
 
+    private static final int SHORT_SELECT_TIME = 2;
     private static final int WEAK_HEALTH = 7;
 
     /**
@@ -367,14 +370,18 @@ public final class PixelmonBattleGameTest {
     }
 
     /**
-     * Checks that a selection ends after the time in the settings when a player does not confirm.
+     * Checks that a selection ends after the time in the settings when a player does not confirm, with one warning about the
+     * short time. The warning comes once for each time in a process, so no other test can let a selection of
+     * {@value #SHORT_SELECT_TIME} seconds run out.
      *
      * @param helper the helper of the running test
      */
     @AtlantisGameTest(timeoutTicks = 200)
     public static void aSelectionEndsAfterItsTime(GameTestHelper helper) {
         var match = new Match(helper);
-        var future = match.request(BattleSettings.builder().teamSelectTime(2).build());
+        var log = new GameTestLog();
+        GameTestWaits.atTheEnd(helper, log::close);
+        var future = match.request(BattleSettings.builder().teamSelectTime(SHORT_SELECT_TIME).build());
         match.confirm(match.first, 0, -1, -1);
         helper.runAfterDelay(30, () -> helper.assertFalse(future.isDone(), "the selection ended too early"));
 
@@ -387,6 +394,7 @@ public final class PixelmonBattleGameTest {
 
             match.confirm(match.second, 0, -1, -1);
             helper.assertTrue(BattleRegistry.getBattle(match.second) == null, "a late confirmation started a battle");
+            helper.assertValueEqual(log.count("ended without a battle after " + SHORT_SELECT_TIME + " seconds"), 1L, "warnings about the short time");
             helper.succeed();
         });
     }

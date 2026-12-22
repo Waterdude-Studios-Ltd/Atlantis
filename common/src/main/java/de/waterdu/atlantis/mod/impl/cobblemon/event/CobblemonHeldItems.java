@@ -204,16 +204,23 @@ final class CobblemonHeldItems {
     private record Offer(HeldItemEvent.Pre event, ItemStack stack, boolean hadItem, boolean inPlace, @Nullable ServerPlayer owner, ItemStack held) {
 
         /**
-         * Checks that no listener moved the items of the change, and that the owner is still there.
+         * Checks that no listener moved the items that the change uses, and that the owner is still there. The change does
+         * not use the offered stack if a listener of another mod gives the Pokémon another stack and turned off that
+         * Cobblemon takes an item. That listener then decides what happens to the offered stack.
          *
          * @return {@code true} if the change can go on
          */
         private boolean isIntact() {
             var pokemon = this.event.getPokemon();
-            return ItemStack.matches(pokemon.heldItem(), this.held)
-                    && this.hadItem != this.stack.isEmpty()
-                    && (this.owner == null || CobblemonHeldItems.isPresent(this.owner))
-                    && (!this.inPlace || CobblemonHeldItems.isInPlace(pokemon, this.owner, this.stack));
+            if (!ItemStack.matches(pokemon.heldItem(), this.held) || (this.owner != null && !CobblemonHeldItems.isPresent(this.owner))) {
+                return false;
+            }
+
+            if (this.event.getReceiving() != this.stack && !this.event.getDecrement()) {
+                return true;
+            }
+
+            return this.hadItem != this.stack.isEmpty() && (!this.inPlace || CobblemonHeldItems.isInPlace(pokemon, this.owner, this.stack));
         }
     }
 }

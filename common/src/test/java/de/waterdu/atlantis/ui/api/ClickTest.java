@@ -108,11 +108,13 @@ class ClickTest {
     }
 
     /**
-     * Checks that a quick second click on the same slot is a double click, and on another slot is a single click.
+     * Checks that a quick second click on the same slot is a double click, and on another slot is a single click. The time
+     * of the first click is a minute ahead, so that a slow machine cannot put the second one after the delay.
      */
     @Test
     void onlyAQuickSecondClickOnTheSameSlotIsADoubleClick() {
-        var first = Click.make(null, null, 3, 0, 0, Click.Button.LEFT, Click.Style.NORMAL, null);
+        var made = Click.make(null, null, 3, 0, 0, Click.Button.LEFT, Click.Style.NORMAL, null);
+        var first = new Click(made, Click.Rate.SINGLE, made.time() + 60_000);
 
         var sameSlot = Click.make(null, null, 3, 0, 0, Click.Button.LEFT, Click.Style.NORMAL, first);
         var otherSlot = Click.make(null, null, 4, 0, 0, Click.Button.LEFT, Click.Style.NORMAL, first);

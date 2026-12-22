@@ -641,7 +641,7 @@ Mark each config class with `@FileBackedObject(mod = ..., path = ...)`. Get conf
   of the server. `CONFIG.config(Player.class).readNamedData(name)` does this too, and for a name that the cache does not
   know it gives the stored data with the name and the lowest UUID, in files and in a database. The case of the name does
   not matter, unless the database has a case-sensitive collation. The cache learns a name when a player joins the
-  server: if several servers share a database, a server that the new owner of a name never joined can still find the old
+  server, and from stored data only a name and a player that it does not know: if several servers share a database, a server that the new owner of a name never joined can still find the old
   owner. Atlantis adds a plain index on the name to each player table, if the type of the column allows it (`VARCHAR`,
   not the default `JSON`).
 - For the Atlantis record of a player, use `AtlantisData.get(uuid)`. For the head of a player, use
@@ -698,8 +698,8 @@ tidy of a torn-down addon does not change the files of the next setup.
     progress of that session is lost. After a failed query, the next login of the player drops the new data and uses the
     stored data again.
   - After a reload whose database query failed, an object that your code still holds from before the reload cannot be saved
-    until a reload succeeds, because Atlantis cannot tell it from new data. Data that was read or saved since the start
-    of that reload saves as usual.
+    until a reload succeeds, because Atlantis cannot tell it from new data. The next login of the player drops it and uses
+    the stored data. Data that was read or saved since the start of that reload saves as usual.
   - A stale copy of an instance, such as the old file after a rename, goes to `config/atlantis/bin/`.
 - **A start writes only what changed.** After the reads at server start, Atlantis writes each file whose bytes would
   change: a file that lacks a new field, or that is not in the form that Atlantis writes (other white space, key
@@ -2133,8 +2133,9 @@ Network.request(new Balance(account)).thenAccept(balance -> ...);
     changes, such as the owned items. After `UNKNOWN`, the client reads the value and sends again only if the item is not
     in it. `Network.serverHasAddon(id)` tells when the value is right:
     - `true`, after a time-out or a fault of the handler: the client is still in the game and kept its values, and no
-      `onChange` comes if nothing changed. Wait one second, because a change goes at the end of a server tick, then read
-      `get()`.
+      `onChange` comes if nothing changed. Wait one second, because a change goes at the end of a server tick. Then read
+      `get()` only if `serverHasAddon(id)` is still `true` and no `LEAVE_SERVER` came during the wait. Otherwise, go on as
+      for `false`, because `get()` can give the default.
     - `false`, after a reconfiguration or a closed connection: wait for the first `onChange` of the value after the next
       `JOIN_SERVER`. Before it, `get()` gives the default.
 
@@ -2261,7 +2262,8 @@ Mods.pokemon().startTrainerBattle(player, chosenTeam, trainer, new TrainerSettin
   without, the real Pokémon are healed for good before the battle, and have the damage of that battle after it. There is
   no second heal at the end.
 - **Team selection.** With `teamSelectTime` above `0` and no given teams, Pixelmon's selection screen opens first. All
-  settings, also `cloneTeams`, `teamSize`, `format` and `teamPreview`, apply to the selected Pokémon.
+  settings, also `cloneTeams`, `teamSize`, `format` and `teamPreview`, apply to the selected Pokémon. The screen shows no
+  timer, so give the players at least 10 seconds: a shorter selection that runs out logs a warning.
 - **Experience with copies.** A copy earns the experience, not the real Pokémon. To level the real Pokémon of a side,
   set `experience(true)` and `keepExperience(side, true)`. When the battle ends, each real Pokémon gains what its copy
   earned, with the level-ups, moves and evolutions of the mod, and nothing else of the copy goes back. The rules of the

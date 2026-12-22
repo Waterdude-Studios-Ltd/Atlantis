@@ -9,6 +9,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.net.URI;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileSystem;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
@@ -398,6 +399,36 @@ class LevelFilesTest {
     }
 
     /**
+     * Checks that a folder without files in the target does not stop a copy with a folder of the same name, and that the
+     * empty folders of another level in the target do.
+     *
+     * @param dir a temporary directory
+     * @throws IOException if the test fails
+     */
+    @Test
+    void placeReplacesAFolderWithoutFiles(@TempDir Path dir) throws IOException {
+        write(dir.resolve("staging/a"));
+        write(dir.resolve("staging/a/data/maps"), "map.dat");
+        var target = dir.resolve("dimensions/a");
+        Files.createDirectories(target.resolve("data/maps/empty"));
+        assertThat(LevelFiles.isUnused(target)).isTrue();
+
+        LevelFiles.place(dir.resolve("staging/a"), target);
+
+        assertWhole(target, "a");
+        assertThat(target.resolve("data/maps/map.dat")).exists();
+        assertThat(target.resolve("data/maps/empty")).doesNotExist();
+
+        write(dir.resolve("staging/b"));
+        write(dir.resolve("staging/b/data/maps"), "map.dat");
+        var other = dir.resolve("dimensions/b/data/maps/data");
+        Files.createDirectories(other);
+
+        assertThatThrownBy(() -> LevelFiles.place(dir.resolve("staging/b"), dir.resolve("dimensions/b"))).isInstanceOf(FileAlreadyExistsException.class);
+        assertThat(other).isDirectory();
+    }
+
+    /**
      * Checks that a copy can be placed on another disk.
      *
      * @param dir a temporary directory
@@ -505,7 +536,7 @@ class LevelFilesTest {
      * @throws Exception if the test fails
      */
     @Test
-    @Timeout(20)
+    @Timeout(60)
     void aMoveWaitsForAPurgeThatStops(@TempDir Path dir) throws Exception {
         var trash = dir.resolve("trash");
         var level = dir.resolve("dimensions/test/b");

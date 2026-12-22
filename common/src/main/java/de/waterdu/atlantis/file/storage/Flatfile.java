@@ -791,7 +791,7 @@ public class Flatfile implements Storage {
         var relative = Flatfile.relativePath(config, file);
         var message = StorageTasks.messageOf(error);
         config.recordReadFailure(relative, message);
-        AtlantisLogger.error("Failed to read {} from file {}: {}. The file stays as it is, and is not saved over until it reads", config.name(), relative, message);
+        AtlantisLogger.error("Failed to read {} from file {}. The file stays as it is, and is not saved over until it reads. The error: {}", config.name(), relative, message);
         return new ReadFailureException(relative, message);
     }
 
@@ -912,8 +912,9 @@ public class Flatfile implements Storage {
 
     /**
      * Reads the data of a player by name, as {@link Database#readFromName} does: the data of the player that
-     * {@link UUIDNameCache} names, or {@code null} if that player has none. If the cache does not know the name, the data
-     * with the name and the lowest UUID, without regard to the case.
+     * {@link UUIDNameCache} names, or {@code null} if that player has no file with the UUID as its name, which is the only
+     * file that a login reads. If the cache does not know the name, the data with the name and the lowest UUID, without
+     * regard to the case. Only that case reads every file.
      *
      * @param config the config of the player data
      * @param name the name of the player
@@ -923,8 +924,7 @@ public class Flatfile implements Storage {
     private <T extends Configuration> CompletableFuture<T> readPlayer(Config<T> config, String name) {
         var player = UUIDNameCache.find(name);
         if (player != null) {
-            return this.readFromUUID(config, player)
-                    .thenCompose(found -> found != null ? CompletableFuture.completedFuture(found) : this.search(config, data -> player.equals(data.uuid())));
+            return this.readFromUUID(config, player);
         }
         return this.search(config, data -> name.equalsIgnoreCase(data.name()))
                 .thenCompose(found -> found != null ? CompletableFuture.completedFuture(found) : this.readOne(config, name));

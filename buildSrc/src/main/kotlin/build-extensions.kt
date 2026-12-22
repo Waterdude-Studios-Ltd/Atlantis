@@ -195,3 +195,11 @@ value class ModData(private val project: Project) {
     fun dep(key: String) = requireNotNull(depOrNull(key)) { "Missing 'deps.$key'" }
     fun modrinth(name: String, version:String) = "maven.modrinth:$name:$version"
 }
+
+/**
+ * JVM arguments that send the web requests of each client that uses the default proxy, as all of Atlantis does, to local
+ * port 9, which is normally closed. Tests and GameTests must not need the internet: such a request, for example a skin
+ * lookup at a login, fails at once and reaches no server. A client with a proxy setting of its own, as authlib of the game
+ * has, and a plain socket are not stopped. Requests to the local machine go through as usual.
+ */
+val offlineArguments: List<String> = listOf("http", "https").flatMap { listOf("-D$it.proxyHost=127.0.0.1", "-D$it.proxyPort=9") }

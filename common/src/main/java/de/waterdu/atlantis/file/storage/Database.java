@@ -423,7 +423,7 @@ public class Database implements Storage {
 
         var type = columns.stream().filter(column -> column.name().equals("name")).map(Column::type).findFirst().orElse(name.type);
         if (!Queries.canHaveIndex(type)) {
-            AtlantisLogger.info("The name column of the table of {} has the type {} and cannot have an index, so a lookup by name reads the whole table. Use a VARCHAR type to change this", config.name(), type);
+            AtlantisLogger.debug("The name column of the table of {} has the type {} and cannot have an index, so a lookup by name reads the whole table. Use a VARCHAR type to change this", config.name(), type);
             return;
         }
 
@@ -605,7 +605,10 @@ public class Database implements Storage {
                 } else if (this.insertRow(connection, uuid, values)) {
                     this.markKnown(config, uuid);
                 } else {
-                    this.rows.covered(uuid);
+                    if (this.rows.covered(uuid)) {
+                        this.recordCovered(config, uuid);
+                    }
+
                     AtlantisLogger.warn("Did not save {} to row {}, because the row holds data that could not be read when this data was made. The row stays as it is, and is used again at the next login of the player or the next start", config.name(), uuid);
                     result.complete(false);
                     return;
@@ -741,14 +744,29 @@ public class Database implements Storage {
         }
 
         if (config.container().isData()) {
-            config.clearAll();
-            config.clearReadFailures();
-            return this.readAll(config, null, null);
+            this.clearEndedFailures(config);
+            return this.readAll(config, config::clearAll);
         } else {
             result.complete(false);
         }
 
         return result;
+    }
+
+    /**
+     * Removes the recorded failures before a full read, except those of rows that are still refused. The read ends the
+     * failures of the rows that it reads or that are gone.
+     *
+     * @param config the config of the data
+     * @param <T> the configuration type
+     */
+    private <T extends Configuration> void clearEndedFailures(Config<T> config) {
+        for (var path : config.readFailures().keySet()) {
+            var uuid = Database.parseUuid(path.substring(path.lastIndexOf('/') + 1));
+            if (uuid == null || !this.rows.hasFailure(uuid)) {
+                config.clearReadFailure(path);
+            }
+        }
     }
 
     /**
@@ -766,13 +784,25 @@ public class Database implements Storage {
      */
     @Override
     public <T extends Configuration> CompletableFuture<Boolean> readAll(Config<T> config, File dir, Set<String> names) {
+        return this.readAll(config, () -> {});
+    }
+
+    /**
+     * Reads every row of the table, as {@link #readAll(Config, File, Set)} does.
+     *
+     * @param config the config to read
+     * @param clearMemory changes the memory at the start of the read (see {@link RowStates#startFullRead})
+     * @param <T> the configuration type
+     * @return a future of {@code true} if the query was successful and every row decoded
+     */
+    private <T extends Configuration> CompletableFuture<Boolean> readAll(Config<T> config, Runnable clearMemory) {
         var result = new CompletableFuture<Boolean>();
         if (!this.isServerAlive()) {
             result.complete(false);
             return result;
         }
 
-        var fullRead = this.rows.startFullRead();
+        var fullRead = this.rows.startFullRead(clearMemory);
         Atlantis.THREAD_POOL.submit(StorageTasks.guarded(result, false, "read " + config.name(), () -> {
             var present = new HashSet<UUID>();
             try (var connection = this.connection()) {
@@ -906,9 +936,23 @@ public class Database implements Storage {
         var loaded = StorageTasks.putAndGetLoaded(config, data);
         if (this.rows.found(uuid, () -> config.uuidDataMap().get(uuid) == data)) {
             config.clearReadFailure(this.schema.table() + "/" + uuid);
+        } else if (this.coversStoredData(uuid)) {
+            this.recordCovered(config, uuid);
         }
 
         return loaded;
+    }
+
+    /**
+     * Records that a stored row is refused because code made other data in its place, so that
+     * {@link Config#readFailures()} names it.
+     *
+     * @param config the config of the data
+     * @param uuid the UUID of the row
+     * @param <T> the configuration type
+     */
+    private <T extends Configuration> void recordCovered(Config<T> config, UUID uuid) {
+        config.recordReadFailure(this.schema.table() + "/" + uuid, "new data was made while the row could not be read, and the row is kept");
     }
 
     /**
@@ -1074,7 +1118,7 @@ public class Database implements Storage {
         }
 
         config.recordReadFailure(path, message);
-        AtlantisLogger.error("Failed to read {} from row {}: {}. The row stays as it is, and is not saved over until it reads", config.name(), path, message);
+        AtlantisLogger.error("Failed to read {} from row {}. The row stays as it is, and is not saved over until it reads. The error: {}", config.name(), path, message);
         return new ReadFailureException(path, message);
     }
 
