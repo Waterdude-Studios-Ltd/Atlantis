@@ -446,11 +446,11 @@ public abstract class EditorPage implements Page {
 
             onAnswer.accept(answer);
             if (reopen) {
-                AtlantisUI.open(entity, this);
+                AtlantisUI.open(player, this);
             }
         }, reason -> {
             if (reason == ChatPrompt.EndReason.CANCELLED || reason == ChatPrompt.EndReason.TIMED_OUT) {
-                AtlantisUI.open(entity, this);
+                AtlantisUI.open(player, this);
             }
         });
         if (this.owner == null) {

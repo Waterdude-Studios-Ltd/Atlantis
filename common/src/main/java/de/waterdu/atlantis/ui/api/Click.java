@@ -77,9 +77,18 @@ public record Click(
     }
 
     /**
-     * @param previous the previous click of the player. Can be null. The result is a {@link Rate#DOUBLE} click if
-     *     {@code previous} is a single click on the same slot with the same mouse button and style within the
-     *     double-click delay.
+     * Creates a click at the current time, and finds its rate. It is a {@link Rate#DOUBLE} click if {@code previous} is
+     * a single click on the same slot with the same mouse button and style within the double-click delay.
+     *
+     * @param player the player who clicked
+     * @param buttons the buttons of the open page
+     * @param index the slot index that was clicked
+     * @param page the current page of the pagination group
+     * @param group the pagination group
+     * @param button the mouse button
+     * @param style the click style
+     * @param previous the previous click of the player, or {@code null}
+     * @return the click
      */
     public static Click make(
             PlayerReference player, Buttons buttons, int index, int page, int group, Button button, Style style,
@@ -199,8 +208,9 @@ public record Click(
     }
 
     /**
-     * Closes the page of the player that this click was made on, if it is still open. Another page that opened in
-     * the meantime stays open.
+     * Closes the page of the player that this click was made on, if it is still open, and drops the page that waits to
+     * open. Another page that opened in the meantime stays open. If the page of the click is a question of a page that
+     * refused to close, that page ends too: its {@link Page#onChanged} and {@link Page#afterClose} run.
      */
     public void closePage() {
         AtlantisUI.close(this.player.entity(), this.buttons);

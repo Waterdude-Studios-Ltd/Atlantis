@@ -5,21 +5,26 @@ import de.waterdu.atlantis.ui.api.Button;
 import de.waterdu.atlantis.ui.api.PageOptions;
 import de.waterdu.atlantis.util.entity.PlayerReference;
 import de.waterdu.atlantis.util.java.collection.ArrayUtils;
-import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import net.minecraft.core.NonNullList;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 
-import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentSkipListMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * Holds the buttons of an open page. Buttons are put in groups, and each group has one or more pages. Only the
  * current page of each group is visible.
+ * <p>
+ * Threads can change and read it at the same time, because the suppliers of
+ * {@link de.waterdu.atlantis.ui.api.ButtonCollector#collectLater} set their buttons while the page is open. The changes
+ * hold the lock of this object, and the groups and pages can be read during a change.
  */
 public class Buttons {
 
@@ -48,7 +53,7 @@ public class Buttons {
         this.initialSize = size;
         this.initialGroupCount = Math.max(1, groups);
         this.player = PlayerReference.get(player);
-        this.groups = new Int2ObjectOpenHashMap<>(this.initialGroupCount);
+        this.groups = new ConcurrentSkipListMap<>();
 
         for (var group = 0; group < this.initialGroupCount; group++) {
             this.groups.put(group, new ButtonPageGroup(group, this.initialSize, this.player, this.options));
@@ -101,7 +106,7 @@ public class Buttons {
     /**
      * Copies the buttons into the page. Their update tasks are not registered.
      */
-    public void setContainerButtons(Button[] buttons, int groupId, int pageId) {
+    public synchronized void setContainerButtons(Button[] buttons, int groupId, int pageId) {
         var groupButtons = this.groups.get(this.resolveGroup(groupId)).page(pageId).container;
         System.arraycopy(buttons, 0, groupButtons, 0, groupButtons.length);
     }
@@ -134,7 +139,7 @@ public class Buttons {
     /**
      * Copies the buttons into the page. Their update tasks are not registered.
      */
-    public void setInventoryButtons(Button[] buttons, int groupId, int pageId) {
+    public synchronized void setInventoryButtons(Button[] buttons, int groupId, int pageId) {
         var inventoryButtons = this.groups.get(this.resolveGroup(groupId)).page(pageId).inventory;
         System.arraycopy(buttons, 0, inventoryButtons, 0, inventoryButtons.length);
     }
@@ -192,12 +197,12 @@ public class Buttons {
     }
 
     /**
-     * Returns the first non-empty button at the index on the current page of each group. A button that is not low
-     * priority in any group comes before a low-priority button, so that a decoration in one group does not hide a
-     * button in another group. If no group has a non-empty button, or the index is out of bounds, returns an empty
-     * button.
+     * Returns the first non-empty button at the index on the current page of each group, in the order of the group IDs.
+     * A button that is not low priority in any group comes before a low-priority button, so that a decoration in one
+     * group does not hide a button in another group. If no group has a non-empty button, or the index is out of bounds,
+     * returns an empty button.
      */
-    public Button button(int index) {
+    public synchronized Button button(int index) {
         if (index < 0 || index >= this.size()) {
             AtlantisLogger.debug("Button access out of bounds. This might be a problem with your config, or an Atlantis plugin.");
             return Button.emptyButton();
@@ -268,9 +273,9 @@ public class Buttons {
      * Creates the group and page if they do not exist. A low-priority button does not replace a non-empty button.
      *
      * @param index indexes after the container slots are player inventory slots
-     * @param pageId -1 sets the button on all pages that exist
+     * @param pageId -1 sets the button on all pages, also on the pages that a later button makes
      */
-    public void setButton(int index, int groupId, int pageId, Button button) {
+    public synchronized void setButton(int index, int groupId, int pageId, Button button) {
         this.updateGroupCount(groupId);
         this.setButton(index, this.group(groupId), pageId, button);
     }
@@ -281,11 +286,12 @@ public class Buttons {
      *
      * @param index the index of the button
      * @param group the group
-     * @param pageId the ID of the page. -1 sets the button on all pages that exist.
+     * @param pageId the ID of the page. -1 sets the button on all pages, also on the pages that a later button makes.
      * @param button the button to set
      */
     private void setButton(int index, ButtonPageGroup group, int pageId, Button button) {
         if (pageId == -1) {
+            group.keepForAllPages(index, button);
             for (var i = 0; i < group.pages.size(); i++) {
                 this.setButton(index, group, i, button);
             }
@@ -341,7 +347,7 @@ public class Buttons {
     /**
      * Clears the index on the current page of each group.
      */
-    public void clearButton(int index) {
+    public synchronized void clearButton(int index) {
         for (var group : this.groups.values()) {
             this.clearButton(index, group, group.currentPage);
         }
@@ -354,7 +360,7 @@ public class Buttons {
      * @param groupId the ID of the group
      * @param pageId the ID of the page
      */
-    public void clearButton(int index, int groupId, int pageId) {
+    public synchronized void clearButton(int index, int groupId, int pageId) {
         this.clearButton(index, this.group(groupId), pageId);
     }
 
@@ -534,8 +540,9 @@ public class Buttons {
         private final List<ButtonPage> pages;
 
         private final ButtonPage pageZero;
+        private final Map<Integer, Button> allPages;
 
-        private int currentPage;
+        private volatile int currentPage;
 
         /**
          * Creates the group with page 0.
@@ -547,7 +554,8 @@ public class Buttons {
          */
         private ButtonPageGroup(int group, int size, PlayerReference player, PageOptions options) {
             this.group = group;
-            this.pages = new ArrayList<>();
+            this.pages = new CopyOnWriteArrayList<>();
+            this.allPages = new HashMap<>();
             this.currentPage = 0;
             this.pageZero = new ButtonPage(this, size, 0, player, options);
             this.pages.add(this.pageZero);
@@ -615,6 +623,20 @@ public class Buttons {
         }
 
         /**
+         * Keeps a button that is on all pages, so that a page that is made later gets it, also if a button of page 0
+         * took its place there. A low-priority button does not replace another button.
+         *
+         * @param index the index of the button
+         * @param button the button
+         */
+        private void keepForAllPages(int index, Button button) {
+            var kept = this.allPages.get(index);
+            if (kept == null || kept.isEmpty() || !button.isLowPriority()) {
+                this.allPages.put(index, button);
+            }
+        }
+
+        /**
          * Creates pages until the page with the ID exists.
          *
          * @param page the ID of the page that must exist
@@ -640,7 +662,7 @@ public class Buttons {
          * @return the new array
          */
         private Button[] makeContainerButtonArray(int pageId) {
-            return this.makeButtonArray(this.pageZero.container, pageId);
+            return this.makeButtonArray(this.pageZero.container, 0, pageId);
         }
 
         /**
@@ -650,21 +672,25 @@ public class Buttons {
          * @return the new array
          */
         private Button[] makeInventoryButtonArray(int pageId) {
-            return this.makeButtonArray(this.pageZero.inventory, pageId);
+            return this.makeButtonArray(this.pageZero.inventory, this.pageZero.container.length, pageId);
         }
 
         /**
-         * Creates the buttons for a new page. It keeps the buttons of the base that are on all pages (page -1), and
-         * uses empty buttons for the rest.
+         * Creates the buttons for a new page: the buttons that were set for all pages, then the buttons of the base
+         * whose own page is -1, and empty buttons for the rest.
          *
          * @param base the buttons of page 0
+         * @param offset the index of the first button of the base
          * @param pageId the ID of the new page
          * @return the new array
          */
-        private Button[] makeButtonArray(Button[] base, int pageId) {
+        private Button[] makeButtonArray(Button[] base, int offset, int pageId) {
             var buttons = new Button[base.length];
             for (var i = 0; i < base.length; i++) {
-                if (base[i] != null && base[i].page() == -1) {
+                var kept = this.allPages.get(offset + i);
+                if (kept != null) {
+                    buttons[i] = kept;
+                } else if (base[i] != null && base[i].page() == -1) {
                     buttons[i] = base[i];
                 } else {
                     buttons[i] = Button.emptyButton(i, pageId, this.group);
@@ -740,6 +766,7 @@ public class Buttons {
                             .stackOverride()
                             .lowPriority()
                             .build();
+                    group.keepForAllPages(size + trueIndex, this.inventory[trueIndex]);
                 }
 
                 i++;

@@ -1,6 +1,7 @@
 package de.waterdu.atlantis.ui.internal;
 
 import de.waterdu.atlantis.Atlantis;
+import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.Settings;
 import de.waterdu.atlantis.file.AtlantisData;
 import de.waterdu.atlantis.mod.Mods;
@@ -24,8 +25,12 @@ import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
+import java.util.ArrayDeque;
 import java.util.Collections;
+import java.util.Deque;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -36,8 +41,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public class AtlantisInventoryInternal extends SimpleContainer {
 
+    /**
+     * The number of container IDs that a page remembers. It is less than the 100 IDs that a player gets in turn, so an ID
+     * is never the ID of an older menu of another page.
+     */
+    private static final int MAX_CONTAINER_IDS = 40;
+
     protected Page page;
-    protected Buttons buttons;
+    protected volatile Buttons buttons;
 
     protected final ButtonCollector collector = ButtonCollector.of(button ->
             this.buttons.setButton(button.index(), button.group(), button.page(), button)
@@ -55,6 +66,10 @@ public class AtlantisInventoryInternal extends SimpleContainer {
     private long[] shownVersions = new long[0];
     private final AtomicBoolean updating = new AtomicBoolean(false);
     private final Set<Buttons> previousButtons = Collections.newSetFromMap(new WeakHashMap<>());
+    private final Map<Button, Integer> usedPresses = new HashMap<>();
+    private @Nullable String owner = null;
+    private boolean destructed = false;
+    private final Deque<Integer> containerIds = new ArrayDeque<>();
 
     /**
      * Creates the inventory with the buttons from {@link Page#addButtons} and the page decorations.
@@ -162,7 +177,8 @@ public class AtlantisInventoryInternal extends SimpleContainer {
 
     /**
      * Runs on the Atlantis thread pool. Calls {@link Page#onUpdate} and the button update tasks, then sends the
-     * display changes. Only one update of the inventory runs at a time; a call while an update runs does nothing.
+     * display changes. Only one update of the inventory runs at a time; a call while an update runs does nothing. The
+     * update releases the player from {@link AtlantisUI#LOCKED} only if no click ran when it started.
      *
      * @param player the player that sees the page
      * @param container the menu that shows the inventory
@@ -173,6 +189,7 @@ public class AtlantisInventoryInternal extends SimpleContainer {
         }
 
         var tick = player.level().getGameTime();
+        var release = ClickLocks.startUpdate(this.reference.uuid());
         Atlantis.THREAD_POOL.submit(() -> {
             try {
                 if (this.collector.isUnlocked()) {
@@ -180,7 +197,7 @@ public class AtlantisInventoryInternal extends SimpleContainer {
                     this.buttons.invokeUpdateTasks(tick);
                 }
 
-                container.sendUpdate(this.reference, () -> this.updating.set(false));
+                container.sendUpdate(this.reference, release, () -> this.updating.set(false));
             } catch (RuntimeException | Error e) {
                 this.updating.set(false);
                 throw e;
@@ -270,15 +287,163 @@ public class AtlantisInventoryInternal extends SimpleContainer {
     }
 
     /**
-     * Runs {@link Page#afterClose} if it did not run yet for this inventory.
+     * Asks the page if it may close: runs {@link Page#onClose}, then emits {@link UEvent#DESTRUCT_PAGE}. A page whose
+     * hook throws may close.
      *
-     * @param player the player that saw the page
+     * @param forced {@code true} if the page closes in each case, so that the event also fires after a refusal of the
+     *     page
+     * @return {@code false} if the page or a listener refuses
      */
-    void afterCloseOnce(PlayerReference player) {
-        if (!this.closed) {
-            this.closed = true;
-            this.page.afterClose(player);
+    boolean askToClose(boolean forced) {
+        var accepted = new AtomicBoolean(true);
+        this.runHook("onClose", () -> accepted.set(this.page.onClose(this.reference)));
+        this.destructed = false;
+        return (accepted.get() || forced) && this.destruct() && accepted.get();
+    }
+
+    /**
+     * Emits {@link UEvent#DESTRUCT_PAGE}.
+     *
+     * @return {@code false} if a listener cancels it
+     */
+    private boolean destruct() {
+        this.destructed = true;
+        return !Mods.modLoader().event(UEvent.DESTRUCT_PAGE).emit(new PageEventPayload.Destruct(this.reference, this.page)).cancelled();
+    }
+
+    /**
+     * Ends the page for good: a draggable page gets {@link Page#onChanged} with {@code closed} set, then
+     * {@link Page#afterClose} runs. This is the only method that ends a page, for an open menu and for a page that
+     * refused to close and waits to open again. Only the first call has an effect. Call it on the server thread, while
+     * the player entity and its inventory are valid. The page was asked before with {@link #askToClose}. If
+     * {@link UEvent#DESTRUCT_PAGE} did not fire then, because the page refused, it fires here first.
+     */
+    @ApiStatus.Internal
+    public void end() {
+        if (this.closed) {
+            return;
         }
+
+        this.closed = true;
+        if (!this.destructed) {
+            this.destruct();
+        }
+
+        this.lastChange();
+        this.runHook("afterClose", () -> this.page.afterClose(this.reference));
+    }
+
+    /**
+     * Gives a draggable page its last change.
+     */
+    private void lastChange() {
+        if (this.draggable) {
+            this.runHook("onChanged", () -> this.page.onChanged(this.reference, this, true));
+        }
+    }
+
+    /**
+     * Runs a hook of the page and logs its exception, so that a page cannot stop the close, the logout or the server
+     * tick.
+     *
+     * @param name the name of the hook
+     * @param hook the hook
+     */
+    private void runHook(String name, Runnable hook) {
+        try {
+            hook.run();
+        } catch (VirtualMachineError error) {
+            throw error;
+        } catch (Throwable error) {
+            AtlantisLogger.error("The " + name + " hook of the page " + this.page.getClass().getName() + " failed", error);
+        }
+    }
+
+    /**
+     * Uses a press of the button, if the button has a press left in this page session. The presses are counted for
+     * this inventory, so viewers who share a button do not share its presses.
+     *
+     * @param button the button
+     * @return {@code true} if the button has no limit or had a press left
+     */
+    boolean usePress(Button button) {
+        if (button.presses() == Integer.MIN_VALUE) {
+            return true;
+        }
+
+        var used = this.usedPresses.getOrDefault(button, 0);
+        if (used >= button.presses()) {
+            return false;
+        }
+
+        this.usedPresses.put(button, used + 1);
+        return true;
+    }
+
+    /**
+     * Takes the used presses of the inventory that showed the same page before, so that a refresh does not give the
+     * presses back.
+     *
+     * @param previous the inventory that this one replaces
+     */
+    @ApiStatus.Internal
+    public void keepPresses(AtlantisInventoryInternal previous) {
+        this.usedPresses.putAll(previous.usedPresses);
+    }
+
+    /**
+     * Records the container ID of a menu that shows this inventory, and forgets the oldest one.
+     *
+     * @param containerId the container ID
+     */
+    @ApiStatus.Internal
+    public void addContainerId(int containerId) {
+        this.containerIds.remove((Integer) containerId);
+        this.containerIds.addLast(containerId);
+        if (this.containerIds.size() > MAX_CONTAINER_IDS) {
+            this.containerIds.removeFirst();
+        }
+    }
+
+    /**
+     * Takes the container IDs of the inventory that showed the same page, or an older object of it, before.
+     *
+     * @param previous the inventory that this one replaces
+     */
+    @ApiStatus.Internal
+    public void keepContainerIds(AtlantisInventoryInternal previous) {
+        this.containerIds.clear();
+        this.containerIds.addAll(previous.containerIds);
+    }
+
+    /**
+     * Checks if a menu of the same page had the container ID a short time ago. A close packet with such an ID is
+     * for this page: the client sent it before it got the page with new contents.
+     *
+     * @param containerId the container ID
+     * @return {@code true} if a menu of the page had the ID
+     */
+    @ApiStatus.Internal
+    public boolean hadContainerId(int containerId) {
+        return this.containerIds.contains(containerId);
+    }
+
+    /**
+     * @return the ID of the addon that the page belongs to, or {@code null}
+     */
+    @ApiStatus.Internal
+    public @Nullable String owner() {
+        return this.owner;
+    }
+
+    /**
+     * Sets the addon that the page belongs to.
+     *
+     * @param owner the ID of the addon, or {@code null}
+     */
+    @ApiStatus.Internal
+    public void setOwner(@Nullable String owner) {
+        this.owner = owner;
     }
 
     /**
@@ -416,7 +581,7 @@ public class AtlantisInventoryInternal extends SimpleContainer {
     public void setChanged() {
         if (this.draggable) {
             super.setChanged();
-            this.page.onChanged(this.reference, this, false);
+            this.runHook("onChanged", () -> this.page.onChanged(this.reference, this, false));
         }
     }
 
@@ -455,7 +620,7 @@ public class AtlantisInventoryInternal extends SimpleContainer {
     @Override
     public void stopOpen(@NonNull Player player) {
         if (this.draggable) {
-            this.page.onChanged(this.reference, this, true);
+            this.lastChange();
             super.stopOpen(player);
         }
     }

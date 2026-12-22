@@ -314,7 +314,11 @@ public class PageOptions {
 
         /**
          * Lets players move items in and out of the page as in a normal container. {@link Page#onChanged} receives
-         * the changes. A draggable page always shows the player inventory.
+         * the changes. The page must give its items back in the last {@code onChanged}, because Atlantis does not. A
+         * draggable page always shows the player inventory.
+         *
+         * @param draggable {@code true} to let players move items
+         * @return this builder
          */
         public Builder draggable(boolean draggable) {
             this.options.draggable = draggable;

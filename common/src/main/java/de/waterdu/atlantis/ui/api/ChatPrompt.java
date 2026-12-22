@@ -51,13 +51,21 @@ import java.util.function.Supplier;
  *         .validator(text -> text.length() > 32 ? Tags.RED + "The name is too long!" : null)
  *         .build();
  *
+ * var reference = PlayerReference.get(player);
  * AtlantisUI.close(player);
  * NAME.ask(player, name -> {
  *     gym.setName(name);
- *     AtlantisUI.open(player, new GymEditor(gym));
- * }, reason -> AtlantisUI.open(player, new GymEditor(gym)));
+ *     AtlantisUI.open(reference, new GymEditor(gym));
+ * }, reason -> {
+ *     if (reason == ChatPrompt.EndReason.CANCELLED || reason == ChatPrompt.EndReason.TIMED_OUT) {
+ *         AtlantisUI.open(reference, new GymEditor(gym));
+ *     }
+ * });
  * }</pre>
  *
+ * Use a {@link PlayerReference} in the callbacks, not the {@link ServerPlayer}: the player can respawn before the
+ * answer, and then has a new entity.
+ * <p>
  * A chat message holds at most 256 characters. For longer text, the player types
  * {@code /atlantis prompt append <text>} for each part, and then the last part in chat or with
  * {@code /atlantis prompt answer <text>}. The parts are joined with a space. {@code /atlantis prompt cancel} ends the
@@ -382,12 +390,6 @@ public final class ChatPrompt {
             ChatPrompt.endWith(payload.player().getUUID(), EndReason.LOGGED_OUT);
             return InteractionResult.PASS;
         });
-        Mods.modLoader().event(UEvent.CONSTRUCT_PAGE).listen(UEvent.Priority.LOWEST, payload -> {
-            if (!payload.cancelled()) {
-                ChatPrompt.onServerThread(() -> ChatPrompt.endWith(payload.player().uuid(), EndReason.PAGE_OPENED));
-            }
-            return InteractionResult.PASS;
-        });
         Mods.modLoader().event(UEvent.SERVER_TICK_POST).listen(payload -> {
             ChatPrompt.expire(System.nanoTime());
             return InteractionResult.PASS;
@@ -402,6 +404,17 @@ public final class ChatPrompt {
 
             return InteractionResult.PASS;
         });
+    }
+
+    /**
+     * Ends the prompt of a player when an Atlantis page opened for the player. A page that is built but never shows ends
+     * no prompt. Call it on the server thread.
+     *
+     * @param player the UUID of the player
+     */
+    @ApiStatus.Internal
+    public static void onPageOpened(UUID player) {
+        ChatPrompt.endWith(player, EndReason.PAGE_OPENED);
     }
 
     /**

@@ -1,7 +1,6 @@
 package de.waterdu.atlantis.gametest.ui;
 
 import de.waterdu.atlantis.Atlantis;
-import de.waterdu.atlantis.Settings;
 import de.waterdu.atlantis.file.AtlantisData;
 import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.gametest.GameTestConnections;
@@ -48,7 +47,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -436,16 +434,13 @@ public final class AtlantisUIGameTest {
     }
 
     /**
-     * Checks that a second click within the double click delay runs the double click action. The test sets the delay
-     * to one minute and restores it at the end.
+     * Checks that a second click within the double click delay runs the double click action. The delay is
+     * one minute during each click.
      *
      * @param helper the GameTest helper
      */
     @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
     public static void twoQuickClicksAreADoubleClick(GameTestHelper helper) {
-        var settings = Settings.get();
-        var delay = settings.getDoubleClickDelay();
-        settings.setDoubleClickDelay(TimeUnit.MINUTES.toMillis(1));
         var player = GameTestPlayers.mock(helper);
         var doubles = new AtomicInteger();
         var singles = new AtomicInteger();
@@ -465,13 +460,12 @@ public final class AtlantisUIGameTest {
 
         helper.startSequence()
                 .thenWaitUntil(() -> unlocked(helper, player))
-                .thenExecute(() -> container(helper, player).clicked(0, 0, ClickType.PICKUP, player))
+                .thenExecute(() -> PageClickGameTest.withLongDoubleClick(() -> container(helper, player).clicked(0, 0, ClickType.PICKUP, player)))
                 .thenWaitUntil(() -> helper.assertValueEqual(singles.get(), 1, "single clicks"))
                 .thenWaitUntil(() -> helper.assertTrue(System.currentTimeMillis() - singleClickedAt.get() >= 250, "waiting for the click's lock"))
                 .thenWaitUntil(() -> unlocked(helper, player))
-                .thenExecute(() -> container(helper, player).clicked(0, 0, ClickType.PICKUP, player))
+                .thenExecute(() -> PageClickGameTest.withLongDoubleClick(() -> container(helper, player).clicked(0, 0, ClickType.PICKUP, player)))
                 .thenWaitUntil(() -> helper.assertValueEqual(doubles.get(), 1, "double clicks"))
-                .thenExecute(() -> settings.setDoubleClickDelay(delay))
                 .thenSucceed();
     }
 
@@ -1169,6 +1163,7 @@ public final class AtlantisUIGameTest {
     @AtlantisGameTest(batch = BATCH, timeoutTicks = TIMEOUT)
     public static void thePaletteKeepsItsNavigationBelowTheChest(GameTestHelper helper) {
         var player = GameTestPlayers.mock(helper);
+        GameTestPlayers.op(player);
         var navigation = Navigation.of(6);
         AtlantisUI.open(player, new DecorationPalette(new DecorationEditor(EditedPage.class)));
 

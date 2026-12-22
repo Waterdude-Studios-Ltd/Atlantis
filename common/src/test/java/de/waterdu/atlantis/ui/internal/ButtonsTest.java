@@ -7,6 +7,10 @@ import de.waterdu.atlantis.ui.api.PageOptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
+import java.util.List;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -142,5 +146,53 @@ class ButtonsTest {
         buttons.setButton(30, 1, 0, group1);
 
         assertThat(buttons.button(30)).isSameAs(group1);
+    }
+
+    /**
+     * Checks that a button for all pages shows on a page that is made after a button of page 0 took its place, also in
+     * the player inventory section.
+     */
+    @Test
+    void aButtonForAllPagesIsOnLaterPages() {
+        for (var index : new int[]{5, 30}) {
+            var buttons = new Buttons(PageOptions.defaults(), 27, 1, null);
+            var everywhere = Button.builder().index(index).page(-1).build();
+            var first = Button.builder().index(index).page(0).build();
+            buttons.setButton(index, 0, -1, everywhere);
+            buttons.setButton(index, 0, 0, first);
+            buttons.setButton(0, 0, 1, Button.builder().index(0).page(1).build());
+
+            assertThat(buttons.button(index, 0, 0)).isSameAs(first);
+            assertThat(buttons.button(index, 0, 1)).isSameAs(everywhere);
+        }
+    }
+
+    /**
+     * Checks that two threads that set the first buttons of a new page make the page once and lose no button.
+     *
+     * @throws Exception if a thread fails
+     */
+    @Test
+    void twoThreadsMakeAPageOnce() throws Exception {
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            for (var round = 0; round < 3000; round++) {
+                var buttons = new Buttons(PageOptions.defaults(), 27, 1, null);
+                var barrier = new CyclicBarrier(2);
+                var left = Button.builder().index(0).page(1).build();
+                var right = Button.builder().index(1).page(1).build();
+                var tasks = List.of(left, right).stream().map(button -> pool.submit(() -> {
+                    barrier.await();
+                    buttons.setButton(button.index(), 0, 1, button);
+                    return null;
+                })).toList();
+                for (var task : tasks) {
+                    task.get();
+                }
+
+                assertThat(buttons.group(0).pageCount()).isEqualTo(2);
+                assertThat(buttons.button(0, 0, 1)).isSameAs(left);
+                assertThat(buttons.button(1, 0, 1)).isSameAs(right);
+            }
+        }
     }
 }

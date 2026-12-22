@@ -1,8 +1,11 @@
 package de.waterdu.atlantis.self.decoration;
 
 import de.waterdu.atlantis.Atlantis;
+import de.waterdu.atlantis.Strings;
 import de.waterdu.atlantis.file.AtlantisData;
+import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.ui.api.AtlantisUI;
+import de.waterdu.atlantis.ui.api.Button;
 import de.waterdu.atlantis.ui.api.ButtonCollector;
 import de.waterdu.atlantis.ui.api.Click;
 import de.waterdu.atlantis.ui.api.Decorations;
@@ -20,12 +23,14 @@ import net.minecraft.world.item.ItemStack;
  */
 public final class DecorationEditor implements Page {
 
+    private static final int TITLES = 4;
+
     final Class<? extends Page> clazz;
     final String name;
     final ItemStack brush;
-    final int title;
+    volatile int title;
     final Decorations decorations;
-    int ticker;
+    volatile int ticker;
 
     /**
      * Creates an editor with an empty brush. If the page has no decorations yet, it creates, puts and saves new
@@ -98,19 +103,24 @@ public final class DecorationEditor implements Page {
     }
 
     /**
-     * Opens the palette on a right click. On other clicks in a slot, it paints the brush into the slot, or clears
-     * the slot if the brush is empty, the click is a middle click, or the player pressed the drop key. Then it opens
-     * the editor again.
+     * Opens the palette on a right click in a slot. On other clicks in a slot, it paints the brush into the slot, or clears
+     * the slot if the brush is empty, the click is a middle click, or the player pressed the drop key. Then it shows
+     * the editor again, if it is still open.
      *
      * @param player the player that clicked
-     * @param index the index of the clicked slot. Negative values change no slot.
+     * @param index the index of the clicked slot. A click outside the screen has a negative index, and does
+     *     nothing.
      * @param click the click
      */
     @Override
     public void onButtonClick(PlayerReference player, int index, Click click) {
+        if (index < 0) {
+            return;
+        }
+
         if (click.button() == Click.Button.RIGHT) {
             new DecorationPalette(this).open(player);
-        } else if (index >= 0) {
+        } else {
             if (this.brush.isEmpty() || click.button() == Click.Button.MIDDLE || click.style().isThrow()) {
                 this.decorations.decorations().remove(index);
             } else {
@@ -118,12 +128,12 @@ public final class DecorationEditor implements Page {
             }
 
             this.decorations.setChanged();
-            this.open(player);
+            AtlantisUI.refresh(player, this);
         }
     }
 
     /**
-     * Counts the updates. After more than 45 updates, it opens a new editor that shows the next title.
+     * Counts the updates. After more than 45 updates, it sends the next title, if the editor is still open.
      *
      * @param tick the current tick
      * @param player the player that views the page
@@ -134,10 +144,41 @@ public final class DecorationEditor implements Page {
     public Buttons onUpdate(long tick, PlayerReference player, Buttons buttons) {
         this.ticker++;
         if (this.ticker > 45) {
-            AtlantisUI.open(player, new DecorationEditor(this.clazz, this.name, this.brush, this.title + 1, this.decorations, 0));
+            this.ticker = 0;
+            this.title = (this.title + 1) % TITLES;
+            AtlantisUI.withPage(player, buttons, menu -> AtlantisUI.setTitle(menu, this.getTitle()));
         }
 
         return buttons;
+    }
+
+    /**
+     * Checks the permission again, because the player can lose it while the editor is open.
+     *
+     * @param player the player that clicked
+     * @param button the clicked button
+     * @return {@code true} if the player may still edit decorations
+     */
+    @Override
+    public boolean acceptsClick(PlayerReference player, Button button) {
+        return DecorationEditor.mayEdit(player);
+    }
+
+    /**
+     * Checks if the player may edit decorations, with the permission of {@code /atlantis decorate}. If not, it tells the
+     * player and closes the page. The palette uses it too.
+     *
+     * @param player the player that clicked
+     * @return {@code true} if the player has the permission
+     */
+    static boolean mayEdit(PlayerReference player) {
+        if (player.permission("atlantis.command.decorate", PermissionDefault.GAMEMASTER)) {
+            return true;
+        }
+
+        player.send(Strings.Editor.NoPermissionToChange.warning());
+        AtlantisUI.close(player);
+        return false;
     }
 
     /**

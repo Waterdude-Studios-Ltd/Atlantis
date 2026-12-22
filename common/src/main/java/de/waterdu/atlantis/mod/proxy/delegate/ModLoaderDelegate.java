@@ -285,7 +285,8 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     }
 
     /**
-     * Caches the name and address of the player, resets its {@link PlayerReference} and tells the player data storages
+     * Caches the name and address of the player, ends the pages of an older login of the same account with
+     * {@link AtlantisUI#onPlayerLogin}, resets its {@link PlayerReference} and tells the player data storages
      * that it joined. Sends the update notice if Atlantis is outdated, records the client info of its handshake with
      * {@link Handshake}, marks with {@link SyncedValues} that its client gets the full state of the synced values, then
      * fires {@link UEvent#LOG_IN}. On both loaders, it runs on the server thread at the end of
@@ -297,6 +298,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     default void onPlayerLogin(ServerPlayer player) {
         ServerSession.login(player);
         UUIDNameCache.add(player);
+        AtlantisUI.onPlayerLogin(player);
 
         var reference = PlayerReference.find(player);
         if (reference != null) {
@@ -337,7 +339,8 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
     }
 
     /**
-     * Tells the player data storages that the player left, clears its {@link PlayerReference}, fires
+     * Ends the pages of the player with {@link AtlantisUI#onPlayerLogout}, while the player entity and the player data
+     * are still valid, tells the player data storages that the player left, clears its {@link PlayerReference}, fires
      * {@link UEvent#LOG_OUT}, then forgets its client info with {@link Handshake} and its synced values with
      * {@link SyncedValues}, unless it is reconfigured. On both loaders, it runs on the server thread at the start of
      * {@code PlayerList.remove}, when the player is still in its level. For the players that are online when the
@@ -352,6 +355,7 @@ public interface ModLoaderDelegate extends ModProxy, TridentHost {
             return;
         }
 
+        AtlantisUI.onPlayerLogout(player);
         AtlantisConfig.onPlayerLeave(player);
 
         var reference = PlayerReference.find(player);

@@ -2,9 +2,11 @@ package de.waterdu.atlantis.mixin.network;
 
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.impl.common.event.entity.InteractEntityEventPayload;
+import de.waterdu.atlantis.ui.internal.AtlantisContainerMenuInternal;
 import de.waterdu.atlantis.ui.internal.CreativeSlotGuard;
 import de.waterdu.atlantis.util.network.ActionReader;
 import net.minecraft.network.chat.PlayerChatMessage;
+import net.minecraft.network.protocol.game.ServerboundContainerClosePacket;
 import net.minecraft.network.protocol.game.ServerboundInteractPacket;
 import net.minecraft.network.protocol.game.ServerboundSetCreativeModeSlotPacket;
 import net.minecraft.server.level.ServerPlayer;
@@ -21,7 +23,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 /**
  * Emits CHAT before the server broadcasts a validated message. Emits PLAYER_INTERACT_ENTITY after the interaction
  * passes the range and world border checks, immediately before the server dispatches it to the entity. Ignores the
- * creative slot packets that {@link CreativeSlotGuard} refuses.
+ * creative slot packets that {@link CreativeSlotGuard} refuses, and close packets for a page that is no longer open.
  */
 @Mixin(ServerGamePacketListenerImpl.class)
 public abstract class MixinServerGamePacketListenerImpl {
@@ -86,5 +88,26 @@ public abstract class MixinServerGamePacketListenerImpl {
         if (CreativeSlotGuard.refuses(this.player)) {
             ci.cancel();
         }
+    }
+
+    /**
+     * Ignores a close packet for a page that another Atlantis page replaced, which the client sent before it got the new
+     * page. Vanilla does not compare the container ID, and would close the new page. If the new page is the same page with
+     * new contents, the player wanted to close it, so it closes, and the client gets a close packet for it.
+     *
+     * @param packet the close packet
+     * @param ci the callback info
+     */
+    @Inject(method = "handleContainerClose", at = @At(value = "INVOKE", target = "Lnet/minecraft/network/protocol/PacketUtils;ensureRunningOnSameThread(Lnet/minecraft/network/protocol/Packet;Lnet/minecraft/network/PacketListener;Lnet/minecraft/server/level/ServerLevel;)V", shift = At.Shift.AFTER), cancellable = true)
+    private void atlantis$ignoreCloseOfReplacedPage(ServerboundContainerClosePacket packet, CallbackInfo ci) {
+        if (!(this.player.containerMenu instanceof AtlantisContainerMenuInternal menu) || menu.containerId == packet.getContainerId()) {
+            return;
+        }
+
+        if (menu.atlantisInventory().hadContainerId(packet.getContainerId())) {
+            this.player.closeContainer();
+        }
+
+        ci.cancel();
     }
 }
