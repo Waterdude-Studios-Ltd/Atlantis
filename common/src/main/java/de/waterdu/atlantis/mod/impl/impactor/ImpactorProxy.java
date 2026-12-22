@@ -51,7 +51,8 @@ public class ImpactorProxy implements EconomyDelegate<Account> {
     }
 
     /**
-     * Withdraws the amount from the Impactor account of the player.
+     * Withdraws the amount from the Impactor account of the player. Fails for a negative amount, because Impactor would
+     * add it.
      *
      * @param player the player
      * @param amount the amount to withdraw
@@ -59,6 +60,9 @@ public class ImpactorProxy implements EconomyDelegate<Account> {
      */
     @Override
     public CompletableFuture<Transaction.Result> withdraw(PlayerReference player, BigDecimal amount) {
+        if (amount.signum() < 0) {
+            return CompletableFuture.completedFuture(Transaction.Result.ofBoolean(false));
+        }
         return this.account(player).thenApply(account -> {
             var result = account.withdraw(amount);
             return Transaction.Result.ofBoolean(result.successful(), player, result.amount().negate());
@@ -66,7 +70,8 @@ public class ImpactorProxy implements EconomyDelegate<Account> {
     }
 
     /**
-     * Deposits the amount into the Impactor account of the player.
+     * Deposits the amount into the Impactor account of the player. Fails for a negative amount, because Impactor would
+     * take it, also below a balance of zero.
      *
      * @param player the player
      * @param amount the amount to deposit
@@ -74,6 +79,9 @@ public class ImpactorProxy implements EconomyDelegate<Account> {
      */
     @Override
     public CompletableFuture<Transaction.Result> deposit(PlayerReference player, BigDecimal amount) {
+        if (amount.signum() < 0) {
+            return CompletableFuture.completedFuture(Transaction.Result.ofBoolean(false));
+        }
         return this.account(player).thenApply(account -> {
             var result = account.deposit(amount);
             return Transaction.Result.ofBoolean(result.successful(), player, result.amount());

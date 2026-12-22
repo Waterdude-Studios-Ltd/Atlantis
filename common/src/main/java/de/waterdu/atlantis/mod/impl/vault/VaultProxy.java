@@ -60,7 +60,8 @@ public class VaultProxy implements EconomyDelegate<OfflinePlayer> {
     }
 
     /**
-     * Withdraws the amount from the player with Vault's {@code withdrawPlayer}.
+     * Withdraws the amount from the player with Vault's {@code withdrawPlayer}. Fails for a negative amount, which Vault
+     * does not allow, and for an amount that is too large for a {@code double}.
      *
      * @param player the player to withdraw from
      * @param amount the amount to withdraw
@@ -68,6 +69,9 @@ public class VaultProxy implements EconomyDelegate<OfflinePlayer> {
      */
     @Override
     public CompletableFuture<Transaction.Result> withdraw(PlayerReference player, BigDecimal amount) {
+        if (VaultProxy.isRefused(amount)) {
+            return CompletableFuture.completedFuture(Transaction.Result.ofBoolean(false));
+        }
         return this.call(economy -> {
             var response = economy.call("withdrawPlayer", this.account(economy, player), amount.doubleValue());
             return Transaction.Result.ofBoolean(economy.successful(response), player, economy.amount(response).negate());
@@ -75,7 +79,8 @@ public class VaultProxy implements EconomyDelegate<OfflinePlayer> {
     }
 
     /**
-     * Deposits the amount to the player with Vault's {@code depositPlayer}.
+     * Deposits the amount to the player with Vault's {@code depositPlayer}. Fails for a negative amount, which Vault does
+     * not allow, and for an amount that is too large for a {@code double}.
      *
      * @param player the player to deposit to
      * @param amount the amount to deposit
@@ -83,10 +88,23 @@ public class VaultProxy implements EconomyDelegate<OfflinePlayer> {
      */
     @Override
     public CompletableFuture<Transaction.Result> deposit(PlayerReference player, BigDecimal amount) {
+        if (VaultProxy.isRefused(amount)) {
+            return CompletableFuture.completedFuture(Transaction.Result.ofBoolean(false));
+        }
         return this.call(economy -> {
             var response = economy.call("depositPlayer", this.account(economy, player), amount.doubleValue());
             return Transaction.Result.ofBoolean(economy.successful(response), player, economy.amount(response));
         });
+    }
+
+    /**
+     * Checks if Vault cannot take an amount.
+     *
+     * @param amount the amount of a withdrawal or a deposit
+     * @return {@code true} if the amount is negative, or infinite as the {@code double} that Vault gets
+     */
+    private static boolean isRefused(BigDecimal amount) {
+        return amount.signum() < 0 || Double.isInfinite(amount.doubleValue());
     }
 
     /**

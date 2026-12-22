@@ -45,7 +45,9 @@ public enum PermissionDefault {
     }
 
     /**
-     * Checks the default for a command source with its permission level.
+     * Checks the default for a command source with its own permission level. On Arclight,
+     * {@link CommandSourceStack#hasPermission(int)} is also {@code true} for a source whose Bukkit sender has the Bukkit
+     * permission of the command, which each command block has. This method does not use it.
      *
      * @param source the command source
      * @return {@code true} if the default gives the permission
@@ -54,7 +56,7 @@ public enum PermissionDefault {
         if (this == ALL) {
             return true;
         }
-        return this != NONE && source.hasPermission(this.level);
+        return this != NONE && Permissions.hasLevel(source, this.level);
     }
 
     /**

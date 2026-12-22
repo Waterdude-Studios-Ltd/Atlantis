@@ -79,7 +79,10 @@ public class FabricProxy extends FabricTridentHost implements ModLoaderDelegate 
             this.onServerStarting();
         });
 
-        ServerLifecycleEvents.SERVER_STARTED.register(__ -> this.onServerStarted());
+        ServerLifecycleEvents.SERVER_STARTED.register(__ -> {
+            this.onServerStarted();
+            ArclightForwarding.warnAboutPermissionMods();
+        });
         ServerLifecycleEvents.SERVER_STOPPING.register(__ -> this.onServerStopping());
         ServerLifecycleEvents.SERVER_STOPPED.register(__ -> {
             this.onServerStopped();
@@ -322,6 +325,16 @@ public class FabricProxy extends FabricTridentHost implements ModLoaderDelegate 
     @Override
     public boolean checkPermission(ServerPlayer player, String node, PermissionDefault fallback) {
         return me.lucko.fabric.api.permissions.v0.Permissions.check(player, node, fallback.test(player));
+    }
+
+    /**
+     * Checks if Arclight answers the permission checks, with {@link ArclightForwarding}.
+     *
+     * @return {@code true} if Bukkit answers the checks
+     */
+    @Override
+    public boolean forwardsPermissionsToBukkit() {
+        return ArclightForwarding.ACTIVE;
     }
 
     /**

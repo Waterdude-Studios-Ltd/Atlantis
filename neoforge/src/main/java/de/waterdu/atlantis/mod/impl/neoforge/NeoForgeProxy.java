@@ -504,6 +504,16 @@ public class NeoForgeProxy extends NeoForgeTridentHost implements ModLoaderDeleg
     }
 
     /**
+     * Checks if Arclight's permission handler is active, with {@link NeoForgePermissions#forwardsToBukkit}.
+     *
+     * @return {@code true} if Bukkit answers the checks
+     */
+    @Override
+    public boolean forwardsPermissionsToBukkit() {
+        return NeoForgePermissions.forwardsToBukkit();
+    }
+
+    /**
      * Checks the node with {@link NeoForgePermissions#checkOffline}. LuckPerms only knows players that it has loaded.
      *
      * @param server the running server

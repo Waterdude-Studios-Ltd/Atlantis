@@ -15,6 +15,7 @@ import de.waterdu.atlantis.util.server.Command;
 import de.waterdu.atlantis.util.server.ServerUtils;
 import de.waterdu.atlantis.util.text.MessageUtils;
 import de.waterdu.atlantis.util.text.Placeholder;
+import net.minecraft.commands.Commands;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
@@ -617,6 +618,34 @@ public final class ServerUtilsGameTest {
     @AtlantisGameTest(batch = BATCH)
     public static void performCommandRunsFunctionCommands(GameTestHelper helper) throws CommandSyntaxException {
         helper.assertValueEqual(ServerUtils.performCommand("execute if function atlantis_test:missing"), 0, "result of a missing function");
+        helper.succeed();
+    }
+
+    /**
+     * Checks that a command that runs inside another command gives its result to the callback after the outer command
+     * returns, and that {@link ServerUtils#performCommand(String)} returns 0 there, as its Javadoc says.
+     *
+     * @param helper the GameTest helper
+     */
+    @AtlantisGameTest(batch = BATCH)
+    public static void performCommandInsideACommandGivesTheResultToTheCallback(GameTestHelper helper) {
+        var server = helper.getLevel().getServer();
+        var gameTime = (int) (server.overworld().getGameTime() % Integer.MAX_VALUE);
+        var results = new ArrayList<Integer>();
+        var insideTheCommand = new ArrayList<Integer>();
+
+        Commands.executeCommandInContext(server.createCommandSourceStack(), context -> {
+            try {
+                insideTheCommand.add(ServerUtils.performCommand("time query gametime"));
+                ServerUtils.performCommand("time query gametime", (success, value) -> results.add(success ? value : -1));
+                insideTheCommand.add(results.size());
+            } catch (CommandSyntaxException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+
+        helper.assertValueEqual(insideTheCommand, List.of(0, 0), "result and callbacks inside the outer command");
+        helper.assertValueEqual(results, List.of(gameTime), "results after the outer command");
         helper.succeed();
     }
 }

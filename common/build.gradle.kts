@@ -154,6 +154,11 @@ dependencies {
         "Impactor.jar",
         transitive = false
     )
+    if (commonMod.impactor.isNotBlank()) {
+        listOf("economy", "core").forEach { testImplementation("net.impactdev.impactor.api:$it:${commonMod.impactor}") { isTransitive = false } }
+    } else {
+        localOptionalJar("Impactor.jar")?.let { testImplementation(files(it)) }
+    }
     optionalIntegration(
         commonMod.fpapi,
         { version -> listOf("com.envyful.papi:api:$version") },

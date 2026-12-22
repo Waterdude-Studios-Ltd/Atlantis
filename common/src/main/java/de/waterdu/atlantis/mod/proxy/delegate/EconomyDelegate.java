@@ -40,30 +40,38 @@ public interface EconomyDelegate<Account> extends ModProxy {
     CompletableFuture<Transaction.Result> hasBalance(PlayerReference player, BigDecimal amount);
 
     /**
-     * @return on success, the result records the withdrawal as a negative change
+     * Withdraws the amount from the player. An implementation must refuse a negative amount, which would add money.
+     *
+     * @param player the player to withdraw from
+     * @param amount the amount to withdraw, zero or more
+     * @return on success, the result records the withdrawal as a negative change. A failure for a negative amount.
      */
     CompletableFuture<Transaction.Result> withdraw(PlayerReference player, BigDecimal amount);
 
     /**
-     * Deposits the amount to the player.
+     * Deposits the amount to the player. An implementation must refuse a negative amount, which would take money.
      *
      * @param player the player to deposit to
-     * @param amount the amount to deposit
-     * @return on success, the result records the deposit as a positive change
+     * @param amount the amount to deposit, zero or more
+     * @return on success, the result records the deposit as a positive change. A failure for a negative amount.
      */
     CompletableFuture<Transaction.Result> deposit(PlayerReference player, BigDecimal amount);
 
     /**
      * Withdraws from the source, then deposits to the destination. If the deposit fails, throws or completes
      * exceptionally, deposits the amount back to the source. If the refund also fails, the lost amount is logged and
-     * the result is a failure.
+     * the result is a failure. A negative amount is refused, because it would move money from the destination to the
+     * source.
      *
      * @param source the player to withdraw from
      * @param destination the player to deposit to
-     * @param amount the amount to transfer
+     * @param amount the amount to transfer, zero or more
      * @return the result records each transaction that happened, including a refund
      */
     default CompletableFuture<Transaction.Result> transfer(PlayerReference source, PlayerReference destination, BigDecimal amount) {
+        if (amount.signum() < 0) {
+            return CompletableFuture.completedFuture(Transaction.Result.ofBoolean(false));
+        }
         return this.withdraw(source, amount).thenCompose(withdrawal -> {
             if (!withdrawal.successful()) {
                 return CompletableFuture.completedFuture(new Transaction.Result.Failure(withdrawal));

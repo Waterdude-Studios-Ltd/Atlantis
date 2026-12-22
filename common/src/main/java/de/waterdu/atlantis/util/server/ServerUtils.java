@@ -8,6 +8,7 @@ import de.waterdu.atlantis.util.java.ExceptionUtils;
 import de.waterdu.atlantis.util.level.ConfigurableLevel;
 import de.waterdu.atlantis.util.level.LevelPosition;
 import de.waterdu.atlantis.util.level.LocalPosition;
+import net.minecraft.commands.CommandResultCallback;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.selector.EntitySelectorParser;
@@ -209,29 +210,48 @@ public final class ServerUtils {
      * functions, {@code /return} and the command events work. A command that fails while it runs is logged by
      * Minecraft and gives 0. The command runs as it is: to fill placeholders such as {@code %player%}, run it through
      * {@link Command#prepareContext()}.
+     * <p>
+     * When the handler of another command calls this, Minecraft puts the command in its queue and runs it after the
+     * handler returns. The result is then always 0. Use {@link #performCommand(String, CommandResultCallback)} to get the
+     * result there.
      *
      * @param command the command without a leading slash
-     * @return the sum of the successful results of the command. 0 when no server runs.
+     * @return the sum of the successful results of the command. 0 when no server runs, or when the handler of a command
+     *     calls this.
      * @throws CommandSyntaxException if the command does not parse
      */
     public static int performCommand(String command) throws CommandSyntaxException {
-        var server = ServerUtils.server();
-        if (server == null) {
-            return 0;
-        }
-
         var result = new AtomicInteger();
-        var source = server.createCommandSourceStack().withCallback((success, value) -> {
+        ServerUtils.performCommand(command, (success, value) -> {
             if (success) {
                 result.addAndGet(value);
             }
         });
+
+        return result.get();
+    }
+
+    /**
+     * Runs the command as {@link #performCommand(String)} does, and gives each result to a callback. The callback runs
+     * when the command runs: before this method returns, or, when the handler of another command calls this, after that
+     * handler returns.
+     *
+     * @param command the command without a leading slash
+     * @param callback gets the success and the value of each result, for example one for each player of
+     *     {@code execute as @a run}. It is not called when no server runs.
+     * @throws CommandSyntaxException if the command does not parse
+     */
+    public static void performCommand(String command, CommandResultCallback callback) throws CommandSyntaxException {
+        var server = ServerUtils.server();
+        if (server == null) {
+            return;
+        }
+
+        var source = server.createCommandSourceStack().withCallback(callback);
         var commands = server.getCommands();
         var parse = commands.getDispatcher().parse(command, source);
         Commands.validateParseResults(parse);
         commands.performCommand(parse, command);
-
-        return result.get();
     }
 
     /**

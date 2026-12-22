@@ -6,8 +6,10 @@
   "mixins": [
     "dev.MixinResourceKey",
     "dev.MixinResourceLocation",
+    "entity.MixinAbstractContainerMenu",
     "entity.MixinEntity",
     "entity.MixinLivingEntity",
+    "entity.MixinMerchantMenu",
     "entity.MixinMerchantResultSlot",
     "entity.MixinVillager",
     "item.MixinBlock",
@@ -36,6 +38,7 @@
     "network.MixinServerGamePacketListenerImpl",
     "player.MixinCommands",
     "player.MixinCommandSourceStack",
+    "player.MixinCommandSourceStackLevel",
     "player.MixinPlayer",
     "player.MixinServerPlayer",
     "registry.MixinMappedRegistry",
