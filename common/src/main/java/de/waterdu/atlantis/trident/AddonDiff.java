@@ -155,6 +155,22 @@ public record AddonDiff(Set<String> added, Set<String> removed, Map<String, Clas
     }
 
     /**
+     * Leaves mixin classes out.
+     *
+     * @param names the binary names of the mixin classes to leave out
+     * @return the diff without them
+     */
+    AddonDiff withoutMixins(Set<String> names) {
+        if (names.isEmpty()) {
+            return this;
+        }
+
+        var kept = new TreeMap<>(this.mixins);
+        kept.keySet().removeAll(names);
+        return new AddonDiff(this.added, this.removed, this.changed, kept);
+    }
+
+    /**
      * Decides which changes the JVM allows. Changes to classes that are not loaded need no redefinition, because the
      * class source gives the new bytes when the class loads.
      *
@@ -176,8 +192,8 @@ public record AddonDiff(Set<String> added, Set<String> removed, Map<String, Clas
             } else if (!capabilities.canRedefine()) {
                 refused.add(new Refusal(change.name(), AddonDiff.noRedefinitionReason(capabilities)));
             } else if (change.kind() == ClassChange.Kind.SCHEMA && !capabilities.enhancedRedefinition()) {
-                refused.add(new Refusal(change.name(), "schema change needs the JetBrains Runtime with "
-                        + "-XX:+AllowEnhancedClassRedefinition: " + String.join(", ", change.differences())));
+                refused.add(new Refusal(change.name(), TridentMessage.of("schema change needs the JetBrains Runtime with "
+                        + "-XX:+AllowEnhancedClassRedefinition: {}", TridentMessage.join(", ", change.differences()))));
             } else {
                 redefine.add(change.name());
             }
@@ -200,8 +216,8 @@ public record AddonDiff(Set<String> added, Set<String> removed, Map<String, Clas
             } else if (capabilities.canChangeSchema()) {
                 mixins.add(change.name());
             } else {
-                refused.add(new Refusal(change.name(), "mixin structure change needs the JetBrains Runtime with "
-                        + "-XX:+AllowEnhancedClassRedefinition: " + String.join(", ", change.differences())));
+                refused.add(new Refusal(change.name(), TridentMessage.of("mixin structure change needs the JetBrains Runtime with "
+                        + "-XX:+AllowEnhancedClassRedefinition: {}", TridentMessage.join(", ", change.differences()))));
             }
         }
 
@@ -212,10 +228,10 @@ public record AddonDiff(Set<String> added, Set<String> removed, Map<String, Clas
      * @param capabilities what the JVM and the agent allow Trident to change
      * @return the reason why Trident cannot redefine classes
      */
-    private static String noRedefinitionReason(TridentInstrumentation.Capabilities capabilities) {
-        return capabilities.agent()
+    private static TridentMessage noRedefinitionReason(TridentInstrumentation.Capabilities capabilities) {
+        return TridentMessage.text(capabilities.agent()
                 ? "the JVM cannot redefine classes"
-                : "the class is loaded and the Atlantis agent is not loaded (launch with -javaagent)";
+                : "the class is loaded and the Atlantis agent is not loaded (launch with -javaagent)");
     }
 
     /**
@@ -261,7 +277,7 @@ public record AddonDiff(Set<String> added, Set<String> removed, Map<String, Clas
      * @param node the class node
      * @return the binary names of the targets, sorted
      */
-    private static List<String> mixinTargets(ClassNode node) {
+    static List<String> mixinTargets(ClassNode node) {
         var targets = new TreeSet<String>();
         var annotation = AddonDiff.mixinAnnotation(node);
         if (annotation == null || annotation.values == null) {
@@ -618,9 +634,27 @@ public record AddonDiff(Set<String> added, Set<String> removed, Map<String, Clas
      * Holds a change that the JVM does not allow.
      *
      * @param name the binary name of the class
-     * @param reason why the change is refused
+     * @param details why the change is refused, with the differences marked as data
      */
-    public record Refusal(String name, String reason) {}
+    public record Refusal(String name, TridentMessage details) {
+
+        /**
+         * Creates a refusal with a reason that has no data.
+         *
+         * @param name the binary name of the class
+         * @param reason why the change is refused
+         */
+        public Refusal(String name, String reason) {
+            this(name, TridentMessage.text(reason));
+        }
+
+        /**
+         * @return why the change is refused, as one text
+         */
+        public String reason() {
+            return this.details.plain();
+        }
+    }
 
     /**
      * Holds the changes that Trident can apply and the changes that it refuses.

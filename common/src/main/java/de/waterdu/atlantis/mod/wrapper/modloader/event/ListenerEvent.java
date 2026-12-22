@@ -119,7 +119,8 @@ public final class ListenerEvent<Payload extends EventPayload> extends UEvent<Pa
     }
 
     /**
-     * Removes the listeners that the addon added from all events.
+     * Removes the listeners that the addon added from all events but {@link UEvent#REGISTRY_INJECT}. Those add content
+     * that a world can hold, so only their undo action in the {@link AddonContext} removes them.
      *
      * @param owner the ID of the addon
      * @return the number of removed listeners
@@ -127,7 +128,9 @@ public final class ListenerEvent<Payload extends EventPayload> extends UEvent<Pa
     public static int unlistenAll(String owner) {
         var count = 0;
         for (var event : EVENTS.values()) {
-            count += event.unlisten(owner);
+            if (!UEvent.REGISTRY_INJECT.equals(event.eventType())) {
+                count += event.unlisten(owner);
+            }
         }
         return count;
     }
@@ -222,10 +225,11 @@ public final class ListenerEvent<Payload extends EventPayload> extends UEvent<Pa
         }
 
         if (owner != null) {
-            AddonContext.of(owner).record(() -> this.remove(listener));
-
             if (UEvent.REGISTRY_INJECT.equals(this.eventType())) {
+                AddonContext.of(owner).recordContent(() -> this.remove(listener));
                 AddonRegistries.markRestartRequired(owner, "listens to registry injection");
+            } else {
+                AddonContext.of(owner).record(() -> this.remove(listener));
             }
         }
     }

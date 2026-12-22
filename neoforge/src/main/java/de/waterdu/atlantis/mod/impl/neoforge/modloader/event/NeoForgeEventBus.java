@@ -56,7 +56,7 @@ public class NeoForgeEventBus extends UEventBus<IEventBus, Event> {
             }
         });
 
-        AddonContext.of(owner).record(() -> live.set(null));
+        this.record(owner, () -> live.set(null));
     }
 
     /**
@@ -85,8 +85,32 @@ public class NeoForgeEventBus extends UEventBus<IEventBus, Event> {
 
         if (owner != null) {
             this.warnIfLate(owner, listener.toString());
-            AddonContext.of(owner).record(() -> this.unregister(listener));
+            this.record(owner, () -> this.unregister(listener));
         }
+    }
+
+    /**
+     * Records the undo action of a listener. A listener of the mod bus counts as content of the registries, because the
+     * mod bus posts the events that register blocks, items and other entries.
+     *
+     * @param addonId the ID of the addon
+     * @param undo the action that removes the listener
+     */
+    private void record(String addonId, Runnable undo) {
+        var context = AddonContext.of(addonId);
+        if (this.isModBus()) {
+            context.recordContent(undo);
+        } else {
+            context.record(undo);
+        }
+    }
+
+    /**
+     * @return {@code true} if this wraps the bus that NeoForge gave to the mod of Atlantis, which posts only during
+     *     startup
+     */
+    private boolean isModBus() {
+        return Mods.modLoader().modEventBus() == this;
     }
 
     /**

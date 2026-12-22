@@ -524,15 +524,19 @@ still get events while the teardown method runs. The state that the addon keeps 
   keeps the old object. Keep the state in static fields that are not `final`, set them in the setup method, and clear
   them in the Teardown.
 - **Let Atlantis own threads.** `AddonContext.of(ID).executor("AquaGyms-PokePaste", 1)` gives a thread pool that stops
-  on teardown and when the server stopped. `scheduler()` gives tasks that are cancelled on teardown, `thread(...)` a
+  on teardown. When a server stopped, its tasks end too. On a client the pool stays usable for the next world, so make it
+  once, in the setup method.
+  `scheduler()` gives tasks that are cancelled on teardown, `thread(...)` a
   thread that is interrupted, and `onTeardown(action)` any other cleanup.
 - **Clear static maps and queues in the teardown method.** To keep data across a reload, use `@Addon.Persist` and
   `@Addon.Restore`.
 - **End what the addon runs.** After the teardown, no listener of the addon sees the battles and other flows that it
   started, so nothing teleports the players back, removes an NPC or gives a fee back. In the teardown method, end the
   battles of the addon, and stop each flow that holds a fee or a reservation, with a refund.
-- **The teardown method does not run when the server stops.** A server stop ends the process. Do the stop work in a
-  `SERVER_STOPPING` listener (see [Battles](#battles) for battles).
+- **The teardown method does not run when the server stops.** Do the stop work in a `SERVER_STOPPING` listener (see
+  [Battles](#battles) for battles). A stop ends the process only on a dedicated server. In single player, the game goes
+  on and the next world uses the same setup, because the setup method runs once: clear the state of a world in a
+  `SERVER_STOPPED` listener, and make it in a `SERVER_STARTING` listener.
 
 ```java
 @Addon.Setup

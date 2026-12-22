@@ -1,0 +1,9 @@
+{
+  "id": "trident_mixins",
+  "version": "3.0.0",
+  "name": "Trident Mixin Fixture",
+  "reloadable": true,
+  "mixins": [
+    "trident_mixins.mixins.json"
+  ]
+}

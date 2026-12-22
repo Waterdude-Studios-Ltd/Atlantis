@@ -27,6 +27,9 @@ val addonRefusedFixture: Configuration = configurations.create("addonRefusedFixt
 val addonClientFixture: Configuration = configurations.create("addonClientFixture") {
     isCanBeResolved = true
 }
+val addonFailedFixture: Configuration = configurations.create("addonFailedFixture") {
+    isCanBeResolved = true
+}
 val addonJoinCheckFixture: Configuration = configurations.create("addonJoinCheckFixture") {
     isCanBeResolved = true
 }
@@ -59,6 +62,7 @@ dependencies {
     addonEarlyFixture(project(path = commonPath, configuration = "addonEarlyFixture"))
     addonRefusedFixture(project(path = commonPath, configuration = "addonRefusedFixture"))
     addonClientFixture(project(path = commonPath, configuration = "addonClientFixture"))
+    addonFailedFixture(project(path = commonPath, configuration = "addonFailedFixture"))
     addonJoinCheckFixture(project(path = commonPath, configuration = "addonJoinCheckFixture"))
 
     "compileOnly"("org.jspecify:jspecify:1.0.0")
@@ -158,15 +162,32 @@ if (is_atlantis) {
         }
     }
 
-    if (providers.gradleProperty("gameTestAgent").map { it != "false" }.getOrElse(false)) {
-        val agentJar = tasks.named<Jar>("agentJar")
-        tasks.withType<JavaExec>().matching { it.name == "runGameTest" || it.name == "runGameTestServer" }.configureEach {
-            dependsOn(agentJar)
-            val agent = agentJar.flatMap { it.archiveFile }
-            jvmArgumentProviders.add(CommandLineArgumentProvider {
-                listOf("-javaagent:" + agent.get().asFile.absolutePath, "-XX:+IgnoreUnrecognizedVMOptions", "-XX:+AllowEnhancedClassRedefinition")
-            })
+    val gameTestAgent = providers.gradleProperty("gameTestAgent").map {
+        when (it) {
+            "", "true", "enhanced" -> "enhanced"
+            "stock" -> "stock"
+            "false", "none" -> "none"
+            else -> throw GradleException("-PgameTestAgent=$it is not known. Use enhanced (the default), stock or none.")
         }
+    }.getOrElse("none")
+    val agentJar = tasks.named<Jar>("agentJar")
+    tasks.withType<JavaExec>().matching { it.name == "runGameTest" || it.name == "runGameTestServer" }.configureEach {
+        val agent = agentJar.flatMap { it.archiveFile }
+        if (gameTestAgent != "none") {
+            dependsOn(agentJar)
+        }
+
+        jvmArgumentProviders.add(CommandLineArgumentProvider {
+            buildList {
+                add("-Datlantis.test.agent=$gameTestAgent")
+                if (gameTestAgent != "none") {
+                    add("-javaagent:" + agent.get().asFile.absolutePath)
+                }
+                if (gameTestAgent == "enhanced") {
+                    addAll(listOf("-XX:+IgnoreUnrecognizedVMOptions", "-XX:+AllowEnhancedClassRedefinition"))
+                }
+            }
+        })
     }
 }
 

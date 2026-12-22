@@ -99,8 +99,8 @@ abstract class GenerateClientClasses : DefaultTask() {
      *
      * @throws GradleException if a class of `main` names the client package of Atlantis, if `client` is `none` and the
      *     source set has classes, if a client class has an annotation or a message type that must be in `main`, if a
-     *     mixin config lists a client class outside its `client` list, if a client class names a Fabric type, if a client class declares a synced value, or if
-     *     the source set has more than one `@Addon.Client` method
+     *     mixin config lists a client class outside its `client` list, if a client class names a Fabric type, if a client
+     *     class declares a synced value, or if the source set has more than one `@Addon.Client` method
      */
     @TaskAction
     fun generate() {

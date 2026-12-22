@@ -109,7 +109,9 @@ public final class TridentInstrumentation {
     }
 
     /**
-     * Redefines all classes in one call, which HotSpot applies atomically.
+     * Redefines all classes in one call, which HotSpot applies atomically. Everything that the JVM throws for a refused
+     * redefinition gives a failed result, also the {@link InternalError} that it throws for a JVMTI error without an
+     * exception of its own.
      *
      * @param definitions the new bytes of each class
      * @return the result of the redefinition
@@ -135,7 +137,7 @@ public final class TridentInstrumentation {
         try {
             instrumentation.redefineClasses(array);
             return Result.success("Redefined " + array.length + " class(es)");
-        } catch (Exception | LinkageError e) {
+        } catch (Exception | LinkageError | InternalError e) {
             return Result.failure("Could not redefine " + array.length + " class(es): " + e, e);
         } finally {
             REDEFINING.remove();

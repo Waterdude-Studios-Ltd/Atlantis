@@ -8,6 +8,7 @@ import de.waterdu.atlantis.file.auto.FileBackedObject;
 import de.waterdu.atlantis.mod.Mods;
 import de.waterdu.atlantis.mod.proxy.delegate.ModLoaderDelegate;
 import de.waterdu.atlantis.trident.AddonOwnership;
+import de.waterdu.atlantis.trident.AddonReloader;
 import de.waterdu.atlantis.trident.TridentHost;
 import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.ui.api.PageKey;
@@ -200,10 +201,11 @@ public final class Bootstrapper {
     }
 
     /**
-     * Scans for annotated classes and calls every {@link Entrypoint} method, in the order of {@link #rank(Class)},
-     * then {@link Bootstrapped#value()}, then the class name. The classes of each addon are recorded for the addon, so
-     * that {@link #removeAddon(String)} finds them after a hotswap removed their names. An addon class that cannot be
-     * loaded is logged as an error. Only the first call has an effect.
+     * Scans for annotated classes and calls every {@link Entrypoint} method, in the order of {@link #rank(Class)}, then
+     * {@link Bootstrapped#value()}, then the class name. The classes of each addon are recorded for the addon, so that
+     * {@link #removeAddon(String)} finds them after a hotswap removed their names. An addon class that cannot be loaded
+     * is logged as an error. At the end, {@link AddonReloader#turnFailedAddonsOff()} turns the addons whose setup
+     * failed off. Only the first call has an effect.
      */
     public static void bootstrap(ModLoaderDelegate loader) {
         if (BOOTSTRAPPED.getAndSet(true)) {
@@ -263,6 +265,7 @@ public final class Bootstrapper {
         Bootstrapper.changed();
 
         Bootstrapper.forEachAnnotatedClass(Bootstrapped.class, annotated -> Bootstrapper.invokeStatic(annotated.clazz(), Entrypoint.class));
+        AddonReloader.turnFailedAddonsOff();
     }
 
     /**

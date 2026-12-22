@@ -27,6 +27,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -47,6 +48,9 @@ public final class TestModLoader implements ModLoaderDelegate {
     private boolean dedicatedServer = true;
     private Consumer<Path> prepareListener = jar -> {};
     private final List<Path> classPath = new ArrayList<>();
+    private final Map<String, List<Path>> classSources = new LinkedHashMap<>();
+    private final List<AddonContainer> classSourceUpdates = new ArrayList<>();
+    private Consumer<AddonContainer> classSourceListener = container -> {};
     private @Nullable AddonClassLoader classLoader;
 
     /**
@@ -181,7 +185,19 @@ public final class TestModLoader implements ModLoaderDelegate {
     }
 
     /**
-     * Creates a new class loader for the jars, as the default of {@link TridentHost} does, and records the jars.
+     * Sets the action that {@link #updateClassSource(AddonContainer)} runs after it recorded the addon. An action that
+     * throws makes the update fail.
+     *
+     * @param listener the action, which gets the addon
+     * @return this loader
+     */
+    public TestModLoader onUpdateClassSource(Consumer<AddonContainer> listener) {
+        this.classSourceListener = listener;
+        return this;
+    }
+
+    /**
+     * Creates a new class loader for the jars and for every class source that the loader has, and records the jars.
      *
      * @param jars the jars that Trident adds to the class path
      * @return the new class loader, whose parent is the class loader of Atlantis
@@ -189,23 +205,30 @@ public final class TestModLoader implements ModLoaderDelegate {
     @Override
     public ClassLoader addToClassPath(List<Path> jars) {
         this.classPath.addAll(jars);
-        var loader = new AddonClassLoader(Trident.jarsToURLs(jars), TridentHost.class.getClassLoader());
+        jars.forEach(jar -> this.classSources.put(jar.toString(), List.of(jar)));
+        var paths = this.classSources.values().stream().flatMap(List::stream).toList();
+        var loader = new AddonClassLoader(Trident.jarsToURLs(paths), TridentHost.class.getClassLoader());
         this.classLoader = loader;
         return loader;
     }
 
     /**
-     * Adds the paths of a dev addon, which Trident does not give to {@link #addToClassPath(List)}, to the class loader
-     * that the last call of {@link #addToClassPath(List)} made. The paths are read as they are, without the exclusions
-     * of the source. A path that the loader has already is not added again. The shadow jar of an addon jar is in the
-     * class loader already, so this does nothing for it.
+     * Records the addon, and adds the paths of a dev addon, which Trident does not give to
+     * {@link #addToClassPath(List)}, to the class loader that the last call of {@link #addToClassPath(List)} made. The
+     * paths are read as they are, without the exclusions of the source. A path that the loader has already is not added
+     * again. The shadow jar of an addon jar is in the class loader already.
      *
      * @param container the addon with its new generation
      */
     @Override
     public void updateClassSource(AddonContainer container) {
-        var loader = this.classLoader;
+        this.classSourceUpdates.add(container);
         var paths = container.source().paths();
+        paths.forEach(path -> this.classSources.remove(path.toString()));
+        this.classSources.put(container.id(), paths);
+        this.classSourceListener.accept(container);
+
+        var loader = this.classLoader;
         if (loader == null || (paths.size() == 1 && Files.isRegularFile(paths.getFirst()))) {
             return;
         }
@@ -213,6 +236,30 @@ public final class TestModLoader implements ModLoaderDelegate {
         for (var url : Trident.jarsToURLs(paths)) {
             loader.add(url);
         }
+    }
+
+    /**
+     * Forgets the class source of the addon, so that the next class loader does not have it.
+     *
+     * @param addonId the ID of the addon
+     */
+    @Override
+    public void removeClassSource(String addonId) {
+        this.classSources.remove(addonId);
+    }
+
+    /**
+     * @return the IDs of the addons that have a class source
+     */
+    public Set<String> classSources() {
+        return Set.copyOf(this.classSources.keySet());
+    }
+
+    /**
+     * @return each generation that Trident gave to {@link #updateClassSource(AddonContainer)}, in order
+     */
+    public List<AddonContainer> classSourceUpdates() {
+        return List.copyOf(this.classSourceUpdates);
     }
 
     /**

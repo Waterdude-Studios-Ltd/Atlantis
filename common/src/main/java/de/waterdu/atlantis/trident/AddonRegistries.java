@@ -88,13 +88,28 @@ public final class AddonRegistries {
      * @return the number of removed registrations, by registry
      */
     public static Map<String, Integer> teardownRegistries(String addonId) {
+        return AddonRegistries.teardownRegistries(addonId, false);
+    }
+
+    /**
+     * Removes the registrations of the addon as {@link #teardownRegistries(String)} does.
+     *
+     * @param addonId the ID of the addon
+     * @param keepConfigs {@code true} to keep the configs, type adapters and bootstrap entries, because content of the
+     *     addon that stays registered can read them
+     * @return the number of removed registrations, by registry
+     */
+    static Map<String, Integer> teardownRegistries(String addonId, boolean keepConfigs) {
         var removed = new LinkedHashMap<String, Integer>();
         removed.put(PAGES, AddonRegistries.closeUIs(addonId));
         removed.put(LISTENERS, AddonRegistries.safely(addonId, LISTENERS, () -> ListenerEvent.unlistenAll(addonId)));
         removed.put(COMMANDS, AddonRegistries.safely(addonId, COMMANDS, () -> CommandRegistry.unregisterAll(addonId)));
-        removed.put(CONFIGS, AddonRegistries.safely(addonId, CONFIGS, () -> AtlantisConfigFinder.unregisterAddon(addonId)));
-        removed.put(TYPE_ADAPTERS, AddonRegistries.safely(addonId, TYPE_ADAPTERS, () -> AtlantisConfig.invalidateAddon(addonId)));
-        removed.put(BOOTSTRAP_ENTRIES, AddonRegistries.safely(addonId, BOOTSTRAP_ENTRIES, () -> Bootstrapper.removeAddon(addonId)));
+        if (!keepConfigs) {
+            removed.put(CONFIGS, AddonRegistries.safely(addonId, CONFIGS, () -> AtlantisConfigFinder.unregisterAddon(addonId)));
+            removed.put(TYPE_ADAPTERS, AddonRegistries.safely(addonId, TYPE_ADAPTERS, () -> AtlantisConfig.invalidateAddon(addonId)));
+            removed.put(BOOTSTRAP_ENTRIES, AddonRegistries.safely(addonId, BOOTSTRAP_ENTRIES, () -> Bootstrapper.removeAddon(addonId)));
+        }
+
         removed.put(PERMISSIONS, AddonRegistries.safely(addonId, PERMISSIONS, () -> PermissionRegistry.remove(addonId)));
         removed.put(LANG, AddonRegistries.safely(addonId, LANG, () -> LangRegistry.remove(addonId)));
         removed.put(MESSAGES, AddonRegistries.safely(addonId, MESSAGES, () -> MessageRegistry.removeAddon(addonId)));
@@ -163,6 +178,17 @@ public final class AddonRegistries {
     public static boolean isRestartRequired(String addonId, String reason) {
         var reasons = RESTART_REQUIRED.get(addonId);
         return reasons != null && reasons.contains(reason);
+    }
+
+    /**
+     * Checks if the addon registered content that a world can hold: it has a restart reason other than its client part,
+     * such as a listener of registry injection, a chunk generator or a dimension type.
+     *
+     * @param addonId the ID of the addon
+     * @return {@code true} if the addon registered such content
+     */
+    static boolean hasContent(String addonId) {
+        return RESTART_REQUIRED.getOrDefault(addonId, Set.of()).stream().anyMatch(reason -> !reason.equals(CLIENT_PART) && !reason.equals(REQUIRED_ON_CLIENTS));
     }
 
     /**

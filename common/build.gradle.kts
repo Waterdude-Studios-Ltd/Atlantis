@@ -271,12 +271,10 @@ val gametest: SourceSet = sourceSets.create("gametest") {
 val addonFixtureSources = rootProject.file("common/src/gametest/fixtures")
 val addonFixtureResources = layout.buildDirectory.dir("generated/addonFixtures")
 
-fun compileAddonFixture(variant: String, javaVariant: String = variant) = tasks.register<JavaCompile>("compileAddonFixture${variant.replaceFirstChar { it.uppercase() }}") {
+fun compileAddonFixture(variant: String, vararg baseVariants: String) = tasks.register<JavaCompile>("compileAddonFixture${variant.replaceFirstChar { it.uppercase() }}") {
     description = "Compiles the $variant variant of the Trident GameTest fixture addon"
-    source(addonFixtureSources.resolve("$javaVariant/java"))
-    if (variant != javaVariant) {
-        source(addonFixtureSources.resolve("$variant/java"))
-    }
+    source(addonFixtureSources.resolve("$variant/java"))
+    baseVariants.forEach { source(addonFixtureSources.resolve("$it/java")) }
 
     classpath = sourceSets.main.get().compileClasspath + sourceSets.main.get().output
     destinationDirectory = layout.buildDirectory.dir("addonFixtures/classes/$variant")
@@ -285,9 +283,23 @@ fun compileAddonFixture(variant: String, javaVariant: String = variant) = tasks.
     options.compilerArgs.add("-proc:none")
 }
 
-val addonFixtureJars = listOf("v1", "v2", "schema", "lang", "clientapi").map { variant ->
+val addonFixtureBases = mapOf(
+    "v1" to listOf(),
+    "v2" to listOf(),
+    "schema" to listOf(),
+    "lang" to listOf("v1"),
+    "clientapi" to listOf("v1"),
+    "mixins1" to listOf("mixins"),
+    "mixins2" to listOf("mixins"),
+    "mixins3" to listOf("mixins", "mixins2"),
+    "mixinsfail" to listOf("mixins"),
+    "mixinsbroken" to listOf(),
+    "mixinsfixed" to listOf()
+)
+
+val addonFixtureJars = addonFixtureBases.map { (variant, bases) ->
     val taskSuffix = variant.replaceFirstChar { it.uppercase() }
-    val compileFixture = compileAddonFixture(variant, if (variant == "lang" || variant == "clientapi") "v1" else variant)
+    val compileFixture = compileAddonFixture(variant, *bases.toTypedArray())
     tasks.register<Jar>("addonFixtureJar$taskSuffix") {
         description = "Packs the $variant variant of the Trident GameTest fixture addon"
         from(compileFixture.flatMap { it.destinationDirectory })
@@ -303,6 +315,12 @@ val compileAddonFixtureEarly = compileAddonFixture("early")
 val compileAddonFixtureRefused = compileAddonFixture("refused")
 val compileAddonFixtureJoincheck = compileAddonFixture("joincheck")
 val compileAddonFixtureClient = compileAddonFixture("client")
+val compileAddonFixtureFailed = listOf("failed", "failedlibrary", "failedmiddle", "faileddependent").associateWith { compileAddonFixture(it) }
+
+listOf("failedmiddle" to "failedlibrary", "faileddependent" to "failedlibrary", "faileddependent" to "failedmiddle").forEach { (addon, dependency) ->
+    val dependencyClasses = compileAddonFixtureFailed.getValue(dependency).flatMap { it.destinationDirectory }
+    compileAddonFixtureFailed.getValue(addon).configure { classpath += files(dependencyClasses) }
+}
 
 val addonFixtureJarRefused = tasks.register<Jar>("addonFixtureJarRefused") {
     description = "Packs the Trident GameTest fixture addon that Trident refuses"
@@ -324,6 +342,18 @@ val addonFixtureJarClient = tasks.register<Jar>("addonFixtureJarClient") {
     isReproducibleFileOrder = true
 }
 
+val addonFixtureJarsFailed = compileAddonFixtureFailed.map { (variant, compileFixture) ->
+    tasks.register<Jar>("addonFixtureJar${variant.replaceFirstChar { it.uppercase() }}") {
+        description = "Packs the $variant fixture addon, for the GameTests of an addon whose setup fails at the start"
+        from(compileFixture.flatMap { it.destinationDirectory })
+        from(addonFixtureSources.resolve("$variant/resources"))
+        archiveFileName = "trident-fixture-$variant.jar"
+        destinationDirectory = layout.buildDirectory.dir("addonFixtures/jars")
+        isPreserveFileTimestamps = false
+        isReproducibleFileOrder = true
+    }
+}
+
 val addonEarlyFixture: Configuration = configurations.create("addonEarlyFixture") {
     description = "The class and resource folders of the early fixture addon, which the GameTest runs load as the dev addon"
     isCanBeResolved = false
@@ -338,6 +368,12 @@ val addonRefusedFixture: Configuration = configurations.create("addonRefusedFixt
 
 val addonClientFixture: Configuration = configurations.create("addonClientFixture") {
     description = "The jar of the fixture addon with a client part, which the GameTest runs put in config/atlantis/trident"
+    isCanBeResolved = false
+    isCanBeConsumed = true
+}
+
+val addonFailedFixture: Configuration = configurations.create("addonFailedFixture") {
+    description = "The jars of the fixture addons whose setup fails, and of their dependents, which the GameTest runs put in config/atlantis/trident"
     isCanBeResolved = false
     isCanBeConsumed = true
 }
@@ -388,6 +424,7 @@ artifacts {
         add(addonEarlyFixture.name, addonFixtureSources.resolve("early/resources"))
         add(addonRefusedFixture.name, addonFixtureJarRefused)
         add(addonClientFixture.name, addonFixtureJarClient)
+        addonFixtureJarsFailed.forEach { add(addonFailedFixture.name, it) }
         add(addonJoinCheckFixture.name, compileAddonFixtureJoincheck.flatMap { it.destinationDirectory }) { builtBy(compileAddonFixtureJoincheck) }
         add(addonJoinCheckFixture.name, addonFixtureSources.resolve("joincheck/resources"))
     }

@@ -1,10 +1,15 @@
 package de.waterdu.atlantis.trident;
 
+import de.waterdu.atlantis.test.AtlantisTestEnvironment;
+import de.waterdu.atlantis.test.TestModLoader;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -13,6 +18,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /**
  * Tests the undo order, the failure count and the caller attribution of {@link AddonContext}.
  */
+@ExtendWith(AtlantisTestEnvironment.class)
 class AddonContextTest {
 
     /**
@@ -184,16 +190,134 @@ class AddonContextTest {
     }
 
     /**
-     * Checks that the stop of the server stops the thread pools of an addon that stays set up.
+     * Checks that the stop of a server ends the tasks of a pool, and that the pool that the setup made takes tasks
+     * again in the next world, as in a single player session.
+     *
+     * @param loader the test loader
+     * @throws Exception if a task fails or the test thread is interrupted
      */
     @Test
-    void serverStopStopsThePools() {
-        var context = AddonContext.of("addon_stop_pool");
-        var executor = context.executor("addon-stop", 1);
+    void aPoolWorksInEachWorld(TestModLoader loader) throws Exception {
+        loader.dedicatedServer(false);
+        var context = AddonContext.of("addon_worlds");
+        var executor = context.executor("addon-worlds", 1);
+        for (var world = 0; world < 3; world++) {
+            var finished = new CountDownLatch(1);
+            var thread = executor.submit(Thread::currentThread).get(5, TimeUnit.SECONDS);
+            executor.execute(() -> {
+                try {
+                    Thread.sleep(50);
+                } catch (InterruptedException e) {
+                    return;
+                }
+                finished.countDown();
+            });
+
+            AddonContext.stopExecutors();
+
+            assertThat(finished.getCount()).isZero();
+            thread.join(5000);
+            assertThat(thread.isAlive()).isFalse();
+            assertThat(thread.getName()).isEqualTo("addon-worlds-1");
+            assertThat(executor.isShutdown()).isFalse();
+            assertThat(context.isLive()).isTrue();
+        }
+
+        context.teardown();
+
+        assertThat(executor.isTerminated()).isTrue();
+        assertThatThrownBy(() -> executor.submit(() -> {})).isInstanceOf(RejectedExecutionException.class);
+    }
+
+    /**
+     * Checks that a task that queues itself again ends when the server stops, and does not continue in the next world.
+     *
+     * @param loader the test loader
+     * @throws Exception if the test thread is interrupted
+     */
+    @Test
+    void aTaskThatQueuesItselfEndsWithTheServer(TestModLoader loader) throws Exception {
+        loader.dedicatedServer(false);
+        var executor = AddonContext.of("addon_repeat").executor("addon-repeat", 1);
+        var started = new CountDownLatch(1);
+        var rejected = new CountDownLatch(1);
+        var task = new Runnable() {
+
+            /**
+             * Queues itself again.
+             */
+            @Override
+            public void run() {
+                started.countDown();
+                try {
+                    Thread.sleep(20);
+                    executor.execute(this);
+                } catch (InterruptedException | RejectedExecutionException e) {
+                    rejected.countDown();
+                }
+            }
+        };
+        executor.execute(task);
+        assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+
+        AddonContext.stopExecutors();
+
+        assertThat(rejected.await(5, TimeUnit.SECONDS)).isTrue();
+    }
+
+    /**
+     * Checks that a teardown closes a pool that never had a thread.
+     */
+    @Test
+    void aTeardownClosesAnIdlePool() {
+        var context = AddonContext.of("addon_idle");
+        var executor = context.executor("addon-idle", 1);
+
+        context.teardown();
+
+        assertThat(executor.isShutdown()).isTrue();
+        assertThat(executor.isTerminated()).isTrue();
+        assertThatThrownBy(() -> executor.execute(() -> {})).isInstanceOf(RejectedExecutionException.class);
+    }
+
+    /**
+     * Checks that a pool that the addon still holds after its teardown does not keep its context in memory.
+     *
+     * @throws InterruptedException if the test thread is interrupted
+     */
+    @Test
+    void aHeldPoolDoesNotHoldTheContext() throws InterruptedException {
+        var context = AddonContext.of("addon_held");
+        var executor = context.executor("addon-held", 1);
+        executor.execute(() -> {});
+        AddonContext.detach("addon_held");
+        context.teardown();
+        var reference = new WeakReference<>(context);
+        context = null;
+
+        for (var i = 0; i < 50 && reference.get() != null; i++) {
+            System.gc();
+            Thread.sleep(20);
+        }
+
+        assertThat(reference.get()).isNull();
+        assertThat(executor.isShutdown()).isTrue();
+    }
+
+    /**
+     * Checks that the pools of a dedicated server take no more tasks after the server stopped, because the process
+     * ends.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void aPoolOfADedicatedServerClosesWithTheServer(TestModLoader loader) {
+        loader.dedicatedServer(true);
+        var executor = AddonContext.of("addon_dedicated").executor("addon-dedicated", 1);
 
         AddonContext.stopExecutors();
 
         assertThat(executor.isShutdown()).isTrue();
-        assertThat(context.isLive()).isTrue();
+        assertThatThrownBy(() -> executor.execute(() -> {})).isInstanceOf(RejectedExecutionException.class);
     }
 }

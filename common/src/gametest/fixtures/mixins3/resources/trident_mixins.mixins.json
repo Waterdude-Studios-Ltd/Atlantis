@@ -1,0 +1,19 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "mixinPriority": 900,
+  "package": "de.waterdu.tridentmixins.mixin",
+  "plugin": "de.waterdu.tridentmixins.MixinFixturePlugin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "AppliedMixin",
+    "DeclinedMixin",
+    "MissingTargetMixin"
+  ],
+  "client": [
+    "OtherSideMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

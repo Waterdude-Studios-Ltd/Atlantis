@@ -10,6 +10,7 @@ import org.objectweb.asm.tree.RecordComponentNode;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -173,6 +174,7 @@ class AddonDiffTest {
         assertThat(stock.refused()).singleElement().satisfies(refusal -> {
             assertThat(refusal.name()).isEqualTo(NAME);
             assertThat(refusal.reason()).contains("added method other()I");
+            assertThat(refusal.details().parts()).contains(new TridentMessage.Part("added method other()I", true));
         });
         assertThat(AddonDiff.plan(diff, ENHANCED, name -> true).redefine()).containsExactly(NAME);
     }
@@ -267,6 +269,19 @@ class AddonDiffTest {
         assertThat(plan.allowed()).isTrue();
         assertThat(plan.deferred()).containsExactly(NAME);
         assertThat(plan.redefine()).isEmpty();
+    }
+
+    /**
+     * Checks that a body change of a mixin whose target is loaded needs the agent, and that it needs nothing if the mixin
+     * is left out because it applies to nothing.
+     */
+    @Test
+    void aMixinThatAppliesToNothingNeedsNoAgent() {
+        var change = new AddonDiff.MixinChange("a.DeclinedMixin", AddonDiff.MixinChange.Kind.BODY_ONLY, List.of(), List.of("game.Target"));
+        var diff = new AddonDiff(Set.of(), Set.of(), Map.of(), Map.of(change.name(), change));
+
+        assertThat(AddonDiff.plan(diff, NONE, name -> true).allowed()).isFalse();
+        assertThat(AddonDiff.plan(diff.withoutMixins(Set.of(change.name())), NONE, name -> true).allowed()).isTrue();
     }
 
     /**

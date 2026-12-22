@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.function.Supplier;
@@ -83,22 +84,29 @@ public final class WorldFiles {
     }
 
     /**
-     * Writes text to a file through a temporary file in the same folder, and moves it into place. A failure is
-     * logged.
+     * Writes text to a file through a temporary file in the same folder, and moves it into place. A failure is logged,
+     * and leaves no temporary file.
      *
      * @param file the file
      * @param text the text to write
+     * @param options how to open the temporary file, none for the default. {@code WRITE} and {@code SYNC} put the text
+     *     on the disk before the move, so that a power failure leaves the old or the new file. Each such write waits
+     *     for the disk, so use it only for files that are written rarely.
      */
-    public static void write(Path file, String text) {
+    public static void write(Path file, String text, OpenOption... options) {
         try {
             Files.createDirectories(file.getParent());
             var temporary = Files.createTempFile(file.getParent(), file.getFileName().toString(), ".tmp");
-            Files.writeString(temporary, text, StandardCharsets.UTF_8);
-
             try {
-                Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
+                Files.writeString(temporary, text, StandardCharsets.UTF_8, options);
+
+                try {
+                    Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                } catch (AtomicMoveNotSupportedException e) {
+                    Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
+                }
+            } finally {
+                Files.deleteIfExists(temporary);
             }
         } catch (IOException | RuntimeException e) {
             AtlantisLogger.error("Failed to write " + file, e);

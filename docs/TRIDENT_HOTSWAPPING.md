@@ -65,6 +65,10 @@ only. On a production server, expect body changes and reinit only.
 | New or removed mixin config in a hotswap or reload | No (restart) | Yes |
 | Mixin config of a new addon (`load`) | Only for targets that are not loaded yet | Only for targets that are not loaded yet |
 
+A mixin can apply to nothing: the plugin of its config declines it, its target does not exist, or it is for the other
+side. Such a mixin does not stop a `load`, a hotswap or a reload. A mixin that Mixin cannot prepare for another reason,
+such as an error in its class, fails the change.
+
 Static initializers do not run again when a class is redefined. New static fields start at `null`, `0` or `false`.
 
 Some registrations cannot be undone at runtime: registry injection, startup dimensions (`levels.json`) and item or block
@@ -183,7 +187,8 @@ be torn down safely.
 
 Hotswap and reload read the addon file that discovery would load now: of the files with the ID of the addon, the one
 that comes first. The Trident directory comes before `mods/`, and in one folder a `*.addon` file comes before a `*.jar`
-file. Thus, an addon moves to a file with a new name after an update, or to a `*.addon` file next to its `*.jar` file.
+file. Thus, an addon moves to a file with a new name after an update, or to a `*.addon` file next to its `*.jar` file. The dev
+addon always reads the paths of `atlantis.trident.dev`, also a folder that a build made after the start.
 
 Each change (`hotswap`, `reinit`, `reload`, `load`, `unload`) gets a number, which its first message shows. The outcome
 is sent when the change completes, on a later tick. A source that only gets the messages that a command sends while it
@@ -272,6 +277,30 @@ The persisted state may only hold JDK, Minecraft or Atlantis types, never the ad
 If init fails, the addon goes into the `FAILED` state. If its `@Addon.Setup` ran, Trident calls `@Addon.Teardown`, then
 undoes its partial registrations and logs the cause. Addons that depend on it stay torn down; Trident sets an addon up
 only when all the addons that it depends on are loaded.
+
+When the game starts, an addon whose `@Addon.Setup` throws, or whose main class cannot load, is turned off and `FAILED`
+too, with the addons that depend on it. This happens after every setup and `@Entrypoint` method ran, so that each addon
+registers its **registry content**: levels, dimension types, chunk generators and other registry entries. What an addon
+that is off keeps, at the start and after a reinit or reload that fails:
+
+- **Its registry content stays**, because a world can hold it. Without it, the game drops the data when it reads the
+  world. What a failed setup did not register before it threw is missing.
+- **What the content can need stays:** the configs and the static state of the addon, and of each addon that it depends
+  on, directly or through others. So `@Addon.Teardown` and the `onTeardown` actions of these addons do not run before
+  their next teardown. Threads that such an addon started without `AddonContext` run on.
+- **Everything else goes.** An addon that no content needs is torn down completely.
+
+On NeoForge, every listener of the mod event bus (`Mods.modLoader().modEventBus()`) counts as registry content, also one
+that registers nothing, such as a listener of `FMLCommonSetupEvent`, because Atlantis cannot tell them apart. Such a
+listener still runs in an addon that is off. Do in it only what registers something, and do the rest in the setup method
+or in a `SERVER_STARTING` listener.
+
+A player can still enter a level of an addon that is off, but no listener of the addon guards it.
+
+The log names the addons that are off and tells what to do. For an addon without registry content and client part,
+`/atlantis trident reinit <id> --force` sets it and its dependents up again. For any other, restart: the registry events do
+not fire again before the next world, a dimension type cannot be declared while a server runs, and the `@Addon.Client`
+method runs only when the game starts.
 
 ## 7. Leak check
 

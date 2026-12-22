@@ -6,6 +6,7 @@ import de.waterdu.atlantis.trident.Addon;
 import de.waterdu.atlantis.trident.AddonContainer;
 import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.trident.AddonRegistries;
+import de.waterdu.atlantis.trident.AddonReloader;
 import de.waterdu.atlantis.trident.ClientPart;
 import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.trident.TridentLogger;
@@ -62,8 +63,8 @@ public final class AtlantisClient {
 
     /**
      * Calls the {@link Addon.Client} method of the addon as the addon, and marks the addon with
-     * {@link AddonRegistries#CLIENT_PART}. If the client class cannot load, it logs an error and does not mark the
-     * addon, because nothing of it ran.
+     * {@link AddonRegistries#CLIENT_PART}. If the client class cannot load, or the addon failed to set up, it logs an
+     * error and does not mark the addon, because nothing of its client part ran.
      *
      * @param addon the addon
      * @return {@code true} if the method ran, also when it threw
@@ -71,6 +72,11 @@ public final class AtlantisClient {
     private static boolean runClientEntryPoint(AddonContainer addon) {
         var entryClass = addon.clientEntryClass();
         if (entryClass == null) {
+            return false;
+        }
+
+        if (AddonReloader.state(addon.id()) == AddonReloader.State.FAILED) {
+            TridentLogger.error("The client part of addon {} does not run, because the addon failed to set up", addon.id());
             return false;
         }
 
