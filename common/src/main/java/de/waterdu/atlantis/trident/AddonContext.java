@@ -6,16 +6,18 @@ import de.waterdu.atlantis.mod.Mods;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Holds the registrations of one generation of a loaded addon as undo actions, and runs them in reverse order when the
@@ -31,9 +33,11 @@ public final class AddonContext {
 
     private final String addonId;
     private final List<Runnable> undo = new ArrayList<>();
+    private final List<Runnable> contentUndo = new ArrayList<>();
+    private final Set<Runnable> ownActions = Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
     private final List<Future<?>> futures = new ArrayList<>();
     private final List<Thread> threads = new ArrayList<>();
-    private final List<ExecutorService> executors = new ArrayList<>();
+    private final Set<AddonExecutor> executors = Collections.newSetFromMap(new WeakHashMap<>());
     private final Scheduler scheduler = new Scheduler();
     private volatile boolean live = true;
 
@@ -133,7 +137,7 @@ public final class AddonContext {
      * @return the number of recorded undo actions
      */
     public synchronized int size() {
-        return this.undo.size();
+        return this.undo.size() + this.contentUndo.size();
     }
 
     /**
@@ -164,11 +168,90 @@ public final class AddonContext {
     }
 
     /**
+     * Records the undo action of a registration that adds content to the registries of the game, such as a listener of
+     * registry injection. A world can hold that content, so a setup that fails does not undo it (see
+     * {@link #takeContent()}).
+     *
+     * @param undo the action that undoes the registration
+     */
+    public void recordContent(Runnable undo) {
+        synchronized (this) {
+            if (this.live) {
+                this.contentUndo.add(undo);
+                return;
+            }
+        }
+
+        this.runSafely(undo);
+    }
+
+    /**
+     * @return {@code true} if a registration of {@link #recordContent(Runnable)} is not undone
+     */
+    public synchronized boolean hasContent() {
+        return !this.contentUndo.isEmpty();
+    }
+
+    /**
+     * Undoes the registrations of {@link #recordContent(Runnable)}, in reverse order.
+     */
+    void undoContent() {
+        this.undo(this.takeContent());
+    }
+
+    /**
+     * Runs undo actions in reverse order. It logs and skips actions that throw.
+     *
+     * @param actions the actions, in the order of recording
+     */
+    void undo(List<Runnable> actions) {
+        actions.reversed().forEach(this::runSafely);
+    }
+
+    /**
+     * Tears the context down for an addon that is off, but keeps what {@code AddonReloader.turnOff} says: the content,
+     * and, if content needs the addon, the actions of {@link #onTeardown(Runnable)}. A new context of the addon gets
+     * them, so that the next teardown finds them.
+     *
+     * @param needed {@code true} if content needs the addon
+     */
+    void turnOff(boolean needed) {
+        var content = this.takeContent();
+        var own = new ArrayList<Runnable>();
+        if (needed) {
+            synchronized (this) {
+                this.undo.stream().filter(this.ownActions::contains).forEach(own::add);
+                this.undo.removeIf(this.ownActions::contains);
+            }
+        }
+
+        this.teardown();
+
+        if (!content.isEmpty() || !own.isEmpty()) {
+            var next = AddonContext.of(this.addonId);
+            own.forEach(next::onTeardown);
+            content.forEach(next::recordContent);
+        }
+    }
+
+    /**
+     * Takes the undo actions of {@link #recordContent(Runnable)}, so that a teardown does not run them.
+     *
+     * @return the undo actions, in the order of recording
+     */
+    synchronized List<Runnable> takeContent() {
+        var content = List.copyOf(this.contentUndo);
+        this.contentUndo.clear();
+        return content;
+    }
+
+    /**
      * Records an action to run on teardown.
      *
      * @param action the action
      */
     public void onTeardown(Runnable action) {
+        this.ownActions.add(action);
         this.record(action);
     }
 
@@ -199,10 +282,12 @@ public final class AddonContext {
     }
 
     /**
-     * Creates a thread pool that the addon owns. Its threads are daemon threads named {@code <name>-<n>}. On teardown,
-     * and when the server stopped (after {@code SERVER_STOPPED}), the pool takes no new tasks, gets up to five seconds
-     * to finish the tasks it has, and then is stopped. Create it in the {@code @Addon.Setup}, not in a static
-     * initializer, so that each setup of the addon gets a new pool.
+     * Creates a thread pool that the addon owns. Its threads are daemon threads named {@code <name>-<n>}, which start
+     * with the first task. When a server stopped (after {@code SERVER_STOPPED}), the tasks of the pool get up to five
+     * seconds to finish, and then are interrupted. The pool itself stays usable: in single player, the next task, also
+     * one in the next world, starts new threads. Only a task that the stop ended cannot add more tasks. On teardown the
+     * tasks end in the same way, and then the pool takes no more tasks. Create it in the {@code @Addon.Setup}, not in a
+     * static initializer, so that each setup of the addon gets a new pool.
      *
      * @param name the prefix of the thread names
      * @param threads the number of threads, at least 1
@@ -210,54 +295,47 @@ public final class AddonContext {
      * @throws IllegalStateException if the context is torn down
      */
     public ExecutorService executor(String name, int threads) {
-        var count = new AtomicInteger();
-        var executor = Executors.newFixedThreadPool(Math.max(1, threads), task -> {
-            var thread = new Thread(task, name + "-" + count.incrementAndGet());
-            thread.setDaemon(true);
-            return thread;
-        });
+        var executor = new AddonExecutor(name, threads);
         synchronized (this) {
             if (!this.live) {
-                executor.shutdownNow();
                 throw new IllegalStateException("Addon " + this.addonId + " is torn down");
             }
 
             this.executors.add(executor);
         }
+
         return executor;
     }
 
     /**
-     * Stops the thread pools of every addon, as on teardown. The other teardown actions do not run. Atlantis calls it
-     * when the server stopped.
+     * Ends the tasks of the thread pools of every addon. The other teardown actions do not run. On a client the pools
+     * stay usable for the next world. On a dedicated server, whose process ends now, they take no more tasks. Atlantis
+     * calls it when the server stopped.
      */
     public static void stopExecutors() {
+        var close = Mods.modLoader().isDedicatedServer();
         for (var context : CONTEXTS.values()) {
-            List<ExecutorService> executors;
+            List<AddonExecutor> executors;
             synchronized (context) {
                 executors = new ArrayList<>(context.executors);
-                context.executors.clear();
             }
+
+            if (close) {
+                executors.forEach(AddonExecutor::shutdown);
+            }
+
             executors.forEach(context::stop);
         }
     }
 
     /**
-     * Stops the thread pool: it takes no new tasks, gets {@link #THREAD_JOIN_MILLIS} to finish its tasks, and then is
-     * interrupted.
+     * Ends the tasks of the thread pool: they get {@link #THREAD_JOIN_MILLIS} to finish, and then are interrupted.
      *
      * @param executor the thread pool
      */
-    private void stop(ExecutorService executor) {
-        executor.shutdown();
-        try {
-            if (!executor.awaitTermination(THREAD_JOIN_MILLIS, TimeUnit.MILLISECONDS)) {
-                TridentLogger.warn("A thread pool of addon {} did not finish its tasks after {} ms, so it is interrupted", this.addonId, THREAD_JOIN_MILLIS);
-                executor.shutdownNow();
-            }
-        } catch (InterruptedException e) {
-            executor.shutdownNow();
-            Thread.currentThread().interrupt();
+    private void stop(AddonExecutor executor) {
+        if (!executor.stop(THREAD_JOIN_MILLIS)) {
+            TridentLogger.warn("A thread pool of addon {} did not finish its tasks after {} ms, so it is interrupted", this.addonId, THREAD_JOIN_MILLIS);
         }
     }
 
@@ -294,7 +372,7 @@ public final class AddonContext {
         List<Runnable> actions;
         List<Future<?>> pending;
         List<Thread> running;
-        List<ExecutorService> pools;
+        List<AddonExecutor> pools;
         synchronized (this) {
             if (!this.live) {
                 return 0;
@@ -302,16 +380,19 @@ public final class AddonContext {
 
             this.live = false;
             actions = new ArrayList<>(this.undo);
+            actions.addAll(this.contentUndo);
             pending = new ArrayList<>(this.futures);
             running = new ArrayList<>(this.threads);
             pools = new ArrayList<>(this.executors);
             this.undo.clear();
+            this.contentUndo.clear();
             this.futures.clear();
             this.threads.clear();
             this.executors.clear();
         }
 
         pending.forEach(future -> future.cancel(true));
+        pools.forEach(AddonExecutor::shutdown);
         pools.forEach(this::stop);
         running.forEach(Thread::interrupt);
 

@@ -6,6 +6,7 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import de.waterdu.atlantis.Settings;
+import de.waterdu.atlantis.file.FileExtensions;
 import de.waterdu.atlantis.permission.PermissionDefault;
 import de.waterdu.atlantis.permission.Permissions;
 import de.waterdu.atlantis.self.AtlantisCommand;
@@ -54,7 +55,8 @@ public final class TridentCommand {
             return this.size() > KEPT_CHANGES;
         }
     });
-    private static final String HOTSWAP_OFF = "Hotswap is off. Set 'tridentHotswapEnabled' to true in atlantis.aon, or start the server with -Datlantis.trident.hotswap.enabled=true.";
+    private static final TridentMessage HOTSWAP_OFF = TridentMessage.of("Hotswap is off. Set {} to {} in {}, or start the server with {}!",
+            "tridentHotswapEnabled", "true", "atlantis.aon", "-Datlantis.trident.hotswap.enabled=true");
 
     private TridentCommand() {
         ExceptionUtils.throwCannotInstantiateClassException();
@@ -167,7 +169,7 @@ public final class TridentCommand {
 
             var result = AddonReloader.lastResult(addon.id());
             if (result != null) {
-                MessageUtils.send(Tags.GRAY + "     last change: " + (result.success() ? Tags.GREEN : Tags.RED) + TextUtils.escape(result.messages().getLast()), source);
+                MessageUtils.send(Tags.GRAY + "     last change: " + TridentCommand.styled(result.details().getLast(), result.success() ? Tags.GREEN : Tags.RED), source);
             }
         }
 
@@ -215,9 +217,9 @@ public final class TridentCommand {
         }
 
         var folders = Trident.folders();
-        var names = TextUtils.escape(folders.stream().map(Trident::display).collect(Collectors.joining(" or ")));
+        var names = TridentMessage.join(" or ", folders.stream().map(Trident::display).toList());
         if (!Trident.isAddonFileName(name) || Path.of(name).getNameCount() != 1) {
-            TridentCommand.send(context.getSource(), Tags.RED + "Give the ID of an unloaded dev addon, or the name of a .addon or .jar file in " + names + "!");
+            TridentCommand.send(context.getSource(), TridentCommand.styled(TridentMessage.of("Give the ID of an unloaded dev addon, or the name of a {} or {} file in {}!", FileExtensions.ADDON, FileExtensions.JAR, names), Tags.RED));
             return -1;
         }
 
@@ -228,7 +230,7 @@ public final class TridentCommand {
             }
         }
 
-        TridentCommand.send(context.getSource(), Tags.RED + "No addon file " + TextUtils.escape(name) + " in " + names + "!");
+        TridentCommand.send(context.getSource(), TridentCommand.styled(TridentMessage.of("No addon file {} in {}!", name, names), Tags.RED));
         return -1;
     }
 
@@ -266,7 +268,7 @@ public final class TridentCommand {
      */
     private static int gated(CommandContext<CommandSourceStack> context, String name, Supplier<CompletableFuture<AddonReloader.Result>> change) {
         if (!Settings.get().isTridentHotswapEnabled()) {
-            TridentCommand.send(context.getSource(), Tags.RED + HOTSWAP_OFF);
+            TridentCommand.send(context.getSource(), TridentCommand.styled(HOTSWAP_OFF, Tags.RED));
             return -1;
         }
         return TridentCommand.run(context, name, change);
@@ -314,7 +316,7 @@ public final class TridentCommand {
         var number = IntegerArgumentType.getInteger(context, "change");
         var change = CHANGES.get(number);
         if (change == null) {
-            TridentCommand.send(source, Tags.RED + "Change #" + number + " is unknown!");
+            TridentCommand.send(source, TridentCommand.styled(TridentMessage.of("Change {} is unknown!", "#" + number), Tags.RED));
             return -1;
         }
 
@@ -328,9 +330,9 @@ public final class TridentCommand {
         var outcome = future.handle((result, err) -> new Outcome(result, err)).join();
         var success = outcome.err() == null && outcome.result() != null && outcome.result().success();
         if (success) {
-            TridentCommand.send(source, Tags.GREEN + "Change #" + number + " (" + change.name() + ") finished.");
+            TridentCommand.send(source, TridentCommand.styled(TridentMessage.of("Change {} ({}) finished.", "#" + number, change.name()), Tags.GREEN));
         } else {
-            TridentCommand.send(source, Tags.RED + "Change #" + number + " (" + change.name() + ") failed!");
+            TridentCommand.send(source, TridentCommand.styled(TridentMessage.of("Change {} ({}) failed!", "#" + number, change.name()), Tags.RED));
         }
 
         TridentCommand.report(source, change.name(), outcome.result(), outcome.err());
@@ -348,8 +350,8 @@ public final class TridentCommand {
      */
     private static void report(CommandSourceStack source, String name, AddonReloader.@Nullable Result result, @Nullable Throwable err) {
         if (err != null || result == null) {
-            var message = err == null ? "no result" : String.valueOf(err.getMessage());
-            TridentCommand.send(source, Tags.RED + "Failed to " + name + ": " + TextUtils.escape(message));
+            var message = err == null ? TridentMessage.of("no result") : TridentMessage.of("{}", String.valueOf(err.getMessage()));
+            TridentCommand.send(source, TridentCommand.styled(TridentMessage.of("Failed to " + name + ": {}!", message.withoutEndMark()), Tags.RED));
 
             if (err != null) {
                 TridentLogger.error("Failed to " + name, err);
@@ -358,18 +360,52 @@ public final class TridentCommand {
             return;
         }
 
+        var lines = TridentCommand.lines(name, result);
+        TridentCommand.send(source, lines.getFirst());
+        lines.subList(1, lines.size()).forEach(line -> MessageUtils.send(line, source));
+    }
+
+    /**
+     * Writes the lines of the result of a change. The headline is green or red, the steps are gray, and the data in
+     * each of them is white.
+     *
+     * @param name the name of the change
+     * @param result the result
+     * @return the headline, without the prefix, and then one line for each step
+     */
+    static List<String> lines(String name, AddonReloader.Result result) {
         var color = result.success() ? Tags.GREEN : Tags.RED;
-        if (result.messages().isEmpty()) {
-            TridentCommand.send(source, color + (result.success() ? "Finished " : "Failed to ") + name + ".");
-            return;
+        var details = result.details();
+        if (details.isEmpty()) {
+            return List.of(color + (result.success() ? "Finished " + name + "." : "Failed to " + name + "!"));
         }
 
-        var messages = result.messages();
-        TridentCommand.send(source, color + TextUtils.escape(messages.getLast()));
+        var lines = new ArrayList<String>();
+        lines.add(TridentCommand.styled(details.getLast(), color));
 
-        for (var message : messages.subList(0, messages.size() - 1)) {
-            MessageUtils.send(Tags.GRAY + " - " + Tags.WHITE + TextUtils.escape(message), source);
+        for (var detail : details.subList(0, details.size() - 1)) {
+            lines.add(TridentCommand.styled(TridentMessage.of(" - {}", detail), Tags.GRAY));
         }
+
+        return lines;
+    }
+
+    /**
+     * Writes a message as text with tags, with its data in white.
+     *
+     * @param message the message
+     * @param color the tag of the color of the other text
+     * @return the text, with everything that is not a tag of this method escaped
+     */
+    static String styled(TridentMessage message, String color) {
+        var text = new StringBuilder();
+        for (var part : message.parts()) {
+            if (!part.text().isEmpty()) {
+                text.append(part.data() ? Tags.WHITE : color).append(TextUtils.escape(part.text()));
+            }
+        }
+
+        return text.toString();
     }
 
     /**

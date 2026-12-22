@@ -39,7 +39,11 @@ public final class AtlantisNeoForgeGameTests {
         @GameTestGenerator
         public Collection<TestFunction> atlantisTests() {
             return AtlantisGameTests.collect(
-                    NeoForgeBlockGameTest.class, NeoForgeFramesGameTest.class, NeoForgeItemGameTest.class, NeoForgePermissionsGameTest.class
+                    NeoForgeBlockGameTest.class,
+                    NeoForgeFramesGameTest.class,
+                    NeoForgeItemGameTest.class,
+                    NeoForgePermissionsGameTest.class,
+                    NeoForgeEventBusGameTest.class
             );
         }
     }

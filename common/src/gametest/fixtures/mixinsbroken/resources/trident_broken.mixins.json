@@ -1,0 +1,9 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "de.waterdu.tridentbroken.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "InterfaceMixin"
+  ]
+}

@@ -258,7 +258,7 @@ abstract class PrepareAddonRun : DefaultTask() {
          * @param versions the versions of the runs
          * @param network the ports and the server address of the runs
          * @param runs the `addonRuns { }` extension, or `null` if the build does not apply the settings plugin
-         * @param classPathModules the modules on the addon's run class path, as `group:name`
+         * @param classPathModules gives the modules on the run class path of a side, as `group:name`
          * @param addonRuntime the `addonRuntime` configuration
          * @return the task
          */
@@ -268,7 +268,7 @@ abstract class PrepareAddonRun : DefaultTask() {
             versions: AddonVersions,
             network: RunNetwork,
             runs: AddonRunsExtension?,
-            classPathModules: Provider<Set<String>>,
+            classPathModules: (Side) -> Provider<Set<String>>,
             addonRuntime: Configuration
         ): TaskProvider<PrepareAddonRun> {
             val pixelmonJar = project.providers.gradleProperty(IntegrationArtifacts.PIXELMON_JAR_PROPERTY).orNull?.let { project.rootDir.resolve(it) }
@@ -282,7 +282,7 @@ abstract class PrepareAddonRun : DefaultTask() {
              * Gives the artifacts of a side of the cell.
              *
              * @param side the side
-             * @param modules the modules on the addon's run class path, as `group:name`
+             * @param modules the modules on the run class path of the side, as `group:name`
              * @return the artifacts
              */
             fun artifactsOf(side: Side, modules: Set<String>) = IntegrationArtifacts.of(cell, side, versions, pixelmonJar, extraMods, extraPlugins, modules)
@@ -308,7 +308,7 @@ abstract class PrepareAddonRun : DefaultTask() {
                     isCanBeConsumed = false
                     isCanBeResolved = true
                     description = "The $folder from repositories that the ${side.name.lowercase()} of the cell ${cell.displayName} installs."
-                    dependencies.addAllLater(classPathModules.map { modules ->
+                    dependencies.addAllLater(classPathModules(side).map { modules ->
                         select(artifactsOf(side, modules)).mapNotNull { dependencyOf(project, it) }
                     })
                 }

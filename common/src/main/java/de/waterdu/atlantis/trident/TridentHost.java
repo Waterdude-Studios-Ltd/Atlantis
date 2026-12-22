@@ -69,14 +69,16 @@ public interface TridentHost {
     /**
      * Makes the classes in the jars loadable. Trident gives only the shadow jar of each addon jar. The paths of a dev
      * addon, directories or jars, come only through {@link #updateClassSource}, whose source leaves out the client
-     * classes on a dedicated server. By default, this creates a new class loader whose parent is the class loader of
-     * Atlantis.
+     * classes on a dedicated server. Trident calls this once for each addon, each one after its dependencies, so that
+     * one addon that fails does not stop the others. The class loader that it returns must also load the addons of the
+     * earlier calls. By default, this creates a new class loader whose parent is {@link Trident#classLoader()}, the
+     * class loader of the last call.
      *
      * @param jars the shadow jars of the addons
      * @return the class loader to load the addon classes with
      */
     default ClassLoader addToClassPath(List<Path> jars) {
-        return new URLClassLoader("trident", Trident.jarsToURLs(jars), TridentHost.class.getClassLoader());
+        return new URLClassLoader("trident", Trident.jarsToURLs(jars), Trident.classLoader());
     }
 
     /**

@@ -6,6 +6,7 @@ import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
 import de.waterdu.atlantis.trident.AddonLeakDetector;
 import de.waterdu.atlantis.trident.AddonReloader;
 import de.waterdu.atlantis.trident.Trident;
+import de.waterdu.atlantis.trident.TridentInstrumentation;
 import de.waterdu.atlantis.util.server.CommandRegistry;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.gametest.framework.GameTestSequence;
@@ -27,7 +28,7 @@ import java.util.function.Supplier;
 
 /**
  * Gives the Trident GameTests the fixture addon and steps that wait for an {@link AddonReloader} change. The build
- * packs the fixture addon in five variants into the {@value #RESOURCE_DIRECTORY} resource directory:
+ * packs the fixture addon {@value #ID} in five variants into the {@value #RESOURCE_DIRECTORY} resource directory:
  * <ul>
  *     <li>{@code v1}: {@link #version()} returns 1, and the text {@value #GREETING} is {@code Hello.}</li>
  *     <li>{@code v2}: {@link #version()} returns 2, and the text {@value #GREETING} is {@code Hello again.} Only a
@@ -36,8 +37,8 @@ import java.util.function.Supplier;
  *     <li>{@code lang}: the code of {@code v1}, and its lang file adds the text {@code farewell}.</li>
  *     <li>{@code clientapi}: the code of {@code v1}, and a shared class that names the client API of Atlantis.</li>
  * </ul>
- * The steps never block the server thread. They queue the change, wait in a sequence step until its future is done,
- * then check the result.
+ * {@link MixinReloadGameTest} uses the same steps with the fixture addons that have mixins. The steps never block the
+ * server thread. They queue the change, wait in a sequence step until its future is done, then check the result.
  */
 public final class TridentFixture {
 
@@ -93,36 +94,64 @@ public final class TridentFixture {
      */
     public static final Duration WAIT_LIMIT = Duration.ofSeconds(60);
 
+    /**
+     * The system property that tells which agent the GameTest server must have: {@code none}, {@code stock} (an agent
+     * that redefines method bodies) or {@code enhanced} (also schema changes). The Gradle tasks set it, from the
+     * {@code gameTestAgent} property.
+     */
+    public static final String AGENT_PROPERTY = "atlantis.test.agent";
+
     private static final Duration LEAK_CHECK_INTERVAL = Duration.ofMillis(500);
 
     private final GameTestHelper helper;
+    private final String id;
     private final Path jar;
 
     /**
      * Creates the fixture for a test, with its own jar path in a new temporary directory.
      *
      * @param helper the helper of the running test
+     * @param id the ID of the fixture addon
      * @throws UncheckedIOException if the temporary directory cannot be created
      */
-    private TridentFixture(GameTestHelper helper) {
+    private TridentFixture(GameTestHelper helper, String id) {
         this.helper = helper;
+        this.id = id;
 
         try {
-            this.jar = Files.createTempDirectory("atlantis-trident-gametest").resolve(ID + ".jar");
+            this.jar = Files.createTempDirectory("atlantis-trident-gametest").resolve(id + ".jar");
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
     }
 
     /**
-     * Turns hotswap on with {@value #HOTSWAP_PROPERTY} and creates the fixture for a test.
+     * Turns hotswap on with {@value #HOTSWAP_PROPERTY} and creates the fixture for a test of the addon {@value #ID}.
      *
      * @param helper the helper of the running test
      * @return the fixture
      */
     public static TridentFixture create(GameTestHelper helper) {
+        return TridentFixture.create(helper, ID);
+    }
+
+    /**
+     * Turns hotswap on with {@value #HOTSWAP_PROPERTY} and creates the fixture for a test. It fails the test if the
+     * server does not have the agent of {@value #AGENT_PROPERTY}, so that a lost agent does not turn the tests of code
+     * changes into tests of a refusal.
+     *
+     * @param helper the helper of the running test
+     * @param id the ID of the fixture addon
+     * @return the fixture
+     */
+    public static TridentFixture create(GameTestHelper helper, String id) {
+        var expected = System.getProperty(AGENT_PROPERTY);
+        var capabilities = TridentInstrumentation.capabilities();
+        var actual = capabilities.canChangeSchema() ? "enhanced" : capabilities.canRedefine() ? "stock" : "none";
+        helper.assertTrue(expected == null || expected.equals(actual), "the build expects the agent '" + expected + "' but the server has '" + actual + "' (" + capabilities + "). An enhanced agent needs a JetBrains Runtime 21");
+
         System.setProperty(HOTSWAP_PROPERTY, "true");
-        return new TridentFixture(helper);
+        return new TridentFixture(helper, id);
     }
 
     /**
@@ -135,7 +164,7 @@ public final class TridentFixture {
     /**
      * Copies a variant of the fixture addon to {@link #jar()}.
      *
-     * @param variant the variant: {@code v1}, {@code v2}, {@code schema}, {@code lang} or {@code clientapi}
+     * @param variant the variant, such as {@code v1}
      */
     public void install(String variant) {
         var name = "/" + RESOURCE_DIRECTORY + "/trident-fixture-" + variant + ".jar";
@@ -158,9 +187,9 @@ public final class TridentFixture {
      * @return the sequence
      */
     public GameTestSequence unloadLeftover(GameTestSequence sequence) {
-        return this.change(sequence, "unload of a leftover fixture addon", () -> Trident.isLoaded(ID) ? AddonReloader.unload(ID) : CompletableFuture.completedFuture(AddonReloader.Result.success("Not loaded")), result -> {
+        return this.change(sequence, "unload of a leftover fixture addon", () -> Trident.isLoaded(this.id) ? AddonReloader.unload(this.id) : CompletableFuture.completedFuture(AddonReloader.Result.success("Not loaded")), result -> {
             this.helper.assertTrue(result.success(), "the leftover fixture addon did not unload: " + result.messages());
-            this.helper.assertFalse(Trident.isLoaded(ID), "the leftover fixture addon is still loaded");
+            this.helper.assertFalse(Trident.isLoaded(this.id), "the leftover fixture addon is still loaded");
         });
     }
 
@@ -185,7 +214,7 @@ public final class TridentFixture {
      * @return the sequence
      */
     public GameTestSequence unload(GameTestSequence sequence) {
-        return this.change(sequence, "unload", () -> AddonReloader.unload(ID), result -> this.helper.assertTrue(result.success(), "the unload failed: " + result.messages()));
+        return this.change(sequence, "unload", () -> AddonReloader.unload(this.id), result -> this.helper.assertTrue(result.success(), "the unload failed: " + result.messages()));
     }
 
     /**
@@ -271,13 +300,23 @@ public final class TridentFixture {
      * @return the version of the code that runs
      */
     public int version() {
+        return this.version(MAIN_CLASS);
+    }
+
+    /**
+     * Calls {@code version()} of a class of a fixture addon.
+     *
+     * @param className the binary name of the class
+     * @return the version of the code that runs
+     */
+    public int version(String className) {
         try {
-            var main = Class.forName(MAIN_CLASS, true, Trident.classLoader());
+            var main = Class.forName(className, true, Trident.classLoader());
             return (int) main.getMethod("version").invoke(null);
         } catch (InvocationTargetException e) {
             this.helper.fail("version() failed: " + e.getCause());
         } catch (ReflectiveOperationException | LinkageError e) {
-            this.helper.fail("Cannot call version() of " + MAIN_CLASS + ": " + e);
+            this.helper.fail("Cannot call version() of " + className + ": " + e);
         }
         return -1;
     }

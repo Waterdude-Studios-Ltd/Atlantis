@@ -7,9 +7,6 @@ import de.waterdu.atlantis.mod.wrapper.modloader.mod.ModInfo;
 import de.waterdu.atlantis.network.AddonMessage;
 import de.waterdu.atlantis.network.AddonRequest;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapped;
-import de.waterdu.atlantis.lang.LangFile;
-import de.waterdu.atlantis.lang.LangRegistry;
-import de.waterdu.atlantis.permission.PermissionRegistry;
 import de.waterdu.atlantis.util.bootstrap.Bootstrapper;
 import de.waterdu.atlantis.util.bootstrap.Entrypoint;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
@@ -96,6 +93,7 @@ public final class Trident {
 
     private static final String SESSION = ProcessHandle.current().pid() + "-" + UUID.randomUUID().toString().substring(0, 8);
     private static final String LOCK_SUFFIX = ".lock";
+    private static final long NEW_LOCK_MILLIS = 60_000L;
     private static volatile @Nullable FileLock sessionLock;
 
     private static final String STAGING = DIRECTORY + "/.cache/staging";
@@ -206,8 +204,8 @@ public final class Trident {
 
     /**
      * Prepares the live session folder of this process: it locks the session for the life of the process, deletes
-     * the earlier files of this session, and deletes the session folders of other processes that no longer hold their
-     * lock.
+     * the earlier files of this session, and deletes the session folders and the lock files of other processes that no
+     * longer hold their lock.
      *
      * @param configDir the config directory of the mod loader
      */
@@ -223,18 +221,44 @@ public final class Trident {
 
             Trident.deleteRecursively(live.resolve(SESSION));
 
-            try (var entries = Files.list(live)) {
-                for (var folder : entries.filter(Files::isDirectory).toList()) {
-                    var name = folder.getFileName().toString();
+            List<Path> entries;
+            try (var files = Files.list(live)) {
+                entries = files.toList();
+            }
+
+            for (var entry : entries) {
+                var name = entry.getFileName().toString();
+                if (Files.isDirectory(entry)) {
                     if (!name.equals(SESSION) && !Trident.isSessionInUse(live.resolve(name + LOCK_SUFFIX))) {
-                        Trident.deleteRecursively(folder);
+                        Trident.deleteRecursively(entry);
                         Files.deleteIfExists(live.resolve(name + LOCK_SUFFIX));
                     }
+                } else if (name.endsWith(LOCK_SUFFIX) && Trident.isLeftoverLock(entry)) {
+                    Files.deleteIfExists(entry);
                 }
             }
         } catch (IOException | RuntimeException e) {
             TridentLogger.warn("Failed to prepare the live addon folder {}: {}", live, e.toString());
         }
+    }
+
+    /**
+     * Checks if a lock file is left over from a process that made no session folder, as a process without an addon jar.
+     * A process makes its lock file before it locks it, so a new file counts as in use.
+     *
+     * @param lockFile the lock file
+     * @return {@code true} if the session has no folder, the file is not new and no process holds the lock
+     * @throws IOException if the time of the file cannot be read
+     */
+    private static boolean isLeftoverLock(Path lockFile) throws IOException {
+        var name = lockFile.getFileName().toString();
+        var session = name.substring(0, name.length() - LOCK_SUFFIX.length());
+        if (session.equals(SESSION) || Files.exists(lockFile.resolveSibling(session))) {
+            return false;
+        }
+
+        var age = System.currentTimeMillis() - Files.getLastModifiedTime(lockFile).toMillis();
+        return age > NEW_LOCK_MILLIS && !Trident.isSessionInUse(lockFile);
     }
 
     /**
@@ -346,22 +370,33 @@ public final class Trident {
      * @throws IllegalStateException if Trident has not discovered addons yet
      */
     public static List<String> validateReplacement(AddonMetadata metadata) {
+        return Trident.replacementProblems(metadata).stream().map(TridentMessage::plain).toList();
+    }
+
+    /**
+     * Finds the problems of {@link #validateReplacement(AddonMetadata)}, with their data marked.
+     *
+     * @param metadata the metadata of the new generation
+     * @return the problems, or an empty list if the replacement is valid
+     * @throws IllegalStateException if Trident has not discovered addons yet
+     */
+    static List<TridentMessage> replacementProblems(AddonMetadata metadata) {
         var host = Trident.requireHost();
         var id = metadata.id();
-        var problems = new ArrayList<String>();
+        var problems = new ArrayList<TridentMessage>();
         var current = addons;
         if (!current.containsKey(id)) {
-            problems.add("Addon " + id + " is not loaded");
+            problems.add(TridentMessage.of("Addon {} is not loaded", id));
             return problems;
         }
 
         if (!metadata.atlantisRange().test(Atlantis.VERSION)) {
-            problems.add("it requires Atlantis " + metadata.atlantis() + " but " + Atlantis.VERSION + " is installed");
+            problems.add(TridentMessage.of("it requires Atlantis {} but {} is installed", metadata.atlantis(), Atlantis.VERSION));
         }
 
-        var running = current.get(id).metadata().client();
-        if (metadata.client() != running) {
-            problems.add("its client value changes from " + running.value() + " to " + metadata.client().value() + ", which needs a restart");
+        var clientChange = Trident.clientChange(current.get(id).metadata(), metadata);
+        if (clientChange != null) {
+            problems.add(clientChange);
         }
 
         var others = new LinkedHashMap<String, AddonMetadata>();
@@ -379,18 +414,32 @@ public final class Trident {
         var dependents = Trident.dependentsOf(id);
         for (var dependency : metadata.depends().keySet()) {
             if (dependents.contains(dependency)) {
-                problems.add("it depends on " + dependency + " which depends on it");
+                problems.add(TridentMessage.of("it depends on {} which depends on it", dependency));
             }
         }
 
         for (var dependent : dependents) {
             var range = current.get(dependent).metadata().depends().get(id);
             if (range != null && !VersionRange.parse(range).test(metadata.version())) {
-                problems.add("Addon " + dependent + " depends on " + id + " " + range + " but the new version is " + metadata.version());
+                problems.add(TridentMessage.of("Addon {} depends on {} {} but the new version is {}", dependent, id, range, metadata.version()));
             }
         }
 
         return problems;
+    }
+
+    /**
+     * Checks that a new generation of an addon keeps the {@code client} value, which only a restart can change.
+     *
+     * @param current the metadata of the last generation
+     * @param next the metadata of the new generation
+     * @return the problem, or {@code null} if the value stays
+     */
+    static @Nullable TridentMessage clientChange(AddonMetadata current, AddonMetadata next) {
+        if (next.client() == current.client()) {
+            return null;
+        }
+        return TridentMessage.of("its client value changes from {} to {}, which needs a restart", current.client().value(), next.client().value());
     }
 
     /**
@@ -402,21 +451,32 @@ public final class Trident {
      * @throws IllegalStateException if Trident has not discovered addons yet
      */
     public static List<String> validateAddition(AddonMetadata metadata) {
+        return Trident.additionProblems(metadata).stream().map(TridentMessage::plain).toList();
+    }
+
+    /**
+     * Finds the problems of {@link #validateAddition(AddonMetadata)}, with their data marked.
+     *
+     * @param metadata the metadata of the addon
+     * @return the problems, or an empty list if the addon can be added
+     * @throws IllegalStateException if Trident has not discovered addons yet
+     */
+    static List<TridentMessage> additionProblems(AddonMetadata metadata) {
         var host = Trident.requireHost();
         var id = metadata.id();
-        var problems = new ArrayList<String>();
+        var problems = new ArrayList<TridentMessage>();
         var current = addons;
         if (current.containsKey(id)) {
-            problems.add("Addon " + id + " is already loaded");
+            problems.add(TridentMessage.of("Addon {} is already loaded", id));
             return problems;
         }
 
         if (host.isModLoaded(id)) {
-            problems.add("a mod with the ID " + id + " is already loaded");
+            problems.add(TridentMessage.of("a mod with the ID {} is already loaded", id));
         }
 
         if (!metadata.atlantisRange().test(Atlantis.VERSION)) {
-            problems.add("it requires Atlantis " + metadata.atlantis() + " but " + Atlantis.VERSION + " is installed");
+            problems.add(TridentMessage.of("it requires Atlantis {} but {} is installed", metadata.atlantis(), Atlantis.VERSION));
         }
 
         var others = new LinkedHashMap<String, AddonMetadata>();
@@ -580,7 +640,7 @@ public final class Trident {
 
     /**
      * Reads the addon jars and the dev addon, orders them, adds them to the class path and registers their mixin
-     * configs. If no addon loads or the class path change fails, the result has no classes.
+     * configs. If no addon loads, the result has no classes.
      *
      * @param loader the host that gives the config directory, the loaded mods and the class path
      * @param annotations the annotations to look for on the addon classes
@@ -605,19 +665,15 @@ public final class Trident {
             return new Discovery(classLoader, Map.of());
         }
 
-        try {
-            classLoader = loader.addToClassPath(Trident.classPathJars(ordered));
-            ordered.forEach(loader::updateClassSource);
-        } catch (RuntimeException e) {
-            TridentLogger.error("Failed to add addons to the classpath", e);
-            return new Discovery(classLoader, Map.of());
-        }
-
         var containers = new LinkedHashMap<String, AddonContainer>();
         var classes = new HashMap<Class<? extends Annotation>, List<String>>();
-        for (var container : ordered) {
+        for (var container : Trident.addAllToClassPath(loader, ordered)) {
             containers.put(container.id(), container);
             container.classes().forEach((annotation, names) -> classes.computeIfAbsent(annotation, __ -> new ArrayList<>()).addAll(names));
+        }
+
+        if (containers.isEmpty()) {
+            return new Discovery(classLoader, Map.of());
         }
 
         synchronized (LOCK) {
@@ -638,38 +694,65 @@ public final class Trident {
     }
 
     /**
+     * Adds the addons to the class path of the host one after another. An addon that fails, for example because it
+     * cannot be extracted, is logged and left out, with the addons that depend on it. The other addons still load.
+     *
+     * @param host the host
+     * @param ordered the addons, each one after its dependencies
+     * @return the addons whose classes can load, in the same order
+     */
+    private static List<AddonContainer> addAllToClassPath(TridentHost host, List<AddonContainer> ordered) {
+        var added = new ArrayList<AddonContainer>();
+        var failed = new HashSet<String>();
+        for (var container : ordered) {
+            var id = container.id();
+            var missing = container.metadata().depends().keySet().stream().filter(failed::contains).toList();
+            if (!missing.isEmpty()) {
+                failed.add(id);
+                TridentLogger.error("Skipping addon {}, it depends on {}, which could not be added to the class path", id, String.join(", ", missing));
+                continue;
+            }
+
+            var previous = classLoader;
+            try {
+                classLoader = host.addToClassPath(Trident.classPathJars(List.of(container)));
+                host.updateClassSource(container);
+                added.add(container);
+            } catch (RuntimeException e) {
+                failed.add(id);
+                classLoader = previous;
+                TridentLogger.error("Skipping addon " + id + ", it could not be added to the class path", e);
+                Trident.removeClassSource(host, id);
+            }
+        }
+
+        return added;
+    }
+
+    /**
+     * Removes what the host has of an addon that could not be added to the class path. A failure is logged.
+     *
+     * @param host the host
+     * @param id the ID of the addon
+     */
+    private static void removeClassSource(TridentHost host, String id) {
+        try {
+            host.removeClassSource(id);
+        } catch (RuntimeException e) {
+            TridentLogger.warn("Failed to remove the classes of addon {}: {}", id, e.toString());
+        }
+    }
+
+    /**
      * Calls the {@link Addon.Setup} method of the main class of each loaded addon, in load order, as that addon for
      * {@link AddonOwnership}. Before the setup method of an addon, it loads the permission manifest and the lang file
-     * of the addon. It logs an error if a main class cannot be loaded.
+     * of the addon. {@link AddonReloader#turnFailedAddonsOff()} turns an addon that fails off after the bootstrap.
      */
     @Entrypoint
     public static void load() {
         TridentLogger.info("Loading {} {}", addons.size(), addons.size() == 1 ? "addon" : "addons");
 
-        for (var addon : addons.values()) {
-            var manifest = addon.source().read(PermissionRegistry.MANIFEST);
-            if (manifest != null) {
-                PermissionRegistry.load(addon.id(), manifest, classLoader);
-            }
-
-            var lang = addon.source().snapshot().read(LangFile.PATH);
-            if (lang != null) {
-                LangRegistry.load(addon.id(), lang);
-            }
-
-            var mainClass = addon.mainClass();
-            if (mainClass == null) {
-                continue;
-            }
-
-            AddonOwnership.runAs(addon.id(), () -> {
-                try {
-                    Bootstrapper.invokeStatic(Class.forName(mainClass, false, classLoader), Addon.Setup.class);
-                } catch (ClassNotFoundException | LinkageError e) {
-                    TridentLogger.error("Failed to load main class " + mainClass + " of addon " + addon.id(), e);
-                }
-            });
-        }
+        addons.values().forEach(AddonReloader::setUpAtStart);
     }
 
     /**
@@ -715,8 +798,8 @@ public final class Trident {
 
     /**
      * Lists the folders where Trident finds addon files, in the order in which they win: the Trident folder
-     * {@code <configDir>/}{@value #DIRECTORY}, then the mods folder of the loader, unless {@link #isModsFolderEnabled()}
-     * is {@code false} or the loader has none.
+     * {@code <configDir>/}{@value #DIRECTORY}, then the mods folder of the loader, unless
+     * {@link #isModsFolderEnabled()} is {@code false} or the loader has none.
      *
      * @return the absolute, normalized folders
      * @throws IllegalStateException if Trident has not discovered addons yet
@@ -997,18 +1080,75 @@ public final class Trident {
      *
      * @return the paths, or {@code null} if the property is not set or no path exists
      */
-    private static @Nullable List<Path> devAddon() {
+    static @Nullable List<Path> devAddon() {
         var property = System.getProperty(DEV_PROPERTY);
         if (property == null || property.isBlank()) {
             return null;
         }
 
-        var paths = Arrays.stream(property.split(Pattern.quote(File.pathSeparator)))
+        var paths = Trident.declaredDevPaths(property).stream().filter(Files::exists).toList();
+        return paths.isEmpty() ? null : paths;
+    }
+
+    /**
+     * Checks if an addon was read from the paths of the {@value #DEV_PROPERTY} system property, also if a path was made
+     * or deleted since then.
+     *
+     * @param paths the paths of the addon
+     * @return {@code true} if the property names each of the paths
+     */
+    static boolean isDevAddon(List<Path> paths) {
+        var property = System.getProperty(DEV_PROPERTY);
+        return property != null && !paths.isEmpty() && Trident.declaredDevPaths(property).containsAll(paths);
+    }
+
+    /**
+     * Splits the value of the {@value #DEV_PROPERTY} system property.
+     *
+     * @param property the value
+     * @return the paths, also those that do not exist
+     */
+    private static List<Path> declaredDevPaths(String property) {
+        return Arrays.stream(property.split(Pattern.quote(File.pathSeparator)))
                 .filter(path -> !path.isBlank())
                 .map(Path::of)
-                .filter(Files::exists)
                 .toList();
-        return paths.isEmpty() ? null : paths;
+    }
+
+    /**
+     * Reads the ID from the {@code addon.json} of the paths of {@link #devAddon()}, without scanning or loading them.
+     * The first path that has the file wins, as in a scan.
+     *
+     * @return the ID, or {@code null} if there is no dev addon or it has no valid {@code addon.json}
+     */
+    static @Nullable String devAddonId() {
+        var paths = Trident.devAddon();
+        if (paths == null) {
+            return null;
+        }
+
+        for (var path : paths) {
+            if (Files.isRegularFile(path)) {
+                var id = Trident.idOfJar(path);
+                if (id != null) {
+                    return id;
+                }
+
+                continue;
+            }
+
+            var file = path.resolve(AddonMetadata.FILE_NAME);
+            if (Files.isRegularFile(file)) {
+                try {
+                    return AddonMetadata.parse(Files.readString(file)).id();
+                } catch (IOException | RuntimeException e) {
+                    TridentLogger.debug("Failed to read the ID of {}: {}", file, e.toString());
+                    return null;
+                }
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -1242,8 +1382,9 @@ public final class Trident {
     /**
      * Finds the static {@link Addon.Client} methods in the client classes of an addon with ASM. It reads no other
      * class. A method that is not static does not count. Kotlin also puts the annotation on the instance method of a
-     * companion object, next to the static method that {@code @JvmStatic} adds; for any other method that is not
-     * static, such as one of a jar that was built without Atlantis' checks, it logs a warning.
+     * companion object, whatever its name, next to the static method that {@code @JvmStatic} adds to the outer class;
+     * for any other method that is not static, such as one of a jar that was built without Atlantis' checks, it logs a
+     * warning.
      *
      * @param addonId the ID of the addon, for the log
      * @param source the bytes of the addon
@@ -1252,7 +1393,7 @@ public final class Trident {
      */
     private static List<ClientMethod> clientMethods(String addonId, AddonSource source, Set<String> clientClasses) {
         var staticMethods = new ArrayList<ClientMethod>();
-        var instanceMethods = new ArrayList<ClientMethod>();
+        var instanceMethods = new LinkedHashMap<ClientMethod, ClientMethod>();
         for (var className : new TreeSet<>(clientClasses)) {
             var bytes = source.classBytes(className);
             if (bytes == null) {
@@ -1270,18 +1411,34 @@ public final class Trident {
                 if ((method.access & Opcodes.ACC_STATIC) != 0) {
                     staticMethods.add(found);
                 } else {
-                    instanceMethods.add(found);
+                    instanceMethods.put(found, new ClientMethod(Trident.outerClass(node), method.name, method.desc));
                 }
             }
         }
 
-        for (var method : instanceMethods) {
-            if (!staticMethods.contains(method.staticTwin())) {
+        instanceMethods.forEach((method, staticTwin) -> {
+            if (!staticMethods.contains(staticTwin)) {
                 TridentLogger.warn("Addon {} has the @Addon.Client method {}, which is not static, so it does not run. In Kotlin, add @JvmStatic to it.", addonId, method);
+            }
+        });
+
+        return staticMethods;
+    }
+
+    /**
+     * Gives the outer class of a nested class, from its class file.
+     *
+     * @param node the class
+     * @return the binary name of the outer class, or an empty string if the class is not a member of another class
+     */
+    private static String outerClass(ClassNode node) {
+        for (var inner : node.innerClasses) {
+            if (inner.name.equals(node.name) && inner.outerName != null) {
+                return inner.outerName.replace('/', '.');
             }
         }
 
-        return staticMethods;
+        return "";
     }
 
     /**
@@ -1422,7 +1579,7 @@ public final class Trident {
      * @param versions the versions of the loaded mods by mod ID
      * @return a description of the problem, or {@code null} if all dependencies are met
      */
-    private static @Nullable String findUnmetDependency(TridentHost loader, AddonMetadata metadata, Map<String, AddonMetadata> addons, Map<String, String> versions) {
+    private static @Nullable TridentMessage findUnmetDependency(TridentHost loader, AddonMetadata metadata, Map<String, AddonMetadata> addons, Map<String, String> versions) {
         for (var dependency : metadata.depends().entrySet()) {
             var id = dependency.getKey();
             var range = VersionRange.parse(dependency.getValue());
@@ -1432,11 +1589,11 @@ public final class Trident {
                 if (range.isAny() && loader.isModLoaded(id)) {
                     continue;
                 }
-                return "it depends on " + id + " " + dependency.getValue() + " which is not installed";
+                return TridentMessage.of("it depends on {} {} which is not installed", id, dependency.getValue());
             }
 
             if (!range.test(version) && !Trident.testWithoutPrefix(range, version)) {
-                return "it depends on " + id + " " + dependency.getValue() + " but " + version + " is installed";
+                return TridentMessage.of("it depends on {} {} but {} is installed", id, dependency.getValue(), version);
             }
         }
         return null;
@@ -1595,22 +1752,6 @@ public final class Trident {
      * @param descriptor the descriptor of the method, such as {@code ()V}
      */
     private record ClientMethod(String className, String name, String descriptor) {
-
-        private static final String COMPANION = "$Companion";
-
-        /**
-         * Gives the static method that Kotlin's {@code @JvmStatic} adds to the outer class for a method of a companion
-         * object.
-         *
-         * @return the static method with the same name and descriptor in the outer class, or {@code null} if this
-         *     method is not in a companion object
-         */
-        @Nullable ClientMethod staticTwin() {
-            if (!this.className.endsWith(COMPANION)) {
-                return null;
-            }
-            return new ClientMethod(this.className.substring(0, this.className.length() - COMPANION.length()), this.name, this.descriptor);
-        }
 
         /**
          * @return the class name, a dot and the method name

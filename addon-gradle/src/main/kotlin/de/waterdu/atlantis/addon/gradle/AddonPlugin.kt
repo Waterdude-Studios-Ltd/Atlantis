@@ -17,6 +17,7 @@ import de.waterdu.atlantis.addon.gradle.runs.RecordActiveRun
 import de.waterdu.atlantis.addon.gradle.runs.RunFolders
 import de.waterdu.atlantis.addon.gradle.runs.RunNetwork
 import de.waterdu.atlantis.addon.gradle.runs.RunSourceSets
+import de.waterdu.atlantis.addon.gradle.runs.Side
 import groovy.json.JsonSlurper
 import net.fabricmc.loom.api.LoomGradleExtensionAPI
 import org.gradle.api.GradleException
@@ -66,7 +67,8 @@ import java.net.URI
  * Loom marks the client classes of Minecraft with Fabric Loader's `@Environment(EnvType.CLIENT)`. Fabric Loader is not
  * on the compile class path of an addon, so `javac` would warn about an unknown enum constant at each client
  * compilation. The plugin puts a small jar with only `EnvType` and `Environment`, copied from Fabric Loader, on
- * `clientCompileOnly`. Client code can use no other class of Fabric Loader.
+ * `clientCompileOnly`. Client code can use no other class of Fabric Loader, and `generateClientClasses` fails if a client
+ * class names a Fabric type outside that annotation, because NeoForge does not have it.
  *
  * Mixins stay in Mojang names without a refmap. NeoForge runs on Mojang names, and Atlantis itself remaps addons for
  * Fabric production. Thus, the plugin turns off Loom's mixin annotation processor.
@@ -219,14 +221,15 @@ class AddonPlugin : Plugin<Project> {
             isCanBeResolved = true
             description = "The addons that this addon depends on. Each prepare task installs them into config/atlantis/trident of its server."
         }
-        val classPathModules = provider {
-            val runtime = setOf(JavaPlugin.RUNTIME_CLASSPATH_CONFIGURATION_NAME, "${ADDON_RUN}RuntimeClasspath", "${ADDON_RUN_CLIENT}RuntimeClasspath")
-            configurations.filter { it.name in runtime || MOD_CONFIGURATION.matches(it.name) }
-                .flatMap { it.allDependencies }
-                .mapNotNull { IntegrationArtifacts.moduleOfNotation(it) }
-                .toSet()
+        val classPathModules = Side.entries.associateWith { side ->
+            provider {
+                configurations.filter { IntegrationArtifacts.isOnClassPath(it.name, side) }
+                    .flatMap { it.allDependencies }
+                    .mapNotNull { IntegrationArtifacts.moduleOfNotation(it) }
+                    .toSet()
+            }
         }
-        val prepares = cells.map { cell -> PrepareAddonRun.register(this, cell, versions, network, runs, classPathModules, addonRuntime) }
+        val prepares = cells.map { cell -> PrepareAddonRun.register(this, cell, versions, network, runs, classPathModules::getValue, addonRuntime) }
         prepares.forEachIndexed { index, prepare ->
             prepare.configure { mustRunAfter(prepares.take(index)) }
         }
@@ -313,7 +316,8 @@ class AddonPlugin : Plugin<Project> {
      * `atlantis.sourceSet=client` to its Java compilation, so that Atlantis' processors refuse code that must be in
      * `main`, puts Fabric Loader's `EnvType` and `Environment` on its compile class path, and adds
      * `generateClientClasses`, which refuses `main` classes that name the client package of Atlantis and whose list of
-     * the client classes goes into the jar. It also adds the configuration `addonClientElements`, which gives the
+     * the client classes goes into the jar. `clientClasses` depends on it, so that a mistake in the client classes fails
+     * a build of them, not only the jar. It also adds the configuration `addonClientElements`, which gives the
      * hidden NeoForge run project the output folders of `client` and the folder of the list.
      *
      * @param versions the versions that the addon builds against
@@ -342,12 +346,13 @@ class AddonPlugin : Plugin<Project> {
         tasks.named<Jar>("jar") {
             from(generate)
         }
+        tasks.named(client.classesTaskName) { dependsOn(generate) }
 
         configurations.consumable(AddonClientElements.NAME) {
             description = "The output folders of the client source set and the folder of the list of client classes, which the client runs of the hidden NeoForge run project load."
             attributes { attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage::class.java, AddonClientElements.USAGE)) }
             outgoing.artifacts(provider { client.output.classesDirs.files }) { builtBy(client.classesTaskName) }
-            client.output.resourcesDir?.let { outgoing.artifact(it) { builtBy(client.processResourcesTaskName) } }
+            outgoing.artifacts(provider { listOfNotNull(client.output.resourcesDir) }) { builtBy(client.processResourcesTaskName) }
             outgoing.artifact(generate.flatMap { it.outputDirectory })
         }
     }
@@ -579,17 +584,17 @@ class AddonPlugin : Plugin<Project> {
 
     /**
      * Tells if a text is a version range in the syntax of Atlantis' `VersionRange`: space-separated constraints, with
-     * `||` between alternatives.
+     * `||` between alternatives. It accepts exactly what `VersionRange.parse` accepts, so it trims as Java does.
      *
      * @param range the text
      * @return `true` if Atlantis can read the range
      */
     private fun isVersionRange(range: String): Boolean =
-        range.split("||").all { alternative -> alternative.trim().split(WHITESPACE).filter { it.isNotEmpty() }.all(::isVersionConstraint) }
+        range.split("||").all { alternative -> alternative.trim(::isJavaSpace).split(WHITESPACE).filter { it.isNotEmpty() }.all(::isVersionConstraint) }
 
     /**
      * Tells if a text is one constraint of a version range: `*`, `x`, or a version with an optional `=`, `>`, `>=`,
-     * `<`, `<=`, `~` or `^` in front.
+     * `<`, `<=`, `~` or `^` in front. Each number of the version must fit in an `Int`.
      *
      * @param constraint the text, without spaces
      * @return `true` if Atlantis can read the constraint
@@ -600,8 +605,17 @@ class AddonPlugin : Plugin<Project> {
         }
 
         val prefix = RANGE_PREFIXES.firstOrNull { constraint.startsWith(it) }.orEmpty()
-        return VERSION.matches(constraint.removePrefix(prefix))
+        val version = VERSION.matchEntire(constraint.removePrefix(prefix).trim(::isJavaSpace)) ?: return false
+        return version.groupValues.subList(1, VERSION_NUMBER_GROUPS + 1).flatMap { it.split('.') }.filter { it.isNotEmpty() }.all { it.toIntOrNull() != null }
     }
+
+    /**
+     * Tells if Java's `String.trim` removes a character. Kotlin's `trim` removes Unicode spaces instead.
+     *
+     * @param character the character
+     * @return `true` if the character is a space or a control character before it
+     */
+    private fun isJavaSpace(character: Char): Boolean = character <= ' '
 
     private companion object {
         const val ADDON_JSON = "addon.json"
@@ -620,12 +634,12 @@ class AddonPlugin : Plugin<Project> {
         const val SOURCE_SET_OPTION = "atlantis.sourceSet"
         const val GENERATE_CLIENT_CLASSES = "generateClientClasses"
         const val CLIENT_CLASSES_DIR = "generated/atlantis/clientClasses"
-        val MOD_CONFIGURATION = Regex("(addonRunM|addonRunClientM|m)od(Client)?(Implementation|Api|RuntimeOnly|LocalRuntime)")
         val ID = Regex("[a-z0-9_.-]+")
         val HTTP_SCHEMES = setOf("http", "https")
         val CLIENT_PARTS = listOf("none", "optional", "required")
         val RANGE_PREFIXES = listOf(">=", "<=", ">", "<", "=", "~", "^")
         val VERSION = Regex("v?(\\d+)(?:\\.(\\d+))?(?:\\.(\\d+))?((?:\\.\\d+)*)(?:-([0-9A-Za-z.-]+))?(?:\\+[0-9A-Za-z.-]+)?")
+        const val VERSION_NUMBER_GROUPS = 4
         val WHITESPACE = Regex("\\s+")
     }
 }

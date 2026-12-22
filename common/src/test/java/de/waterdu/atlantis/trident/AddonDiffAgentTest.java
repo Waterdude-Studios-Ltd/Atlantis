@@ -1,6 +1,5 @@
 package de.waterdu.atlantis.trident;
 
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -24,13 +23,14 @@ class AddonDiffAgentTest {
     private static int serial;
 
     /**
-     * Skips the tests if the agent is not loaded, or if the JVM allows schema changes.
+     * Fails if the agent is not loaded, or if the JVM allows schema changes. The {@code agentTest} task gives the
+     * agent, so a missing one is a fault of Atlantis or of the build.
      */
     @BeforeEach
     void requireStockRedefinition() {
         var capabilities = TridentInstrumentation.capabilities();
-        Assumptions.assumeTrue(capabilities.canRedefine(), "the Atlantis agent is not loaded");
-        Assumptions.assumeFalse(capabilities.enhancedRedefinition(), "the JVM allows schema changes");
+        assertThat(capabilities.canRedefine()).as("the Atlantis agent can redefine classes").isTrue();
+        assertThat(capabilities.enhancedRedefinition()).as("the JVM allows schema changes").isFalse();
     }
 
     /**

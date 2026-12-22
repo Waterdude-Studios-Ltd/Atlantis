@@ -5,22 +5,29 @@ import de.waterdu.atlantis.gametest.AtlantisGameTest;
 import de.waterdu.atlantis.gametest.AtlantisGameTests;
 import de.waterdu.atlantis.gametest.GameTestLevels;
 import de.waterdu.atlantis.level.level.AtlantisLevelStems;
+import de.waterdu.atlantis.mod.impl.common.event.registry.RegistryInjectEventPayload;
 import net.minecraft.core.MappedRegistry;
 import net.minecraft.core.RegistrationInfo;
 import net.minecraft.core.Registry;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.level.WorldDataConfiguration;
 import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.levelgen.WorldDimensions;
+import net.minecraft.world.level.levelgen.presets.WorldPresets;
+import net.minecraft.world.level.storage.LevelStorageSource;
+import org.apache.commons.io.FileUtils;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Stream;
 
 /**
  * Checks that a level stem that Atlantis registered keeps the world-gen lifecycle of a world stable. A GameTest
@@ -146,6 +153,77 @@ public final class StableWorldGameTest {
         }
 
         helper.succeed();
+    }
+
+    /**
+     * Saves and loads a world as a dedicated server does, through its {@code level.dat}: the world is saved with the
+     * injected level stem, its server never reaches {@code SERVER_STARTING}, and it then loads without the level. The
+     * record of the level stem must be there before {@code level.dat}, and the world must be stable.
+     *
+     * @param helper the helper of the running test
+     * @throws IOException if the world cannot be saved or loaded
+     */
+    @AtlantisGameTest
+    public static void aRemovedLevelKeepsASavedWorldStable(GameTestHelper helper) throws IOException {
+        var server = helper.getLevel().getServer();
+        var worlds = Files.createTempDirectory("atlantis-worlds");
+        var source = LevelStorageSource.createDefault(worlds);
+        AtlantisLevelStems.openNewWorld();
+
+        try {
+            try (var access = source.createAccess("removed_level")) {
+                access.saveDataTag(StableWorldGameTest.registriesWithInjectedStem(server), server.getWorldData());
+                helper.assertTrue(Files.isRegularFile(AtlantisLevelStems.file(access.getLevelDirectory().path())), "level.dat was written without a record of the level stem");
+            }
+
+            StableWorldGameTest.recordLoad();
+            helper.assertFalse(AtlantisLevelStems.contains(INJECTED), "the level is still registered");
+
+            try (var access = source.createAccess("removed_level")) {
+                var loaded = LevelStorageSource.getLevelDataAndDimensions(access.getDataTag(), WorldDataConfiguration.DEFAULT, StableWorldGameTest.registryWith(), server.registryAccess());
+
+                StableWorldGameTest.assertStable(helper, loaded.dimensions(), INJECTED);
+                helper.assertTrue(loaded.worldData().worldGenSettingsLifecycle() == Lifecycle.stable(), "the loaded world is " + loaded.worldData().worldGenSettingsLifecycle());
+            }
+        } finally {
+            StableWorldGameTest.recordLoad(INJECTED);
+            AtlantisLevelStems.openNewWorld();
+            FileUtils.deleteDirectory(worlds.toFile());
+        }
+
+        helper.succeed();
+    }
+
+    /**
+     * Records a load of the level stem registry in which listeners registered the keys.
+     *
+     * @param keys the keys
+     */
+    @SafeVarargs
+    private static void recordLoad(ResourceKey<LevelStem>... keys) {
+        var payload = new RegistryInjectEventPayload(new MappedRegistry<>(Registries.LEVEL_STEM, Lifecycle.stable()), null);
+        var stem = StableWorldGameTest.injectedStem();
+        for (var key : keys) {
+            payload.register(key, new LevelStem(stem.type(), stem.generator()));
+        }
+
+        AtlantisLevelStems.recordLoad(payload);
+    }
+
+    /**
+     * Gives the registries of the running server with the level stems of a normal world and the injected level stem.
+     *
+     * @param server the running server
+     * @return the registries
+     */
+    private static RegistryAccess registriesWithInjectedStem(MinecraftServer server) {
+        var stems = new MappedRegistry<LevelStem>(Registries.LEVEL_STEM, Lifecycle.stable());
+        var normal = server.registryAccess().registryOrThrow(Registries.WORLD_PRESET).getOrThrow(WorldPresets.NORMAL).createWorldDimensions();
+        normal.dimensions().forEach((key, stem) -> stems.register(key, stem, RegistrationInfo.BUILT_IN));
+        stems.register(INJECTED, StableWorldGameTest.injectedStem(), RegistrationInfo.BUILT_IN);
+
+        var others = server.registryAccess().registries().filter(entry -> !entry.key().equals(Registries.LEVEL_STEM));
+        return new RegistryAccess.ImmutableRegistryAccess(Stream.concat(others, Stream.of(new RegistryAccess.RegistryEntry<>(Registries.LEVEL_STEM, stems.freeze()))));
     }
 
     /**

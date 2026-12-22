@@ -6,6 +6,7 @@ import de.waterdu.atlantis.client.ClientMods;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.ListenerEvent;
 import de.waterdu.atlantis.mod.wrapper.modloader.event.UEvent;
 import de.waterdu.atlantis.test.AtlantisTestEnvironment;
+import de.waterdu.atlantis.test.LogCapture;
 import de.waterdu.atlantis.test.MinecraftBootstrapped;
 import de.waterdu.atlantis.test.TestModLoader;
 import de.waterdu.atlantis.trident.AddonContext;
@@ -18,6 +19,7 @@ import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.InteractionResult;
+import org.apache.logging.log4j.Level;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -184,6 +186,44 @@ public class ClientEventsTest {
             assertThat(payload.connection()).isSameAs(first);
             assertThat(payload.player()).isSameAs(oldPlayer);
         });
+    }
+
+    /**
+     * Checks a reconfiguration when another mod replaced the method that calls the configuration start hook: the clear
+     * of the client level emits {@link UClientEvent#LEAVE_SERVER} with the old connection and player, before the next
+     * join, and one warning is logged for two reconfigurations. After a configuration start, the clear emits nothing
+     * and logs nothing.
+     */
+    @Test
+    void aClearedLevelLeavesWithoutTheConfigurationStart() {
+        var delegate = new ClientDelegate() {};
+        var left = new ArrayList<LeaveServerEventPayload>();
+        var connection = mock(ClientPacketListener.class);
+        var player = mock(LocalPlayer.class);
+        ListenerEvent.of(UClientEvent.LEAVE_SERVER).listen(payload -> {
+            left.add(payload);
+            return InteractionResult.PASS;
+        });
+
+        try (var log = LogCapture.atlantis()) {
+            delegate.onJoinServer(connection, player);
+            delegate.onConfigurationStart(connection, player);
+            delegate.onClearClientLevel(player);
+
+            assertThat(left).hasSize(1);
+            assertThat(log.events(Level.WARN)).isEmpty();
+
+            for (var i = 0; i < 2; i++) {
+                delegate.onJoinServer(connection, player);
+                delegate.onClearClientLevel(player);
+            }
+
+            assertThat(left).hasSize(3).allSatisfy(payload -> {
+                assertThat(payload.connection()).isSameAs(connection);
+                assertThat(payload.player()).isSameAs(player);
+            });
+            assertThat(log.events(Level.WARN)).singleElement().satisfies(event -> assertThat(event.getMessage().getFormattedMessage()).contains("handleConfigurationStart"));
+        }
     }
 
     /**

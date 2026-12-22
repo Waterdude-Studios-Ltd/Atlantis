@@ -173,6 +173,7 @@ sourceSets.main {
 val addonEarlyFixture = configurations.named("addonEarlyFixture")
 val addonRefusedFixture = configurations.named("addonRefusedFixture")
 val addonClientFixture = configurations.named("addonClientFixture")
+val addonFailedFixture = configurations.named("addonFailedFixture")
 
 /**
  * The class load log of the GameTest server, in its run folder. `ClientPartGameTest` reads it to check that the server
@@ -185,7 +186,8 @@ tasks.withType<JavaExec>().matching { it.name == "runGameTestServer" }.configure
     val earlyFixture = addonEarlyFixture.get()
     val refusedFixture = addonRefusedFixture.get()
     val clientFixture = addonClientFixture.get()
-    dependsOn(earlyFixture, refusedFixture, clientFixture)
+    val failedFixture = addonFailedFixture.get()
+    dependsOn(earlyFixture, refusedFixture, clientFixture, failedFixture)
     jvmArgumentProviders.add(CommandLineArgumentProvider {
         listOf(
             "-Datlantis.trident.dev=" + earlyFixture.files.joinToString(File.pathSeparator),
@@ -197,8 +199,8 @@ tasks.withType<JavaExec>().matching { it.name == "runGameTestServer" }.configure
     doFirst {
         runDir.get().asFile.let { dir ->
             listOf("config", "world", "ops.json", CLASS_LOAD_LOG).forEach { dir.resolve(it).deleteRecursively() }
-            listOf(refusedFixture, clientFixture).forEach { fixture ->
-                fixture.singleFile.let { jar -> jar.copyTo(dir.resolve("config/atlantis/trident/${jar.name}")) }
+            listOf(refusedFixture, clientFixture, failedFixture).forEach { fixture ->
+                fixture.files.forEach { jar -> jar.copyTo(dir.resolve("config/atlantis/trident/${jar.name}")) }
             }
         }
     }

@@ -5,9 +5,11 @@ import com.google.gson.JsonParser;
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.file.FileExtensions;
 import de.waterdu.atlantis.trident.AddonMetadata;
+import de.waterdu.atlantis.trident.AddonSource;
 import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.trident.TridentLogger;
 import de.waterdu.atlantis.util.java.ExceptionUtils;
+import net.fabricmc.api.EnvType;
 import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.loader.api.ModContainer;
 import net.fabricmc.loader.api.metadata.ModOrigin;
@@ -22,6 +24,7 @@ import net.fabricmc.tinyremapper.OutputConsumerPath;
 import net.fabricmc.tinyremapper.TinyRemapper;
 import net.fabricmc.tinyremapper.TinyUtils;
 import net.fabricmc.tinyremapper.extension.mixin.MixinExtension;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -41,8 +44,11 @@ import java.nio.file.attribute.FileTime;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.HexFormat;
@@ -55,10 +61,11 @@ import java.util.zip.ZipFile;
 
 /**
  * Remaps Mojang-named addon jars to intermediary for Fabric production. The class hierarchy for the remap holds
- * Minecraft and every mod that is not built in, remapped to named once per set of mods, plus the jars of the addon
- * dependencies of each addon. It caches the remapped jars, the Mojang mappings and the named class path in
- * {@link #CACHE}. It keeps the {@value #MAX_CACHED_ADDONS} most recently used remapped addon jars and only the named
- * class path of the current set of mods. Bump {@link #FORMAT} when the output changes.
+ * Minecraft and every mod that is not built in, remapped to named once per set of mods, plus the jars of the addons
+ * that each addon depends on, directly or through other addons. It caches the remapped jars, the Mojang mappings and
+ * the named class path in {@link #CACHE}. It keeps the {@value #MAX_CACHED_ADDONS} most recently used remapped addon
+ * jars and the {@value #MAX_CLASS_PATHS} most recently used named class paths of the last 30 days. Bump {@link #FORMAT}
+ * when the output changes.
  */
 final class AddonRemapper {
 
@@ -70,8 +77,10 @@ final class AddonRemapper {
     private static final String INTERMEDIARY = "intermediary";
     private static final String INTERMEDIARY_MAPPINGS = "mappings/mappings.tiny";
     private static final String VERSION_MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
-    private static final int FORMAT = 3;
+    private static final int FORMAT = 4;
     private static final int MAX_CACHED_ADDONS = 32;
+    private static final int MAX_CLASS_PATHS = 3;
+    private static final Duration MAX_CLASS_PATH_AGE = Duration.ofDays(30);
     private static final String MOJANG_LEVEL = "net.minecraft.world.level.Level";
     private static final String INTERMEDIARY_LEVEL = "net.minecraft.class_1937";
     private static final String COMPLETE_MARKER = ".complete";
@@ -141,7 +150,8 @@ final class AddonRemapper {
     }
 
     /**
-     * Remaps each jar that has no cached output yet. Directories are not remapped.
+     * Remaps each jar that has no cached output yet. Directories are not remapped. On a dedicated server, the addon
+     * dependencies on the class path have no client classes, as their own jars there.
      *
      * @param paths the jars and directories of the addons
      * @param configDir the config directory of the loader
@@ -156,28 +166,39 @@ final class AddonRemapper {
         var outputs = new LinkedHashMap<Path, Path>();
         var pending = new LinkedHashMap<Path, Path>();
         var dependencies = new LinkedHashSet<Path>();
-        for (var path : paths) {
-            if (Files.isDirectory(path)) {
-                outputs.put(path, path);
-                continue;
+        var copies = new ArrayList<Path>();
+        try {
+            for (var path : paths) {
+                if (Files.isDirectory(path)) {
+                    outputs.put(path, path);
+                    continue;
+                }
+
+                var addonDependencies = AddonRemapper.dependencyJars(path, Trident.jars());
+                if (FabricLoader.getInstance().getEnvironmentType() == EnvType.SERVER) {
+                    addonDependencies = AddonRemapper.withoutClientClasses(addonDependencies, copies);
+                }
+
+                var output = cache.resolve("addons").resolve(AddonRemapper.sha256(path, minecraft, modSet, addonDependencies) + ".jar");
+                outputs.put(path, output);
+
+                if (!Files.isRegularFile(output)) {
+                    pending.put(path, output);
+                    dependencies.addAll(addonDependencies);
+                }
             }
 
-            var addonDependencies = AddonRemapper.dependencyJars(path);
-            var output = cache.resolve("addons").resolve(AddonRemapper.sha256(path, minecraft, modSet, addonDependencies) + ".jar");
-            outputs.put(path, output);
-
-            if (!Files.isRegularFile(output)) {
-                pending.put(path, output);
-                dependencies.addAll(addonDependencies);
+            if (!pending.isEmpty()) {
+                TridentLogger.info("Remapping {} {} to intermediary", pending.size(), pending.size() == 1 ? "addon" : "addons");
+                var mappings = AddonRemapper.mappings(cache, minecraft);
+                var classpath = AddonRemapper.namedClassPath(cache, minecraft, modSet, mods, mappings);
+                classpath.addAll(dependencies);
+                AddonRemapper.run(mappings, NAMED, INTERMEDIARY, pending, classpath, true);
             }
-        }
-
-        if (!pending.isEmpty()) {
-            TridentLogger.info("Remapping {} {} to intermediary", pending.size(), pending.size() == 1 ? "addon" : "addons");
-            var mappings = AddonRemapper.mappings(cache, minecraft);
-            var classpath = AddonRemapper.namedClassPath(cache, minecraft, modSet, mods, mappings);
-            classpath.addAll(dependencies);
-            AddonRemapper.run(mappings, NAMED, INTERMEDIARY, pending, classpath, true);
+        } finally {
+            for (var copy : copies) {
+                Files.deleteIfExists(copy);
+            }
         }
 
         var used = new HashSet<Path>();
@@ -280,46 +301,113 @@ final class AddonRemapper {
     }
 
     /**
-     * Finds the files of the addons that the addon depends on, in the folders of {@link Trident#jars()},
-     * {@code *.addon} and {@code *.jar}. Their classes are in Mojang names, so they go on the class path as they are.
+     * Finds the files of the addons that the addon depends on, directly or through other addons, because a class can
+     * extend a class of another addon that extends a class of a third one. Addons that depend on each other are found
+     * once. The classes of the files are in Mojang names, so they go on the class path as they are.
      *
      * @param jar the jar of the addon
-     * @return the jars of the addon dependencies that are in the addon folders
+     * @param files the addon files, {@code *.addon} and {@code *.jar}, such as those of {@link Trident#jars()}
+     * @return the files of the addon dependencies, in the order of the files. The addon itself is left out.
      */
-    private static List<Path> dependencyJars(Path jar) {
-        Set<String> depends;
+    static List<Path> dependencyJars(Path jar, List<Path> files) {
+        var addon = AddonRemapper.metadata(jar);
+        if (addon == null || addon.depends().isEmpty()) {
+            return List.of();
+        }
+
+        var addons = new LinkedHashMap<Path, AddonMetadata>();
+        for (var file : files) {
+            var metadata = AddonRemapper.metadata(file);
+            if (metadata != null) {
+                addons.put(file, metadata);
+            }
+        }
+
+        var found = new HashSet<String>();
+        var open = new ArrayDeque<>(addon.depends().keySet());
+        while (!open.isEmpty()) {
+            var id = open.remove();
+            if (id.equals(addon.id()) || !found.add(id)) {
+                continue;
+            }
+
+            addons.values().stream().filter(other -> other.id().equals(id)).forEach(other -> open.addAll(other.depends().keySet()));
+        }
+
+        return addons.entrySet().stream().filter(entry -> found.contains(entry.getValue().id())).map(Map.Entry::getKey).toList();
+    }
+
+    /**
+     * Reads the {@value AddonMetadata#FILE_NAME} of an addon file.
+     *
+     * @param jar the file
+     * @return the metadata, or {@code null} if the file has no valid {@value AddonMetadata#FILE_NAME}
+     */
+    private static @Nullable AddonMetadata metadata(Path jar) {
         try (var zip = new ZipFile(jar.toFile())) {
             var entry = zip.getEntry(AddonMetadata.FILE_NAME);
             if (entry == null) {
-                return List.of();
+                return null;
             }
 
             try (var input = zip.getInputStream(entry)) {
-                depends = AddonMetadata.parse(new String(input.readAllBytes(), StandardCharsets.UTF_8)).depends().keySet();
+                return AddonMetadata.parse(new String(input.readAllBytes(), StandardCharsets.UTF_8));
             }
         } catch (IOException | RuntimeException e) {
-            return List.of();
+            TridentLogger.debug("Failed to read the metadata of {}: {}", jar.getFileName(), e.toString());
+            return null;
         }
+    }
 
-        if (depends.isEmpty()) {
-            return List.of();
-        }
+    /**
+     * Gives the jars of addons without the client classes that their {@value AddonSource#CLIENT_CLASSES} lists. A jar
+     * without the list stays as it is, and a jar with the list is copied to a temporary file. A jar whose list is not
+     * valid is left out, because Trident skips its addon.
+     *
+     * @param jars the jars
+     * @param copies the list that gets the copies, so that the caller can delete them
+     * @return the jars to read, in the same order
+     * @throws IOException if a jar cannot be read or a copy cannot be written
+     */
+    static List<Path> withoutClientClasses(List<Path> jars, List<Path> copies) throws IOException {
+        var stripped = new ArrayList<Path>();
+        for (var jar : jars) {
+            byte[] list;
+            try (var zip = new ZipFile(jar.toFile())) {
+                var entry = zip.getEntry(AddonSource.CLIENT_CLASSES);
+                if (entry == null) {
+                    stripped.add(jar);
+                    continue;
+                }
 
-        var result = new ArrayList<Path>();
-        for (var other : Trident.jars()) {
-            var id = Trident.idOfJar(other);
-            if (id != null && depends.contains(id)) {
-                result.add(other);
+                try (var input = zip.getInputStream(entry)) {
+                    list = input.readAllBytes();
+                }
             }
+
+            Set<String> clientClasses;
+            try {
+                clientClasses = AddonSource.parseClassList(list);
+            } catch (IllegalArgumentException e) {
+                TridentLogger.debug("Leaving {} out of the class path, its {} is not valid: {}", jar.getFileName(), AddonSource.CLIENT_CLASSES, e.getMessage());
+                continue;
+            }
+
+            var copy = Files.createTempFile("atlantis-addon-", FileExtensions.JAR);
+            copies.add(copy);
+            Files.copy(jar, copy, StandardCopyOption.REPLACE_EXISTING);
+            AddonSource.removeClasses(copy, clientClasses);
+            stripped.add(copy);
         }
-        return result;
+
+        return stripped;
     }
 
     /**
      * Builds the hierarchy class path for remapping addons. It remaps Minecraft and every mod that is not built in from
      * intermediary to named, from the root paths of each mod, so that nested mods work too. The named jars are
-     * cached once per set of mods and versions, and older sets are deleted. The other launcher class path entries
-     * are added as they are.
+     * cached once per set of mods and versions, and the least recently used sets are deleted. The other launcher class
+     * path entries are added as they are.
      *
      * @param cache the cache directory
      * @param minecraft the Minecraft version
@@ -354,23 +442,78 @@ final class AddonRemapper {
             }
         }
 
-        if (!Files.exists(directory.resolve(COMPLETE_MARKER))) {
+        var marker = directory.resolve(COMPLETE_MARKER);
+        if (AddonRemapper.isComplete(directory, outputs.values())) {
+            Files.setLastModifiedTime(marker, FileTime.from(Instant.now()));
+        } else {
+            Files.deleteIfExists(marker);
             TridentLogger.info("Remapping {} mod(s) to named for the addon class hierarchy, once for this set of mods", outputs.size());
             AddonRemapper.run(mappings, INTERMEDIARY, NAMED, outputs, libraries, false);
-            Files.writeString(directory.resolve(COMPLETE_MARKER), modSet);
+            Files.writeString(marker, modSet);
         }
 
-        try (var sets = Files.list(directory.getParent())) {
-            for (var set : sets.toList()) {
-                if (!set.equals(directory)) {
-                    AddonRemapper.deleteQuietly(set);
-                }
-            }
-        }
+        AddonRemapper.pruneClassPaths(directory.getParent(), directory, MAX_CLASS_PATHS);
 
         var classpath = new ArrayList<>(outputs.values());
         classpath.addAll(libraries);
         return classpath;
+    }
+
+    /**
+     * Checks if the named class path of a set of mods can be used: its marker and each of its jars exist.
+     *
+     * @param directory the folder of the set
+     * @param jars the named jars of the set
+     * @return {@code true} if nothing is missing
+     */
+    static boolean isComplete(Path directory, Collection<Path> jars) {
+        return Files.isRegularFile(directory.resolve(COMPLETE_MARKER)) && jars.stream().allMatch(Files::isRegularFile);
+    }
+
+    /**
+     * Deletes the least recently used named class paths until the folder holds at most the limit, and each one that was
+     * not used for 30 days. Servers with different mods can share the folder, so more than one set stays. The marker of
+     * a set goes first, so that a set that is deleted only in part is never used.
+     *
+     * @param folder the folder that holds a folder for each set
+     * @param used the folder of the set that is in use, which always stays
+     * @param limit the number of sets to keep
+     */
+    static void pruneClassPaths(Path folder, Path used, int limit) {
+        List<Path> sets;
+        try (var files = Files.list(folder)) {
+            sets = files.filter(set -> !set.equals(used))
+                    .sorted(Comparator.comparing(AddonRemapper::lastUsed).reversed())
+                    .toList();
+        } catch (IOException e) {
+            TridentLogger.debug("Failed to list the named class paths in {}: {}", folder, e.toString());
+            return;
+        }
+
+        var oldest = FileTime.from(Instant.now().minus(MAX_CLASS_PATH_AGE));
+        for (var i = 0; i < sets.size(); i++) {
+            var set = sets.get(i);
+            if (i < limit - 1 && AddonRemapper.lastUsed(set).compareTo(oldest) >= 0) {
+                continue;
+            }
+
+            try {
+                Files.deleteIfExists(set.resolve(COMPLETE_MARKER));
+                AddonRemapper.deleteQuietly(set);
+            } catch (IOException e) {
+                TridentLogger.debug("Failed to delete the named class path {}: {}", set, e.toString());
+            }
+        }
+    }
+
+    /**
+     * @param set the folder of a named class path
+     * @return the time of its marker, which each use sets, or the time of the folder while another process makes the
+     *     set
+     */
+    private static FileTime lastUsed(Path set) {
+        var marker = set.resolve(COMPLETE_MARKER);
+        return AddonRemapper.lastModified(Files.exists(marker) ? marker : set);
     }
 
     /**
@@ -532,14 +675,23 @@ final class AddonRemapper {
             MappingReader.read(reader, tree);
         }
 
+        AddonRemapper.fillIntermediary(tree);
+        return tree;
+    }
+
+    /**
+     * Gives each class without an intermediary name its official name as the intermediary name. Intermediary has no
+     * entry for a class that Mojang does not obfuscate, such as {@code MinecraftServer}.
+     *
+     * @param tree the mappings, with the official names as the source namespace
+     */
+    static void fillIntermediary(MemoryMappingTree tree) {
         var namespace = tree.getNamespaceId(INTERMEDIARY);
         for (var mapping : tree.getClasses()) {
             if (mapping.getDstName(namespace) == null) {
                 mapping.setDstName(mapping.getSrcName(), namespace);
             }
         }
-
-        return tree;
     }
 
     /**
@@ -633,7 +785,7 @@ final class AddonRemapper {
      * @return the hash as lowercase hex
      * @throws IOException if a jar cannot be read
      */
-    private static String sha256(Path jar, String minecraft, String modSet, List<Path> dependencies) throws IOException {
+    static String sha256(Path jar, String minecraft, String modSet, List<Path> dependencies) throws IOException {
         var digest = AddonRemapper.digest("SHA-256");
         digest.update((FORMAT + ":" + minecraft + ":" + Atlantis.VERSION + ":" + modSet + ":").getBytes(StandardCharsets.UTF_8));
 

@@ -19,6 +19,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.Set;
@@ -41,8 +42,11 @@ import java.util.concurrent.atomic.AtomicReference;
  *     registries: at a load, at a Re-Create, on a dedicated server and in the world tools. A new world (the Create
  *     World screen, {@code createFreshLevel}) has no saved level stems, so the client mixins open a new world.</li>
  * </ul>
- * {@link #save(MinecraftServer)} adds the keys that the starting world holds to its file. The state is one immutable
- * record behind an atomic reference, so any thread can read it.
+ * {@link #save(Path, Collection)} adds the keys that a world holds to its file, before each write of its
+ * {@code level.dat} ({@code MixinLevelStorageAccess}) and when its server starts. The file never loses a key: a baked
+ * world keeps every saved level stem, so {@code level.dat} does not lose one, and an older {@code level.dat}, such as
+ * {@code level.dat_old} or a backup, can still hold it. The state is one immutable record behind an atomic reference,
+ * so any thread can read it.
  */
 public final class AtlantisLevelStems {
 
@@ -172,8 +176,9 @@ public final class AtlantisLevelStems {
     }
 
     /**
-     * Adds the recorded keys that the world holds to the saved level stems of the world. Keys that the file holds
-     * stay. The file is written to a temporary file and moved into place, and only if it changes. A failure is logged.
+     * Adds the recorded keys that the world holds to the saved level stems of the world. Keys that the file holds stay.
+     * The file is written to a temporary file, synced to the disk and moved into place, and only if it changes. A
+     * failure is logged.
      *
      * @param worldFolder the folder of the world
      * @param worldStems the keys of the level stems of the world
@@ -194,7 +199,7 @@ public final class AtlantisLevelStems {
         var root = new JsonObject();
         root.add(LEVEL_STEMS, array);
 
-        WorldFiles.write(AtlantisLevelStems.file(worldFolder), root.toString());
+        WorldFiles.write(AtlantisLevelStems.file(worldFolder), root.toString(), StandardOpenOption.WRITE, StandardOpenOption.SYNC);
     }
 
     /**

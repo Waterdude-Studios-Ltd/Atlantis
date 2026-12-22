@@ -2,6 +2,7 @@ package de.waterdu.atlantis.client;
 
 import de.waterdu.atlantis.Atlantis;
 import de.waterdu.atlantis.client.event.UClientEvent;
+import de.waterdu.atlantis.mixin.fabric.MixinFabricKeyMapping;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
@@ -9,9 +10,13 @@ import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
 import net.fabricmc.fabric.api.resource.ResourceManagerHelper;
 import net.fabricmc.fabric.api.resource.SimpleSynchronousResourceReloadListener;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.PackType;
 import net.minecraft.server.packs.resources.ResourceManager;
+
+import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * The {@link ClientDelegate} of Fabric. {@link AtlantisFabricClient} installs it. The behavior is in the default
@@ -65,10 +70,39 @@ public final class FabricClientDelegate implements ClientDelegate {
      * {@code Options.load}, so the game reads its key from {@code options.txt}.
      *
      * @param binding the key binding
+     * @throws IllegalStateException if the helper refuses the binding, for example because another mod has a binding
+     *     with the same name. The game then keeps no mapping of the binding.
      */
     @Override
     public void registerKeyMapping(KeyBinding binding) {
-        KeyBindingHelper.registerKeyBinding(binding.createMapping());
+        FabricClientDelegate.register(binding, KeyBindingHelper::registerKeyBinding, MixinFabricKeyMapping.atlantis$all());
+    }
+
+    /**
+     * Creates the mapping of a key binding and registers it. The constructor of {@link KeyMapping} adds the mapping to
+     * the maps of the game, so a failure of the registration takes it out again and puts the mapping back that had the
+     * name before.
+     *
+     * @param binding the key binding
+     * @param registrar registers the mapping
+     * @param all the mappings of the game, by name
+     * @throws IllegalStateException if the registration fails
+     */
+    static void register(KeyBinding binding, Consumer<KeyMapping> registrar, Map<String, KeyMapping> all) {
+        var name = binding.mappingName();
+        var previous = all.get(name);
+        try {
+            registrar.accept(binding.createMapping());
+        } catch (RuntimeException e) {
+            if (previous == null) {
+                all.remove(name);
+            } else {
+                all.put(name, previous);
+            }
+
+            KeyMapping.resetMapping();
+            throw new IllegalStateException("Addon " + binding.addonId() + " cannot register the key binding " + name + ": " + e.getMessage(), e);
+        }
     }
 
     /**

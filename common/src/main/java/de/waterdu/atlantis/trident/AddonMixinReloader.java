@@ -10,12 +10,13 @@ import org.spongepowered.asm.mixin.extensibility.IMixinConfig;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 import org.spongepowered.asm.mixin.transformer.ClassInfo;
 import org.spongepowered.asm.mixin.transformer.IMixinTransformer;
+import org.spongepowered.asm.service.IClassBytecodeProvider;
 import org.spongepowered.asm.service.IClassTracker;
 import org.spongepowered.asm.service.IMixinService;
 import org.spongepowered.asm.service.MixinService;
+import org.spongepowered.asm.service.ServiceNotAvailableError;
 
 import java.io.IOException;
-import java.lang.instrument.ClassDefinition;
 import java.lang.instrument.Instrumentation;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodType;
@@ -278,14 +279,90 @@ public final class AddonMixinReloader {
     }
 
     /**
-     * Finds the selected mixin config that declares a mixin class.
+     * Finds the selected mixin config that applies a mixin class. This also finds a mixin that the plugin of a config
+     * added.
      *
      * @param mixinClassName the binary name of the mixin class
-     * @return the name of the config, or {@code null} if no selected config declares the class
+     * @return the name of the config, or {@code null} if Mixin applies the class for no selected config
      */
     public static @Nullable String configOf(String mixinClassName) {
-        var mixin = AddonMixinReloader.access().findMixin(AddonMixinReloader.binaryName(mixinClassName));
-        return mixin == null ? null : mixin.getConfig().getName();
+        var access = AddonMixinReloader.access();
+        synchronized (access.processor()) {
+            var mixin = access.findMixin(AddonMixinReloader.binaryName(mixinClassName));
+            return mixin == null ? null : mixin.getConfig().getName();
+        }
+    }
+
+    /**
+     * Checks if a mixin class of a selected config correctly applies to nothing: the config declares it for the other
+     * side, or {@link #hasNoTarget} is true for it. A change of such a class needs no change of a target.
+     *
+     * @param mixinClassName the binary name of the mixin class
+     * @return {@code true} if a selected config declares the class and it applies to nothing. {@code false} if no
+     *     selected config declares it, or if Mixin should have applied it
+     */
+    static boolean appliesToNothing(String mixinClassName) {
+        var access = AddonMixinReloader.access();
+        var name = AddonMixinReloader.binaryName(mixinClassName);
+        List<Object> configs;
+        synchronized (access.processor()) {
+            configs = List.copyOf(access.configs());
+        }
+
+        for (var config : configs) {
+            if (access.allDeclaredMixins(config).contains(name)) {
+                return !access.declaredMixins(config).contains(name) || AddonMixinReloader.hasNoTarget(access, (IMixinConfig) config, name);
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Checks if a mixin class that Mixin did not prepare has nothing to apply to: the plugin of its config declines
+     * each of its targets, or the target does not exist. It asks the plugin again, as Mixin does not keep the answers.
+     * A mixin class that cannot be read or that names no target is broken, so the result is {@code false}.
+     *
+     * @param access the access to the internals of Mixin
+     * @param config the selected config of the mixin class
+     * @param mixin the binary name of the mixin class
+     * @return {@code true} if the mixin class correctly applies to nothing
+     */
+    private static boolean hasNoTarget(Access access, IMixinConfig config, String mixin) {
+        return AddonMixinReloader.withContextClassLoader(() -> {
+            try {
+                var classes = access.service(config).getBytecodeProvider();
+                var targets = AddonDiff.mixinTargets(classes.getClassNode(mixin, true));
+                var plugin = config.getPlugin();
+                for (var declared : targets) {
+                    var target = access.remapClassName(config, mixin, declared);
+                    if ((plugin == null || plugin.shouldApplyMixin(target, mixin)) && AddonMixinReloader.exists(classes, target)) {
+                        return false;
+                    }
+                }
+
+                return !targets.isEmpty();
+            } catch (ClassNotFoundException | IOException | RuntimeException | LinkageError e) {
+                TridentLogger.debug("Failed to read the targets of mixin {}: {}", mixin, e.toString());
+                return false;
+            }
+        });
+    }
+
+    /**
+     * Checks if a class exists, in the same way as Mixin looks for a target. It does not load the class.
+     *
+     * @param classes the bytecode provider of Mixin
+     * @param className the binary name of the class
+     * @return {@code true} if the provider can read the class
+     * @throws IOException if the class exists but cannot be read
+     */
+    private static boolean exists(IClassBytecodeProvider classes, String className) throws IOException {
+        try {
+            return classes.getClassNode(className, true) != null;
+        } catch (ClassNotFoundException e) {
+            return false;
+        }
     }
 
     /**
@@ -320,7 +397,7 @@ public final class AddonMixinReloader {
 
     /**
      * Checks if Mixin applied mixins to the class when it loaded, for example an addon class that another addon targets
-     * on Fabric.
+     * on Fabric. Without a Mixin service, as in a unit test, no class has mixins.
      *
      * @param className the binary name of the class
      * @return {@code true} if mixins were applied to the class
@@ -329,7 +406,7 @@ public final class AddonMixinReloader {
         try {
             var info = ClassInfo.fromCache(className.replace('.', '/'));
             return info != null && !info.getAppliedMixins().isEmpty();
-        } catch (RuntimeException | LinkageError e) {
+        } catch (RuntimeException | LinkageError | ServiceNotAvailableError e) {
             return false;
         }
     }
@@ -392,8 +469,11 @@ public final class AddonMixinReloader {
      * <p>
      * Mixin refuses to prepare a mixin whose target is loaded already ("loaded too early"). While Mixin selects the
      * config, the config uses a service whose class tracker reports no class as loaded, so that Trident can build
-     * and redefine the loaded targets. Mixin also skips each mixin class that another config declared, so this
-     * method fails if Mixin did not prepare a mixin class that the config declares for this side.
+     * and redefine the loaded targets.
+     * <p>
+     * Mixin also skips a mixin class that another config declared, and only logs some broken mixins. So this method
+     * fails if Mixin did not prepare a mixin class that the config declares for this side, unless the mixin has nothing
+     * to apply to (see {@link #hasNoTarget}), which is normal for a conditional mixin.
      *
      * @param access the access to the internals of Mixin
      * @param addonId the ID of the addon that owns the config
@@ -414,6 +494,11 @@ public final class AddonMixinReloader {
                 throw new IllegalStateException("Mixin could not read mixin config " + config + ", see the Mixin errors in the log");
             }
 
+            var taken = access.declaredMixins(loaded);
+            synchronized (access.processor()) {
+                taken.retainAll(access.globalMixins());
+            }
+
             var service = access.service(loaded);
             access.setService(loaded, AddonMixinReloader.untracked(service));
             PREPARING.set(true);
@@ -431,9 +516,14 @@ public final class AddonMixinReloader {
 
             var missing = access.declaredMixins(loaded);
             access.mixins(selected).forEach(mixin -> missing.remove(mixin.getClassName()));
+            var declaredTwice = missing.stream().filter(taken::contains).toList();
+            if (!declaredTwice.isEmpty()) {
+                throw new IllegalStateException("Mixin did not prepare the mixin classes " + String.join(", ", declaredTwice) + " of mixin config " + config + ", another mixin config declares them");
+            }
 
+            missing.removeIf(mixin -> AddonMixinReloader.hasNoTarget(access, selected, mixin));
             if (!missing.isEmpty()) {
-                throw new IllegalStateException("Mixin did not prepare the mixin classes " + String.join(", ", missing) + " of mixin config " + config + ", another mixin config declares them or see the Mixin errors in the log");
+                throw new IllegalStateException("Mixin did not prepare the mixin classes " + String.join(", ", missing) + " of mixin config " + config + ", see the Mixin errors in the log");
             }
 
             return selected;
@@ -687,6 +777,21 @@ public final class AddonMixinReloader {
     }
 
     /**
+     * Redefines classes with {@link TridentInstrumentation#redefine(Map)}, so that the
+     * {@link TridentRedefinitionListener} knows that the change comes from Trident.
+     *
+     * @param definitions the new bytes, by loaded class
+     * @param message what failed, for the exception
+     * @throws IllegalStateException if the agent is not loaded or the JVM refuses the redefinition
+     */
+    private static void redefine(Map<Class<?>, byte[]> definitions, String message) {
+        var result = TridentInstrumentation.redefine(definitions);
+        if (!result.success()) {
+            throw new IllegalStateException(message + ", " + RESTART_REQUIRED + ": " + result.message(), result.error());
+        }
+    }
+
+    /**
      * Holds the new bytes of the loaded targets of a mixin change, after the state of Mixin has changed.
      */
     public static final class Change {
@@ -733,25 +838,16 @@ public final class AddonMixinReloader {
                 return;
             }
 
-            var instrumentation = TridentInstrumentation.get();
-            if (instrumentation == null) {
-                this.undo.run();
-                throw new IllegalStateException("The Atlantis agent is not loaded, " + RESTART_REQUIRED);
-            }
-
             if (AddonMixinReloader.isMixinAgentActive()) {
                 this.undo.run();
                 throw new IllegalStateException("Mixin's hot-swap agent is active (-Dmixin.hotSwap with Mixin as -javaagent), it would apply the mixins a second time on each redefinition. Remove it to let Trident redefine mixin targets");
             }
 
-            var definitions = new ArrayList<ClassDefinition>(this.targets.size());
-            this.targets.forEach((type, bytes) -> definitions.add(new ClassDefinition(type, bytes)));
-
             try {
-                instrumentation.redefineClasses(definitions.toArray(ClassDefinition[]::new));
-            } catch (Throwable e) {
+                AddonMixinReloader.redefine(this.targets, "The JVM refused to redefine the targets of mixin config " + this.config);
+            } catch (RuntimeException | Error e) {
                 this.undo.run();
-                throw AddonMixinReloader.failure("The JVM refused to redefine the targets of mixin config " + this.config, e);
+                throw e;
             }
 
             var names = new ArrayList<String>(this.targets.size());
@@ -784,19 +880,7 @@ public final class AddonMixinReloader {
             var names = new ArrayList<String>(this.targets.size());
             this.targets.keySet().forEach(type -> names.add(type.getName()));
             var bytes = AddonMixinReloader.build(names, retransformTarget);
-            var instrumentation = TridentInstrumentation.get();
-            if (instrumentation == null) {
-                throw new IllegalStateException("The Atlantis agent is not loaded, " + RESTART_REQUIRED);
-            }
-
-            var definitions = new ArrayList<ClassDefinition>(bytes.size());
-            bytes.forEach((type, value) -> definitions.add(new ClassDefinition(type, value)));
-
-            try {
-                instrumentation.redefineClasses(definitions.toArray(ClassDefinition[]::new));
-            } catch (Throwable e) {
-                throw AddonMixinReloader.failure("The JVM refused to restore the targets of mixin config " + this.config, e);
-            }
+            AddonMixinReloader.redefine(bytes, "The JVM refused to restore the targets of mixin config " + this.config);
         }
     }
 
@@ -808,7 +892,8 @@ public final class AddonMixinReloader {
      * @param pending {@code true} if the config was in the pending list of the processor
      * @param targetMixins the mixins removed from the class info of each target
      * @param mixinInfos the class infos of the mixin classes removed from the cache of Mixin, by internal name
-     * @param mixinClasses the names of the mixin classes removed from the global mixin list of Mixin
+     * @param mixinClasses the names of the mixin classes removed from the global mixin list of Mixin, also of those
+     *     that Mixin did not apply
      */
     private record Removal(Access access, Object config, boolean pending, Map<ClassInfo, List<IMixinInfo>> targetMixins, Map<String, ClassInfo> mixinInfos, Set<String> mixinClasses) {
 
@@ -851,8 +936,9 @@ public final class AddonMixinReloader {
      * @param configPackageGetter reads the mixin package of a config
      * @param declaredMixinsGetters read the lists of mixin class names that a config declares: for all sides, for
      *     the client and for the server
+     * @param classNameRemapper maps the name of a target with the reference map of a config, as Mixin does
      */
-    private record Access(Object processor, MethodHandle configsGetter, MethodHandle pendingConfigsGetter, MethodHandle configMixinsGetter, VarHandle mixinState, MethodHandle classInfoMixinsGetter, Map<String, ClassInfo> classInfoCache, Set<String> globalMixins, VarHandle configService, MethodHandle configPackageGetter, List<MethodHandle> declaredMixinsGetters) {
+    private record Access(Object processor, MethodHandle configsGetter, MethodHandle pendingConfigsGetter, MethodHandle configMixinsGetter, VarHandle mixinState, MethodHandle classInfoMixinsGetter, Map<String, ClassInfo> classInfoCache, Set<String> globalMixins, VarHandle configService, MethodHandle configPackageGetter, List<MethodHandle> declaredMixinsGetters, MethodHandle classNameRemapper) {
 
         /**
          * Creates the access with private lookups into the transformer package of Mixin.
@@ -891,7 +977,8 @@ public final class AddonMixinReloader {
                         configLookup.findGetter(configType, "mixinClasses", List.class),
                         configLookup.findGetter(configType, "mixinClassesClient", List.class),
                         configLookup.findGetter(configType, "mixinClassesServer", List.class)
-                    )
+                    ),
+                    configLookup.findVirtual(configType, "remapClassName", MethodType.methodType(String.class, String.class, String.class))
                 );
             } catch (Throwable e) {
                 if (e instanceof VirtualMachineError error) {
@@ -930,40 +1017,92 @@ public final class AddonMixinReloader {
          * @return the names of the mixin classes
          */
         Set<String> declaredMixins(Object config) {
+            var getters = new ArrayList<MethodHandle>();
+            getters.add(this.declaredMixinsGetters.get(0));
+
+            var side = MixinEnvironment.getCurrentEnvironment().getSide();
+            if (side == MixinEnvironment.Side.CLIENT) {
+                getters.add(this.declaredMixinsGetters.get(1));
+            } else if (side == MixinEnvironment.Side.SERVER) {
+                getters.add(this.declaredMixinsGetters.get(2));
+            }
+
+            return this.declaredMixins(config, getters);
+        }
+
+        /**
+         * Gets the binary names of the mixin classes that a config declares, also those for the other side.
+         *
+         * @param config the config
+         * @return the names of the mixin classes
+         */
+        Set<String> allDeclaredMixins(Object config) {
+            return this.declaredMixins(config, this.declaredMixinsGetters);
+        }
+
+        /**
+         * Gets the binary names of the mixin classes in lists of a config.
+         *
+         * @param config the config
+         * @param getters read the lists
+         * @return the names of the mixin classes
+         */
+        private Set<String> declaredMixins(Object config, List<MethodHandle> getters) {
             var result = new LinkedHashSet<String>();
-            try {
-                var mixinPackage = (String) this.configPackageGetter.invoke(config);
-                if (mixinPackage == null || mixinPackage.isEmpty()) {
-                    return result;
+            var mixinPackage = this.mixinPackage(config);
+            if (mixinPackage.isEmpty()) {
+                return result;
+            }
+
+            for (var getter : getters) {
+                var mixins = this.list(getter, config);
+                if (mixins == null) {
+                    continue;
                 }
 
-                var side = MixinEnvironment.getCurrentEnvironment().getSide();
-                var getters = new ArrayList<MethodHandle>();
-                getters.add(this.declaredMixinsGetters.get(0));
-
-                if (side == MixinEnvironment.Side.CLIENT) {
-                    getters.add(this.declaredMixinsGetters.get(1));
-                } else if (side == MixinEnvironment.Side.SERVER) {
-                    getters.add(this.declaredMixinsGetters.get(2));
-                }
-
-                for (var getter : getters) {
-                    var mixins = this.list(getter, config);
-                    if (mixins == null) {
-                        continue;
-                    }
-
-                    for (var mixin : mixins) {
-                        if (mixin != null) {
-                            result.add(mixinPackage + mixin);
-                        }
+                for (var mixin : mixins) {
+                    if (mixin != null) {
+                        result.add(mixinPackage + mixin);
                     }
                 }
-            } catch (Throwable e) {
-                throw AddonMixinReloader.failure("Failed to read the declared mixins of " + config, e);
             }
 
             return result;
+        }
+
+        /**
+         * Gets the mixin package of a config. Mixin adds the period at the end only when it selects the config.
+         *
+         * @param config the config
+         * @return the package with a period at the end, or an empty text if the config has none
+         */
+        private String mixinPackage(Object config) {
+            try {
+                var name = (String) this.configPackageGetter.invoke(config);
+                if (name == null || name.isEmpty()) {
+                    return "";
+                }
+                return name.endsWith(".") ? name : name + ".";
+            } catch (Throwable e) {
+                throw AddonMixinReloader.failure("Failed to read the mixin package of " + config, e);
+            }
+        }
+
+        /**
+         * Maps the name of a target with the reference map of a config, if it has one.
+         *
+         * @param config the config
+         * @param mixin the binary name of the mixin class
+         * @param target the binary name of the target in the mixin class
+         * @return the binary name of the target at runtime
+         */
+        String remapClassName(Object config, String mixin, String target) {
+            try {
+                var mapped = (String) this.classNameRemapper.invoke(config, mixin.replace('.', '/'), target);
+                return mapped == null ? target : AddonMixinReloader.binaryName(mapped);
+            } catch (Throwable e) {
+                throw AddonMixinReloader.failure("Failed to map the target " + target + " of mixin " + mixin, e);
+            }
         }
 
         /**
@@ -1061,7 +1200,9 @@ public final class AddonMixinReloader {
         /**
          * Removes a config from the processor, its mixins from the class info of each target, the class infos of its
          * mixin classes from the cache, and the names of its mixin classes from the global mixin list, so that a new
-         * config can declare them again. The caller holds the monitor of the processor.
+         * config can declare them again. This includes the mixin classes that Mixin knows but did not apply, such as
+         * one that the plugin of the config declined: Mixin would skip them in the new config without asking its
+         * plugin. The caller holds the monitor of the processor.
          *
          * @param name the name of the config
          * @return the removal, to restore the config
@@ -1081,18 +1222,20 @@ public final class AddonMixinReloader {
             var mixinInfos = new HashMap<String, ClassInfo>();
             var mixinClasses = new LinkedHashSet<String>();
             for (var mixin : this.mixins(config)) {
-                if (this.globalMixins.remove(mixin.getClassName())) {
-                    mixinClasses.add(mixin.getClassName());
-                }
-
                 for (var target : mixin.getTargetClasses()) {
                     var info = ClassInfo.fromCache(target);
                     if (info != null && this.targetMixins(info).remove(mixin)) {
                         targetMixins.computeIfAbsent(info, key -> new ArrayList<>()).add(mixin);
                     }
                 }
+            }
 
-                var ref = mixin.getClassRef();
+            for (var mixin : this.ownedMixins(config)) {
+                if (this.globalMixins.remove(mixin)) {
+                    mixinClasses.add(mixin);
+                }
+
+                var ref = mixin.replace('.', '/');
                 var info = this.classInfoCache.remove(ref);
                 if (info != null) {
                     mixinInfos.put(ref, info);
@@ -1100,6 +1243,32 @@ public final class AddonMixinReloader {
             }
 
             return new Removal(this, config, pending, targetMixins, mixinInfos, mixinClasses);
+        }
+
+        /**
+         * Finds the mixin classes that belong to a config that was removed from the processor: its mixins, and each
+         * name of the global mixin list in its package that no other config declares or applies. The global list is the
+         * only place that knows a mixin that Mixin did not apply, also one that the plugin of the config added.
+         *
+         * @param config the removed config
+         * @return the binary names of the mixin classes
+         */
+        private Set<String> ownedMixins(Object config) {
+            var owned = new LinkedHashSet<String>();
+            var mixinPackage = this.mixinPackage(config);
+            if (!mixinPackage.isEmpty()) {
+                this.globalMixins.stream().filter(name -> name.startsWith(mixinPackage)).forEach(owned::add);
+            }
+
+            for (var list : List.of(this.configs(), this.pendingConfigs())) {
+                for (var other : list) {
+                    owned.removeAll(this.allDeclaredMixins(other));
+                    this.mixins(other).forEach(mixin -> owned.remove(mixin.getClassName()));
+                }
+            }
+
+            this.mixins(config).forEach(mixin -> owned.add(mixin.getClassName()));
+            return owned;
         }
 
         /**

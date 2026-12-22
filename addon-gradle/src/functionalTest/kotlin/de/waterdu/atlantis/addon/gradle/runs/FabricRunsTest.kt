@@ -86,6 +86,61 @@ class FabricRunsTest {
     }
 
     /**
+     * Checks that the dev clients of the Arclight Fabric cells load the client part from the output folders too, with
+     * Trident's file watcher off.
+     */
+    @Test
+    fun anArclightFabricClientLoadsTheClientPart() {
+        val build = clientAddon("arclight-fabric-client-part")
+        build.settingsImports = IMPORTS
+        build.settings = """
+            |addonRuns {
+            |    cell(Platform.ARCLIGHT_FABRIC, Integration.NONE)
+            |    cell(Platform.ARCLIGHT_FABRIC, Integration.VAULT)
+            |}
+            """.trimMargin()
+
+        build.run("help", "-Didea.sync.active=true")
+
+        val dir = build.dir.canonicalPath
+        val dev = listOf("build/classes/java/main", "build/resources/main", "build/classes/java/client", "build/resources/client", "build/generated/atlantis/clientClasses")
+            .joinToString(File.pathSeparator) { "$dir/$it" }
+        for (name in listOf("Addon_Client__Arclight_Fabric__None_.xml", "Addon_Client__Arclight_Fabric__Vault_.xml")) {
+            val vmArgs = arguments(option(build.dir.resolve(RUN_CONFIGURATIONS).resolve(name).readText(), "VM_PARAMETERS"))
+            assertTrue("-Datlantis.trident.dev=$dev" in vmArgs, "$name loads main, client and the list: $vmArgs")
+            assertTrue("-Datlantis.trident.watch=false" in vmArgs, "$name does not watch the dev addon: $vmArgs")
+        }
+    }
+
+    /**
+     * Checks that an extra mod that the addon has only on `modClientImplementation` goes into the `mods` of the dev
+     * server, whose class path does not have it, and not into those of the client, whose class path has it.
+     */
+    @Test
+    fun aClientModOfTheAddonIsInstalledOnTheDevServer() {
+        val module = "net.fabricmc.fabric-api:fabric-key-binding-api-v1:1.0.47+0af3f5a719"
+        val build = clientAddon("fabric-client-extra-mod")
+        build.settingsImports = IMPORTS
+        build.settings = """
+            |addonRuns {
+            |    cell(Platform.FABRIC, Integration.NONE)
+            |    extraMods({ it.platform == Platform.FABRIC }, "$module")
+            |}
+            """.trimMargin()
+        build.build = """
+            |dependencies {
+            |    "modClientImplementation"("$module")
+            |}
+            |""".trimMargin()
+
+        build.run("prepareAddonRunFabricNone")
+
+        val jar = "fabric-key-binding-api-v1-1.0.47+0af3f5a719.jar"
+        assertTrue(build.dir.resolve("run/fabric-none/server/mods/$jar").isFile, "the server gets the mod in mods")
+        assertFalse(build.dir.resolve("run/fabric-none/client/mods/$jar").exists(), "the client has the mod on its class path")
+    }
+
+    /**
      * Checks that the Fabric dev server of an addon with a client part loads only `main`, and that it still builds the
      * list of client classes first, so that its checks fail the run too, and `addonReload` does the same.
      */
@@ -251,6 +306,9 @@ class FabricRunsTest {
         assertEquals("0", arclight["mods"])
         assertEquals("run/fabric-cobblemon/client", arclight["dir"], "the Arclight cell shares the client folder of Fabric × Cobblemon")
         assertEquals("--quickPlayMultiplayer|127.0.0.1:25634", arclight["program"], "the client joins the port of the Arclight cell")
+        val arclightArgs = arclight.getValue("jvm").split('|')
+        assertTrue("-Datlantis.trident.dev=$dir/build/libs/functional-addon.jar" in arclightArgs, "the client loads the addon as its jar: $arclightArgs")
+        assertTrue("-Datlantis.trident.watch=false" in arclightArgs, "the client does not watch the dev addon: $arclightArgs")
 
         assertTrue("PROBE addon kotlin=false cobblemon=false" in output, "the addon's own build has no Kotlin plugin and no Cobblemon: $output")
 

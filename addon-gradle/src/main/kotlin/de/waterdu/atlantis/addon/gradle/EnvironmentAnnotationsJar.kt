@@ -10,6 +10,7 @@ import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
+import java.time.LocalDateTime
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
@@ -37,7 +38,8 @@ abstract class EnvironmentAnnotationsJar : DefaultTask() {
     abstract val outputFile: RegularFileProperty
 
     /**
-     * Copies the two classes into the jar, with a fixed time on each entry, so that the jar is the same at each build.
+     * Copies the two classes into the jar, with the time that Gradle gives the entries of a reproducible archive on each
+     * entry, so that the jar is the same at each build and in each time zone.
      *
      * @throws GradleException if the Fabric Loader jar does not have one of the classes
      */
@@ -52,7 +54,7 @@ abstract class EnvironmentAnnotationsJar : DefaultTask() {
                 for (name in CLASSES) {
                     val entry = zip.getEntry(name)
                         ?: throw GradleException("${source.name} has no $name, so the plugin can't give the client source set Fabric Loader's annotations.")
-                    jar.putNextEntry(ZipEntry(name).apply { time = FIXED_TIME })
+                    jar.putNextEntry(ZipEntry(name).apply { timeLocal = FIXED_TIME })
                     zip.getInputStream(entry).use { it.copyTo(jar) }
                     jar.closeEntry()
                 }
@@ -62,6 +64,6 @@ abstract class EnvironmentAnnotationsJar : DefaultTask() {
 
     private companion object {
         val CLASSES = listOf("net/fabricmc/api/EnvType.class", "net/fabricmc/api/Environment.class")
-        const val FIXED_TIME = 315532800000L
+        val FIXED_TIME: LocalDateTime = LocalDateTime.of(1980, 2, 1, 0, 0)
     }
 }

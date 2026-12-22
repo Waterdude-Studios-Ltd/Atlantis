@@ -51,6 +51,7 @@
     "network.MixinClientCommonPacketListenerImpl",
     "network.MixinClientConfigurationPacketListenerImpl",
     "network.MixinClientPacketListenerConfigurationStart",
+    "network.MixinMinecraftClearClientLevel",
     "player.MixinLocalPlayer"
   ],
   "server": [],

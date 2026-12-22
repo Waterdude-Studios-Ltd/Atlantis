@@ -1,10 +1,12 @@
 package de.waterdu.atlantis.client;
 
 import com.google.common.annotations.VisibleForTesting;
+import de.waterdu.atlantis.AtlantisLogger;
 import de.waterdu.atlantis.trident.Addon;
 import de.waterdu.atlantis.trident.AddonContainer;
 import de.waterdu.atlantis.trident.AddonOwnership;
 import de.waterdu.atlantis.trident.AddonRegistries;
+import de.waterdu.atlantis.trident.AddonReloader;
 import de.waterdu.atlantis.trident.ClientPart;
 import de.waterdu.atlantis.trident.Trident;
 import de.waterdu.atlantis.trident.TridentLogger;
@@ -23,6 +25,7 @@ import java.util.ArrayList;
 public final class AtlantisClient {
 
     private static @Nullable JoinedServer joined;
+    private static boolean warnedConfigurationStart;
 
     private AtlantisClient() {
         ExceptionUtils.throwCannotInstantiateClassException();
@@ -30,7 +33,7 @@ public final class AtlantisClient {
 
     /**
      * Installs the client delegate for {@link ClientMods#client()}, then calls the {@link Addon.Client} method of each
-     * loaded addon, in load order, as that addon for {@link AddonOwnership}. Only while these methods run can addons
+     * loaded addon, in load order, as that addon for {@link AddonOwnership}. Only while its method runs can an addon
      * register key bindings with {@link KeyBindings}. It skips an addon whose {@code client} value is {@code none}, and
      * logs a warning if that addon has the method. After the method of an addon ran, also when it threw, the addon
      * needs a restart to change ({@link AddonRegistries#CLIENT_PART}), because its client part cannot run again. An
@@ -45,16 +48,13 @@ public final class AtlantisClient {
         ClientMods.install(delegate);
 
         var started = new ArrayList<String>();
-        KeyBindings.open();
-        try {
-            for (var addon : Trident.addons()) {
-                if (AtlantisClient.runClientEntryPoint(addon)) {
-                    started.add(addon.id());
-                }
+        for (var addon : Trident.addons()) {
+            if (AtlantisClient.runClientEntryPoint(addon)) {
+                started.add(addon.id());
             }
-        } finally {
-            KeyBindings.close();
         }
+
+        KeyBindings.logRegistered();
 
         if (!started.isEmpty()) {
             TridentLogger.info("Started the client part of {} {}: {}", started.size(), started.size() == 1 ? "addon" : "addons", String.join(", ", started));
@@ -63,8 +63,8 @@ public final class AtlantisClient {
 
     /**
      * Calls the {@link Addon.Client} method of the addon as the addon, and marks the addon with
-     * {@link AddonRegistries#CLIENT_PART}. If the client class cannot load, it logs an error and does not mark the
-     * addon, because nothing of it ran.
+     * {@link AddonRegistries#CLIENT_PART}. If the client class cannot load, or the addon failed to set up, it logs an
+     * error and does not mark the addon, because nothing of its client part ran.
      *
      * @param addon the addon
      * @return {@code true} if the method ran, also when it threw
@@ -75,6 +75,11 @@ public final class AtlantisClient {
             return false;
         }
 
+        if (AddonReloader.state(addon.id()) == AddonReloader.State.FAILED) {
+            TridentLogger.error("The client part of addon {} does not run, because the addon failed to set up", addon.id());
+            return false;
+        }
+
         if (addon.metadata().client() == ClientPart.NONE) {
             TridentLogger.warn("Addon {} has an @Addon.Client method in {}, but its client value is none, so it does not run. Set client to optional or required in addon.json.", addon.id(), entryClass);
             return false;
@@ -82,7 +87,7 @@ public final class AtlantisClient {
 
         try {
             var clientClass = Class.forName(entryClass, false, Trident.classLoader());
-            AddonOwnership.runAs(addon.id(), () -> Bootstrapper.invokeStatic(clientClass, Addon.Client.class));
+            KeyBindings.runEntryPoint(addon.id(), () -> AddonOwnership.runAs(addon.id(), () -> Bootstrapper.invokeStatic(clientClass, Addon.Client.class)));
         } catch (ClassNotFoundException | LinkageError e) {
             TridentLogger.error("Failed to load client class " + entryClass + " of addon " + addon.id() + ", so its client part does not run", e);
             return false;
@@ -126,11 +131,24 @@ public final class AtlantisClient {
     }
 
     /**
+     * Logs, once for each session, that Atlantis did not see the start of a reconfiguration.
+     */
+    static synchronized void warnMissedConfigurationStart() {
+        if (warnedConfigurationStart) {
+            return;
+        }
+
+        warnedConfigurationStart = true;
+        AtlantisLogger.warn("The client left its level without the configuration start hook of Atlantis. Another mod probably replaces ClientPacketListener.handleConfigurationStart. LEAVE_SERVER still fires.");
+    }
+
+    /**
      * Forgets the joined connection, removes the client delegate and removes the key bindings. Use only in tests.
      */
     @VisibleForTesting
     public static synchronized void resetForTesting() {
         joined = null;
+        warnedConfigurationStart = false;
         ClientMods.resetForTesting();
         KeyBindings.resetForTesting();
     }

@@ -70,6 +70,11 @@ public final class ClientPartGameTest {
      */
     public static final String CLASS_LOAD_LOG = "atlantis.test.classLoadLog";
 
+    /**
+     * The client class of the early fixture addon, whose class file is in a folder of the dev addon.
+     */
+    public static final String DEV_CLIENT_CLASS = "de.waterdu.tridentearly.client.EarlyClientThing";
+
     private static final Pattern CLIENT_CLASS_LOAD = Pattern.compile("\\] (de\\.waterdu\\.atlantis\\.client\\.\\S+)");
 
     /**
@@ -109,6 +114,27 @@ public final class ClientPartGameTest {
         helper.assertFalse(Boolean.getBoolean(CLIENT_RAN), "the @Addon.Client method of the client class ran");
         helper.assertTrue(container.clientEntryClass() == null, "the dedicated server found a client entry point");
         helper.assertTrue(AddonRegistries.restartRequiredReason(CLIENT_ID) == null, "the fixture addon needs a restart on a dedicated server");
+        helper.succeed();
+    }
+
+    /**
+     * Checks that the dedicated server cannot load a client class of the dev addon through the class loader of the
+     * addons, although its class file is in a folder of the dev addon, and that it loads another class of that addon.
+     *
+     * @param helper the helper of the running test
+     */
+    @AtlantisGameTest(batch = "trident_client")
+    public static void aClientClassOfADevFolderIsAbsentOnADedicatedServer(GameTestHelper helper) {
+        var container = Trident.container(EarlyMixinGameTest.EARLY_ID);
+        helper.assertTrue(container != null, "the early fixture addon is not loaded");
+        helper.assertTrue(container.source().isLive(), "the early fixture addon does not load from folders");
+        var entry = AddonSource.entryName(DEV_CLIENT_CLASS);
+        helper.assertTrue(container.paths().stream().anyMatch(path -> Files.isRegularFile(path.resolve(entry))), "no folder of the dev addon has " + entry);
+
+        helper.assertTrue(container.clientClassNames().contains(DEV_CLIENT_CLASS), "the dev addon does not record the client class");
+        helper.assertFalse(ClientPartGameTest.canLoad(DEV_CLIENT_CLASS), "the class loader of the addons loads the client class of the dev addon");
+        helper.assertTrue(Trident.classLoader().getResource(entry) == null, "the class loader of the addons has the class file of the client class of the dev addon");
+        helper.assertTrue(ClientPartGameTest.canLoad("de.waterdu.tridentearly.EarlyAddon"), "the class loader of the addons does not load the main class of the dev addon");
         helper.succeed();
     }
 

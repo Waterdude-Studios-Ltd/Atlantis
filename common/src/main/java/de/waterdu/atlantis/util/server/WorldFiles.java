@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Set;
@@ -124,8 +125,11 @@ public final class WorldFiles {
      *
      * @param file the file
      * @param text the text to write
+     * @param options how to open the temporary file, none for the default. {@code WRITE} and {@code SYNC} put the text
+     *     on the disk before the move, so that a power failure leaves the old or the new file. Each such write waits
+     *     for the disk, so use it only for files that are written rarely.
      */
-    public static void write(Path file, String text) {
+    public static void write(Path file, String text, OpenOption... options) {
         if (UNREADABLE.contains(WorldFiles.key(file)) && Files.exists(file)) {
             AtlantisLogger.warn("Did not save {}, because the file cannot be read. Repair or remove it, then start the server again.", file);
             return;
@@ -135,7 +139,7 @@ public final class WorldFiles {
             Files.createDirectories(file.getParent());
             var temporary = Files.createTempFile(file.getParent(), file.getFileName().toString(), ".tmp");
             try {
-                Files.writeString(temporary, text, StandardCharsets.UTF_8);
+                Files.writeString(temporary, text, StandardCharsets.UTF_8, options);
 
                 try {
                     Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);

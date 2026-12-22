@@ -125,6 +125,22 @@ public class ClientDelegateTest {
             }
             """;
 
+    private static final String COMPANION_HUD = """
+            package a.client;
+
+            import de.waterdu.atlantis.trident.Addon;
+
+            public class Hud {
+                @Addon.Client
+                public static void client() {}
+
+                public static final class Entry {
+                    @Addon.Client
+                    public void client() {}
+                }
+            }
+            """;
+
     /**
      * Clears {@link #CALLS} before each test.
      */
@@ -331,6 +347,32 @@ public class ClientDelegateTest {
         }
 
         assertThat(Objects.requireNonNull(Trident.container("a")).clientEntryClass()).isNull();
+    }
+
+    /**
+     * Checks that a client takes the static method of a class as the client entry point, without a warning, when a
+     * nested class has the same annotated method as an instance method, as a Kotlin companion object with a name of its
+     * own has with {@code @JvmStatic}.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void aNamedCompanionObjectIsNoMistake(TestModLoader loader) throws IOException {
+        loader.dedicatedServer(false);
+        var entries = new HashMap<>(ClientDelegateTest.clientAddon("a", Map.of("a.client.Hud", COMPANION_HUD)));
+        entries.put(AddonSource.CLIENT_CLASSES, "a.client.Hud\na.client.Hud$Entry\n".getBytes(StandardCharsets.UTF_8));
+        TridentTest.jar(loader, "a.jar", """
+                {"id": "a", "version": "1.0.0", "client": "optional"}
+                """, entries);
+
+        try (var log = LogCapture.atlantis()) {
+            TridentTest.bootstrap(loader);
+
+            var warnings = log.events(Level.WARN).stream().map(event -> event.getMessage().getFormattedMessage()).toList();
+            assertThat(warnings).noneSatisfy(warning -> assertThat(warning).contains("not static"));
+        }
+
+        assertThat(Objects.requireNonNull(Trident.container("a")).clientEntryClass()).isEqualTo("a.client.Hud");
     }
 
     /**

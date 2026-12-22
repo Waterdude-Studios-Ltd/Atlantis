@@ -84,6 +84,28 @@ class AddonPluginTest {
     }
 
     /**
+     * Checks that `client_versions` accepts and refuses the same texts as `VersionRange.parse` of Atlantis: a number
+     * that is too large for an `int` is refused, and only the characters that Java's `trim` removes count as space
+     * around an alternative.
+     *
+     * @param dir a temporary folder for the `addon.json`
+     */
+    @Test
+    fun checkAddonJsonReadsRangesAsAtlantisDoes(@TempDir dir: File) {
+        for (range in listOf("", "*", "X", "||", "1.0 ||", "2147483647", "v1.2.3.4-beta.1+build", "\\u0001>=1.0\\u0001", ">=\\u00011.0", "1.0\\t<2")) {
+            val file = dir.addonJson("""{"id": "example", "version": "1.0.0", "client_versions": "$range"}""")
+
+            assertDoesNotThrow({ AddonPlugin().checkAddonJson(file, null, LOGGER) }, "'$range' is a range")
+        }
+
+        for (range in listOf(">=99999999999", "2147483648", "1.99999999999", "1.2.99999999999", "1.2.3.99999999999", "\\u00a0>=1.0", ">=1.0\\u2003", ">=", "1.0 \\u0001 2.0")) {
+            val file = dir.addonJson("""{"id": "example", "version": "1.0.0", "client_versions": "$range"}""")
+
+            assertThrows(GradleException::class.java, { AddonPlugin().checkAddonJson(file, null, LOGGER) }, "'$range' is not a range")
+        }
+    }
+
+    /**
      * Writes an `addon.json` into a folder.
      *
      * @param json the contents of the file

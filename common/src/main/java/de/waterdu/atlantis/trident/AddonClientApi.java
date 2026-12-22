@@ -48,14 +48,14 @@ final class AddonClientApi {
      * @return the problem, which names the classes and the client types, without an end mark, or {@code null} if
      *     there is none
      */
-    static @Nullable String problem(AddonContainer container, boolean dedicatedServer, boolean runtimeChange) {
+    static @Nullable TridentMessage problem(AddonContainer container, boolean dedicatedServer, boolean runtimeChange) {
         var source = container.source().snapshot();
-        var uses = new ArrayList<String>();
+        var uses = new ArrayList<TridentMessage>();
         for (var name : source.classNames()) {
             var bytes = container.clientClassNames().contains(name) ? null : source.classBytes(name);
             var types = bytes == null ? Set.<String>of() : AddonClientApi.clientTypes(bytes);
             if (!types.isEmpty()) {
-                uses.add(name + " names " + String.join(", ", types));
+                uses.add(TridentMessage.of("{} names {}", name, TridentMessage.join(", ", types)));
             }
         }
 
@@ -63,15 +63,15 @@ final class AddonClientApi {
             return null;
         }
 
-        var shown = String.join("; ", uses.subList(0, Math.min(uses.size(), SHOWN_CLASSES)));
-        var others = uses.size() > SHOWN_CLASSES ? " (and " + (uses.size() - SHOWN_CLASSES) + " more)" : "";
-        var problem = shown + others + ", which a dedicated server never loads; move the code to src/client";
+        var shown = TridentMessage.join("; ", uses.subList(0, Math.min(uses.size(), SHOWN_CLASSES)));
+        var others = uses.size() > SHOWN_CLASSES ? TridentMessage.of(" (and {} more)", uses.size() - SHOWN_CLASSES) : TridentMessage.text("");
+        var problem = TridentMessage.of("{}{}, which a dedicated server never loads; move the code to {}", shown, others, "src/client");
         if (dedicatedServer || !container.source().isLive()) {
             return problem;
         }
 
-        var hint = ". If it is there already, run ./gradlew generateClientClasses to update " + AddonSource.CLIENT_CLASSES;
-        return problem + hint + (runtimeChange ? ", then restart the game" : "");
+        return TridentMessage.of("{}. If it is there already, run {} to update {}" + (runtimeChange ? ", then restart the game" : ""),
+                problem, "./gradlew generateClientClasses", AddonSource.CLIENT_CLASSES);
     }
 
     /**

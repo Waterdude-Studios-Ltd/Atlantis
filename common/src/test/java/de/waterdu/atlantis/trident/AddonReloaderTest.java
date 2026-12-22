@@ -27,6 +27,7 @@ import org.mockito.Mockito;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -569,7 +570,7 @@ public class AddonReloaderTest {
         TridentTest.jar(loader, "a.jar", json, same);
         TridentTest.bootstrap(loader);
         var hash = AddonSchemas.current().get("a");
-        var refusal = "the messages or synced values of a changed; restart the server";
+        var refusal = "the messages or synced values of a changed; restart the server!";
         TridentTest.jar(loader, "a.jar", json, changed);
 
         System.setProperty("atlantis.trident.hotswap.enabled", "true");
@@ -619,7 +620,7 @@ public class AddonReloaderTest {
         TridentTest.jar(loader, "a.jar", json, same);
         TridentTest.bootstrap(loader);
         var hash = AddonSchemas.current().get("a");
-        var refusal = "the messages or synced values of a changed; restart the server";
+        var refusal = "the messages or synced values of a changed; restart the server!";
         TridentTest.jar(loader, "a.jar", json, changed);
 
         System.setProperty("atlantis.trident.hotswap.enabled", "true");
@@ -701,7 +702,7 @@ public class AddonReloaderTest {
                 assertThat(result.success()).isFalse();
                 assertThat(result.messages().getLast()).contains("client part");
             });
-            assertThat(reinit.messages().getLast()).isEqualTo("Cannot reinitialize addon a: the client part of a ran on this client, so a change needs a restart of the game");
+            assertThat(reinit.messages().getLast()).isEqualTo("Cannot reinitialize addon a: the client part of a ran on this client, so a change needs a restart of the game!");
             assertThat(CALLS).containsExactly("a.setup", "a.client");
             assertThat(Trident.isLoaded("a")).isTrue();
         } finally {
@@ -760,7 +761,7 @@ public class AddonReloaderTest {
             var reload = AddonReloader.reload("a", false).get(30, TimeUnit.SECONDS);
 
             assertThat(reload.success()).isFalse();
-            assertThat(reload.messages().getLast()).isEqualTo("Addon a needs a restart to change: " + AddonRegistries.REQUIRED_ON_CLIENTS);
+            assertThat(reload.messages().getLast()).isEqualTo("Addon a needs a restart to change: " + AddonRegistries.REQUIRED_ON_CLIENTS + "!");
         } finally {
             System.clearProperty("atlantis.trident.hotswap.enabled");
         }
@@ -793,7 +794,7 @@ public class AddonReloaderTest {
 
             assertThat(List.of(hotswap, reload)).allSatisfy(result -> {
                 assertThat(result.success()).isFalse();
-                assertThat(result.messages().getLast()).isEqualTo("Cannot change addon a: it changes the client classes a.client.Screen, which need a restart of the game");
+                assertThat(result.messages().getLast()).isEqualTo("Cannot change addon a: it changes the client classes a.client.Screen, which need a restart of the game!");
             });
             assertThat(CALLS).containsExactly("a.setup");
 
@@ -827,7 +828,7 @@ public class AddonReloaderTest {
             var load = AddonReloader.load(jar).get(30, TimeUnit.SECONDS);
 
             assertThat(load.success()).isFalse();
-            assertThat(load.messages().getLast()).isEqualTo("Cannot load addon a: it has a client part, which runs only when the game starts, so a load needs a restart of the game");
+            assertThat(load.messages().getLast()).isEqualTo("Cannot load addon a: it has a client part, which runs only when the game starts, so a load needs a restart of the game!");
             assertThat(Trident.isLoaded("a")).isFalse();
             assertThat(CALLS).isEmpty();
         } finally {
@@ -861,9 +862,9 @@ public class AddonReloaderTest {
             var reload = AddonReloader.reload("a", false).get(30, TimeUnit.SECONDS);
 
             assertThat(reinit.success()).isFalse();
-            assertThat(reinit.messages().getLast()).isEqualTo("Cannot reinitialize addon a: the client part of b ran on this client, so a change needs a restart of the game");
+            assertThat(reinit.messages().getLast()).isEqualTo("Cannot reinitialize addon a: the client part of b ran on this client, so a change needs a restart of the game!");
             assertThat(reload.success()).isFalse();
-            assertThat(reload.messages().getLast()).isEqualTo("Cannot reload addon a: the client part of b ran on this client, so a change needs a restart of the game");
+            assertThat(reload.messages().getLast()).isEqualTo("Cannot reload addon a: the client part of b ran on this client, so a change needs a restart of the game!");
             assertThat(CALLS).containsExactly("a.setup", "b.setup", "b.client");
         } finally {
             System.clearProperty("atlantis.trident.hotswap.enabled");
@@ -892,13 +893,128 @@ public class AddonReloaderTest {
             var hotswap = AddonReloader.hotswap("a").get(30, TimeUnit.SECONDS);
             var reload = AddonReloader.reload("a", false).get(30, TimeUnit.SECONDS);
 
-            var refusal = "its client value changes from none to optional, which needs a restart";
+            var refusal = "its client value changes from none to optional, which needs a restart!";
             assertThat(hotswap.success()).isFalse();
             assertThat(hotswap.messages().getLast()).isEqualTo("Cannot hotswap addon a: " + refusal);
             assertThat(reload.success()).isFalse();
             assertThat(reload.messages().getLast()).isEqualTo("Cannot reload addon a: " + refusal);
             assertThat(CALLS).containsExactly("a.setup");
         } finally {
+            System.clearProperty("atlantis.trident.hotswap.enabled");
+        }
+    }
+
+    /**
+     * Checks that a load after an unload is refused if the new file has another {@code client} value, as a reload is,
+     * and that the addon loads again with the old value.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void aLoadAfterAnUnloadKeepsTheClientValue(TestModLoader loader) throws Exception {
+        var classes = TridentTest.compile(Map.of("a.Main", MAIN.formatted("a")));
+        var json = """
+                {"id": "a", "version": "1.0.0"}
+                """;
+        TridentTest.jar(loader, "a.jar", json, classes);
+        TridentTest.bootstrap(loader);
+
+        System.setProperty("atlantis.trident.hotswap.enabled", "true");
+        try {
+            var unloaded = AddonReloader.unload("a").get(30, TimeUnit.SECONDS);
+            assertThat(unloaded.success()).as(String.join("\n", unloaded.messages())).isTrue();
+
+            var changed = TridentTest.jar(loader, "a.jar", """
+                    {"id": "a", "version": "1.0.0", "client": "optional"}
+                    """, classes);
+            var refused = AddonReloader.load(changed).get(30, TimeUnit.SECONDS);
+            assertThat(refused.success()).isFalse();
+            assertThat(refused.messages().getLast()).isEqualTo("Cannot load addon a: its client value changes from none to optional, which needs a restart!");
+            assertThat(Trident.isLoaded("a")).isFalse();
+
+            var loaded = AddonReloader.load(TridentTest.jar(loader, "a.jar", json, classes)).get(30, TimeUnit.SECONDS);
+            assertThat(loaded.success()).as(String.join("\n", loaded.messages())).isTrue();
+        } finally {
+            System.clearProperty("atlantis.trident.hotswap.enabled");
+        }
+    }
+
+    /**
+     * Checks that a dev addon that the discovery skipped, here because of a missing dependency, loads by its ID after
+     * its author fixed it, and that the refusal before the fix names the problem.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void aSkippedDevAddonLoadsAfterItsFix(TestModLoader loader) throws Exception {
+        var root = Files.createDirectories(loader.configDir().resolve("dev-addon"));
+        Files.writeString(root.resolve(AddonMetadata.FILE_NAME), """
+                {"id": "dev", "version": "1.0.0", "depends": {"missing": "*"}}
+                """);
+        Files.createDirectories(root.resolve("dev"));
+        Files.write(root.resolve("dev/Main.class"), TridentTest.compile(Map.of("dev.Main", MAIN.formatted("dev"))).get("dev/Main.class"));
+        System.setProperty(Trident.DEV_PROPERTY, root.toString());
+        System.setProperty("atlantis.trident.hotswap.enabled", "true");
+        try {
+            TridentTest.bootstrap(loader);
+            assertThat(Trident.isLoaded("dev")).isFalse();
+            assertThat(AddonReloader.unloadedDevAddons()).containsExactly("dev");
+
+            var refused = AddonReloader.loadDev("dev").get(30, TimeUnit.SECONDS);
+            assertThat(refused.messages()).containsExactly("Cannot load addon dev: it depends on missing * which is not installed!");
+
+            Files.writeString(root.resolve(AddonMetadata.FILE_NAME), """
+                    {"id": "dev", "version": "1.0.1"}
+                    """);
+            var loaded = AddonReloader.loadDev("dev").get(30, TimeUnit.SECONDS);
+
+            assertThat(loaded.success()).as(String.join("\n", loaded.messages())).isTrue();
+            assertThat(CALLS).containsExactly("dev.setup");
+            assertThat(AddonReloader.unloadedDevAddons()).isEmpty();
+
+            Files.writeString(root.resolve(AddonMetadata.FILE_NAME), """
+                    {"id": "other", "version": "1.0.1"}
+                    """);
+            var twice = AddonReloader.loadDev("other").get(30, TimeUnit.SECONDS);
+            assertThat(twice.messages()).containsExactly("Addon other is not an unloaded dev addon!");
+        } finally {
+            System.clearProperty(Trident.DEV_PROPERTY);
+            System.clearProperty("atlantis.trident.hotswap.enabled");
+        }
+    }
+
+    /**
+     * Checks that a dev addon that is one jar, as in a production run, loads by its ID after the discovery skipped it,
+     * and again after an unload.
+     *
+     * @param loader the test loader
+     */
+    @Test
+    void aSkippedDevJarLoadsAfterItsFix(TestModLoader loader) throws Exception {
+        var classes = TridentTest.compile(Map.of("dev.Main", MAIN.formatted("dev")));
+        var folder = TridentTest.jar(loader, "dev.jar", """
+                {"id": "dev", "version": "1.0.0", "atlantis": "<1.0.0"}
+                """, classes);
+        var jar = Files.move(folder, loader.configDir().resolve("dev-build.jar"));
+        System.setProperty(Trident.DEV_PROPERTY, jar.toString());
+        System.setProperty("atlantis.trident.hotswap.enabled", "true");
+        try {
+            TridentTest.bootstrap(loader);
+            assertThat(Trident.isLoaded("dev")).isFalse();
+            Files.move(TridentTest.jar(loader, "dev.jar", """
+                    {"id": "dev", "version": "1.0.0"}
+                    """, classes), jar, StandardCopyOption.REPLACE_EXISTING);
+
+            var loaded = AddonReloader.loadDev("dev").get(30, TimeUnit.SECONDS);
+            assertThat(loaded.success()).as(String.join("\n", loaded.messages())).isTrue();
+
+            var unloaded = AddonReloader.unload("dev").get(30, TimeUnit.SECONDS);
+            assertThat(unloaded.success()).as(String.join("\n", unloaded.messages())).isTrue();
+
+            var again = AddonReloader.loadDev("dev").get(30, TimeUnit.SECONDS);
+            assertThat(again.success()).as(String.join("\n", again.messages())).isTrue();
+        } finally {
+            System.clearProperty(Trident.DEV_PROPERTY);
             System.clearProperty("atlantis.trident.hotswap.enabled");
         }
     }
@@ -1032,7 +1148,7 @@ public class AddonReloaderTest {
         var list = root.resolve(AddonSource.CLIENT_CLASSES);
         Files.createDirectories(list.getParent());
         var problem = CLIENT_API_PROBLEM + ". If it is there already, run ./gradlew generateClientClasses to update META-INF/atlantis/client-classes.txt, then restart the game!";
-        var restart = "Cannot change addon a: it changes the client classes a.Hud, which need a restart of the game";
+        var restart = "Cannot change addon a: it changes the client classes a.Hud, which need a restart of the game!";
         System.setProperty(Trident.DEV_PROPERTY, root.toString());
         System.setProperty("atlantis.trident.hotswap.enabled", "true");
         try {

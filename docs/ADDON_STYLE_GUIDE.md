@@ -213,12 +213,13 @@ server does not scan, define or bootstrap these classes. The build fails if:
 - the `client` source set has the `@Addon` class, an `@Addon.Setup`, `Teardown`, `Persist` or `Restore` method, a
   message record or a synced value. Put these in `main`;
 - the `client` source set has more than one `@Addon.Client` method, or one that is not `static void` without
-  parameters. In Kotlin, add `@JvmStatic` to it;
+  parameters. In Kotlin, add `@JvmStatic` to it, in an `object` or in a companion object with any name;
+- a class of `client` names a Fabric type (`net.fabricmc`) outside the annotation `@Environment(EnvType.CLIENT)`.
+  NeoForge does not have these types, so the class would fail there with `NoClassDefFoundError`;
 - a class of `main` names a type of `de.waterdu.atlantis.client`, such as `ClientMods`. A dedicated server never loads
   that package. Put this code in `client`. Trident also skips or refuses such an addon at runtime, on both sides.
 
-Client code can use Fabric Loader's `EnvType` and `Environment` only as annotations. NeoForge does not have these
-classes, so a use as a value fails there with `NoClassDefFoundError`.
+These checks run with `clientClasses`, so a build of the client classes, the jar and each run fail at once.
 
 **Client entry point.** Mark one method in the `client` source set with `@Addon.Client`:
 
@@ -269,7 +270,8 @@ public final class ExampleClient {
   The server fires `LOG_OUT` and `LOG_IN` at the same points.
 
 **Key bindings.** Register them in the `@Addon.Client` method with `KeyBindings.register(name, defaultKey)` or
-`register(name, defaultKey, category)`. A registration at another time throws `IllegalStateException`.
+`register(name, defaultKey, category)`. A registration at another time or on another thread throws
+`IllegalStateException`, and so does one that the loader refuses.
 
 - The name has only lowercase letters, digits and `_`, and starts with a letter (`[a-z][a-z0-9_]*`). The mapping is
   `key.<addon id>.<name>`, in the category `key.categories.<addon id>` if you give none. The Controls screen shows
@@ -478,6 +480,8 @@ addonRuns {
 - A cell does not install an extra mod whose module it installs itself, such as Cobblemon in a Cobblemon cell, and the
   build logs a warning that names the Gradle property that sets the version of that module, such as
   `addon.cobblemon`.
+- On Fabric × None, the server and the client are separate: an extra mod that the addon has only on `modClient…`
+  goes into the `mods/` of the server.
 - On Fabric × None, a mod on the run class path of the addon (`modLocalRuntime`) reaches the runs as before, and the
   plugin does not install that module again. Use the Fabric × Cobblemon cell for Cobblemon: on the Loom dev runtime,
   Cobblemon needs the Kotlin plugin, its transitive dependencies and an icu4j 71.1 pin in the build of the addon.
@@ -520,15 +524,19 @@ still get events while the teardown method runs. The state that the addon keeps 
   keeps the old object. Keep the state in static fields that are not `final`, set them in the setup method, and clear
   them in the Teardown.
 - **Let Atlantis own threads.** `AddonContext.of(ID).executor("AquaGyms-PokePaste", 1)` gives a thread pool that stops
-  on teardown and when the server stopped. `scheduler()` gives tasks that are cancelled on teardown, `thread(...)` a
+  on teardown. When a server stopped, its tasks end too. On a client the pool stays usable for the next world, so make it
+  once, in the setup method.
+  `scheduler()` gives tasks that are cancelled on teardown, `thread(...)` a
   thread that is interrupted, and `onTeardown(action)` any other cleanup.
 - **Clear static maps and queues in the teardown method.** To keep data across a reload, use `@Addon.Persist` and
   `@Addon.Restore`.
 - **End what the addon runs.** After the teardown, no listener of the addon sees the battles and other flows that it
   started, so nothing teleports the players back, removes an NPC or gives a fee back. In the teardown method, end the
   battles of the addon, and stop each flow that holds a fee or a reservation, with a refund.
-- **The teardown method does not run when the server stops.** A server stop ends the process. Do the stop work in a
-  `SERVER_STOPPING` listener (see [Battles](#battles) for battles).
+- **The teardown method does not run when the server stops.** Do the stop work in a `SERVER_STOPPING` listener (see
+  [Battles](#battles) for battles). A stop ends the process only on a dedicated server. In single player, the game goes
+  on and the next world uses the same setup, because the setup method runs once: clear the state of a world in a
+  `SERVER_STOPPED` listener, and make it in a `SERVER_STARTING` listener.
 
 ```java
 @Addon.Setup

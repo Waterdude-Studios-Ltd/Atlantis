@@ -1,0 +1,8 @@
+{
+  "id": "trident_failed_dependent",
+  "version": "1.0.0",
+  "name": "Trident Failed Dependent Fixture",
+  "depends": {
+    "trident_failed_middle": "*"
+  }
+}
